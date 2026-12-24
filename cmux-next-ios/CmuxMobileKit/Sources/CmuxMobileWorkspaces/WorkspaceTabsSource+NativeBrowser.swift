@@ -43,9 +43,11 @@ extension WorkspaceTabsSource {
     public func mirrorFromMac(_ id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id), tab.kind == .browser, canMirror(tab),
               let mirror = streamed.model(tab: tab.id, url: tab.url, macID: workspace?.macID) else { return }
-        // Already there (the person came back to where the Mac is): no reload of the Mac's page.
-        if let carried = native.close(tab: tab.id, macID: workspace?.macID), carried != mirror.url {
-            mirror.navigate(to: carried.absoluteString)
+        // Already there (the person came back to where the Mac is, or the phone could not show
+        // the Mac's own page): no reload of the Mac's page.
+        if let carried = native.close(tab: tab.id, macID: workspace?.macID), carried != (mirror.url ?? tab.url) {
+            // The phone's address as it is, not re-read as typed text.
+            mirror.navigate(to: carried)
         }
         refreshTab(tab.id)
     }
@@ -75,7 +77,7 @@ extension WorkspaceTabsSource {
     private func phoneCanLoad(_ url: URL?) -> Bool {
         guard let url else { return true }
         switch PhoneReach(url) {
-        case .macOnly: return BrowserPagePlacement.isMacHTMLFile(url) && native.readMacHTML != nil
+        case .macOnly: return BrowserPagePlacement.isMacPageFile(url) && native.macFiles != nil
         case .macLoopback: return native.canForward(macID: workspace?.macID)
         default: return true
         }

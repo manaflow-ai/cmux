@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One of a chat's subagents as the sidebar lists it under the chat's row: acpmux's
 /// `recentSubagents` (Claude Code's Agent, Task and Workflow calls, Codex's spawned agents), the way

@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 import QuartzCore
 // Hit testing, hover, clicks, context menu, and wheel scrolling.
 extension TabStripView {
@@ -56,7 +56,7 @@ extension TabStripView {
     }
 
     func isInNewTabMenuButton(_ point: CGPoint) -> Bool {
-        !newTabMenuButton.isHidden && newTabMenuButton.frame.contains(convert(point, to: contentView))
+        !newTabMenuButton.isHidden && NewTabChooserInPlus.hits(self) && newTabMenuButton.frame.contains(convert(point, to: contentView))
     }
 
     // MARK: - Hover
@@ -89,7 +89,11 @@ extension TabStripView {
             if let closeID { cells[closeID]?.isCloseHovered = true }
         }
         setAudioHovered(id.flatMap { isInAudioButton($0, point, shown: true) ? $0 : nil })
-        newTabButton.isHovered = !dragging && isInNewTabButton(point)
+        let overChooser = !dragging && isInNewTabMenuButton(point)
+        let overPlus = !dragging && !overChooser && isInNewTabButton(point)
+        if overChooser { newTabMenuButton.stripHovered = true }
+        if overPlus { newTabButton.isHovered = true }
+        if !overPlus { newTabButton.isHovered = false }; if !overChooser { newTabMenuButton.stripHovered = false }
 
         // The coordinator hit-tests the pointer itself (`TabHoverCardController.target`).
         if moved, let window { hoverCards.pointerMoved(to: window.convertPoint(toScreen: convert(point, to: nil))) }
@@ -140,6 +144,7 @@ extension TabStripView {
         buttonReveal.pointerInStrip = false
         clearHover()
         newTabButton.isHovered = false
+        newTabMenuButton.stripHovered = false
         // Deferred relayout: tabs resize once the pointer has left the extended strip for the delay.
         if closingModeWidth != nil { closingWatch.pointerLeft() }
     }

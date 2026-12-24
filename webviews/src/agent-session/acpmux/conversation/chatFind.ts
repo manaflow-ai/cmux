@@ -4,7 +4,17 @@
 // is virtualized: matches come from the rows' text, and a row draws its highlights once it mounts.
 // The current match opens what hides it: its turn's "Worked for" fold (App.tsx) and, through
 // FindReveal, the tool group or call that holds it (cx-ncc.70).
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { joinedFindCursor } from "./joinedFindCursor";
 import { commandFolder } from "./commandFolder";
@@ -33,7 +43,7 @@ import { stripsEnvelopeImages } from "../toolImages";
 import { foldFind } from "../../../find/fold";
 import { isRunPart } from "./runPartId";
 import { rowsDrawnNow } from "../liveThought";
-import { keptPrefix } from "./prefixFlatMap";
+import { keptPrefix, keptSuffix } from "./prefixFlatMap";
 import { clearAdaptiveFind, paintAdaptiveFind, type FindColors } from "../../../ui/findPaint";
 
 export { foldFind };
@@ -256,43 +266,129 @@ export function findMatchesIncremental(
     return { matches: [], cache: { needle, look: key, rows, matches: [] }, scannedRows: 0 };
   }
 
-  const same = previous?.needle === needle && previous.look === key;
-  const prefix = same ? keptPrefix(previous.rows, rows) : 0;
+  const sameLook = previous !== undefined && previous.look === key;
+  const same = sameLook && previous.needle === needle;
 
-  if (same && prefix === rows.length && rows.length === previous.rows.length) {
-    return { matches: previous.matches, cache: { needle, look: key, rows, matches: previous.matches }, scannedRows: 0 };
+  if (same) {
+    const prefix = keptPrefix(previous.rows, rows);
+    if (prefix === rows.length && rows.length === previous.rows.length) {
+      return {
+        matches: previous.matches,
+        cache: { needle, look: key, rows, matches: previous.matches },
+        scannedRows: 0,
+      };
+    }
+
+    const remaining = Math.min(rows.length, previous.rows.length) - prefix;
+    const suffix = remaining > 0 ? Math.min(remaining, keptSuffix(previous.rows, rows)) : 0;
+    const keepPrefix = matchesBefore(previous.matches, prefix);
+    const middleEnd = rows.length - suffix;
+    const middle: FindMatch[] = [];
+    for (let rowIndex = prefix; rowIndex < middleEnd; rowIndex += 1) {
+      const row = rows[rowIndex]!;
+      const text = searchableText(row, look, key);
+      if (!text) continue;
+      let occurrence = 0;
+      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length))
+        middle.push({ rowIndex, rowId: row.id, occurrence: occurrence++ });
+    }
+
+    if (suffix === 0) {
+      // The changed rows found what they found before (a token that adds no match, the common update):
+      // the last matches, not a copy of every match in the chat.
+      const matches = sameMatches(previous.matches, keepPrefix, middle)
+        ? previous.matches
+        : keepPrefix > 0
+          ? previous.matches.slice(0, keepPrefix).concat(middle)
+          : middle;
+      return { matches, cache: { needle, look: key, rows, matches }, scannedRows: middleEnd - prefix };
+    }
+
+    // Older-history prepend (or middle edit with kept suffix): scan only the changed span and shift
+    // retained suffix matches by the row delta instead of rescanning the whole transcript.
+    const prevSuffixStartRow = previous.rows.length - suffix;
+    const suffixMatchStart = matchesBefore(previous.matches, prevSuffixStartRow);
+    const delta = rows.length - previous.rows.length;
+    if (
+      delta === 0 &&
+      suffixMatchStart - keepPrefix === middle.length &&
+      sameMatchesSpan(previous.matches, keepPrefix, middle)
+    ) {
+      return {
+        matches: previous.matches,
+        cache: { needle, look: key, rows, matches: previous.matches },
+        scannedRows: middleEnd - prefix,
+      };
+    }
+
+    const matches: FindMatch[] = [];
+    for (let i = 0; i < keepPrefix; i += 1) matches.push(previous.matches[i]!);
+    for (let i = 0; i < middle.length; i += 1) matches.push(middle[i]!);
+    for (let i = suffixMatchStart; i < previous.matches.length; i += 1) {
+      const m = previous.matches[i]!;
+      matches.push(delta === 0 ? m : { rowIndex: m.rowIndex + delta, rowId: m.rowId, occurrence: m.occurrence });
+    }
+    return { matches, cache: { needle, look: key, rows, matches }, scannedRows: middleEnd - prefix };
   }
 
-  const keep = same ? matchesBefore(previous.matches, prefix) : 0;
-  const tail: FindMatch[] = [];
-  for (let rowIndex = prefix; rowIndex < rows.length; rowIndex += 1) {
-    const row = rows[rowIndex];
+  // Monotone query narrowing (e.g. typing "r" -> "re" -> "ret" -> "retry"):
+  // Any row in the kept prefix that had no match for `previous.needle` cannot contain `needle`.
+  if (sameLook && previous.needle.length > 0 && needle.includes(previous.needle)) {
+    const prefix = keptPrefix(previous.rows, rows);
+    const matches: FindMatch[] = [];
+    let scannedRows = 0;
+    let lastRowIndex = -1;
+    for (let i = 0; i < previous.matches.length; i += 1) {
+      const rowIndex = previous.matches[i]!.rowIndex;
+      if (rowIndex >= prefix) break;
+      if (rowIndex === lastRowIndex) continue;
+      lastRowIndex = rowIndex;
+      scannedRows += 1;
+      const row = rows[rowIndex]!;
+      const text = searchableText(row, look, key);
+      if (!text) continue;
+      let occurrence = 0;
+      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length))
+        matches.push({ rowIndex, rowId: row.id, occurrence: occurrence++ });
+    }
+    for (let rowIndex = prefix; rowIndex < rows.length; rowIndex += 1) {
+      scannedRows += 1;
+      const row = rows[rowIndex]!;
+      const text = searchableText(row, look, key);
+      if (!text) continue;
+      let occurrence = 0;
+      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length))
+        matches.push({ rowIndex, rowId: row.id, occurrence: occurrence++ });
+    }
+    return { matches, cache: { needle, look: key, rows, matches }, scannedRows };
+  }
+
+  const matches: FindMatch[] = [];
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex]!;
     const text = searchableText(row, look, key);
     if (!text) continue;
     let occurrence = 0;
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length))
-      tail.push({ rowIndex, rowId: row.id, occurrence: occurrence++ });
+      matches.push({ rowIndex, rowId: row.id, occurrence: occurrence++ });
   }
-  // The changed rows found what they found before (a token that adds no match, the common update):
-  // the last matches, not a copy of every match in the chat.
-  const matches =
-    same && sameMatches(previous.matches, keep, tail)
-      ? previous.matches
-      : keep > 0
-        ? previous!.matches.slice(0, keep).concat(tail)
-        : tail;
-  return { matches, cache: { needle, look: key, rows, matches }, scannedRows: rows.length - prefix };
+  return { matches, cache: { needle, look: key, rows, matches }, scannedRows: rows.length };
+}
+
+/// Whether `matches[from .. from + span.length)` equals `span`, match for match.
+function sameMatchesSpan(matches: readonly FindMatch[], from: number, span: readonly FindMatch[]): boolean {
+  for (let i = 0; i < span.length; i += 1) {
+    const a = matches[from + i]!;
+    const b = span[i]!;
+    if (a.rowIndex !== b.rowIndex || a.rowId !== b.rowId || a.occurrence !== b.occurrence) return false;
+  }
+  return true;
 }
 
 /// Whether `matches` from `from` on are `tail`, match for match.
 function sameMatches(matches: readonly FindMatch[], from: number, tail: readonly FindMatch[]): boolean {
   if (matches.length - from !== tail.length) return false;
-  for (let i = 0; i < tail.length; i += 1) {
-    const a = matches[from + i]!;
-    const b = tail[i]!;
-    if (a.rowIndex !== b.rowIndex || a.rowId !== b.rowId || a.occurrence !== b.occurrence) return false;
-  }
-  return true;
+  return sameMatchesSpan(matches, from, tail);
 }
 
 /// How many of `matches` (in row order) lie in rows before `row`.
@@ -348,9 +444,25 @@ export function findMatches(rows: readonly AcpmuxRow[], query: string, view?: At
   return findMatchesIncremental(rows, query, undefined, view).matches;
 }
 
+export type FindViewportAnchor = {
+  /** Top/resting row ID in the viewport when scrolled up; `null` means at latest (bottom). */
+  rowId?: string | null;
+  /** Visible row IDs currently on screen (oldest to newest) when scrolled up. */
+  visibleRowIds?: readonly string[] | null;
+};
+
+export type UseChatFindOptions = {
+  /** Reads the transcript's viewport anchor when starting a search (`null` = following at latest). */
+  readAnchor?: () => FindViewportAnchor | null | undefined;
+  /** Drawn transcript rows, used to map a folded/merged/joined viewport row ID back to `rows`. */
+  shownRows?: readonly AcpmuxRow[];
+};
+
 export type ChatFind = {
   open: boolean;
   query: string;
+  /** The query that `matches` and `active` reflect (lags `query` while `pending` is true). */
+  settledQuery?: string;
   matches: FindMatch[];
   /** The index in `matches` of the current match; 0 when there are none. */
   active: number;
@@ -362,6 +474,8 @@ export type ChatFind = {
   previous: () => void;
   /** Changes on each `show`, so the bar focuses its field again. */
   focusRequest: number;
+  /** True while the deferred match scan is catching up to the latest urgent keystroke. */
+  pending?: boolean;
 };
 
 /** What a find bar (ChatFindBar) reads: the chat's find, or another view's (the changes view). */
@@ -371,35 +485,193 @@ export type FindBarState = Omit<ChatFind, "matches"> & { matches: readonly unkno
 /// keeps its identity as the rows change (VirtualTranscript skips a render its props do not change).
 const NO_MATCHES: FindMatch[] = [];
 
+/// Locates `id` (or its source rows when `id` is a fold/card/joined drawn row) in `rows`, returning
+/// the highest matching index or -1 when absent.
+function locateAnchorRowId(rows: readonly AcpmuxRow[], id: string, shownRows?: readonly AcpmuxRow[]): number {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    if (rows[i]!.id === id) return i;
+  }
+  if (id.endsWith(":fold")) {
+    const base = id.slice(0, -":fold".length);
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      if (rows[i]!.id === base) return i;
+    }
+  }
+  if (shownRows) {
+    const drawn = shownRows.find((row) => row.id === id);
+    const sources = drawn?.merged ?? drawn?.joined;
+    if (sources?.length) {
+      const sourceSet = new Set(sources);
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        if (sourceSet.has(rows[i]!.id)) return i;
+      }
+    }
+  }
+  return -1;
+}
+
+/** Resolves a viewport anchor to the target row index in `rows` (defaulting to the latest row). */
+export function resolveAnchorRowIndex(
+  rows: readonly AcpmuxRow[],
+  anchor: FindViewportAnchor | null | undefined,
+  shownRows?: readonly AcpmuxRow[],
+): number {
+  if (rows.length === 0) return -1;
+  if (!anchor) return rows.length - 1;
+  const visible = anchor.visibleRowIds;
+  if (visible && visible.length > 0) {
+    for (let i = visible.length - 1; i >= 0; i -= 1) {
+      const found = locateAnchorRowId(rows, visible[i]!, shownRows);
+      if (found >= 0) return found;
+    }
+  }
+  if (anchor.rowId) {
+    const found = locateAnchorRowId(rows, anchor.rowId, shownRows);
+    if (found >= 0) return found;
+  }
+  return rows.length - 1;
+}
+
+/** Picks the initial active match index for a new query: the most recent match at or before
+ * `anchorRowIndex` (so a reader at the bottom lands on the newest match and a scrolled reader
+ * lands on a visible or nearest-above match), falling back to the nearest match below when all
+ * matches lie after `anchorRowIndex`. */
+export function initialMatchIndex(matches: readonly FindMatch[], anchorRowIndex?: number): number {
+  const count = matches.length;
+  if (count === 0) return 0;
+  if (anchorRowIndex === undefined || anchorRowIndex < 0) return count - 1;
+  if (anchorRowIndex >= matches[count - 1]!.rowIndex) return count - 1;
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (matches[mid]!.rowIndex <= anchorRowIndex) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 ? lo - 1 : 0;
+}
+
+/** Preserves the reader's active match identity `(rowId, occurrence)` across asynchronous row
+ * updates (older history prepends or streamed tail appends) so the viewport does not jump. */
+export function reconcileMatchIndex(
+  matches: readonly FindMatch[],
+  pinned: FindMatch | undefined,
+  fallbackAnchorRowIndex?: number,
+): number {
+  const count = matches.length;
+  if (count === 0) return 0;
+  if (!pinned) return initialMatchIndex(matches, fallbackAnchorRowIndex);
+  let sameRowBest = -1;
+  for (let i = 0; i < count; i += 1) {
+    const match = matches[i]!;
+    if (match.rowId !== pinned.rowId) continue;
+    if (match.occurrence === pinned.occurrence) return i;
+    if (match.occurrence < pinned.occurrence || sameRowBest < 0) sameRowBest = i;
+  }
+  if (sameRowBest >= 0) return sameRowBest;
+  return initialMatchIndex(matches, fallbackAnchorRowIndex);
+}
+
 /** The find state of a transcript of `rows`. */
-export function useChatFind(rows: readonly AcpmuxRow[]): ChatFind {
+export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOptions): ChatFind {
   const [open, setOpen] = useState(false);
   const [query, setQueryState] = useState("");
-  const [active, setActive] = useState(0);
   const [focusRequest, setFocusRequest] = useState(0);
+  const [anchor, setAnchor] = useState<FindViewportAnchor | null>(null);
+  const [epoch, setEpoch] = useState(0);
+  const [stepped, setStepped] = useState<{ needle: string; epoch: number; match: FindMatch } | null>(null);
   const matchesCache = useRef<FindMatchesCache | undefined>(undefined);
+  const settledMatchRef = useRef<{ needle: string; epoch: number; match: FindMatch } | undefined>(undefined);
+  const openRef = useRef(open);
+  const queryRef = useRef(query);
+  const readAnchorRef = useRef(options?.readAnchor);
+  const shownRows = options?.shownRows;
+  useLayoutEffect(() => {
+    openRef.current = open;
+    queryRef.current = query;
+    readAnchorRef.current = options?.readAnchor;
+  }, [open, query, options?.readAnchor]);
   // A prompt reads as its bubble draws in the pane's attachment view, so switching it finds again.
   const { attachmentView } = useComposerSettings();
-  const matches = useMemo(() => {
-    if (!open) return NO_MATCHES;
+  // Pre-warm `searchableTextCache` in short slices from newest rows backwards as soon as the bar
+  // opens, so the first typed character usually hits a warm cache instead of stalling on cold text.
+  useEffect(() => {
+    if (!open || query !== "" || rows.length === 0) return;
+    const look = promptLook(attachmentView);
+    const key = lookKey(look);
+    const snapshot = rowsDrawnNow(rows);
+    let cursor = snapshot.length - 1;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const runSlice = () => {
+      timer = undefined;
+      if (cancelled) return;
+      // timeout: 4ms main-thread slice budget for cancellable idle searchable-text pre-warming
+      const deadline = performance.now() + 4;
+      while (cursor >= 0) {
+        searchableText(snapshot[cursor]!, look, key);
+        cursor -= 1;
+        if (performance.now() >= deadline) break;
+      }
+      // timeout: yield to the event loop between 4ms idle cache-warming slices
+      if (!cancelled && cursor >= 0) timer = setTimeout(runSlice, 0);
+    };
+    // timeout: start 4ms idle cache-warming slices after the find bar commits
+    timer = setTimeout(runSlice, 0);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [open, query, rows, attachmentView]);
+  // Defer the O(rows) transcript scan so typing in Find echoes in the input on the urgent frame
+  // without stalling behind a full-transcript search pass.
+  const deferredQuery = useDeferredValue(query);
+  const pending = open && query !== deferredQuery;
+  const settledQuery = open ? deferredQuery : "";
+  const settledNeedle = useMemo(() => foldFind(settledQuery), [settledQuery]);
+  const searchState = useMemo(() => {
+    if (!open) return { rows, matches: NO_MATCHES };
     // While Find is open the pane draws every output update (ChatFindScope.tsx); a running
     // command's output from before it opened is in liveToolOutput.ts, not `rows`.
-    const result = findMatchesIncremental(rowsDrawnNow(rows), query, matchesCache.current, attachmentView);
+    const drawn = rowsDrawnNow(rows);
+    const result = findMatchesIncremental(drawn, deferredQuery, matchesCache.current, attachmentView);
     matchesCache.current = result.cache;
-    return result.matches;
-  }, [open, rows, query, attachmentView]);
+    return { rows: drawn, matches: result.matches };
+  }, [open, rows, deferredQuery, attachmentView]);
+  const matches = searchState.matches;
+  const current = useMemo(() => {
+    if (!open || matches.length === 0) {
+      settledMatchRef.current = undefined;
+      return 0;
+    }
+    const preferred =
+      stepped && stepped.needle === settledNeedle && stepped.epoch === epoch
+        ? stepped.match
+        : settledMatchRef.current &&
+            settledMatchRef.current.needle === settledNeedle &&
+            settledMatchRef.current.epoch === epoch
+          ? settledMatchRef.current.match
+          : undefined;
+    const index = preferred
+      ? reconcileMatchIndex(matches, preferred, resolveAnchorRowIndex(searchState.rows, anchor, shownRows))
+      : initialMatchIndex(matches, resolveAnchorRowIndex(searchState.rows, anchor, shownRows));
+    const chosen = matches[index];
+    settledMatchRef.current = chosen ? { needle: settledNeedle, epoch, match: chosen } : undefined;
+    return index;
+  }, [open, matches, searchState.rows, anchor, shownRows, stepped, settledNeedle, epoch]);
   const count = matches.length;
-  const current = count ? Math.min(active, count - 1) : 0;
   // Where focus was when the bar opened, so closing it puts the reader back there.
   const opener = useRef<HTMLElement | null>(null);
   const show = useCallback((text?: string) => {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && !focused.closest(".acpmux-find")) opener.current = focused;
-    setOpen(true);
-    if (text) {
-      setQueryState(text);
-      setActive(0);
+    if (text || !openRef.current) {
+      setAnchor(readAnchorRef.current?.() ?? null);
+      setEpoch((value) => value + 1);
+      setStepped(null);
     }
+    setOpen(true);
+    if (text) setQueryState(text);
     setFocusRequest((request) => request + 1);
   }, []);
   const hide = useCallback(() => {
@@ -412,22 +684,40 @@ export function useChatFind(rows: readonly AcpmuxRow[]): ChatFind {
     if (fromBar && target?.isConnected) target.focus({ preventScroll: true });
   }, []);
   const setQuery = useCallback((next: string) => {
+    if (next === "") {
+      setStepped(null);
+    } else if (queryRef.current === "") {
+      setAnchor(readAnchorRef.current?.() ?? null);
+    }
     setQueryState(next);
-    setActive(0);
   }, []);
   const step = useCallback(
     (by: number) => {
       if (!count) return;
+      const nextIndex = (Math.min(current, count - 1) + by + count) % count;
       setOpen(true);
-      setActive((index) => (Math.min(index, count - 1) + by + count) % count);
+      setStepped({ needle: settledNeedle, epoch, match: matches[nextIndex]! });
     },
-    [count],
+    [count, current, epoch, matches, settledNeedle],
   );
   const next = useCallback(() => step(1), [step]);
   const previous = useCallback(() => step(-1), [step]);
   return useMemo(
-    () => ({ open, query, matches, active: current, show, hide, setQuery, next, previous, focusRequest }),
-    [open, query, matches, current, show, hide, setQuery, next, previous, focusRequest],
+    () => ({
+      open,
+      query,
+      settledQuery,
+      matches,
+      active: current,
+      pending,
+      show,
+      hide,
+      setQuery,
+      next,
+      previous,
+      focusRequest,
+    }),
+    [open, query, settledQuery, matches, current, pending, show, hide, setQuery, next, previous, focusRequest],
   );
 }
 
@@ -525,21 +815,6 @@ function registry(): HighlightRegistry | undefined {
   return (globalThis.CSS as unknown as { highlights?: HighlightRegistry } | undefined)?.highlights;
 }
 
-/** The text a highlight searches, in runs: each text node on its own, except that consecutive ones
- * inside one `data-find-join` element (a tool row's label, its verb in the column apart from its
- * subject, ToolVerb.tsx) are one run, so a match may span them as it spans the words they draw. */
-function findRuns(walker: TreeWalker): Node[][] {
-  const runs: Node[][] = [];
-  let join: Element | null = null;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const owner = node.parentElement?.closest("[data-find-join]") ?? null;
-    if (owner && owner === join) runs[runs.length - 1]!.push(node);
-    else runs.push([node]);
-    join = owner;
-  }
-  return runs;
-}
-
 /** Clears the find highlights. */
 export function clearFindHighlights() {
   const highlights = registry();
@@ -564,6 +839,170 @@ export function findSkipped(element: Element | null | undefined): boolean {
   return !keep || !skip.contains(keep);
 }
 
+type AlternativeCounts = { primary: number; fallback: number; hasFallback: boolean };
+
+/** Single-pass DOM walk for one mounted `[data-row-id]` element: tracks `data-find-skip`,
+ * `data-find-keep`, `data-find-member`, `data-find-join`, and `data-find-fallback` top-down in
+ * O(1) attribute checks instead of multiple `Element.closest()` walks per text node. */
+/// Resolves skip and join state for `row` relative to `root` using attribute checks instead of CSS `closest()`.
+function rowAncestorState(
+  row: HTMLElement,
+  root: HTMLElement,
+  rootSkipped: boolean,
+  rootJoin: Element | null,
+): { skipped: boolean; join: Element | null } {
+  let skipped = rootSkipped;
+  let join = rootJoin;
+  // Fast path: `row` is a direct child of `root` (or one wrapper inside `.acpmux-spacer`).
+  const chain: Element[] = [];
+  for (let cur: Element | null = row; cur && cur !== root; cur = cur.parentElement) chain.push(cur);
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const el = chain[i]!;
+    if (!el.hasAttributes()) continue;
+    if (el.hasAttribute("data-find-keep")) skipped = false;
+    else if (el.hasAttribute("data-find-skip")) skipped = true;
+    if (el.hasAttribute("data-find-join")) join = el;
+  }
+  return { skipped, join };
+}
+
+function collectRowHighlightRanges(
+  row: HTMLElement,
+  root: HTMLElement,
+  rootSkipped: boolean,
+  rootJoin: Element | null,
+  needle: string,
+): Range[] {
+  // Fast row-level precheck: if the row's entire text does not contain `needle`, no text run in it can match.
+  const rowText = row.textContent;
+  if (!rowText || !foldFind(rowText).includes(needle)) return [];
+  const { skipped: rowSkipped, join: rowJoin } = rowAncestorState(row, root, rootSkipped, rootJoin);
+  const rowIsMember = row.hasAttribute("data-find-member");
+  let alternatives: Map<string, AlternativeCounts> | undefined;
+  let hasAnyFallback = false;
+  const candidates: { range: Range; pair?: string; kind?: "primary" | "fallback" }[] = [];
+  let joinOwner: Element | null = null;
+  let joinNodes: Node[] = [];
+
+  const getCounts = (pair: string): AlternativeCounts => {
+    alternatives ??= new Map();
+    let entry = alternatives.get(pair);
+    if (!entry) {
+      entry = { primary: 0, fallback: 0, hasFallback: false };
+      alternatives.set(pair, entry);
+    }
+    return entry;
+  };
+
+  const scanMatchedRun = (anchorNode: Node, text: string, firstAt: number, joined?: Node[]) => {
+    // Only matched runs need an ancestor walk to resolve their presentation.
+    const presentation = anchorNode.parentElement?.closest<HTMLElement>("[data-find-primary], [data-find-fallback]");
+    const pair = presentation?.dataset.findPrimary ?? presentation?.dataset.findFallback;
+    const kind = presentation?.hasAttribute("data-find-primary") ? "primary" : "fallback";
+    const counts = pair === undefined ? undefined : getCounts(pair);
+    let locate: ((at: number, end: boolean) => [Node, number]) | undefined;
+    for (let at = firstAt; at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      const range = document.createRange();
+      if (!joined) {
+        range.setStart(anchorNode, at);
+        range.setEnd(anchorNode, at + needle.length);
+      } else {
+        locate ??= joinedFindCursor(joined);
+        range.setStart(...locate(at, false));
+        range.setEnd(...locate(at + needle.length, true));
+      }
+      if (counts) counts[kind]++;
+      candidates.push({ range, pair, kind });
+    }
+  };
+
+  const scanSingle = (node: Node) => {
+    const raw = node.textContent;
+    if (!raw) return;
+    const text = foldFind(raw);
+    const at = text.indexOf(needle);
+    if (at < 0) return;
+    scanMatchedRun(node, text, at);
+  };
+
+  const flushJoin = () => {
+    const len = joinNodes.length;
+    if (len === 0) return;
+    if (len === 1) {
+      scanSingle(joinNodes[0]!);
+    } else {
+      let combined = "";
+      for (let i = 0; i < len; i += 1) combined += joinNodes[i]!.textContent ?? "";
+      const text = foldFind(combined);
+      const at = text.indexOf(needle);
+      if (at >= 0) scanMatchedRun(joinNodes[0]!, text, at, joinNodes);
+    }
+    joinNodes = [];
+    joinOwner = null;
+  };
+
+  const visit = (parent: Node, skipped: boolean, activeJoin: Element | null, underNonMemberRow: boolean) => {
+    for (let child = parent.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3) {
+        if (skipped) continue;
+        if (activeJoin) {
+          if (activeJoin === joinOwner) {
+            joinNodes.push(child);
+          } else {
+            flushJoin();
+            joinOwner = activeJoin;
+            joinNodes = [child];
+          }
+        } else {
+          if (joinNodes.length) flushJoin();
+          scanSingle(child);
+        }
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const el = child as HTMLElement;
+      if (!el.hasAttributes()) {
+        visit(el, skipped, activeJoin, underNonMemberRow);
+        continue;
+      }
+      const hasRowId = el.hasAttribute("data-row-id");
+      const isMember = el.hasAttribute("data-find-member");
+      // A member row drawn inside this one (`data-find-member`) counts its own matches, never twice.
+      if (isMember && hasRowId && underNonMemberRow) continue;
+      if (el.hasAttribute("data-find-fallback")) {
+        const key = el.dataset.findFallback;
+        if (key !== undefined) {
+          getCounts(key).hasFallback = true;
+          hasAnyFallback = true;
+        }
+      }
+      const nextSkipped = el.hasAttribute("data-find-keep")
+        ? false
+        : el.hasAttribute("data-find-skip")
+          ? true
+          : skipped;
+      const nextJoin = el.hasAttribute("data-find-join") ? el : activeJoin;
+      const nextUnderNonMember = hasRowId && !isMember ? false : underNonMemberRow;
+      visit(el, nextSkipped, nextJoin, nextUnderNonMember);
+    }
+  };
+
+  visit(row, rowSkipped, rowJoin, !rowIsMember);
+  flushJoin();
+
+  if (!hasAnyFallback || !alternatives) return candidates.map(({ range }) => range);
+  // Alternate presentations share one indexed value. Prefer Markdown only when its light-DOM
+  // ranges cover every Raw occurrence of this query. Otherwise use Raw for the whole value:
+  // mixing copies by ordinal would misidentify a hidden URL preceding a visible occurrence.
+  return candidates
+    .filter(({ pair, kind }) => {
+      const counts = pair === undefined ? undefined : alternatives!.get(pair);
+      if (!counts?.hasFallback) return true;
+      return kind === (counts.primary === counts.fallback ? "primary" : "fallback");
+    })
+    .map(({ range }) => range);
+}
+
 export function paintFindHighlights(
   root: HTMLElement,
   query: string,
@@ -578,60 +1017,19 @@ export function paintFindHighlights(
   }
   const all: Range[] = [];
   let current: Range | undefined;
+  const rootSkipped = findSkipped(root);
+  const rootJoin = root.closest("[data-find-join]");
   for (const row of root.querySelectorAll<HTMLElement>("[data-row-id]")) {
-    // Alternate presentations share one indexed value. Prefer Markdown only when its light-DOM
-    // ranges cover every Raw occurrence of this query. Otherwise use Raw for the whole value:
-    // mixing copies by ordinal would misidentify a hidden URL preceding a visible occurrence.
-    const alternatives = new Map<string, { primary: number; fallback: number }>();
-    for (const fallback of row.querySelectorAll<HTMLElement>("[data-find-fallback]")) {
-      alternatives.set(fallback.dataset.findFallback!, { primary: 0, fallback: 0 });
-    }
-    const candidates: { range: Range; pair?: string; kind?: "primary" | "fallback" }[] = [];
-    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, {
-      // A member row drawn inside this one (`data-find-member`) counts its own matches, never twice.
-      acceptNode: (node) =>
-        findSkipped(node.parentElement) ||
-        node.parentElement
-          ?.closest("[data-find-member][data-row-id]")
-          ?.closest("[data-row-id]:not([data-find-member])") === row
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_ACCEPT,
-    });
-    for (const nodes of findRuns(walker)) {
-      // A run's nodes share one presentation (a label's verb and subject sit in one element).
-      const presentation = nodes[0]!.parentElement?.closest<HTMLElement>("[data-find-primary], [data-find-fallback]");
-      const pair = presentation?.dataset.findPrimary ?? presentation?.dataset.findFallback;
-      const kind = presentation?.hasAttribute("data-find-primary") ? "primary" : "fallback";
-      const counts = pair === undefined ? undefined : alternatives.get(pair);
-      const single = nodes.length === 1 ? nodes[0] : undefined;
-      const text = foldFind(single ? (single.textContent ?? "") : nodes.map((node) => node.textContent ?? "").join(""));
-      let locate: ((at: number, end: boolean) => [Node, number]) | undefined;
-      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
-        const range = document.createRange();
-        if (single) {
-          range.setStart(single, at);
-          range.setEnd(single, at + needle.length);
-        } else {
-          locate ??= joinedFindCursor(nodes);
-          range.setStart(...locate(at, false));
-          range.setEnd(...locate(at + needle.length, true));
-        }
-        if (counts) counts[kind]++;
-        candidates.push({ range, pair, kind });
-      }
-    }
-    const ranges = candidates
-      .filter(({ pair, kind }) => {
-        const counts = pair === undefined ? undefined : alternatives.get(pair);
-        if (!counts) return true;
-        return kind === (counts.primary === counts.fallback ? "primary" : "fallback");
-      })
-      .map(({ range }) => range);
-    all.push(...ranges);
+    const ranges = collectRowHighlightRanges(row, root, rootSkipped, rootJoin, needle);
+    if (ranges.length) all.push(...ranges);
     // The row that draws the match (an edit and its edited-files card share an id).
     if (active && row.dataset.rowId === active.rowId && (row.dataset.rowCard === "true") === active.card) {
       if (ranges.length) current = ranges[Math.min(active.occurrence, ranges.length - 1)];
     }
+  }
+  if (all.length === 0) {
+    clearFindHighlights();
+    return undefined;
   }
   highlights.set(FIND_HIGHLIGHT, new Highlight(...all.filter((range) => range !== current)));
   if (current) highlights.set(FIND_ACTIVE_HIGHLIGHT, new Highlight(current));

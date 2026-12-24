@@ -95,17 +95,13 @@ final class DiffPageService: InternalPageProvider {
         link.isLocal ? runtime : DiffPageRuntime(git: link)
     }
 
-    /// A missing link for a remote chat is a routing refusal, never permission to read the same
-    /// path through this Mac's checkout.
+    /// A missing link for a remote or peer chat is a routing refusal, never a local fallback.
     func gitLink(for tab: TabModel?) -> AgentPaneGitLink? {
-        guard let tab, let record = tab.agentSession else { return services.agentGit.local }
+        guard let tab, tab.agentSession != nil else { return services.agentGit.local }
         guard services.locateTab(model: tab) != nil else { return nil }
-        guard services.agentTabs.hostKind(record, listedHere: services.machines.daemon(forTab: tab).isLocal) == .remote else {
-            return services.agentGit.local
-        }
-        guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
-        return services.agentGit.link(for: daemon)
+        return services.machines.gitLink(for: tab, tabs: services.agentTabs, agentGit: services.agentGit)
     }
+    private func remoteDaemon(for link: AgentPaneGitLink?) -> DaemonService? { link.flatMap { $0.isLocal ? nil : services.machines.daemon(machine: $0.machineID).flatMap { $0.isLocal ? nil : $0 } } }
 
     init(services: AppServices, runtime: DiffPageRuntime? = nil, recents: DiffRecents? = nil, stores: DiffPageStores? = nil) {
         self.services = services
@@ -378,12 +374,11 @@ final class DiffPageService: InternalPageProvider {
     /// A tab opens where a page's file link opens (``LinkOpener``, from the diff tab's pane), on
     /// ``filePage(for:line:)``; the editor app goes through `file.open`, Finder through the reveal.
     /// False when nothing opened (the page then says so).
-    fileprivate func openFile(_ file: URL, line: Int?, target: DiffFileTarget, from key: String) -> Bool {
+    func openFile(_ file: URL, line: Int?, target: DiffFileTarget, from key: String) -> Bool {
         guard let pane = services.linkOpener.source(tab: key) else { return false }
-        // A Cloud workspace's repository (#25581): the file's page reads it there. The provider
-        // sends only `.tab` for one.
-        if let machine = tabs[key]?.machine {
-            guard target == .tab else { return false }
+        // Remote/peer diff tabs fail closed when their remote daemon is unavailable; never fall through locally.
+        if tabs[key]?.gitLink?.isLocal == false || tabs[key]?.machine != nil {
+            guard target == .tab, let machine = tabs[key]?.machine ?? remoteDaemon(for: tabs[key]?.gitLink), !machine.isLocal else { return false }
             return services.linkOpener.openFile(file, on: machine, from: pane, at: line.map { FilePosition(line: $0) })
         }
         switch target {
@@ -421,7 +416,7 @@ final class DiffPageService: InternalPageProvider {
         let chat = tab.route?.isChatPatch == true && lost == nil // a lost one takes a dropped folder like any empty tab
         let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0) } ?? diffGit
         let provider = DiffPageProvider(ready: ready, sidecar: chat ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
-                                        stores: stores, git: tabGit, machine: tab.machine.map { machineName($0) }, chatPatch: chat, lost: lost)
+                                        stores: stores, git: tabGit, machine: (tab.machine ?? remoteDaemon(for: tab.gitLink)).map { machineName($0) }, chatPatch: chat, lost: lost)
         let native = AppPageNativeProvider(services: services, page: .diff)
         // The page keeps its annotations of selected code until its send dock sends them (ViewerSendPageProvider).
         let send = services.agentTabs.paneShared.viewerAnnotations.map {

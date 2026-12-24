@@ -444,6 +444,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // A chat as windows of its newest turns (`_acpmux/events` `turns` and `cursor`,
     // `hub/turn_window.rs`): one read costs the window, not the chat.
     Capability { id: "turn-window-v1", wire: &[method::MUX_EVENTS] },
+    // `_acpmux/events` with `lean: true`: a page without what no reader draws, its reply saying
+    // `lean: true` (`hub/lean.rs`). The phone's history reads name it only under this id.
+    Capability { id: "events-lean-v1", wire: &[method::MUX_EVENTS] },
     // A paused machine's file tree and search with no wake; the reply says when it did not
     // answer (setting off, machine running, replica stale), and the client asks the machine.
     Capability { id: PAUSED_READS, wire: &[method::MUX_PAUSED_FILES] },

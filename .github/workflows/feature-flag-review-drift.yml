@@ -17,10 +17,12 @@ env:
 
 jobs:
   report:
+    # Native-timer cutover switch: set repo variable FEATURE_FLAG_REVIEW_DRIFT_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.FEATURE_FLAG_REVIEW_DRIFT_GHA_OFF != 'true') }}
     permissions:
       contents: read
       issues: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

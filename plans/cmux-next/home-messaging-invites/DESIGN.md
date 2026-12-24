@@ -160,7 +160,7 @@ Plan:
 ## 4. Rollout
 
 1. Backend slice behind no flag (it only adds paths that were refused or silent before). Deploy
-   staging first; production needs Lawrence's approval (prod deploy).
+   staging first; production goes through the release rails (release-rails.md, promote-gates).
 2. The client slice ships in the next nightly.
 3. Backfill: none needed. Austin's existing invite becomes visible to him in Requests as soon as
    his app calls `user.ensure` after the backend deploy (his address gets linked; the ledger

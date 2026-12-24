@@ -4,6 +4,7 @@
 use super::*;
 
 /// The agent name, or `agent-N` for the first N not taken in `sessions`.
+#[cfg(test)]
 pub(super) fn unique_name_among(
     sessions: &HashMap<String, Arc<Session>>,
     evicted: &[String],
@@ -21,20 +22,31 @@ pub(super) fn unique_name_among(
     unreachable!()
 }
 
+/// The agent name, or `agent-N` for the first N not taken in `sessions` or `evicted` (`O(log N)`
+/// per probe against the incremental evicted name index, without cloning all evicted names).
+pub(super) fn unique_name_with_evicted(
+    sessions: &HashMap<String, Arc<Session>>,
+    evicted: &super::evict::Tier,
+    agent: &str,
+) -> String {
+    let resident: std::collections::HashSet<String> =
+        sessions.values().map(|s| s.read_meta(|m| m.name.clone())).collect();
+    evicted.first_free_agent_name(&resident, agent)
+}
+
 /// The `_meta.acpmux.ifNameTaken` value that keeps a taken name with a `-N` suffix.
 pub const SUFFIX_TAKEN_NAME: &str = "suffix";
 
-/// `name` when no session in `sessions` has it, else `name-N` for the first N from 2 not taken:
-/// the requested name kept, never the agent's.
-pub(super) fn suffixed_name_among(
+/// `name` when no session in `sessions` or `evicted` has it, else `name-N` for the first N from 2
+/// not taken (`O(log N)` per probe against the incremental evicted name index).
+pub(super) fn suffixed_name_with_evicted(
     sessions: &HashMap<String, Arc<Session>>,
-    evicted: &[String],
+    evicted: &super::evict::Tier,
     name: &str,
 ) -> String {
-    let mut taken: Vec<String> =
+    let resident: std::collections::HashSet<String> =
         sessions.values().map(|s| s.read_meta(|m| m.name.clone())).collect();
-    taken.extend_from_slice(evicted);
-    suffixed_name(&taken, name)
+    evicted.first_free_suffixed_name(&resident, name)
 }
 
 /// [`suffixed_name_among`] over the names `taken`.
@@ -135,6 +147,8 @@ pub struct NewRequest {
     pub policy: Option<PermissionPolicy>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// An explicit chat speed. An unsupported request fails creation.
+    pub service_tier: Option<String>,
     /// Requested over a remote-origin connection (the WebSocket listener).
     pub remote: bool,
     /// Its caller asked for the VM boundary (`vm_boundary.rs`): a remote

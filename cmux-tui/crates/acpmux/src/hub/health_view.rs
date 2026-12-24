@@ -26,12 +26,27 @@ impl Hub {
     pub async fn health_subjects(&self) -> Vec<Subject> {
         let cfg = self.config.read().await;
         let probe_errors = self.probe_failures_raw();
+        // GitHub Copilot (OpenCode) and OpenRouter launch on a cmux connection when one serves
+        // them (`route_switch.rs`): that connection signs them in (`harness_health/logins.rs`).
+        let (routes, state) = crate::routes::places(&cfg);
+        let bindings = crate::routes::bindings(&state);
         cfg.harnesses
             .iter()
             .filter_map(|(id, p)| {
                 let auth = cfg.profile_meta.get(id).and_then(|m| m.auth.as_ref());
                 let probe_error = probe_errors.get(id).cloned();
-                Subject::of(id, p, auth).map(|s| Subject { probe_error, ..s })
+                Subject::of(id, p, auth).map(|s| {
+                    let connection = crate::harness_health::served_by_connection(&s.family)
+                        .then(|| {
+                            crate::routes::automatic_connection(
+                                routes.as_deref(),
+                                &bindings,
+                                &s.family,
+                            )
+                        })
+                        .flatten();
+                    Subject { probe_error, connection, ..s }
+                })
             })
             .collect()
     }
@@ -400,3 +415,7 @@ impl Hub {
         });
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "health_connection_tests.rs"]
+mod connection_tests;

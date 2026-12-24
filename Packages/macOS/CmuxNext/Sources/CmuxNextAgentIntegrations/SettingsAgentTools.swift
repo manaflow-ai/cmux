@@ -1,5 +1,5 @@
 public import CmuxNextPages
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// Settings > Agents > Give Agents cmux’s Tools: each coding agent found on this Mac and

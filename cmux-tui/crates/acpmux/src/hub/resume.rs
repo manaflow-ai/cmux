@@ -155,7 +155,7 @@ impl Hub {
                     return;
                 }
                 // Subscribed before the check, so a turn that starts in between is not missed.
-                let events = hub.subscribe();
+                let events = hub.subscribe_control();
                 // Handle the gap and reset turn counters off the runtime's threads.
                 let checked = hub.clone();
                 let _ = tokio::task::spawn_blocking(move || checked.observe_resume(false)).await;

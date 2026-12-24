@@ -176,7 +176,9 @@ impl Hub {
             efforts.entry(model).or_insert(levels);
         }
         let mut fast = super::meta_fast::catalog_fast(models);
-        walked_fast.into_iter().for_each(|(m, h)| { fast.entry(m).or_insert(h); });
+        walked_fast.into_iter().for_each(|(m, h)| {
+            fast.entry(m).or_insert(h);
+        });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -376,6 +378,9 @@ impl Hub {
             return;
         }
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
+        // A person's Refresh models (`refresh_models`: waited on, every harness) probes every ACP
+        // harness, the ones a client's start-time list left out included (`probes_when`).
+        let asked = wait && only.is_none();
         let agents: Vec<(String, HarnessProfile)> = {
             let cfg = self.config.read().await;
             // A stale list (served from disk, its profile changed) is probed again all the same
@@ -385,7 +390,7 @@ impl Hub {
                 .filter(|(n, p)| {
                     p.kind == crate::config::HarnessKind::Acp
                         && (force || self.model_lists.acp_freshness(n) != Freshness::Fresh)
-                        && self.probes(n)
+                        && self.probes_when(n, asked)
                         && picked(n)
                 })
                 .map(|(n, p)| (n.clone(), p.clone()))
@@ -475,56 +480,6 @@ impl Hub {
             for h in handles {
                 let _ = h.await;
             }
-        }
-    }
-
-    /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
-    /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
-    #[cfg(all(test, acpmux_tests_hub))]
-    pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
-        let changed = self.probe_state().record(harness, &error);
-        if changed {
-            self.announce_harnesses().await;
-        }
-    }
-
-    /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
-    /// present. A successful probe also proves that the configured launcher can start, so clear
-    /// a stale launcher refusal left by an earlier startup PATH check. This matters when a CLI is
-    /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
-    /// It answered, so a retry streak (`probe_retry.rs`) ends too, and a checking harness is ready.
-    pub(super) async fn clear_probe_error(&self, harness: &str) {
-        self.clear_probe_error_for(harness, None).await;
-    }
-
-    /// `kind`: the probe that answered, whose episode alone ends; None: a chat started.
-    pub(super) async fn clear_probe_error_for(
-        &self,
-        harness: &str,
-        kind: Option<super::probe_retry::ProbeKind>,
-    ) {
-        // One locked step (`ProbeState::answered`): streak, retry, reason and confirmation end.
-        let changed = self.probe_answered(harness, kind);
-        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
-        if changed || launcher_removed {
-            self.announce_harnesses().await;
-        }
-    }
-
-    /// Clears a probe result only while that run is still the latest overlapping run.
-    pub(super) async fn clear_probe_error_for_run(
-        &self,
-        harness: &str,
-        kind: super::probe_retry::ProbeKind,
-        generation: u64,
-    ) {
-        if !self.probe_run_is_current(harness, kind, generation) {
-            return;
-        }
-        let changed = self.probe_answered_for_generation(harness, kind, generation);
-        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
-        if changed || launcher_removed {
-            self.announce_harnesses().await;
         }
     }
 
@@ -651,8 +606,16 @@ impl Hub {
         let family = crate::config::derive_family(name, profile);
         let probed_family = family.clone();
         let walks = efforts::probe_walks(name, profile);
-        let env = profile.env.clone();
+        let mut env = profile.env.clone();
+        let places = matches!(probed_family.as_str(), "antigravity" | "openrouter")
+            .then_some(crate::routes::places(&*self.config.read().await));
+        let probe_places = places.clone();
         let (binary, auth, owed, signed_in_on_file) = tokio::task::spawn_blocking(move || {
+            if family == "antigravity"
+                && let Some((dir, state)) = &probe_places
+            {
+                early_options::apply_antigravity_route_env(dir.as_deref(), state, &mut env);
+            }
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
             let owed = efforts::setup_owed_refusal(&family, program.as_deref(), &env);
@@ -665,11 +628,16 @@ impl Hub {
         if let Some(refusal) = owed {
             anyhow::bail!(refusal);
         }
-        if probed_family == "openrouter" && !resolved.env.contains_key("OPENROUTER_API_KEY") {
-            let (dir, state) = crate::routes::places(&*self.config.read().await);
+        if let Some((dir, state)) = places {
             let mut probe_env = resolved.env.clone();
+            let family = probed_family.clone();
             if let Ok(updated) = tokio::task::spawn_blocking(move || {
-                early_options::apply_openrouter_route_env(dir.as_deref(), &state, &mut probe_env);
+                early_options::apply_probe_route_env(
+                    &family,
+                    dir.as_deref(),
+                    &state,
+                    &mut probe_env,
+                );
                 probe_env
             })
             .await
@@ -688,7 +656,10 @@ impl Hub {
         let mut group = EndGroupOnDrop(child.pid.and_then(|p| i32::try_from(p).ok()));
         // Drain anything the agent sends so its writer never blocks.
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-        let listed = tokio::time::timeout(std::time::Duration::from_secs(50), async {
+        // Leave time to publish a successful handshake even when an
+        // optional effort lookup stalls on a slow launch.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(50);
+        let listed = tokio::time::timeout_at(deadline, async {
             child
                 .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientCapabilities": {"_meta": {"parameterizedModelPicker": true}}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}}))
                 .await
@@ -704,13 +675,18 @@ impl Hub {
                             .unwrap_or(message)
                     )
                 })?;
-            let res = early.into_answer(res);
+            let mut res = early.into_answer(res);
             // oh-my-pi or Hermes with no model provider lists no model at all, Prime Agent only Prime
             // Inference's default: a sign-in owed.
             if let Some(refusal) =
                 efforts::no_provider_refusal(&probed_family, &res, signed_in_on_file)
             {
                 anyhow::bail!(refusal);
+            }
+            if let Some(retryable) =
+                efforts::antigravity_empty_retryable(&probed_family, &res, signed_in_on_file)
+            {
+                anyhow::bail!(retryable);
             }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
             // mode or a config option, a profile that pins nothing included) keeps nothing. Read
@@ -721,7 +697,19 @@ impl Hub {
             if latch.off() && super::full_access_bound::runs_full_access(&view).is_some() {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
-            let (walked, walked_fast) = efforts::collect(&probed_family, walks, &child, &res).await;
+            let updates =
+                (crate::config::base_agent(name, profile) == "opencode").then_some(&early);
+            let (walked, walked_fast) = efforts::collect(
+                &probed_family,
+                walks,
+                &child,
+                &mut res,
+                updates,
+                deadline - std::time::Duration::from_secs(1),
+            )
+            .await;
+            // Whether this run's answer ended its episode as its list landed.
+            let mut answered = false;
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
@@ -734,7 +722,7 @@ impl Hub {
                         )
                     }))
                 .then(|| {
-                    self.remember_models_from_walked(
+                    let report = self.remember_models_from_walked(
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
@@ -742,7 +730,17 @@ impl Hub {
                         walked_fast,
                         Some((binary, auth)),
                         written,
-                    )
+                    );
+                    // The run's refusal ends in the step its list lands, with no await between:
+                    // a reader that saw the list never reads the refusal it answered.
+                    answered = generation.is_some_and(|generation| {
+                        self.probe_answered_for_generation(
+                            name,
+                            super::probe_retry::ProbeKind::Acp,
+                            generation,
+                        )
+                    });
+                    report
                 })
             };
             // The answer's modes and option definitions: a new chat's choices before any chat of
@@ -761,6 +759,9 @@ impl Hub {
             if let Some(report) = &remembered {
                 self.keep_probed_models(name, profile, report.changed() || choices == Some(true))
                     .await;
+            }
+            if answered {
+                self.announce_harnesses().await;
             }
             let reported_models = remembered.map_or(0, |report| report.reported);
             let kept_models = self.model_lists.acp(name).map_or(0, |list| list.len());
@@ -808,7 +809,7 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        let failed = self.probe_failures_to_reprobe();
+        let failed = self.probe_reprobe_ages();
         let max_age = super::probe_retry::reprobe_age(&failed);
         self.acp_ages
             .lock()
@@ -819,9 +820,11 @@ impl Hub {
     /// ACP harnesses whose executable binary or auth files changed on disk since their model list
     /// was probed, each list marked stale while still served and claimed once per new state.
     pub(super) async fn changed_acp_fingerprints(&self) -> std::collections::BTreeSet<String> {
-        let recorded: Vec<_> = {
+        let (routes_dir, routes_state, recorded): (_, _, Vec<_>) = {
             let cfg = self.config.read().await;
-            cfg.harnesses
+            let (routes_dir, routes_state) = crate::routes::places(&cfg);
+            let recorded = cfg
+                .harnesses
                 .iter()
                 .filter(|(name, p)| {
                     p.kind == crate::config::HarnessKind::Acp
@@ -852,7 +855,8 @@ impl Hub {
                         profile.env.clone(),
                     ))
                 })
-                .collect()
+                .collect();
+            (routes_dir, routes_state, recorded)
         };
         if recorded.is_empty() {
             return Default::default();
@@ -863,8 +867,12 @@ impl Hub {
                 .map(|(harness, read_binary, read_auth, program, family, env)| {
                     let current_binary =
                         program.as_deref().and_then(crate::live_models::CacheKey::of);
-                    let current_auth =
-                        crate::harness_health::agent_files::auth_fingerprint(&family, &env);
+                    let current_auth = early_options::probe_auth_fingerprint(
+                        &family,
+                        routes_dir.as_deref(),
+                        &routes_state,
+                        &env,
+                    );
                     (harness, read_binary, current_binary, read_auth, current_auth)
                 })
                 .collect::<Vec<_>>()
@@ -892,19 +900,6 @@ impl Hub {
             }
         }
         changed
-    }
-
-    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
-    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
-    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
-    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
-    /// saying why (#74400).
-    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
-        let row = self.health.rows().into_iter().find(|row| row.id == name);
-        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
-            Some(hint) => format!("{hint} ({error})"),
-            None => error,
-        }
     }
 
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
@@ -966,34 +961,16 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
     }
 }
 
-/// The first Antigravity CLI with `agy acp`, the ACP server acpmux runs (its changelog, 1.5.0:
-/// "Added `acp` to `agy --help`"). An older `agy` cannot list models or start a chat.
-pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
-
-/// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
-/// `--version` printed it) predates [`AGY_ACP_SINCE`].
-pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
-    if harness != "antigravity" {
-        return None;
-    }
-    let version = version?.split_whitespace().next()?;
-    (crate::harness_health::probe::compare_versions(version, AGY_ACP_SINCE)
-        == Some(std::cmp::Ordering::Less))
-    .then(|| {
-        format!(
-            "Antigravity CLI {version} is too old for cmux: `agy acp` needs {AGY_ACP_SINCE} or newer. Update it with `agy update`"
-        )
-    })
-}
-
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[path = "model_probe_efforts.rs"]
-mod efforts;
 #[path = "probe_early_options.rs"]
 mod early_options;
+#[path = "model_probe_efforts.rs"]
+mod efforts;
+#[path = "probe_errors.rs"]
+mod errors;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 

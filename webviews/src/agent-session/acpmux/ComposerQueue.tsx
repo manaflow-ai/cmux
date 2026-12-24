@@ -45,8 +45,9 @@
 // (composerStates.css), so the chat above moves one row at most, and scrolls freely: a scroll rests
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
+import { createSharedResizeObserver, observeElementResize } from "../../ui/sharedResizeObserver";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
@@ -58,6 +59,7 @@ import { withoutAttachedFileNotes, type ComposerAttachment } from "./attachments
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
+import { playSendMorph } from "./conversation/sendMorph";
 
 import { lacksImageBytes, ownQueue, queuedPromptRestore } from "./conversation/queuedMessages";
 import { setQueueing, useQueueing } from "./queueing";
@@ -109,6 +111,32 @@ const openQueues = new Set<string>();
 // without remounting on unrelated composer renders.
 const queuedBubbleRows = new WeakMap<QueuedEntry, AcpmuxRow>();
 let queuedBubbleVersion = 0;
+
+/// Transcript-rendered queued user bubble: claims any active send morph on its first mount when newly
+/// queued, so non-steering harnesses (e.g. Antigravity) share the same smooth send animation as Claude
+/// instead of leaving a ghost overlay flickering over the emptied composer text box.
+function QueuedTranscriptBubble({
+  promptId,
+  entering,
+  children,
+}: {
+  promptId: string;
+  entering: boolean;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const morphOnMount = useEffectEvent(() => {
+    if (entering && ref.current) playSendMorph(ref.current);
+  });
+  useLayoutEffect(() => {
+    morphOnMount();
+  }, []);
+  return (
+    <div ref={ref} className="cv-user" data-queued-prompt-id={promptId}>
+      {children}
+    </div>
+  );
+}
 
 function queuedUserRow(entry: QueuedEntry): AcpmuxRow {
   let row = queuedBubbleRows.get(entry);
@@ -370,6 +398,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
 }) {
   acpmuxPerf.render("composer:queue");
   const inTranscript = transcriptTarget !== undefined;
+  const seenTranscript = useRef<{ chat: string | undefined; ids: Set<string> }>({
+    chat,
+    ids: new Set(queue.map((entry) => entry.id)),
+  });
+  if (seenTranscript.current.chat !== chat) {
+    seenTranscript.current = { chat, ids: new Set(queue.map((entry) => entry.id)) };
+  }
+  useLayoutEffect(() => {
+    for (const entry of queue) seenTranscript.current.ids.add(entry.id);
+  }, [queue]);
   const skills = useSkillWords(commands);
   // A row leaves once removed; it returns only if acpmux kept it waiting.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
@@ -568,7 +606,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       current.style.maxHeight = height;
       current.style.minHeight = height;
     };
-    const observer = new (view?.ResizeObserver ?? ResizeObserver)(shrinkToRoom);
+    const observer = createSharedResizeObserver(shrinkToRoom);
     const watch = () => {
       for (const part of above()) for (const box of [part, ...part.children]) observer.observe(box);
       for (const box of [dock, main]) if (box) observer.observe(box);
@@ -680,7 +718,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   }, [queue, editing, onLost]);
   // Whole rows only: fit the list height after every draw, on width change, and on row height change
   // (prompt opened fully, images read).
-  const watched = useRef<{ list: HTMLElement; observer: ResizeObserver; rows: ResizeObserver }>(undefined);
+  const watched = useRef<{
+    list: HTMLElement;
+    stopList: () => void;
+    onRowResize: () => void;
+    rows: Map<Element, () => void>;
+  }>(undefined);
   const fitReadyFrame = useRef<number | undefined>(undefined);
   const wasOpen = useRef(unfolded);
   // Prompts drawn last: one arriving or leaving (send behind the turn, acpmux taking the next)
@@ -724,26 +767,33 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     }
     wasOpen.current = unfolded;
     if (watched.current?.list !== current) {
-      watched.current?.observer.disconnect();
-      watched.current?.rows.disconnect();
+      watched.current?.stopList();
+      if (watched.current) for (const stop of watched.current.rows.values()) stop();
       watched.current = undefined;
-      if (current && typeof ResizeObserver !== "undefined") {
+      if (current) {
         let width = current.clientWidth;
-        const observer = new ResizeObserver(() => {
+        const stopList = observeElementResize(current, () => {
           if (current.clientWidth === width) return;
           width = current.clientWidth;
           fit(current);
         });
-        observer.observe(current);
-        const rows = new ResizeObserver(() => fit(current));
-        watched.current = { list: current, observer, rows };
+        const onRowResize = () => fit(current);
+        watched.current = { list: current, stopList, onRowResize, rows: new Map() };
       }
     }
     // Rows drawn now; a gone row stops being watched with its element.
-    const rows = watched.current?.rows;
-    if (rows && current) {
-      rows.disconnect();
-      for (const row of current.querySelectorAll(":scope > .acpmux-queued")) rows.observe(row);
+    const watch = watched.current;
+    if (watch && current) {
+      const nextRows = new Set<Element>(current.querySelectorAll(":scope > .acpmux-queued"));
+      for (const [row, stop] of watch.rows) {
+        if (!nextRows.has(row)) {
+          stop();
+          watch.rows.delete(row);
+        }
+      }
+      for (const row of nextRows) {
+        if (!watch.rows.has(row)) watch.rows.set(row, observeElementResize(row, watch.onRowResize));
+      }
     }
   }, [
     queue,
@@ -766,8 +816,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const document = list.current?.ownerDocument;
       if (fitReadyFrame.current !== undefined && document) cancelFitFrame(document, fitReadyFrame.current);
       fitReadyFrame.current = undefined;
-      watched.current?.observer.disconnect();
-      watched.current?.rows.disconnect();
+      watched.current?.stopList();
+      if (watched.current) {
+        for (const stop of watched.current.rows.values()) stop();
+        watched.current.rows.clear();
+      }
     },
     [],
   );
@@ -1277,14 +1330,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     else onLeave?.();
   };
   // The row's menu names each action's key on the row.
-  const item = (id: string, label: string, key: string, onSelect: () => void, symbols = false): ContextMenuItem => ({
+  const item = (id: string, label: string, key: string, onSelect: () => void): ContextMenuItem => ({
     id,
     ariaLabel: label,
     label: (
       <>
         {label}
         <span className="ui-menu-shortcut">
-          <KeyHint keys={key} symbols={symbols} />
+          <KeyHint keys={key} />
         </span>
       </>
     ),
@@ -1317,7 +1370,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           ...(canSendNow(entry)
             ? [
                 willStopTurn
-                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry), true)
+                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry))
                   : {
                       id: "steer",
                       ariaLabel: sendNowLabel,
@@ -1396,9 +1449,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
               onClick={() => sendNow?.(entry)}
             >
-              <Icon name="composer.steer" size={14} />
+              {!willStopTurn && <Icon name="composer.steer" size={14} />}
               <span>{label}</span>
-              {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
             </button>
           </Tooltip>
         )}
@@ -1498,9 +1550,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
                 onClick={() => sendNow?.(entry)}
               >
-                {!busy && willStopTurn && <Icon name="composer.steer" size={14} />}
                 <span>{label}</span>
-                {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
               </button>
             </Tooltip>
           ) : undefined
@@ -1527,14 +1577,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued",
             )}
           </span>
-          <div className="cv-user" data-queued-prompt-id={entry.id}>
+          <QueuedTranscriptBubble promptId={entry.id} entering={!seenTranscript.current.ids.has(entry.id)}>
             {entry.author && <AuthorChip author={entry.author} />}
             <UserBubble
               row={queuedUserRow(entry)}
               text={entry.prompt}
               pending={() => transcriptFooter(entry, copyText)}
             />
-          </div>
+          </QueuedTranscriptBubble>
         </>
       );
     }

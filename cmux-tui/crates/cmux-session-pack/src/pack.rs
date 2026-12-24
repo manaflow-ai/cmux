@@ -35,6 +35,39 @@ pub struct PackStats {
     pub tables_read: u64,
 }
 
+thread_local! {
+    /// The most threads this thread's packs encode on ([`with_encode_workers`]); `None`: every core.
+    static ENCODE_WORKERS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with every pack it makes on this thread encoding on at most `workers` threads (at
+/// least one). With one, the chunks are encoded on this thread itself, so a priority its caller
+/// set on it holds for all of them: a thread a pack spawns starts at the process's priority, not
+/// its spawner's (macOS `PRIO_DARWIN_THREAD`, Linux per-thread nice).
+///
+/// acpmux's seals as a chat's log grows run in the background on a lowered thread; each spawned
+/// one zstd level-19 worker a core at normal priority, so an idle daemon sat at 100-180% CPU
+/// (cmux#85724). A move's export, which a person waits for, keeps every core.
+pub fn with_encode_workers<R>(workers: usize, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ENCODE_WORKERS.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(ENCODE_WORKERS.with(|c| c.replace(Some(workers.max(1)))));
+    f()
+}
+
+/// How many threads a pack on this thread encodes `tasks` chunks on: every core, or the cap
+/// [`with_encode_workers`] set, and never more than there are chunks.
+pub fn encode_workers(tasks: usize) -> usize {
+    let cap = ENCODE_WORKERS
+        .with(std::cell::Cell::get)
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
+    cap.min(tasks).max(1)
+}
+
 /// A written chunk: its id, its file's size, and whether this pack wrote it.
 type Written = Result<(String, u64, bool)>;
 
@@ -267,36 +300,41 @@ fn encode_after(
         }
     }
 
-    // Compress and write the chunks, on every core.
+    // Compress and write the chunks, on every core, or on as many as `with_encode_workers` lets.
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<Option<Written>>> = Mutex::new((0..tasks.len()).map(|_| None).collect());
-    let workers =
-        std::thread::available_parallelism().map_or(1, usize::from).min(tasks.len().max(1));
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((kind, payload)) = tasks.get(i) else { break };
-                    let one = || -> Written {
-                        let id = chunk_id(*kind, payload);
-                        if store.has(&id) {
-                            return Ok((hex(&id), store.stored_len(&id)?, false));
-                        }
-                        let file = encode_chunk(*kind, payload, params.level)?;
-                        store.put_stored(&id, &file)?;
-                        Ok((hex(&id), file.len() as u64, true))
-                    };
-                    let r = one();
-                    if let Ok(mut d) = done.lock()
-                        && let Some(slot) = d.get_mut(i)
-                    {
-                        *slot = Some(r);
-                    }
+    let workers = encode_workers(tasks.len());
+    let work = || {
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some((kind, payload)) = tasks.get(i) else { break };
+            let one = || -> Written {
+                let id = chunk_id(*kind, payload);
+                if store.has(&id) {
+                    return Ok((hex(&id), store.stored_len(&id)?, false));
                 }
-            });
+                let file = encode_chunk(*kind, payload, params.level)?;
+                store.put_stored(&id, &file)?;
+                Ok((hex(&id), file.len() as u64, true))
+            };
+            let r = one();
+            if let Ok(mut d) = done.lock()
+                && let Some(slot) = d.get_mut(i)
+            {
+                *slot = Some(r);
+            }
         }
-    });
+    };
+    if workers == 1 {
+        // On this thread: a priority its caller set holds for every chunk.
+        work();
+    } else {
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(work);
+            }
+        });
+    }
     let mut stats = PackStats {
         raw_bytes: total,
         encoded_bytes: data.len() as u64,

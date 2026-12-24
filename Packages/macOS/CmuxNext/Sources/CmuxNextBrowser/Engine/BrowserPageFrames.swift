@@ -15,8 +15,9 @@ import os
 /// `LaunchFrameFiles`). The folder holds at most ``capacity`` bytes, least recently written out first; a closed tab's
 /// file goes with it, and an incognito page's is never written (the cache asks before it saves).
 ///
-/// The launch reads the files' bytes (compressed, the folder's budget at most) off the main thread
-/// (``prefetch(on:)``), so a tab's picture needs no disk read until the tab's page saves a newer one.
+/// The launch indexes the folder's keys (directory metadata only, within ``capacity``) off the main thread
+/// (``prefetch(on:)``) without holding the files' bytes in memory; ``lastPicture(_:)`` reads a requested tab's
+/// picture on demand off the main thread.
 package final class BrowserPageFrames {
     /// The folder of the pictures in the app's state directory (beside the terminals' frames).
     package static let directoryName = "browser-page-frames"
@@ -31,11 +32,13 @@ package final class BrowserPageFrames {
     package let directory: URL?
     package let capacity: Int
     private var work: BackgroundWork?
-    /// The last run's pictures, compressed, by tab key; nil until the launch read ended.
-    private var saved: [String: Data]?
+    /// Keys indexed from the last run's folder within ``capacity`` that have not been overwritten or removed in this run.
+    private var priorKeys: Set<String> = []
+    /// True once ``prefetch(on:)`` finished indexing the folder (or there is no folder).
+    private var prefetched = false
     /// Set at quit before its own writes: no write or removal posted earlier lands after them.
     private let stopped = StopFlag()
-    /// The tabs with a picture in the folder: the last run's the launch read, and each saved in this run (handed out
+    /// The tabs with a picture in the folder: the last run's the launch indexed, and each saved in this run (handed out
     /// or not). The phones' tab overview sends each one's picture (``lastPicture(_:)``) for a tab whose page is not
     /// made since the relaunch or was hibernated, so its card is never empty.
     package private(set) var keys: Set<String> = []
@@ -55,39 +58,45 @@ package final class BrowserPageFrames {
         width > 0 ? min(3, max(1, Int((CGFloat(image.width) / width).rounded()))) : 2
     }
 
-    /// Starts the read of the last run's pictures on `work`'s files lane; a later call does nothing.
-    /// - Returns: A task that ends once the read's pictures are here (tests await it).
+    /// Indexes the last run's picture keys on `work`'s files lane without loading file bytes into RAM; a later call does nothing.
+    /// - Returns: A task that ends once the folder's keys are indexed (tests await it).
     @discardableResult
     package func prefetch(on work: BackgroundWork) -> Task<Void, Never> {
         guard self.work == nil else { return Task {} }
         self.work = work
-        guard let directory else { saved = [:]; return Task {} }
+        guard let directory else { prefetched = true; return Task {} }
         let capacity = capacity
         return Task { [weak self] in
-            let read = (try? await work.run(.userVisible, mayBlock: .files) { Self.readAll(in: directory, capacity: capacity) }) ?? [:]
+            let indexed = (try? await work.run(.userVisible, mayBlock: .files) { Self.indexedKeys(in: directory, capacity: capacity) }) ?? []
             guard let self else { return }
-            // A picture saved or removed in this run meanwhile is newer than the read's.
+            // A picture saved or removed in this run meanwhile is newer than the index.
             let removed = removedDuringRead
-            saved = read.merging(saved ?? [:]) { _, current in current }.filter { !$0.value.isEmpty }
-            keys.formUnion(read.keys.filter { !removed.contains($0) })
+            let savedNow = savedDuringRead
             removedDuringRead = []
+            savedDuringRead = []
+            prefetched = true
+            let surviving = indexed.subtracting(removed)
+            priorKeys = surviving.subtracting(savedNow)
+            keys.formUnion(surviving)
         }
     }
 
-    /// Tabs removed before the launch read ended: the read's picture of each is gone.
+    /// Tabs removed before the launch index ended: each is excluded from the indexed keys.
     private var removedDuringRead: Set<String> = []
+    /// Tabs saved before the launch index ended: each belongs to this run rather than the last run.
+    private var savedDuringRead: Set<String> = []
 
-    /// Whether `key` has a picture from the last run that was not handed out yet.
-    package func hasPicture(_ key: String) -> Bool { saved?[key]?.isEmpty == false }
+    /// Whether `key` has a picture from the last run that this run has not replaced or removed.
+    package func hasPicture(_ key: String) -> Bool { priorKeys.contains(key) }
 
-    /// `key`'s last picture: the last run's while this run saved none, else its file, read
-    /// off the main thread; nil when it has none. For the phones' tab overview, which needs a picture of a tab whose
-    /// page has none to give (not made since the relaunch, or its pictures in memory went).
+    /// `key`'s last picture, read and decoded on demand off the main thread; nil when it has none.
+    /// For the phones' tab overview and hover cards, which need a picture of a tab whose page has none to give
+    /// (not made since the relaunch, or its pictures in memory went).
     package func lastPicture(_ key: String) async -> CGImage? {
-        if let data = saved?[key], !data.isEmpty { return Self.image(data) }
         guard keys.contains(key), let directory, let work, LaunchFrameFiles.isFileSafe(key) else { return nil }
-        guard let data = try? await work.run(.bestEffort, mayBlock: .files, { Self.read(key, in: directory) }) else { return nil }
-        return Self.image(data)
+        return try? await work.run(.bestEffort, mayBlock: .files) {
+            Self.read(key, in: directory).flatMap(Self.image)
+        }
     }
 
     private nonisolated static func image(_ data: Data) -> CGImage? {
@@ -96,11 +105,15 @@ package final class BrowserPageFrames {
     }
 
     /// Writes `image` as `key`'s picture (off the main thread), replacing its last one and keeping the folder in its
-    /// budget. A picture of this run replaces the last run's in memory too: it is no longer handed out.
+    /// budget. A picture of this run supersedes the last run's index entry.
     package func save(_ image: CGImage, for key: String, scale: Int = 2) {
         guard let directory, let work, LaunchFrameFiles.isFileSafe(key), !stopped.isSet else { return }
-        saved?[key] = Data()
+        priorKeys.remove(key)
         keys.insert(key)
+        if !prefetched {
+            removedDuringRead.remove(key)
+            savedDuringRead.insert(key)
+        }
         let capacity = capacity, stopped = stopped
         work.post(.bestEffort, mayBlock: .files) {
             guard let data = Self.encoded(image), !stopped.isSet else { return }
@@ -111,9 +124,12 @@ package final class BrowserPageFrames {
     /// `key`'s tab closed: its picture goes (none after a quit began: its tabs close, and reopen at the next launch).
     package func remove(_ key: String) {
         guard let directory, let work, !stopped.isSet else { return }
-        saved?[key] = nil
+        priorKeys.remove(key)
         keys.remove(key)
-        if saved == nil { removedDuringRead.insert(key) }
+        if !prefetched {
+            savedDuringRead.remove(key)
+            removedDuringRead.insert(key)
+        }
         let stopped = stopped
         work.post(.bestEffort, mayBlock: .files) {
             guard !stopped.isSet else { return }
@@ -121,17 +137,43 @@ package final class BrowserPageFrames {
         }
     }
 
-    /// The quit: every write and removal posted before stops here; `images` (the pages on screen) are written and
-    /// awaited.
+    /// The quit: every write and removal posted before stops here; `images` (the pages on screen) are encoded
+    /// concurrently off the main thread and written within the folder's capacity.
     package func saveForQuit(_ images: [String: (image: CGImage, scale: Int)]) async {
         stopped.set()
         guard let directory, let work else { return }
+        let safe = images.filter { LaunchFrameFiles.isFileSafe($0.key) }
+        guard !safe.isEmpty else {
+            logger.notice("quit: 0 page pictures written")
+            return
+        }
         let capacity = capacity
-        for (key, picture) in images where LaunchFrameFiles.isFileSafe(key) {
-            let image = picture.image, scale = picture.scale
+        let encoded: [(key: String, scale: Int, data: Data)]
+        if safe.count == 1, let only = safe.first {
+            let image = only.value.image, scale = only.value.scale, key = only.key
+            let data = try? await work.run(.userBlocking, mayBlock: .cpu) { Self.encoded(image) }
+            encoded = data.map { [(key, scale, $0)] } ?? []
+        } else {
+            encoded = await withTaskGroup(of: (String, Int, Data)?.self) { group in
+                for (key, picture) in safe {
+                    let image = picture.image, scale = picture.scale
+                    group.addTask {
+                        guard let data = try? await work.run(.userBlocking, mayBlock: .cpu, { Self.encoded(image) }) else { return nil }
+                        return (key, scale, data)
+                    }
+                }
+                var ready: [(String, Int, Data)] = []
+                for await item in group {
+                    if let item { ready.append(item) }
+                }
+                return ready
+            }
+        }
+        if !encoded.isEmpty {
             _ = try? await work.run(.userBlocking, mayBlock: .files) {
-                guard let data = Self.encoded(image) else { return }
-                Self.write(data, key: key, scale: scale, to: directory, capacity: capacity)
+                for item in encoded {
+                    Self.write(item.data, key: item.key, scale: item.scale, to: directory, capacity: capacity)
+                }
             }
         }
         logger.notice("quit: \(images.count) page pictures written")
@@ -141,6 +183,18 @@ package final class BrowserPageFrames {
 
     package nonisolated static func encoded(_ image: CGImage) -> Data? {
         LaunchFrameFiles.encoded(image, jpegQuality: jpegQuality, maximumBytes: maximumBytes)
+    }
+
+    /// Tab keys of the newest saved pictures in `directory` that fit within `capacity` bytes, without reading file contents.
+    package nonisolated static func indexedKeys(in directory: URL, capacity: Int) -> Set<String> {
+        var found: Set<String> = []
+        var total = 0
+        for file in files(in: directory) where !found.contains(file.key) {
+            guard file.size > 0, total + file.size <= capacity, file.size <= maximumBytes else { continue }
+            found.insert(file.key)
+            total += file.size
+        }
+        return found
     }
 
     /// Every saved picture's bytes in `directory`, newest first, until `capacity` bytes.

@@ -181,6 +181,12 @@ NOT_A_BUILD_INPUT = {
     # reload.sh's agent fast path (#77184) runs `hot-verify.py plan` to decide whether a build is needed at all; the
     # build never runs it, so neither it nor what it reads (ci/proof-record/, the look scripts) is a build input.
     "scripts/cmux-next/hot-verify.py",
+    # cmux_next_cas_bound (scripts/cmux-next/lib/compilation-cache.sh, sourced by reload.sh) runs this advisory
+    # post-build pruner to keep dead Xcode CAS generations under the disk cap; it never affects what the build makes.
+    "scripts/ci/prune-xcode-compilation-cache.py",
+    # embed-cef.sh tries apfs_clone.py (clonefile(2)) as a fast-copy optimization before falling back to
+    # /bin/cp -cR and ditto; it never changes what the build makes.
+    "scripts/ci/apfs_clone.py",
 }
 
 
@@ -513,9 +519,9 @@ class PullRequestTiers(unittest.TestCase):
         result = tiers([path])
         selected = result["swift_targets"].split()
         self.assertEqual(selected, sorted(graph_dependents({"CmuxNextSidebar"}) | graph_readers(path)))
-        # CmuxNextChiefViewsTests (#22683) reaches the sidebar through CmuxNextChiefViews.
         # CmuxNextDesignTests (#39966) reads every app Swift source (the SF Symbol scan), not the sidebar's module.
-        for name in ("CmuxNextAppTests", "CmuxNextChiefViewsTests", "CmuxNextDesignTests", "CmuxNextKeepAwakeTests",
+        # CmuxNextAppTests, CmuxNextBridgeTests, CmuxNextSidebarTests and CmuxNextWorkspaceNamingTests depend on CmuxNextSidebar.
+        for name in ("CmuxNextAppTests", "CmuxNextBridgeTests", "CmuxNextDesignTests", "CmuxNextSidebarTests",
                      "CmuxNextWorkspaceNamingTests"):
             self.assertIn(name, selected)
         self.assertNotIn("CmuxNextDaemonTests", selected)
@@ -1334,6 +1340,12 @@ class BundleInputs(unittest.TestCase):
                 self.assertEqual(result["swift_targets"], "")
                 self.assertEqual(result["fast_tier"], "false")
 
+    def test_onboarding_cloud_and_usage_billing_pages_are_in_the_bundle_builder(self):
+        """The first-run, Cloud, Cloud Pricing and Usage & Billing surfaces ship as page bundles."""
+        script = (ROOT / "scripts/cmux-next/build-pages-web.sh").read_text(encoding="utf-8")
+        pages = set(re.search(r'PAGES="\n(.*?)\n"', script, re.DOTALL).group(1).split())
+        self.assertTrue({"onboarding", "cloud", "cloud-pricing", "chief-usage"} <= pages)
+
     def test_what_still_runs_swift_test(self):
         """A file a test names, a Swift bridge source and a shared fixture keep their suites."""
         cases = {
@@ -1344,6 +1356,10 @@ class BundleInputs(unittest.TestCase):
             "webviews/test/fixtures/new-tab-intents.json": "CmuxNextAppTests",
             # The dev server's entries (PageDevServerTests): a page's main.tsx.
             "webviews/src/pages/settings/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/onboarding/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud-pricing/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/chief-usage/main.tsx": "CmuxNextPagesTests",
             # Read by CmuxNextSettingsTests as well as built into the bundles.
             "schemas/settings/settings-schema.json": "CmuxNextSettingsTests",
         }
@@ -2338,6 +2354,18 @@ class HotOnlyRoute(unittest.TestCase):
         # The daemon embeds the built bundle (webviews/ is a daemon-test input, #48817): its tier stays.
         self.assertEqual(result["daemon"], "true")
         self.assertEqual(result["macos"], "true")
+
+    def test_onboarding_cloud_and_usage_billing_page_sources_stay_hot(self):
+        for path in (
+            "webviews/src/pages/onboarding/AgentsStep.tsx",
+            "webviews/src/pages/cloud/CloudPage.tsx",
+            "webviews/src/pages/cloud-pricing/CloudPricingSheetPage.tsx",
+            "webviews/src/pages/chief-usage/UsageBillingPage.tsx",
+        ):
+            with self.subTest(path=path):
+                result = self.assert_hot([path], "web")
+                self.assertEqual(result["daemon"], "true")
+                self.assertEqual(result["macos"], "true")
 
     def test_daemon_rust_only_keeps_the_daemon_tier(self):
         for changed in (["cmux-tui/crates/acpmux/src/lib.rs"],

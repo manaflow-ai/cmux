@@ -62,9 +62,13 @@ Usage: scripts/cmux-next/check-display-writes.py [repo-root] [--list] [--write-b
 
 from __future__ import annotations
 
+import contextlib
+import functools
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SOURCES = os.path.join("Packages", "macOS", "CmuxNext", "Sources")
 BASELINE = "scripts/cmux-next/display-writes-baseline.tsv"
@@ -89,6 +93,61 @@ HOOKS = (
     ("", "layoutSublayers(of:)", re.compile(r"func\s+layoutSublayers\s*\(\s*of\s+\w+\s*:\s*CALayer\s*\)")),
     ("", "draw(_ layer:in:)", re.compile(r"func\s+draw\s*\(\s*_\s+\w+\s*:\s*CALayer\s*,\s*in\s+\w+\s*:\s*CGContext\s*\)")),
 )
+_HOOK_GUARDS = (
+    ("override", "updateLayer"),
+    ("override", "viewWillDraw"),
+    ("override", "draw"),
+    ("override", "draw"),
+    ("override", "display"),
+    ("override", "layoutSublayers"),
+    ("override", "draw"),
+    ("CALayer", "display"),
+    ("CALayer", "layoutSublayers"),
+    ("CALayer", "draw"),
+)
+_TYPE_KW = re.compile(r"\b(?:class|extension|struct|enum|actor|protocol)\s")
+_DECL_KW_RE = re.compile(r"\b(?:let|var)\s+")
+_GUARD_IF_RE = re.compile(r"\s*(?:guard|if|case|for|while)\b")
+_MADE_RE = re.compile(r"\s*=\s*(?:try[?!]?\s+)?(?:\[\s*)?([A-Z]\w*)(?:\]\s*)?(?:\.([a-z_]\w*))?\s*\(")
+
+
+@functools.lru_cache(maxsize=None)
+def _id_word_re(identifier: str) -> re.Pattern[str]:
+    return re.compile(re.escape(identifier) + r"\b")
+
+
+@functools.lru_cache(maxsize=None)
+def _local_mention_re(identifier: str) -> re.Pattern[str]:
+    return re.compile(r"^[^\n]*\b(?:let|var)\s[^\n]*\b" + re.escape(identifier) + r"\b[^\n]*", re.M)
+
+
+@functools.lru_cache(maxsize=None)
+def _prop_decl_re(identifier: str) -> re.Pattern[str]:
+    return re.compile(
+        r"^[ \t]*(?:(?:@\w+(?:\([^)\n]*\))?|[a-z]+(?:\(set\))?)[ \t]+)*(?:let|var)\s[^\n]*\b"
+        + re.escape(identifier) + r"\b[^\n]*",
+        re.M,
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _local_decl_re(name: str) -> re.Pattern[str]:
+    return re.compile(r"\b(?:let|var)\s+" + re.escape(name) + r"\b")
+
+
+@functools.lru_cache(maxsize=None)
+def _member_fn_re(name: str) -> re.Pattern[str]:
+    return re.compile(r"\bfunc\s+" + re.escape(name) + r"\s*(?:<[^>\n]*>)?\s*\(")
+
+
+@functools.lru_cache(maxsize=None)
+def _member_var_re(name: str) -> re.Pattern[str]:
+    return re.compile(r"\bvar\s+" + re.escape(name) + r"\b")
+
+
+@functools.lru_cache(maxsize=None)
+def _factory_fn_re(name: str) -> re.Pattern[str]:
+    return re.compile(r"\bfunc\s+" + re.escape(name) + r"\s*\([^{\n]*->\s*([A-Z]\w*)")
 # Every hook declaration holds one of these words: a file without them has no hook.
 TRIGGERS = ("updateLayer", "viewWillDraw", "func draw", "func display", "layoutSublayers")
 
@@ -163,10 +222,10 @@ def body_at(text: str, start: int) -> tuple[int, int] | None:
 def declared_after(line: str, identifier: str) -> str | None:
     """What follows IDENTIFIER where a `let`/`var` LINE declares it, alone or in its list (`let a = A(), b = B()`).
     None when the line only mentions it (an argument label, a use)."""
-    keyword = re.search(r"\b(?:let|var)\s+", line)
+    keyword = _DECL_KW_RE.search(line)
     if not keyword:
         return None
-    name = re.compile(re.escape(identifier) + r"\b")
+    name = _id_word_re(identifier)
     depth, at, declarator = 0, keyword.end(), True
     while at < len(line):
         if declarator:
@@ -194,11 +253,122 @@ def module_of(rel: str) -> str:
     return parts[parts.index("Sources") + 1] if "Sources" in parts[:-1] else ""
 
 
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+def _has_trigger(text: str) -> bool:
+    return (
+        "updateLayer" in text
+        or "viewWillDraw" in text
+        or "func draw" in text
+        or "func display" in text
+        or "layoutSublayers" in text
+    )
+
+
+def _may_have_type_or_trigger_b(raw: bytes) -> bool:
+    return (
+        b"class" in raw
+        or b"extension" in raw
+        or b"struct" in raw
+        or b"enum" in raw
+        or b"actor" in raw
+        or b"protocol" in raw
+        or b"updateLayer" in raw
+        or b"viewWillDraw" in raw
+        or b"func draw" in raw
+        or b"func display" in raw
+        or b"layoutSublayers" in raw
+    )
+
+
+class _LazyTextMap(dict):
+    """Caches block-comment-stripped file text on demand for files without display hooks."""
+
+    def __init__(self, paths: dict[str, str]) -> None:
+        super().__init__()
+        self._paths = paths
+
+    def __missing__(self, rel: str) -> str:
+        path = self._paths[rel]
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = without_block_comments(handle.read())
+        self[rel] = text
+        return text
+
+
+_LOAD_WORK: list[tuple[str, str]] | None = None
+
+
+def _load_swift_slice(
+    bounds: tuple[int, int],
+) -> list[tuple[str, str, str | None, list[tuple[str, str, int, str | None]]]]:
+    work = _LOAD_WORK
+    assert work is not None
+    return _load_swift_chunk(work[bounds[0]:bounds[1]])
+
+
+def _load_swift_chunk(
+    items: list[tuple[str, str]],
+) -> list[tuple[str, str, str | None, list[tuple[str, str, int, str | None]]]]:
+    out = []
+    for path, rel in items:
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        if not _may_have_type_or_trigger_b(raw):
+            out.append((rel, path, None, []))
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = without_block_comments(text)
+        decls: list[tuple[str, str, int, str | None]] = []
+        seen_starts: set[int] = set()
+        for kw in _TYPE_KW.finditer(text):
+            line_start = text.rfind("\n", 0, kw.start()) + 1
+            if line_start in seen_starts:
+                continue
+            seen_starts.add(line_start)
+            match = TYPE_DECL.match(text, line_start)
+            if not match:
+                continue
+            kind, name, inherits = match.group(1), match.group(2).rsplit(".", 1)[-1], match.group(3)
+            decls.append((name, kind, match.end(), inherits))
+        # Only ship source text over IPC for files containing a display hook trigger; helper/superclass
+        # files are read lazily on demand via _LazyTextMap.
+        out.append((rel, path, text if _has_trigger(text) else None, decls))
+    return out
+
+
 class Tree:
     """The Swift sources: each file's text, where each type is declared, and each class's superclass."""
 
     def __init__(self, root: str) -> None:
-        self.text: dict[str, str] = {}
+        self._paths: dict[str, str] = {}
+        self.text: dict[str, str] = _LazyTextMap(self._paths)
+        self._trigger_rels: list[str] = []
         self.file_decls: dict[str, list[tuple[str, str, int]]] = {}  # file -> (name, kind, end of the declaration)
         self.by_name: dict[str, dict[str, list[tuple[str, int, str]]]] = {}  # name -> module -> (file, end, kind)
         self.parent: dict[tuple[str, str], str] = {}
@@ -209,24 +379,81 @@ class Tree:
         self._marks: dict[tuple[tuple[str, str], str, bool], bool | None] = {}
         self._nesting = 0
         base = os.path.join(root, SOURCES)
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames.sort()
-            for name in sorted(filenames):
-                if not name.endswith(".swift"):
-                    continue
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
+        root_prefix = root.rstrip(os.sep) + os.sep
+        prefix_len = len(root_prefix)
+        work: list[tuple[str, str]] = []
+        if os.path.isdir(base):
+            stack = [base]
+            while stack:
+                dirpath = stack.pop()
+                subdirs: list[tuple[str, str]] = []
+                swift_entries: list[tuple[str, str]] = []
                 try:
-                    with open(path, encoding="utf-8", errors="replace") as handle:
-                        self.text[rel] = without_block_comments(handle.read())
+                    with os.scandir(dirpath) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                is_dir = entry.is_dir(follow_symlinks=True)
+                            except OSError:
+                                continue
+                            if is_dir:
+                                if not entry.is_symlink():
+                                    subdirs.append((name, entry.path))
+                                continue
+                            if not name.endswith(".swift"):
+                                continue
+                            try:
+                                if not entry.is_file(follow_symlinks=True):
+                                    continue
+                            except OSError:
+                                continue
+                            swift_entries.append((name, entry.path))
                 except OSError:
                     continue
-        for rel, text in self.text.items():
-            module, decls = module_of(rel), []
-            for match in TYPE_DECL.finditer(text):
-                kind, name, inherits = match.group(1), match.group(2).rsplit(".", 1)[-1], match.group(3)
-                decls.append((name, kind, match.end()))
-                self.by_name.setdefault(name, {}).setdefault(module, []).append((rel, match.end(), kind))
+                subdirs.sort(reverse=True)
+                stack.extend(p for _, p in subdirs)
+                swift_entries.sort()
+                for _, path in swift_entries:
+                    rel = (
+                        path[prefix_len:].replace(os.sep, "/")
+                        if path.startswith(root_prefix)
+                        else os.path.relpath(path, root).replace(os.sep, "/")
+                    )
+                    work.append((path, rel))
+        loaded: list[tuple[str, str, str | None, list[tuple[str, str, int, str | None]]]] = []
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(work) >= 256
+            and workers >= 2
+            and getattr(sys.modules.get(__name__), "_load_swift_slice", None) is _load_swift_slice
+            and threading.active_count() == 1
+        ):
+            global _LOAD_WORK
+            batch = max(64, len(work) // (workers * 4))
+            bounds = [(i, min(i + batch, len(work))) for i in range(0, len(work), batch)]
+            prev_work = _LOAD_WORK
+            _LOAD_WORK = work
+            try:
+                with _managed_fork_pool(workers) as pool:
+                    if pool is not None:
+                        for part in pool.map(_load_swift_slice, bounds):
+                            loaded.extend(part)
+                    else:
+                        loaded = _load_swift_chunk(work)
+            finally:
+                _LOAD_WORK = prev_work
+        else:
+            loaded = _load_swift_chunk(work)
+        for rel, path, text, raw_decls in loaded:
+            self._paths[rel] = path
+            if text is not None:
+                self.text[rel] = text
+                self._trigger_rels.append(rel)
+            module = module_of(rel)
+            decls: list[tuple[str, str, int]] = []
+            for name, kind, end, inherits in raw_decls:
+                decls.append((name, kind, end))
+                self.by_name.setdefault(name, {}).setdefault(module, []).append((rel, end, kind))
                 if kind == "class" and inherits:
                     self.parent.setdefault((module, name), inherits.rsplit(".", 1)[-1])
                     self.children.setdefault(inherits.rsplit(".", 1)[-1], set()).add((module, name))
@@ -359,7 +586,7 @@ class Tree:
         annotation = re.match(r"\s*:\s*(?:\[\s*)?([A-Z]\w*)", after)
         if annotation:
             return annotation.group(1)
-        made = re.match(r"\s*=\s*(?:try[?!]?\s+)?(?:\[\s*)?([A-Z]\w*)(?:\]\s*)?(?:\.([a-z_]\w*))?\s*\(", after)
+        made = _MADE_RE.match(after)
         if not made:
             return ""
         if not made.group(2) or made.group(2) == "init":
@@ -367,7 +594,7 @@ class Tree:
         owner = self.resolve(made.group(1), module)
         if owner is None:
             return ""
-        result = re.compile(r"\bfunc\s+" + re.escape(made.group(2)) + r"\s*\([^{\n]*->\s*([A-Z]\w*)")
+        result = _factory_fn_re(made.group(2))
         for rel, start, end in self.spans(owner):
             found = result.search(self.text[rel], start, end)
             if found:
@@ -376,18 +603,17 @@ class Tree:
 
     def declared(self, key: tuple[str, str], identifier: str, body: str) -> str:
         """The type of IDENTIFIER: a local of BODY first, else a property of KEY or of a superclass."""
-        mention = re.compile(r"^[^\n]*\b(?:let|var)\s[^\n]*\b" + re.escape(identifier) + r"\b[^\n]*", re.M)
-        for local in mention.finditer(body):
-            if declared_after(local.group(0), identifier) is not None:
-                return self.type_in(local.group(0), identifier, key[0])
+        if identifier in body and ("let" in body or "var" in body):
+            for local in _local_mention_re(identifier).finditer(body):
+                if declared_after(local.group(0), identifier) is not None:
+                    return self.type_in(local.group(0), identifier, key[0])
         if (key, identifier) not in self._declared:
             # A property's line starts with its modifiers; `guard let x = ...` in another function does not.
-            pattern = re.compile(r"^[ \t]*(?:(?:@\w+(?:\([^)\n]*\))?|[a-z]+(?:\(set\))?)[ \t]+)*(?:let|var)\s[^\n]*\b"
-                                 + re.escape(identifier) + r"\b[^\n]*", re.M)
+            pattern = _prop_decl_re(identifier)
             self._declared[(key, identifier)] = next(
                 (found for member in self.chain(key)[0] for rel, start, end in self.spans(member)
                  for match in pattern.finditer(self.text[rel], start, end)
-                 if not re.match(r"\s*(?:guard|if|case|for|while)\b", match.group(0))
+                 if not _GUARD_IF_RE.match(match.group(0))
                  for found in [self.type_in(match.group(0), identifier, member[0])] if found), "")
         return self._declared[(key, identifier)]
 
@@ -408,10 +634,7 @@ class Tree:
         return self._marks[memo]
 
     def member_writes(self, key: tuple[str, str], name: str, call: bool) -> bool | None:
-        if call:
-            pattern = re.compile(r"\bfunc\s+" + re.escape(name) + r"\s*(?:<[^>\n]*>)?\s*\(")
-        else:
-            pattern = re.compile(r"\bvar\s+" + re.escape(name) + r"\b")
+        pattern = _member_fn_re(name) if call else _member_var_re(name)
         result: bool | None = None
         for member in self.chain(key)[0]:
             for rel, start, end in self.bodies(member, pattern, braces_follow=not call):
@@ -509,7 +732,7 @@ class Reach:
                 return True
         for match in BARE_WRITE.finditer(code):
             name = match.group("name")
-            if re.search(r"\b(?:let|var)\s+" + re.escape(name) + r"\b", body):
+            if name in body and _local_decl_re(name).search(body):
                 continue  # a local of this body, not the view's property
             if self.property_writes(own_kind, self.key, name, True):
                 return True
@@ -529,14 +752,18 @@ class Reach:
         return False
 
 
-def scan(root: str) -> dict[str, list[tuple[int, str, str]]]:
-    """{file: [(line, hook, text)]}, each line once, under the first hook that reaches it."""
-    tree = Tree(root)
-    hits: dict[str, dict[int, tuple[str, str]]] = {}
-    for rel, text in sorted(tree.text.items()):
-        if not any(word in text for word in TRIGGERS):
-            continue
-        for kind, label, pattern in HOOKS:
+_SCAN_TREE: Tree | None = None
+
+
+def _scan_rels_chunk(rels: list[str]) -> list[tuple[str, int, str, str]]:
+    tree = _SCAN_TREE
+    assert tree is not None
+    out: list[tuple[str, int, str, str]] = []
+    for rel in rels:
+        text = tree.text[rel]
+        for (kind, label, pattern), (guard_a, guard_b) in zip(HOOKS, _HOOK_GUARDS):
+            if guard_a not in text or guard_b not in text:
+                continue
             for match in pattern.finditer(text):
                 # A line comment that quotes a declaration is not one.
                 if "//" in text[text.rfind("\n", 0, match.start()) + 1:match.start()]:
@@ -546,8 +773,44 @@ def scan(root: str) -> dict[str, list[tuple[int, str, str]]]:
                 if span is None or not name:
                     continue
                 key = (module_of(rel), name)
+                hook_name = f"{name}.{label}"
                 for file, line, raw in Reach(tree, key, kind).writes(rel, span[0], span[1], 1):
-                    hits.setdefault(file, {}).setdefault(line, (f"{name}.{label}", raw))
+                    out.append((file, line, hook_name, raw))
+    return out
+
+
+def scan(root: str) -> dict[str, list[tuple[int, str, str]]]:
+    """{file: [(line, hook, text)]}, each line once, under the first hook that reaches it."""
+    global _SCAN_TREE
+    tree = Tree(root)
+    trigger_rels = sorted(tree._trigger_rels)
+    hits: dict[str, dict[int, tuple[str, str]]] = {}
+    if not trigger_rels:
+        return {}
+    workers = min(os.cpu_count() or 1, 8)
+    prev_tree = _SCAN_TREE
+    _SCAN_TREE = tree
+    try:
+        if (
+            len(trigger_rels) >= 32
+            and workers >= 2
+            and getattr(sys.modules.get(__name__), "_scan_rels_chunk", None) is _scan_rels_chunk
+            and threading.active_count() == 1
+        ):
+            batch = max(8, (len(trigger_rels) + workers * 4 - 1) // (workers * 4))
+            chunks = [trigger_rels[i:i + batch] for i in range(0, len(trigger_rels), batch)]
+            with _managed_fork_pool(workers) as pool:
+                if pool is not None:
+                    parts = pool.map(_scan_rels_chunk, chunks)
+                else:
+                    parts = [_scan_rels_chunk(trigger_rels)]
+        else:
+            parts = [_scan_rels_chunk(trigger_rels)]
+    finally:
+        _SCAN_TREE = prev_tree
+    for part in parts:
+        for file, line, hook_name, raw in part:
+            hits.setdefault(file, {}).setdefault(line, (hook_name, raw))
     return {rel: [(line, *found[line]) for line in sorted(found)] for rel, found in sorted(hits.items())}
 
 

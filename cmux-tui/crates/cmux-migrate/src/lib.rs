@@ -33,3 +33,11 @@ pub mod report;
 pub mod sources;
 
 pub use plan::{Carry, CarryKind, MachineConfig, Plan, Project, Repo, Source, SourceKind, Step};
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn lean_plan_and_machine_name_work_without_sqlite() {
+        assert_eq!(crate::plan::machine_name("My Repo!"), "my-repo");
+    }
+}

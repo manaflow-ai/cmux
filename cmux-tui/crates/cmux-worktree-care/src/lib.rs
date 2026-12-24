@@ -8,6 +8,8 @@
 //!   given folders, and its facts (branch, HEAD, changes, unpushed commits,
 //!   last activity, bytes, ignored build output).
 //! - [`owner`]: the session `wt new` recorded as a worktree's owner.
+//! - [`made`]: whether cmux made a worktree: the only ones an automatic pass
+//!   acts on.
 //! - [`policy`]: a verdict per worktree from those facts, the sessions that
 //!   use it, the programs registered as working in it and how full its disk is: kept (in use,
 //!   recent, or unsafe to archive) or reclaimed (finished, idle and pushed,
@@ -19,7 +21,7 @@
 //!   manifest in the archive store. Then the folder goes.
 //! - [`restore`]: the worktree back from its manifest, files, index and
 //!   sparse patterns as they were.
-//! - [`cold`]: a cold folder removed only once a cloud copy is verified by
+//! - `cold` (`cold` feature): a cold folder removed only once a cloud copy is verified by
 //!   content hash to hold every byte, and brought back byte for byte the
 //!   moment something needs it.
 //!
@@ -33,6 +35,7 @@ pub mod budget;
 pub mod caches;
 pub mod care;
 mod clones;
+#[cfg(feature = "cold")]
 pub mod cold;
 pub mod disk;
 mod external;
@@ -40,6 +43,7 @@ mod finished_memo;
 mod git;
 pub mod inventory;
 pub mod ledger;
+pub mod made;
 pub mod never_delete;
 pub mod owner;
 mod park;
@@ -49,6 +53,7 @@ pub mod paused_clean_apply;
 mod paused_clean_worktrees;
 pub mod policy;
 pub mod procs;
+mod repository_boundary;
 pub mod restore;
 pub mod schedule;
 pub mod store;

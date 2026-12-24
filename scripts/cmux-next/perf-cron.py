@@ -2663,7 +2663,7 @@ def bench_host(state, cur, t, host_whys=None):
     return min(hosts, key=rank)
 
 
-def give_up_host(state, t):
+def give_up_host(state, t, refusal_feed_missing=False):
     """End the pin of the measurement in flight when its host took none of its parts for HOST_WAIT_HOURS since the
     first request to it (cur['host_asked_since'], cleared by every Mac part result), or when the fleet check reported
     the host offline. A tip measurement goes on on any idle measure host; a bisect step ends ('waited': no skip, its
@@ -2678,7 +2678,8 @@ def give_up_host(state, t):
     asked = parse_iso(cur.get("host_asked_since") or None)
     offline = host_unreachable(state, host, t)
     wait = host_wait_hours(cur, t)
-    if not offline and not (asked and hours_between(asked, t) > wait):
+    refused_feed_bound = refusal_feed_missing and host_refused_long(cur, t)
+    if not offline and not (refused_feed_bound or (asked and hours_between(asked, t) > wait)):
         return None
     why = f"{host} is offline" if offline else f"{host} took no part for {round(wait, 1):g} h" + refused_note(cur, t)
     if not offline:
@@ -2856,8 +2857,10 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     drop_dead_measurement(state, t, measurable)
     if state.get("current"):
         note_host_refusal(state["current"], host_whys, t)
+    stale_refused_pin = bool(controller_route and host_whys is None and state.get("current")
+                             and state["current"].get("host") and host_refused_long(state["current"], t))
     no_host = no_host_for_tip(state, t)
-    give_up_host(state, t)
+    give_up_host(state, t, refusal_feed_missing=stale_refused_pin)
     superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts,
                                                                 side_route=side_route, controller_done=controller_done)
     cur = state.get("current")
@@ -2905,7 +2908,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # Any bench host, not only BENCH_WORKER (bench_host). 2026-12-03 01:18Z to 10:37Z no perf-cron Mac job ran: an
     # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
     # idle (hq#47805).
-    bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
+    bench = None if stale_refused_pin else (bench_host(state, cur, t, host_whys) if github_busy and fleet else None)
     # When the hosts feed reads the best bench host as refusing the step now (HOST_REFUSING_WHYS: drained, claim
     # paused, no room, offline...), "only on the bench host" runs no part anywhere, and no_host_for_tip ends the tip's
     # Mac parts HOST_WAIT_HOURS later, tip after tip. On the controller route the part goes unpinned instead: the
@@ -2913,8 +2916,8 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # foreground job (perf_cron.go), so it still takes no Mac from the waiting build. 2026-12-07 to 12-09:
     # the one bench worker read "claim paused" (drained) while a nightly waited for a Mac at every tick; no Mac part
     # ran, and the memory-agents rows went stale.
-    bench_refusing = bool(bench) and controller_route and host_whys is not None and \
-        host_whys.get(bench) in HOST_REFUSING_WHYS
+    bench_refusing = stale_refused_pin or (bool(bench) and controller_route and host_whys is not None and
+                                           host_whys.get(bench) in HOST_REFUSING_WHYS)
     if bench_refusing:
         bench = None
     bench_only = bool(bench)
@@ -2922,7 +2925,12 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
         cur["bench_asked"] = bench  # note_host_refusal reads the host asked
     else:
         cur.pop("bench_asked", None)
-    if github_busy and fleet and not bench_only and not bench_refusing:
+    # When the public hosts feed is unavailable there is no safe worker name to pin in the request.  The
+    # controller route can still place an unpinned request on any idle measure worker, so keep the Mac part
+    # moving instead of treating an unread feed as a busy bench.  This is deliberately limited to the controller
+    # route and a missing worker list.  A readable feed with no eligible bench worker keeps the existing wait.
+    unpinned_controller = controller_route and not BENCH_HOSTS and host_whys is None
+    if github_busy and fleet and not bench_only and not bench_refusing and not unpinned_controller:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
         cur.setdefault("host_asked_since", iso(t))  # ...but it counts for give_up_host (the bench host) and no_host_for_tip
@@ -3036,8 +3044,8 @@ def host_whys_from(raw):
 
 
 def controller_hosts_feed(url=None, timeout=10):
-    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer): then
-    nothing changes, tip_pin_host pins and give_up_host waits as before."""
+    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer).
+    Callers keep existing host state on a missing feed; an unpinned controller request may still proceed."""
     try:
         return http_json(url or os.environ.get("PERF_CRON_HOSTS_URL") or CONTROLLER_HOSTS_URL, timeout=timeout)
     except (OSError, ValueError, urllib.error.URLError) as error:
@@ -6168,6 +6176,12 @@ def body_hash(body):
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
+def controller_pool_full(result):
+    """Whether a controller yield says the Linux pool could not queue the step."""
+    return result.get("state") == "yielded" and any(
+        str(line).startswith("not queued") for line in result.get("tail") or [])
+
+
 def refresh_issue_body(repo, state, now):
     """Rewrite the open issue's body when it no longer matches the state (a tick that finished no part: the Mac route
     or bench status changed), and close it when no confirmed regression is open, no baseline restart is unseen
@@ -6220,7 +6234,7 @@ def record_part(cur, part, result, run_url, t=None):
         # (linux_route), and no yield of the part, so the runner job is the last try before yielded_out (review of
         # cmux#48328: three such answers ended the part yielded_out and the runner never ran it).
         ask["answered_at"] = iso(t or now_utc())
-        if any(str(line).startswith("not queued") for line in result.get("tail") or []):
+        if controller_pool_full(result):
             ask["not_queued"] = True  # the pool is full (LINUX_POOL_FULL_MINUTES): linux_route sends it to the runner
             cur["linux_not_queued_at"] = ask["answered_at"]
         entry = dict(cur["parts"].get(part) or {"yields": 0})
@@ -6414,7 +6428,8 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
 def store_side(state, part, part_dir, run_url, t):
     """Store a side ask's answer (side_linux_pick): a done part's rows at the side SHA (store_part_rows, state
     ['part_rows'] and ['part_stored']); the measurement in flight is not touched. Its ask ends either way (a failed or
-    yielded answer is asked again in a later tick, LINUX_REQUESTS_MAX per tip). Each answer also notes its outcome
+    yielded answer is asked again in a later tick, LINUX_REQUESTS_MAX per tip; a pool-full yield does not consume an
+    attempt). Each answer also notes its outcome
     (note_part_outcomes, at the side SHA), as the measurement's own parts do: before, a failed side answer left
     state['part_outcomes'] with the part's older outcome and NOW read no reason. Whether PART_DIR held a side answer."""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
@@ -6438,6 +6453,8 @@ def store_side(state, part, part_dir, run_url, t):
             entry["timed_out"] = True
         note_part_outcomes(state, shim, part, entry, report, result.get("worker"), t)
     if result.get("state") != "done":
+        if controller_pool_full(result):
+            ask["tries"] = max(int(ask.get("tries") or 1) - 1, 0)
         outcome(result.get("state"))
         print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: {result.get('state')}; asked again later")
         return True
@@ -7129,7 +7146,8 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     Mac parts left (its Mac pass keeps its host and its state), TIP is newer than it, the controller route is on and
     TIP has LINUX_SCRIPT; up to SIDE_ASKS_MAX side asks in their answer windows at once (linux_answer_minutes), each of
     another part (the controller runs that many Linux steps at once), one new ask per call, at most LINUX_REQUESTS_MAX
-    per part and tip; the part's newest stored rows are not at TIP and older
+    counted attempts per part and tip (a pool-full yield does not count); the part's newest stored rows are not at TIP
+    and older
     than SIDE_STALE_HOURS (oldest first, a part with none last, the shortest job on a tie).
 
     2026-11-28: tip cdf458ee held the Mac with 19 Mac parts on cmux20-bench from 10:25Z, its Linux parts done; a Linux

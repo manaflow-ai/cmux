@@ -323,6 +323,38 @@ fn only_the_named_phone_is_trusted() {
 
 const MAC: &str = "com.cmuxterm.app.debug.pair.fast.v1";
 const PHONE: &str = "dev.cmux.mobile.pair-fast-v1";
+const ANDROID_PHONE: &str = "dev.cmux.android.tpair_fast_v1";
+
+#[test]
+fn android_claims_have_the_same_admission_checks() {
+    let tag = default_auto();
+    let request = Some(ANDROID_PHONE);
+    assert!(!approve("phone", request, tag.as_deref(), "user-1", Some("other")));
+    assert!(!approve("phone", request, tag.as_deref(), "user-1", None));
+    for off in [
+        auto(MAC, Some("pair-fast-v1"), None, false),
+        auto(MAC, Some("pair-fast-v1"), Some("1"), true),
+    ] {
+        assert!(!approve("phone", request, off.as_deref(), "user-1", Some("user-1")));
+    }
+    for suffix in [
+        "",
+        "_bad",
+        "bad_",
+        "a__b",
+        "a.b",
+        "Mixed",
+        "prod",
+        "dev",
+        "default",
+        "demo",
+        "android_parity",
+        &"a".repeat(65),
+    ] {
+        let invalid = format!("dev.cmux.android.t{suffix}");
+        assert!(!asks_quietly("phone", Some(&invalid), None));
+    }
+}
 
 /// Swift's `auto(bundleID:tag:environment:debugBuild:)`: BuildIdentity's kind is `dev` for a debug bundle.
 fn auto(
@@ -361,6 +393,7 @@ fn the_same_tags_phone_of_the_signed_in_user_pairs_without_the_prompt() {
         "user-1",
         Some("user-1")
     ));
+    assert!(approve("phone", Some(ANDROID_PHONE), tag.as_deref(), "user-1", Some("user-1")));
 }
 
 #[test]
@@ -384,6 +417,12 @@ fn another_tag_or_app_is_asked() {
         Some("com.cmux.app"),
         Some("dev.cmux.app.beta"),
         Some("com.cmux.app.pair-fast-v1"),
+        Some("dev.cmux.android.tother_tag"),
+        Some("dev.cmux.android.tpair_fast_v10"),
+        Some("dev.cmux.android.tpair__fast_v1"),
+        Some("dev.cmux.android.tPair_fast_v1"),
+        Some("dev.cmux.android.tdev"),
+        Some("dev.cmux.android.tandroid_parity"),
         Some(""),
         None,
     ] {
@@ -399,6 +438,7 @@ fn a_machine_is_asked() {
     let tag = default_auto();
     assert!(!approve("mac", Some(PHONE), tag.as_deref(), "user-1", Some("user-1")));
     assert!(!approve("linux", Some(PHONE), tag.as_deref(), "user-1", Some("user-1")));
+    assert!(!approve("mac", Some(ANDROID_PHONE), tag.as_deref(), "user-1", Some("user-1")));
 }
 
 #[test]
@@ -436,6 +476,8 @@ fn approve_first_keeps_the_prompt() {
 #[test]
 fn another_builds_dev_phone_asks_quietly() {
     assert!(asks_quietly("phone", Some(PHONE), Some("cu-all")));
+    assert!(asks_quietly("phone", Some(ANDROID_PHONE), Some("cu-all")));
+    assert!(asks_quietly("phone", Some(ANDROID_PHONE), None));
     assert!(asks_quietly("phone", Some(PHONE), None));
     assert!(!asks_quietly("phone", Some(PHONE), Some("pair-fast-v1")));
     for bundle_id in
@@ -481,6 +523,7 @@ fn a_quiet_request_never_auto_approves() {
     let other = auto("com.cmuxterm.app.debug.cu.all", Some("cu-all"), None, true);
     assert!(asks_quietly("phone", Some(PHONE), other.as_deref()));
     assert!(!approve("phone", Some(PHONE), other.as_deref(), "user-1", Some("user-1")));
+    assert!(!approve("phone", Some(ANDROID_PHONE), other.as_deref(), "user-1", Some("user-1")));
     assert!(asks_quietly("phone", Some(PHONE), None));
     let tag = default_auto();
     assert!(approve("phone", Some(PHONE), tag.as_deref(), "user-1", Some("user-1")));

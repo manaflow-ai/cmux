@@ -67,6 +67,7 @@ members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -177,6 +178,8 @@ members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
@@ -291,6 +294,7 @@ default-members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -378,6 +382,8 @@ default-members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
@@ -529,6 +535,7 @@ cmux-migrate = { path = "crates/cmux-migrate" }
 cmux-browser-import = { path = "crates/cmux-browser-import" }
 cmux-browser-sync = { path = "crates/cmux-browser-sync" }
 cmux-classic-import = { path = "crates/cmux-classic-import" }
+cmux-install-import = { path = "crates/cmux-install-import" }
 cmux-presence = { path = "crates/cmux-presence" }
 cmux-feed-core = { path = "crates/cmux-feed-core" }
 cmux-layout-reducer = { path = "crates/cmux-layout-reducer" }
@@ -837,6 +844,19 @@ codegen-units = 16
 [profile.release.build-override]
 strip = false
 
+# External dependencies carry no DWARF line tables even when a channel exports
+# CARGO_PROFILE_RELEASE_DEBUG=line-tables-only for Sentry dSYM symbolication
+# (matching [profile.dev.package."*"] below). Workspace crates still emit line
+# tables for crash symbolication while all ~450+ third-party dependency crates
+# share identical kache/sccache keys across local dev, fill-kache, nightly, RC,
+# and Release builds (and cut dsymutil link time).
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+
 [profile.release.package.cmux-tui]
 opt-level = "z"
 codegen-units = 1
@@ -939,9 +959,19 @@ strip = false
 [profile.test.build-override]
 strip = false
 
+# External dependencies are never built incrementally by Cargo, yet Cargo's default
+# dev codegen-units flips between 256 (CARGO_INCREMENTAL=1/unset on dev boxes) and
+# 16 (CARGO_INCREMENTAL=0 under kache/sccache in CI and fill-kache). Pinning 16 on
+# external dependencies aligns kache/sccache keys across local dev, fill-kache, and
+# CI while workspace crates keep 256 for fast incremental edits.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+codegen-units = 16
 
 # acpmux's own code does not make its tests faster when optimized (rbx,
 # 2026-10-17: cargo nextest -p acpmux 16.2 s at opt-level 1, 16.5 s at 0), but
@@ -1062,9 +1092,6 @@ opt-level = 0
 [profile.dev.package."find-msvc-tools"]
 opt-level = 0
 
-[profile.dev.package."fs_extra"]
-opt-level = 0
-
 [profile.dev.package."futures-macro"]
 opt-level = 0
 
@@ -1080,7 +1107,7 @@ opt-level = 0
 [profile.dev.package."iroh-metrics-derive"]
 opt-level = 0
 
-[profile.dev.package."itertools@0.13.0"]
+[profile.dev.package."itertools@0.13"]
 opt-level = 0
 
 [profile.dev.package."jobserver"]
@@ -1140,7 +1167,7 @@ opt-level = 0
 [profile.dev.package."rustversion"]
 opt-level = 0
 
-[profile.dev.package."schemars@0.8.22"]
+[profile.dev.package."schemars@0.8"]
 opt-level = 0
 
 [profile.dev.package."schemars_derive"]
@@ -1167,7 +1194,7 @@ opt-level = 0
 [profile.dev.package."strum_macros"]
 opt-level = 0
 
-[profile.dev.package."syn@3.0.6"]
+[profile.dev.package."syn@3.0"]
 opt-level = 0
 
 [profile.dev.package."synstructure"]
@@ -1182,10 +1209,10 @@ opt-level = 0
 [profile.dev.package."tokio-macros"]
 opt-level = 0
 
-[profile.dev.package."toml_datetime@1.1.1+spec-1.1.0"]
+[profile.dev.package."toml_datetime@1.1"]
 opt-level = 0
 
-[profile.dev.package."toml_edit@0.25.13+spec-1.1.0"]
+[profile.dev.package."toml_edit@0.25"]
 opt-level = 0
 
 [profile.dev.package."toml_parser"]
@@ -1224,9 +1251,6 @@ opt-level = 0
 [profile.dev.package."wasm-bindgen-macro-support"]
 opt-level = 0
 
-[profile.dev.package."winnow@1.0.4"]
-opt-level = 0
-
 [profile.dev.package."yoke-derive"]
 opt-level = 0
 
@@ -1261,12 +1285,34 @@ strip = false
 [profile.fast-test.package."*"]
 opt-level = 0
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
 
 # Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
 # SQLite compaction tests stay well within nextest timeouts. Version-qualify
-# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0.6"].
+# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0"].
 [profile.fast-test.package."syn@2"]
 opt-level = 1
 
 [profile.fast-test.package.libsqlite3-sys]
 opt-level = 1
+
+# Keep hot crypto, compression, regex, and JSON dependencies optimized at -O2
+# so simulation, protocol, and daemon tests stay fast while the remaining
+# third-party crates compile at opt-level 0.
+[profile.fast-test.package.blake3]
+opt-level = 2
+
+[profile.fast-test.package.zstd-sys]
+opt-level = 2
+
+[profile.fast-test.package.regex-automata]
+opt-level = 2
+
+[profile.fast-test.package.serde_json]
+opt-level = 2
+
+[profile.fast-test.package.sha2]
+opt-level = 2

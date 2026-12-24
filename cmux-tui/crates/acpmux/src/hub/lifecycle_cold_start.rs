@@ -422,7 +422,7 @@ impl Hub {
                 }
                 return Err(super::shutdown::shutting_down_error());
             }
-            *slot = Some(child.clone());
+            session.set_child(&mut slot, child.clone());
         }
         // A new harness runs none of the background subagents of one it replaced.
         self.end_background_subagents(session);
@@ -485,13 +485,7 @@ impl Hub {
         let supports_resume = init
             .pointer("/agentCapabilities/sessionCapabilities/resume")
             .is_some_and(|v| !v.is_null());
-        let steering = init
-            .get("_meta")
-            .and_then(|m| m.get("steering"))
-            .and_then(|s| s.get("supported"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        session.steering.store(steering, Ordering::SeqCst);
+        let steering = super::steer_end::record_init_steering(session, &init);
         {
             let mut m = session.meta.lock().unwrap();
             m.agent_info = init.get("agentInfo").cloned();
@@ -596,11 +590,11 @@ impl Hub {
         let codex_answer = session.codex_answer.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // What the user had chosen before; replayed after load or new.
         let saved = session.meta();
+        let (id, ca) = (&session.id, &codex_answer);
         // A fresh OpenCode fork: its own agent forks the chat's agent session now
         // (`fork_own_process.rs`). One that fails starts a new session fed the fork's transcript.
         let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
-            let mut params =
-                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             self.fork_in_own_process(session, &child, params).await
         } else {
@@ -657,15 +651,8 @@ impl Hub {
                 if shows_replay && used_load {
                     super::load_history::collect(session);
                 }
-                let mut params = self.acp_params(
-                    &session.id,
-                    &meta,
-                    profile,
-                    Some(&sid),
-                    &child,
-                    &codex_answer,
-                    &init,
-                );
+                let mut params =
+                    self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init).await;
                 attach_cloud_v2_chat_id(&mut params, &session.id, &family);
                 session.loading.store(true, Ordering::SeqCst);
                 let res = if use_resume {
@@ -736,8 +723,7 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let mut params =
-                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);

@@ -306,7 +306,11 @@ impl Hub {
         // Make sure the child is up so its option list is known, then map
         // portable names (effort) onto the harness's own id.
         let _ = self.child_for(session).await?;
-        let config_id = resolve_config_id(&session.meta(), config_id);
+        let (config_id, value) = if crate::web_modes::speed_id(config_id) {
+            super::super::meta_fast::speed_pick(&session.meta(), config_id, &value)?
+        } else {
+            (resolve_config_id(&session.meta(), config_id), value)
+        };
         let config_id = config_id.as_str();
         // A model the option does not list exactly, as the catalog names it (`model_alias.rs`).
         let value = match value.as_str() {
@@ -537,12 +541,7 @@ impl Hub {
     }
 }
 
-/// Returns the `"model"` config option from a session's `config_options` array, if present.
-fn model_config_option(config_options: Option<&Value>) -> Option<&Value> {
-    config_options
-        .and_then(Value::as_array)
-        .and_then(|opts| opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model")))
-}
+use super::super::model_options::model_config_option;
 
 #[cfg(all(test, acpmux_tests_hub))]
 mod controls_tests {

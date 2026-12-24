@@ -128,6 +128,8 @@ on:
       - "schemas/tab-selection/vectors.json"
       - "schemas/tab-side-rules/vectors.json"
       - "schemas/tab-strip-commands/vectors.json"
+      - "schemas/terminal-size-claim/table.json"
+      - "schemas/terminal-sizing/fixtures.json"
       - "schemas/theme/slots.json"
       - "schemas/theme/theme-ink-vectors.json"
       - "schemas/theme/theme-sides.json"
@@ -154,6 +156,7 @@ on:
       - "skills/cmux-customization/references/local-app-views.md"
       - "skills/cmux-customization/templates/**"
       - "skills/cmux-extension-author/**"
+      - "skills/cmux-native-pane/SKILL.md"
       - "skills/cmux-settings/SKILL.md"
       - "tests/fixtures/iroh/relay-minter-request-v1.json"
       - "tests/test_needs_verdict.py"
@@ -167,6 +170,7 @@ on:
       - "docs/posthog/chief-product-analytics.md"
       - "mux/packages/brain/conformance/README.md"
       - "skills/cmux-customization/references/local-app-views.md"
+      - "skills/cmux-native-pane/SKILL.md"
       - "skills/cmux-settings/SKILL.md"
       - "Native/OptChat/chief-kernel/src/turn_checks.md"
       - "Native/OptChat/optchat-chief/skills/agent-harnesses/SKILL.md"
@@ -253,6 +257,7 @@ on:
       - "cmux-tui/build-support/notices/texts/madsmtm-objc2-8852b424193c/LICENSE.md"
       - "cmux-tui/build-support/notices/texts/madsmtm-objc2-8d214f547736/LICENSE.md"
       - "cmux-tui/build-support/notices/texts/madsmtm-objc2-b4167b582b2f/LICENSE.md"
+      - "cmux-tui/build-support/notices/texts/madsmtm-objc2-d7d2fa23ceaa/LICENSE.md"
       - "cmux-tui/build-support/notices/texts/wez-wezterm-d5ca5509b95e/LICENSE.md"
       - "cmux-tui/build-support/notices/texts/wez-wezterm-edeae72b5fc5/LICENSE.md"
       - "cmux-tui/crates/acpmux/README.md"
@@ -278,7 +283,6 @@ on:
       - "cmux-tui/crates/acpmux/docs/tool-permission-rules.md"
       - "cmux-tui/crates/acpmux/docs/tool-placement.md"
       - "cmux-tui/crates/acpmux/skills/agents/SKILL.md"
-      - "cmux-tui/crates/acpmux/skills/cmux-chat/SKILL.md"
       - "cmux-tui/crates/acpmux/skills/cmux-quota/SKILL.md"
       - "cmux-tui/crates/acpmux/skills/cmux-rich-output/SKILL.md"
       - "cmux-tui/crates/acpmux/skills/cmux-sudo/SKILL.md"
@@ -407,7 +411,7 @@ jobs:
     # Only where a root job below would run on this event: with full-ci (or CI_LAND_FULL_PER_PR, which runs the full
     # tier on ready-to-land); otherwise those jobs skip anyway and this job's runner decides nothing.
     if: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['rust-workspaces/full-carry'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || fromJSON(vars.CI_LINUX_SPLIT || '{}')['rust-workspaces/full-carry'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     env:
       GH_HTTP_DEADLINE_S: "120"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -555,18 +559,28 @@ jobs:
   reads:
     name: workspaces reading a changed file
     if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft != true && (startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['rust-workspaces/reads'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || fromJSON(vars.CI_LINUX_SPLIT || '{}')['rust-workspaces/reads'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       hit: ${{ steps.reads.outputs.hit }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          path: .ci-sparse/rust-workspaces-reads
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/rust-workspaces.toml
+            /.github/scripts/rust-workspaces.py
+            Cargo.toml
+            *.rs
 
       - name: Plan the workspaces that read a changed file
         id: reads
+        working-directory: .ci-sparse/rust-workspaces-reads
         run: |
           base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
           jobs=$(python3 .github/scripts/rust-workspaces.py plan --base "$base" --reads-only)
@@ -629,17 +643,60 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &rust-plan-sparse |
+            /*
+            !/Packages/
+            !/Sources/
+            !/Resources/
+            !/Assets.xcassets/
+            !/docs/
+            !/plans/
+            !/web/
+            !/webviews/
+            !/art/
+            !/design/
+            !/experiments/
+            !/ios/
+            !/backend/
+            !/agent-chat/
+            !/mux/
+            !/vendor/
+            !/tests/
+            !/tests_v2/
+            !/Examples/
+            !/release-notes/
+            !/cmux-next-ios/verify/
+            !/cmux-next-ios/FlowSuite/
+            !/cmux-next-ios/CmuxMobileKit/
+            !/cmux-next-ios/AppStoreReview/
+            !/cmux-next-ios/UITests/
+            !/cmux-next-ios/AppIcons/
+            !/cmux-next-android/
+            !/examples/looks/
+            !/schemas/
+            !/evals/
+            !/cloud-ts/
+            !/first-party-apps/
+            /first-party-apps/cloud/server/
+            Cargo.toml
+            Cargo.lock
+            rust-toolchain
+            rust-toolchain.toml
+            *.rs
 
       # A cmux-runner-pool VM checks out from its local git mirror (/var/lib/cmux-git) instead, as
       # cmux-next-fast-gates.yml does: actions/checkout's blob:none fetch borrowing the mirror copies ~3 GB of
       # promisor objects (50-140 s of each light job's 1.5-3 min in 2026-11-25 step timings). Unfiltered, the
-      # fetch sends only what the mirror lacks: the same commit (depth 2) (the whole tree). Other runners keep the action.
+      # fetch sends only what the mirror lacks: the same commit (depth 2) (the sparse plan tree). Other runners keep the action.
       - name: "Pool mirror: Checkout"
         if: ${{ github.event_name == 'pull_request' && startsWith(runner.name, 'cmux-runner-pool-') }}
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ''
+          SPARSE: *rust-plan-sparse
         run: |
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
@@ -757,14 +814,19 @@ jobs:
             BASE_SHA=""
           fi
           if [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
-            # A slow link once stalled this fetch and the fallback linted every crate,
-            # turning old debt in untouched crates into this PR's red. Retry first.
-            fetched=""
-            for attempt in 1 2 3; do
-              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
-              sleep $((attempt * 5))
-            done
-            [[ -n "$fetched" ]] || echo "::warning::could not fetch $BASE_SHA; planning every workspace after 3 tries"
+            # fetch-depth: 2 already fetched HEAD^1 on pull requests and single-commit pushes; only fetch when missing.
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              # A slow link once stalled this fetch and the fallback linted every crate,
+              # turning old debt in untouched crates into this PR's red. Retry first.
+              filter_args=()
+              [[ "${RUNNER_NAME:-}" == cmux-runner-pool-* ]] || filter_args=(--filter=blob:none)
+              fetched=""
+              for attempt in 1 2 3; do
+                if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules --no-tags --depth=1 "${filter_args[@]}" origin "$BASE_SHA"; then fetched=1; break; fi
+                sleep $((attempt * 5))
+              done
+              [[ -n "$fetched" ]] || echo "::warning::could not fetch $BASE_SHA; planning every workspace after 3 tries"
+            fi
           fi
           echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
 
@@ -1006,7 +1068,8 @@ jobs:
     # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next post-merge batch runs it. The head
     # handed to land runs it, as plan and workspace above do.
     if: ${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event_name == 'pull_request' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && (((!cancelled()) && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) || needs.reads.outputs.hit == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['rust-workspaces/summary'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # This verdict only consumes needs results and receipt outputs. Avoid queueing a shell-only gate behind builds.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || fromJSON(vars.CI_LINUX_SPLIT || '{}')['rust-workspaces/summary'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # head_tier.py reads through gh_http: give up inside timeout-minutes

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 #[cfg(unix)]
 mod agent_activity;
+mod agent_hook_delivery;
 mod agent_hook_fences;
 mod agent_hook_retry;
 #[cfg(unix)]
@@ -133,6 +134,7 @@ mod window_record_put_subjects;
 pub(crate) mod workspace_close_cost;
 #[cfg(unix)]
 mod workspace_close_time;
+mod workspace_label;
 mod workspace_materialize;
 #[cfg(unix)]
 mod workspace_registry_stress;

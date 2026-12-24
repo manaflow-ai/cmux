@@ -150,7 +150,7 @@ jobs:
     # The run's router mints GLAEDA_ROUTE_APP_KEY tokens for GitHub API reads only (no signing or release
     # secret). Fork pull requests stay on hosted Ubuntu. Trusted internal pull requests use the one-job JIT
     # runner to avoid the owned-pool admission tail; non-PR events keep the base's persistent light runner.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4') || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: root PR router runs hosted so PRs never wait behind the shared pool
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # head_tier.py reads through gh_http: give up inside timeout-minutes
@@ -215,31 +215,31 @@ jobs:
       # it (" admission cli-product ... "); every other job takes the retry runner.
       macos_pr_owned_jobs: ${{ steps.macos-pool.outputs.owned_jobs }}
       # Set only when the pool is persistent and CI_OWNED_POOL_SLOTS gives it
-      # a root count: glaeda-root-<class>-xcode-<version>, the one runner per
+      # a root count (pr_runner_pool.py root label), the one runner per
       # mini that takes a canonical-root job. The root jobs in
       # macos_pr_owned_jobs (admission, cli-product) take it in
       # place of the pool label, on attempt 1 and after a refusal.
       macos_pr_root_runner: ${{ steps.macos-pool.outputs.root_runner }}
       # Set only beside a root runner, when the pool has machines beyond its
-      # root runners: glaeda-side-<class>-xcode-<version>, the minis' other
+      # root runners (pr_runner_pool.py side label), the minis' other
       # runners. The side lanes in macos_pr_owned_jobs (remote-daemon,
       # swift-package) take it in place of the pool label, so they never hold
       # a root runner.
       macos_pr_side_runner: ${{ steps.macos-pool.outputs.side_runner }}
       # Set only when some side lanes take the light minis' idle side runners
-      # (pr_runner_pool.light_side_lanes()): glaeda-side-light-xcode-<version>,
+      # (pr_runner_pool.light_side_lanes()): the light pool's side label,
       # which the side lanes in macos_pr_light_side_jobs (" swift-package ")
       # take in place of macos_pr_side_runner, one lane per idle runner.
       macos_pr_light_side_runner: ${{ steps.macos-pool.outputs.light_side_runner }}
       macos_pr_light_side_jobs: ${{ steps.macos-pool.outputs.light_side_jobs }}
       # Set only beside a root runner, when CI_OWNED_POOL_SLOTS gives the gui
-      # label a count: glaeda-gui-<class>-xcode-<version>, the one runner per
+      # label a count (pr_runner_pool.py gui label), the one runner per
       # mini that takes a gui-token job (the mini has one gui token). The
       # gui-token job in macos_pr_owned_jobs (cli-product) takes it in place of
       # the root label, so GitHub never hands a mini a second one to refuse.
       macos_pr_gui_runner: ${{ steps.macos-pool.outputs.gui_runner }}
       # Set only beside a root runner, when the snapshot calls an idle one warm
-      # for this run's merge base: ["<root label>", "glaeda-runner-<name>"],
+      # for this run's merge base: ["<root label>", "<runner label>"],
       # the labels compile admission's attempt 1 takes instead.
       macos_pr_admission_runner: ${{ steps.macos-pool.outputs.admission_runner }}
       # The picker's costs behind that pin (candidates, chosen, predicted),
@@ -519,6 +519,8 @@ jobs:
               echo "Draft pull request whose head only merged the base into a green head; routing nothing (full-ci runs it)."
               BASE_SHA="$MERGE_SHA"
             fi
+            # Use the detector's exact comparison for feature tips, including a green-head delta.
+            export CMUX_WEB_DIFF_BASE="$BASE_SHA"
             # Keep both sides of renames visible to path-based guard routing.
             # A guarded file moved into docs/ must still run its owning checks.
             rm -f ${RUNNER_TEMP}/cmux-ci-base-workflow.yml
@@ -1364,6 +1366,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
@@ -1404,6 +1407,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
           # HEAD^1 is the diff base lint-feature-flags uses to fail an expired
@@ -1450,7 +1454,8 @@ jobs:
 
   ghosttykit-release-check:
     needs: [changes]
-    if: ${{ (!cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) || (needs.changes.result == 'success' && (needs.changes.outputs.ghosttykit_release == 'true')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # A pull request into feat-cmux-next runs ci/steps.d/ghosttykit-release-check.toml in the step-table linux job instead.
+    if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && ((!cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) || (needs.changes.result == 'success' && (needs.changes.outputs.ghosttykit_release == 'true')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
     name: GhosttyKit release check
     permissions:
       contents: read

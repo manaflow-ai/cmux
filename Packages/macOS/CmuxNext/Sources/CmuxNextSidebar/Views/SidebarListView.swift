@@ -450,7 +450,7 @@ final class SidebarListView: NSView {
     override func mouseMoved(with event: NSEvent) { pointerEvent(event) }
     override func mouseEntered(with event: NSEvent) { pointerEvent(event) }
     override func mouseExited(with event: NSEvent) {
-        forgetStillPointer()
+        groupNameClick.flush(now: event.timestamp); forgetStillPointer()
         setHovered(nil)
         hoverCards.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })
         // Onto the row's hover card: rows hold still until the pointer leaves the card too.

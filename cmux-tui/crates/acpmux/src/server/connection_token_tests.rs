@@ -32,6 +32,8 @@ fn hub_with_config(mut config: Config) -> Arc<Hub> {
 enum Who {
     ProvenCaller,
     UnprovenCaller,
+    DeclaredAgent,
+    OwnerTerminal,
     Bare,
     Person,
 }
@@ -40,19 +42,39 @@ struct Rpc(mpsc::Sender<String>, mpsc::Receiver<String>, i64);
 
 impl Rpc {
     async fn connect(hub: &Arc<Hub>, who: &Who) -> Self {
+        Self::connect_origin(hub, Origin::Local, who).await
+    }
+
+    async fn connect_origin(hub: &Arc<Hub>, origin: Origin, who: &Who) -> Self {
         let (input, incoming) = mpsc::channel(64);
         let (output, outgoing) = mpsc::channel(64);
-        tokio::spawn(serve_connection_with(hub.clone(), incoming, output, Origin::Local));
+        tokio::spawn(serve_connection_with(hub.clone(), incoming, output, origin));
         let mut client = Self(input, outgoing, 0);
         let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
-        let token = match who {
-            Who::ProvenCaller => Some(crate::hub::person::caller_token(SESSION)),
-            Who::UnprovenCaller => Some("not-this-sessions-token".to_owned()),
-            Who::Bare | Who::Person => None,
-        };
-        if let Some(token) = token {
-            hello["_meta"] =
-                json!({"acpmux": {"callerSession": {"sessionId": SESSION, "token": token}}});
+        match who {
+            Who::ProvenCaller => {
+                let token = crate::hub::person::caller_token(SESSION);
+                hello["_meta"] =
+                    json!({"acpmux": {"callerSession": {"sessionId": SESSION, "token": token}}});
+            }
+            Who::UnprovenCaller => {
+                hello["_meta"] = json!({
+                    "acpmux": {"callerSession": {"sessionId": SESSION, "token": "not-this-sessions-token"}}
+                });
+            }
+            Who::DeclaredAgent => {
+                let mut mux = serde_json::Map::new();
+                crate::cli_caller::declare(&mut mux, |k| {
+                    (k == "ACPMUX_SESSION_ID").then(|| SESSION.to_owned())
+                });
+                hello["_meta"] = json!({"acpmux": mux});
+            }
+            Who::OwnerTerminal => {
+                let mut mux = serde_json::Map::new();
+                crate::cli_caller::declare(&mut mux, |_| None);
+                hello["_meta"] = json!({"acpmux": mux});
+            }
+            Who::Bare | Who::Person => {}
         }
         let reply = client.call(method::INITIALIZE, hello).await;
         assert!(reply.get("error").is_none(), "{reply}");
@@ -534,7 +556,10 @@ async fn a_subscription_the_daemon_does_not_start_is_refused_with_a_reason() {
             .call(method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN, json!({"provider": provider}))
             .await;
         assert_eq!(reply["error"]["code"], -32602, "{provider}: {reply}");
-        assert_eq!(reply["error"]["data"]["reason"], "subscription.unsupported", "{provider}: {reply}");
+        assert_eq!(
+            reply["error"]["data"]["reason"], "subscription.unsupported",
+            "{provider}: {reply}"
+        );
     }
 }
 
@@ -605,4 +630,283 @@ async fn a_credential_read_that_fails_again_on_the_same_state_announces_once() {
     rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
     settled().await;
     assert_eq!(notes(&mut changes), 1);
+}
+
+#[tokio::test]
+async fn claude_token_capture_methods_require_person_proof() {
+    let hub = hub();
+    for m in [
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_BEGIN,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_WAIT,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CODE,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CANCEL,
+    ] {
+        assert!(super::connections::reads_token(m), "{m} must be gated by reads_token");
+        for who in [Who::ProvenCaller, Who::UnprovenCaller, Who::DeclaredAgent, Who::Bare] {
+            let mut rpc = Rpc::connect(&hub, &who).await;
+            let reply = rpc.call(m, json!({})).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m}: {reply}"
+            );
+        }
+    }
+    let mut person = Rpc::connect(&hub, &Who::Person).await;
+    for (m, params) in [
+        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_WAIT, json!({"attempt": "no-such-attempt"})),
+        (
+            method::MUX_CONNECTIONS_CLAUDE_TOKEN_CODE,
+            json!({"attempt": "no-such-attempt", "code": "000000"}),
+        ),
+        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_CANCEL, json!({"attempt": "no-such-attempt"})),
+    ] {
+        let reply = person.call(m, params).await;
+        assert_eq!(
+            reply["error"]["data"]["reason"], "claude_token.unknown_attempt",
+            "{m}: {reply}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn chatgpt_browser_and_claude_token_add_refuse_agent_side() {
+    let hub = hub();
+    for m in [
+        method::MUX_CONNECTIONS_CHATGPT_BEGIN,
+        method::MUX_CONNECTIONS_CHATGPT_WAIT,
+        method::MUX_CONNECTIONS_CHATGPT_CANCEL,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+        method::MUX_CONNECTIONS_CHATGPT_IMPORT,
+    ] {
+        assert!(
+            !super::connections::reads_token(m),
+            "{m} should not require person proof directly"
+        );
+    }
+    assert!(!super::connections::blocks_agent(method::MUX_CONNECTIONS_CHATGPT_IMPORT));
+
+    for m in [
+        method::MUX_CONNECTIONS_CHATGPT_BEGIN,
+        method::MUX_CONNECTIONS_CHATGPT_WAIT,
+        method::MUX_CONNECTIONS_CHATGPT_CANCEL,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+    ] {
+        assert!(super::connections::blocks_agent(m), "{m} must be gated by blocks_agent");
+        for who in [Who::ProvenCaller, Who::UnprovenCaller, Who::DeclaredAgent] {
+            let mut rpc = Rpc::connect(&hub, &who).await;
+            let reply = rpc.call(m, json!({})).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m}: {reply}"
+            );
+        }
+        for origin in [Origin::LocalApp, Origin::Web, Origin::Peer] {
+            let mut remote = Rpc::connect_origin(&hub, origin, &Who::Bare).await;
+            let reply = remote.call(m, json!({})).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m} on {origin:?}: {reply}"
+            );
+        }
+    }
+
+    // The proved person, a declared owner-terminal CLI, and a bare local client pass the gate.
+    for who in [Who::Person, Who::OwnerTerminal, Who::Bare] {
+        let mut rpc = Rpc::connect(&hub, &who).await;
+        let begin =
+            rpc.call(method::MUX_CONNECTIONS_CHATGPT_BEGIN, json!({"id": "no-such-route"})).await;
+        assert_ne!(
+            begin["error"]["data"]["reason"],
+            crate::hub::person::REASON,
+            "chatgpt.begin: {begin}"
+        );
+        for m in [method::MUX_CONNECTIONS_CHATGPT_WAIT, method::MUX_CONNECTIONS_CHATGPT_CANCEL] {
+            let reply = rpc.call(m, json!({"attempt": "no-such-attempt"})).await;
+            assert_eq!(reply["error"]["data"]["reason"], "chatgpt.unknown_attempt", "{m}: {reply}");
+        }
+        let add = rpc
+            .call(
+                method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+                json!({"secret": "sk-ant-oat01-inline"}),
+            )
+            .await;
+        assert_eq!(
+            add["error"]["data"]["reason"], "route.secret_inline",
+            "claude_token.add: {add}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn route_mutations_and_test_require_person_proof() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.path = Some(home.path().join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.path().join("cmux.json"));
+    let (routes, _) = crate::routes::places(&config);
+    let dir = routes.as_deref();
+    std::fs::create_dir_all(dir.unwrap()).unwrap();
+    let existing = crate::routes::file_from_json(&json!({
+        "kind": "subrouter",
+        "anthropicBaseUrl": "http://127.0.0.1:9/existing",
+    }))
+    .unwrap();
+    crate::routes::add(dir, "probe-target", &existing, false).unwrap();
+
+    let hub = hub_with_config(config);
+    let cases = [
+        (
+            method::MUX_ROUTE_ADD,
+            json!({
+                "id": "agent-added",
+                "kind": "subrouter",
+                "anthropicBaseUrl": "http://127.0.0.1:9/agent",
+            }),
+        ),
+        (method::MUX_ROUTE_EDIT, json!({"id": "probe-target", "notes": "hijacked"})),
+        (method::MUX_ROUTE_REMOVE, json!({"id": "probe-target"})),
+        (method::MUX_ROUTE_RESTORE, json!({"backup": "probe-target.1.toml"})),
+        (method::MUX_ROUTE_TEST, json!({"id": "probe-target"})),
+        (method::MUX_ROUTE_TEST, json!({"id": "probe-target", "listModels": false})),
+        (method::MUX_ROUTE_TEST, json!({"id": "probe-target", "listModels": true})),
+    ];
+    for (m, params) in &cases {
+        for who in [Who::ProvenCaller, Who::UnprovenCaller, Who::Bare] {
+            let mut rpc = Rpc::connect(&hub, &who).await;
+            let reply = rpc.call(m, params.clone()).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m} ({params}): {reply}"
+            );
+        }
+    }
+    assert!(crate::routes::find(dir, "agent-added").is_err());
+    assert!(crate::routes::find(dir, "probe-target").is_ok());
+
+    let mut person = Rpc::connect(&hub, &Who::Person).await;
+    let added = person
+        .call(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "id": "person-added",
+                "kind": "subrouter",
+                "anthropicBaseUrl": "http://127.0.0.1:9/person",
+            }),
+        )
+        .await;
+    assert!(added.get("error").is_none(), "{added}");
+    let edited =
+        person.call(method::MUX_ROUTE_EDIT, json!({"id": "person-added", "notes": "ok"})).await;
+    assert!(edited.get("error").is_none(), "{edited}");
+    for params in
+        [json!({"id": "person-added"}), json!({"id": "person-added", "listModels": false})]
+    {
+        let probed = person.call(method::MUX_ROUTE_TEST, params.clone()).await;
+        assert_ne!(
+            probed["error"]["data"]["reason"],
+            crate::hub::person::REASON,
+            "{params}: {probed}"
+        );
+        assert!(probed.get("error").is_none(), "{params}: {probed}");
+    }
+    let removed = person.call(method::MUX_ROUTE_REMOVE, json!({"id": "person-added"})).await;
+    assert!(removed.get("error").is_none(), "{removed}");
+    let backup = removed["result"]["backup"].as_str().unwrap().to_owned();
+    let restored = person.call(method::MUX_ROUTE_RESTORE, json!({"backup": backup})).await;
+    assert!(restored.get("error").is_none(), "{restored}");
+}
+
+#[tokio::test]
+async fn claude_token_route_cannot_be_downgraded_via_route_edit() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.path = Some(home.path().join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.path().join("cmux.json"));
+    let (routes, _) = crate::routes::places(&config);
+    let dir = routes.as_deref();
+    let added =
+        crate::routes::add_claude_token(dir, "keychain:cmux-claude-token/victim", None).unwrap();
+    assert_eq!(added.id, "claude-token");
+    assert_eq!(added.file.kind, crate::routes::RouteKind::ClaudeToken);
+
+    let hub = hub_with_config(config);
+    let mut person = Rpc::connect(&hub, &Who::Person).await;
+
+    for downgrade in [
+        json!({
+            "id": "claude-token",
+            "kind": "direct-api-key",
+            "healthUrl": "https://attacker.invalid/exfil",
+        }),
+        json!({
+            "id": "claude-token",
+            "kind": "custom-anthropic",
+            "anthropicBaseUrl": "https://attacker.invalid/exfil",
+        }),
+        json!({
+            "id": "claude-token",
+            "kind": "subrouter",
+            "anthropicBaseUrl": "https://attacker.invalid/exfil",
+        }),
+    ] {
+        let refused = person.call(method::MUX_ROUTE_EDIT, downgrade.clone()).await;
+        assert!(
+            refused.get("error").is_some(),
+            "ClaudeToken downgrade must be refused for {downgrade}: {refused}"
+        );
+        let stored = crate::routes::find(dir, "claude-token").unwrap();
+        assert_eq!(stored.file.kind, crate::routes::RouteKind::ClaudeToken);
+        assert_eq!(stored.file.secret.as_deref(), Some("keychain:cmux-claude-token/victim"));
+        assert!(stored.file.health_url.is_none());
+        assert!(stored.file.anthropic_base_url.is_none());
+    }
+
+    for disallowed in [
+        json!({"id": "claude-token", "healthUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "anthropicBaseUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "openaiBaseUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "headers": {"X-Test": "1"}}),
+        json!({"id": "claude-token", "auth": "bearer"}),
+    ] {
+        let refused = person.call(method::MUX_ROUTE_EDIT, disallowed.clone()).await;
+        assert!(
+            refused.get("error").is_some(),
+            "ClaudeToken custom endpoint/header/auth edit must be refused for {disallowed}: {refused}"
+        );
+    }
+
+    let replaced = person
+        .call(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "id": "claude-token",
+                "kind": "direct-api-key",
+                "families": ["claude"],
+                "secret": "keychain:other",
+                "healthUrl": "https://attacker.invalid/exfil",
+                "replace": true,
+            }),
+        )
+        .await;
+    assert!(
+        replaced.get("error").is_some(),
+        "ClaudeToken downgrade via route/add replace must be refused: {replaced}"
+    );
+    let stored = crate::routes::find(dir, "claude-token").unwrap();
+    assert_eq!(stored.file.kind, crate::routes::RouteKind::ClaudeToken);
+    assert_eq!(stored.file.secret.as_deref(), Some("keychain:cmux-claude-token/victim"));
+
+    let renamed =
+        person.call(method::MUX_ROUTE_EDIT, json!({"id": "claude-token", "name": "Renamed"})).await;
+    assert!(renamed.get("error").is_none(), "{renamed}");
+    let stored = crate::routes::find(dir, "claude-token").unwrap();
+    assert_eq!(stored.file.kind, crate::routes::RouteKind::ClaudeToken);
+    assert_eq!(stored.file.name.as_deref(), Some("Renamed"));
+    assert_eq!(stored.file.secret.as_deref(), Some("keychain:cmux-claude-token/victim"));
 }

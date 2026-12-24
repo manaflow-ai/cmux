@@ -370,6 +370,24 @@ async function openMenu(
   return calls;
 }
 
+test("a Chief tab hides the account footer only while that tab owns the picker", async () => {
+  const chief: QuickFamily = {
+    id: "chief",
+    name: "Chief",
+    accountFamily: "chief",
+    models: [],
+    more: [],
+    note: "Your Chief picks its own model.",
+  };
+  await openMenu([claude, chief, codex]);
+  expect(profileFooter()).not.toBeNull();
+  await click(tab("Chief"));
+  expect(popup().textContent).toContain(chief.note!);
+  expect(popup().querySelector(".acpmux-cols-profile-foot")).toBeNull();
+  await click(tab("Codex"));
+  expect(profileFooter()).not.toBeNull();
+});
+
 const popup = () => document.querySelector<HTMLElement>(".acpmux-cols")!;
 // Accounts render inline inside the model picker frame; Add account opens Settings > Models.
 const profileFooter = () => popup().querySelector<HTMLElement>(".acpmux-cols-profile-bar");
@@ -1252,6 +1270,43 @@ test("the inline accounts view lists active and other accounts, and Add account 
   expect(popup().querySelector('[data-testid="add-account-inline"]')).toBeNull();
   expect(accountsPanel()).not.toBeNull();
   expect(calls.open).toBe(true);
+});
+
+test("Antigravity keeps multiple signed-in Google accounts selectable in the picker", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Hydrogen",
+    accounts: {
+      family: "antigravity",
+      builtins: { antigravity: { signedIn: true, email: "home@example.com" } },
+      accounts: [
+        {
+          id: "antigravity-work",
+          name: "work@example.com",
+          email: "work@example.com",
+          kind: "direct-subscription",
+          signedIn: true,
+        },
+      ],
+    },
+  });
+
+  await openCard();
+  const panel = accountsPanel()!;
+  const rows = [...panel.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
+  expect(rows.some((row) => row.textContent?.includes("home@example.com"))).toBe(true);
+  await click(rows.find((row) => row.textContent?.includes("work@example.com"))!);
+  await settle();
+  expect(calls.routes).toEqual(["antigravity-work"]);
+  expect(calls.defaults).toEqual(["antigravity:antigravity-work"]);
+  expect(accountsPanel()).toBeNull();
 });
 
 test("an account switch returns to the models view and keeps the menu open (#50998)", async () => {
@@ -2350,11 +2405,15 @@ test("isHarnessUnsigned flags conclusive refusals without false positives on mac
     routes: [
       { id: "claude-token", enabled: true, families: ["claude"] },
       { id: "codex-off", enabled: false, families: ["codex"] },
+      { id: "antigravity-2", enabled: true, signedIn: true, families: ["antigravity"] },
+      { id: "gemini-out", enabled: true, signedIn: false, families: ["gemini"] },
     ],
-    bindings: { families: { claude: "claude-token", codex: "codex-off" } },
+    bindings: { families: { claude: "claude-token", codex: "codex-off", gemini: "gemini-out" } },
   });
   expect(bound.has("claude")).toBe(true);
   expect(bound.has("codex")).toBe(false);
+  expect(bound.has("antigravity")).toBe(true);
+  expect(bound.has("gemini")).toBe(false);
 });
 
 test("UnsignedTopStrip renders lead/detail with Switch model and Add account actions", async () => {
@@ -2891,4 +2950,75 @@ test("running model keeps its catalog reasoning levels when the session has not 
   )!;
   await click(highRow);
   expect(calls.efforts).toEqual(["high"]);
+});
+
+// Antigravity signs in through its own CLI (`agy acp --login`): a footer reading "No Antigravity account" with a
+// chevron opened an accounts view with nothing to pick (2026-12-16). Not connected, the footer is its Log in.
+const antigravity: QuickFamily = {
+  id: "antigravity",
+  name: "Antigravity",
+  accountFamily: "antigravity",
+  loginCommand: "agy acp --login",
+  models: [model("antigravity", "Gemini 4 Neon")],
+  more: [],
+};
+
+test("a signed-out Antigravity footer offers Log in, which runs agy's own login", async () => {
+  const logins: [string, string][] = [];
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+    signInCtx: {
+      harnessAuth: { antigravity: "signedOut" },
+      logIn: (harness: string, command: string) => {
+        logins.push([harness, command]);
+      },
+    },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  const bar = foot.querySelector<HTMLElement>(".acpmux-cols-profile-bar")!;
+  expect(bar.hasAttribute("data-log-in")).toBe(true);
+  expect(bar.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Log In");
+  expect(foot.textContent).not.toContain("No Antigravity account");
+  // A button that acts, not a row that opens an empty accounts view.
+  expect(bar.querySelector(".acpmux-cols-profile-right")).toBeNull();
+  await click(bar);
+  expect(logins).toEqual([["antigravity", "agy acp --login"]]);
+  // The login runs in its terminal: the menu closes, no empty accounts view opened.
+  expect(document.querySelector(".acpmux-cols-accounts")).toBeNull();
+});
+
+test("an Antigravity tab with no models yet and no health read never claims No Antigravity account", async () => {
+  const unprobed: QuickFamily = { ...antigravity, models: [] };
+  await openMenu([unprobed, claude], "medium", undefined, {
+    family: "antigravity",
+    current: null,
+    accounts: { accounts: [], family: "antigravity" },
+    signInCtx: { logIn() {} },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(foot.textContent).not.toContain("No Antigravity account");
+  expect(foot.querySelector("[data-log-in]")).toBeNull();
+});
+
+test("a signed-out Antigravity footer's Log In signs in in place when acpmux can, never in a terminal", async () => {
+  const logins: string[] = [];
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+    accountSignIn: { run: async () => ({ ok: true, value: {} }) },
+    signInCtx: {
+      harnessAuth: { antigravity: "signedOut" },
+      logIn: (harness: string) => {
+        logins.push(harness);
+      },
+    },
+  });
+  const bar = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot .acpmux-cols-profile-bar")!;
+  expect(bar.hasAttribute("data-log-in")).toBe(true);
+  await click(bar);
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).not.toBeNull();
+  expect(logins).toEqual([]);
 });

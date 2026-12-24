@@ -4,7 +4,7 @@ import Foundation
 /// A terminal tab whose session on the Mac does not exist yet (the link or
 /// the workspace tree is still coming). Its page is whole (the key row and
 /// the composer take input as on a live page) and shows the page as last
-/// seen, or the skeleton; the tab's host is replaced by the live session once
+/// seen, or its loading mark; the tab's host is replaced by the live session once
 /// there is one, and what was typed meanwhile goes to it: all of it for a tab
 /// this phone opened before its Mac made it (`buffersInput`), else under the
 /// live session's own hold (`hold`): keys wait at most that long, all of them

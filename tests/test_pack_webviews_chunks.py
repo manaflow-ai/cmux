@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/cmux-next/pack-webviews-chunks.py stores the viewers' chunks as raw DEFLATE the page
+"""scripts/cmux-next/pack-webviews-chunks.py stores the viewers' assets as raw DEFLATE the page
 handlers inflate (CEFShim cmux_page_packed.h, CmuxNextPages PagePackedFile.swift), only when that
 saves disk blocks, and an incremental build's second run packs the fresh raw copies again."""
 
@@ -54,6 +54,83 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertTrue((self.chunks / "notes.txt").exists())
         self.assertTrue((self.app / "markdown-page.html").exists())
 
+    def test_packs_root_pane_assets_and_keeps_other_root_files_raw(self) -> None:
+        pane_js = b"export const row = { id: 1 };\n" * 4000
+        pane_css = b".pane{color:red}\n" * 4000
+        pane_copy_css = b".copy{color:blue}\n" * 4000
+        worker_js = b"self.onmessage = () => {};\n" * 4000
+        main_mjs = b"export const boot = 1;\n" * 4000
+        (self.app / "pane.js").write_bytes(pane_js)
+        (self.app / "pane.css").write_bytes(pane_css)
+        (self.app / "pane-copy.css").write_bytes(pane_copy_css)
+        (self.app / "highlight-worker.js").write_bytes(worker_js)
+        (self.app / "main.mjs").write_bytes(main_mjs)
+        (self.app / "index.html").write_bytes(b"<html>" + b" " * 100_000)
+        (self.app / "chat-snapshot.js").write_bytes(b"window.snap=1;\n" * 2000)
+
+        done = self.pack.pack_folder(self.app)
+
+        self.assertEqual(
+            sorted(item[0] for item in done),
+            ["highlight-worker.js", "main.mjs", "pane-copy.css", "pane.css", "pane.js"],
+        )
+        self.assertEqual(zlib.decompress((self.app / "pane.js.deflate").read_bytes(), -15), pane_js)
+        self.assertEqual(zlib.decompress((self.app / "pane.css.deflate").read_bytes(), -15), pane_css)
+        self.assertEqual(zlib.decompress((self.app / "pane-copy.css.deflate").read_bytes(), -15), pane_copy_css)
+        self.assertEqual(zlib.decompress((self.app / "highlight-worker.js.deflate").read_bytes(), -15), worker_js)
+        self.assertEqual(zlib.decompress((self.app / "main.mjs.deflate").read_bytes(), -15), main_mjs)
+        for packed_name in ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs"):
+            self.assertFalse((self.app / packed_name).exists())
+        self.assertTrue((self.app / "index.html").exists())
+        self.assertTrue((self.app / "chat-snapshot.js").exists())
+
+    def test_packs_assets_and_locale_dirs_while_leaving_fonts_and_page_docs_raw(self) -> None:
+        (self.app / "assets").mkdir()
+        (self.app / "locales").mkdir()
+        (self.app / "settings" / "locales").mkdir(parents=True)
+        (self.app / "home-channels" / "pane-locales").mkdir(parents=True)
+        (self.app / "__shared").mkdir()
+
+        view_css = b".view{display:grid}\n" * 4000
+        en_js = b"window.__strings={a:1};\n" * 4000
+        settings_en = b"window.__settings={a:1};\n" * 4000
+        pane_en = b"window.__pane={a:1};\n" * 4000
+        (self.app / "assets" / "view.css").write_bytes(view_css)
+        (self.app / "assets" / "codicon.ttf").write_bytes(b"\x00" * 100_000)
+        (self.app / "locales" / "en.js").write_bytes(en_js)
+        (self.app / "locales" / "loader.js").write_bytes(b"export {};\n")
+        (self.app / "settings" / "locales" / "en.js").write_bytes(settings_en)
+        (self.app / "settings" / "index.html").write_bytes(b"<html>" + b" " * 100_000)
+        (self.app / "home-channels" / "pane-locales" / "en.js").write_bytes(pane_en)
+        (self.app / "__shared" / "page-base.css").write_bytes(b".base{margin:0}\n" * 4000)
+
+        done = self.pack.pack_folder(self.app)
+
+        self.assertEqual(
+            sorted(item[0] for item in done),
+            [
+                "assets/view.css",
+                "home-channels/pane-locales/en.js",
+                "locales/en.js",
+                "settings/locales/en.js",
+            ],
+        )
+        self.assertEqual(zlib.decompress((self.app / "assets" / "view.css.deflate").read_bytes(), -15), view_css)
+        self.assertEqual(zlib.decompress((self.app / "locales" / "en.js.deflate").read_bytes(), -15), en_js)
+        self.assertEqual(
+            zlib.decompress((self.app / "settings" / "locales" / "en.js.deflate").read_bytes(), -15),
+            settings_en,
+        )
+        self.assertEqual(
+            zlib.decompress((self.app / "home-channels" / "pane-locales" / "en.js.deflate").read_bytes(), -15),
+            pane_en,
+        )
+        # Fonts, tiny 1-block loaders, HTML docs, and __shared/page-base.css stay raw.
+        self.assertTrue((self.app / "assets" / "codicon.ttf").exists())
+        self.assertTrue((self.app / "locales" / "loader.js").exists())
+        self.assertTrue((self.app / "settings" / "index.html").exists())
+        self.assertTrue((self.app / "__shared" / "page-base.css").exists())
+
     def test_second_run_packs_a_fresh_raw_copy_and_drops_a_stale_one(self) -> None:
         first = b"export const v = 1;\n" * 2000
         (self.chunks / "view.mjs").write_bytes(first)
@@ -73,6 +150,17 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertTrue((self.chunks / "view.mjs").exists())
         self.assertFalse((self.chunks / "view.mjs.deflate").exists())
 
+        pane = b"export const pane = 1;\n" * 2000
+        (self.app / "pane.js").write_bytes(pane)
+        self.pack.pack_folder(self.app)
+        self.assertEqual(zlib.decompress((self.app / "pane.js.deflate").read_bytes(), -15), pane)
+        self.assertFalse((self.app / "pane.js").exists())
+
+        (self.app / "pane.js").write_bytes(b"export const pane = 2;\n")
+        self.pack.pack_folder(self.app)
+        self.assertTrue((self.app / "pane.js").exists())
+        self.assertFalse((self.app / "pane.js.deflate").exists())
+
     def test_symlinks_and_a_missing_folder_are_left_alone(self) -> None:
         target = Path(self.tmp.name) / "outside.mjs"
         target.write_bytes(b"export const v = 1;\n" * 2000)
@@ -81,6 +169,86 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertTrue(target.exists())
         self.assertEqual(self.pack.main([str(Path(self.tmp.name) / "missing")]), 0)
 
+
+
+    def test_pack_app_resources_packs_swift_bundles_and_webviews_in_one_pass(self) -> None:
+        res = Path(self.tmp.name) / "Resources"
+        # Webviews folder + all 5 cold Swift resource bundles.
+        web_chunk = res / "markdown-viewer/webviews-app/chunks/view.mjs"
+        web_chunk.parent.mkdir(parents=True)
+        web_bytes = b"export const x = 1;\n" * 1000
+        web_chunk.write_bytes(web_bytes)
+
+        icons = res / "CmuxNext_CmuxNextIcons.bundle/Contents/Resources"
+        icons.mkdir(parents=True)
+        icons_bytes = (b'{"id":"cmux","icons":{"a":"' + b"M0 0L1 1 " * 2000 + b'"}}\n')
+        (icons / "cmux-icons.json").write_bytes(icons_bytes)
+        (icons / "untouched.strings").write_bytes(b'"k" = "v";\n' * 1000)
+
+        activity = res / "CmuxNext_CmuxNextAgentActivity.bundle/Contents/Resources/agent-activity"
+        activity.mkdir(parents=True)
+        activity_bytes = b"<!doctype html><html><body>" + b"<div>activity</div>" * 1000 + b"</body></html>"
+        (activity / "index.html").write_bytes(activity_bytes)
+
+        browser = res / "CmuxNext_CmuxNextBrowser.bundle/Contents/Resources"
+        browser.mkdir(parents=True)
+        design_bytes = b"globalThis.__cmuxDesignMode = {};\n" * 600
+        psl_bytes = b"com\nco.uk\n" * 2000
+        header_bytes = b"typedef int cmux_shim_t;\n" * 600
+        tld_bytes = b"com\norg\nnet\n" * 800
+        (browser / "BrowserDesignModeRuntime.js").write_bytes(design_bytes)
+        (browser / "PublicSuffixList.dat").write_bytes(psl_bytes)
+        (browser / "cmux_cef_shim.h").write_bytes(header_bytes)
+        (browser / "TopLevelDomains.txt").write_bytes(tld_bytes)
+
+        # Empty browser-sources.json (CMUX_NO_BROWSER_DATA_IMPORT) stays raw (1 block == 1 block).
+        bimport = res / "CmuxNext_CmuxNextBrowserImport.bundle/Contents/Resources"
+        bimport.mkdir(parents=True)
+        empty_sources = b'{"schemaVersion":1,"engines":{},"browsers":[]}'
+        (bimport / "browser-sources.json").write_bytes(empty_sources)
+
+        server = res / "CmuxNext_CmuxNextServer.bundle/Contents/Resources"
+        server.mkdir(parents=True)
+        words_bytes = b"\n".join(f"word{i:04d}".encode() for i in range(2048)) + b"\n"
+        (server / "pairing-words.txt").write_bytes(words_bytes)
+
+        cache = Path(self.tmp.name) / "cache"
+        rc = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
+        self.assertEqual(rc, 0)
+
+        for rel, expected in [
+            ("markdown-viewer/webviews-app/chunks/view.mjs", web_bytes),
+            ("CmuxNext_CmuxNextIcons.bundle/Contents/Resources/cmux-icons.json", icons_bytes),
+            ("CmuxNext_CmuxNextAgentActivity.bundle/Contents/Resources/agent-activity/index.html", activity_bytes),
+            ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/BrowserDesignModeRuntime.js", design_bytes),
+            ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/PublicSuffixList.dat", psl_bytes),
+            ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/cmux_cef_shim.h", header_bytes),
+            ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/TopLevelDomains.txt", tld_bytes),
+            ("CmuxNext_CmuxNextServer.bundle/Contents/Resources/pairing-words.txt", words_bytes),
+        ]:
+            raw_path = res / rel
+            packed_path = raw_path.with_name(raw_path.name + ".deflate")
+            self.assertFalse(raw_path.exists(), f"{rel} should be replaced by .deflate")
+            self.assertTrue(packed_path.exists(), f"{rel}.deflate missing")
+            self.assertEqual(zlib.decompress(packed_path.read_bytes(), -15), expected)
+
+        # Non-allowlisted files and single-block files remain raw.
+        self.assertTrue((icons / "untouched.strings").exists())
+        self.assertTrue((bimport / "browser-sources.json").exists())
+        self.assertFalse((bimport / "browser-sources.json.deflate").exists())
+
+    def test_pack_files_rejects_symlinks_and_parent_escape(self) -> None:
+        root = Path(self.tmp.name) / "bundle"
+        root.mkdir()
+        outside = Path(self.tmp.name) / "secret.json"
+        outside.write_bytes(b"secret " * 3000)
+        link = root / "link.json"
+        link.symlink_to(outside)
+
+        done = self.pack.pack_files(root, ["link.json", "../secret.json"])
+        self.assertEqual(done, [])
+        self.assertTrue(outside.exists())
+        self.assertFalse((root / "link.json.deflate").exists())
 
 if __name__ == "__main__":
     unittest.main()

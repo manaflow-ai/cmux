@@ -341,12 +341,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
             let agent = crate::cli_caller::in_session_env(crate::tool_env::var);
-            let target = crate::cli::place::new_target(
-                args.host.as_deref(),
-                interactive,
-                folder_named,
-                agent,
-            );
+            let eff = crate::cli::place::effective_host_from_config(args.host.as_deref());
+            let target =
+                crate::cli::place::new_target(eff.as_deref(), interactive, folder_named, agent);
             // The work the pick placed, to place again after a refusal (`place::try_next`).
             let placed_work = match &target {
                 crate::cli::place::Target::Place(work) => Some(*work),
@@ -364,11 +361,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             launch.name.as_deref(),
                             launch.reuse,
                             interactive,
-                            args.host.is_none(),
+                            eff.is_none(),
                             &[],
-                            args.host
-                                .as_deref()
-                                .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                            crate::cli::place::is_auto(eff.as_deref()),
                             crate::cli::place::Agent {
                                 model: args.model.as_deref(),
                                 preset: args.preset.as_deref(),
@@ -497,10 +492,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // The machines whose remote chain refused this automatic start (`place::try_next`).
             let mut refused_here: Vec<String> = Vec::new();
             // A lane host with no room starts it on the peer its placement picks
-            // (`hub/admission_redirect.rs`): asked only of a daemon that lists it, so an
-            // older daemon gets the create it always did.
+            // (`hub/admission_redirect.rs`), asked only of a daemon that lists it. `eff`:
+            // `--machine local` or `defaultMachine = "local"` resolves to no host yet pins the start here.
             if asks_place_redirect(
-                host.as_deref(),
+                eff.as_deref(),
                 placed,
                 interactive,
                 folder_named,
@@ -595,11 +590,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 launch.name.as_deref(),
                                 launch.reuse,
                                 interactive,
-                                args.host.is_none(),
+                                eff.is_none(),
                                 &refused_here,
-                                args.host
-                                    .as_deref()
-                                    .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                                crate::cli::place::is_auto(eff.as_deref()),
                                 crate::cli::place::Agent {
                                     model: args.model.as_deref(),
                                     preset: args.preset.as_deref(),
@@ -1004,9 +997,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             prompt_id.from_harness = crate::sender::harness_of_this_process().map(str::to_owned);
             prompt_id.cli_host = crate::sender::person_host(prompt_id.from_agent.is_some());
             // This host's sender token, which proves a named sender is one the owner set up
-            // (`sender_token.rs`). Read before connecting, so a missing file fails the send at once.
-            prompt_id.sender_token =
-                crate::sender_token::of_this_send(sender_token_file.as_deref())?;
+            // (`sender_token.rs`). One the caller gave is read before connecting, so a missing
+            // file fails the send at once; with none, the send presents the token of the daemon
+            // it reaches (`output.rs` `queue_prompt_once`).
+            prompt_id.sender_token = crate::sender_token::given(sender_token_file.as_deref())?;
             let superseding = supersede.is_some();
             prompt_id.supersede = supersede;
             let classed = class.is_some();
@@ -1613,7 +1607,7 @@ fn keeps_name_suffixed(placed: bool, host: Option<&str>, reuse: bool) -> bool {
 
 /// Whether `new` asks a lane host with no room to start it on a peer
 /// (`_meta.acpmux.placeRedirect`, `hub/admission_redirect.rs`): a start here with no
-/// machine, folder or worktree named, no `--reuse` (which finds the session by name here),
+/// machine (`--machine local` names this one), folder or worktree named, no `--reuse` (which finds the session by name here),
 /// no throwaway run, and never one a person types at a terminal.
 fn asks_place_redirect(
     host: Option<&str>,
@@ -2047,9 +2041,10 @@ fn first_prompt_id(args: &crate::cli::command::NewArgs) -> PromptId {
     let mut prompt = PromptId::new(args.prompt_id.clone()).naming_this_caller();
     prompt.from_agent =
         args.from.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_owned);
-    // A named first prompt proves its sender as `send --from` does (`sender_token.rs`).
+    // A named first prompt proves its sender as `send --from` does (`sender_token.rs`): the
+    // caller's own token, else the reached daemon's (`output.rs` `queue_prompt_once`).
     if prompt.from_agent.is_some() {
-        prompt.sender_token = crate::sender_token::of_this_send(None).ok().flatten();
+        prompt.sender_token = crate::sender_token::given(None).ok().flatten();
     }
     prompt
 }

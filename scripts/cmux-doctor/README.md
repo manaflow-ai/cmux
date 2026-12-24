@@ -60,3 +60,27 @@ const same = JSON.stringify(a) === JSON.stringify(b);
 ```bash
 python3 -m unittest discover -s scripts/cmux-doctor/tests -v
 ```
+
+## Ratchet (pre-push and PR check)
+
+The finding count only goes down. `baseline.tsv` lists every finding feat-cmux-next has (rule, file, code; no line
+numbers, so an edit above a finding never makes it new). `ratchet-policy.json` says, per rule, whether a new finding
+blocks or only warns, with the false-positive rate measured on a sample of the rule's hits.
+
+```bash
+# What the pre-push hook runs (under a second): new findings on lines this change adds
+python3 scripts/cmux-doctor/cmux-doctor.py --ratchet --changed
+# What the PR check runs (static checks (changed inputs)): the whole tree against the baseline
+python3 scripts/cmux-doctor/cmux-doctor.py --ratchet
+# After fixing findings: shrink the baseline and commit it
+python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline
+```
+
+- A new finding of a `block` rule fails; a `warn` rule's prints. The backlog never fails.
+- A fixed finding the baseline still lists is reported and never fails (RFD 0023 section 4: mechanical work is a tool's, and another PR's fix would otherwise turn every later run red); `--write-baseline` drops it.
+- An intended hit: `// cmux-doctor-ignore-next-line: RULE` with the reason.
+- A rule moves to `block` only after reading ~20 of its hits and finding few false positives; record the count in
+  `ratchet-policy.json`.
+
+Blocking today (0 false positives in 20 sampled hits each): `json-stringify-equality`,
+`swift-tracking-area-invisiblerect`, `whole-store-subscribe`.

@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import CmuxNextWakeups
 
 extension DaemonService {

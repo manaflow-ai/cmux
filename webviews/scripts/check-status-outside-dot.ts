@@ -1,7 +1,16 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import {
+  createLineIndex,
+  forEachOxcChild,
+  getStringLikeText,
+  parseOxc,
+  runInBoundedWorkers,
+  type OxcNode,
+  type Wave26WorkerData,
+} from "./oxcAstWalk";
 
 /**
  * Status-outside-the-dot detector (RFD 0128, "One composer status dot"): the composer's status lives in one
@@ -168,29 +177,34 @@ export function exempt(file: string): boolean {
   );
 }
 
+const repeatHintCache = new WeakMap<Map<string, string>, RegExp | null>();
+function repeatHintRegex(repeats: Map<string, string>): RegExp | null {
+  let cached = repeatHintCache.get(repeats);
+  if (cached !== undefined) return cached;
+  if (repeats.size === 0) {
+    cached = null;
+  } else {
+    const escaped = [...repeats.keys()].map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    cached = new RegExp(escaped.join("|"));
+  }
+  repeatHintCache.set(repeats, cached);
+  return cached;
+}
+
 /** The findings in one source file (path relative to src/). */
 export function findInSource(file: string, text: string, r: Rules): Finding[] {
   if (exempt(file)) return [];
   // Parse only a file that names a key this check cares about: most of src/ names none, and parsing all of it
   // is most of the run.
-  if (
-    !text.includes('"status.') &&
-    !text.includes("`status.") &&
-    ![...r.repeats.keys()].some((key) => text.includes(key))
-  )
-    return [];
-  const source = ts.createSourceFile(
-    file,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
+  const repeatHint = repeatHintRegex(r.repeats);
+  if (!text.includes('"status.') && !text.includes("`status.") && !(repeatHint && repeatHint.test(text))) return [];
+  const parsed = parseOxc(file, text, file.endsWith(".tsx") ? "tsx" : "ts");
+  const lineIndex = createLineIndex(text);
   const out: Finding[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      const key = node.text;
-      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const visit = (node: OxcNode) => {
+    const key = getStringLikeText(node);
+    if (key !== undefined) {
+      const line = lineIndex.lineOf1(node.start);
       if (r.dotPrefixes.some((prefix) => key.startsWith(prefix))) {
         if (!DOT_FILES.has(file)) out.push({ file, line, kind: "dot-key", key });
       } else {
@@ -198,9 +212,9 @@ export function findInSource(file: string, text: string, r: Rules): Finding[] {
         if (item && !ALLOWED[file]?.[key]) out.push({ file, line, kind: "dot-words", key, item });
       }
     }
-    ts.forEachChild(node, visit);
+    forEachOxcChild(node, visit);
   };
-  visit(source);
+  visit(parsed.program as unknown as OxcNode);
   return out;
 }
 
@@ -212,27 +226,78 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Every finding under src/, and ALLOWED rows that no longer match anything (stale: drop them). */
-export function findAll(): { findings: Finding[]; stale: string[] } {
-  const r = rules(readCatalog(), dotKinds(readFileSync(MODEL, "utf8")));
+type StatusTarget = { path: string; file: string };
+type SerializedRules = { dotPrefixes: string[]; repeats: [string, string][] };
+type StatusSliceResult = { findings: Finding[]; seen: string[] };
+
+function collectStatusTargets(srcDir: string): StatusTarget[] {
+  const targets: StatusTarget[] = [];
+  for (const path of sources(srcDir)) {
+    const file = relative(srcDir, path);
+    if (exempt(file) && !ALLOWED[file]) continue;
+    targets.push({ path, file });
+  }
+  return targets;
+}
+
+function scanStatusSlice(targets: StatusTarget[], r: Rules): StatusSliceResult {
   const findings: Finding[] = [];
-  const seen = new Set<string>();
-  for (const path of sources(SRC)) {
-    const file = relative(SRC, path);
+  const seen: string[] = [];
+  for (const { path, file } of targets) {
     const text = readFileSync(path, "utf8");
     findings.push(...findInSource(file, text, r));
-    for (const key of Object.keys(ALLOWED[file] ?? {})) if (text.includes(`"${key}"`)) seen.add(`${file} ${key}`);
+    const allowedKeys = ALLOWED[file];
+    if (allowedKeys) {
+      for (const key of Object.keys(allowedKeys)) if (text.includes(`"${key}"`)) seen.push(`${file} ${key}`);
+    }
   }
-  const stale = Object.entries(ALLOWED).flatMap(([file, keys]) =>
+  return { findings, seen };
+}
+
+function computeStale(seen: Set<string>): string[] {
+  return Object.entries(ALLOWED).flatMap(([file, keys]) =>
     Object.keys(keys)
       .filter((key) => !seen.has(`${file} ${key}`))
       .map((key) => `${file} ${key}`),
   );
-  return { findings, stale };
 }
 
-if (import.meta.main) {
-  const { findings, stale } = findAll();
+/** Every finding under src/, and ALLOWED rows that no longer match anything (stale: drop them). */
+export function findAll(): { findings: Finding[]; stale: string[] } {
+  const r = rules(readCatalog(), dotKinds(readFileSync(MODEL, "utf8")));
+  const { findings, seen } = scanStatusSlice(collectStatusTargets(SRC), r);
+  return { findings, stale: computeStale(new Set(seen)) };
+}
+
+export async function findAllAsync(): Promise<{ findings: Finding[]; stale: string[] }> {
+  const r = rules(readCatalog(), dotKinds(readFileSync(MODEL, "utf8")));
+  const targets = collectStatusTargets(SRC);
+  const payload: SerializedRules = { dotPrefixes: r.dotPrefixes, repeats: [...r.repeats.entries()] };
+  const chunks = await runInBoundedWorkers<StatusTarget, StatusSliceResult, SerializedRules>(
+    "status-outside-dot",
+    fileURLToPath(import.meta.url),
+    targets,
+    (slice) => scanStatusSlice(slice, r),
+    { payload, minItemsPerWorker: 256 },
+  );
+  const findings: Finding[] = [];
+  const seen = new Set<string>();
+  for (const chunk of chunks) {
+    findings.push(...chunk.findings);
+    for (const row of chunk.seen) seen.add(row);
+  }
+  return { findings, stale: computeStale(seen) };
+}
+
+if (
+  !isMainThread &&
+  (workerData as Wave26WorkerData<StatusTarget, SerializedRules> | null)?.__wave26Worker === "status-outside-dot"
+) {
+  const { items, payload } = workerData as Wave26WorkerData<StatusTarget, SerializedRules>;
+  const r: Rules = { dotPrefixes: payload!.dotPrefixes, repeats: new Map(payload!.repeats) };
+  parentPort!.postMessage(scanStatusSlice(items, r));
+} else if (isMainThread && import.meta.main) {
+  const { findings, stale } = await findAllAsync();
   for (const f of findings)
     console.error(
       f.kind === "dot-key"

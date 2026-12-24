@@ -16,6 +16,7 @@
 #                                    (lease). --runtime 23F77: on iOS 26.5 instead of the newest runtime
 #   ios-live undo [--all]            take back the newest live Swift patch (or all of them) (lease)
 #   ios-live relaunch [ARG...] | tap X Y | tap --label TEXT | tap --id ID | type TEXT | tree | log [N]
+#   ios-live swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]   a drag on the phone, in points (lease)
 #   ios-live window                  open the Simulator app (Xcode 27: Device Hub) on the live device, in the background
 #   ios-live phone build             the slot's base as a live code build for a real iPhone, built on the slot's Mac
 #                                    and pulled here (lease); nothing builds on this Mac
@@ -296,9 +297,10 @@ host_ref_pick() {
 }
 
 # host_boot: the host-side preamble (bash) that leaves host.sh at $host_ref in $f. It reads the blob from the fleet's
-# git mirror, else the host's ios-live checkout, else fetches the one commit (blobless, depth 1, the mirror's objects
-# borrowed) into a small cache repo. A miss also drops bin/SHA folders made over 14 days ago (a later call for
-# one reads it again, from the mirror). Its size is fixed: it does not grow with host.sh.
+# git mirror, else the host's ios-live checkout (neither lazily fetches a commit it lacks: commit_here in host.sh), else
+# fetches the one commit (blobless, depth 1, the mirror's objects borrowed) into a small cache repo. A miss also drops
+# bin/SHA folders made over 14 days ago (a later call for one reads it again, from the mirror). Its size is fixed: it
+# does not grow with host.sh.
 host_boot() {
   local R="$remote_root" s="$host_ref"
   cat <<BOOT
@@ -306,7 +308,7 @@ f=$R/bin/$s/host.sh
 if ! test -s \$f; then
   p=$s:scripts/ios-live/host.sh; m=\${CMUX_CI_STEP_GLAEDA_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git; c=$R/hostsh.git
   mkdir -p $R/bin/$s
-  { git -C \$m show \$p 2>/dev/null || git -C $R/src show \$p 2>/dev/null || {
+  { GIT_NO_LAZY_FETCH=1 git -C \$m show \$p 2>/dev/null || GIT_NO_LAZY_FETCH=1 git -C $R/src show \$p 2>/dev/null || {
       { test -d \$c || { git init -q --bare \$c && git -C \$c remote add origin $repo_url && git -C \$c config remote.origin.promisor true \\
           && git -C \$c config remote.origin.partialclonefilter blob:none && { ! test -d \$m/objects || echo \$m/objects >\$c/objects/info/alternates; }; }; } \\
       && git -C \$c fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin $s && git -C \$c show \$p; }; } >\$f.tmp \\
@@ -582,7 +584,11 @@ pair_main() {
       host_sh --patch "$tmp" pair-up "$owner" "$base"; local rc=$?; rm -f "$tmp"; exit "$rc" ;;
     tap) pair_need; [[ $# -gt 0 ]] || die "ios-live pair tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
     type) pair_need; host_sh type "$owner" "${1:?text}" ;;
+    swipe) pair_need; [[ $# -ge 4 ]] || die "ios-live pair swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]"; host_sh swipe "$owner" "$@" ;;
     tree) pair_need; host_sh tree ;;
+    termlog) pair_need; host_sh termlog "${1:-120}" ;;
+    relaunch)  # relaunch [ARG...]: the phone app again as it is built (a fresh launch: every terminal's first open)
+      pair_need; host_sh relaunch "$owner" "$@" ;;
     video)  # video [SECONDS] [OUT.mp4]: the phone's screen for SECONDS (default 10)
       pair_need; local rv="ios-live/pairs/$pair/video.mp4"
       host_sh video "${1:-10}" "$rv" >/dev/null || die "no video"
@@ -595,7 +601,7 @@ pair_main() {
       host_sh signin-status >/dev/null 2>&1 || signin_host "$host"
       # Detached on the host (a cold build of both apps runs past reach's command bound); `pair list` says when it is up.
       pair_at "$1"; host_sh pair-start ;;
-    *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|tree|video|grid|reserve|setup]" ;;
+    *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|swipe|tree|termlog|relaunch|video|grid|reserve|setup]" ;;
   esac
 }
 
@@ -728,6 +734,7 @@ case "$cmd" in
   undo|relaunch) host_sh "$cmd" "$owner" "$@" ;;
   tap) [[ $# -gt 0 ]] || die "ios-live tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
   type) host_sh type "$owner" "${1:?text}" ;;
+  swipe) [[ $# -ge 4 ]] || die "ios-live swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]"; host_sh swipe "$owner" "$@" ;;
   phone)  # the phone's own Mac runs this: the slot's Mac builds and compiles, this Mac signs, installs and serves
     phone_out="${IOS_LIVE_PHONE_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/phone}"
     device_sh="$here/../live-code/ios-device.sh"

@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "instant-send", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames).union(chiefWithoutMacNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-relink", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "inline-composer", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "instant-send", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "chief-pushed", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames).union(chiefWithoutMacNames).union(workspaceSubtitleNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -184,6 +184,13 @@ struct DemoDriver {
         case "call-scope-home":
             ChiefSources.shared.showDemoCloudChief(named: "Atlas")
             shell.tab = .chief
+        case "chief-pushed":
+            // The Mac Chief's conversation pushed over the Chief tab's root (a Cloud Chief "Atlas" is the
+            // default, so the Mac's is not the root), for the back swipe (ComposerBackSwipeUITests).
+            ChiefSources.shared.showDemoCloudChief(named: "Atlas")
+            shell.tab = .chief
+            await pause(1.5)
+            shell.openInChief(.chief(.mac))
         case "new-message-forward":
             // A11: Forward from a Chief's select mode opens Home's New Message with the draft
             // (the conversation's own select and Forward paths, driven by its lab verbs).
@@ -223,6 +230,10 @@ struct DemoDriver {
             shell.tab = .chief
         case "chief-open":
             // Opens Chief (the Chief tab's root) and leaves it to real touches (verify/imsg-parity.sh).
+            shell.tab = .chief
+        case "chief-relink":
+            // Chief on a Mac whose link is new each time the app comes back (ChiefReturnKeepsPlaceUITests).
+            ChiefSources.shared.mac.showDemoRelinkOnReturn(mac: "demo-relink")
             shell.tab = .chief
         case "chief-bench":
             // The conversation bench (verify/chief-bench.md). Chief's conversation is the Chief
@@ -293,10 +304,18 @@ struct DemoDriver {
             // caret), sending (a draft with attachments whose upload takes
             // CMUX_MOBILE_DEMO_UPLOAD_SECONDS each, default 2), or attachments
             // (three lines with two photos and a file in the tray, the default).
+            // CMUX_MOBILE_DEMO_TERMINAL_THEME=light: its Mac sends a light terminal theme (Solarized
+            // Light's background), so the page and its composer take the light look.
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
             shell.tab = .workspaces
             await pause(0.6)
             guard let ws = shell.store.workspace(id: "ws-cmux") else { return }
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_TERMINAL_THEME"] == "light" {
+                let background = "#fdf6e3", foreground = "#586e75"
+                CmuxMobileTerminalThemes.shared.apply(CmuxMobileMacAppearance(
+                    theme: .init(background: background, foreground: foreground, palette: (0..<8).map { _ in foreground }),
+                    terminal: ["background = \(background)", "foreground = \(foreground)"]), macID: ws.macID)
+            }
             shell.workspacesPath = [ws]
             await pause(1.0)
             guard let model = shell.terminalTabs.model(forTabID: "t-zsh") else { return }
@@ -306,9 +325,13 @@ struct DemoDriver {
             case "long":
                 model.demoFillComposer((1...9).map { "Line \($0) of a longer message for the agent" }.joined(separator: "\n"), attachments: false)
             case "sending":
-                // A draft with attachments whose upload takes a few seconds: the send button sending.
+                // A draft with attachments whose upload takes a few seconds: the send button waits.
+                model.demoSlowUploads(bytesPerSecond: Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] ?? "") ?? 24 << 10)
                 model.demoFillComposer("Here is the log", attachments: true)
-                model.demoSlowUploads(seconds: Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] ?? "") ?? 2)
+            case "uploads":
+                // `CMUX_MOBILE_DEMO_ATTACH` (and its rate, size and failing names): the upload chips.
+                model.demoFillComposer(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_ATTACH_TEXT"] ?? "", attachments: false)
+                if let plan = DemoUploadPlan.fromEnvironment() { await model.demoAttach(plan) }
             default:
                 model.demoFillComposer("Can you check why the build fails on the\nsecond step? The log is attached, and the\nscreenshots show the error dialog.", attachments: true)
             }
@@ -340,9 +363,11 @@ struct DemoDriver {
         case _ where Self.closedUnderYouNames.contains(name): await closedUnderYou(name)
         case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case _ where Self.edgeSwipeNames.contains(name): await edgeSwipe(name)
+        case _ where Self.workspaceSubtitleNames.contains(name): await workspaceSubtitle(name)
         case "terminal-bench": await terminalBench()
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
+        case "inline-composer": await inlineComposer()
         case "connect-mac": await connectMac()
         case "connect-mac-no-account":
             shell.store.accountMacCount = 0
@@ -404,6 +429,12 @@ struct DemoDriver {
             shell.tab = .chief
             let codex = ProcessInfo.processInfo.environment["CMUX_MOBILE_START_TAB"] == "t-codex"
             shell.chiefPath.append(AgentChatDestination(workspaceID: codex ? "ws-web" : "ws-cmux", tabID: codex ? "t-codex" : "t-claude"))
+        case "new-chat-workspaces":
+            // The same agent tabs no one sent a message in, opened from the Workspaces list: each
+            // workspace's agent page is a new chat ("What should Claude do?"; NewChatOpenShiftUITests).
+            let script = DemoStartScript("bound")
+            AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
+            shell.tab = .workspaces
         case "harness-switch":
             // What's New clip (2026-12-05-iphone-switch-agent-and-fork): an empty Claude Code tab on a
             // Mac that also offers Codex; its picker's pick of Codex's model makes Codex the chat's agent.
@@ -1123,17 +1154,14 @@ struct DemoDriver {
         await pause(2.0)
     }
 
-    /// The Chief tab (its root is the conversation), send (receipt, Chief's tapback, typing,
-    /// reply), tapback Chief's reply, send again, scroll.
+    /// The Chief tab (its root is the conversation), send (receipt, typing, reply), send
+    /// again, scroll. The iPhone offers no tapbacks (`ConversationFeatures.iOSTapbacks`).
     private func chief() async {
         let hook = ChiefDemoHook.shared
         shell.tab = .chief
         await pause(2.4)
         hook.lab("send thanks! what's the status?")
-        await pause(6.5)
-        // The tapback bar has no lab verb upstream; react through the store.
-        hook.react("thumbsup")
-        await pause(2.2)
+        await pause(8.7)
         hook.lab("send yes, allow it")
         await pause(6.5)
         hook.scroll(toTop: true)
@@ -1677,7 +1705,7 @@ final class DemoStartScript {
         if let session = bound[summary.id] { return session }
         let tab = summary.id
         let harness = summary.harness
-        let hooks = StartOnSendAgentSource.Hooks(
+        var hooks = StartOnSendAgentSource.Hooks(
             startWith: { [self] _, start in
                 starts[tab] = start
                 try await Task.sleep(for: pause)
@@ -1701,6 +1729,8 @@ final class DemoStartScript {
                 return true
             },
             choices: choices(harness: harness))
+        // As the live app's: the composer's folder chip chooses the folder before the first message.
+        hooks.choosesFolder = true
         let source = StartOnSendAgentSource(summary: summary, macName: "MacBook Pro", supported: script != "older", hooks: hooks)
         if script == "stay-offline" { source.macWaits = 400 }
         return source

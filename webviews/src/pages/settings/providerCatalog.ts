@@ -369,7 +369,8 @@ export const providerCatalog: readonly CatalogProvider[] = [
     id: "minimax-coding-plan",
     dialog: dialog("minimax-coding-plan", "MiniMax", "key", ["region", "key"]),
     regions: minimaxRegions(true),
-    name: "MiniMax",
+    // "Coding Plan" tells it from the MiniMax API key in the same picker.
+    name: "MiniMax Coding Plan",
     group: "codingPlans",
     mark: { agent: "minimax" },
     baseUrl: "https://api.minimax.io/anthropic",
@@ -720,11 +721,77 @@ export function providerDialogTitle(provider: CatalogProvider): string {
   return titleName ? t(title, titleName) : t(title);
 }
 
+const TRAILING_SLASHES_RE = /\/+$/;
+const AZURE_HOST_RE = /^([^.]+)\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)$/;
+const BEDROCK_HOST_RE = /^bedrock-mantle\.([a-z0-9-]+)\.api\.aws$/;
+const CLOUDFLARE_URL_RE =
+  /^(?:https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/ai\/v1|https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[a-f0-9]{32}\/[a-z0-9_-]+\/compat)$/i;
+const SEARCH_SPLIT_RE = /\s+/;
+const GROK_FAMILIES = new Set(["grok", "supergrok", "grok-cli", "grok-build", "xai", "x-ai"]);
+
+function stripTrailingSlashes(url: string): string {
+  return url.endsWith("/") ? url.replace(TRAILING_SLASHES_RE, "") : url;
+}
+
+function buildCatalogIndexes() {
+  const byId = new Map<string, CatalogProvider>();
+  const byAlias = new Map<string, CatalogProvider>();
+  const openaiByBase = new Map<string, string>();
+  const hostById = new Map<string, string>();
+  for (let i = 0; i < providerCatalog.length; i += 1) {
+    const provider = providerCatalog[i]!;
+    if (!byId.has(provider.id)) byId.set(provider.id, provider);
+    if (provider.aliases) {
+      for (let j = 0; j < provider.aliases.length; j += 1) {
+        const alias = provider.aliases[j]!;
+        if (!byAlias.has(alias)) byAlias.set(alias, provider);
+      }
+    }
+    if (provider.baseUrl) {
+      hostById.set(provider.id, new URL(provider.baseUrl).hostname);
+      if (provider.kind === "openai-endpoint") {
+        const norm = stripTrailingSlashes(provider.baseUrl);
+        if (!openaiByBase.has(norm)) openaiByBase.set(norm, provider.id);
+        if (provider.regions) {
+          for (let r = 0; r < provider.regions.length; r += 1) {
+            const region = provider.regions[r]!;
+            if (region.baseUrl) {
+              const rn = stripTrailingSlashes(region.baseUrl);
+              if (!openaiByBase.has(rn)) openaiByBase.set(rn, provider.id);
+            }
+            if (region.legacyBaseUrl) {
+              const ln = stripTrailingSlashes(region.legacyBaseUrl);
+              if (!openaiByBase.has(ln)) openaiByBase.set(ln, provider.id);
+            }
+          }
+        }
+      }
+    }
+  }
+  return { byId, byAlias, openaiByBase, hostById };
+}
+
+const {
+  byId: PROVIDER_BY_ID,
+  byAlias: PROVIDER_BY_ALIAS,
+  openaiByBase: OPENAI_ENDPOINT_BY_BASE,
+  hostById: PROVIDER_HOST_BY_ID,
+} = buildCatalogIndexes();
+
 export function regionForUrl(provider: CatalogProvider, baseUrl: string): ProviderRegion | undefined {
-  const normalize = (url: string) => url.replace(/\/+$/, "");
-  return provider.regions?.find(({ baseUrl: regionUrl, legacyBaseUrl }) =>
-    [regionUrl, legacyBaseUrl].some((value) => value && normalize(value) === normalize(baseUrl)),
-  );
+  const regions = provider.regions;
+  if (!regions || regions.length === 0) return undefined;
+  const target = stripTrailingSlashes(baseUrl);
+  for (let i = 0; i < regions.length; i += 1) {
+    const region = regions[i]!;
+    if (
+      (region.baseUrl && stripTrailingSlashes(region.baseUrl) === target) ||
+      (region.legacyBaseUrl && stripTrailingSlashes(region.legacyBaseUrl) === target)
+    ) {
+      return region;
+    }
+  }
+  return undefined;
 }
 
 export function providerName(provider: CatalogProvider): string {
@@ -747,13 +814,12 @@ export function providerGroupName(group: ProviderGroup): string {
 }
 
 export function providerById(id: string): CatalogProvider | undefined {
-  return providerCatalog.find((provider) => provider.id === id);
+  return PROVIDER_BY_ID.get(id);
 }
 
-export const azureResource = (host: string) =>
-  /^([^.]+)\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)$/.exec(host)?.[1];
+export const azureResource = (host: string) => AZURE_HOST_RE.exec(host)?.[1];
 
-export const bedrockRegion = (host: string) => /^bedrock-mantle\.([a-z0-9-]+)\.api\.aws$/.exec(host)?.[1];
+export const bedrockRegion = (host: string) => BEDROCK_HOST_RE.exec(host)?.[1];
 
 /** Older profiles have only a URL. Match regional hosts and fixed catalog URLs. */
 export function endpointPresetId(endpoint: { kind: string; baseUrl: string; preset?: string }): string {
@@ -764,31 +830,22 @@ export function endpointPresetId(endpoint: { kind: string; baseUrl: string; pres
   if (azureResource(url.hostname)) return "azure";
   if (bedrockRegion(url.hostname)) return "bedrock";
   if (url.hostname === "api.llama.com") return "meta";
-  const base = (value: string) => value.replace(/\/+$/, "");
-  return (
-    providerCatalog.find(
-      (provider) =>
-        provider.kind === "openai-endpoint" &&
-        provider.baseUrl &&
-        (base(provider.baseUrl) === base(url.href) ||
-          regionForUrl(provider, url.href) ||
-          (provider.id === "cloudflare" &&
-            /^(?:https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/ai\/v1|https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[a-f0-9]{32}\/[a-z0-9_-]+\/compat)$/i.test(
-              base(url.href),
-            ))),
-    )?.id ?? "endpoint"
-  );
+  const normalizedHref = stripTrailingSlashes(url.href);
+  const direct = OPENAI_ENDPOINT_BY_BASE.get(normalizedHref);
+  if (direct) return direct;
+  if (CLOUDFLARE_URL_RE.test(normalizedHref)) return "cloudflare";
+  return "endpoint";
 }
 
 export function providerForFamily(family: string): CatalogProvider | undefined {
-  return providerById(family) ?? providerCatalog.find((provider) => provider.aliases?.includes(family));
+  return PROVIDER_BY_ID.get(family) ?? PROVIDER_BY_ALIAS.get(family);
 }
 
 export function cloudProviderForFamily(family: string): string | undefined {
   if (family === "codex") return "chatgpt";
   if (family === "antigravity") return "antigravity";
   if (family === "gemini") return "gemini";
-  if (["grok", "supergrok", "grok-cli", "grok-build", "xai", "x-ai"].includes(family)) return "xai";
+  if (GROK_FAMILIES.has(family)) return "xai";
   const provider = providerForFamily(family);
   return provider?.cloud ? provider.id : undefined;
 }
@@ -821,23 +878,55 @@ const LAB_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
   qwen: ["alibaba"],
 };
 
+const PROVIDER_STATIC_SEARCH: readonly string[] = providerCatalog.map((provider) => {
+  const host = PROVIDER_HOST_BY_ID.get(provider.id) ?? "";
+  const parts: string[] = [provider.id];
+  if (host) parts.push(host);
+  if (provider.aliases) {
+    for (let i = 0; i < provider.aliases.length; i += 1) parts.push(provider.aliases[i]!);
+  }
+  const lab = LAB_SEARCH_TERMS[provider.id];
+  if (lab) {
+    for (let i = 0; i < lab.length; i += 1) parts.push(lab[i]!);
+  }
+  return parts.join(" ").toLowerCase();
+});
+
 export function searchProviders(query: string): CatalogProvider[] {
-  const terms = query.trim().toLowerCase().split(/\s+/);
-  return providerCatalog.filter((provider) => {
-    const host = provider.baseUrl ? new URL(provider.baseUrl).hostname : "";
-    const search = [
-      providerName(provider),
-      provider.id,
-      providerGroupName(provider.group),
-      provider.group !== "subscriptions" && provider.group !== "local" ? providerGroupName("keys") : "",
-      host,
-      ...(provider.aliases ?? []),
-      ...(LAB_SEARCH_TERMS[provider.id] ?? []),
-    ]
-      .join(" ")
-      .toLowerCase();
-    return terms.every((term) => search.includes(term));
-  });
+  const trimmed = query.trim();
+  if (!trimmed) return [...providerCatalog];
+  const terms = trimmed.toLowerCase().split(SEARCH_SPLIT_RE);
+  const groupNames: Record<ProviderGroup, string> = {
+    subscriptions: providerGroupName("subscriptions").toLowerCase(),
+    codingPlans: providerGroupName("codingPlans").toLowerCase(),
+    keys: providerGroupName("keys").toLowerCase(),
+    gateways: providerGroupName("gateways").toLowerCase(),
+    local: providerGroupName("local").toLowerCase(),
+  };
+  const keysGroup = groupNames.keys;
+  const out: CatalogProvider[] = [];
+  for (let i = 0; i < providerCatalog.length; i += 1) {
+    const provider = providerCatalog[i]!;
+    const staticText = PROVIDER_STATIC_SEARCH[i]!;
+    const nameLower = providerName(provider).toLowerCase();
+    const groupLower = groupNames[provider.group];
+    const hasKeysGroup = provider.group !== "subscriptions" && provider.group !== "local";
+    let matched = true;
+    for (let t = 0; t < terms.length; t += 1) {
+      const term = terms[t]!;
+      if (
+        !staticText.includes(term) &&
+        !nameLower.includes(term) &&
+        !groupLower.includes(term) &&
+        !(hasKeysGroup && keysGroup.includes(term))
+      ) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) out.push(provider);
+  }
+  return out;
 }
 
 /** A Google sign-in on this Mac runs the Antigravity CLI's own (`cmux harness login -- antigravity`, agy's

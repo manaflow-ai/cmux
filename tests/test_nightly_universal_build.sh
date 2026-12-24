@@ -74,7 +74,9 @@ if ! awk '
   in_universal && (/ONLY_ACTIVE_ARCH=NO/ || /only_active="NO"/) { saw_universal_only_active_arch=1 }
   in_universal && /-quiet/ { saw_quiet=1 }
   # #62107: the build runs in a retry function whose caching is YES unless a crash retry turns it off.
-  in_universal && (/COMPILATION_CACHE_ENABLE_CACHING=YES/ || /local caching=YES/) { saw_compilation_cache=1 }
+  # The ci-stable copy of app-build-release.sh defaults the same caching to YES through host_root_compilation_cache (the host
+  # build root turns it off); accept that form too, or every PR that runs this test reds on the overlay copy.
+  in_universal && (/COMPILATION_CACHE_ENABLE_CACHING=YES/ || /local caching=YES/ || /local caching="\$\{host_root_compilation_cache:-YES\}"/) { saw_compilation_cache=1 }
   in_universal && /COMPILER_INDEX_STORE_ENABLE=NO/ { saw_index_disabled=1 }
   in_universal && /-showBuildTimingSummary/ { saw_timing_summary=1 }
   END {
@@ -167,7 +169,7 @@ if ! awk '
     runner = substr($0, 14)
     sub(/[ \t]+$/, "", runner)
     if (runner ~ /^\*/) runner = anchors[substr(runner, 2)]
-    if (runner ~ /vars\.CI_NIGHTLY_ONLY_RUNNER \|\| .glaeda-nightly-only-m4pro./) saw_runner_override=1
+    if (runner ~ /vars\.CI_NIGHTLY_ONLY_RUNNER \|\| .(mac-nightly-only|glaeda-nightly-only-m4pro)./) saw_runner_override=1
     if (runner ~ /(blacksmith|LINUX_RUNNER|RUNNER_POOLS)/) saw_off_mini=1
   }
   END { exit !(saw_runner_override && !saw_off_mini) }
@@ -244,7 +246,7 @@ fi
 # Nightlies only on our own Mac minis (tests/test_nightly_owned_minis_only.py): the owned nightly-only pool.
 # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of this route, and nightly.yml may share the value as a YAML
 # anchor (#73944), so the runs-on line is matched with an optional `&anchor` before the whole expression.
-if ! awk -v refresh_runner="\${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}" '
+if ! awk -v refresh_runner="\${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}" '
   # The schedule gate and runner are on the nightly.yml caller job, the rest on the called refresh-compilation-cache.
   /^  refresh-compilation-caches?:/ { in_refresh=1; next }
   in_refresh && /^  [a-zA-Z0-9_-]+:/ { in_refresh=0 }
@@ -334,14 +336,15 @@ if ! awk '
   in_release && /key: xcode-compilation-release-/ { saw_key=1 }
   in_release && /restore-keys:/ { saw_restore=1 }
   in_release && /COMPILATION_CACHE_ENABLE_CACHING=YES/ { saw_cache_flag=1 }
-  in_release && /COMPILATION_CACHE_LIMIT_SIZE=3221225472/ { saw_runtime_limit=1 }
-  END { exit !(saw_path && !saw_deriveddata && saw_key && saw_restore && saw_cache_flag && saw_runtime_limit && !saw_save) }
+  in_release && /cas_limit_bytes=3221225472/ { saw_default_limit=1 }
+  in_release && /COMPILATION_CACHE_LIMIT_SIZE=(3221225472|"\$cas_limit_bytes")/ { saw_runtime_limit=1 }
+  END { exit !(saw_path && !saw_deriveddata && saw_key && saw_restore && saw_cache_flag && saw_runtime_limit && saw_default_limit && !saw_save) }
 ' "$CI_WORKFLOW_FILE"; then
   echo "FAIL: PR release builds must restore the cache warmed from main read-only and must not cache DerivedData"
   exit 1
 fi
 
-if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
+if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
        '
   /^  build-nightly-ghostty-cli-helper:/ { job="helper"; next }
   /^  build-nightly-app:/ { job="app"; next }
@@ -491,7 +494,7 @@ if ! awk '
   /^  republish-nightly-deltas:/ { job="republish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   # The tail jobs read the published build from published-build (in the dispatched run on nightly-next).
-  job == "delta" && /needs: \[resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
+  job == "delta" && /needs: \[(decide, )?resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
   job == "delta" && /fail-fast: false/ { saw_matrix=1 }
   job == "republish" && /needs: \[published-build, generate-nightly-deltas\]/ { saw_delta_need=1 }
   # The tag itself: commits/<name> resolves a same-named branch (cx-urd.67).
@@ -605,7 +608,13 @@ dispatch = [
     *ci_stable[3:],
     "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));",
 ]
-layouts = (in_tree, ci_stable, dispatch)
+# The overlay can require every requested leg for a pinned RC preparation.
+# Once that decision is present, only accept the layout with its explicit veto.
+if "const rcPrepareOnly =" in lines:
+    layouts = ([line.replace("!isRcDryRun && variants.length", "!isRcDryRun && !rcPrepareOnly && variants.length")
+                for line in dispatch],)
+else:
+    layouts = (in_tree, ci_stable, dispatch)
 sys.exit(0 if any(all(b in lines for b in layout) for layout in layouts) else 1)
 NIGHTLY_VARIANTS
 then
@@ -698,6 +707,7 @@ for step in "Gate distribution with syspolicy_check" "Generate Sparkle appcasts 
   step_if="$(awk -v name="      - name: $step" '$0 == name { found=1; next } found && /^        if: / { sub(/^        if: /, ""); print; exit }' "$WORKFLOW_FILE")"
   expected="$ACCEPTED_ONLY"
   [ "$step" = "Gate distribution with syspolicy_check" ] || expected="$NOT_NOTARY_TEST"
+  [ "$step" != "Generate Sparkle appcasts (nightly)" ] || expected="inputs.rc_dry == '' && $expected"
   # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
   step_if="${step_if% && !env.LEFT_SLOT}"
   if [ "$step_if" != "$expected" ]; then
@@ -747,7 +757,9 @@ for workflow in "$WORKFLOW_FILE" "$RELEASE_WORKFLOW_FILE"; do
     echo "FAIL: $(basename "$workflow") must not pick the cmux-tui commit with a bare git log: actions/checkout is depth 1 there, so it always answers HEAD"
     exit 1
   fi
-  if ! grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json' "$workflow"; then
+  if ! grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json' "$workflow" \
+     && ! { grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}' "$workflow" \
+            && grep -Fq 'manifest.json|manifest-universal.json)' "$workflow"; }; then
     echo "FAIL: $(basename "$workflow") must install the immutable cmux-tui manifest"
     exit 1
   fi
@@ -860,7 +872,10 @@ if ! awk '
   step == "bound" && /cache_kib=\$\(du -sk "\$cache_path"/ { measure[job]=NR }
   step == "bound" && /echo "save=/ && /GITHUB_OUTPUT/ { verdict[job]=1 }
   step == "save" && /uses: (actions\/cache\/save@|\.\/\.github\/actions\/cache-save$)/ { save_action[job]=1 }
-  step == "save" && /steps\.compilation-cache-restore\.outputs\.cache-hit != '\''true'\'' && steps\.compilation-cache-bound\.outputs\.save == '\''true'\''$/ { save_gate[job]=1 }
+  step == "save" && /steps\.compilation-cache-bound\.outputs\.save == '\'true\''$/ {
+    if (job == "refresh" && /steps\.compilation-cache-restore\.outputs\.cache-hit !=/) save_gate[job]=1
+    if (job == "app" && /steps\.compilation-cache-restore\.outputs\.cache-matched-key ==/) save_gate[job]=1
+  }
   step == "save" && /hashFiles/ { rescan[job]=1 }
   END {
     n = split("refresh app", jobs, " ")
@@ -920,7 +935,15 @@ if ! grep -Fq 'const label = `${process.env.CHANNEL_RELEASE_TAG}-failure`;' "$RO
 fi
 
 # #80049: an rc-dry/** run (an RC that signs and publishes nothing) never publishes.
-if ! grep -Fq "const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
+prepare_guard=""
+if grep -Fq 'const rcPrepareOnly =' "$WORKFLOW_FILE"; then
+  prepare_guard='!rcPrepareOnly && '
+  grep -Fq "core.setOutput('no_publish', rcPrepareOnly || notaryPaused || notaryTest ? 'true' : 'false');" "$WORKFLOW_FILE" || {
+    echo "FAIL: pinned RC preparation must disable the publish job"
+    exit 1
+  }
+fi
+if ! grep -Fq "const shouldPublish = ${prepare_guard}!seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
   || ! grep -Fq "core.setOutput('should_publish', shouldPublish ? 'true' : 'false');" "$WORKFLOW_FILE"; then
   echo "FAIL: nightly decide step must expose should_publish only for main, nightly-next and rc/ refs that are not rc-dry, measurement or fast runs"
   exit 1
@@ -1598,13 +1621,16 @@ legacy_feed "$legacy_dir/next.xml" 3851000000001 3850073942601
 # cx-x7hwx class guard: notarize-nightly-dmg.sh runs the bundle notice check,
 # which reads ghostty-next/build.zig.zon. Every job that calls it must
 # initialize that submodule first (run 38669958906 lost an accepted submission
-# without it). A signer with no checkout instead downloads the signer kit,
-# whose pack step reads ghostty-next into .signer/license-source-facts.env
+# without it). The split signer receives those facts from its resolver
+# instead, and a signer with no checkout downloads the signer kit, whose pack
+# step reads ghostty-next into .signer/license-source-facts.env
 # (2026-12-14-signer-license-facts.md); that pack step is checked below.
 notary_guard="$(awk '
   /^  [a-z0-9-]+:$/ { job=$1; seen_init=0; next }
   /init-submodule\.sh ghostty-next/ && !/^ *#/ { seen_init=1 }
   index($0, "name: Download the signer\047s scripts") { seen_init=1 }
+  job=="resolve-nightly-cmux-tui-client:" && seen_init && /verify-app-bundle-licenses.sh --source-facts/ { facts=1 }
+  job=="build-sign-notarize-nightly:" && facts && /WANT_SHA256: .*needs.resolve-nightly-cmux-tui-client.outputs.signing_inputs_sha256/ { seen_init=1 }
   /scripts\/ci\/notarize-nightly-dmg\.sh/ && !/^ *#/ { if (!seen_init) print job }
 ' "$WORKFLOW_FILE" | sort -u)"
 if [ -n "$notary_guard" ]; then

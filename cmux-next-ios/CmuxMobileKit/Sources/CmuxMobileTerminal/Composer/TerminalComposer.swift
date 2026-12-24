@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileRealtime
 import CmuxMobileSupport
@@ -22,8 +23,9 @@ struct TerminalComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     /// The finger on the field, for its drawn surface's touch light (`ComposerFieldSurface`).
     @State private var fieldPress = ComposerFieldPress()
+    /// What the attach menu's rows do (`TerminalAttachMenu`): kept for the composer's life.
+    @State private var attachActions = TerminalAttachActions()
     @Environment(\.layoutDirection) private var layoutDirection
-    private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -38,10 +40,17 @@ struct TerminalComposer: View {
                 // Find is on: its bar takes the composer's place until it is closed.
                 TerminalFindRow(model: model)
             } else {
-                GlassEffectContainer(spacing: 0) {
+                cmuxMobileGlassContainer(spacing: 0) {
                     HStack(alignment: .bottom, spacing: 8) {
-                        if model.attachmentsAvailable { attachMenu }
-                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        // Each its own view: the composer redraws with every letter typed and every
+                        // change to the send circle, and the voice button follows the tab's agent
+                        // (its status and animated title, many times a second while it works).
+                        // The attach menu is built once (`TerminalAttachMenu`): a menu rebuilt while
+                        // it is open drops the finger's highlight, so its rows could not be picked.
+                        if model.attachmentsAvailable {
+                            attachMenu
+                        }
+                        TerminalComposerVoiceButton(model: model)
                         fieldContainer
                     }
                 }
@@ -93,48 +102,13 @@ struct TerminalComposer: View {
         }
     }
 
-    /// Classic's order: Photo Library, Choose Files, Paste; then Camera,
-    /// which cmux NEXT offers as well.
+    /// The attach menu, its Paste reaching it through one object kept for the composer's life
+    /// (`TerminalAttachActions`), never as a new closure: a closure is a new value on every redraw,
+    /// so the menu looked changed to SwiftUI and was built again.
     private var attachMenu: some View {
-        Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-            Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
-            Section {
-                if TerminalCameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { model.showCamera = true }
-                } else {
-                    Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
-                    }
-                    .disabled(true)
-                }
-            }
-        } label: {
-            ComposerCircleLabel(systemImage: "paperclip")
-        }
-        .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("Add Attachment")
-        .accessibilityIdentifier("terminal.composer.attach")
-    }
-
-    /// Voice mode on this terminal's agent (replaces classic's dictation
-    /// mic): its replies read aloud, the user's speech typed in as prompts.
-    /// Filled and moving while it runs here; a tap ends it.
-    private func voiceButton(_ source: any AgentVoiceSource) -> some View {
-        let active = voice.isActive(source.voiceSourceID)
-        return Button {
-            voice.toggle(source)
-        } label: {
-            ComposerCircleLabel(systemImage: "waveform",
-                                foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
-                                tint: active ? Color.cmuxMobileAccent : nil)
-                .symbolEffect(.variableColor.iterative, isActive: active)
-        }
-        .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
-        .accessibilityIdentifier("terminal.composer.voice")
+        let actions = attachActions
+        actions.paste = { pasteFromClipboard() }
+        return TerminalAttachMenu(model: model, actions: actions).equatable()
     }
 
     /// The text's inset from the field's leading edge.
@@ -187,48 +161,44 @@ struct TerminalComposer: View {
         // SPEC 10.2: with nothing typed over a full-screen app the circle is Return (a bare
         // Return: a coding agent's permission menu, Press Enter); off at a shell prompt.
         let action = ComposerSendAction(draft: model.composerText, attachments: model.attachments.count, fullScreenApp: model.isTUI)
-        let canSend = action.isEnabled
-        let failed = model.attachmentError != nil
+        // Attachments upload as they are added: Send waits until each is on the Mac, shown as the
+        // arrow in the disabled look (the chips' rings show the progress, not the circle).
+        let look = ComposerSendLook(action: action, waiting: model.attachmentsBlockSend,
+                                    uploading: model.isUploading, failed: model.attachmentError != nil)
+        let canSend = look.isEnabled
         return Button {
             send()
         } label: {
-            ZStack {
-                if model.isUploading {
-                    // The system's activity indicator, in the ink that reads on the fill; the circle
-                    // keeps its size, so nothing moves while it sends.
-                    // system-spinner-ok: Aziz 2026-12-04 (#74353), "the send button's loading state should also use a native spinner".
-                    // placeholder-ok: a send in flight, which nothing cached can stand in for.
-                    ProgressView()
-                        .progressViewStyle(.circular)
-                        .tint(Color.cmuxMobileOnAccent)
-                        .accessibilityHidden(true)
-                } else {
-                    Image(systemName: failed ? "exclamationmark" : action == .bareReturn ? "arrow.turn.down.left" : "arrow.up")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(failed ? AnyShapeStyle(Color.white) : canSend ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.35)))
-                        .contentTransition(.symbolEffect(.replace))
-                }
-            }
-            .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
-            // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
-            // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
-            // send button should not be liquid glass, just a normal material"); the field's surface
-            // around it stays. Empty at a shell prompt (disabled): the plain fill of a control with nothing to do.
-            .cmuxMobilePressBackground(failed ? Color.red
-                                       : canSend || model.isUploading ? Color.cmuxMobileAccent
-                                       : Color.cmuxMobileFill, in: .circle)
-            // The send circle stays (it rides the field's last line); a draft turns it on with
-            // the motion every composer's send has (`ComposerSendMotion`, T18), a fade with Reduce Motion.
-            .composerSendAnimation(value: canSend)
+            Image(systemName: look.glyph == .failed ? "exclamationmark" : look.glyph == .bareReturn ? "arrow.turn.down.left" : "arrow.up")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(look.fill == .failed ? AnyShapeStyle(Color.white) : canSend ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.35)))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
+                // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
+                // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
+                // send button should not be liquid glass, just a normal material"); the field's surface
+                // around it stays. Off (nothing to send, or attachments still uploading): the plain fill
+                // of a control with nothing to do.
+                .cmuxMobilePressBackground(look.fill == .failed ? Color.red
+                                           : look.fill == .accent ? Color.cmuxMobileAccent
+                                           : Color.cmuxMobileFill, in: .circle)
+                // The send circle stays (it rides the field's last line); a draft turns it on with
+                // the motion every composer's send has (`ComposerSendMotion`, T18), a fade with Reduce Motion.
+                .composerSendAnimation(value: canSend)
         }
         .buttonStyle(.cmuxPressFillInLabel)
-        .disabled(model.isUploading || !canSend)
+        .disabled(!canSend)
         .contextMenu {
             Button("Send without Return", systemImage: "arrow.up.to.line") {
                 model.sendWithoutReturn()
             }
         }
-        .accessibilityLabel(model.isUploading ? "Sending" : failed ? "Send failed" : action == .bareReturn ? "Return" : "Send")
+        .accessibilityLabel(look.label == .sendFailed ? "Send failed" : look.label == .bareReturn ? "Return" : "Send")
+        .accessibilityValue(look.wait == .uploading ? "Waiting for attachments to upload"
+                            : look.wait == .uploadFailed ? "An attachment didn't upload" : "")
+        // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
+        // bound (AttachmentUploads retries by itself until then, and in the background after).
+        .accessibilityHint(look.wait == .uploadFailed ? "Retry or remove the attachments that didn't upload" : "")
         .accessibilityIdentifier("terminal.composer.send")
     }
 
@@ -336,6 +306,92 @@ struct TerminalComposer: View {
     }
 }
 
+#if DEBUG
+/// How many times the composer's attach menu was built (`TerminalAttachMenuStableTests`).
+@MainActor enum TerminalAttachMenuProbe {
+    /// Per page (its model), so another terminal on screen in the same test run never counts.
+    static var builds: [ObjectIdentifier: Int] = [:]
+}
+#endif
+
+/// What the attach menu's rows do in the composer: one instance for the composer's life (its
+/// `@State`), its Paste set again on each redraw to the composer's current one.
+@MainActor final class TerminalAttachActions {
+    /// The composer's Paste (it reads the pasteboard on the person's own tap).
+    var paste: @MainActor () -> Void = {}
+}
+
+/// The composer's paperclip menu, classic's order: Photo Library, Choose Files, Paste; then
+/// Camera, which cmux NEXT offers as well. Its rows never change while the page is open, so it
+/// is equal to any other for the same page and SwiftUI builds it once: the composer around it
+/// redraws often (typing, the send circle), and a menu rebuilt while it is open drops the
+/// finger's highlight and the tap with it. Its body reads nothing observed; the rows read the
+/// model when tapped.
+struct TerminalAttachMenu: View, Equatable {
+    let model: TerminalModel
+    /// The composer's one actions object (the same instance on every redraw).
+    let actions: TerminalAttachActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model === rhs.model && lhs.actions === rhs.actions }
+
+    var body: some View {
+        #if DEBUG
+        TerminalAttachMenuProbe.builds[ObjectIdentifier(model), default: 0] += 1
+        #endif
+        return Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
+            Button("Paste", systemImage: "doc.on.clipboard") { actions.paste() }
+            Section {
+                if TerminalCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { model.showCamera = true }
+                } else {
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
+                }
+            }
+        } label: {
+            ComposerCircleLabel(systemImage: "paperclip")
+        }
+        // No button style. On iOS 27 a styled Menu whose label is Liquid Glass is hosted in the glass's
+        // interaction view, and a quick tap on a row of the menu it opens is dropped: the row lights, the
+        // touch lifts with no recognizer left on it, and the menu stays open (T121, Aziz 2026-12-18:
+        // Photo Library needed a second tap; any style, `.cmuxPressGlass` too). The interactive glass is
+        // the pressed look, as `.cmuxPressGlass` intends (PhotoLibraryOneTapUITests).
+        .accessibilityLabel("Add Attachment")
+        .accessibilityIdentifier("terminal.composer.attach")
+    }
+}
+
+/// Voice mode on this terminal's agent (replaces classic's dictation mic): its replies read
+/// aloud, the user's speech typed in as prompts. Shown only while an agent runs in the tab, which
+/// it reads from the shell's tab list; that read is here, so its changes redraw this button
+/// alone. Filled and moving while it runs here; a tap ends it.
+struct TerminalComposerVoiceButton: View {
+    let model: TerminalModel
+    private let voice = AgentVoiceLauncher.shared
+
+    var body: some View {
+        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable {
+            let active = voice.isActive(source.voiceSourceID)
+            Button {
+                voice.toggle(source)
+            } label: {
+                ComposerCircleLabel(systemImage: "waveform",
+                                    foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
+                                    tint: active ? Color.cmuxMobileAccent : nil)
+                    .symbolEffect(.variableColor.iterative, isActive: active)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
+            .accessibilityIdentifier("terminal.composer.voice")
+        }
+    }
+}
+
 /// A 40 pt glass circle with an icon: the composer's paperclip and mic (classic).
 struct ComposerCircleLabel: View {
     let systemImage: String
@@ -348,7 +404,7 @@ struct ComposerCircleLabel: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(foreground)
             .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
-            .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
+            .cmuxMobileGlassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
             .contentShape(.circle)
     }
 }
@@ -358,7 +414,7 @@ extension View {
     /// row's field; the composer's field is `ComposerFieldSurface`). No opaque backing: the screen's own backing under the
     /// dock keeps scrolled rows from showing through (SPEC M3).
     func glassSurface(in shape: some Shape) -> some View {
-        glassEffect(.regular.interactive(), in: shape)
+        cmuxMobileGlassEffect(.regular.interactive(), in: shape)
     }
 }
 
@@ -393,6 +449,9 @@ struct AttachmentStrip: View {
                         .onTapGesture { model.previewAttachment(attachment.id) }
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint("Opens a preview")
+                        .attachmentUploadAccessibility(model.uploads.phase(attachment.id.uuidString),
+                                                       cancel: { model.cancelUpload(attachment.id) },
+                                                       retry: { model.retryUpload(attachment.id) })
                         .accessibilityIdentifier("terminal.attachment")
                         .overlay(alignment: .topTrailing) {
                             Button {
@@ -404,7 +463,7 @@ struct AttachmentStrip: View {
                                     .foregroundStyle(.white)
                                     .frame(width: 22, height: 22)
                                     // Glass, darkened so it reads over any thumbnail (as in Messages).
-                                    .glassEffect(.regular.tint(.black.opacity(0.5)).interactive(), in: .circle)
+                                    .cmuxMobileGlassEffect(.regular.tint(.black.opacity(0.5)).interactive(), in: .circle)
                                     .frame(width: 44, height: 44)
                                     .contentShape(.rect)
                             }
@@ -418,6 +477,10 @@ struct AttachmentStrip: View {
             .padding(.horizontal, 8)
         }
         .scrollIndicators(.hidden)
+    }
+
+    private func phase(_ attachment: ComposerAttachment) -> AttachmentUploadPhase? {
+        model.uploads.phase(attachment.id.uuidString)
     }
 
     @ViewBuilder
@@ -439,7 +502,10 @@ struct AttachmentStrip: View {
                 }
             }
             .frame(width: 56, height: 56)
+            .attachmentUpload(phase(attachment), cancel: { model.cancelUpload(attachment.id) },
+                              retry: { model.retryUpload(attachment.id) })
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(attachment.name)
         case .file:
             HStack(spacing: 8) {
@@ -451,10 +517,18 @@ struct AttachmentStrip: View {
                     }
                 }
                 .frame(width: 32, height: 40)
+                // The ring sits over the icon (the chip keeps its size); the size line below says
+                // how much went, in the same line, so the label never moves.
+                .attachmentUpload(phase(attachment), cornerRadius: 6, blursContent: false,
+                                  cancel: { model.cancelUpload(attachment.id) }, retry: { model.retryUpload(attachment.id) })
                 VStack(alignment: .leading, spacing: 2) {
                     Text(attachment.name).font(.footnote.weight(.medium)).lineLimit(1)
-                    if let bytes = attachment.byteCount {
-                        Text(Int64(bytes), format: .byteCount(style: .file)).font(.caption).foregroundStyle(.secondary)
+                    if let detail = AttachmentUploadText.detail(phase(attachment), byteCount: attachment.byteCount) {
+                        Text(detail).font(.caption.monospacedDigit())
+                            .foregroundStyle(phase(attachment).map { if case .failed = $0 { true } else { false } } == true
+                                             ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                            .lineLimit(1)
+                            .contentTransition(.numericText())
                     }
                 }
                 .frame(maxWidth: 140, alignment: .leading)
@@ -462,6 +536,7 @@ struct AttachmentStrip: View {
             .padding(.horizontal, 10)
             .frame(height: 56)
             .glassSurface(in: .rect(cornerRadius: 12, style: .continuous))
+            .accessibilityElement(children: .contain)
         }
     }
 }

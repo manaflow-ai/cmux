@@ -30,6 +30,8 @@ mod dual;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
+#[path = "peer_probe_wake.rs"]
+mod probe_wake;
 pub(crate) use carriers::paired_install;
 #[path = "peer_carrier.rs"]
 mod carrier;
@@ -607,14 +609,12 @@ pub struct Peer {
     stop_signal: Notify,
     /// Broadcasts explicit stop/replacement to callers waiting for a reconnect.
     stop_changed: tokio::sync::watch::Sender<bool>,
-    /// This computer's network changes (`peer_network.rs`), read only by `run`'s task: a live link
-    /// is probed at once, a backoff wait ends at once. One receiver for the peer's life, so a change
-    /// made while a link was being dialed still reaches it.
+    paths_changed: tokio::sync::watch::Sender<u64>,
+    /// Host network changes (`peer_network.rs`), read only by `run`'s task.
     network: StdMutex<tokio::sync::watch::Receiver<u64>>,
     /// A client waits on the peer: reconnects come within seconds (`peer_wanted.rs`).
     wanted: wanted::Wanted,
-    /// Counts connect attempts that settled (ready or failed), bumped by the
-    /// hub once it applied the outcome, so a caller can await the next one.
+    /// Counts connect attempts that settled (ready or failed), bumped by the hub.
     settled: tokio::sync::watch::Sender<u64>,
     /// Connected, degraded or reconnecting, and since when (`peer_link.rs`).
     link: StdMutex<Link>,
@@ -1048,52 +1048,7 @@ fn write_late(budget: Duration, wake_probe: Option<tokio::time::Instant>) -> Str
     }
 }
 
-/// The default WebSocket port of an `ssh://` peer.
-pub const SSH_PEER_PORT: u16 = 47811;
-
-/// An `ssh://` peer's ssh destination (`[user@]host`) and remote port.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SshTarget {
-    pub destination: String,
-    pub port: u16,
-}
-
-/// Parse and check `ssh://[user@]host[:port]`. Every part reaches an ssh or
-/// scp argv, and a peer URL can come from any WebSocket token holder
-/// (`_acpmux/peer_add`), so a part that ssh could read as an option or that
-/// carries anything but a name is refused: an empty user or host, one that
-/// starts with `-` (`-oProxyCommand=...`, `-F...`), whitespace or a control
-/// character, an `@` in the host, and a port that is not a plain number in
-/// 1..=65535. The reason never quotes the value (it may hold a secret).
-pub fn ssh_target(url: &str) -> Result<SshTarget, &'static str> {
-    let rest = url.strip_prefix("ssh://").ok_or("not an ssh:// url")?;
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    let (user, hostport) = match rest.split_once('@') {
-        Some((user, hostport)) => (Some(user), hostport),
-        None => (None, rest),
-    };
-    let bracketed = hostport.starts_with('[') && hostport.ends_with(']');
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((host, port)) if !bracketed => {
-            let plain = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
-            let port = port.parse::<u16>().ok().filter(|p| plain && *p > 0);
-            (host, port.ok_or("the port is not a plain number")?)
-        }
-        _ => (hostport, SSH_PEER_PORT),
-    };
-    check_ssh_part(host, "host")?;
-    if host.contains('@') {
-        return Err("the host has an @");
-    }
-    let destination = match user {
-        Some(user) => {
-            check_ssh_part(user, "user")?;
-            format!("{user}@{host}")
-        }
-        None => host.to_owned(),
-    };
-    Ok(SshTarget { destination, port })
-}
+pub use crate::hub_parts::ssh::{SSH_PEER_PORT, SshTarget, ssh_target};
 
 /// A peer's canonical endpoint (hq plans/cmux-next/acpmux-one-daemon.md):
 /// `ssh://HOST`, the ssh config's user and the machine's one daemon on
@@ -1104,38 +1059,6 @@ pub fn canonical_endpoint(url: &str) -> Option<String> {
     let t = ssh_target(url).ok()?;
     let host = t.destination.rsplit_once('@').map_or(t.destination.as_str(), |(_, h)| h);
     (t.destination != host || t.port != SSH_PEER_PORT).then(|| format!("ssh://{host}"))
-}
-
-fn check_ssh_part(part: &str, what: &'static str) -> Result<(), &'static str> {
-    let host = what == "host";
-    if part.is_empty() {
-        return Err(if host { "the host is empty" } else { "the user is empty" });
-    }
-    if part.starts_with('-') {
-        return Err(if host {
-            "the host starts with - (an ssh option)"
-        } else {
-            "the user starts with - (an ssh option)"
-        });
-    }
-    // Names only: a user's ssh_config may put %h or %r into a shell command
-    // (ProxyCommand, Match exec), and scp reads `/` and `:` itself.
-    let name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
-    let plain = if let Some(inner) = part.strip_prefix('[').and_then(|p| p.strip_suffix(']')) {
-        // A bracketed IPv6 address (scp strips the brackets).
-        host && !inner.is_empty()
-            && inner.bytes().all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.' | b'%'))
-    } else {
-        part.bytes().all(name)
-    };
-    if !plain {
-        return Err(if host {
-            "the host is not a plain name or [IPv6] address"
-        } else {
-            "the user is not a plain name"
-        });
-    }
-    Ok(())
 }
 
 /// `ssh ... -W 127.0.0.1:PORT -- DESTINATION`: the `--` ends ssh's options,

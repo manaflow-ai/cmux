@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.open_split` (`cmux open <url>`, `cmux open -`, cmux-chat):
@@ -24,6 +24,8 @@ import Foundation
 ///   ControlCaller), ahead of `terminal_id`.
 /// - `focus` (default false): true lets the run change the view and then
 ///   shows the new tab (`tab.focus`), as `action.run focus: true` does.
+/// - `browser.agents.openSignedOut` on: a URL an agent opens (``BrowserAgentSignedOut``) opens in the
+///   Agents profile, signed in nowhere.
 /// - `transparent_background`: cmux-next browser tabs are always opaque, so
 ///   `true` is refused (`unsupported`); `false` is accepted.
 /// - `idempotency_key`, `origin`: as `action.run`; `after`: the router's read barrier.
@@ -56,9 +58,13 @@ struct BrowserOpenSplitRun {
     func run(_ call: ControlCall) async throws -> JSONValue {
         let request = try BrowserOpenSplitRequest(call.params, method: call.method)
         let placement = try BrowserOpenSplitPlacement.resolve(request, in: call.snapshot.topology, method: call.method)
+        var args: [String: JSONValue] = ["url": .string(request.url)]
+        // An agent's tab (`cmux open <url>` from its shell) opens in the Agents profile while
+        // `browser.agents.openSignedOut` is on: the forwarded run may no longer say who asked.
+        if let agent = BrowserAgentSignedOut(call) { args = try agent.agentTabArguments(args) }
         var params: [String: JSONValue] = [
             "action": "openBrowser",
-            "args": ["url": .string(request.url)],
+            "args": .object(args),
             "wait": true,
             "focus": .bool(request.focus),
         ]

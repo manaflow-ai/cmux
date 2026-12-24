@@ -758,3 +758,27 @@ test("files read for an annotation whose editor closed still land; a message pas
   );
   resetAnnotationStore();
 });
+
+test("citing a later annotation prunes earlier uncited ones so numbering resets to 1 instead of pinning", () => {
+  resetAnnotationStore();
+  const chat = "uncited-reset-chat";
+  const a1: ResponseAnnotation = { id: "u1", text: "one", source };
+  const a2: ResponseAnnotation = { id: "u2", text: "two", source };
+  const a3: ResponseAnnotation = { id: "u3", text: "three", source };
+  const a4: ResponseAnnotation = { id: "u4", text: "four", source };
+  const a5: ResponseAnnotation = { id: "u5", text: "five", source };
+  const next: ResponseAnnotation = { id: "u-next", text: "next", source };
+  trackSentAnnotations(chat, [a1, a2, a3]);
+  // Agent cites #3 while #1 and #2 went uncited: all <= 3 clear so the next draft starts at 1.
+  markAnnotationAnswered(3, a3.id);
+  expect(numberedAnnotations([next], chat).map((item) => item.number)).toEqual([1]);
+
+  // If #4 and #5 are still pending when #3 is cited, #4 and #5 remain pending until #5 is cited.
+  resetAnnotationStore();
+  trackSentAnnotations(chat, [a1, a2, a3, a4, a5]);
+  markAnnotationAnswered(3, a3.id);
+  expect(numberedAnnotations([next], chat).map((item) => item.number)).toEqual([6]);
+  markAnnotationAnswered(5, a5.id);
+  expect(numberedAnnotations([next], chat).map((item) => item.number)).toEqual([1]);
+  resetAnnotationStore();
+});

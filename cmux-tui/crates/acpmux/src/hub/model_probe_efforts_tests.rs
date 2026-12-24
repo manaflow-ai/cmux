@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn a_late_list_must_keep_every_original_id_and_the_starting_selection() {
+    let mut answer = json!({"configOptions": [
+        {"id":"model", "currentValue":"a", "options":[{"value":"a"},{"value":"b"}]},
+        {"id":"effort", "currentValue":"high"}
+    ]});
+    let before = answer.clone();
+    for ids in [vec!["b"], vec!["a", "c", "d"], vec!["a", "b", "c", "c"]] {
+        let rows: Vec<_> = ids.iter().map(|id| json!({"value":id})).collect();
+        let option = json!({"id":"model","currentValue":"b","options":rows});
+        assert!(discovered_models(&mut answer, &[option]).is_empty());
+        assert_eq!(answer, before);
+    }
+    let provider = json!({"id":"model","currentValue":"b","options":[
+        {"group":"existing","options":[{"value":"a"},{"value":"b"}]},
+        {"group":"new","options":[{"value":"c"}]}
+    ]});
+    let update = [provider, json!({"id":"effort","currentValue":"low"})];
+    assert_eq!(discovered_models(&mut answer, &update), ["c"]);
+    assert!(discovered_models(&mut answer, &update).is_empty());
+    assert_eq!(answer["configOptions"][0]["currentValue"], "a");
+    assert_eq!(answer["configOptions"][1]["currentValue"], "high");
+}
+
+#[test]
+fn a_probe_only_reads_new_options_from_its_own_session() {
+    let reports = EarlyOptions::default();
+    let update = |id| {
+        json!({"sessionId":id,"update":{
+            "sessionUpdate":"config_option_update","configOptions":[{"id":"model"}]
+        }})
+    };
+    reports.note(&update("other"));
+    assert!(reports.take_for("s1").is_none());
+    reports.note(&update("s1"));
+    assert_eq!(reports.take_for("s1"), Some(vec![json!({"id":"model"})]));
+    assert!(reports.take_for("s1").is_none());
+}
+
+#[test]
+fn a_provider_update_queued_with_session_new_reaches_the_first_walk_step() {
+    let reports = EarlyOptions::default();
+    let update = json!({"sessionId":"s1","update":{
+        "sessionUpdate":"config_option_update","configOptions":[{
+            "id":"model","currentValue":"b","options":[{"value":"a"},{"value":"b"}]
+        }]
+    }});
+    reports.note(&update);
+    let mut initial = reports.into_answer(json!({"sessionId":"s1","configOptions":[{
+        "id":"model","currentValue":"a","options":[{"value":"a"}]
+    }]}));
+    let pending = reports.take_for("s1").expect("the walk can still read the new choices");
+    assert_eq!(discovered_models(&mut initial, &pending), ["b"]);
+    assert_eq!(initial["configOptions"][0]["currentValue"], "a");
+}
+
+#[test]
+fn another_sessions_early_options_never_supply_a_missing_model() {
+    let reports = EarlyOptions::default();
+    reports.note(&json!({"sessionId":"other","update":{
+        "sessionUpdate":"config_option_update","configOptions":[{"id":"model"}]
+    }}));
+    let answer = json!({"sessionId":"s1","configOptions":[]});
+    assert_eq!(reports.into_answer(answer.clone()), answer);
+}
+
+#[test]
 fn the_walk_asks_for_every_listed_model_but_the_running_one() {
     let options = [json!({
         "id": "model", "category": "model", "type": "select", "currentValue": "opencode/big-pickle",
@@ -12,6 +78,33 @@ fn the_walk_asks_for_every_listed_model_but_the_running_one() {
     assert_eq!(listed_models(&options), ["openrouter/openai/gpt-5.5"]);
     assert!(walks_models("opencode"));
     assert!(!walks_models("claude"));
+}
+
+#[tokio::test]
+async fn a_slow_effort_reply_cannot_spend_the_time_reserved_to_publish_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+        "argv": ["python3", "-c", "import sys\nfor line in sys.stdin: pass"]
+    }))
+    .unwrap();
+    let (inbound, _rx) = tokio::sync::mpsc::channel(16);
+    let tap: crate::agent::Tap = std::sync::Arc::new(|_, _, _| true);
+    let child = crate::agent::ChildAgent::spawn("pi", &profile, dir.path(), inbound, tap)
+        .await
+        .expect("start the silent adapter");
+    let mut answer = json!({"sessionId":"s1","configOptions":[{
+        "id":"model","currentValue":"a","options":[{"value":"a"},{"value":"b"}]
+    }]});
+    let before = answer.clone();
+    // The caller needs its model list even when the 5 s selection is still pending.
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        walk(&child, &mut answer, None, Instant::now() + Duration::from_millis(50)),
+    )
+    .await;
+    child.kill().await;
+    assert!(result.expect("the walk observed its deadline").is_empty());
+    assert_eq!(answer, before);
 }
 
 fn on_path(names: &'static [&'static str]) -> impl Fn(&str) -> Option<String> {
@@ -89,7 +182,7 @@ async fn the_walk_reads_pi_levels_per_model() {
     let child = crate::agent::ChildAgent::spawn("pi", &profile, dir.path(), inbound, tap)
         .await
         .expect("the stand-in agent starts");
-    let session_new = json!({
+    let mut session_new = json!({
         "sessionId": "s1",
         "configOptions": [{
             "type": "select", "id": "model", "category": "model",
@@ -100,7 +193,7 @@ async fn the_walk_reads_pi_levels_per_model() {
             ],
         }],
     });
-    let walked = walk(&child, &session_new).await;
+    let walked = walk(&child, &mut session_new, None, Instant::now() + WALK_BUDGET).await;
     child.kill().await;
     assert_eq!(
         walked.get("anthropic/claude-haiku-4-5").map(Vec::as_slice),
@@ -263,9 +356,20 @@ fn deepseek_is_walked_and_lists_grouped_models() {
     })];
     assert_eq!(
         listed_models(&options),
-        [
-            "[\"deepseek-account\",\"deepseek-flash\"]",
-            "[\"deepseek-account\",\"deepseek-v4-pro\"]",
-        ]
+        ["[\"deepseek-account\",\"deepseek-flash\"]", "[\"deepseek-account\",\"deepseek-v4-pro\"]",]
     );
+}
+
+#[test]
+fn signed_in_antigravity_empty_answer_is_retryable_but_signed_out_is_not() {
+    let empty = json!({"sessionId": "s1", "configOptions": [], "models": {"availableModels": []}});
+    let with_model = json!({
+        "sessionId": "s1",
+        "models": {"availableModels": [{"modelId": "gemini-4-neon", "name": "Gemini 4 Neon"}]}
+    });
+    assert!(antigravity_empty_retryable("antigravity", &empty, Some(true)).is_some());
+    assert!(antigravity_empty_retryable("antigravity", &with_model, Some(true)).is_none());
+    assert!(antigravity_empty_retryable("antigravity", &empty, Some(false)).is_none());
+    assert!(antigravity_empty_retryable("antigravity", &empty, None).is_none());
+    assert!(antigravity_empty_retryable("claude", &empty, Some(true)).is_none());
 }

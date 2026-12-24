@@ -1,4 +1,4 @@
-import CmuxVNCWebRTC
+public import CmuxVNCWebRTC
 import Foundation
 
 /// A session's view choices, worth keeping per computer (Codable). Decoding

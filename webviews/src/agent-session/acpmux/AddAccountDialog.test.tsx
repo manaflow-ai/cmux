@@ -235,20 +235,20 @@ test("a refused token shows the host's reason and leaves the dialog open", async
   expect(dialog.querySelector<HTMLButtonElement>('footer button[type="submit"]')!.disabled).toBe(false);
 });
 
-// cmux#68911: Add account on a one-login CLI (Antigravity's `agy`, Gemini CLI, Copilot, OpenCode)
-// offered "Use the agy login on this Mac", which added a route to the login the harness already ran
+// cmux#68911: Add account on a one-login CLI (Gemini CLI, Copilot, OpenCode)
+// offered "Use the CLI login on this Mac", which added a route to the login the harness already ran
 // on and nothing happened. It now runs the CLI's own sign-in, and says why when it cannot.
 test("a one-login CLI's Add account runs its own sign-in and adds no route", async () => {
   const added: NewChatAccount[] = [];
   const runs: string[] = [];
   let closed = 0;
-  const dialog = await render("antigravity", added, [], undefined, {
-    harnessName: "Antigravity",
+  const dialog = await render("gemini", added, [], undefined, {
+    harnessName: "Gemini CLI",
     logIn: async () => (runs.push("login"), "opened"),
     onClose: () => closed++,
   });
   const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways).toEqual(["Sign in with Antigravity", "Use an API key"]);
+  expect(ways).toEqual(["Sign in with Gemini CLI", "Use an API key"]);
   expect(dialog.querySelector('input[name="name"]')).toBeNull();
   expect(dialog.querySelector('button[type="submit"]')?.textContent).toContain("Sign In");
   await submit(dialog);
@@ -257,7 +257,7 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
   expect(closed).toBe(1);
 });
 
-test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+test("Antigravity's Add account adds a new isolated account in place with Google, no terminal tab", async () => {
   const { localAccountSignIn } = await import("./localAccountSignIn");
   const added: NewChatAccount[] = [];
   const calls: unknown[][] = [];
@@ -269,17 +269,17 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
       accountSignInStart: async (...args) => {
         calls.push(["start", ...args]);
         return {
-          account: "antigravity",
+          account: "antigravity-2",
           loginId: "login-g",
           url: googleUrl,
           needsCode: true,
           expiresAtMs: Date.now() + 60_000,
-          added: false,
+          added: true,
         };
       },
       accountSignInFinish: async (...args) => {
         calls.push(["finish", ...args]);
-        return { signedIn: true, account: "antigravity" };
+        return { signedIn: true, account: "antigravity-2" };
       },
       accountSignInCancel: async (...args) => {
         calls.push(["cancel", ...args]);
@@ -288,19 +288,82 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
     }),
     openURL: (url) => opened.push(url),
   });
-  const dialog = await render("antigravity", added, [], undefined, {
+  const ids: (string | undefined)[] = [];
+  const dialog = await render("antigravity", added, ["antigravity-login"], undefined, {
     harnessName: "Antigravity",
     signIn,
     logIn: async () => (terminal.push("login"), "opened"),
+    onAdded: (id) => {
+      ids.push(id);
+    },
   });
-  expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
+  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
+  expect(ways).toEqual(["Sign in with Antigravity", "Use the Antigravity login on this Mac", "Use an API key"]);
+  // Browser sign-in gets the email from OAuth, so it hides the optional label field.
+  expect(dialog.querySelector('input[name="name"]')).toBeNull();
   await submit(dialog);
   await settleReact();
-  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(calls).toEqual([["start", "antigravity", undefined, "Antigravity 2"]]);
   expect(opened).toEqual([googleUrl]);
   expect(terminal).toEqual([]);
   expect(added).toEqual([]);
-  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+  const input = dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
+  expect(input).not.toBeNull();
+  await typeInto(input, "4/0code");
+  await act(async () => {
+    input.closest("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settleReact();
+  expect(ids).toEqual(["antigravity-2"]);
+  expect(terminal).toEqual([]);
+});
+
+test("Antigravity's one-time code shows a loading state after Continue while the account finishes loading", async () => {
+  const { localAccountSignIn } = await import("./localAccountSignIn");
+  let resolveFinish!: (value: { signedIn: boolean; account: string }) => void;
+  const ids: (string | undefined)[] = [];
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async () => ({
+        account: "antigravity-2",
+        loginId: "login-g-loading",
+        url: "https://accounts.google.com/o/oauth2/auth",
+        needsCode: true,
+        expiresAtMs: Date.now() + 60_000,
+        added: true,
+      }),
+      accountSignInFinish: () =>
+        new Promise((resolve) => {
+          resolveFinish = resolve;
+        }),
+      accountSignInCancel: async () => ({}),
+    }),
+    openURL: () => {},
+  });
+  const dialog = await render("antigravity", [], ["antigravity-login"], undefined, {
+    harnessName: "Antigravity",
+    signIn,
+    logIn: async () => "opened",
+    onAdded: (id) => {
+      ids.push(id);
+    },
+  });
+  await submit(dialog);
+  await settleReact();
+  const codeField = dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
+  expect(codeField).not.toBeNull();
+  await typeInto(codeField, "4/0A-one-time-code");
+  const continueBtn = dialog.querySelector<HTMLButtonElement>('[data-sign-in-action="continue"]')!;
+  await act(async () => continueBtn.click());
+  // While finish is in flight (1-3s), the paste field must not reset to an empty input: show Signing in… with a spinner.
+  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).toBeNull();
+  expect(dialog.querySelector(".signin-line")?.textContent).toContain("Signing in…");
+  expect(dialog.querySelector(".signin-line svg")).not.toBeNull();
+  expect(dialog.querySelector<HTMLButtonElement>('[data-sign-in-action="cancel"]')?.disabled).toBe(false);
+  expect(ids).toEqual([]);
+  await act(async () => resolveFinish({ signedIn: true, account: "antigravity-2" }));
+  await settleReact();
+  expect(ids).toEqual(["antigravity-2"]);
 });
 
 test("Copilot uses its product name and opens the terminal without adding an empty route", async () => {
@@ -545,7 +608,6 @@ for (const [family, text] of [
   ["hermes", "hermes model"],
   ["omp", "omp login"],
   ["muse", "muse login"],
-  ["antigravity", "agy acp --login"],
 ] as const) {
   test(`Add account runs the ${family} login in a terminal before health loads`, async () => {
     const { openAccountLogin } = await import("./localAccountSignIn");
@@ -559,7 +621,65 @@ for (const [family, text] of [
       onClose: () => events.push("close"),
     });
     await submit(sheet);
-    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }], "close"]);
+    expect(events).toEqual([
+      ["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }],
+      "close",
+    ]);
     expect(added).toEqual([]);
   });
 }
+
+test("Account label input is hidden on Browser and CLI login, shown on API key and Setup token", async () => {
+  const { AddAccountPanel } = await import("./AddAccountDialog");
+  await render("antigravity", []);
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel
+        family="antigravity"
+        harnessName="Antigravity"
+        add={async () => {}}
+        onClose={() => {}}
+        onAdded={() => {}}
+      />,
+    );
+  });
+  const panel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  const pickTab = async (value: string) => {
+    const input = panel.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!;
+    expect(input).not.toBeNull();
+    await act(async () => input.click());
+  };
+  // Default Browser tab: no Account label input.
+  expect(panel.querySelector('input[name="name"]')).toBeNull();
+  // CLI login tab: no Account label input.
+  await pickTab("cli");
+  expect(panel.querySelector('input[name="name"]')).toBeNull();
+  // API key tab: shows Account label input.
+  await pickTab("key");
+  expect(panel.querySelector('input[name="name"]')).not.toBeNull();
+  // Claude Setup token tab: shows Account label input; Browser tab hides it.
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel key="claude" family="claude" add={async () => {}} onClose={() => {}} onAdded={() => {}} />,
+    );
+  });
+  const claudePanel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(claudePanel.querySelector('input[name="name"]')).toBeNull();
+  const tokenTab = claudePanel.querySelector<HTMLInputElement>('input[type="radio"][value="token"]')!;
+  await act(async () => tokenTab.click());
+  expect(claudePanel.querySelector('input[name="name"]')).not.toBeNull();
+});
+
+test("pageToOpen returns undefined when the CLI opens the sign-in page itself", async () => {
+  const { pageToOpen } = await import("./localAccountSignIn");
+  const base = {
+    account: "codex-2",
+    loginId: "login-self",
+    url: "https://auth.openai.com/oauth/authorize",
+    needsCode: false,
+    expiresAtMs: Date.now() + 60_000,
+    added: true,
+  };
+  expect(pageToOpen(base)).toBe(base.url);
+  expect(pageToOpen({ ...base, opensItself: true })).toBeUndefined();
+});

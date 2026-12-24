@@ -38,6 +38,12 @@ def holds_secret(job):
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 sys.path.insert(0, str(Path(__file__).parent))
 try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
     from fork_runner_routing import parse_expression  # noqa: E402
@@ -61,12 +67,12 @@ TAIL_CONTROL_JOBS = (
 )
 # Our runners' fallback labels (nightly.yml): the nightly-only Mac pool (vars.CI_NIGHTLY_ONLY_RUNNER), the
 # owned nightly slot (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER) and, for a fork only, GitHub-hosted Ubuntu.
-NIGHTLY_ONLY = 'glaeda-nightly-only-m4pro'
+NIGHTLY_ONLY = 'mac-nightly-only'
 # RFD 0185 phase 2 (#61222, Leo 2026-11-27: "unify labels to simplify things"): the slot's unified label.
 NIGHTLY_SLOT = 'mac-nightly'
 # The signer's label: only a trusted-only mini that runs no pull request job carries it, and the secret-bearing
 # jobs end on it as a literal, never on a label nightly builds or PR side lanes share.
-SIGNING_SLOT = 'glaeda-trusted-next-signing'
+SIGNING_SLOT = 'mac-trusted-signing'
 HOSTED = 'ubuntu-24.04'
 OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
@@ -141,7 +147,6 @@ NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 OWNED_SECRET_JOBS = {
     "place-nightly-next-hedge": "polls the hedge placement with the CI pool tokens (POOL_TOKENS) on the ephemeral nightly Linux label (#81145)",
     "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the ephemeral nightly Linux label",
-    "report-nightly-failure": "posts or updates nightly failure incidents with CMUX_BOT_APP_KEY on the owned nightly-only pool",
     "nightly-next-deltas": "signs the prebuilt post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
     "nightly-next-deltas-prebuild": "the CI pool tokens (ci-routing-agent) for its artifact reads; keyless BinaryDelta on the nightly-only Mac pool",
     "nightly-next-deltas-publish": "feed R2 keys to upload the signed deltas; the one-job secret nightly Linux label",
@@ -475,7 +480,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                              'ubuntu-24.04')
 
     def test_tail_controls_prefer_only_the_activated_nightly_mini(self):
-        dedicated = 'glaeda-nightly-only-m4pro'
+        dedicated = NIGHTLY_ONLY
         for name in TAIL_CONTROL_JOBS:
             job = DOC['jobs'][name]
             self.assertIn('decide', job['needs'])
@@ -512,7 +517,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # never the warm builder label, which only its idle pick names (test_ci_runs_on_fallback.py).
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': ''}), NIGHTLY_ONLY)
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': '',
-                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'glaeda-nightly-only-m4pro-builder'}),
+                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'mac-nightly-only-builder'}),
                          NIGHTLY_ONLY)
 
     def test_main_keeps_its_worker_and_writer_environment(self):
@@ -1008,7 +1013,7 @@ class NightlyTrustedRouting(unittest.TestCase):
             for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
                 for owner in ('manaflow-ai', 'fork'):
                     with self.subTest(job=job, owner=owner, mini=mini):
-                        expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                        expected = 'macos-26' if owner != 'manaflow-ai' else SIGNING_SLOT
                         self.assertEqual(evaluate(route, {'github.repository_owner': owner,
                                                          'vars.CI_NIGHTLY_MINI': mini}), expected)
 
@@ -1080,10 +1085,21 @@ class NightlyTrustedRouting(unittest.TestCase):
             for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
                              ("track == 'nightly-next'", "track == 'nightly'"),
                              ("github.run_attempt == 1", "github.run_attempt >= 1"),
-                             ('glaeda-nightly-only-m4pro', 'glaeda-unregistered')):
+                             ('mac-nightly-only', 'mac-nightly-only-unregistered')):
                 with self.subTest(mutation=new):
                     self.assertNotEqual(check(route.replace(old, new)), 0)
-            self.assertNotEqual(check('glaeda-nightly-only-m4pro'), 0)
+            self.assertNotEqual(check('mac-nightly-only'), 0)
+
+            # The reusable handoff also checks repository identity. Neither
+            # runner operand may hide a bare label behind that predicate.
+            nightly.unlink()
+            handoff = DOC['jobs']['nightly-handoff-gate']
+            nightly = workflows / Path(handoff['uses']).name
+            job = _safe_load_yaml((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']
+            route = job['runs-on']
+            self.assertEqual(check(route), 0)
+            self.assertNotEqual(check(route.replace(OWN_LABEL, 'cmux')), 0)
+            self.assertNotEqual(check(route.replace('inputs.runner_label', "'self-hosted'")), 0)
 
     @unittest.skipUnless('nightly_next_unsigned_run' in DOC[True]['workflow_dispatch']['inputs'],
                          'unsigned resume is owned by PR 21161, not landed on this base yet')
@@ -1282,7 +1298,7 @@ class ManualSourceAdmission(unittest.TestCase):
 class ClassicHandoff(unittest.TestCase):
     def test_only_next_push_uses_the_nightly_linux_pool(self):
         caller = DOC['jobs']['nightly-handoff-gate']
-        workflow = yaml.safe_load((ROOT / caller['uses']).read_text(encoding='utf-8'))
+        workflow = _safe_load_yaml((ROOT / caller['uses']).read_text(encoding='utf-8'))
         job = workflow['jobs']['nightly-handoff-gate']
         self.assertNotIn('if', job)
         self.assertEqual(caller['if'], DOC['jobs']['decide']['if'])
@@ -1314,7 +1330,6 @@ class SourceAdmission(unittest.TestCase):
         'needs.decide.outputs.push_like': 'true',
         'needs.decide.outputs.should_build': 'true',
         'needs.decide.outputs.should_publish': 'true',
-        'needs.decide.outputs.push_like': 'true',
         'needs.runner-preflight.result': 'success',
         'needs.resolve-nightly-cmux-tui-client.result': 'success',
     }
@@ -1621,7 +1636,7 @@ class DaemonBesideTheApp(unittest.TestCase):
                 'github.ref': 'refs/heads/nightly-next', 'github.run_attempt': 1,
                 'needs.decide.outputs.track': 'nightly-next',
                 'vars.LINUX_RUNNER': 'blacksmith-32vcpu-ubuntu-2404',
-                'vars.CI_NIGHTLY_ONLY_RUNNER': 'glaeda-nightly-only-m4pro',
+                'vars.CI_NIGHTLY_ONLY_RUNNER': NIGHTLY_ONLY,
                 'needs.pick-nightly-build-runner.outputs.attempt': '1',
                 'needs.pick-nightly-build-runner.outputs.helper': mini,
                 'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-nightly-dedicated'}
@@ -1632,7 +1647,7 @@ class DaemonBesideTheApp(unittest.TestCase):
                         {'github.ref': 'refs/heads/main', 'needs.decide.outputs.track': 'nightly'},
                         {'needs.pick-nightly-build-runner.outputs.helper': '', 'vars.CI_NIGHTLY_ONLY_RUNNER': ''}):
             with self.subTest(changes=changes):
-                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), 'glaeda-nightly-only-m4pro')
+                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), NIGHTLY_ONLY)
         self.assertNotIn('RUNNER_POOLS', source)
         self.assertNotIn('blacksmith', source)
         self.assertEqual(evaluate(parse_expression(source), {**base, 'github.repository_owner': 'fork'}), 'ubuntu-24.04')

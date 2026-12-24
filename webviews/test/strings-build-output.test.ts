@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOCALES, PAGES, writeStrings } from "../scripts/pages/gen-strings.mjs";
+import { generate, LOCALES, PAGES, writeStrings } from "../scripts/pages/gen-strings.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -69,4 +69,14 @@ test("ifUnchanged rewrites a changed table newer than its inputs and leaves a cu
   fs.utimesSync(table, past, past);
   expect(writeStrings({ only: ["agentPane"], ifUnchanged: true, log: () => {} })).toBe(0);
   expect(fs.statSync(table).mtimeMs).toBe(past.getTime());
+});
+
+test("writeStrings reuses catalogs cleanly across pages sharing acpmux and matches direct generate()", () => {
+  const sharedPages = ["agentPane", "diff", "homeChannelsPane"];
+  expect(writeStrings({ only: sharedPages, log: () => {} })).toBe(0);
+  expect(writeStrings({ only: sharedPages, check: true, log: () => {} })).toBe(0);
+  const direct = generate(PAGES.agentPane);
+  expect(direct.errors).toEqual([]);
+  const onDisk = fs.readFileSync(path.join(repo, PAGES.agentPane.out), "utf8");
+  expect(onDisk).toBe(direct.json);
 });

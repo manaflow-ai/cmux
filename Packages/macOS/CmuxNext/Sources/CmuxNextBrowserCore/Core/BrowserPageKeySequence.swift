@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The page keys of a browser tab that take two letters (Vimium's `gg`, top of the page), among
 /// the single letters the page left unhandled outside a text field (``BrowserPageKey``). A `g`

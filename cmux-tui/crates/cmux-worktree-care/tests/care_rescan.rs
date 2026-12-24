@@ -17,6 +17,7 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
         .args(args)
         .current_dir(dir)
@@ -193,6 +194,7 @@ fn a_pass_for_one_folder_reads_only_that_folder() {
             uses: Arc::new(|| Ok(Vec::new())),
             open: Arc::new(|_| Ok(None)),
             guarded: Arc::new(|_| false),
+            made: None,
             apply: true,
             pressure: Some(Pressure::Critical),
             only: vec![target.clone()],

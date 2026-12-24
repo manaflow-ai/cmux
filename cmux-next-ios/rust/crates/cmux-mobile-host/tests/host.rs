@@ -475,8 +475,10 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "needs-you-v1",
             "appearance-v1",
             "daemon-deflate-stream-v1",
+            "zstd-stream-v2",
             "browser-stream-v1",
             "browser-video-track-v1",
+            "browser-preview-v1",
             "surface-stream-v1",
             "cloud-desktop-v1"
         ])
@@ -636,6 +638,32 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .unwrap();
     assert_eq!(json_frame(stale.recv().await)["offset"], 0);
     assert!(drain(&mut stale).await.0 == long);
+    // A web page's `Range: bytes=N-M` for a file not read yet (`if_tag` `*`), and one on the
+    // tag an earlier header gave (`If-Range`): from the offset, no header read first.
+    let mut any = link
+        .open(
+            "file-preview",
+            serde_json::json!({"path": long_arg, "offset": "150000", "if_tag": "*", "length": "1000"}),
+        )
+        .await
+        .unwrap();
+    let header = json_frame(any.recv().await);
+    assert_eq!((header["offset"].as_u64(), header["length"].as_u64()), (Some(150_000), Some(1_000)));
+    let current = header["tag"].as_str().unwrap().to_owned();
+    assert!(drain(&mut any).await.0 == long[150_000..151_000]);
+    let mut on_tag = link
+        .open("file-preview", serde_json::json!({"path": long_arg, "offset": 199_990, "if_tag": current}))
+        .await
+        .unwrap();
+    assert_eq!(json_frame(on_tag.recv().await)["offset"], 199_990);
+    assert!(drain(&mut on_tag).await.0 == long[199_990..]);
+    // The old tag (the file was written since): from the start.
+    let mut old_tag = link
+        .open("file-preview", serde_json::json!({"path": long_arg, "offset": 70_000, "if_tag": tag}))
+        .await
+        .unwrap();
+    assert_eq!(json_frame(old_tag.recv().await)["offset"], 0);
+    assert!(drain(&mut old_tag).await.0 == long);
 
     // acpmux: one data frame per WebSocket message.
     let mut acp = link.open("acpmux", serde_json::json!({})).await.unwrap();

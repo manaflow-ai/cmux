@@ -61,6 +61,7 @@
 // a new message does, leaves on a kept snapshot, its list opens and folds on the shared fold
 // (conversation/fold.ts), a line that joins it rises in, and its header's words tick. What runs
 // turns the shared spinner, never a breathing dot.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { HatChevron } from "./HatChevron";
 import {
   type CSSProperties,
@@ -167,7 +168,7 @@ import { HatHeadDeck } from "./HatHeadDeck";
 import "./hatHeader.css";
 import { DoneMark, DoneCheck } from "./DoneMark";
 import { Spinner } from "../conversation/icons";
-import { crownBadgeAgents, crownGroups, formatCrownBadge, subagentWordsClick } from "./crownModel";
+import { crownBadgeAgents, crownGroups, crownHeadStatus, formatCrownBadge, subagentWordsClick } from "./crownModel";
 import "./crownHat.css";
 import { Tick } from "./trayMotion";
 import { GlideRow, useGlide } from "./trayGlide";
@@ -352,7 +353,7 @@ export const SubagentTray = memo(function SubagentTray({
   );
   useLayoutEffect(() => {
     const node = trayNode.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node) return;
     const update = (width: number) => {
       setNarrow((current) => {
         const next = width <= 400;
@@ -364,11 +365,9 @@ export const SubagentTray = memo(function SubagentTray({
       });
     };
     update(node.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) =>
+    return observeElementResize(node, (entry) =>
       update(entry?.contentRect.width ?? node.getBoundingClientRect().width),
     );
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
   // The header stays while any line exists, so one of two ending never removes it.
   // One item heads the hat like several (Leo, 2026-11-07: "when I click into it and it's only the one sub-agent, like the fact that it immediately brings me over to the sub-agent instead of expanding it is, like, ooh"): folded, it names the item, its activity and time; a click expands in place and the inner line opens it.
@@ -528,11 +527,9 @@ export const SubagentTray = memo(function SubagentTray({
       setGutter((current) => (current === next ? current : next));
     };
     update();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
+    const stopResize = observeElementResize(node, update);
     return () => {
-      observer.disconnect();
+      stopResize();
       setGutter(0);
     };
   }, []);
@@ -1523,15 +1520,8 @@ export const SubagentTray = memo(function SubagentTray({
       toggle(event);
     };
     const statuses = crown.flatList.map((card) => crownItemStatus(card.item));
-    const headStatus: SubagentStatus = statuses.includes("waiting")
-      ? "waiting"
-      : crown.anyRunning
-        ? "running"
-        : statuses.includes("failed")
-          ? "failed"
-          : statuses.every((s) => s === "stopped")
-            ? "stopped"
-            : "done";
+    // While the chat's own turn runs, the bar is never done, even when every item ended (cmux#85070).
+    const headStatus = crownHeadStatus(statuses, crown.anyRunning, working);
     const agentBadge = crown.leadAgent ? (
       <span
         className="acpmux-crown__icon-badge"
@@ -1562,7 +1552,7 @@ export const SubagentTray = memo(function SubagentTray({
         ref={setCrownBar}
         className="acpmux-crown__bar"
         data-status={headStatus}
-        data-done={!crown.anyRunning || undefined}
+        data-done={(!crown.anyRunning && !working) || undefined}
       >
         <Button
           bare
@@ -1608,7 +1598,8 @@ export const SubagentTray = memo(function SubagentTray({
             </span>
           )}
         </Button>
-        {crownStateGlyph(headStatus, undefined)}
+        {/* Each finished row already renders its own DoneCheck; omit the redundant lone header checkmark next to the toolbar divider. */}
+        {headStatus !== "done" && crownStateGlyph(headStatus, undefined)}
         {renderCrownTools()}
       </div>,
       undefined,

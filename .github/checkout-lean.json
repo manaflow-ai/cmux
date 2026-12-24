@@ -15,7 +15,8 @@
       "analyze": "main_compile_attribution.py reads git objects (rev-list, diff-tree, show), never the worktree"
     },
     "ci-web.yml": {
-      "web-subarea-scope": "routes web subareas and webview shards from git diff, webviews/, scripts/ and schemas/; never reads cmux-next-ios/verify/"
+      "web-subarea-scope": "routes from git trees, web/tests/, cmux-tui/ and webviews/. Skip cmux-next-ios, Packages, plans, docs, examples, backend, art, workers, Native, ios, first-party-apps, Assets.xcassets, design, experiments, web except the web inputs below. Restore the standard tree before hashing early base bundles.",
+      "web-tests": "runs bun test under web/; cross-area tests read .github/workflows/, images/cmux-vm/, backend/chief-cc/bake.sh, schemas/, workers/, config/, Packages/, cmux-tui/, plus the re-included docs/ and plans/ files, README hero image, and cited directory markers under cmux-next-ios/ and webviews/src/pages/, while dropping the rest of cmux-next-ios, webviews (keeping webviews/bun.lock for the shared Bun cache key), plans, examples, docs, art, Native, ios, first-party-apps, Assets.xcassets, design, and experiments."
     },
     "ci.yml": {
       "changes": "routing opens the worktree only under scripts/, tests/, .github/, config/, schemas/, webviews/, release-notes/, Resources/, clients/ts/cloud, examples/gallery, the Xcode project, every Package.swift and web/data/model-catalog (own_patterns drops the rest; Package.swift and the catalog are re-included); names, trees and the base's files come from git objects (ls-tree, diff, show, archive; build_input_fingerprint.py hashes `git ls-tree -r`); the change-area walk's `git grep` (ci_helper_areas) widens the checkout to `sparse_checkout` above before it searches, so it sees the same tree as the full lean checkout, verify/ files excepted as before. Measured 2026-11-23: checkout 78-80 s cold, 0-2 s warm"
@@ -56,7 +57,6 @@
       "simulate": "Simulates workflow YAML graphs and runs scripts/nightly-sim and nightly tests only; reads no cmux-next-ios/verify media."
     },
     "nightly.yml": {
-      "build-sign-notarize-nightly": "signs the prepared app from the artifact; from the build ref it runs scripts/ and reads the entitlements, ghostty-next (its own submodule init) and the notices inputs, never cmux-next-ios/verify/",
       "publish-nightly": "runs .publish-tooling's scripts in the build checkout, which reads scripts/ (verify_remote_daemon_release.py, cmux-next/release-notes.py, release_thanks.py) and release-notes/, never cmux-next-ios/verify/",
       "shadow-release-publisher": "runs scripts/ci/shadow_release_publisher.py, which reads git history (rev-list, app input digest) and the artifact store, never cmux-next-ios/verify/"
     },
@@ -108,15 +108,58 @@
       ]
     },
     "nightly.yml": {
-      "build-sign-notarize-nightly": [
-        "/*",
-        "!/cmux-next-ios/verify/",
-        "/scripts/ci/"
-      ],
       "publish-nightly": [
         "/*",
         "!/cmux-next-ios/verify/",
         "/scripts/ci/"
+      ]
+    },
+    "ci-web.yml": {
+      "web-subarea-scope": [
+        "/*",
+        "!/cmux-next-ios/",
+        "!/Packages/",
+        "!/plans/",
+        "!/docs/",
+        "!/examples/",
+        "!/backend/",
+        "!/art/",
+        "!/workers/",
+        "!/Native/",
+        "!/ios/",
+        "!/first-party-apps/",
+        "!/Assets.xcassets/",
+        "!/design/",
+        "!/experiments/",
+        "!/web/",
+        "/web/tests/",
+        "/web/data/model-catalog/",
+        "/web/services/upstreamError.ts"
+      ],
+      "web-tests": [
+        "/*",
+        "!/cmux-next-ios/",
+        "!/webviews/",
+        "!/plans/",
+        "!/examples/",
+        "!/docs/",
+        "!/art/",
+        "!/Native/",
+        "!/ios/",
+        "!/first-party-apps/",
+        "!/Assets.xcassets/",
+        "!/design/",
+        "!/experiments/",
+        "/webviews/bun.lock",
+        "/webviews/src/pages/certificate/styles.css",
+        "/cmux-next-ios/.gitignore",
+        "/docs/assets/main-first-image.png",
+        "/docs/configuration.md",
+        "/docs/chief-setup-prompts.md",
+        "/docs/cmux-next/guide/",
+        "/docs/cmux-next/start.md",
+        "/plans/cmux-next/action-surfaces.json",
+        "/plans/cmux-next/docs-DESIGN.md"
       ]
     }
   }

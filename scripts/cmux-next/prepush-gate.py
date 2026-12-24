@@ -199,6 +199,7 @@ import argparse
 import ast
 import collections
 import concurrent.futures
+import ctypes
 import contextlib
 import fcntl
 import hashlib
@@ -217,6 +218,7 @@ import sys
 import sysconfig
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -254,6 +256,7 @@ CONTEXT = (
     "cmux.xcodeproj/project.pbxproj",
     "cmux-next-ios/project.yml",
     "schemas/motion-scale/motion-scale.json",  # check-motion-tokens.py reads the scale's steps
+    "schemas/surface-materials/surface-materials.json",  # check-surface-materials.py reads the manifest
     "backend/apps/api/wrangler.jsonc",  # check-build-spaces.py reads every Durable Object binding
     "backend/apps/api/src/build-space.ts",  # and its two lists of them
     PKG + "/app-ffi-pin.json",  # check-app-ffi-manifest.py reads the pin
@@ -280,6 +283,7 @@ RATCHETED_RULE_PREFIX = "visible-only-"
 SURFACE_MATERIALS_CHECK = "Each surface's material is one its kind allows (design/surface-materials.md)"
 # The check reads its manifest and every file it judges, not only the changed ones: it gets each side's whole set.
 SURFACE_MATERIALS_DATA = "schemas/surface-materials/"
+SURFACE_MATERIALS_CHECKER = "scripts/cmux-next/check-surface-materials.py"
 SURFACE_MATERIALS_SOURCES = (PKG + "/Sources/", "webviews/src/ui/", "webviews/src/agent-session/")
 # Its finding that a baseline import is gone, and the hint line it prints under any finding.
 STALE_PAIR = re.compile(r": IMPORT_BASELINE lists (.+?), which is declared or gone now")
@@ -420,6 +424,16 @@ CARGO_MANIFEST_CHECK = "Cargo manifests parse (Cargo.toml)"
 CARGO_MANIFEST_HINT = ("Fix the manifest: a key may appear once per table (a duplicate dependency line is the usual "
                        "cause), then push. Cargo cannot load a Cargo.toml that does not parse, so no crate of its "
                        "workspace builds and no skip reason passes it.")
+# Hand-typed motion-scale literals in webviews TS/TSX scripts (e.g. `cachedLagMs = 120`, `{ atMs: 120 }`, `"180ms"`):
+# check:design-tokens fails PRs in CI 10+ minutes later with zero baseline allowance. Pure Python on git blobs (<50 ms).
+WEBVIEWS_MOTION_LITERALS_FILE = "webviews_motion_literals.py"
+WEBVIEWS_MOTION_LITERALS_CHECK = "Webviews script motion literals (check:design-tokens)"
+WEBVIEWS_MOTION_LITERALS_HINT = (
+    "Import motion durations/curves from `webviews/src/motion/scale.generated.ts` "
+    "(`MOTION_MS.quick/micro/standard/large`, `MOTION_EASE_OUT`, `MOTION_SETTLE`) or mark a "
+    "non-motion timer with `// motion-allow: <reason>` on the same or preceding line. "
+    "Verify locally: `cd webviews && bun scripts/check-design-tokens.ts --files <file>`."
+)
 WORKFLOW_HINT = ("Fix the workflow: quote a value that holds `: ` or ` #` (description: \"a: b\"), then push. GitHub "
                  "cannot load a workflow that does not parse and runs none of its jobs, so no skip reason passes it.")
 # Ruby's Psych (libyaml), the parser a Mac without PyYAML still has: it parses only, it builds no objects.
@@ -858,6 +872,94 @@ def rev_ok(repo: Path, rev: str) -> bool:
                           capture_output=True).returncode == 0
 
 
+_DIFF_CACHE_LOCK = threading.Lock()
+_DIFF_CACHE_DEPTH = 0
+_DIFF_CACHE: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+
+
+@contextlib.contextmanager
+def _diff_cache():
+    """Reuse one `git diff --name-status --no-renames -z base head` per (repo, base, head) across a gate run."""
+    global _DIFF_CACHE_DEPTH
+    with _DIFF_CACHE_LOCK:
+        _DIFF_CACHE_DEPTH += 1
+    try:
+        yield
+    finally:
+        with _DIFF_CACHE_LOCK:
+            _DIFF_CACHE_DEPTH -= 1
+            if _DIFF_CACHE_DEPTH == 0:
+                _DIFF_CACHE.clear()
+
+
+def diff_name_status(repo: Path, base: str, head: str, check: bool = True) -> list[tuple[str, str]]:
+    """[(status, path)] for `git diff --name-status --no-renames -z base head`, cached while _diff_cache() runs."""
+    key = (str(absolute(repo)), base, head)
+    with _DIFF_CACHE_LOCK:
+        active = _DIFF_CACHE_DEPTH > 0
+        if active and key in _DIFF_CACHE:
+            return _DIFF_CACHE[key]
+    if check:
+        out = git(repo, "diff", "--name-status", "--no-renames", "-z", base, head)
+        ok = True
+    else:
+        done = subprocess.run(["git", "-C", str(repo), "diff", "--name-status", "--no-renames", "-z", base, head],
+                              capture_output=True)
+        ok = done.returncode == 0
+        out = done.stdout if ok else b""
+    tokens = out.decode("utf-8", "surrogateescape").split("\0")
+    entries: list[tuple[str, str]] = []
+    i = 0
+    while i + 1 < len(tokens):
+        status = tokens[i]
+        if not status:
+            i += 1
+            continue
+        code = status[0]
+        if code in ("R", "C") and i + 2 < len(tokens):
+            entries.append((code, tokens[i + 2]))
+            i += 3
+        else:
+            entries.append((code, tokens[i + 1]))
+            i += 2
+    if active and ok:
+        with _DIFF_CACHE_LOCK:
+            if _DIFF_CACHE_DEPTH > 0:
+                _DIFF_CACHE[key] = entries
+    return entries
+
+
+def _path_matches_prefixes(path: str, prefixes: tuple[str, ...]) -> bool:
+    for prefix in prefixes:
+        clean = prefix.rstrip("/")
+        if not clean or path == clean or path.startswith(clean + "/"):
+            return True
+    return False
+
+
+def diff_names(repo: Path, base: str, head: str, *, diff_filter: str | None = None,
+               prefixes: tuple[str, ...] | None = None, check: bool = True) -> list[str]:
+    """Changed paths between BASE and HEAD, matching `git diff --name-only --no-renames [--diff-filter=...] [-- ...]`."""
+    entries = diff_name_status(repo, base, head, check=check)
+    if diff_filter:
+        include = {c for c in diff_filter if c.isupper()}
+        exclude = {c.upper() for c in diff_filter if c.islower()}
+    else:
+        include, exclude = None, None
+    out: list[str] = []
+    for status, path in entries:
+        if not path:
+            continue
+        if include and status not in include:
+            continue
+        if exclude and status in exclude:
+            continue
+        if prefixes is not None and not _path_matches_prefixes(path, prefixes):
+            continue
+        out.append(path)
+    return out
+
+
 PUSH_RANGE = "push_range.py"
 PUSH_RANGE_MODULE = "cmux_next_push_range"
 
@@ -880,14 +982,20 @@ def load_push_range(repo: Path, trusted_scripts: Path | None):
 
 
 def changed_files(repo: Path, base: str, head: str) -> list[str]:
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head).decode()
-    return sorted(n for n in names.split("\0") if n and n.startswith(CHANGED_SCOPES + (BUILD_SPACES_SCOPE,)))
+    names = diff_names(repo, base, head, diff_filter="ACMRT")
+    return sorted(n for n in names if n.startswith(CHANGED_SCOPES + (BUILD_SPACES_SCOPE,)))
 
 
 def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
     """Files whose RATCHET_BASELINES row the push adds or changes, present at both revs. The trees hold only changed
     files, so a row added for an untouched file (a base red's fix: a reviewed row for sites already on base) read 0
     sites against its row and was refused as "fewer than the baseline" (#37531, fast gates on the merge)."""
+    # Fast path: when no ratchet baseline TSV or entry-dir file changed between base and head, no row can differ.
+    baseline_paths = {f"{SCRIPTS}/{name}" for name in RATCHET_BASELINES}
+    entry_prefixes = tuple(f"{SCRIPTS}/{folder}/" for folder in RATCHET_ENTRY_DIRS.values())
+    touched = diff_names(repo, base, head, prefixes=(SCRIPTS + "/",))
+    if not any(p in baseline_paths or p.startswith(entry_prefixes) for p in touched):
+        return []
     # Two batch reads, not a `git show` a file: each cost about 0.5 s on a Linux workstation's cmux mirror (2026-11-21: 11 s).
     try:
         blobs = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in RATCHET_BASELINES for rev in (base, head)])
@@ -914,8 +1022,8 @@ def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
 def deleted_package_swift(repo: Path, base: str, head: str) -> list[str]:
     """Package Swift files the push deletes (a rename's old path too). Deleting a baseline import's last file makes its
     IMPORT_BASELINE line stale, so the dependency check runs on them: the base tree holds them, the head tree not."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base, head).decode()
-    return sorted(n for n in names.split("\0") if n.startswith(MANIFEST_SOURCES) and n.endswith(".swift"))
+    names = diff_names(repo, base, head, diff_filter="D")
+    return sorted(n for n in names if n.startswith(MANIFEST_SOURCES) and n.endswith(".swift"))
 
 
 # ---------------------------------------------------------------- pinned tools
@@ -1022,6 +1130,58 @@ def ensure_tool(lock: Path, tool: str) -> Path:
 
 # ---------------------------------------------------------------- trees
 
+_DARWIN_CLONEFILE = None
+_DARWIN_CLONEFILE_CHECKED = False
+
+
+def _clone_tree(src: Path, dst: Path) -> bool:
+    """Copy-on-write clone directory SRC to DST via APFS clonefile(2) on macOS; False elsewhere or on error."""
+    global _DARWIN_CLONEFILE, _DARWIN_CLONEFILE_CHECKED
+    if sys.platform != "darwin":
+        return False
+    if not _DARWIN_CLONEFILE_CHECKED:
+        _DARWIN_CLONEFILE_CHECKED = True
+        try:
+            libc = ctypes.CDLL("libc.dylib")
+            fn = libc.clonefile
+            fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+            fn.restype = ctypes.c_int
+            _DARWIN_CLONEFILE = fn
+        except (OSError, AttributeError):
+            _DARWIN_CLONEFILE = None
+    if _DARWIN_CLONEFILE is None:
+        return False
+    return _DARWIN_CLONEFILE(os.fsencode(src), os.fsencode(dst), 0) == 0
+
+
+def _index_tree(dest: Path, present_oids: dict[str, str], env: dict[str, str],
+                object_format: str, objects: Path) -> None:
+    """Initialize a scratch git index in dest pointing at the repo's object store."""
+    subprocess.run(["git", "init", "-q", f"--object-format={object_format}", str(dest)],
+                   check=True, env=env, capture_output=True)
+    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
+
+    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
+    # so Git does not reread, hash and compress every file into the scratch repository.
+    present = sorted(present_oids)
+    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
+                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
+    if ignored.returncode not in (0, 1):
+        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
+    excluded = set(ignored.stdout.split(b"\0"))
+    entries = []
+    for path in present:
+        name = os.fsencode(path)
+        if name in excluded:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        oid = present_oids[path]
+        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
+    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
+    if result.returncode != 0:
+        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
+
+
 def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True) -> None:
     """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs."""
     paths = sorted(files)
@@ -1030,12 +1190,16 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
         blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths], ids=object_ids if index else None)
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    made_dirs: set[Path] = set()
     for path in paths:
         blob = blobs[f"{files[path]}:{path}"]
         if blob is None:
             continue  # missing at this rev (added or deleted file)
         target = dest / path
-        target.parent.mkdir(parents=True, exist_ok=True)
+        parent = target.parent
+        if parent not in made_dirs:
+            parent.mkdir(parents=True, exist_ok=True)
+            made_dirs.add(parent)
         target.write_bytes(blob)
         if path.endswith(".sh"):
             target.chmod(0o755)
@@ -1048,29 +1212,9 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     object_format, object_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
     objects = (repo / os.fsdecode(object_dir.rstrip(b"\n"))).resolve()
-    subprocess.run(["git", "init", "-q", f"--object-format={object_format.decode()}", str(dest)],
-                   check=True, env=env, capture_output=True)
-    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
-
-    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
-    # so Git does not reread, hash and compress every file into the scratch repository.
-    present = [path for path in paths if f"{files[path]}:{path}" in object_ids]
-    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
-                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
-    if ignored.returncode not in (0, 1):
-        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
-    excluded = set(ignored.stdout.split(b"\0"))
-    entries = []
-    for path in present:
-        name = os.fsencode(path)
-        if name in excluded:
-            continue
-        mode = "100755" if path.endswith(".sh") else "100644"
-        oid = object_ids[f"{files[path]}:{path}"]
-        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
-    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
-    if result.returncode != 0:
-        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
+    present_oids = {path: object_ids[f"{files[path]}:{path}"]
+                    for path in paths if f"{files[path]}:{path}" in object_ids}
+    _index_tree(dest, present_oids, env, object_format.decode(), objects)
 
 
 def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
@@ -1078,50 +1222,336 @@ def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def ls_tree_blobs(repo: Path, rev: str, prefix: str) -> dict[str, str]:
+    """{path: blob_oid} for every blob under PREFIX at REV (trees only: no lazy fetch)."""
+    quiet = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    listing = git_batch.run(repo, ["ls-tree", "-r", "-z", rev, "--", prefix], env=quiet)
+    if listing.returncode != 0:
+        raise CannotDecide(f"prepush-gate: git ls-tree failed: {listing.stderr.decode(errors='replace').strip()}")
+    found: dict[str, str] = {}
+    for entry in listing.stdout.split(b"\0"):
+        meta, _, name = entry.partition(b"\t")
+        fields = meta.split()
+        if len(fields) == 3 and fields[1] == b"blob":
+            found[name.decode("utf-8", "surrogateescape")] = fields[2].decode()
+    return found
+
+
+def _ls_tree_prefixes(paths: set[str]) -> list[str] | None:
+    """Compact directory prefixes covering PATHS so `git ls-tree -r` skips unrelated subtrees of large repos."""
+    for depth in (3, 2, 1):
+        prefixes = sorted({"/".join(p.split("/")[:depth]) for p in paths})
+        if len(prefixes) <= 16:
+            return prefixes
+    return None
+
+
+def _resolve_blob_oids(repo: Path, by_rev: dict[str, set[str]]) -> dict[str, str | None]:
+    """{rev:path -> blob_oid or None} from tree listings only (GIT_NO_LAZY_FETCH=1), run in parallel across revs."""
+    quiet = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+
+    def one(rev: str, paths: set[str]) -> dict[str, str | None]:
+        if not paths:
+            return {}
+        if len(paths) < git_batch.RESOLVE_MIN_SPECS:
+            args = ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", "--end-of-options", rev, "--", *sorted(paths)]
+        else:
+            prefixes = _ls_tree_prefixes(paths)
+            args = (["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev, "--", *prefixes]
+                    if prefixes else ["ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev])
+        listing = git_batch.run(repo, args, env=quiet)
+        if listing.returncode != 0:
+            return {}  # leave unresolved: cat-file will query these specs directly
+        found: dict[str, str] = {}
+        for entry in listing.stdout.split(b"\0"):
+            meta, _, name = entry.partition(b"\t")
+            fields = meta.split()
+            if len(fields) == 3 and fields[1] == b"blob":
+                path = name.decode("utf-8", "surrogateescape")
+                if path in paths:
+                    found[path] = fields[2].decode()
+        return {f"{rev}:{path}": found.get(path) for path in paths}
+
+    items = [(rev, paths) for rev, paths in by_rev.items() if paths]
+    if not items:
+        return {}
+    oids: dict[str, str | None] = {}
+    if len(items) == 1:
+        oids.update(one(*items[0]))
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(items), 4)) as pool:
+            for part in pool.map(lambda kv: one(*kv), items):
+                oids.update(part)
+    return oids
+
+
+def _cat_file_resolved(repo: Path, specs: list[str], queries: dict[str, str],
+                       ids: dict[str, str] | None = None) -> dict[str, bytes | None]:
+    """Read SPECS in one git cat-file --batch using already-resolved {spec: blob_oid} QUERIES, skipping
+    git_batch.resolve_specs()'s full-repo ls-tree while preserving partial-clone prefetch behavior."""
+    if not specs:
+        return {}
+    remote = git_batch.promisor_remote(repo)
+    if remote is None:
+        return git_batch._cat_file_batch(repo, specs, None, ids, set(), queries)
+    if not git_batch.honors_no_lazy_fetch():
+        known = [queries[s] for s in specs if s in queries]
+        if known:
+            git_batch.fetch_missing_ids(repo, remote, known)
+        unresolved = [s for s in specs if s not in queries]
+        if unresolved:
+            git_batch.fetch_blobs(repo, remote, unresolved, only_missing=True)
+        return git_batch._cat_file_batch(repo, specs, None, ids, set(), queries)
+    missing: set[str] = set()
+    quiet = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    try:
+        found = git_batch._cat_file_batch(repo, specs, quiet, ids, missing, queries)
+    except git_batch.GitError:
+        return git_batch._cat_file_batch(repo, specs, None, ids, set(), queries)
+    if missing:
+        again = [s for s in specs if s in missing]
+        miss_oids = [queries[s] for s in again if s in queries]
+        if miss_oids:
+            git_batch.fetch_ids(repo, remote, miss_oids)
+        miss_specs = [s for s in again if s not in queries]
+        if miss_specs:
+            git_batch.fetch_blobs(repo, remote, miss_specs)
+        found.update(git_batch._cat_file_batch(repo, again, None, ids, set(), queries))
+    return found
+
+
 def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path,
                 trusted_scripts: Path | None = None, index: bool = True) -> tuple[Path, Path]:
     # The check scripts and their data sit at the top of scripts/cmux-next (plus lint/); its test,
     # release and harness subfolders are not read by any check and would only slow the copy.
-    scripts = [] if trusted_scripts else [p for p in ls_tree(repo, head, SCRIPTS + "/")
-                                          if "/" not in p[len(SCRIPTS) + 1:] or p.startswith(SCRIPTS + "/lint/")]
-    base_data = set(ls_tree(repo, base, SCRIPTS + "/"))
+    head_scripts_blobs: dict[str, str] = {}
+    base_scripts_blobs: dict[str, str] = {}
+    if trusted_scripts is None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_h = pool.submit(ls_tree_blobs, repo, head, SCRIPTS + "/")
+            f_b = pool.submit(ls_tree_blobs, repo, base, SCRIPTS + "/")
+            head_scripts_blobs = f_h.result()
+            base_scripts_blobs = f_b.result()
+    scripts = [p for p in head_scripts_blobs
+               if "/" not in p[len(SCRIPTS) + 1:] or p.startswith(SCRIPTS + "/lint/")]
+    base_data = set(base_scripts_blobs)
     moved = baseline_moves(repo, base, head, trusted_scripts) if trusted_scripts else {}
-    trees = []
-    for side, rev in (("base", base), ("head", head)):
-        files = {p: head for p in scripts}  # the check code is the head's on both sides
-        for p in scripts:
-            if p.endswith(DATA_SUFFIXES) and side == "base":
-                files[p] = base if p in base_data else head  # each side's own baselines
-        for p in CONTEXT:
-            files[p] = rev
-        for p in CHECK_CODE if trusted_scripts is None else ():
-            files[p] = head  # a hook run reads the installed copy's, beside the checks (below)
-        for p in changed:
-            files[p] = rev
-        dest = work / side
-        write_tree(repo, dest, files, index)
+    if trusted_scripts:
+        # The hook never takes check code from the push: an install without the masker the push's head has
+        # refuses, never falls back to the pushed scripts/swift_source_mask.py.
+        missing = [p for p in CHECK_CODE if not (trusted_scripts / Path(p).name).is_file()
+                   and blob_at(repo, head, p) is not None]
+        if missing:
+            raise CannotDecide(f"prepush-gate: {STALE_INSTALL} (it has no {', '.join(Path(p).name for p in missing)}).")
+
+    base_files = {p: head for p in scripts}  # the check code is the head's on both sides
+    head_files = {p: head for p in scripts}
+    for p in scripts:
+        if p.endswith(DATA_SUFFIXES):
+            base_files[p] = base if p in base_data else head  # each side's own baselines
+    for p in CONTEXT:
+        base_files[p] = base
+        head_files[p] = head
+    for p in CHECK_CODE if trusted_scripts is None else ():
+        base_files[p] = head  # a hook run reads the installed copy's, beside the checks (below)
+        head_files[p] = head
+    for p in changed:
+        base_files[p] = base
+        head_files[p] = head
+
+    # Resolve blob OIDs from tree listings so each unique blob SHA across base and head is read from
+    # git cat-file --batch at most once, and identical (path, blob_oid, mode) files are shared (APFS CoW
+    # clonefile on macOS, or os.link with copy fallback elsewhere).
+    known_oids: dict[str, str | None] = {}
+    remaining_by_rev: dict[str, set[str]] = {}
+    scripts_prefix = SCRIPTS + "/"
+    for files in (head_files, base_files):
+        for path, rev in files.items():
+            spec = f"{rev}:{path}"
+            if spec in known_oids:
+                continue
+            if trusted_scripts is None and path.startswith(scripts_prefix):
+                if rev == head:
+                    known_oids[spec] = head_scripts_blobs.get(path)
+                    continue
+                if rev == base:
+                    known_oids[spec] = base_scripts_blobs.get(path)
+                    continue
+            remaining_by_rev.setdefault(rev, set()).add(path)
+    if remaining_by_rev:
+        known_oids.update(_resolve_blob_oids(repo, remaining_by_rev))
+
+    oid_to_spec: dict[str, str] = {}
+    unique_specs: list[str] = []
+    queries: dict[str, str] = {}
+    unresolved_seen: set[str] = set()
+    # Visit head_files first so shared blobs use head:path as their representative spec.
+    for files in (head_files, base_files):
+        for path in sorted(files):
+            spec = f"{files[path]}:{path}"
+            if spec in known_oids:
+                oid = known_oids[spec]
+                if oid is None:
+                    continue
+                if oid not in oid_to_spec:
+                    oid_to_spec[oid] = spec
+                    unique_specs.append(spec)
+                    queries[spec] = oid
+            elif spec not in unresolved_seen:
+                unresolved_seen.add(spec)
+                unique_specs.append(spec)
+
+    fetched_oids: dict[str, str] = {}
+    try:
+        blobs = _cat_file_resolved(repo, unique_specs, queries, ids=fetched_oids)
+    except git_batch.GitError as error:
+        raise CannotDecide(f"prepush-gate: {error}")
+
+    def lookup(spec: str) -> tuple[bytes | None, str | None]:
+        if spec in known_oids:
+            oid = known_oids[spec]
+            if oid is None:
+                return None, None
+            rep = oid_to_spec[oid]
+            blob = blobs[rep]
+            return (blob, fetched_oids.get(rep, oid)) if blob is not None else (None, None)
+        blob = blobs[spec]
+        return (blob, fetched_oids.get(spec)) if blob is not None else (None, None)
+
+    head_dest = work / "head"
+    base_dest = work / "base"
+    head_items: list[tuple[str, bytes, str, str | None]] = []
+    head_meta: dict[str, tuple[str | None, str]] = {}
+    head_present_oids: dict[str, str] = {}
+    for path in sorted(head_files):
+        blob, oid = lookup(f"{head_files[path]}:{path}")
+        if blob is None:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        head_items.append((path, blob, mode, oid))
+        head_meta[path] = (oid, mode)
+        if oid is not None:
+            head_present_oids[path] = oid
+
+    base_items: list[tuple[str, bytes, str, str | None]] = []
+    base_present_oids: dict[str, str] = {}
+    for path in sorted(base_files):
+        blob, oid = lookup(f"{base_files[path]}:{path}")
+        if blob is None:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        base_items.append((path, blob, mode, oid))
+        if oid is not None:
+            base_present_oids[path] = oid
+
+    def mkdir_parents(root: Path, items: list[tuple[str, bytes, str, str | None]]) -> None:
+        root.mkdir(parents=True, exist_ok=True)
+        for parent in sorted({os.path.dirname(p) for p, _, _, _ in items}):
+            if parent:
+                (root / parent).mkdir(parents=True, exist_ok=True)
+
+    def write_chunk(root: Path, chunk: list[tuple[str, bytes, str, str | None]]) -> None:
+        for path, blob, mode, _ in chunk:
+            target = root / path
+            target.write_bytes(blob)
+            if mode == "100755":
+                target.chmod(0o755)
+
+    mkdir_parents(head_dest, head_items)
+    workers = min(8, max(1, (os.cpu_count() or 2)))
+    if len(head_items) >= 256 and workers > 1:
+        step = (len(head_items) + workers - 1) // workers
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda c: write_chunk(head_dest, c),
+                          [head_items[i:i + step] for i in range(0, len(head_items), step)]))
+    else:
+        write_chunk(head_dest, head_items)
+
+    # Prefer APFS CoW directory clone on macOS (one syscall, independent CoW inodes), then patch only
+    # the base-vs-head delta; elsewhere hardlink identical (path, oid, mode) files with copy fallback.
+    if _clone_tree(head_dest, base_dest):
+        base_paths = {path for path, _, _, _ in base_items}
+        for path in head_meta:
+            if path not in base_paths:
+                (base_dest / path).unlink(missing_ok=True)
+        delta = [item for item in base_items
+                 if head_meta.get(item[0]) != (item[3], item[2]) or item[3] is None]
+        if delta:
+            mkdir_parents(base_dest, delta)
+            for path, blob, mode, _ in delta:
+                target = base_dest / path
+                target.unlink(missing_ok=True)
+                target.write_bytes(blob)
+                if mode == "100755":
+                    target.chmod(0o755)
+    else:
+        mkdir_parents(base_dest, base_items)
+
+        def materialize_base_chunk(chunk: list[tuple[str, bytes, str, str | None]]) -> None:
+            for path, blob, mode, oid in chunk:
+                target = base_dest / path
+                # Never hardlink under SCRIPTS when trusted_scripts is set: copytree + baseline rewrites
+                # mutate dest/SCRIPTS in place, and a shared inode would leak head mutations into base.
+                can_link = not (trusted_scripts is not None and (path == SCRIPTS or path.startswith(scripts_prefix)))
+                if can_link and oid is not None and head_meta.get(path) == (oid, mode):
+                    try:
+                        os.link(head_dest / path, target)
+                        continue
+                    except OSError:
+                        pass
+                target.write_bytes(blob)
+                if mode == "100755":
+                    target.chmod(0o755)
+
+        if len(base_items) >= 256 and workers > 1:
+            step = (len(base_items) + workers - 1) // workers
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(materialize_base_chunk,
+                              [base_items[i:i + step] for i in range(0, len(base_items), step)]))
+        else:
+            materialize_base_chunk(base_items)
+
+    for dest in (base_dest, head_dest):
+        (dest / PKG / "Sources").mkdir(parents=True, exist_ok=True)
+        (dest / PKG / "Tests").mkdir(parents=True, exist_ok=True)
+
+    env: dict[str, str] = {}
+    object_format = ""
+    objects = Path()
+    if index:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        raw_format, raw_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
+        object_format = raw_format.decode()
+        objects = (repo / os.fsdecode(raw_dir.rstrip(b"\n"))).resolve()
+
+    def finish(side: str, dest: Path, rev: str, present_oids: dict[str, str]) -> list[str]:
+        if index:
+            _index_tree(dest, present_oids, env, object_format, objects)
+        notes: list[str] = []
         if trusted_scripts:
-            # The hook never takes check code from the push: an install without the masker the push's head has
-            # refuses, never falls back to the pushed scripts/swift_source_mask.py.
-            missing = [p for p in CHECK_CODE if not (trusted_scripts / Path(p).name).is_file()
-                       and blob_at(repo, head, p) is not None]
-            if missing:
-                raise CannotDecide(f"prepush-gate: {STALE_INSTALL} (it has no {', '.join(Path(p).name for p in missing)}).")
             shutil.copytree(trusted_scripts, dest / SCRIPTS, dirs_exist_ok=True)
             lowered = lower_ratchet_baselines(repo, rev, dest / SCRIPTS, moved if side == "head" else None)
             if lowered and side == "head":
-                log("prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):\n  " + "\n  ".join(lowered))
+                notes.append("prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):\n  " + "\n  ".join(lowered))
             if side == "head":
                 taken = apply_reviewed_crash_data(repo, base, head, dest / SCRIPTS)
                 if taken:
-                    log("prepush-gate: Crash safety reads these reviewed raises of the pushed crash data:\n  "
-                        + "\n  ".join(taken))
+                    notes.append("prepush-gate: Crash safety reads these reviewed raises of the pushed crash data:\n  "
+                                 + "\n  ".join(taken))
                 carried = carry_crash_moves(repo, base, head, moved, dest / SCRIPTS, work / "crash-moves")
                 if carried:
-                    log("prepush-gate: Crash safety reads these hits as moved with their files, not new:\n  "
-                        + "\n  ".join(carried))
-        trees.append(dest)
-    return trees[0], trees[1]
+                    notes.append("prepush-gate: Crash safety reads these hits as moved with their files, not new:\n  "
+                                 + "\n  ".join(carried))
+        return notes
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_base = pool.submit(finish, "base", base_dest, base, base_present_oids)
+        f_head = pool.submit(finish, "head", head_dest, head, head_present_oids)
+        base_notes = f_base.result()
+        head_notes = f_head.result()
+    for note in base_notes + head_notes:
+        log(note)
+    return base_dest, head_dest
 
 
 
@@ -1417,6 +1847,21 @@ def new_records(base_out: str, head_out: str, base_tree: Path, head_tree: Path,
     return fresh
 
 
+def run_fed(cmd: list[str], data: bytes | str, **kwargs) -> subprocess.CompletedProcess:
+    """subprocess.run(CMD, input=DATA, **KWARGS), with DATA read from a temporary file instead of a pipe.
+
+    2026-12-19: on a Mac whose kernel pipe memory is used up (a loaded host with many processes), every new pipe holds
+    512 bytes and cannot grow, yet select() still calls it writable. subprocess's communicate() then blocks in a
+    write to the child's stdin while the child blocks writing its full stdout, which nothing reads: a deadlock that
+    even run()'s timeout cannot end, since the check sits in the write. generated_files_guard.py's `cat-file --batch`
+    hung that way for 120 s on every push from one such Mac. A file has no such buffer: nothing here ever writes to
+    the child, and communicate() only reads."""
+    with tempfile.TemporaryFile() as fed:
+        fed.write(data.encode() if isinstance(data, str) else data)
+        fed.seek(0)
+        return subprocess.run(cmd, stdin=fed, **kwargs)
+
+
 def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
     """CMD's exit code and output, or 124 and "timed out" past TIMEOUT seconds, scaled for this host's load
     (loaded_timeout). EXTRA_ENV is added to CMD's environment only.
@@ -1684,7 +2129,7 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
         args = [str(binary), "--edition", edition, "--config-path", str(config), "--emit", "stdout"]
         source = (tree / path).read_bytes()
         try:
-            done = subprocess.run(args, cwd=scope, input=source, env=env, capture_output=True, timeout=loaded_timeout(60))
+            done = run_fed(args, source, cwd=scope, env=env, capture_output=True, timeout=loaded_timeout(60))
         except subprocess.TimeoutExpired:
             # It started and did not finish: no verdict on the file, not a pass (no rustfmt at all, below, warns).
             return f"rustfmt gave no verdict: timed out after 60s on {path}"
@@ -2016,8 +2461,7 @@ def panic_allow_reasons(repo: Path, base: str, head: str, trusted_scripts: Path 
     commit only to add a reason (#47140, #55721, #54225). CI fails such an allow in any file the change touches, a
     base allow too (#56273 spared only untouched files), so this does as well: the push's own files are the change's.
     """
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", base, head, "--",
-                *PANIC_ALLOW_SCOPES).decode("utf-8", "surrogateescape").split("\0")
+    names = diff_names(repo, base, head, diff_filter="d", prefixes=PANIC_ALLOW_SCOPES)
     rust = [p for p in names if p.endswith(".rs")]
     if not rust:
         return []
@@ -2172,8 +2616,7 @@ def prepare_crash_ratchet(repo: Path, base: str, head: str, head_tree: Path, tru
     started = time.monotonic()
     on_main = main_based(repo, head, head_tree)
     ratchet = load_crash_ratchet(repo, head_tree, trusted_scripts, on_main, work)
-    deleted = [p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base, head, "--",
-                               RUST_CRATES).decode().split("\0") if p.endswith(".rs")]
+    deleted = [p for p in diff_names(repo, base, head, diff_filter="D", prefixes=(RUST_CRATES,)) if p.endswith(".rs")]
     return on_main, ratchet, deleted, time.monotonic() - started
 
 
@@ -2281,7 +2724,7 @@ def check_script(repo: Path, head: str, path: str, trusted_scripts: Path | None,
     if malformed:
         raise SystemExit(f"prepush-gate: {path} must be a regular file at the pushed head; refusing the check.")
     at_head = blob_at(repo, head, path)
-    deleted = base is not None and bool(deleted_inputs(repo, base, head, path))
+    deleted = at_head is None and base is not None and bool(deleted_inputs(repo, base, head, path))
     if trusted_scripts is None:
         return blob_at(repo, base, path) if at_head is None and deleted else at_head
     if at_head is None and not deleted:
@@ -2423,9 +2866,8 @@ def ui_font(repo: Path, base: str, head: str, trusted_scripts: Path | None = Non
                 f"({' | '.join(inputs)[:200]!r}); running the check")
             inputs = None
         if inputs is not None:
-            names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head)
-            names = names.decode("utf-8", "surrogateescape")
-            if not any(path.startswith((*inputs, UI_FONT_SCRIPT)) for path in names.split("\0") if path):
+            names = diff_names(repo, base, head)
+            if not any(path.startswith((*inputs, UI_FONT_SCRIPT)) for path in names):
                 return []
 
         shape = ui_font_finding(inputs or UI_FONT_INPUTS)
@@ -2545,8 +2987,7 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
     job ids or triggers, _twin_identity) is held by its crons only, like a main dispatcher: no twin of a job change
     can exist there. A scheduled file main lacks that base already had with the same crons is base's drift too: a
     warning on a hook run (HOOK_RUN; any other run refuses it, as before). A push when main cannot be read passes (local only: not a CI gate)."""
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", base, head, "--", MAIN_TWIN_DIR,
-                            check=False).decode(errors="replace").split()
+    names = [n for n in diff_names(repo, base, head, prefixes=(MAIN_TWIN_DIR,), check=False)
              if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
     if not names:
         return []
@@ -2628,6 +3069,10 @@ def job_bounds_drift(repo: Path, base: str, head: str) -> list[str]:
     always() with no !cancelled() that .github/workflow-job-bounds.json (at head) does not list. A finding base already
     had is not the push's. The reader is the trusted hook copy beside this gate (install-git-hooks.sh), else
     scripts/ci's; a push passes when neither is there."""
+    names = [n for n in diff_names(repo, base, head, prefixes=(MAIN_TWIN_DIR,), check=False)
+             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
+    if not names:
+        return []
     here = Path(__file__).resolve()
     module_path = next((p for p in (here.with_name("workflow_job_bounds.py"),
                                     here.parent.parent / "ci" / "workflow_job_bounds.py") if p.is_file()), None)
@@ -2636,11 +3081,6 @@ def job_bounds_drift(repo: Path, base: str, head: str) -> list[str]:
     spec = importlib.util.spec_from_file_location("cmux_workflow_job_bounds", module_path)
     bounds = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bounds)
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", base, head, "--", MAIN_TWIN_DIR,
-                            check=False).decode(errors="replace").split()
-             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
-    if not names:
-        return []
 
     def read(rev: str, name: str) -> str | None:
         done = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{name}"], capture_output=True)
@@ -2681,16 +3121,15 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to REUSABLE_PERMS_CHECK: a local `uses: ./.github/workflows/...` call that GitHub would reject at
     startup, when base..head changes a workflow file. A failure base already had is not the push's. The reader is the
     trusted hook copy beside this gate (install-git-hooks.sh), else scripts/ci's; a push passes when neither is there."""
+    names = [n for n in diff_names(repo, base, head, prefixes=(MAIN_TWIN_DIR,), check=False)
+             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
+    if not names:
+        return []
     here = Path(__file__).resolve()
     module_path = next((p for p in (here.with_name("check_reusable_workflow_permissions.py"),
                                     here.parent.parent / "ci" / "check_reusable_workflow_permissions.py")
                         if p.is_file()), None)
     if module_path is None:
-        return []
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", base, head, "--", MAIN_TWIN_DIR,
-                            check=False).decode(errors="replace").split()
-             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
-    if not names:
         return []
     spec = importlib.util.spec_from_file_location("cmux_reusable_workflow_permissions", module_path)
     perms = importlib.util.module_from_spec(spec)
@@ -2748,11 +3187,7 @@ def port_drift(repo: Path, base: str, head: str, trusted_scripts: Path | None = 
     the old pin lacked into drift: that export was step A's, its caller is step B's, and the re-pin (the bot's, or
     one by hand) cannot add it. The full check names it from the re-pin on. A push that moves the pin and also
     changes one of the paths above is judged as any other."""
-    script = check_script(repo, head, PORT_DRIFT_SCRIPT, trusted_scripts)
-    if script is None:
-        return []  # a commit older than this check
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode(
-        "utf-8", "surrogateescape").split("\0") if n]
+    names = diff_names(repo, base, head)
     if not any(PORT_DRIFT_HEADER.match(n) or n in (PORT_DRIFT_SCRIPT, SCRIPTS + "/ffi-caller-baseline.txt")
                for n in names):
         swift = [n for n in names if n.startswith("Packages/") and n.endswith(".swift")]
@@ -2764,6 +3199,9 @@ def port_drift(repo: Path, base: str, head: str, trusted_scripts: Path | None = 
         if not any(PORT_DRIFT_NAME.search(line) or "/*" in line or "*/" in line for line in diff.splitlines()
                    if line[:1] in "+-" and not line.startswith(("+++", "---"))):
             return []
+    script = check_script(repo, head, PORT_DRIFT_SCRIPT, trusted_scripts)
+    if script is None:
+        return []  # a commit older than this check
     with tempfile.TemporaryDirectory(prefix="cmux-port-drift-") as tmp:
         check = Path(tmp) / "check.py"
         check.write_bytes(script)
@@ -2822,8 +3260,8 @@ def cargo_lock_drift(repo: Path, base: str, head: str, trusted_scripts: Path | N
     uncommitted edits; it refuses only on cargo's own lock error and lets the push through on any other (no cargo,
     an uncached index, a timeout).
     """
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode("utf-8", "surrogateescape")
-    if not any(CARGO_FILE.search(p) for p in names.split("\0") if p) or shutil.which("cargo") is None:
+    names = diff_names(repo, base, head)
+    if not any(CARGO_FILE.search(p) for p in names) or shutil.which("cargo") is None:
         return []
     if not has_work_tree(repo):
         # cargo resolves the checkout itself; a clone with no work tree (a bare mirror) has none to resolve.
@@ -2872,8 +3310,8 @@ def new_crate_versions(repo: Path, base: str, head: str, trusted_scripts: Path |
     """`<lock>: <crate> <version>` of each downloaded crate version a Cargo.lock changed in base..head has and no
     Cargo.lock at base has (NEW_VERSIONS_CHECK), unless a commit in base..head has a `Cargo-Lock-New-Versions: <why>`
     line. It reads git objects only (no cargo, no network), and runs only when the range changes a Cargo.lock."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode("utf-8", "surrogateescape")
-    if not any(p == "Cargo.lock" or p.endswith("/Cargo.lock") for p in names.split("\0") if p):
+    names = diff_names(repo, base, head)
+    if not any(p == "Cargo.lock" or p.endswith("/Cargo.lock") for p in names):
         return []
     script = check_script(repo, head, NEW_VERSIONS_SCRIPT, trusted_scripts, base)
     if script is None:
@@ -2898,8 +3336,8 @@ def settings_export_keys(repo: Path, base: str, head: str, trusted_scripts: Path
     changes a settings source or export. Compared with HEAD's merge base with feat-cmux-next, like xcstrings_rewrites:
     a base merge that takes the base's export (CI's generated-drift check demands that copy) brings back keys the
     branch's previous push removed, and those are the base's, not this push's (cmux#55721)."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode("utf-8", "surrogateescape")
-    if not any(p.startswith(SETTINGS_KEYS_PATHS) for p in names.split("\0") if p):
+    names = diff_names(repo, base, head)
+    if not any(p.startswith(SETTINGS_KEYS_PATHS) for p in names):
         return []
     # When BASE already descends from the merge base (no base merge in the range), BASE is closer.
     fork = git(repo, "merge-base", head, DEFAULT_BASE_REFS[0], check=False).decode().strip()
@@ -2926,9 +3364,7 @@ def xcstrings_rewrites(repo: Path, base: str, head: str, trusted_scripts: Path |
     """`<catalog>: ...` per string catalog the push re-serializes (moved keys, entries rewritten with no value change,
     changed separators) instead of adding, removing or editing entries (XCSTRINGS_CHECK). Compared with HEAD's merge base
     with feat-cmux-next, the diff a pull request shows. Git objects only, and only when the push changes a catalog."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "*.xcstrings").decode(
-        "utf-8", "surrogateescape")
-    if not any(names.split("\0")):
+    if not any(p.endswith(".xcstrings") for p in diff_names(repo, base, head)):
         return []
     # The push's merge base with feat-cmux-next, so a base merge's own changes never count. When BASE already
     # descends from it (no base merge in the range; CI's BASE..MERGE with a stale or missing ref), BASE is closer.
@@ -2961,8 +3397,8 @@ def new_generated_files(repo: Path, base: str, head: str, trusted_scripts: Path 
     into a SwiftPM build plugin (settings-sources, status "build"), and the package stopped compiling. CI's full
     guard (cmux-next-guards.yml) judges a feat-cmux-next pull request only with full-ci and a push once per
     30-minute window, so the merge landed unjudged."""
-    added = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base, head)
-    if not added.strip(b"\0"):
+    added = diff_names(repo, base, head, diff_filter="A")
+    if not added:
         return []
     script = check_script(repo, head, GENERATED_SCRIPT, trusted_scripts, base)
     helper = check_script(repo, head, GENERATED_HELPER, trusted_scripts, base)
@@ -3041,7 +3477,7 @@ def generated_freshness(repo: Path, base: str, head: str, trusted_scripts: Path 
     Mistakes this mechanical are fixed, not only refused (Leo, 2026-11-23: "Mistakes should also be auto fixed and
     ran properly a lot of these are pretty mechanical"): a stale generator is run for real in the checkout, and the
     refusal names the files it rewrote, to commit and push again."""
-    changed = [n for n in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode().split("\0") if n]
+    changed = diff_names(repo, base, head)
     picked = fresh_generators(repo, base, head, changed)
     if not picked:
         return []
@@ -3168,8 +3604,8 @@ def test_redefinition_problems(repo: Path, base: str, head: str, trusted_scripts
     The checker is the installed reviewed copy on a hook run, HEAD's own on a plain run; a checker that gives no
     verdict (a crash, a timeout, an exit other than 0 or 1, a file it could not parse) refuses, and its refusal is a
     NoVerdict, so gate_own never takes it off against an upstream range that failed alike."""
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head,
-                            "--", "tests/").decode().split("\0") if n and REDEFINITION_FILE.match(n)]
+    names = [n for n in diff_names(repo, base, head, diff_filter="ACMRT", prefixes=("tests/",))
+             if REDEFINITION_FILE.match(n)]
     if restrict is not None:
         names = [n for n in names if n in restrict]
     if not names:
@@ -3235,7 +3671,7 @@ def yaml_problem(text: str) -> tuple[bool, str | None]:
     if ruby is None:
         return False, None
     try:
-        result = subprocess.run([ruby, "-e", RUBY_YAML_PARSE], input=text, text=True, capture_output=True, timeout=loaded_timeout(30))
+        result = run_fed([ruby, "-e", RUBY_YAML_PARSE], text, text=True, capture_output=True, timeout=loaded_timeout(30))
     except (OSError, subprocess.SubprocessError):
         return False, None
     if result.returncode == 0:
@@ -3250,8 +3686,8 @@ def actionlint_syntax(actionlint: str, path: str, text: str) -> set[str] | None:
 
     Its external linters are off (-shellcheck= -pyflakes=): syntax is what keeps GitHub from loading a workflow."""
     try:
-        result = subprocess.run([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
-                                 "-stdin-filename", path, "-"], input=text, text=True, capture_output=True, timeout=loaded_timeout(60))
+        result = run_fed([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
+                          "-stdin-filename", path, "-"], text, text=True, capture_output=True, timeout=loaded_timeout(60))
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode not in (0, 1):
@@ -3264,14 +3700,69 @@ def actionlint_syntax(actionlint: str, path: str, text: str) -> set[str] | None:
     return found
 
 
+def load_webviews_motion_literals(trusted_scripts: Path | None):
+    """webviews_motion_literals.py: the installed reviewed copy for the hook, else this checkout's."""
+    if trusted_scripts is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        try:
+            import webviews_motion_literals  # noqa: PLC0415
+            return webviews_motion_literals
+        except ImportError:
+            return None
+    script = trusted_scripts / WEBVIEWS_MOTION_LITERALS_FILE
+    if not script.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("cmux_next_trusted_webviews_motion_literals", script)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def webviews_motion_literal_problems(repo: Path, base: str, head: str,
+                                     trusted_scripts: Path | None = None,
+                                     restrict: set[str] | None = None) -> list[Finding]:
+    """`file:line: motion-literal (...) value` for each new hand-typed motion-scale literal BASE..HEAD adds in
+    webviews/src or webviews/test TS/TSX files. Git objects only, <50 ms, zero node_modules dependency."""
+    names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=("webviews/src/", "webviews/test/"))
+    if not names:
+        return []
+    wml = load_webviews_motion_literals(trusted_scripts)
+    if wml is None:
+        return []
+    files = sorted(n for n in names if wml.is_scannable_webviews_script(n) and (restrict is None or n in restrict))
+    if not files:
+        return []
+    scale_blob = blob_at(repo, head, wml.SCALE_JSON_REL) or blob_at(repo, base, wml.SCALE_JSON_REL)
+    scale = wml.load_scale_from_text(scale_blob.decode("utf-8", "replace") if scale_blob else None)
+    found: list[Finding] = []
+    for path in files:
+        head_blob = blob_at(repo, head, path)
+        if head_blob is None:
+            continue
+        base_blob = blob_at(repo, base, path)
+        hits = wml.diff_script_motion_literals(
+            path,
+            head_blob.decode("utf-8", "replace"),
+            base_blob.decode("utf-8", "replace") if base_blob is not None else None,
+            scale,
+        )
+        found.extend(Finding(hit.format(), "\t".join(hit.key())) for hit in hits)
+    return found
+
+
 def cargo_manifest_problems(repo: Path, base: str, head: str, restrict: set[str] | None = None) -> list[str]:
     """`file: problem` for each Cargo.toml BASE..HEAD changes that HEAD leaves unparsable as TOML.
 
     Constant cost: only the manifests the range changes, read from git objects with tomllib (tomli on Python 3.9 and
     3.10). Only the head counts, as with the workflow parse: cargo loads the pushed head's file. Not skippable by
     CMUX_NEXT_CHECKS_SKIP_REASON (main())."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head).decode().split("\0")
-    files = sorted(n for n in names if n and (n == "Cargo.toml" or n.endswith("/Cargo.toml"))
+    names = diff_names(repo, base, head, diff_filter="ACMRT")
+    files = sorted(n for n in names if (n == "Cargo.toml" or n.endswith("/Cargo.toml"))
                    and (restrict is None or n in restrict))
     if not files:
         return []
@@ -3302,9 +3793,8 @@ def workflow_problems(repo: Path, base: str, head: str, restrict: set[str] | Non
 
     Only the head counts: GitHub loads the pushed head's file, so a broken commit fixed later in the push passes, and
     a file the push does not change is never read. Not skippable by CMUX_NEXT_CHECKS_SKIP_REASON (main())."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head, "--",
-                ".github/").decode().split("\0")
-    files = sorted(n for n in names if n and WORKFLOW_FILE.match(n) and (restrict is None or n in restrict))
+    names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=(".github/",))
+    files = sorted(n for n in names if WORKFLOW_FILE.match(n) and (restrict is None or n in restrict))
     actionlint = shutil.which("actionlint")
     found, unchecked = [], []
     for path in files:
@@ -3449,8 +3939,8 @@ def single_host_fallback_problems(repo: Path, base: str, head: str, trusted_scri
     with a string key, a string message and a known status; anything else (`[{"key": [], "message": {}}]`, which
     str() made equal on both sides) is a checker failure and refuses. A base that gives no verdict, or an incomplete
     one, subtracts nothing."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", ".github/").decode().split("\0")
-    if not any(n == FALLBACKS_DECLARATION or n.startswith(".github/workflows/") for n in names if n):
+    names = diff_names(repo, base, head, prefixes=(".github/",))
+    if not any(n == FALLBACKS_DECLARATION or n.startswith(".github/workflows/") for n in names):
         return []
     malformed = non_regular_inputs(repo, head, FALLBACKS_DECLARATION)
     if malformed:
@@ -3547,9 +4037,8 @@ def highlight_problems(repo: Path, base: str, head: str, trusted_scripts: Path |
     No validator at that ref (a clone without the base, a validator older than the rules) prints a warning and refuses
     nothing: CI's release-notary test still judges it. A validator that ran and crashed, exited non-zero or wrote no
     result gave no verdict on the highlight, and refuses (a NoVerdict): a highlight that crashes it passed before."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head, "--",
-                HIGHLIGHTS_DIR).decode()
-    files = sorted(n for n in names.split("\0") if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
+    names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=(HIGHLIGHTS_DIR,))
+    files = sorted(n for n in names if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
                    and (restrict is None or n in restrict))
     if not files:
         return []
@@ -3612,9 +4101,8 @@ def picture_problems(repo: Path, base: str, head: str, restrict: set[str] | None
     marked as the old look (PICTURES_BEFORE_MARK): its before is otherwise the same state at the commit before it,
     where the file is not (agent-file-result-cards and agent-web-result-cards shipped with none, 2026-11-09). Fixed and Security entries need no picture; a highlight
     already on the base is never judged. It fails open, with a warning."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base, head, "--",
-                HIGHLIGHTS_DIR).decode()
-    files = sorted(n for n in names.split("\0") if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
+    names = diff_names(repo, base, head, diff_filter="A", prefixes=(HIGHLIGHTS_DIR,))
+    files = sorted(n for n in names if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
                    and (restrict is None or n in restrict))
     if not files:
         return []
@@ -3713,21 +4201,25 @@ def sidebar_owner_by_commit(repo: Path, base: str, head: str, ack_rev: str | Non
     run; dcd4316ef5c, 2026-10-23) is reviewed once instead of failing every later sweep.
     """
     found: list[tuple[str, str]] = []
-    note = subprocess.run(["git", "-C", str(repo), "show", f"{ack_rev or head}:{SIDEBAR_NOTE}"], capture_output=True)
-    logged = note.stdout.decode(errors="replace") if note.returncode == 0 else ""
-    # Every entry file's lines in one call (`git grep` over the tree at that revision, names left off).
-    entries = subprocess.run(["git", "-C", str(repo), "grep", "-h", "-I", "-e", "", f"{ack_rev or head}", "--",
-                              SIDEBAR_ENTRIES], capture_output=True)
-    logged += entries.stdout.decode(errors="replace") if entries.returncode == 0 else ""
     # One `git log` for the whole range (a CI sweep reads every commit since the check landed): per commit a
     # record separator, the sha, the message, then the files it changes.
     out = git(repo, "log", "--reverse", "--no-merges", "--name-only", "--format=%x1e%H%x1f%B%x1f",
               f"{base}..{head}", "--", check=False).decode(errors="replace")
+    logged: str | None = None
     for record in out.split("\x1e")[1:]:
         sha, message, names = (record.split("\x1f") + ["", ""])[:3]
         files = [f for f in names.split("\n") if f]
         views = sorted(f for f in files if f.startswith(SIDEBAR_CODE) and not f.startswith(SIDEBAR_EXEMPT))
-        if not views or sha[:11] in logged:
+        if not views:
+            continue
+        if logged is None:
+            note = subprocess.run(["git", "-C", str(repo), "show", f"{ack_rev or head}:{SIDEBAR_NOTE}"], capture_output=True)
+            logged = note.stdout.decode(errors="replace") if note.returncode == 0 else ""
+            # Every entry file's lines in one call (`git grep` over the tree at that revision, names left off).
+            entries = subprocess.run(["git", "-C", str(repo), "grep", "-h", "-I", "-e", "", f"{ack_rev or head}", "--",
+                                      SIDEBAR_ENTRIES], capture_output=True)
+            logged += entries.stdout.decode(errors="replace") if entries.returncode == 0 else ""
+        if sha[:11] in logged:
             continue
         subject = message.strip().splitlines()[0] if message.strip() else ""
         trailer = SIDEBAR_TRAILER.search(message)
@@ -3948,6 +4440,15 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
     SWIFTFORMAT_LAYER: run SwiftFormat (main() sets it for the local pre-push hook and a plain local run only), or
     when `--only` names swiftformat. HIGHLIGHTS_LAYER: validate the What's New highlights the push changes (set
     like SWIFTFORMAT_LAYER), or when `--only` names highlights."""
+    with _diff_cache():
+        return _gate(repo, base, head, only, timings, trusted_scripts, ack_rev, restrict,
+                     swiftformat_layer, highlights_layer, checks)
+
+
+def _gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
+          trusted_scripts: Path | None = None, ack_rev: str | None = None,
+          restrict: set[str] | None = None, swiftformat_layer: bool = False,
+          highlights_layer: bool = False, checks: set[str] | None = None) -> list[tuple[str, list[str]]]:
     repo = absolute(repo)
     trusted_scripts = absolute(trusted_scripts) if trusted_scripts is not None else None
 
@@ -3956,8 +4457,11 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
 
     reserved: list[tuple[str, list[str]]] = []
     if (only is None or "reserved" in only) and want(RESERVED_CHECK):
-        fresh = reserved_keys(repo, base, head, trusted_scripts)
-        reserved = [(RESERVED_CHECK, fresh)] if fresh else []
+        # On a normal run (`only is None`), skip spawning the checker when neither its inputs nor its script changed.
+        if only is not None or any(p in (RESERVED_LIST, RESERVED_SURFACES, RESERVED_SCRIPT)
+                                   for p in diff_names(repo, base, head)):
+            fresh = reserved_keys(repo, base, head, trusted_scripts)
+            reserved = [(RESERVED_CHECK, fresh)] if fresh else []
     if (only is None or "ui-font" in only) and want(UI_FONT_CHECK):
         fresh = ui_font(repo, base, head, trusted_scripts)
         reserved += [(UI_FONT_CHECK, fresh)] if fresh else []
@@ -3970,6 +4474,11 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
         unparsable = cargo_manifest_problems(repo, base, head, restrict)
         if unparsable:
             reserved.append((CARGO_MANIFEST_CHECK, unparsable))
+    # Every run, CI's too: git objects only (<50 ms), catches check:design-tokens motion-literal failures pre-push.
+    if (only is None or "webviews-motion-literals" in only) and want(WEBVIEWS_MOTION_LITERALS_CHECK):
+        motion_literals = webviews_motion_literal_problems(repo, base, head, trusted_scripts, restrict)
+        if motion_literals:
+            reserved.append((WEBVIEWS_MOTION_LITERALS_CHECK, motion_literals))
     # Every run, CI's too: git objects only, under a second, and only when the range adds a file.
     if (only is None or "generated-files" in only) and want(GENERATED_CHECK):
         generated = new_generated_files(repo, base, head, trusted_scripts)
@@ -4094,10 +4603,8 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
     dropped = dropped_baseline_pairs(repo, head, trusted_scripts) if only is None or "scanners" in only else ()
     # The surface materials manifest lies outside SCOPES too: a push that only edits it, or only deletes a file the
     # check judges (an entry then goes stale), still runs its check.
-    materials_data = [n for n in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--",
-                                     SURFACE_MATERIALS_DATA).decode().split("\0") if n]
-    materials_data += [n for n in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base, head,
-                                      "--", *SURFACE_MATERIALS_SOURCES).decode().split("\0")
+    materials_data = diff_names(repo, base, head, prefixes=(SURFACE_MATERIALS_DATA,))
+    materials_data += [n for n in diff_names(repo, base, head, diff_filter="D", prefixes=SURFACE_MATERIALS_SOURCES)
                        if n.endswith((".swift", ".tsx"))]
     if not changed and not dropped and not deleted and not materials_data:
         return reserved
@@ -4145,9 +4652,10 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
             # Not indexed: the check reads files, never ls-files, and indexing 9,000 files twice was most of the cost.
             trees_for[DEPS_CHECK] = build_trees(repo, base, head, package, absolute(Path(tmp)) / "deps", trusted_scripts,
                                                 index=False)
-        if SURFACE_MATERIALS_CHECK in jobs:
-            # Each side's manifest and every file the check judges, so a finding both sides have cancels out and an
-            # entry for an untouched file never reads as stale.
+        if SURFACE_MATERIALS_CHECK in jobs and (materials_data or SURFACE_MATERIALS_CHECKER in changed):
+            # A manifest edit, source deletion/rename or checker change needs every file the check judges.
+            # Plain edits to Swift/TSX files run on the shared sparse trees (which carry surface-materials.json
+            # via CONTEXT): untouched manifest entries report identical stale lines on both sides and cancel out.
             judged = sorted({p for rev in (base, head) for prefix in SURFACE_MATERIALS_SOURCES
                              for p in ls_tree(repo, rev, prefix) if p.endswith((".swift", ".tsx"))}
                             | {p for rev in (base, head) for p in ls_tree(repo, rev, SURFACE_MATERIALS_DATA)})
@@ -4334,35 +4842,35 @@ def gate_own(repo: Path, own, only: set[str] | None, timings: bool,
     findings is."""
     if own.base == own.head:
         return []  # every pushed commit is already on the remote: the push adds nothing to judge
-    found = gate(repo, own.base, own.head, only, timings, trusted_scripts, swiftformat_layer=swiftformat_layer,
-                 highlights_layer=highlights_layer)
-    if not own.before or not found:
-        return found
-    # Every path the own range changes, added or deleted, in any folder: each restricted layer keeps only its own
-    # files from it. A list cut to SCOPES left tests/ and .github/ out, so the upstream runs of the redefinition and
-    # workflow layers read nothing, subtracted nothing, and blamed the push for upstream's debt (#41818 review, F1).
-    changed = {p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", own.base, own.head)
-               .decode("utf-8", "surrogateescape").split("\0") if p}
-    # Only the checks the own run found something in (CHECKS): no other check's findings are read below, and on
-    # 2026-11-21 the upstream run's other checks (whole-package trees among them) cost 293 s of a 798 s merge push.
-    wanted = {name for name, _ in found}
-    before = [dict(gate(repo, b, a, only, timings, trusted_scripts, restrict=changed, swiftformat_layer=swiftformat_layer,
-                        highlights_layer=highlights_layer, checks=wanted))
-              for b, a in own.before]
-    push_range = sys.modules[PUSH_RANGE_MODULE]
-    kept = []
-    for name, fresh in found:
-        # A run of the check that gave no verdict over an upstream range takes nothing off: what it printed is not
-        # its findings. A NoVerdict of the push's own range is never taken off (its key matches nothing).
-        sides = [run.get(name, []) for run in before]
-        mine = push_range.less(fresh, [[] if any(isinstance(r, NoVerdict) for r in side) else side for side in sides],
-                               key=finding_key)
-        if (any(LOCATION.search(r) for r in fresh) and not any(LOCATION.search(r) for r in mine)
-                and not any(isinstance(r, NoVerdict) for r in mine)):
-            mine = []
-        if mine:
-            kept.append((name, mine))
-    return kept
+    with _diff_cache():
+        found = gate(repo, own.base, own.head, only, timings, trusted_scripts, swiftformat_layer=swiftformat_layer,
+                     highlights_layer=highlights_layer)
+        if not own.before or not found:
+            return found
+        # Every path the own range changes, added or deleted, in any folder: each restricted layer keeps only its own
+        # files from it. A list cut to SCOPES left tests/ and .github/ out, so the upstream runs of the redefinition and
+        # workflow layers read nothing, subtracted nothing, and blamed the push for upstream's debt (#41818 review, F1).
+        changed = set(diff_names(repo, own.base, own.head))
+        # Only the checks the own run found something in (CHECKS): no other check's findings are read below, and on
+        # 2026-11-21 the upstream run's other checks (whole-package trees among them) cost 293 s of a 798 s merge push.
+        wanted = {name for name, _ in found}
+        before = [dict(gate(repo, b, a, only, timings, trusted_scripts, restrict=changed, swiftformat_layer=swiftformat_layer,
+                            highlights_layer=highlights_layer, checks=wanted))
+                  for b, a in own.before]
+        push_range = sys.modules[PUSH_RANGE_MODULE]
+        kept = []
+        for name, fresh in found:
+            # A run of the check that gave no verdict over an upstream range takes nothing off: what it printed is not
+            # its findings. A NoVerdict of the push's own range is never taken off (its key matches nothing).
+            sides = [run.get(name, []) for run in before]
+            mine = push_range.less(fresh, [[] if any(isinstance(r, NoVerdict) for r in side) else side for side in sides],
+                                   key=finding_key)
+            if (any(LOCATION.search(r) for r in fresh) and not any(LOCATION.search(r) for r in mine)
+                    and not any(isinstance(r, NoVerdict) for r in mine)):
+                mine = []
+            if mine:
+                kept.append((name, mine))
+        return kept
 
 
 CHECKS_IN_USE = ".in-use"
@@ -4468,7 +4976,7 @@ def perf_cron_tests(repo: Path, ranges: list) -> None:
         head = own.head
         try:
             # changed_files keeps only the app's source scopes; the cron is under scripts/.
-            changed = [{p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode().split("\0") if p}
+            changed = [set(diff_names(repo, base, head))
                        for base in [own.base, *(a for _, a in own.before)]]
         except (Exception, SystemExit) as error:  # SystemExit: git() exits on a failed git call
             log(f"prepush-gate: WARNING: could not tell whether {head[:12]} changes the perf cron "
@@ -4512,8 +5020,8 @@ def _blob_lines(repo: Path, rev: str, paths: list[str]) -> dict[str, int | None]
     """wc -l of each REV:PATH (None: no such blob), from one `git cat-file --batch` stream."""
     if not paths:
         return {}
-    proc = subprocess.run(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
-                          input="".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
+    proc = run_fed(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
+                   "".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
     out, at, found = proc.stdout, 0, {}
     for path in paths:
         end = out.index(b"\n", at)
@@ -4559,8 +5067,8 @@ def god_file_warning(repo: Path, ranges: list) -> list[str]:
     rows: list[str] = []
     for own in ranges:
         try:
-            changed = [{p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", b, a)
-                        .decode().split("\0") if p} for b, a in [(own.base, own.head), *own.before]]
+            changed = [set(diff_names(repo, b, a, diff_filter="AM"))
+                       for b, a in [(own.base, own.head), *own.before]]
             found = god_file_rows(repo, own.base, own.head, sorted(set.intersection(*changed)))
         except (Exception, SystemExit) as error:  # SystemExit: git() exits on a failed git call
             log(f"prepush-gate: WARNING: god-file line check skipped for {own.head[:12]} ({type(error).__name__}: {error}).")
@@ -4990,7 +5498,8 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
                                        "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
-                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings")
+                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings,"
+                                       "webviews-motion-literals")
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--defer-ci-layers", action="store_true",
                         help="the hook on a loaded host: leave the checks the PR's fast-gates job runs (scanners, "
@@ -5211,6 +5720,8 @@ def _main(argv: list[str] | None = None) -> int:
         print(WORKFLOW_HINT)
     if any(name == CARGO_MANIFEST_CHECK for name, _ in found_any):
         print(CARGO_MANIFEST_HINT)
+    if any(name == WEBVIEWS_MOTION_LITERALS_CHECK for name, _ in found_any):
+        print(WEBVIEWS_MOTION_LITERALS_HINT)
     if any(name == REDEFINITION_CHECK for name, _ in found_any):
         print(REDEFINITION_HINT)
     print(HOW_TO_FIX)
@@ -5220,7 +5731,8 @@ def _main(argv: list[str] | None = None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        return _main(argv)
+        with _diff_cache():
+            return _main(argv)
     except ToolOutputNoVerdict as error:
         if not HOOK_RUN:
             print(f"prepush-gate: no verdict: {error}")
@@ -5327,43 +5839,64 @@ def start_watchdog(limit: float) -> None:
     timer.start()
 
 
-GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a loaded Mac's gate gets; past it the push goes through another Mac
+GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a busy Mac's gate gets; past it the push goes through another Mac
+BUSY_CPU_PCT = 90.0  # CPU % busy at or past which a host is busy and a check's limit stretches
+BUSY_STRETCH = 10.0  # how much longer a check gets on a busy host
 
 
-def loaded_limit(base: float, load: float, cpus: int) -> float:
-    """BASE on a Mac with a free core, and BASE times the runnable processes per core on a loaded one, up to
-    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check that shares each core with LOAD/CPUS
-    others is slow, not hung: on 2026-11-10 (load average 300-770 on 18 cores) every push's gate ran to 600 s and
-    was refused with nothing wrong in it, while the same push's gate took 8 s on an idle Mac."""
-    if cpus <= 0 or load <= cpus:
+def loaded_limit(base: float, cpu_busy_pct: float | None) -> float:
+    """BASE on a host with CPU to spare, and BASE times BUSY_STRETCH on one at BUSY_CPU_PCT % busy or more, up to
+    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check sharing every core is slow, not hung:
+    on 2026-11-10 (every one of 18 cores busy) every push's gate ran to 600 s and was refused with nothing wrong in
+    it, while the same push's gate took 8 s on an idle Mac. Measured CPU, never a load average: Leo, 2026-12-16:
+    "\"load \" is meaningless we cant keep doing load"."""
+    if cpu_busy_pct is None or cpu_busy_pct < BUSY_CPU_PCT:
         return base
-    return max(base, min(base * load / cpus, GATE_LIMIT_MAX_SECONDS))
+    return max(base, min(base * BUSY_STRETCH, GATE_LIMIT_MAX_SECONDS))
+
+
+_CPU_BUSY: list = []
+
+
+def cpu_busy_pct() -> float | None:
+    """This host's CPU % busy, read once a process (a gate runs minutes; its checks ask often): Linux /proc/stat over
+    0.2 s (I/O wait counts idle), macOS the processes' CPU % (`ps`) over the cores. None when unread."""
+    if _CPU_BUSY:
+        return _CPU_BUSY[0]
+    got = None
+    try:
+        def ticks():
+            with open("/proc/stat", encoding="ascii") as f:
+                v = [int(x) for x in f.readline().split()[1:9]]
+            return sum(v), v[3] + v[4]
+        (t1, i1), _, (t2, i2) = ticks(), time.sleep(0.2), ticks()
+        got = round(100.0 * (1 - (i2 - i1) / (t2 - t1)), 1) if t2 > t1 else None
+    except (OSError, ValueError, IndexError):
+        try:
+            out = subprocess.run(["ps", "-A", "-o", "%cpu="], capture_output=True, text=True, timeout=10).stdout
+            got = round(min(100.0, sum(float(x) for x in out.split()) / (os.cpu_count() or 1)), 1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            got = None
+    _CPU_BUSY.append(got)
+    return got
 
 
 def loaded_timeout(seconds: float) -> float:
-    """One check's SECONDS for this host's load (loaded_limit), so a check refuses a hang, not a busy host: on
-    2026-11-17 a 2-core lane VM at load 26 took 133 s of wall time for the single-host fallback checker's 30 s of
-    CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return seconds
-    return loaded_limit(seconds, load, os.cpu_count() or 1)
+    """One check's SECONDS for this host's CPU (loaded_limit), so a check refuses a hang, not a busy host: on
+    2026-11-17 a 2-core lane VM with both cores busy took 133 s of wall time for the single-host fallback checker's
+    30 s of CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
+    return loaded_limit(seconds, cpu_busy_pct())
 
 
 def gate_limit() -> float:
-    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this load."""
+    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this CPU."""
     raw = os.environ.get("CMUX_NEXT_GATE_LIMIT_SECONDS", "").strip()
     try:
         if raw:
             return float(raw)
     except ValueError:
         pass
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return GATE_LIMIT_SECONDS
-    return loaded_limit(GATE_LIMIT_SECONDS, load, os.cpu_count() or 1)
+    return loaded_limit(GATE_LIMIT_SECONDS, cpu_busy_pct())
 
 
 # The gate's scratch: the base and head trees it checks out (about 200 MB a run) in the temp dir. A `with

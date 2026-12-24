@@ -158,8 +158,14 @@ class LightJobsPoolMirrorCheckout(unittest.TestCase):
 
     def test_whole_tree_twin_checks_out_everything(self):
         _, pool = self.pair("rust-workspaces.yml", "plan")
-        ws = self.run_pool(pool, pool["env"]["SPARSE"])
+        ws = self.run_pool(pool, "")
         self.assertTrue((ws / "outside/c.txt").exists() and (ws / "webviews/b.ts").exists())
+
+    def test_rust_plan_twin_checks_out_lean_tree(self):
+        _, pool = self.pair("rust-workspaces.yml", "plan")
+        ws = self.run_pool(pool, pool["env"]["SPARSE"])
+        self.assertTrue((ws / "outside/c.txt").exists() and (ws / "scripts/cmux-next/d.py").exists())
+        self.assertFalse((ws / "webviews/b.ts").exists())
 
 
 if __name__ == "__main__":

@@ -22,9 +22,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   frames, breadcrumbs, context, tags, request and user. `SeededSecretTests` puts known secrets in every field and
   checks that none of them is left in the report as it is sent.
 - The iPhone app has its own rule (`cmux-next-ios/docs/OBSERVABILITY.md`, "Who sends"), not `sendAnonymousTelemetry`. It
-  sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both are always enabled for cmux
-  team accounts and cmux INTERNAL. In the main app, including when installed through TestFlight, everyone else can opt in under
-  Settings > Share diagnostics. Sharing defaults to off for new installs and upgrades without a saved choice
+  sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Every build and account has
+  the Settings > Share diagnostics switch, and first-run setup asks once while no choice is saved. Until then both are on
+  by default for cmux team accounts and cmux INTERNAL, which can turn them off; everyone else opts in. Sharing defaults to off for new installs and upgrades without a saved choice
   (`TelemetryPreference.appStoreDefaultOn` is `false`). Updates preserve the saved `diagnostics.share` choice. Turning it off stops collection and Sentry reporting and
   deletes the records not yet sent; a crash report an earlier run already wrote to the device is not deleted and is not
   sent while the control is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
@@ -280,7 +280,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `lh3.googleusercontent.com` | connects | images in agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `linear.app` | connects | the Linear integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `mail.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
-| `mobile-api.cmux.dev` | connects | the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry) | iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in | when you pair an iPhone; diagnostic records: always for cmux team accounts and cmux INTERNAL, in the App Store build only when Share diagnostics is on | don't pair an iPhone; turn Share diagnostics off (cmux team accounts and cmux INTERNAL: not a setting) |
+| `mobile-api.cmux.dev` | connects | the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry) | iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in | when you pair an iPhone; diagnostic records: when Share diagnostics is on (on by default for cmux team accounts and cmux INTERNAL, off for everyone else) | don't pair an iPhone; turn Share diagnostics off |
 | `models.dev` | connects | the public model list the daemon's live model catalog reads (new models in the model picker) | a plain download request, no account data | when the daemon refreshes its catalog | no setting yet |
 | `monitoring.googleapis.com` | connects | only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Google Cloud credential): reads the pool instances' CPU use; never run by the app | the CI pool's own requests with cmux CI's credential | only `cmux vm pool`, run by cmux's own CI | the app never runs it |
 | `o4507547940749312.ingest.us.sentry.io` | connects | crash and error reports, scrubbed (below), only when telemetry is on | crash and error reports, scrubbed | only after you turn telemetry on | `app.sendAnonymousTelemetry` off (the default) |
@@ -386,7 +386,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `apple.com` | opens | a site the address bar suggests before it is in your history |
 | `developer.apple.com` | opens | a site the address bar suggests before it is in your history |
 | `apps.apple.com` | opens | Apple's App Store subscription management page, opened from the iPhone app's Delete Account warning when StoreKit can't show its own sheet |
-| `testflight.apple.com` | opens | Apple TestFlight invite page for cmux on iOS, encoded as a QR code on the onboarding iPhone step |
 | `www.baidu.com` | opens | a search engine, when you search with it |
 | `bbc.com` | opens | a site the address bar suggests before it is in your history |
 | `bing.com` | opens | a site the address bar suggests before it is in your history |
@@ -450,6 +449,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `developer.mozilla.org` | opens | a site the address bar suggests before it is in your history |
 | `wikipedia.org` | opens | a site the address bar suggests; also a search keyword's site |
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
+| `en.m.wikipedia.org` | opens | pages the iPhone app's tab history demo opens, only when that developer demo is launched |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
 
@@ -526,9 +526,28 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `schemas.microsoft.com` | identifier | the Task Scheduler XML namespace in acpmux's Windows logon task, never fetched |
 | `freestyle.sh` | identifier | a cloud host name the app recognizes |
 | `ac.uk` | identifier | a public suffix, so sites under it are told apart |
+| `me.uk` | identifier | a public suffix, so sites under it are told apart |
+| `ltd.uk` | identifier | a public suffix, so sites under it are told apart |
+| `plc.uk` | identifier | a public suffix, so sites under it are told apart |
+| `ac.jp` | identifier | a public suffix, so sites under it are told apart |
+| `go.jp` | identifier | a public suffix, so sites under it are told apart |
+| `govt.nz` | identifier | a public suffix, so sites under it are told apart |
+| `trycloudflare.com` | identifier | a shared hosting domain, so sites under it are told apart |
+| `turn.cloudflare.com` | identifier | the TURN host the iPhone app names in its message for a network that blocks every way to your Mac, when the link did not report its own; the phone connects only to the TURN servers `mobile-api.cmux.dev` hands it |
+| `particle.ai` | identifier | Particle's API host suffix, matched against a model endpoint's URL so Particle's harness rows stay hidden until its release gate opens; the app connects only to the URL you enter |
+| `netlify.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `appstoreconnect.apple.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `portal.azure.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `dashboard.stripe.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `atlassian.net` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `1password.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `cloudflare.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
 | `get.docker.com` | identifier | the Docker installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks Docker, the app never fetches it |
 | `mise.run` | identifier | the mise installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks mise, the app never fetches it |
 | `install.determinate.systems` | identifier | the Nix installer URL written into a migrated Nix project's Cloud machine setup line; the machine runs it when it lacks Nix, the app never fetches it |
+| `app.primeintellect.ai` | identifier | the Prime Agent installer URL written into the Harnesses Install terminal command (`app.primeintellect.ai/prime-agent/install.sh`); your shell runs it when you click Install, the app itself never fetches it |
+| `nodejs.org` | identifier | the Node.js LTS archive URL written into the Harnesses Install terminal command (`nodejs.org/dist/...`) when npm is missing; your shell fetches and checksum-verifies it when you click Install, the app itself never fetches it |
+| `omp.sh` | identifier | the Oh My Pi (`omp`) installer URL written into the Harnesses Install terminal command (`omp.sh/install`); your shell runs it when you click Install, the app itself never fetches it |
 | `get.jetify.com` | identifier | the devbox installer URL written into a migrated devbox project's Cloud machine setup line; the app never fetches it |
 | `dot.net` | identifier | the .NET installer URL written into a Cloud machine setup line when a migrated devcontainer names the dotnet feature; the app never fetches it |
 | `aka.ms` | identifier | the Azure CLI installer URL written into a Cloud machine setup line when a migrated devcontainer names the azure-cli feature; the app never fetches it |
@@ -584,6 +603,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `red.sh` | not-a-host | a script file name in a Cloud journey repro capsule |
 | `green.sh` | not-a-host | a script file name in a Cloud journey repro capsule |
 | `run.sh` | not-a-host | the runner script file name `cmux-repro` writes |
+| `release.sh` | not-a-host | a script file name in the sample agent turns the iPhone stress replay and the mock Codex show |
+| `sparkles.tv` | not-a-host | an SF Symbols icon name on the iPhone Screen Sharing page |
 | `debug.crash.app` | not-a-host | a method, area or resource kind name |
 | `arrow.down.app` | not-a-host | a symbol or icon name |
 | `arrow.up.forward.app` | not-a-host | a symbol or icon name |

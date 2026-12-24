@@ -114,6 +114,7 @@ test("Antigravity native-login row renders its options menu without duplicate De
 
   expect(document.querySelector('[role="menuitem"][data-value="signInAgain"]')).not.toBeNull();
   expect(document.querySelector('[role="menuitem"][data-value="rename"]')).not.toBeNull();
+  expect(document.querySelector('[role="menuitem"][data-value="remove"]')).not.toBeNull();
   expect(document.querySelector('[role="menuitem"][data-value="moveUp"]')).toBeNull();
   expect(document.querySelector('[role="menuitem"][data-value="moveDown"]')).toBeNull();
 
@@ -959,8 +960,13 @@ test("InlineAddAccountDrawer renders inside .models-stack-children, does not aut
   expect(drawer).not.toBeNull();
   expect(codexStack().querySelector('[data-stack-add="codex"]')).toBeNull();
 
-  // Typing into the label input while chatgptDevice.phase === "connected" must NEVER trigger rename!
-  const labelInput = drawer.querySelector<HTMLInputElement>("input")!;
+  // Browser sign-in hides the optional Account label field; API key shows it and typing must NEVER trigger rename!
+  expect(drawer.querySelector(".models-inline-label-field")).toBeNull();
+  const apiKeyTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
+    btn.textContent?.includes("API key"),
+  )!;
+  await click(apiKeyTab);
+  const labelInput = drawer.querySelector<HTMLInputElement>(".models-inline-label-field input")!;
   await changeValue(labelInput, "W");
   await changeValue(labelInput, "Work");
   expect(page.provider.modelRuns).toEqual([]);
@@ -1102,4 +1108,73 @@ test("Kimi region selector, Google sign-in hidden label, Grok API-key-only, Copi
     openBrowser: true,
     region: "kimiChina",
   });
+});
+
+test.each([
+  ["antigravity-login", "accountSignOut"],
+  ["antigravity-2", "accountRemove"],
+])("Disconnect targets only the selected Google account %s", async (id, action) => {
+  const models = structuredClone(mockModels.macOnly);
+  models.personal.connections.push(
+    { ...antigravityNative, email: "first@example.com" },
+    {
+      ...antigravityNative,
+      id: "antigravity-2",
+      kind: "subscription",
+      provider: "openai",
+      email: "second@example.com",
+    },
+  );
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = models;
+    },
+  });
+  const group = await expandStack(page, "antigravity");
+  expect(group.querySelectorAll(".models-stack-child")).toHaveLength(2);
+  await click(group.querySelector<HTMLButtonElement>(`[data-menu="connection-${id}"]`)!);
+  const item = document.querySelector<HTMLElement>('[role="menuitem"][data-value="remove"]')!;
+  expect(item.textContent).toBe("Disconnect");
+  await click(item);
+  await click(document.querySelector<HTMLButtonElement>('[data-models-action="confirmRemove"]')!);
+  await settle();
+  expect(
+    page.provider.accountRuns.filter((run) => run.action === "accountRemove" || run.action === "accountSignOut"),
+  ).toEqual([{ action, account: id, provider: "antigravity" }]);
+});
+
+test.each([
+  ["grok", "grok", "grok-native-login", "Grok Build"],
+  ["cursor", "provider:cursor", "cursor-native-login", "Cursor"],
+  // Gemini CLI's Google sign-in lives in the Antigravity stack.
+  ["gemini", "antigravity", "gemini-login", "Gemini CLI"],
+  ["muse", "muse", "muse-native-login", "Muse Code"],
+])("Disconnect signs out the %s CLI's own sign-in through the daemon", async (family, stackId, id, label) => {
+  const families = [family];
+  const models = structuredClone(mockModels.macOnly);
+  models.personal.connections = models.personal.connections.filter((c) => c.id !== id);
+  models.personal.connections.push({
+    ...antigravityNative,
+    id,
+    provider: family === "muse" ? "openai" : family,
+    families,
+    label,
+  });
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = models;
+    },
+  });
+  const group = await expandStack(page, stackId);
+  await click(group.querySelector<HTMLButtonElement>(`[data-menu="connection-${id}"]`)!);
+  const item = document.querySelector<HTMLElement>('[role="menuitem"][data-value="remove"]')!;
+  expect(item.textContent).toBe("Disconnect");
+  await click(item);
+  await click(document.querySelector<HTMLButtonElement>('[data-models-action="confirmRemove"]')!);
+  await settle();
+  expect(page.provider.accountRuns.filter((run) => run.action === "accountSignOut")).toEqual([
+    { action: "accountSignOut", account: id, provider: family },
+  ]);
 });

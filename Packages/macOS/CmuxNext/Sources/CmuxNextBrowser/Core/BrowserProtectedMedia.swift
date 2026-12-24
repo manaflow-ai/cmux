@@ -1,5 +1,5 @@
 public import CmuxNextCompat
-public import Foundation
+import Foundation
 
 /// Protected (DRM) media a Chromium page could not play, and whether its tab reopens in WebKit.
 ///

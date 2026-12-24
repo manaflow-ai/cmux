@@ -722,13 +722,17 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
 1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
    and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
    phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
-   the screenshot (radius 26 continuous, hairline `separator` stroke) over one short line in
-   `rowTitle`, `label` ("Type, scroll back, stop a process."; Aziz 2026-12-01: a title and a
-   line were excessive). The next page peeks in at the edge; dots under the strip mark the page
-   and move to it on a tap. The current page's line is the page's heading for VoiceOver, said
-   with the page's name ("Your terminals. Type, scroll back, stop a process."; Aziz 2026-11-30:
-   a title over the strip was redundant). Primary "Continue" moves to the next page (VoiceOver
-   hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
+   one short line in `sheetTitle`, `label`, over the screenshot (radius 26 continuous, hairline
+   `separator` stroke): "Ghostty terminals on your phone, with smooth scrolling.", "Agent chats,
+   diff views and session artifacts in one place.", "Orchestrate your cmux experience with
+   Chief.", "Stream your browser sessions." (Aziz 2026-12-01: a title and a line were excessive;
+   2026-12-17: the line goes above the screenshot, in one size and one column, 360 pt at most,
+   on every page, its rows balanced; 2026-12-18: an inline navigation bar, so the line sits 24 pt
+   under the bar like every other gap on the page, not under an empty large-title band). The next page peeks in at the edge; dots under the strip
+   mark the page and move to it on a tap. The current page's line is the page's heading for
+   VoiceOver, said with the page's name ("Your terminals. Ghostty terminals on your phone, with
+   smooth scrolling."; Aziz 2026-11-30: a title over the strip was redundant). Primary
+   "Continue" moves to the next page (VoiceOver hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
    (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
    accessibility sizes the page scrolls and the screenshots keep a readable height.
 2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
@@ -1104,8 +1108,32 @@ permission requests, errors, PR events.
 ## 9. Settings (`CmuxMobileSettings`)
 
 Tab root, `NavigationStack`, toolbar: leading drawer circle, principal "Settings". `List`
-`.insetGrouped` on `bgGrouped`. Section headers use the system iOS 26 style (sentence case,
-`label2`). Sub-pages push with the system edge swipe back (ChatGPT/Claude both support it).
+`.insetGrouped` on `bgGrouped`. Sub-pages push with the system edge swipe back (ChatGPT/Claude both support it).
+
+**Root: one push per section (2026-12-15, Aziz; reference: Rex's settings, iOS Settings).** The root is a short
+list of grouped rows with no section headers. Each row is a 30 pt rounded tile (white SF Symbol on a soft
+two-stop gradient, `SettingsTint`, growing with Dynamic Type to 44 pt), the title, a trailing value or count
+badge, and the chevron; every section's controls live on the page the row pushes. Groups, top to bottom:
+account card; plan; team; Devices (Macs as a count badge), Connection (transport), Screen Sharing; Cloud rows
+(gated); General, Appearance (mode), Terminal (font size), Browser (open default), Composer (follow-up), Chief
+Calls (gated); Notifications (permission), Privacy & Security ("Face ID" while on); Developer (DEBUG, or a
+granted session timeline), Internal (cmux INTERNAL); Help, About (version); Sign out and the version footer.
+
+| Page | Rows |
+| --- | --- |
+| General | Workspaces: Compact workspace list, registered `.general` feature rows (Horizontal tabs). Touch: Haptic feedback, Long-Press Menus (gated). |
+| Appearance | The Light / Dark / System cards; Match Mac theme (gated), Accent color. |
+| Privacy & Security | Require Face ID (footer), Folders on Macs, Share diagnostics where the person has the choice. |
+| Developer | The DEBUG developer rows (Mock, Demo at next launch, Switches, Performance, Session Timeline, Service); elsewhere the Session Timeline only. |
+| About | The cmux mark, name and version; Community (Discord, X, GitHub); Legal (Terms, Privacy Policy, Acknowledgements). |
+
+**Search Settings** (`.searchable`, in the navigation bar inside the tab, since the tab bar owns the bottom):
+`SettingsSearchIndex` lists every page and setting this launch can show (gated rows never appear), matched by
+word prefix over title, page and keywords, case and accent folded; a title that starts with the query ranks
+first. A result is a tile row with its page under the title; tapping it pushes the whole path (Accent color
+pushes Appearance, then Accent color, so Back lands on Appearance). No match shows the system search empty state.
+
+The page contents below predate the push layout; the rows themselves are unchanged.
 
 | Section | Rows |
 | --- | --- |

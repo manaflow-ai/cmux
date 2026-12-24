@@ -1,6 +1,1316 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "onboarding.button.close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "إغلاق"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zatvori"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Luk"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schließen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerrar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fermer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chiudi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "閉じる"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បិទ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "닫기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lukk"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zamknij"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fechar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Закрыть"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปิด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kapat"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Закрити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đóng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "關閉"
+          }
+        }
+      }
+    },
+    "onboarding.button.minimize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimize"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تصغير"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimiziraj"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimer"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimieren"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimizar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réduire"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riduci a icona"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しまう"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បង្រួម"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최소화"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimer"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimalizuj"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimizar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свернуть"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ย่อหน้าต่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simge durumuna küçült"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Згорнути"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thu nhỏ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最小化"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最小化"
+          }
+        }
+      }
+    },
+    "onboarding.setup.work.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose your work style"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر طريقة عملك"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odaberite način rada"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vælg din arbejdsform"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle deine Arbeitsweise"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige cómo trabajar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez votre façon de travailler"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli come lavorare"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業スタイルを選択"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ជ្រើសរើសរបៀបធ្វើការរបស់អ្នក"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 방식 선택"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg arbeidsmåte"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz sposób pracy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha como trabalhar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите способ работы"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกวิธีทำงานของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalışma şeklinizi seçin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виберіть спосіб роботи"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn cách làm việc"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择工作方式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇工作方式"
+          }
+        }
+      }
+    },
+    "onboarding.setup.work.default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set the default for new workspaces (⌘N) and tabs (⌘T)."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدّد ما يُفتح في مساحات العمل (⌘N) وعلامات التبويب (⌘T) الجديدة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odaberite šta se otvara u novim radnim prostorima (⌘N) i karticama (⌘T)."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vælg, hvad der åbnes i nye arbejdsområder (⌘N) og faner (⌘T)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle, was sich in neuen Arbeitsbereichen (⌘N) und Tabs (⌘T) öffnet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige qué se abre en los nuevos espacios de trabajo (⌘N) y pestañas (⌘T)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez ce qui s’ouvre dans les nouveaux espaces de travail (⌘N) et onglets (⌘T)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli cosa aprire nei nuovi spazi di lavoro (⌘N) e pannelli (⌘T)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいワークスペース（⌘N）とタブ（⌘T）で開く画面を選びます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំណត់អ្វីដែលត្រូវបើកក្នុងកន្លែងធ្វើការថ្មី (⌘N) និងផ្ទាំងថ្មី (⌘T)។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 작업 공간(⌘N)과 탭(⌘T)에서 기본으로 열 화면을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg hva som åpnes i nye arbeidsområder (⌘N) og faner (⌘T)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz, co ma się otwierać w nowych obszarach roboczych (⌘N) i kartach (⌘T)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha o que abrir em novos espaços de trabalho (⌘N) e abas (⌘T)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите, что открывать в новых рабочих пространствах (⌘N) и вкладках (⌘T)."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกสิ่งที่จะเปิดในพื้นที่ทำงานใหม่ (⌘N) และแท็บใหม่ (⌘T)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeni çalışma alanlarında (⌘N) ve sekmelerde (⌘T) ne açılacağını seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виберіть, що відкривати в нових робочих просторах (⌘N) і вкладках (⌘T)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn nội dung mặc định khi mở không gian làm việc (⌘N) và tab (⌘T) mới."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置新工作区 (⌘N) 和新标签页 (⌘T) 默认打开的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定新工作區 (⌘N) 和新分頁 (⌘T) 預設開啟的內容。"
+          }
+        }
+      }
+    },
+    "onboarding.setup.work.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can change it anytime in Settings."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكنك تغيير ذلك في أي وقت في الإعدادات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To možete promijeniti u postavkama u bilo kojem trenutku."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du kan altid ændre det i Indstillinger."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das kannst du jederzeit in den Einstellungen ändern."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puedes cambiarlo cuando quieras en Ajustes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous pouvez modifier ce choix à tout moment dans les réglages."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puoi sempre cambiare la scelta in Impostazioni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定でいつでも変更できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អ្នកអាចប្ដូរវាបានគ្រប់ពេលនៅក្នុងការកំណត់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정에서 언제든지 변경할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du kan endre dette når som helst i Innstillinger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Możesz to zmienić w każdej chwili w Ustawieniach."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você pode mudar isso a qualquer momento nos Ajustes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это всегда можно изменить в настройках."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คุณเปลี่ยนได้ทุกเมื่อในการตั้งค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bunu istediğiniz zaman Ayarlar’dan değiştirebilirsiniz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Це можна будь-коли змінити в параметрах."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn luôn có thể thay đổi trong phần Cài đặt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你可以随时在设置中更改。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你可以隨時在設定中更改。"
+          }
+        }
+      }
+    },
+    "onboarding.setup.work.terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run commands and CLI agents in a shell."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شغّل الأوامر ووكلاء سطر الأوامر في الطرفية."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokrenite naredbe i CLI agente u ljusci."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kør kommandoer og CLI-agenter i en shell."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Führe Befehle und CLI-Agenten in einer Shell aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ejecuta comandos y agentes de la CLI en una shell."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lancez des commandes et des agents en ligne de commande."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esegui comandi e agenti CLI in una shell."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "シェルでコマンドや CLI エージェントを実行します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដំណើរការពាក្យបញ្ជា និងភ្នាក់ងារ CLI ក្នុងសែល។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "셸에서 명령어와 CLI 에이전트를 실행하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjør kommandoer og CLI-agenter i et skall."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uruchamiaj polecenia i agentów CLI w powłoce."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Execute comandos e agentes de CLI no shell."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запускайте команды и CLI-агентов в оболочке."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เรียกใช้คำสั่งและเอเจนต์ CLI ในเชลล์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabukta komutları ve CLI aracılarını çalıştırın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запускайте команди й CLI-агентів в оболонці."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạy lệnh và tác tử CLI trong shell."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Shell 中运行命令和 CLI 智能体。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Shell 中執行指令和 CLI 代理程式。"
+          }
+        }
+      }
+    },
+    "onboarding.setup.work.chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Talk to agents, run commands, or open links."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحدّث مع الوكلاء أو شغّل الأوامر أو افتح الروابط."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Razgovarajte s agentima, pokrećite naredbe ili otvarajte linkove."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat med agenter, kør kommandoer, eller åbn links."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chatte mit Agenten, führe Befehle aus oder öffne Links."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chatea con agentes, ejecuta comandos o abre enlaces."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discutez avec des agents, exécutez des commandes ou ouvrez des liens."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parla con gli agenti, esegui comandi o apri link."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントとチャットしたり、コマンドを実行したり、リンクを開いたりできます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ជជែកជាមួយភ្នាក់ងារ ដំណើរការពាក្យបញ្ជា ឬបើកតំណ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트와 대화하거나 명령어를 실행하고 링크를 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat med agenter, kjør kommandoer eller åpne lenker."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rozmawiaj z agentami, wykonuj polecenia lub otwieraj linki."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converse com agentes, execute comandos ou abra links."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Общайтесь с агентами, выполняйте команды и открывайте ссылки."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชทกับเอเจนต์ เรียกใช้คำสั่ง หรือเปิดลิงก์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aracılarla sohbet edin, komut çalıştırın veya bağlantıları açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спілкуйтеся з агентами, виконуйте команди або відкривайте посилання."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trò chuyện với tác tử, chạy lệnh hoặc mở liên kết."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与智能体聊天、运行命令或打开链接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與代理程式聊天、執行指令或開啟連結。"
+          }
+        }
+      }
+    },
+    "onboarding.setup.appearance.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Customize cmux"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تخصيص cmux"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prilagodi cmux"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilpas cmux"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux anpassen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personaliza cmux"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personnaliser cmux"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personalizza cmux"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux をカスタマイズ"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំណត់ cmux តាមចិត្ត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 맞춤 설정"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilpass cmux"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dostosuj cmux"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personalize o cmux"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настроить cmux"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปรับแต่ง cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux’ı özelleştir"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Налаштувати cmux"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tùy chỉnh cmux"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 cmux"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自訂 cmux"
+          }
+        }
+      }
+    },
+    "onboarding.setup.safari.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari import is unavailable in this build"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن الاستيراد من Safari في هذا الإصدار"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uvoz iz Safarija nije dostupan u ovoj verziji"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import fra Safari er ikke tilgængelig i denne version"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safari-Import ist in diesem Build nicht verfügbar"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versión no permite importar desde Safari"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import depuis Safari indisponible dans cette version"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importazione da Safari non disponibile in questa versione"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このビルドでは Safari から読み込めません"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំណែនេះមិនអាចនាំចូលពី Safari បានទេ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 빌드에서는 Safari에서 가져올 수 없습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import fra Safari er ikke tilgjengelig i denne versjonen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import z Safari jest niedostępny w tej wersji"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A importação do Safari não está disponível nesta versão"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этой сборке импорт из Safari недоступен"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รุ่นนี้ไม่รองรับการนำเข้าจาก Safari"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu sürümde Safari’den içe aktarılamıyor"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У цій збірці імпорт із Safari недоступний"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bản dựng này không hỗ trợ nhập từ Safari"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本不支持从 Safari 导入"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本不支援從 Safari 輸入"
+          }
+        }
+      }
+    },
+    "onboarding.setup.appearance.peek": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview your changes in the workspace."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "عاين تغييراتك في مساحة العمل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pregledajte promjene u radnom prostoru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se, hvordan ændringerne ser ud i dit arbejdsområde."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sieh dir deine Änderungen im Arbeitsbereich an."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previsualiza los cambios en tu espacio de trabajo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prévisualisez vos changements dans votre espace de travail."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guarda l’anteprima delle modifiche nello spazio di lavoro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースで変更内容をプレビューできます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មើលការផ្លាស់ប្ដូររបស់អ្នកជាមុនក្នុងកន្លែងធ្វើការ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간에서 변경 사항을 미리 보세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se hvordan endringene ser ut i arbeidsområdet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zobacz, jak zmiany wyglądają w obszarze roboczym."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Veja como as mudanças ficam no espaço de trabalho."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Посмотрите, как выглядят изменения в рабочем пространстве."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ดูตัวอย่างการเปลี่ยนแปลงในพื้นที่ทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Değişiklikleri çalışma alanında önizleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перегляньте зміни в робочому просторі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xem trước các thay đổi trong không gian làm việc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在工作区中预览更改。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在工作區中預覽變更。"
+          }
+        }
+      }
+    },
     "onboarding.access.allow": {
       "extractionState": "manual",
       "localizations": {
@@ -35192,133 +36502,264 @@
         }
       }
     },
+    "onboarding.imm.mobile.copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم النسخ"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopirano"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopieret"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copié"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピーしました"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានចម្លង"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복사됨"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skopiowano"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировано"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คัดลอกแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyalandı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопійовано"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã sao chép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製"
+          }
+        }
+      }
+    },
     "onboarding.imm.mobile.sub": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan with your iPhone camera to get cmux on the App Store and follow agents away from your desk."
+            "value": "Follow running agents and reply from anywhere."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "امسح الرمز بكاميرا iPhone لتنزيل cmux من App Store ومتابعة الوكلاء أينما كنت."
+            "value": "تابع الوكلاء النشطين ورد من أي مكان."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skenirajte kamerom iPhonea da preuzmete cmux na App Storeu i pratite agente dok ste u pokretu."
+            "value": "Pratite aktivne agente i odgovarajte s bilo kojeg mjesta."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan med dit iPhone-kamera for at hente cmux i App Store og følge agenter på farten."
+            "value": "Følg kørende agenter og svar overalt fra."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scanne mit deiner iPhone-Kamera, um cmux im App Store zu laden und Agenten von unterwegs zu verfolgen."
+            "value": "Verfolge laufende Agenten und antworte von überall."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escanea con la cámara de tu iPhone para descargar cmux en el App Store y seguir a tus agentes."
+            "value": "Sigue a tus agentes en curso y responde desde cualquier lugar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scannez avec l’appareil photo de votre iPhone pour télécharger cmux sur l’App Store et suivre vos agents."
+            "value": "Suivez vos agents en cours et répondez de partout."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scansiona con la fotocamera dell’iPhone per scaricare cmux sull’App Store e seguire gli agenti ovunque."
+            "value": "Segui gli agenti in esecuzione e rispondi ovunque ti trovi."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhoneのカメラでスキャンしてApp Storeからcmuxを入手し、外出先からエージェントを確認できます。"
+            "value": "実行中のエージェントを確認し、どこからでも返信できます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ស្កេនដោយកាមេរ៉ា iPhone ដើម្បីទាញយក cmux ពី App Store និងតាមដានភ្នាក់ងារពីចម្ងាយ។"
+            "value": "តាមដានភ្នាក់ងារកំពុងដំណើរការ និងឆ្លើយតបពីគ្រប់ទីកន្លែង។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 카메라로 스캔해 App Store에서 cmux를 받고 자리 밖에서도 에이전트를 확인하세요."
+            "value": "실행 중인 에이전트를 확인하고 어디서나 응답하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skann med iPhone-kameraet for å laste ned cmux i App Store og følge agenter når du er borte."
+            "value": "Følg kjørende agenter og svar fra hvor som helst."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zeskanuj aparatem iPhone’a, aby pobrać cmux w App Store i śledzić agentów z dala od biurka."
+            "value": "Śledź działających agentów i odpowiadaj z dowolnego miejsca."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escaneie com a câmera do iPhone para baixar o cmux na App Store e acompanhar agentes de longe."
+            "value": "Acompanhe agentes em execução e responda de qualquer lugar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отсканируйте камерой iPhone, чтобы скачать cmux в App Store и следить за агентами в дороге."
+            "value": "Следите за работающими агентами и отвечайте откуда угодно."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "สแกนด้วยกล้อง iPhone เพื่อดาวน์โหลด cmux บน App Store และติดตามเอเจนต์ได้ทุกที่"
+            "value": "ติดตามเอเจนต์ที่กำลังทำงานและตอบกลับได้จากทุกที่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux’u App Store’dan indirmek ve ajanları masanızdan uzaktayken izlemek için iPhone kamerasıyla tarayın."
+            "value": "Çalışan ajanları izleyin ve her yerden yanıtlayın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Відскануйте камерою iPhone, щоб завантажити cmux з App Store і стежити за агентами будь-де."
+            "value": "Стежте за запущеними агентами та відповідайте звідусіль."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quét bằng camera iPhone để tải cmux trên App Store và theo dõi tác nhân khi rời bàn làm việc."
+            "value": "Theo dõi các tác nhân đang chạy và trả lời từ mọi nơi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用 iPhone 相机扫描前往 App Store 获取 cmux，离开桌面也能随时跟进智能体。"
+            "value": "随时随地跟进运行中的智能体并回复。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用 iPhone 相機掃描前往 App Store 取得 cmux，離開桌面也能隨時追蹤代理。"
+            "value": "隨時隨地追蹤執行中的代理並回覆。"
           }
         }
       }
@@ -35329,127 +36770,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on iPhone"
+            "value": "Get cmux on your phone"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux على iPhone"
+            "value": "احصل على cmux على هاتفك"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na iPhoneu"
+            "value": "Preuzmite cmux na telefonu"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på iPhone"
+            "value": "Hent cmux på din telefon"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf dem iPhone"
+            "value": "Hol dir cmux aufs Smartphone"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en iPhone"
+            "value": "Obtén cmux en tu teléfono"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur iPhone"
+            "value": "Installez cmux sur votre téléphone"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux su iPhone"
+            "value": "Scarica cmux sul tuo telefono"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone版 cmux"
+            "value": "スマホでcmuxを使う"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux លើ iPhone"
+            "value": "ទទួលយក cmux លើទូរស័ព្ទរបស់អ្នក"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone용 cmux"
+            "value": "휴대폰에서 cmux 받기"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på iPhone"
+            "value": "Få cmux på telefonen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na iPhonie"
+            "value": "Pobierz cmux na telefon"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux no iPhone"
+            "value": "Tenha o cmux no seu celular"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на iPhone"
+            "value": "Установите cmux на телефон"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน iPhone"
+            "value": "รับ cmux บนโทรศัพท์ของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone’da cmux"
+            "value": "cmux’u telefonunuza indirin"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на iPhone"
+            "value": "Завантажте cmux на телефон"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên iPhone"
+            "value": "Tải cmux trên điện thoại"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 版 cmux"
+            "value": "在手机上获取 cmux"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 版 cmux"
+            "value": "在手機上取得 cmux"
           }
         }
       }
@@ -36508,127 +37949,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "One workspace for your AI agents."
+            "value": "Code, browse, and run agents side by side"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "مساحة عمل واحدة لوكلاء الذكاء الاصطناعي."
+            "value": "اكتب الكود وتصفّح وشغّل الوكلاء جنبًا إلى جنب"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jedan radni prostor za vaše AI agente."
+            "value": "Kodiraj, pretražuj i pokreći agente jedno uz drugo"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ét arbejdsområde til dine AI-agenter."
+            "value": "Kod, browse og kør agenter side om side"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ein Arbeitsbereich für deine KI-Agenten."
+            "value": "Coden, surfen und Agenten Seite an Seite ausführen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un espacio de trabajo para tus agentes de IA."
+            "value": "Programa, navega y ejecuta agentes lado a lado"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un seul espace de travail pour vos agents IA."
+            "value": "Codez, naviguez et lancez des agents côte à côte"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un unico spazio di lavoro per i tuoi agenti IA."
+            "value": "Scrivi codice, naviga ed esegui agenti fianco a fianco"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "AIエージェントのためのひとつのワークスペース。"
+            "value": "コード、ブラウザ、エージェントを並べて操作"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "កន្លែងធ្វើការតែមួយសម្រាប់ភ្នាក់ងារ AI របស់អ្នក។"
+            "value": "សរសេរកូដ រុករក និងដំណើរការភ្នាក់ងារទន្ទឹមគ្នា"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI 에이전트를 위한 하나의 워크스페이스."
+            "value": "코드, 브라우저, 에이전트를 나란히 실행"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ett arbeidsområde for AI-agentene dine."
+            "value": "Kod, surf og kjør agenter side om side"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jedno miejsce pracy dla Twoich agentów AI."
+            "value": "Koduj, przeglądaj i uruchamiaj agentów obok siebie"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Um só espaço de trabalho para seus agentes de IA."
+            "value": "Programe, navegue e execute agentes lado a lado"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Единое рабочее пространство для ваших ИИ-агентов."
+            "value": "Пишите код, открывайте сайты и запускайте агентов рядом"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "พื้นที่ทำงานเดียวสำหรับเอเจนต์ AI ของคุณ"
+            "value": "เขียนโค้ด เปิดเว็บ และรันเอเจนต์เคียงข้างกัน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yapay zekâ ajanlarınız için tek çalışma alanı."
+            "value": "Kod yaz, gezin ve ajanları yan yana çalıştır"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Єдиний робочий простір для ваших ШІ-агентів."
+            "value": "Пишіть код, переглядайте веб і запускайте агентів поруч"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Một không gian làm việc cho các tác nhân AI của bạn."
+            "value": "Viết mã, duyệt web và chạy tác nhân song song"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "专为你的 AI 智能体打造的一体化工作区。"
+            "value": "并排编写代码、浏览网页和运行智能体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "專為你的 AI 代理打造的一體化工作區。"
+            "value": "並排編寫程式碼、瀏覽網頁與執行代理"
           }
         }
       }

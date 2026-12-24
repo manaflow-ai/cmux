@@ -555,7 +555,7 @@ fn every_unread_steer_is_quoted_past_sixty_four() {
         hub.append(&session, "mux", "user_message", steer);
     }
     hub.append(&session, "mux", "steer_read", json!({"promptId": "s-0"}));
-    let unread = hub.unread_steers(&session.id, "cut");
+    let unread = hub.unread_steers(&session, "cut");
     assert_eq!(unread.len(), 99);
     assert_eq!((unread[0].as_str(), unread[98].as_str()), ("steer 1", "steer 99"));
 }
@@ -585,7 +585,8 @@ fn a_capacity_wait_never_runs_out_and_is_capped() {
 /// A capacity outage, an account's rate limit and a refused connection (the gateway down) are
 /// waited out (Leo, 2026-11-24: "didn't we build auto retries for this? why do they fail
 /// instead of waiting it out?"); any other connection error keeps its configured attempts, and
-/// `[]` keeps every loop off.
+/// An explicit empty wait list keeps finite retries off while capacity and 429 outages retain
+/// their durable built-in backoff.
 #[test]
 fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     let delays = DEFAULT_DELAYS_MS.to_vec();
@@ -625,7 +626,7 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
         assert!(!super::waits_it_out(RetryReason::Transport, gateway, &[]), "{gateway}");
     }
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
-    assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));
+    assert!(super::waits_it_out(RetryReason::RateLimit, "", &[]));
     assert!(!super::waits_it_out(RetryReason::Transport, refused, &[]));
     assert_eq!(
         crate::turn_errors::resume_cause(refused, refused).and_then(RetryReason::from_cause),
@@ -644,6 +645,28 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     ] {
         let cause = crate::turn_errors::resume_cause(error, error);
         assert_eq!(cause.and_then(RetryReason::from_cause), Some(reason), "{error}");
+    }
+}
+
+/// Repeated provider capacity and Codex 429 failures never reach the exhausted path, even when
+/// finite waits are disabled. This is the regression for lanes that died after a capacity pause or
+/// after `exceeded retry limit, last status: 429 Too Many Requests`.
+#[test]
+fn capacity_and_429_storms_stay_parked_with_empty_delays() {
+    let cases = [
+        ("Selected model is at capacity. Please try a different model.", RetryReason::Capacity),
+        ("exceeded retry limit, last status: 429 Too Many Requests", RetryReason::RateLimit),
+    ];
+    for (error, reason) in cases {
+        assert_eq!(
+            crate::turn_errors::resume_cause(error, error).and_then(RetryReason::from_cause),
+            Some(reason),
+            "{error}"
+        );
+        for attempt in 0..64 {
+            assert!(super::waits_it_out(reason, error, &[]), "attempt {attempt}: {error}");
+            assert!(super::capacity_wait(attempt, &[], "storm") > 0, "attempt {attempt}: {error}");
+        }
     }
 }
 
@@ -940,3 +963,23 @@ async fn a_continuation_after_a_compaction_whose_phone_ended_folds_nothing() {
     assert_eq!(lifted[0].msg["why"], "reset", "{lifted:?}");
     hub.shutdown_all().await;
 }
+
+#[test]
+fn shutdown_does_not_turn_a_settled_yield_into_an_explicit_stop() {
+    let (hub, session) = retry_chat();
+    session.edit_meta_for_test(|m| m.status = SessionStatus::Idle);
+    session.auto_resume.lock().replace(Mark::Stopped("cut".to_owned()));
+    hub.stop_retry_at_shutdown(
+        &session,
+        std::time::Instant::now() + std::time::Duration::from_secs(1),
+    );
+    let rows = hub.events(&session.id, 0, 100).unwrap();
+    assert!(!rows.iter().any(|r| r.kind == "turn_stop_requested"));
+    hub.stop_auto_resume(&session);
+    assert!(
+        hub.events(&session.id, 0, 100).unwrap().iter().any(|r| r.kind == "turn_stop_requested")
+    );
+}
+
+#[path = "retry_stop_tests.rs"]
+mod retry_stop_tests;

@@ -34,6 +34,10 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         /// A finished turn's "Worked for 5s" line (the Mac's fold, `MacTurnFold`): a tap opens or
         /// closes the work under it (its disclosure is `line.id`).
         case worked(MacTurnFold.Line)
+        /// Where an older turn's records that are not read yet go (``AgentTurn/missingSteps``): a
+        /// loading row at the top of its opened fold, which reads them when it is drawn. Never a
+        /// fold that looks whole without them.
+        case missingSteps(MissingSteps)
         case tool(ACPToolCall)
         case toolGroup([ACPToolCall], turnRunning: Bool)
         /// A finished edit's snippet; `files` is nil while its diff computes.
@@ -91,6 +95,16 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         var open: Bool
 
         static func key(turnID: String) -> String { "bgturn-\(turnID)" }
+    }
+
+    /// The id of turn `turnID`'s row for its records not read yet (``Kind/missingSteps(_:)``).
+    static func missingRowID(_ turnID: String) -> String { "ms-\(turnID)" }
+
+    /// The row stands for records not read yet: what lands under it goes in above the row after
+    /// it, so the reader's place holds (`ChatTranscriptList`'s anchor skips it).
+    var isMissingSteps: Bool {
+        if case .missingSteps = kind { return true }
+        return false
     }
 
     /// The answer action row draws 6 pt into the gaps around it (its 44 pt targets).
@@ -183,6 +197,9 @@ final class ChatTranscriptBuilder {
         var rows: [ChatRow]
     }
     private var generation = 0
+    /// Turns whose rows stay memoized though a build leaves them out (the list's newest turns kept warm
+    /// below the reader's window, `ChatTranscriptList.warmNewest`, and that window while they are built).
+    var alsoKeeps: Set<String> = []
     /// The chat's senders' tones: each session that sent a message, from when the chat first heard
     /// from it (`AgentTones`, as the Mac tones a chat's agents).
     private var tones = AgentTones()
@@ -241,8 +258,8 @@ final class ChatTranscriptBuilder {
             followsActions = rows.rows.last?.isActions ?? false
             out.append(rows)
         }
-        if memos.count > turns.count + 8 {
-            let live = Set(turns.map(\.id))
+        if memos.count > turns.count + alsoKeeps.count + 8 {
+            let live = Set(turns.map(\.id)).union(alsoKeeps)
             memos = memos.filter { live.contains($0.key) }
             blockRows = blockRows.filter { live.contains($0.value.turnID) }
         }
@@ -462,13 +479,30 @@ final class ChatTranscriptBuilder {
             rowsMade += rows.count - reused
             return (rows, waits)
         }
+        // The turn's records not read yet go first under its prompt: at the top of its first fold
+        // once that is opened, or after the prompt when no fold holds them (`missingRow`).
+        let missingKey = MacTurnFold.key(turnID: turnID)
+        var missingPlaced = turn.missingSteps == nil
+        func addMissing() {
+            guard !missingPlaced, let missing = turn.missingSteps else { return }
+            missingPlaced = true
+            add(ChatRow.missingRowID(turnID), .missingSteps(missing))
+        }
         if folds {
             let entries = MacTurnFold.entries(turn, rows: turnRows, open: { context.folds[$0] })
+            // A closed first fold holds them; nothing to draw until it opens.
+            if entries.contains(where: { if case .worked(let line) = $0 { line.id == missingKey && !line.open } else { false } }) {
+                missingPlaced = true
+            }
+            if !entries.contains(where: { if case .worked(let line) = $0 { line.id == missingKey } else { false } }) {
+                addMissing()
+            }
             for (index, entry) in entries.enumerated() {
                 switch entry {
                 case .worked(let line):
                     // A fold that holds the turn's prompt starts the turn where the prompt would.
                     add(line.id, .worked(line), gap: promptFolds && index == 0 ? promptGap : nil)
+                    if line.id == missingKey, line.open { addMissing() }
                 case .prompt:
                     // Under its fold's line, or where it always stands when no line draws.
                     addPrompt(gap: index == 0 ? nil : 10)
@@ -477,6 +511,7 @@ final class ChatTranscriptBuilder {
                 }
             }
         } else {
+            addMissing()
             for (index, row) in turnRows.enumerated() {
                 addRow(row, isLastRow: index == turnRows.count - 1)
             }

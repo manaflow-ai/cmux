@@ -142,7 +142,8 @@ jobs:
     # Every head, drafts too (tests/test_head_tier.py KEEP_ON_EVERY_HEAD): the land tier skipped it on feat-cmux-next
     # pull requests, so #75676 merged a script /bin/bash 3.2 cannot parse and it went red only after the merge.
     # The workflow's paths already limit it to *.sh diffs; one Linux job, bash 3.2 from the cache.
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # A pull request into feat-cmux-next runs ci/steps.d/bash32-parse.toml in the step-table linux job instead.
+    if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: scripts/ci parse under /bin/bash 3.2
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10

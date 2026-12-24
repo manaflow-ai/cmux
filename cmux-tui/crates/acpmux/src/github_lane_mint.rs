@@ -31,9 +31,12 @@ pub fn request_for(ask: &TokenAsk) -> GithubActionParams {
         branch: None,
         base: None,
         issue: None,
+        head: None,
         title: None,
         body: None,
         permissions: Some(ask.permissions.clone()),
+        private: None,
+        leak_words: None,
         deadline_ms: None,
     }
 }

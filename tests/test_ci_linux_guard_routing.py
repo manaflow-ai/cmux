@@ -13,6 +13,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 # `python3 -I` does not put the tests directory on sys.path.
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tests") not in sys.path:
@@ -200,11 +207,49 @@ class LinuxGuardRoutingTests(unittest.TestCase):
                 _, groups = route_decision([changed])
                 self.assertEqual(groups, GROUPS)
 
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "product_tree_groups"), "router predates product-tree scoping")
+    def test_a_product_tree_path_runs_ci_and_the_groups_that_scan_that_tree(self):
+        """A product file no guard step runs (Sources/, webviews/, cmux-tui/) is not an unknown input to a pull request
+        into main: it runs `ci` and the groups whose steps, or the tests and scripts they run, name its tree."""
+        readers = workflow_guard_groups._tree_readers()
+        for changed, tree in (("Sources/AppDelegate.swift", "Sources/"), ("webviews/src/a.ts", "webviews/"),
+                              ("cmux-tui/crates/x/src/lib.rs", "cmux-tui/")):
+            with self.subTest(changed=changed):
+                _, groups = route_decision([changed])
+                self.assertIn("ci", groups)
+                self.assertNotEqual(groups, GROUPS)
+                self.assertLessEqual(set(readers[tree]), set(groups))
+
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "_names_tree"), "router predates product-tree scoping")
+    def test_a_tree_is_named_as_a_path_not_inside_a_longer_name(self):
+        names = workflow_guard_groups._names_tree
+        self.assertTrue(names('ROOT / "Sources" / "App.swift"', "Sources/"))
+        self.assertTrue(names("python3 ios/tests/check.py", "ios/"))
+        self.assertFalse(names("Resources/Info.plist", "Sources/"))
+        self.assertFalse(names("webviews/src/a.ts", "web/"))
+
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "_tree_readers"), "router predates product-tree scoping")
+    def test_an_unreadable_guard_workflow_runs_every_group_for_a_product_path(self):
+        original = workflow_guard_groups.GUARD_WORKFLOW
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "ci-guards.yml"
+            broken.write_text("jobs:\n  something-else:\n    steps: []\n", encoding="utf-8")
+            workflow_guard_groups.GUARD_WORKFLOW = broken
+            workflow_guard_groups._workflow_path_owners.cache_clear()
+            workflow_guard_groups._tree_readers.cache_clear()
+            try:
+                self.assertEqual(detect_linux_guard_changes.classify_test_groups(
+                    ["Sources/AppDelegate.swift"], event="pull_request", macos="false"), GROUPS)
+            finally:
+                workflow_guard_groups.GUARD_WORKFLOW = original
+                workflow_guard_groups._workflow_path_owners.cache_clear()
+                workflow_guard_groups._tree_readers.cache_clear()
+
     def test_guard_step_scanner_matches_yaml(self):
         # The router reads ci-guards.yml without PyYAML. Hold its scanner to the
         # real parser on the real workflow, field by field.
         text = GUARD_WORKFLOW.read_text(encoding="utf-8")
-        job = yaml.safe_load(text)["jobs"]["workflow-guard-tests"]
+        job = _safe_load_yaml(text)["jobs"]["workflow-guard-tests"]
         self.assertEqual(
             job["strategy"]["matrix"]["group"],
             "${{ fromJSON(inputs.linux_guard_test_groups) }}",

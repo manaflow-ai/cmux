@@ -164,6 +164,24 @@ fn only_the_verified_app_mints_and_rotates() {
     mux.shutdown();
 }
 
+/// The app asks where a tab is for a helper, only about tabs it gave that
+/// helper; any other connection could ask about any tab.
+#[test]
+fn only_the_verified_app_looks_up_tabs() {
+    let mux = mux("closed-lookup-owner");
+    let tab = format!("tab_{}", "0".repeat(32));
+    let lookup = v2(
+        "closed.lookup",
+        json!({"machine": "current", "session": "current", "tabs": [tab]}),
+        None,
+        None,
+    );
+    assert_forbidden(&send(&mux, &connect(&mux), &lookup));
+    let answer = send(&mux, &verified_app(&mux, "token:20.2"), &lookup);
+    assert_eq!(answer["ok"], true, "{answer}");
+    mux.shutdown();
+}
+
 /// A page relay connection whose peer is `peer`.
 fn relay(mux: &Arc<Mux>, peer: &str) -> Conn {
     let conn = connect(mux);

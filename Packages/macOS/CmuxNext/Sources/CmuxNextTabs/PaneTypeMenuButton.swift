@@ -12,7 +12,7 @@ final class PaneTypeMenuButton: NSView {
     /// The `plates` look (before 2026-11-07): an SF Symbol on a rounded plate, made the first time that style lays out
     /// (every pane's strip has a chooser, and the other styles draw the chevron as a layer).
     private var glyph: TitlebarBandButton?
-    private let fillLayer = CALayer()
+    let fillLayer = CALayer()
     private let chevronLayer = CAShapeLayer()
     private lazy var pointer = PointerHover(self) { [weak self] hovering in
         self?.updateColors()
@@ -42,8 +42,22 @@ final class PaneTypeMenuButton: NSView {
             updateColors()
         }
     }
-    /// Whether the pointer is over it (the shared hover owner, ``PointerHover``).
-    var isHovered: Bool { pointer.isHovering }
+    /// Drawn inside the +'s box (``NewTabChooserInPlus``): the bare ⌄, centered, the + painting the hover.
+    var inline = false {
+        didSet { if oldValue != inline { needsLayout = true } }
+    }
+    /// Strip-driven hover so gliding from + onto ⌄ keeps reveal alive atomically with zero gap.
+    var stripHovered = false {
+        didSet {
+            guard oldValue != stripHovered else { return }
+            updateColors()
+            onHoverChange?(isHovered)
+        }
+    }
+    /// Whether the pointer is over it (the strip's synchronous hover or the shared ``PointerHover``).
+    var isHovered: Bool { stripHovered || pointer.isHovering }
+
+    func syncPointerHover() { pointer.refresh() }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -62,6 +76,10 @@ final class PaneTypeMenuButton: NSView {
         setAccessibilityLabel(Strings.axNewTab)
         setAccessibilityIdentifier("cmux.tabs.newTabMenu")
         themedToolTip = Strings.axNewTab
+        pointer.isHoverable = { [weak self] in
+            guard let self else { return false }
+            return self.alphaValue > 0 || !TabTunables.chevronOnHover.value
+        }
         pointer.refresh()
     }
 
@@ -82,12 +100,13 @@ final class PaneTypeMenuButton: NSView {
             addSubview(made)
             glyph = made
         }
-        glyph?.isHidden = !plates
+        glyph?.isHidden = !plates || inline
         glyph?.frame = bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        chevronLayer.isHidden = plates
-        fillLayer.isHidden = plates
+        chevronLayer.isHidden = plates && !inline
+        // In `.split` compact mode, ⌄ still paints its trailing half-rounded fill while `+` trims its trailing fill to meet it.
+        fillLayer.isHidden = plates || (inline && style != .split)
         let scale = window?.backingScaleFactor ?? 2
         chevronLayer.contentsScale = scale
         chevronLayer.frame = bounds
@@ -105,7 +124,7 @@ final class PaneTypeMenuButton: NSView {
             fillLayer.maskedCorners = PlusButtonLook.allCorners
         }
         // The split look's ⌄ leans half a step toward its + (NewTabButtonView leans the + back).
-        let lean = style == .split ? Metrics.space1 / 2 : 0
+        let lean = style == .split && !inline ? Metrics.space1 / 2 : 0
         let center = CGPoint(x: ((bounds.midX - lean) * scale).rounded() / scale, y: (bounds.midY * scale).rounded() / scale)
         let half = PlusButtonLook.chevronHalfWidth, rise = PlusButtonLook.chevronRise
         let path = CGMutablePath()
@@ -128,7 +147,7 @@ final class PaneTypeMenuButton: NSView {
     }
 
     private func updateColors() {
-        let hovering = pointer.isHovering, pressed = isHighlighted
+        let hovering = isHovered, pressed = isHighlighted
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         performWithTheme {

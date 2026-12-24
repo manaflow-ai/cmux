@@ -26,7 +26,10 @@ scripts/ios-live/ios-live pair                 # take a pair (yours again, else 
 scripts/ios-live/ios-live pair swap            # your change into the phone app, warm, still paired
 scripts/ios-live/ios-live pair up              # your change into both apps (incremental), then they pair again
 scripts/ios-live/ios-live pair tap X Y | tap --label TEXT | tap --id ID   # HID to the phone: no window, no focus
+scripts/ios-live/ios-live pair swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]   # a drag in points, COUNT times PAUSE s apart
 scripts/ios-live/ios-live pair type TEXT | tree | video [SECONDS]
+scripts/ios-live/ios-live pair termlog [SECONDS]   # the phone app's terminal log lines (attach, replay, resize, older rows)
+scripts/ios-live/ios-live pair relaunch            # the phone app launched again (every terminal's first open, with no new build)
 scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
 scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
 ```
@@ -236,7 +239,11 @@ Run it from your cmux checkout. "Your change" is that checkout against its merge
 The broker relay takes a command of at most 16384 bytes and carries no stdin, so no command carries
 host.sh. The client names a commit on origin that has its host.sh (HEAD when it is pushed, else the
 merge base with `origin/feat-cmux-next`), and the host reads host.sh at that commit from the fleet's
-git mirror (else fetches that one commit) and caches it as `~/ios-live/bin/SHA/host.sh`. An
+git mirror (else fetches that one commit) and caches it as `~/ios-live/bin/SHA/host.sh`. No probe
+for a commit on a host (that read, a checkout's `--ref`, `pair up SHA`) lets git fetch on its own:
+in a blobless checkout git fetches a commit it lacks with no haves, potentially transferring
+its entire history. They run with
+`GIT_NO_LAZY_FETCH=1` (host.sh's `commit_here`), and a miss is fetched by name. An
 unpushed host.sh edit is not used, and stderr says so: push it to try it. A `swift` or `swap` patch
 rides in the command, so it must fit there (a diff of about 11 KB); a bigger one is refused with
 its size: commit and push it, then `ios-live up SHA`.

@@ -279,6 +279,18 @@ class DecideTests(unittest.TestCase):
         d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, host_whys=refusing)
         self.assertNotEqual(d.get("worker"), "")
 
+    def test_an_unread_controller_hosts_feed_keeps_busy_mac_parts_unpinned(self):
+        # The hosted plan has no registry copy.  If /perf-cron/hosts.json is unavailable, the controller can still
+        # choose an idle worker for an unpinned request.  Do not silently yield the Mac part until the feed returns.
+        busy = "nightly.yml waits for a runner"
+        state = cron.empty_state(T0)
+        with mock.patch.object(cron, "BENCH_HOSTS", ()), mock.patch.object(cron, "BENCH_WORKER", ""):
+            d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy,
+                             controller_route=True, host_whys=None)
+        self.assertEqual((d["action"], d["worker"]), ("part", ""))
+        self.assertTrue(d["part"])
+        self.assertNotIn("bench_asked", state["current"])
+
     def test_a_busy_github_fleet_asks_an_idle_bench_host_not_only_the_first(self):
         # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only mac20-bench,
         # which was avoided and ran agent and person steps, while mac18-bench (bench, measure) sat idle.
@@ -7375,6 +7387,29 @@ class BatchTests(unittest.TestCase):
         self.assertIn(f'{BENCH} read "offline"', why)
         self.assertEqual(cur["parts"]["motion"]["state"], "no_host")
 
+    def test_missing_hosts_feed_releases_a_stale_refused_pin_to_an_unassigned_request(self):
+        state = cron.empty_state(T0)
+        state["current"] = cur = cron.new_measurement(self.SHA, "tip", ["build", "motion"], T0)
+        cur.update({"host": BENCH, "host_asked_since": cron.iso(at(1.5)),
+                    "host_refused_since": cron.iso(at(0)), "host_refused_why": "labels",
+                    "batch": {"parts": ["build", "motion"], "asked_at": cron.iso(at(1.5))}})
+        d = cron.decide(state, at(2.1), None, None, lambda sha: ["build", "motion"], "nightly waits for a Mac",
+                        controller_route=True, host_whys=None)
+        self.assertEqual((d["action"], d["part"], d["worker"]), ("part", "build", ""))
+        self.assertNotIn("host", cur, "a refused pin is released when the feed is unavailable")
+        self.assertEqual(cur["gave_up"][0]["host"], BENCH)
+
+    def test_missing_hosts_feed_keeps_a_recent_refused_pin(self):
+        state = cron.empty_state(T0)
+        state["current"] = cur = cron.new_measurement(self.SHA, "tip", ["build", "motion"], T0)
+        cur.update({"host": BENCH, "host_asked_since": cron.iso(T0),
+                    "host_refused_since": cron.iso(at(0.5)), "host_refused_why": "labels",
+                    "batch": {"parts": ["build", "motion"], "asked_at": cron.iso(T0)}})
+        d = cron.decide(state, at(1.5), None, None, lambda sha: ["build", "motion"], "nightly waits for a Mac",
+                        controller_route=True, host_whys=None)
+        self.assertEqual((d["action"], d["part"], d["worker"]), ("part", "build", BENCH))
+        self.assertEqual(cur.get("host"), BENCH, "a recent refusal remains pinned while its bound is active")
+
     def test_a_batchs_results_are_stored_from_one_result_run(self):
         state = cron.empty_state(T0)
         state["persisted"] = True
@@ -7693,6 +7728,24 @@ class SideLinuxRequestTests(unittest.TestCase):
             if p["name"] != "web-ui-ladder" and p.get("where") == "linux" and cron.side_goal(p["name"]):
                 state["part_stored"][p["name"]] = {"sha": self.TIP, "at": self.STORED_AT, "rows": 1}
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
+
+    def test_a_pool_full_side_yield_does_not_use_the_tip_retry_budget(self):
+        state = self.state()
+        for p in cron.PARTS:
+            if p["name"] != "web-ui-ladder" and p.get("where") == "linux" and cron.side_goal(p["name"]):
+                state["part_stored"][p["name"]] = {"sha": self.TIP, "at": self.STORED_AT, "rows": 1}
+        t = self.NOW
+        for attempt in range(cron.LINUX_REQUESTS_MAX + 2):
+            self.assertEqual(cron.side_linux_pick(state, self.TIP, t, True, True), "web-ui-ladder")
+            cron.side_ask(state, "web-ui-ladder", self.TIP, t)
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "result.json"), "w") as f:
+                    json.dump({"state": "yielded", "sha": self.TIP, "step_id": f"y{attempt}",
+                               "tail": ["not queued: Linux pool is busy"]}, f)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(cron.store_side(state, "web-ui-ladder", d, "u", t))
+            self.assertLess(state["side_asks"]["web-ui-ladder"]["tries"], cron.LINUX_REQUESTS_MAX)
+            t += datetime.timedelta(minutes=1)
 
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):
         def answer(state, result, report=None):

@@ -97,19 +97,38 @@ impl Hub {
     /// history delete pass when `agents.chats.deleteHistoryAfterDays` is (`history_delete.rs`);
     /// its cold archive pass when `agents.chats.coldArchive` is (`cold_archive.rs`).
     pub fn retention_worker(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.retention_worker_with_cold_delay(std::time::Duration::ZERO)
+    }
+
+    /// [`Self::retention_worker`] for daemon startup: defers the first automatic cold-archive pass
+    /// by [`super::cold_archive::STARTUP_DELAY`] so startup/takeover stays responsive.
+    pub fn retention_worker_for_daemon(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.retention_worker_with_cold_delay(super::cold_archive::STARTUP_DELAY)
+    }
+
+    fn retention_worker_with_cold_delay(
+        self: &Arc<Self>,
+        cold_startup_delay: std::time::Duration,
+    ) -> tokio::task::JoinHandle<()> {
         let hub = Arc::downgrade(self);
         let wake = self.retention_wake.clone();
         // Supervised: a pass that panics starts the worker again, so later wakes still run
         // passes; one that keeps panicking stops the daemon for a restart (`crate::supervise`).
         crate::supervise::restarting("retention", &self.fatal, move || {
             let (hub, wake) = (hub.clone(), wake.clone());
-            Self::retention_loop(hub, wake)
+            Self::retention_loop(hub, wake, cold_startup_delay)
         })
     }
 
-    async fn retention_loop(hub: std::sync::Weak<Self>, wake: Arc<tokio::sync::Notify>) {
+    async fn retention_loop(
+        hub: std::sync::Weak<Self>,
+        wake: Arc<tokio::sync::Notify>,
+        cold_startup_delay: std::time::Duration,
+    ) {
         {
             let mut last: Option<std::time::Instant> = None;
+            let mut cold_next = std::time::Instant::now() + cold_startup_delay;
+            let mut cold_pending = !cold_startup_delay.is_zero();
             // The pass clock outlives the daemon: kept in memory only, every start measured at
             // once and began the backoff again at CHECK_EVERY. A developer Mac whose disk sat
             // under the free floor from files acpmux does not hold, 2026-12-08..10: 45 starts,
@@ -119,6 +138,11 @@ impl Hub {
             let mut pressure = clock_file
                 .as_deref()
                 .map_or_else(Default::default, store_pressure::PressureClock::load);
+            // The walk the daemon before this one kept: no walk at this start while it still
+            // bounds the store (`store_pressure.rs`, cmux#85724).
+            if let Some(hub) = hub.upgrade() {
+                hub.adopt_kept_walk(&pressure);
+            }
             let mut archive = store_pressure::ArchivePressure::default();
             loop {
                 {
@@ -141,18 +165,33 @@ impl Hub {
                         // Deleted chats whose grace ended go (`soft_delete.rs`).
                         hub.purge_deleted_chats().await;
                         // The cold archive of idle chats (`cold_archive.rs`), when its setting
-                        // is on: after the rewrite, which leaves archived chats alone.
-                        let cold = hub.clone();
-                        if let Err(e) = tokio::task::spawn_blocking(move || cold.cold_pass()).await
-                        {
-                            tracing::warn!("cold archive pass: {e}");
+                        // is on: after the rewrite, which leaves archived chats alone. At daemon
+                        // startup, deferred until `cold_next` and paced across passes.
+                        if std::time::Instant::now() >= cold_next {
+                            let more = hub.cold_pass_async().await;
+                            // Cloud history (`cloud_offload.rs`), when its setting is on: after
+                            // the cold archive, whose archives it moves.
+                            hub.history_offload_pass().await;
+                            cold_pending = more;
+                            cold_next = std::time::Instant::now()
+                                + if more {
+                                    super::cold_archive::CONTINUATION_DELAY
+                                } else {
+                                    SPACING
+                                };
+                        } else {
+                            cold_pending = true;
+                            hub.history_offload_pass().await;
                         }
-                        // Cloud history (`cloud_offload.rs`), when its setting is on: after the
-                        // cold archive, whose archives it moves.
-                        hub.history_offload_pass().await;
                         // Read-only cloud copies of Claude's and Codex's own transcripts
                         // (`transcript_offload.rs`), when their setting is on.
                         hub.transcript_offload_pass().await;
+                    } else if cold_pending && std::time::Instant::now() >= cold_next {
+                        let more = hub.cold_pass_async().await;
+                        hub.history_offload_pass().await;
+                        cold_pending = more;
+                        cold_next = std::time::Instant::now()
+                            + if more { super::cold_archive::CONTINUATION_DELAY } else { SPACING };
                     }
                 }
                 // Size pressure (`store_pressure.rs`): measured at a wake and at least every
@@ -187,6 +226,7 @@ impl Hub {
                             }
                         };
                         pressure.measured(std::time::Instant::now(), still_over, freed);
+                        hub.keep_walk(&mut pressure);
                         if let Some(path) = &clock_file {
                             pressure.save(path);
                         }
@@ -195,7 +235,10 @@ impl Hub {
                         true
                     }
                 };
-                let wait = pressure.wait(std::time::Instant::now(), deferred);
+                let mut wait = pressure.wait(std::time::Instant::now(), deferred);
+                if cold_pending {
+                    wait = wait.min(cold_next.saturating_duration_since(std::time::Instant::now()));
+                }
                 let _ = tokio::time::timeout(wait, wake.notified()).await;
             }
         }

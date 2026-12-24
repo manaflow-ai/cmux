@@ -79,8 +79,10 @@ public enum WebMarkdownSpeech {
         return out
     }
 
-    /// The text that stands in for a web body until its web view draws it: the markdown as written, its math's
-    /// `$` delimiters gone (`$$`, and a `$` pair `MarkdownInlineMath` reads as math), prices and `\$` as `$`.
+    /// The text that stands in for a web body until its web view draws it: the markdown as written, its math
+    /// (`$$` blocks, and a `$` pair `MarkdownInlineMath` reads as math) as the plain text closest to its drawing
+    /// (`glyphs(tex:)`: "dₙ = min(dₘₐₓ, d₀ · 2ⁿ)", not its source "d_n = \min\left(d_{\max}"), prices and `\$` as
+    /// `$`. The Feed shows it while a math row waits for its web view (2026-12-17: the TeX source flashed there).
     public static func standIn(_ markdown: String) -> String {
         let chars = Array(markdown)
         var result = ""
@@ -93,11 +95,19 @@ public enum WebMarkdownSpeech {
                 continue
             }
             if c == "$", index + 1 < chars.count, chars[index + 1] == "$" {
-                index += 2
+                // A display block: its text up to the closing `$$`; an unclosed one loses only its opening.
+                var end = index + 2
+                while end + 1 < chars.count, !(chars[end] == "$" && chars[end + 1] == "$") { end += 1 }
+                if end + 1 < chars.count {
+                    result += glyphs(tex: String(chars[(index + 2) ..< end]))
+                    index = end + 2
+                } else {
+                    index += 2
+                }
                 continue
             }
             if c == "$", let end = mathEnd(chars, at: index) {
-                result += String(chars[(index + 1) ..< end])
+                result += glyphs(tex: String(chars[(index + 1) ..< end]))
                 index = end + 1
                 continue
             }
@@ -223,6 +233,19 @@ public enum WebMarkdownSpeech {
         guard start <= chars.count - target.count else { return nil }
         for i in start ... (chars.count - target.count) where Array(chars[i ..< i + target.count]) == target { return i }
         return nil
+    }
+
+    // MARK: TeX as text
+
+    /// TeX as the plain text closest to its drawing, for a stand-in that swaps for the drawing without a jolt:
+    /// Greek letters and operators as their symbols, sub- and superscripts as Unicode's where it has them, a
+    /// fraction as `a/b`, a root as `√`, font and text commands as their text, sizing and spacing commands as
+    /// at most a space. Anything else keeps its name.
+    public static func glyphs(tex: String) -> String {
+        var reader = TeXGlyphs(Array(tex))
+        return reader.read(until: nil)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     // MARK: TeX in words
@@ -366,4 +389,143 @@ public enum WebMarkdownSpeech {
             return name
         }
     }
+}
+
+/// Reads TeX into the text closest to its drawing (`WebMarkdownSpeech.glyphs(tex:)`).
+private struct TeXGlyphs {
+    let chars: [Character]
+    var index = 0
+
+    init(_ chars: [Character]) { self.chars = chars }
+
+    mutating func read(until close: Character?) -> String {
+        var out = ""
+        while index < chars.count {
+            let c = chars[index]
+            if let close, c == close {
+                index += 1
+                return out
+            }
+            switch c {
+            case "\\":
+                out += command()
+            case "{":
+                index += 1
+                out += read(until: "}")
+            case "}":
+                index += 1
+            case "^", "_":
+                index += 1
+                out += Self.script(argument(), superscript: c == "^")
+            case "-":
+                index += 1
+                out += "\u{2212}"
+            case "&", "~":
+                index += 1
+                out += " "
+            default:
+                index += 1
+                out.append(c)
+            }
+        }
+        return out
+    }
+
+    /// One argument: a group, a command, or one character.
+    mutating func argument() -> String {
+        while index < chars.count, chars[index] == " " { index += 1 }
+        guard index < chars.count else { return "" }
+        let c = chars[index]
+        if c == "{" {
+            index += 1
+            return read(until: "}")
+        }
+        if c == "\\" { return command() }
+        index += 1
+        return c == "-" ? "\u{2212}" : String(c)
+    }
+
+    mutating func command() -> String {
+        index += 1
+        guard index < chars.count else { return "" }
+        let first = chars[index]
+        guard first.isLetter else {
+            index += 1
+            switch first {
+            case ",", ";", ":", " ", "\\": return " "
+            case "!": return ""
+            default: return String(first)
+            }
+        }
+        var name = ""
+        while index < chars.count, chars[index].isLetter {
+            name.append(chars[index])
+            index += 1
+        }
+        switch name {
+        case "left", "right", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr":
+            // The delimiter after it draws as itself; `.` draws none.
+            if index < chars.count, chars[index] == "." { index += 1 }
+            return ""
+        case "frac", "dfrac", "tfrac":
+            let top = argument()
+            let bottom = argument()
+            return Self.grouped(top) + "/" + Self.grouped(bottom)
+        case "sqrt":
+            return "\u{221A}" + Self.grouped(argument())
+        case "text", "textrm", "textbf", "textit", "mbox", "mathrm", "mathcal", "mathbb", "mathbf", "mathit", "mathsf",
+             "mathtt", "mathscr", "mathfrak", "operatorname", "boldsymbol":
+            return argument()
+        case "quad", "qquad":
+            return " "
+        default:
+            return Self.symbols[name] ?? name
+        }
+    }
+
+    /// A fraction's part or a root's radicand: in parentheses when it is more than one term.
+    static func grouped(_ text: String) -> String {
+        text.count > 1 && text.contains(where: { !$0.isLetter && !$0.isNumber && $0 != "." }) ? "(\(text))" : text
+    }
+
+    /// A sub- or superscript in Unicode's raised or lowered letters when it has each one; else a superscript
+    /// keeps a `^` (an exponent read flat would change the number) and a subscript reads on the line.
+    static func script(_ text: String, superscript: Bool) -> String {
+        let table = superscript ? raised : lowered
+        let mapped = text.map { table[$0] ?? (table.values.contains($0) ? $0 : nil) }
+        if !text.isEmpty, mapped.allSatisfy({ $0 != nil }) { return String(mapped.compactMap { $0 }) }
+        return superscript ? "^" + grouped(text) : text
+    }
+
+    static let raised: [Character: Character] = [
+        "0": "\u{2070}", "1": "\u{00B9}", "2": "\u{00B2}", "3": "\u{00B3}", "4": "\u{2074}", "5": "\u{2075}",
+        "6": "\u{2076}", "7": "\u{2077}", "8": "\u{2078}", "9": "\u{2079}", "+": "\u{207A}", "\u{2212}": "\u{207B}",
+        "=": "\u{207C}", "(": "\u{207D}", ")": "\u{207E}", "n": "\u{207F}", "i": "\u{2071}", "a": "\u{1D43}",
+        "b": "\u{1D47}", "c": "\u{1D9C}", "d": "\u{1D48}", "e": "\u{1D49}", "k": "\u{1D4F}", "m": "\u{1D50}",
+        "t": "\u{1D57}", "x": "\u{02E3}", "y": "\u{02B8}", "T": "\u{1D40}",
+    ]
+
+    static let lowered: [Character: Character] = [
+        "0": "\u{2080}", "1": "\u{2081}", "2": "\u{2082}", "3": "\u{2083}", "4": "\u{2084}", "5": "\u{2085}",
+        "6": "\u{2086}", "7": "\u{2087}", "8": "\u{2088}", "9": "\u{2089}", "+": "\u{208A}", "\u{2212}": "\u{208B}",
+        "=": "\u{208C}", "(": "\u{208D}", ")": "\u{208E}", "a": "\u{2090}", "e": "\u{2091}", "o": "\u{2092}",
+        "x": "\u{2093}", "h": "\u{2095}", "k": "\u{2096}", "l": "\u{2097}", "m": "\u{2098}", "n": "\u{2099}",
+        "p": "\u{209A}", "s": "\u{209B}", "t": "\u{209C}", "i": "\u{1D62}", "j": "\u{2C7C}", "r": "\u{1D63}",
+        "u": "\u{1D64}", "v": "\u{1D65}",
+    ]
+
+    static let symbols: [String: String] = [
+        "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ",
+        "eta": "η", "theta": "θ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ",
+        "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ",
+        "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Pi": "Π", "Sigma": "Σ",
+        "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+        "cdot": "·", "times": "×", "div": "÷", "pm": "±", "mp": "∓", "sim": "∼", "approx": "≈", "simeq": "≃",
+        "equiv": "≡", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "ll": "≪", "gg": "≫",
+        "infty": "∞", "partial": "∂", "nabla": "∇", "sum": "∑", "prod": "∏", "int": "∫", "in": "∈", "notin": "∉",
+        "subset": "⊂", "subseteq": "⊆", "cup": "∪", "cap": "∩", "forall": "∀", "exists": "∃", "to": "→",
+        "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "Leftarrow": "⇐", "mapsto": "↦", "ldots": "…",
+        "dots": "…", "cdots": "⋯", "circ": "∘", "prime": "′", "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈",
+        "rceil": "⌉", "langle": "⟨", "rangle": "⟩", "vert": "|", "mid": "|",
+    ]
 }

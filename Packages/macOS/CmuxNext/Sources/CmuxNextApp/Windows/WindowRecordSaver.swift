@@ -58,7 +58,7 @@ final class WindowRecordSaver {
         })
     private(set) lazy var launchImages = WindowLaunchImages(windows: { [weak self] in self?.owner?.launchImageWindows ?? [] }, // stage 0's frames
         isTerminating: { [weak self] in self?.owner?.isTerminating ?? true }, work: work,
-        image: { [weak self] window in guard let services = self?.host else { return nil }; return try? await AppWindowImage(services: services).capture(window, overlays: false) }, record: launchRecord, bundleID: host?.environment.launch.bundleID)
+        image: { [weak self] window in guard let services = self?.host else { return nil }; return try? await AppWindowImage(services: services).capture(window, overlays: false) }, setRecordImage: { [weak self] id, img in self?.launchRecord.setImage(img.map { LaunchRecordImage(key: $0.key, pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight) }, forWindow: id) }, supportDirectory: host?.environment.launch.bundleID.map(LaunchTimesFile.supportDirectory(bundleID:)))
     /// Every window's layout, for the next launch to draw already placed.
     private(set) lazy var layoutCache = LayoutCacheWriter(bundleID: host?.environment.launch.bundleID, work: work,
         restored: { [weak self] in self?.host?.windows.restored ?? false }, snapshot: { [weak self] in self?.host?.layoutCacheJSON() })
@@ -227,6 +227,10 @@ final class WindowRecordSaver {
         guard let manager = owner else { return [] }
         let value = manager.registry.value
         let states = manager.states
+        if !selectedTabsCache.isEmpty {
+            let openIDs = Set(value.windows.lazy.filter(\.isOpen).map(\.id))
+            selectedTabsCache = selectedTabsCache.filter { openIDs.contains($0.key) }
+        }
         let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         return value.windows.compactMap { window in
             let controller = manager.controller(for: window.id)
@@ -256,11 +260,17 @@ final class WindowRecordSaver {
     /// after a switch reads no pane.
     private func selectedTabs(window: WindowRegistry.Window, in registry: WindowRegistry) -> [String: String] {
         guard let services, let memory = owner?.states[window.id]?.selection else { return [:] }
-        return selectedTabsCache[window.id, default: TabSelectionRecord()].tabs(
-            of: memory, workspaces: window.workspaceIDs, stores: services.machines.daemons.map(\.store),
-            workspace: { services.workspace(id: $0) },
-            // The registry names the first window that lists a workspace: this one's list only for another's.
-            lists: { registry.owner(of: $0) == window.id || window.workspaceIDs.contains($0) })
+        let stores = services.machines.daemons.map(\.store)
+        let workspace: (String) -> WorkspaceModel? = { services.workspace(id: $0) }
+        // The registry names the first window that lists a workspace: this one's list only for another's.
+        let lists: (String) -> Bool = { registry.owner(of: $0) == window.id || window.workspaceIDs.contains($0) }
+        if window.isOpen {
+            return selectedTabsCache[window.id, default: TabSelectionRecord()].tabs(
+                of: memory, workspaces: window.workspaceIDs, stores: stores, workspace: workspace, lists: lists)
+        }
+        var closed = TabSelectionRecord()
+        return closed.tabs(
+            of: memory, workspaces: window.workspaceIDs, stores: stores, workspace: workspace, lists: lists)
     }
 }
 
@@ -283,8 +293,8 @@ extension AppServices {
             let tabs = controller.mountedContents.filter { !$0.isParked }.flatMap { content in
                 content.panes.values.filter { !$0.view.isHiddenOrHasHiddenAncestor }.compactMap { $0.stripModel.selectedID?.rawValue }
             }
-            return WindowLaunchImages.snapshot(id: controller.state.id, window: window, background: controller.themeScope.tokens.surfaceBackground,
-                image: images[controller.state.id], workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs)
+            let st = WindowLaunchImages.windowStamp(for: window, background: controller.themeScope.tokens.surfaceBackground), img = images[controller.state.id]
+            var snap = LaunchRecordWindowSnapshot(id: controller.state.id, frame: window.frame, displayID: st.displayID, backgroundRGBA: st.rgba, barRGBA: st.rgba, imageKey: img?.key ?? "", imagePixelSize: (img?.pixelWidth ?? 0, img?.pixelHeight ?? 0), workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs); snap.backingScale = st.backingScale; snap.screenFrame = st.screenFrame; snap.appearance = st.appearance; snap.appearanceFollowsSystem = st.appearanceFollowsSystem; snap.fullscreen = st.fullscreen; return snap
         }
         return LaunchRecordSnapshot(windows: windows, sessionSocketPath: socketPath)
     }

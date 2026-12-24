@@ -73,6 +73,7 @@ import {
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { callNative } from "./callNative";
+import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { postNative } from "./native";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
@@ -323,7 +324,7 @@ export function ComposerPickers({
   );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
-  // The model button is the row's one model control (Leo 2026-10-20): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
+  // The model button is the row's one model control (Leo 2026-10-20; Austin 2026-12-21, after cmux#82027 split effort out to match the iPhone: one picker on the Mac, never two): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
   const { showContextUsage, harnessSwitch, reasoningSlider, reasoningSliderStyle } = useComposerSettings();
   const studio = useComposerLook() === "studio";
   const chatAccounts = useChatAccounts();
@@ -731,11 +732,13 @@ export function ComposerPickers({
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
   }, [forks, sessionId]);
+  const harnessKind = snapshot.catalog.find((entry) => entry.id === harness)?.kind;
+  const droppedHere = (id: string | undefined) => sessionDroppedModel(id, summary?.configOptions, harnessKind);
   // A harness that can't run here is never held. A same-harness pick is held only when the live
   // session's model option dropped that model (e.g. `agy acp` dropping a model mid-session), so
   // the next message forks onto a fresh process that runs it.
   const hold = (picked: { harness: string; model?: string; effort?: string; fast?: boolean; name?: string }) => {
-    const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
+    const canHoldSameHarness = picked.harness === harness && droppedHere(picked.model);
     if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
       return;
     rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
@@ -771,7 +774,7 @@ export function ComposerPickers({
     // If the live session dropped this model from its advertised model configOption (e.g. `agy acp`
     // dropping `gemini-4-neon` mid-session), an in-place `set_config_option` would fail with
     // `Unknown model ID`; hold a same-harness fork so the next message starts a fresh process on it.
-    if (forks && harness && sessionDroppedModel(pickedModel, summary?.configOptions)) {
+    if (forks && harness && droppedHere(pickedModel)) {
       hold({ harness, model: pickedModel, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
     }
@@ -853,7 +856,7 @@ export function ComposerPickers({
       switchHarness(picked.harness, picked.model, Object.keys(held).length > 0 ? held : undefined);
       return;
     }
-    if (picked.harness === harness && forks && sessionDroppedModel(picked.model, summary?.configOptions)) {
+    if (picked.harness === harness && forks && droppedHere(picked.model)) {
       const targetEffort = resolvedEffortFor(picked.model, picked.effort);
       hold({ ...picked, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
@@ -896,11 +899,13 @@ export function ComposerPickers({
     const entry = pickerCatalog?.harnesses.find(
       (candidate) => (candidate.acpmuxHarness ?? candidate.id) === pick.harness,
     );
+    const fallbackLogin = terminalLoginFor([], snapshot.catalog, pick.harness);
     startHarnessSetup(picked, {
       native: callNative,
       ...(setupCwd ? { cwd: setupCwd } : {}),
       ...(install ? { install } : {}),
       ...(login ? { login } : {}),
+      ...(fallbackLogin ? { fallbackLogin } : {}),
       ...(entry?.docsUrl ? { docsUrl: entry.docsUrl } : {}),
       ...(catalogRefresh ? { refreshCatalog: async () => await catalogRefresh.refresh() } : {}),
       // The pane's own Log In (a terminal tab running the login); a page with none opens the same tab.
@@ -1252,13 +1257,19 @@ export function ComposerPickers({
       : undefined;
   // A harness no chat has shown here yet names the level acpmux starts it on (`_acpmux/harnesses`
   // start). An opened chat that ran before names its listed row's level, never a start level.
+  const start = snapshot.catalog.find((entry) => entry.id === chipHarness)?.start;
+  const tabStart = start?.newTab;
+  const effortStart =
+    onNewTab && tabStart?.model && tabStart.model === shown && (tabStart.effort || tabStart.effortUnfit)
+      ? tabStart
+      : start;
   const startEffort =
     summary?.pendingEffort ??
     (!effortAwaited
       ? undefined
       : opensListed
         ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
-        : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
+        : effortStart?.effort);
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
   const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
@@ -1282,7 +1293,7 @@ export function ComposerPickers({
     if (isCloudV2Chat({ harness })) rememberCloudV2Model(keptId);
   }, [summary?.sessionId, summary?.confirmedModel, harness, keptId, keptEffort, switching]);
   // Before the session reports its effort option, the menu's Effort is a live pick, never a picture
-  // (P0 #8): levels are this harness's last session's (harnessProfiles.ts), else the chip model's
+  // (P0 #8): use the last session's levels only for the same model, else the chip model's
   // catalog levels under acpmux's generic `effort` id, which it resolves to the harness's own option
   // (model_options.rs). A pick goes through `onEffort`; the pane holds it for the session it starts
   // (harnessSwitch.ts pickConfig).
@@ -1291,8 +1302,12 @@ export function ComposerPickers({
     if (!effortAwaited) setHeldPick(undefined);
   }, [effortAwaited]);
   const reported = effort !== undefined && efforts.length > 1;
+  const previousProfile = !reported && effortAwaited ? harnessProfiles.get(chipHarness) : undefined;
+  const heldModelId = shown ?? listedModel ?? predictedId;
   const heldOption =
-    !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+    previousProfile && (!heldModelId || previousProfile.model === heldModelId)
+      ? previousProfile.configOptions?.find(isEffortOption)
+      : undefined;
   // One of the plan's included models carries its own levels (the offer's): no agent's catalog lists it, and the
   // agent's stand-in row would lend that agent's levels instead.
   const heldModel =
@@ -1303,7 +1318,7 @@ export function ComposerPickers({
         catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
-          shown ?? listedModel ?? predictedId,
+          heldModelId,
         ))
       : undefined;
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
@@ -1344,8 +1359,8 @@ export function ComposerPickers({
   const heldShort = heldChoice && heldChoice.id !== "ultracode" ? shortLevel(heldChoice, t) : undefined;
   // Before a chat reports its modes, the access chip names the mode acpmux says it will start in
   // (`_acpmux/start_mode`: kept answer first, then the asked one), never the harness's last chat's
-  // mode; nothing when none is set. A chat on another machine (peer, cloud) shows none until it
-  // reports. A new chat here sent to a Cloud machine (`startsOnCloud`) starts at the person's start
+  // mode; nothing when none is set. An existing chat can name the mode in its own list row.
+  // A new chat here sent to a Cloud machine (`startsOnCloud`) starts at the person's start
   // level there (cloudStartMode): this Mac's answer for the machine's agent tells the level, never
   // the mode itself (cloud-ergo-start-chat).
   const local = fresh && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !snapshot.startsOnCloud;
@@ -1425,14 +1440,14 @@ export function ComposerPickers({
   // A chat this Mac's acpmux runs, not a peer's, remote host's or cloud's. A peer's chat arrives over
   // this Mac's connection; its summary or listed row names the peer (server/peer_forward.rs adds
   // `peer` to the reply, not the session, so the attach detail has none).
-  const listedPeer = summary?.sessionId
-    ? snapshot.sessions.find((session) => session.sessionId === summary.sessionId)?.peer
+  const listedEntry = summary?.sessionId
+    ? snapshot.sessions.find((session) => session.sessionId === summary.sessionId)
     : undefined;
   const onThisMac =
     snapshot.origin !== "remote" &&
     snapshot.origin !== "peer" &&
     !summary?.peer &&
-    !listedPeer &&
+    !listedEntry?.peer &&
     !summary?.host &&
     summary?.hostKind !== "cloud";
   // A local chat whose menu has a full-access row probes whether full access is managed off, and
@@ -1589,6 +1604,21 @@ export function ComposerPickers({
     : startMode
       ? t(PICKER_LABELS.mode)
       : undefined;
+  // Before full mode details arrive, the inert chip can name a known permission mode from the
+  // selected chat's row. ACP also uses mode ids for settings such as thinking effort.
+  const listedModeId =
+    !fresh && !switching && modesAwaited ? (opening ? openingEntry : listedEntry)?.currentModeId : undefined;
+  const listedModeMenu = listedModeId ? harnessFamilyMenu(chipFamily, chipHarness) : undefined;
+  const listedMode =
+    listedModeMenu?.rows.find((row) => row.id === listedModeId) ??
+    (listedModeMenu && listedModeMenu.remoteStart.id === listedModeId
+      ? remoteStartMode(chipFamily, chipHarness)
+      : undefined);
+  const pendingModeLabel = listedMode?.name ?? startModeName;
+  const pendingModeId = listedMode?.id ?? shownStart?.modeId;
+  const pendingModeIcon = (listedMode ? listedModeMenu : pendingMenu)?.rows.find(
+    (row) => row.id === pendingModeId,
+  )?.icon;
   // The start mode the chip names: none for the "Mode" placeholder or a borrowed answer.
   const namedStart = startMode && !startMode.borrowed ? startMode : undefined;
   // Until the chat reports modes, the access chip is a live menu where a pick is held
@@ -1789,9 +1819,7 @@ export function ComposerPickers({
   // change the model when reasoning effort is unsupported; show the incompatibility and keep the
   // human's choice."). Cloud's chip names Cloud's level, never this Mac's.
   const startUnfit =
-    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort
-      ? snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effortUnfit
-      : undefined;
+    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort ? effortStart?.effortUnfit : undefined;
   const unfitShown =
     startUnfit &&
     named.id === startUnfit.model &&
@@ -2036,12 +2064,8 @@ export function ComposerPickers({
         )
       ) : (
         <>
-          {picksModel && accessModes.length === 0 && startMode && startModeName && pendingAccessModes.length === 0 && (
-            <PendingMode
-              label={startModeName}
-              modeId={shownStart?.modeId}
-              icon={pendingMenu?.rows.find((row) => row.id === shownStart?.modeId)?.icon}
-            />
+          {picksModel && accessModes.length === 0 && pendingModeLabel && pendingAccessModes.length === 0 && (
+            <PendingMode label={pendingModeLabel} modeId={pendingModeId} icon={pendingModeIcon} />
           )}
           {(accessModes.length > 0 || pendingAccessModes.length > 0) && (
             <AccessMenu

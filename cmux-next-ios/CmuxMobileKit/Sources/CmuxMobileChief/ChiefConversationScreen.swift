@@ -111,6 +111,8 @@ public struct ChiefConversationScreen: View {
             // Focus carries only to a screen rebuilt in place; one that never
             // showed leaves none for the next visit (its text stays).
             .onDisappear { session.dropCarriedComposerFocus() }
+            // Keep long messages and their composer in one readable column on a landscape iPad.
+            .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 840 : nil)
             .ignoresSafeArea()
             // The root's top toast (the link to the Mac, Chief not there, no Mac yet) just under
             // the header and any bar under it: it covers neither the header's buttons nor the
@@ -123,8 +125,6 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
-            // A failed turn: the app's top toast with Try Again, under the header as above.
-            .modifier(ChiefFailureToast(session: session))
             .navigationBarOwned(.visible)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { barItems }
@@ -152,7 +152,7 @@ extension ChiefConversationScreen {
                 .accessibilityIdentifier("chief.teams")
             }
         }
-        ToolbarItem(placement: .principal) {
+        CmuxMobileToolbarItem(placement: .principal, hidden: true) {
             // In the title's place, so the tab's title ("Chief") never shows over the avatar.
             Color.clear
                 .frame(width: 80, height: 44)
@@ -160,13 +160,65 @@ extension ChiefConversationScreen {
                 .onTapGesture { link.container?.presentSettings() }
                 .accessibilityHidden(true)
         }
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
             // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
             // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
-            ChiefBarTrailing(link: link)
-                .frame(width: ChiefBarTrailing.width, height: 44)
+            ChiefBarTrailingItem(link: link)
         }
+        // iPhone Duo: into the vertical bar under Teams (or Back), as Messages keeps its header's
+        // buttons there and the top-leading corner for the avatar and name. A custom view stays in
+        // a horizontal bar unless it asks.
+        .chiefVerticalPreferred()
+    }
+}
+
+/// The "…" as the bar's item, sized for the bar it is in: 36 by 44 in a horizontal bar (a 44 pt
+/// circle of glass), and square in iPhone Duo's vertical bar, so its glass is a circle like the
+/// bar's other buttons.
+struct ChiefBarTrailingItem: View {
+    let link: ChiefScreenLink
+
+    var body: some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            EdgeAware(link: link)
+        } else {
+            sized(inVerticalBar: false)
+        }
+        #else
+        sized(inVerticalBar: false)
+        #endif
+    }
+
+    func sized(inVerticalBar: Bool) -> some View {
+        ChiefBarTrailing(link: link)
+            .frame(width: ChiefBarTrailing.width, height: inVerticalBar ? ChiefBarTrailing.width : 44)
+    }
+
+    #if compiler(>=6.4)
+    /// Reads where the system puts its vertical bar here (nil where it never does).
+    @available(iOS 27.1, *)
+    private struct EdgeAware: View {
+        let link: ChiefScreenLink
+        @Environment(\.toolbarVerticalEdge) private var verticalEdge
+
+        var body: some View { ChiefBarTrailingItem(link: link).sized(inVerticalBar: verticalEdge != nil) }
+    }
+    #endif
+}
+
+extension ToolbarContent {
+    /// `axisBehavior(.verticalPreferred)` where the SDK and the system have it (iOS 27.1).
+    @ToolbarContentBuilder func chiefVerticalPreferred() -> some ToolbarContent {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            self.axisBehavior(.verticalPreferred)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
 
@@ -444,14 +496,14 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         // The conversation asks this before every send path (Send, Return, the effect
         // picker, voice, polls, Send Now); Not Now keeps the draft and sends nothing.
         // The question names the services of the engine Chief runs on (the Mac's engine
-        // report); an agreement covers those, so a move to another company asks again.
+        // report); it is asked once per installation of the app (``ChiefAIConsent``).
         // This Chief's outbox has no room for one more (``ChiefSendOutbox/refusal(messages:mediaBytes:)``):
         // the message stays in the field and the screen says why.
         conversation.onSendRefused = { [weak self] refusal in self?.holdRefusedMessage(refusal) }
         conversation.sendGate = { [weak self] retry in
             // The App Review demo Mac's Chief answers in the phone and shares nothing with any AI: no ask.
             guard let self, self.asksAIConsent, !(self.session.backend is ReviewDemoChiefBackend),
-                  !ChiefAIConsent.isGranted(for: self.session.aiProviders) else { return true }
+                  !ChiefAIConsent.isGranted else { return true }
             if self.presentedViewController == nil {
                 // Agreeing sends it, unless Chief can't take sends yet: then the draft stays.
                 self.present(ChiefAIConsent.alert(for: self.session.aiProviders) { [weak self] in
@@ -628,7 +680,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     // MARK: Chief's questions
 
-    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn is the app's top toast (``ChiefFailureToast``).
+    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn offers Try Again under its reply in the transcript.
     lazy var questionBar: UIHostingController<ChiefQuestionBar> = {
         var bar = ChiefQuestionBar(session: session)
         bar.resized = { [weak self] in self?.view.setNeedsLayout() }
@@ -979,15 +1031,18 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// between the header's own circles.
     private func liftOverBar() {
         guard conversation.isViewLoaded, let window = view.window else { return }
-        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
+        // The iPad's floating tab bar can sit between the status bar and this navigation bar.
+        // Convert into the conversation's coordinates, including during a resize or a push.
+        let bar = navigationController?.navigationBar
+        let navigationTop = traitCollection.userInterfaceIdiom == .pad
+            ? bar.flatMap { $0.window === window && !$0.isHidden ? $0.convert($0.bounds, to: view).minY : nil }
+            : nil
+        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top,
+                                              navigationTop: navigationTop)
     }
 
-    /// The bar's height over the header: this container's top safe area past the window's (the
-    /// status bar's bottom). Taken off the conversation's own safe area with a negative top
-    /// `additionalSafeAreaInsets` before, it never moved: UIKit keeps a child's safe area at least
-    /// its parent's, and the header sat a bar lower, under Teams and "…" (2026-12-10).
-    static func barLift(shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
-        max(0, shownTop - windowTop)
+    static func barLift(shownTop: CGFloat, windowTop: CGFloat, navigationTop: CGFloat? = nil) -> CGFloat {
+        max(0, shownTop - max(windowTop, navigationTop ?? windowTop))
     }
 
     public override func viewDidLayoutSubviews() {
@@ -1309,13 +1364,6 @@ public final class ChiefDemoHook {
 
     /// The header controls Chief took over (avatar, name, trailing).
     public var headerTakenOver: Bool { container?.headerTakenOver ?? false }
-
-    /// Tapbacks the newest incoming message, as picking one in the bar does.
-    public func react(_ name: String) {
-        guard let reaction = ConversationReaction(rawValue: name), let store = controller?.store,
-              let message = store.messages.last(where: { $0.senderID != store.meID && $0.seq != nil }) else { return }
-        store.react(messageID: message.id, reaction: reaction)
-    }
 
     /// Scrolls the transcript to the top (true) or the bottom (false).
     public func scroll(toTop: Bool) {

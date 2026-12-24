@@ -107,7 +107,8 @@ struct BookmarksBarNativeTests {
         let event = try #require(NSEvent.mouseEvent(with: middle ? .otherMouseUp : .leftMouseUp, location: .zero,
                                                     modifierFlags: middle ? [] : .command, timestamp: 0, windowNumber: window.windowNumber,
                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-        // The folder's menu pops up as on base; end its tracking at once so the test goes on.
+        // On a screen the folder's menu pops up as on base; end its tracking at once so the test goes on.
+        // This window is never shown, so it is on no screen and the bar pops nothing up (AppKit would throw).
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
             (note.object as? NSMenu)?.cancelTrackingWithoutAnimation()
         }
@@ -151,6 +152,20 @@ struct BookmarksBarNativeTests {
         _ = source.bookmarkChildren(of: BookmarkRoot.bar.rawValue)
         _ = source.favicon(for: one)
         #expect(!source.awaitedIconsLanded)
+    }
+
+    @Test func bookmarkBarItemKeepsItsVisibleRectTrackingAreaAcrossUpdates() throws {
+        let item = BookmarkBarItemView(node: try Self.link("Docs"), image: nil)
+        item.frame = NSRect(x: 0, y: 0, width: 96, height: 22)
+        item.updateTrackingAreas()
+        let area = try #require(item.trackingAreas.first { $0.owner === item })
+        #expect(area.options == [.mouseEnteredAndExited, .activeAlways, .inVisibleRect])
+        for step in 1...5 {
+            item.frame = NSRect(x: 0, y: 0, width: 96 + CGFloat(step * 4), height: 22)
+            item.updateTrackingAreas()
+        }
+        let after = item.trackingAreas.filter { $0.owner === item }
+        #expect(after.count == 1 && after.first === area)
     }
 }
 

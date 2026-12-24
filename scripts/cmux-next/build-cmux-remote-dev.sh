@@ -44,6 +44,11 @@ crates=()
 if (( ${#crates[@]} )); then
   export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
   export CARGO_TARGET_DIR="${CMUX_CU_CARGO_TARGET_DIR:-$repo_root/.build/cmux-computer-use-target}"
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   (cd "$repo_root/cmux-tui" && cargo build --release --locked "${crates[@]}" --target aarch64-apple-darwin)
   engine="${engine:-$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcmux_computer_use_ffi.dylib}"
   screen_rules="${screen_rules:-$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcmux_rd_screen_ffi.dylib}"
@@ -57,22 +62,68 @@ lipo -info "$screen_rules" | grep -q arm64 || { echo "error: $screen_rules has n
 bin_dir="$(cd "$package" && swift build -c release --arch arm64 --show-bin-path)"
 CMUX_SWIFT_BIN_PATH="$bin_dir" "$SCRIPT_DIR/compile-string-catalogs.sh"
 
-source_tree="$(cd "$repo_root" && { find Packages/macOS/CmuxRemote Packages/Shared/CmuxAgentCursor Packages/Shared/CmuxAgentCursorKit Packages/Shared/CmuxDeviceHub \
-  Packages/Shared/CmuxVNCWebRTC Packages/Shared/CmuxVNC Resources/CmuxRemote.icon cmux-tui/crates/cmux-computer-use \
-  cmux-tui/crates/cmux-computer-use-ffi cmux-tui/crates/cmux-rd-screen cmux-tui/crates/cmux-rd-screen-ffi -type f -not -path '*/.build/*' -not -path '*/.swiftpm/*'; } |
-  LC_ALL=C sort | while IFS= read -r f; do printf '%s\n' "$f"; shasum -a 256 "$f" | awk '{print $1}'; done | shasum -a 256 | awk '{print $1}')"
-engine_sha="$(shasum -a 256 "$engine" | awk '{print $1}')"
+# Single-process tree + engine digest: replaces per-file shasum+awk forks across
+# 11 source trees (hundreds of execve) with one python3 -I call (byte-identical digest).
+read -r source_tree engine_sha < <(
+  python3 -I - "$repo_root" "$engine" \
+    Packages/macOS/CmuxRemote Packages/Shared/CmuxAgentCursor Packages/Shared/CmuxAgentCursorKit \
+    Packages/Shared/CmuxDeviceHub Packages/Shared/CmuxVNCWebRTC Packages/Shared/CmuxVNC \
+    Resources/CmuxRemote.icon cmux-tui/crates/cmux-computer-use \
+    cmux-tui/crates/cmux-computer-use-ffi cmux-tui/crates/cmux-rd-screen cmux-tui/crates/cmux-rd-screen-ffi <<'PY'
+import hashlib
+import os
+import sys
+
+repo_root, engine_path = sys.argv[1], sys.argv[2]
+roots = sys.argv[3:]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+files = []
+for top in roots:
+    abs_top = os.path.join(repo_root, top)
+    if not os.path.isdir(abs_top):
+        continue
+    stack = [(top, abs_top)]
+    while stack:
+        rel_dir, abs_dir = stack.pop()
+        with os.scandir(abs_dir) as it:
+            for entry in it:
+                rel = f"{rel_dir}/{entry.name}"
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name in (".build", ".swiftpm"):
+                        continue
+                    stack.append((rel, entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    files.append((rel, entry.path))
+files.sort()
+
+h = hashlib.sha256()
+for rel, full_path in files:
+    h.update(f"{rel}\n{sha_file(full_path)}\n".encode("utf-8", "surrogateescape"))
+print(f"{h.hexdigest()} {sha_file(engine_path)}")
+PY
+)
 version="1.0.${source_tree:0:7}"
 app="$work/$APP_NAME.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/Licenses"
-cp "$bin_dir/$EXECUTABLE" "$app/Contents/MacOS/$EXECUTABLE"
+cp -c "$bin_dir/$EXECUTABLE" "$app/Contents/MacOS/$EXECUTABLE" 2>/dev/null || cp "$bin_dir/$EXECUTABLE" "$app/Contents/MacOS/$EXECUTABLE"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$app/Contents/MacOS/$EXECUTABLE" 2>/dev/null || true
-for bundle in "$bin_dir"/*.bundle; do cp -R "$bundle" "$app/Contents/Resources/"; done
-cp "$engine" "$app/Contents/Frameworks/libcmux_computer_use.dylib"
+for bundle in "$bin_dir"/*.bundle; do
+  cp -cR "$bundle" "$app/Contents/Resources/" 2>/dev/null || cp -R "$bundle" "$app/Contents/Resources/"
+done
+cp -c "$engine" "$app/Contents/Frameworks/libcmux_computer_use.dylib" 2>/dev/null || cp "$engine" "$app/Contents/Frameworks/libcmux_computer_use.dylib"
 chmod 755 "$app/Contents/Frameworks/libcmux_computer_use.dylib"
 install_name_tool -id "@rpath/libcmux_computer_use.dylib" "$app/Contents/Frameworks/libcmux_computer_use.dylib"
 # The Screen Sharing worker's rules (ScreenRules.bundled in Packages/Shared/CmuxVNCWebRTC opens it).
-cp "$screen_rules" "$app/Contents/Frameworks/libcmux_rd_screen.dylib"
+cp -c "$screen_rules" "$app/Contents/Frameworks/libcmux_rd_screen.dylib" 2>/dev/null || cp "$screen_rules" "$app/Contents/Frameworks/libcmux_rd_screen.dylib"
 chmod 755 "$app/Contents/Frameworks/libcmux_rd_screen.dylib"
 install_name_tool -id "@rpath/libcmux_rd_screen.dylib" "$app/Contents/Frameworks/libcmux_rd_screen.dylib"
 # The WebRTC binary target SwiftPM linked (a dynamic framework), shipped as a plain dylib: a fleet
@@ -80,11 +131,12 @@ install_name_tool -id "@rpath/libcmux_rd_screen.dylib" "$app/Contents/Frameworks
 # its Accessibility and Screen Recording grants); nested dylibs are left alone.
 webrtc="$(find "$bin_dir" -maxdepth 2 -name WebRTC.framework -type d | head -1)"
 [[ -n "$webrtc" ]] || { echo "error: WebRTC.framework not in $bin_dir" >&2; exit 1; }
-cp "$webrtc/Versions/A/WebRTC" "$app/Contents/Frameworks/libWebRTC.dylib"
+cp -c "$webrtc/Versions/A/WebRTC" "$app/Contents/Frameworks/libWebRTC.dylib" 2>/dev/null || cp "$webrtc/Versions/A/WebRTC" "$app/Contents/Frameworks/libWebRTC.dylib"
 chmod 755 "$app/Contents/Frameworks/libWebRTC.dylib"
 install_name_tool -id "@rpath/libWebRTC.dylib" "$app/Contents/Frameworks/libWebRTC.dylib"
 install_name_tool -change "@rpath/WebRTC.framework/WebRTC" "@rpath/libWebRTC.dylib" "$app/Contents/MacOS/$EXECUTABLE"
-otool -L "$app/Contents/MacOS/$EXECUTABLE" | grep -q "@rpath/libWebRTC.dylib" || { echo "error: cmux-remote does not load libWebRTC.dylib" >&2; exit 1; }
+exe_libs="$(otool -L "$app/Contents/MacOS/$EXECUTABLE")"
+printf '%s\n' "$exe_libs" | grep -q "@rpath/libWebRTC.dylib" || { echo "error: cmux-remote does not load libWebRTC.dylib" >&2; exit 1; }
 # SwiftPM links the toolchain's back-deployment directory as an LC_RPATH
 # (/Applications/Xcode_*.app/.../usr/lib/swift-6.2/macosx). The signed-app checks
 # (verify-bundle-load-commands.sh) refuse a load path outside the app and the system,
@@ -93,7 +145,7 @@ otool -L "$app/Contents/MacOS/$EXECUTABLE" | grep -q "@rpath/libWebRTC.dylib" ||
 # (strip-toolchain-rpaths.sh). Only a Swift back-deployment library loaded through @rpath would need that
 # directory; cmux Remote ships none (the signer takes exactly the three dylibs), so
 # naming one is an error here rather than a launch failure on macOS 14.
-if otool -L "$app/Contents/MacOS/$EXECUTABLE" | awk '{print $1}' | grep -E '^@rpath/libswift'; then
+if printf '%s\n' "$exe_libs" | awk '{print $1}' | grep -E '^@rpath/libswift'; then
   echo "error: cmux-remote loads a Swift back-deployment library through @rpath; raise its floor or ship it" >&2; exit 1
 fi
 "$SCRIPT_DIR/strip-toolchain-rpaths.sh" "$app/Contents/MacOS/$EXECUTABLE" \

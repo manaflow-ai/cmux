@@ -105,15 +105,19 @@ public struct WorkspaceCreationOptions: Hashable, Sendable {
     /// An agent chat may start in any folder of the Mac (the Mac's daemon judges it at the first
     /// send), not only in one of its workspace folders: Browse Folders… offers New Agent Chat.
     public var agentsInAnyFolder: Bool
+    /// The folder of the chat the Mac last picked and started (acpmux `lastPicks.startedFolder`): New
+    /// Agent Chat's plain tap opens there first, as the Mac's New Tab does. nil when the Mac named none.
+    public var lastChatFolder: String?
 
     public init(directories: Bool = false, agents: [String] = [], browser: Bool = false, cloneFromGit: Bool = false,
-                tapUsesLastDirectory: Bool = true, agentsInAnyFolder: Bool = false) {
+                tapUsesLastDirectory: Bool = true, agentsInAnyFolder: Bool = false, lastChatFolder: String? = nil) {
         self.directories = directories
         self.agents = agents
         self.browser = browser
         self.cloneFromGit = cloneFromGit
         self.tapUsesLastDirectory = tapUsesLastDirectory
         self.agentsInAnyFolder = agentsInAnyFolder
+        self.lastChatFolder = lastChatFolder
     }
 
     /// Only the default (a terminal in the Mac's home).
@@ -187,7 +191,7 @@ public struct WorkspaceCreationNotice: Hashable, Sendable {
         switch taskPlace {
         case .composer:
             return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.composer",
-                defaultValue: "Couldn't start the task on \(mac). It's back in New Task.", bundle: .module))
+                defaultValue: "Couldn't start the task on \(mac). It's back in the composer.", bundle: .module))
         case .drafts:
             return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.drafts",
                 defaultValue: "Couldn't start the task on \(mac). It's saved in Drafts.", bundle: .module))
@@ -430,6 +434,11 @@ public enum SavedTabGroupAction: String, Hashable, Sendable, Identifiable {
 public protocol WorkspaceCreationBackend: AnyObject {
     /// Whether this backend can create on `macID` right now (online, linked).
     func canCreate(on macID: String) -> Bool
+    /// Whether the phone has a way to `macID`: its link is up, or dialing or redialing (back from
+    /// the background, a bind still under way). A create waits for a link coming back
+    /// (``create(_:placeholder:)``), so such a Mac still takes work; only a Mac with no way to it
+    /// (no link of its own, signed out) does not. Defaults to ``canCreate(on:)``.
+    func canReach(on macID: String) -> Bool
     /// What the long-press menu may offer on `macID`.
     func options(on macID: String) -> WorkspaceCreationOptions
     /// Creates the workspace. `placeholder` is the optimistic row already in
@@ -541,6 +550,8 @@ public protocol WorkspaceCreationBackend: AnyObject {
 }
 
 extension WorkspaceCreationBackend {
+    public func canReach(on macID: String) -> Bool { canCreate(on: macID) }
+
     public func sendTask(_ task: AgentTask, in workspace: Workspace, failed: @escaping @MainActor (TaskDeliveryFailure) -> Void) throws {
         throw WorkspaceCreationError("This Mac can't take a task from here.", isForPerson: true)
     }
@@ -678,6 +689,9 @@ public final class WorkspaceCreator {
         case failed(String)
     }
 
+    /// A workspace in the list now (a made one: `phases`' `.created` id).
+    public func workspace(id: String) -> Workspace? { store.workspace(id: id) }
+
     /// By placeholder id.
     public private(set) var phases: [String: Phase] = [:]
     /// Bumped when a group with no workspace is made or deleted from here: the list reads it, since
@@ -801,9 +815,24 @@ public final class WorkspaceCreator {
         restoreTaskSetup()
     }
 
-    /// The active team's Macs this backend can create on, in team order.
+    /// The active team's Macs that take new work, in team order: what the composer names and New
+    /// Workspace creates on. Unknown is not offline (T134, Aziz 2026-12-22: back from the
+    /// background the composer flipped between "No Mac is online" and the Mac while the link
+    /// redialed). A Mac takes work when the phone has a way to it (``WorkspaceCreationBackend/canReach(on:)``:
+    /// up, or coming back; a create waits for it) and it is there or not known to be gone:
+    /// online, or quiet without a word while its link still serves it (``MacDevice/following(link:)``),
+    /// or quiet without a word for less than ``AppStore/presenceSettle``. A Mac that said it went
+    /// (asleep, quit) is gone at once, and one that comes back is used at once.
     public var availableMacs: [MacDevice] {
-        (store.activeTeam?.listedMacs ?? []).filter { $0.isOnline && backend.canCreate(on: $0.id) }
+        (store.activeTeam?.listedMacs ?? []).filter(takesWork)
+    }
+
+    private func takesWork(_ mac: MacDevice) -> Bool {
+        guard backend.canReach(on: mac.id) else { return false }
+        if mac.isOnline { return true }
+        guard mac.offlineReason == nil else { return false }
+        // Its link to this phone is up: it answers (presence is only the Mac's signaling socket).
+        return store.macConnection[mac.id] == .connected || store.isPresenceUnsettled(macID: mac.id)
     }
 
     /// The preferred Mac when available, else the first available one.
@@ -847,13 +876,18 @@ public final class WorkspaceCreator {
         let options = options(on: macID)
         let terminal = NewWorkspaceTap(start: .terminal, directory: nil)
         guard let harness = options.agents.contains("") ? "" : options.agents.first else { return terminal }
-        // The folders used from this phone first, then the Mac's by activity; only one open on the
-        // Mac now counts, so a closed recent folder never hides an open one.
+        // The folder the Mac last started a chat in, as the Mac's New Tab opens there (any folder of
+        // the Mac when its daemon judges the folder at the first send); then the folders used from
+        // this phone, then the Mac's by activity, where only one open on the Mac now counts, so a
+        // closed recent folder never hides an open one.
+        guard options.directories else { return terminal }
+        if options.agentsInAnyFolder, let last = options.lastChatFolder, last.hasPrefix("/"), Self.isProjectFolder(last) {
+            return NewWorkspaceTap(start: .agent(harness), directory: last)
+        }
         let used = recents.load(macID: macID)
         let seen = seenDirectories(on: macID, limit: RecentDirectories.limit + used.count)
         let open = Set(seen)
-        guard options.directories,
-              let folder = (used + seen).first(where: { open.contains($0) && Self.isProjectFolder($0) }) else {
+        guard let folder = (used + seen).first(where: { open.contains($0) && Self.isProjectFolder($0) }) else {
             return terminal
         }
         return NewWorkspaceTap(start: .agent(harness), directory: folder)

@@ -43,6 +43,13 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     // MARK: WorkspaceCreationBackend
 
     public func canCreate(on macID: String) -> Bool { on(macID)?.canCreate(on: macID) ?? false }
+    /// A Mac with a session of its own whose link is up, dialing, redialing or idle (a create
+    /// reopens it, ``backend(_:)``, and waits for it). Not one without a session (only the idle
+    /// stand-in answers for it) and not one whose account session ended (nothing redials).
+    public func canReach(on macID: String) -> Bool {
+        guard let session = coordinator?.session(macID: macID) else { return false }
+        return session.creation.canCreate(on: macID) || session.link.phase != .signedOut
+    }
     public func options(on macID: String) -> WorkspaceCreationOptions {
         on(macID)?.options(on: macID) ?? WorkspaceCreationOptions(directories: false, agents: [], browser: false, cloneFromGit: false,
                                                                    tapUsesLastDirectory: false)
@@ -228,6 +235,11 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func place(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws {
         try await backend(workspace.macID).place(workspace, next: anchor, after: after)
     }
+    public func pinsInGroup(on macID: String) -> Bool { on(macID)?.pinsInGroup(on: macID) ?? false }
+    public func canArchive(_ workspace: Workspace) -> Bool { on(workspace.macID)?.canArchive(workspace) ?? false }
+    public func setArchived(_ workspace: Workspace, _ archived: Bool) async throws {
+        try await backend(workspace.macID).setArchived(workspace, archived)
+    }
 
     // MARK: NotificationClearing
 
@@ -244,6 +256,7 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     // MARK: AgentChatsBackend
 
     public func canListAgentChats(on macID: String) -> Bool { on(macID)?.canListAgentChats(on: macID) ?? false }
+    public func heldAgentChats(on macID: String) -> AgentChatsHeld? { on(macID)?.heldAgentChats(on: macID) }
     public func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         try await backend(macID).agentChats(on: macID, cursor: cursor)
     }

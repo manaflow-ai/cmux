@@ -53,11 +53,10 @@ nonisolated enum TabSearchControl {
             "title": .string(match.row.title), "current": .bool(entry.isCurrent), "available": .bool(entry.isAvailable),
             "score": .number(Double(match.score)),
         ]
-        let formatter = ISO8601DateFormatter()
         let optional: [(String, String?)] = [
             ("url", entry.url), ("cwd", entry.cwd), ("process", entry.process), ("workspace_id", entry.workspaceID),
             ("workspace", entry.workspaceTitle), ("window", entry.windowTitle), ("machine", entry.machine),
-            ("last_used", entry.lastUsed.flatMap { $0 == .distantPast ? nil : formatter.string(from: $0) }),
+            ("last_used", entry.lastUsed.flatMap { $0 == .distantPast ? nil : $0.formatted(.iso8601) }),
         ]
         for (key, value) in optional { if let value { object[key] = .string(value) } }
         return .object(object)

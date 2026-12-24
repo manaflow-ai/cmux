@@ -41,6 +41,8 @@ push adds over its base.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import multiprocessing
 import fnmatch
 import json
 import os
@@ -48,6 +50,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 BASELINE = "scripts/cmux-next/ffi-caller-baseline.txt"
@@ -78,6 +81,12 @@ EXTERN_C = re.compile(r'extern\s+"C"\s*\{')
 DECL_NAME = re.compile(r"([A-Za-z_]\w*)\s*\($")
 # A Swift string (kept: a dlsym name is a caller) or a comment (dropped). Strings first, so "https://" is a string.
 SWIFT_TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|/\*.*?\*/|//[^\n]*', re.S)
+_IDENT_RE = re.compile(r"\w+")
+
+
+def _keep_strings(match: re.Match) -> str:
+    token = match.group(0)
+    return token if token.startswith('"') else " "
 
 
 class Tree:
@@ -186,7 +195,30 @@ def header_functions(text: str) -> list[str]:
 
 def exported(tree: Tree) -> dict[str, str]:
     """function -> repo-relative header path."""
-    headers = [p for p in tree.files(HEADER_ROOT) if fnmatch.fnmatchcase(p, HEADER_GLOB) and p.count("/") == 4]
+    if tree.rev is None and type(tree) is Tree:
+        base = tree.repo / HEADER_ROOT
+        headers = []
+        if base.is_dir():
+            with os.scandir(base) as crates:
+                for crate in crates:
+                    try:
+                        if not crate.is_dir(follow_symlinks=True) or crate.is_symlink():
+                            continue
+                    except OSError:
+                        continue
+                    inc = os.path.join(crate.path, "include")
+                    if not os.path.isdir(inc):
+                        continue
+                    with os.scandir(inc) as entries:
+                        for entry in entries:
+                            try:
+                                if entry.name.endswith(".h") and entry.is_file(follow_symlinks=True):
+                                    headers.append(f"{HEADER_ROOT}/{crate.name}/include/{entry.name}")
+                            except OSError:
+                                continue
+        headers.sort()
+    else:
+        headers = [p for p in tree.files(HEADER_ROOT) if fnmatch.fnmatchcase(p, HEADER_GLOB) and p.count("/") == 4]
     found: dict[str, str] = {}
     for path, text in sorted(tree.read(headers).items()):
         for name in header_functions(text):
@@ -236,18 +268,185 @@ def is_test_source(path: str) -> bool:
     return "Tests" in path.split("/")[1:-1] or any(part.endswith("Tests") for part in path.split("/")[1:-1])
 
 
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+_FFI_WORK: list[str] | None = None
+_FFI_WANTED: set[str] | None = None
+_FFI_PREFIX_B: tuple[bytes, ...] = ()
+_FFI_USE_PREFIX: bool = False
+_FFI_ALL_IDENT: bool = True
+_FFI_NAMES_RE: re.Pattern[str] | None = None
+
+
+def _scan_ffi_swift_paths(
+    paths: list[str],
+    wanted: set[str],
+    prefix_bytes: tuple[bytes, ...],
+    use_prefix: bool,
+    all_ident: bool,
+    names: re.Pattern[str] | None,
+) -> set[str]:
+    seen: set[str] = set()
+    ident_findall = _IDENT_RE.findall
+    token_sub = SWIFT_TOKEN.sub
+    for full in paths:
+        try:
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        if use_prefix and not any(pb in raw for pb in prefix_bytes):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if all_ident:
+            hits = set(ident_findall(text)) & wanted
+            if not hits or hits <= seen:
+                continue
+            if "//" not in text and "/*" not in text:
+                seen.update(hits)
+            else:
+                code = token_sub(_keep_strings, text)
+                seen.update(set(ident_findall(code)) & wanted)
+        else:
+            assert names is not None
+            if not names.search(text):
+                continue
+            if "//" not in text and "/*" not in text:
+                seen.update(names.findall(text))
+            else:
+                code = token_sub(_keep_strings, text)
+                seen.update(names.findall(code))
+    return seen
+
+
+def _scan_ffi_slice(bounds: tuple[int, int]) -> set[str]:
+    assert _FFI_WORK is not None and _FFI_WANTED is not None
+    return _scan_ffi_swift_paths(
+        _FFI_WORK[bounds[0]:bounds[1]],
+        _FFI_WANTED,
+        _FFI_PREFIX_B,
+        _FFI_USE_PREFIX,
+        _FFI_ALL_IDENT,
+        _FFI_NAMES_RE,
+    )
+
+
 def swift_callers(tree: Tree, wanted: set[str]) -> set[str]:
     """The wanted names that appear in a non-test Swift file under Packages/, outside comments."""
+    global _FFI_WORK, _FFI_WANTED, _FFI_PREFIX_B, _FFI_USE_PREFIX, _FFI_ALL_IDENT, _FFI_NAMES_RE
     if not wanted:
         return set()
-    paths = [p for p in tree.files(SWIFT_ROOT) if p.endswith(".swift") and not is_test_source(p)]
-    names = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")\b")
+    all_ident = all(_IDENT_RE.fullmatch(w) for w in wanted)
+    names = None if all_ident else re.compile(
+        r"\b(?:" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")\b"
+    )
+    prefixes = {w[:w.index("_") + 1] if "_" in w else w for w in wanted}
+    use_prefix = len(prefixes) <= 16
     seen: set[str] = set()
+
+    def scan_text(text: str) -> None:
+        if all_ident:
+            if use_prefix and not any(pref in text for pref in prefixes):
+                return
+            hits = set(_IDENT_RE.findall(text)) & wanted
+            if not hits or hits <= seen:
+                return
+            if "//" not in text and "/*" not in text:
+                seen.update(hits)
+            else:
+                code = SWIFT_TOKEN.sub(_keep_strings, text)
+                seen.update(set(_IDENT_RE.findall(code)) & wanted)
+        else:
+            assert names is not None
+            if not names.search(text):
+                return
+            if "//" not in text and "/*" not in text:
+                seen.update(names.findall(text))
+            else:
+                code = SWIFT_TOKEN.sub(_keep_strings, text)
+                seen.update(names.findall(code))
+
+    if tree.rev is None and type(tree) is Tree:
+        base = tree.repo / SWIFT_ROOT
+        if not base.is_dir():
+            return seen
+        prefix_bytes = tuple(p.encode("utf-8") for p in prefixes) if use_prefix else ()
+        skip_dirs = {".build", ".git", "node_modules"}
+        swift_paths: list[str] = []
+        stack = [str(base)]
+        while stack:
+            dirpath = stack.pop()
+            try:
+                with os.scandir(dirpath) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not entry.is_symlink() and name != "Tests" and not name.endswith("Tests") and name not in skip_dirs:
+                                stack.append(entry.path)
+                            continue
+                        if not name.endswith(".swift"):
+                            continue
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        swift_paths.append(entry.path)
+            except OSError:
+                continue
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(swift_paths) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_ffi_slice", None) is _scan_ffi_slice
+        ):
+            chunk_size = max(128, (len(swift_paths) + workers * 2 - 1) // (workers * 2))
+            bounds = [(i, min(i + chunk_size, len(swift_paths))) for i in range(0, len(swift_paths), chunk_size)]
+            prev = (_FFI_WORK, _FFI_WANTED, _FFI_PREFIX_B, _FFI_USE_PREFIX, _FFI_ALL_IDENT, _FFI_NAMES_RE)
+            _FFI_WORK = swift_paths
+            _FFI_WANTED = wanted
+            _FFI_PREFIX_B = prefix_bytes
+            _FFI_USE_PREFIX = use_prefix
+            _FFI_ALL_IDENT = all_ident
+            _FFI_NAMES_RE = names
+            try:
+                with _managed_fork_pool(workers) as pool:
+                    if pool is not None:
+                        for part in pool.map(_scan_ffi_slice, bounds):
+                            seen.update(part)
+                        return seen
+            finally:
+                _FFI_WORK, _FFI_WANTED, _FFI_PREFIX_B, _FFI_USE_PREFIX, _FFI_ALL_IDENT, _FFI_NAMES_RE = prev
+        return _scan_ffi_swift_paths(swift_paths, wanted, prefix_bytes, use_prefix, all_ident, names)
+
+    paths = [p for p in tree.files(SWIFT_ROOT) if p.endswith(".swift") and not is_test_source(p)]
     for text in tree.read(paths).values():
-        if not names.search(text):
-            continue
-        code = SWIFT_TOKEN.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", text)
-        seen.update(names.findall(code))
+        scan_text(text)
     return seen
 
 

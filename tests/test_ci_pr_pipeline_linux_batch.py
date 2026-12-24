@@ -10,6 +10,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,8 +24,16 @@ POST_MERGE = ROOT / ".github/workflows/cmux-next-post-merge.yml"
 MANIFEST = ROOT / ".github/post-merge-batch.json"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=8)
+def _load_yaml(path: Path) -> dict:
+    return yaml.load(path.read_text(), Loader=_YAML_SAFE_LOADER)
+
+
 def job_of(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())["jobs"]["linux"]
+    return _load_yaml(path)["jobs"]["linux"]
 
 
 def table(steps: dict) -> ci_steps.Table:
@@ -53,6 +63,11 @@ class PrPipelineLinuxBatch(unittest.TestCase):
                 w["env"]["CI_ALONE_TURN"] = "${{ github.run_number }}"
                 w["run"] = ('[ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s)'
                             ' + CI_ALONE_BUDGET_MINUTES * 60 ))\n') + w["run"]
+            if w.get("id") == "tooling-tests-base-red":
+                # The batch runs on owned cmux-linux (it holds secrets), so its base-red read keeps the App token
+                # first; the pull request's job may run on an overflow VM, which holds none, and reads the run token.
+                w["env"] = {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
+                            "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"}
             if w.get("name") == "Upload the fixit-compile patch":
                 # Six legs upload under six names (an artifact name is one per run).
                 w["with"]["name"] = "fixit-compile-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}"
@@ -125,7 +140,7 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
         self.assertEqual(suite["workflow"], BATCH.name)
         self.assertEqual(suite["paths"], [])
-        jobs = yaml.safe_load(POST_MERGE.read_text())["jobs"]
+        jobs = _load_yaml(POST_MERGE)["jobs"]
         self.assertEqual(jobs["pr-pipeline-linux"]["uses"], f"./.github/workflows/{BATCH.name}")
         self.assertEqual(jobs["pr-pipeline-linux"]["permissions"], job_of(PIPELINE)["permissions"])
         self.assertIn("pr-pipeline-linux", jobs["judge"]["needs"])

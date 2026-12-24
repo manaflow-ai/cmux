@@ -98,9 +98,10 @@ mkdir -p "$out" "$work/src" "$work/logs" "$cache"
 log "cmux-next-ios $build_config build $sha (tag $tag) -> $out"
 
 # --- Source ---------------------------------------------------------------
-# Everything the app and the Rust crates read, from the commit only.
+# Include the SwiftPM device glyph plugin's repo inputs, as in testflight-build.sh.
 paths=(cmux-next-ios Packages vendor/stack-auth-swift-sdk-prerelease AppIcon.icon
-       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples)
+       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples
+       scripts/cmux-next/gen-device-glyph-swift.py webviews/src/ui/deviceGlyphKinds.json)
 git -C "$repo" archive --format=tar "$sha" "${paths[@]}" | tar -x -C "$work/src"
 ghostty_sha=$(git -C "$repo" ls-tree "$sha" ghostty-next | awk '{print $3}')
 

@@ -52,9 +52,12 @@ public nonisolated struct CommitBoundaryAudit: Sendable, Hashable {
         }
     }
 
+    private static let observerRegex = try? NSRegularExpression(
+        pattern: #"(?:activities = (0x[0-9a-fA-F]+),[^{}]*?)?order = (-?\d+), callout = ([^\s(]+)"#
+    )
+
     private static func observers(in description: String) -> Set<CommitBoundaryObserver> {
-        let fields = #"(?:activities = (0x[0-9a-fA-F]+),[^{}]*?)?order = (-?\d+), callout = ([^\s(]+)"#
-        guard let regex = try? NSRegularExpression(pattern: fields) else { return [] }
+        guard let regex = Self.observerRegex else { return [] }
         var found: Set<CommitBoundaryObserver> = []
         // One entry per observer: from its `<CFRunLoopObserver` to the next one or the end of its line.
         for entry in description.components(separatedBy: "<CFRunLoopObserver").dropFirst() {

@@ -1,4 +1,4 @@
-import CmuxTelemetryUplink
+public import CmuxTelemetryUplink
 import Foundation
 
 // The vocabulary of a sample is the shared recorder's (`LatencyRecorder`, CmuxTelemetryUplink): the
