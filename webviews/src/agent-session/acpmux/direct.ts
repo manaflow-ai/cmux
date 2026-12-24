@@ -416,7 +416,6 @@ import {
   failedSteerDelivery,
   mergeQueue,
   sentPromptShape,
-  sentRowContent,
   settleOptimisticPrompt,
   promptImages,
 } from "./direct/queue";
@@ -20175,15 +20174,36 @@ const METHOD_NOT_FOUND = -32601;
 /// Image absent (hub/prompt_images.rs) or invalid id; never retry.
 const ATTACHMENT_GONE = new Set<unknown>([-32002, -32602]);
 
+export const MAX_NOT_ALLOWLISTED = 256;
 /// Host-refused methods, warned once each.
 const notAllowlisted = new Set<string>();
 /// `transport.method_refused`: missing allowlist entry (AcpmuxPaneMethods.swift, policy.json), a
 /// bug; warn once per method.
 function warnIfNotAllowlisted(method: string, error: unknown): void {
   if (!(error instanceof AcpmuxRpcError) || !refusedByHost(error) || error.code !== "transport.method_refused") return;
-  if (notAllowlisted.has(method)) return;
+  if (notAllowlisted.has(method)) {
+    notAllowlisted.delete(method);
+    notAllowlisted.add(method);
+    return;
+  }
+  if (notAllowlisted.size >= MAX_NOT_ALLOWLISTED) {
+    const oldest = notAllowlisted.keys().next().value;
+    if (oldest !== undefined) notAllowlisted.delete(oldest);
+  }
   notAllowlisted.add(method);
   console.warn(`cmux: the host refused ${method}: it is not on the agent pane's relay allowlist`);
+}
+
+export function notAllowlistedCountForTest(): number {
+  return notAllowlisted.size;
+}
+
+export function warnIfNotAllowlistedForTest(method: string, error: unknown): void {
+  warnIfNotAllowlisted(method, error);
+}
+
+export function resetNotAllowlistedForTest(): void {
+  notAllowlisted.clear();
 }
 
 /// Host-made: `_cmux/*` keys (AgentPaneTransport+QuestionKeys.swift), `host_queue_full` lag

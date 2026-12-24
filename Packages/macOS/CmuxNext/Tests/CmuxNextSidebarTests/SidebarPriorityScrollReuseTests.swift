@@ -45,9 +45,10 @@ import Testing
         defer { window.contentView = nil; window.close() }
 
         let step = SidebarPriorityRowView.height(hasPreview: false)
-        // Warm up past the top overscan so rows enter and leave symmetrically.
+        // Warm up past the top overscan so rows enter and leave symmetrically, then on until the view has drawn its most
+        // rows at once: rows with a preview are taller, so how many are in view changes from step to step.
         var y: CGFloat = 0
-        for _ in 0..<15 {
+        for _ in 0..<45 {
             y += step
             panel.clip.scroll(to: NSPoint(x: 0, y: y))
         }

@@ -1,4 +1,9 @@
-import { observeElementResize, observeElementsResize } from "../../ui/sharedResizeObserver";
+import {
+  createSharedResizeBatchObserver,
+  hasResizeObserver,
+  observeElementResize,
+  observeElementsResize,
+} from "../../ui/sharedResizeObserver";
 import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
 import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
@@ -1181,7 +1186,6 @@ function TranscriptView({
         read: () => {},
         node: () => null,
         idleMs: SCROLL_GUARD_IDLE_MS,
-        observer: (callback) => (typeof ResizeObserver === "function" ? new ResizeObserver(callback) : undefined),
       }),
   );
   const [, setScroll] = useState(scrollRef.current);
@@ -3096,16 +3100,16 @@ function TranscriptView({
   };
   const observer = useMemo(
     () =>
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver((entries?: ResizeObserverEntry[]) => {
+      hasResizeObserver()
+        ? createSharedResizeBatchObserver((entries) => {
+            if (guard.pending) guardRead.current();
             // A flowing drag's rows rewrap every frame at an unplaced width: read heights once, when the width
             // holds (`endFlow`).
             if (liveResize.current.flow !== undefined || renderedFlowing.current) return;
             const targets: HTMLElement[] = [];
             const measuredTargets = new Set<HTMLElement>();
             const entryHeights = new Map<HTMLElement, number | undefined>();
-            for (const entry of entries ?? []) {
+            for (const entry of entries) {
               const target = entry.target as HTMLElement;
               targets.push(target);
               measuredTargets.add(target);
@@ -3180,8 +3184,9 @@ function TranscriptView({
             tailGlide.current?.refresh(thread.current, () => ref.current?.getBoundingClientRect());
             // The pinned live line owns its clearance outside the tail glide. Re-read only its active span; ordinary token commits keep cached geometry.
             refreshPinned(thread.current, true);
-          }),
-    [reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
+          })
+        : undefined,
+    [guard, reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
   );
   useEffect(() => () => observer?.disconnect(), [observer]);
   // A CSS motion starting out of view draws at its end (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1): unseen overscan rows play nothing (conversation/offscreenMotion.ts).

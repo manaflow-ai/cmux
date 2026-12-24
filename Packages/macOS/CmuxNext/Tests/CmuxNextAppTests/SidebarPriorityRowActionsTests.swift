@@ -4,6 +4,7 @@ import CmuxNextAgentActivity
 import CmuxNextFocus
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
+import CmuxNextBridge
 import CmuxNextDesign
 import CmuxNextPalette
 import CmuxNextSidebar
@@ -72,7 +73,9 @@ struct SidebarPriorityRowActionsTests {
             }
             let (requests, sink) = AsyncStream.makeStream(of: String.self)
             self.requests = requests
-            chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store], archive: { socket, id in
+            chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store],
+                                       // Its own archived list: the app's shared one would hide "done" from every test after an archive.
+                                       archivedChats: AgentTurnStateStore.ArchivedChats(), archive: { socket, id in
                 sink.yield("\(socket) \(id)")
                 if refuseArchive { throw ArchiveRefused() }
             }, unarchive: { socket, id in sink.yield("unarchive \(socket) \(id)") })
@@ -134,7 +137,9 @@ struct SidebarPriorityRowActionsTests {
         let fixture = Fixture()
         let menu = fixture.registry.makeContextMenu(for: .priorityRow, target: SidebarPriorityRowActions.target("done"))
         let rows = Self.leafItems(menu).compactMap { item in ActionRegistry.menuRun(of: item).map { (item, $0) } }
-        #expect(rows.map(\.1.id) == Row.allCases.map(\.actionID))
+        // The Priority actions in their order, between the chat's folder rows (Open in Editor, Copy Path).
+        #expect(rows.map(\.1.id) == ["agentPane.openCwdInEditor", Row.markRead.actionID, Row.togglePin.actionID, Row.snooze.actionID,
+                                     "agentPane.copyCwdPath", Row.archive.actionID])
         #expect(rows.allSatisfy { $0.1.target == ActionTargetRef(kind: .agentChat, id: "done") })
         // The row names its chat, so its menu asks nothing: no row ends in "…" as the palette's do.
         #expect(rows.allSatisfy { !$0.0.title.hasSuffix("…") }, "\(rows.map(\.0.title))")
@@ -269,7 +274,11 @@ struct SidebarPriorityRowActionsTests {
         #expect(offRequest == "\(Self.socket) done")
         let offToasts = center.toasts(in: window)
         #expect(offToasts.isEmpty, "v2 off offered an Undo")
-        fixture.chats.marks.unarchive("done")
+        // Restore, as the Archived fold does: the archive also listed the chat there.
+        #expect(fixture.chats.restore("done"))
+        let restored = await requests.next()
+        #expect(restored == "unarchive \(Self.socket) done")
+        #expect(fixture.chats.entry("done")?.title == "Chat done")
 
         center.v2 = true
         let archivedOn = fixture.registry.perform(Row.archive.actionID, invocation: run)

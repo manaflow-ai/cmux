@@ -34,7 +34,7 @@ public final class BrowserLinkTitles {
     func note(_ text: String, for url: URL) {
         guard let shown = Self.shown(text) else { return }
         let now = now(), key = Self.key(url.absoluteString)
-        titles = titles.filter { now - $0.value.at < Self.lifetime }
+        if titles.contains(where: { now - $0.value.at >= Self.lifetime }) { titles = titles.filter { now - $0.value.at < Self.lifetime } }
         if titles[key] == nil, titles.count >= Self.limit, let oldest = titles.min(by: { $0.value.at < $1.value.at })?.key {
             titles[oldest] = nil
         }

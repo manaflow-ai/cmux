@@ -16,6 +16,7 @@
 //
 // Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
+import { observeRootAttributes } from "./ui/rootAttributeObserver";
 export type ScrollerStyle = "overlay" | "legacy";
 
 /** On a scrolling element until `SCROLLING_HIDE_MS` after its last scroll. */
@@ -168,11 +169,10 @@ export function followShownScrollerFade(
   };
   const marks = new view.MutationObserver(fade);
   marks.observe(element, { attributes: true, attributeFilter: [SCROLLING_ATTRIBUTE, NEAR_ATTRIBUTE] });
-  const fadeSetting = new view.MutationObserver(fade);
-  fadeSetting.observe(root, { attributes: true, attributeFilter: [SCROLLER_FADE_ATTRIBUTE] });
+  const stopFadeSetting = observeRootAttributes(element.ownerDocument, [SCROLLER_FADE_ATTRIBUTE], fade);
   return () => {
     marks.disconnect();
-    fadeSetting.disconnect();
+    stopFadeSetting();
     settle();
     if (nearMotion === "thin") element.style.removeProperty("--cmux-shown-scroller-near-border");
   };
@@ -185,15 +185,19 @@ export function scrollerStyle(root: Element | null = globalThis.document?.docume
 
 /** Calls `onChange` when the host changes the style. Returns the stop function. */
 export function onScrollerStyleChange(onChange: (style: ScrollerStyle) => void, root: Element): () => void {
-  const view = root.ownerDocument.defaultView;
-  if (!view?.MutationObserver) return () => {};
   let last = scrollerStyle(root);
-  const observer = new view.MutationObserver(() => {
+  const check = () => {
     const next = scrollerStyle(root);
     if (next === last) return;
     last = next;
     onChange(next);
-  });
+  };
+  if (root === root.ownerDocument?.documentElement) {
+    return observeRootAttributes(root.ownerDocument, ["data-scrollers"], check);
+  }
+  const view = root.ownerDocument.defaultView;
+  if (!view?.MutationObserver) return () => {};
+  const observer = new view.MutationObserver(check);
   observer.observe(root, { attributes: true, attributeFilter: ["data-scrollers"] });
   return () => observer.disconnect();
 }

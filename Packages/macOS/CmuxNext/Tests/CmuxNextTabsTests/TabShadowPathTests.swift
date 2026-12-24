@@ -18,7 +18,9 @@ import Testing
         cell.frame = CGRect(x: 0, y: 0, width: 120, height: 30)
         let resizedPath = try #require(cell.backgroundLayer.shadowPath)
         #expect(resizedPath.boundingBoxOfPath == cell.backgroundLayer.bounds)
-        #expect(resizedPath.boundingBoxOfPath.width == 120)
+        // The pill is the 120 pt slot less its inset on each side.
+        #expect(resizedPath.boundingBoxOfPath.width == cell.metrics.pillFrame(slotWidth: 120, height: 30).width)
+        #expect(resizedPath.boundingBoxOfPath.width < liftedPath.boundingBoxOfPath.width)
     }
 
     @Test func verticalTabListSetsUpdatesAndClearsShadowPathOnHoverExpand() throws {

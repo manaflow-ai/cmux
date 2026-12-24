@@ -513,6 +513,12 @@ inputs = [
   "scripts/ci/cmux_tui_tree_key.py",
   "scripts/ci/timeout.sh",
   "scripts/ci/protocol_skew_check.py",
+  "scripts/ci/cmux-machine-channel.py",
+  "scripts/ci/nightly_version.py",
+  "scripts/ci/screen_sharing_helper_release.py",
+  "scripts/ci/cmux_tui_queued_leg_watch.py",
+  "scripts/ci/job_deadline.sh",
+  "scripts/cmux-next/git_batch.py",
 ]
 run = '''
 # Isolate tests from runner-host ~/.cache/glaeda/gh/budget.json and shared RUNNER_TEMP/gh-budget-wait state.
@@ -5213,6 +5219,28 @@ inputs = [
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
+  "cmux-tui/crates/cmux-action-catalog/**",
+  "cmux-tui/crates/cmux-agent-pane-policy/**",
+  "cmux-tui/crates/cmux-build-space/**",
+  "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-focus-core/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
+  "cmux-tui/crates/cmux-message-preview/**",
+  "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+  "cmux-tui/crates/cmux-motion/**",
+  "cmux-tui/crates/cmux-rd-core/**",
+  "cmux-tui/crates/cmux-rd-engine/**",
+  "cmux-tui/crates/cmux-rd-ffi/**",
+  "cmux-tui/crates/cmux-rd-link/**",
+  "cmux-tui/crates/cmux-rd-proto/**",
+  "cmux-tui/crates/cmux-remote-browser/**",
+  "cmux-tui/crates/cmux-scope/**",
+  "cmux-tui/crates/cmux-share-approval/**",
+  "cmux-tui/crates/cmux-terminal-prediction/**",
+  "cmux-tui/crates/cmux-terminal-sizing/**",
+  "cmux-tui/crates/cmux-unix-socket/**",
+  "cmux-tui/crates/cmux-vnc/**",
+  "cmux-tui/crates/cmux-window-rules/**",
 ]
 ignore = ["**/*.md"]
 run = '''

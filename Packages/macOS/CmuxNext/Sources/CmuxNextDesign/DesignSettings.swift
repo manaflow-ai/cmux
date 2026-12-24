@@ -538,7 +538,7 @@ public final class DesignSettings {
 
     public func setOverride(_ key: MetricKey, _ value: CGFloat?) {
         guard let value else {
-            overrides[key] = nil
+            if overrides[key] != nil { overrides[key] = nil }
             return
         }
         let range = Self.allowedRange(key)

@@ -46,7 +46,30 @@ import Testing
         #expect(box.acceptsRedirectedTyping)
     }
 
-    @Test func pasteTypesTheMacsClipboardOnTheComputer() {
+    /// Whether this process reaches a pasteboard server: without one every write fails and every read returns nil.
+    nonisolated private static let hasPasteboard: Bool = {
+        let board = NSPasteboard(name: NSPasteboard.Name("cmux-66881-probe-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        return board.setString("probe", forType: .string) && board.string(forType: .string) == "probe"
+    }()
+
+    /// What a paste sends, on every host: needs no pasteboard server.
+    @Test func pastedTextGoesToTheComputerOnlyWhileThePersonDrives() {
+        let screen = HomeChiefComputerScreenView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        screen.paste(text: "one\r\ntwo")  // the Chief drives: nothing goes
+        var sent: [HomeChiefComputerInput] = []
+        screen.input = { sent.append($0) }
+        #expect(sent.isEmpty)
+        screen.paste(text: "one\r\ntwo")
+        #expect(sent == [.type("one\ntwo")], "Mac line ends become the computer's")
+        screen.paste(text: nil)
+        screen.paste(text: "")
+        #expect(sent.count == 1, "an empty clipboard types nothing")
+    }
+
+    @Test(.enabled(if: hasPasteboard, "needs a pasteboard server"))
+    func pasteTypesTheMacsClipboardOnTheComputer() {
         let screen = HomeChiefComputerScreenView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
         let board = NSPasteboard(name: NSPasteboard.Name("cmux-66881-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
