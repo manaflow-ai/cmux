@@ -1495,6 +1495,7 @@ dependencies = [
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "cmux-unix-socket",
  "regex",
  "serde",
