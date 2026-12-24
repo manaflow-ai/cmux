@@ -416,3 +416,10 @@ Build m20: 32f87b9f7bfe (the helper's head with #87826 merged as 731888c76960, t
 - Base: 10/10/10, 10/10/10, Peekaboo 10/9/10 (1 refused at resize, window still changing).
 - Medians: cua-driver walk 339 ms on m20 (max 588, none cut off) against 138 ms; Peekaboo look-up 568 ms against 317 ms.
 - By the rule no cell is worse on m20 than on the base.
+
+**m20: focus, Tab and ordinary resizes** (written 2026-12-24 11:35 PST). Focus checks at efh's counts: edited first 40/40, first 12/12, requests 44/44. Tab and Shift-Tab (3 a cell): the whole loop both ways in the pane and the own window, nothing in the terminal, as on p19.
+Resizes, `rs` (resizecheck.py, 3 rounds a build, cua-driver's session open after one look; the window server's bounds every 2 ms by /tmp/cglog, rebuilt from its author's source; a video through CuaDriver's recorder). Data in data/steps/resize/.
+- AXSize set (-60/-40 and back): m20 lands in 1 step of the window server's bounds every time (6 of 6, 9 to 29 ms after the set returned); the base goes through 4 to 6 steps over about 115 ms (6 of 6). The AX frame is right on both.
+- A mouse drag at the lower right corner: on both builds the drag changed only the height (1400x700 to 1400x662), in 15 to 17 steps over about 250 ms, the same on both; grabbing 1 to 6 points inside the corner, at it or 1 point outside made no difference, 2 points outside did nothing. So this is a bottom-edge drag in effect, and it behaves the same on m20 and the base.
+- Zoom: not run. cmux's window shows no traffic lights (the zoom button is in the tree with no frame), a double-click on the title bar does not zoom, and the harness cannot reach the menu bar. Not counted.
+- The first `rs` run (drag 2 points inside, kept in resize/*-1) gave the same AXSize and drag results.
