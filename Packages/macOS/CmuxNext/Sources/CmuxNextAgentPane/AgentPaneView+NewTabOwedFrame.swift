@@ -144,6 +144,8 @@ extension AgentPaneView {
     }
 }
 
+@MainActor public enum AgentPaneThemeTrace { public static var mark: ((String) -> Void)? }
+
 /// The reserved Cmd-N workspace is drawn ahead out of sight and shows in the key's frame. Its page hears a change of the
 /// theme there, but a painted page out of sight draws nothing until something waits for it (`PageAwayDrawing`), so it
 /// kept a frame of the old theme and the key showed that one first (Leo, 2026-12-09: "opening new workspaces it shifts
@@ -178,6 +180,7 @@ extension AgentPaneView {
         guard model.newTabOwedFrame.themeSerial == serial, model.newTabOwedFrame.owesTheme else { return }
         model.newTabOwedFrame.owesTheme = false
         PagePictureJournal.note("new-tab theme-frame end by=\(how)")
+        AgentPaneThemeTrace.mark?("theme.paid by=\(how)")
         let waiting = model.newTabOwedFrame.onThemePaid
         model.newTabOwedFrame.onThemePaid = []
         for body in waiting { body() }

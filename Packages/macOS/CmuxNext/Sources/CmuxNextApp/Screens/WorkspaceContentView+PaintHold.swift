@@ -13,6 +13,8 @@ extension WorkspaceContentView: PaneFirstPaintGated {
         let scaleChanged = pendingRevealTarget.flatMap { target in explicitBackingScale.map { abs($0 - target.scale) > 0.01 } } ?? false
         let firstFrame = WorkspaceFirstFrame(of: self)
         let childNeedsRedraw = firstFrame.hasChildMismatchOrPendingReveal(targetSize: targetSize)
+        let owed = UnpaintedPages(in: self).pages.map { "\(type(of: $0)) theme=\($0.owesThemeFrame) never=\($0.neverPainted)" }
+        BenchSpans.mark("gate parked=\(isParkedOffScreen) hidden=\(isHidden) size=\(sizeChanged) child=\(childNeedsRedraw) pages=\(owed)")
         return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
     }
 

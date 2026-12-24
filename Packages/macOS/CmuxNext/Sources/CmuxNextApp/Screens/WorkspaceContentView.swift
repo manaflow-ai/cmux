@@ -39,6 +39,8 @@ final class WorkspaceContentView: LiveResizeHoldingView {
     func setParked(_ parked: Bool) {
         guard parked != isParkedOffScreen else { return }
         isParkedOffScreen = parked
+        AgentPaneThemeTrace.mark = { BenchSpans.mark($0) }
+        BenchSpans.mark("parked=\(parked)")
         if !parked { alphaValue = 1 }
         notifyParkingChange()
     }
