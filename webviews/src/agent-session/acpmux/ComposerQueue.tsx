@@ -46,7 +46,7 @@
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
 import { sameJson } from "./sameJson";
-import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { observeElementResize, createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
@@ -607,7 +607,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       current.style.maxHeight = height;
       current.style.minHeight = height;
     };
-    const observer = new (view?.ResizeObserver ?? ResizeObserver)(shrinkToRoom);
+    const observer = createSharedResizeObserver(shrinkToRoom);
     const watch = () => {
       for (const part of above()) for (const box of [part, ...part.children]) observer.observe(box);
       for (const box of [dock, main]) if (box) observer.observe(box);

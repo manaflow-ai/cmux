@@ -30,7 +30,14 @@
 set -euo pipefail
 root="${1:-$(git rev-parse --show-toplevel)}"
 exec python3 - "$root" <<'PY'
-import os, re, sys
+from __future__ import annotations
+
+import contextlib
+import multiprocessing
+import os
+import re
+import sys
+import threading
 
 root = sys.argv[1]
 
@@ -129,15 +136,54 @@ WEB_RULES = [
 ]
 WEB_EXT = (".css", ".ts", ".tsx", ".html", ".mjs", ".js")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+BLOCK_COMMENT_B = re.compile(rb"/\*.*?\*/", re.S)
+_SKIP_DIRS = frozenset(("node_modules", "generated", "dist", ".build"))
+
+
+def _strip_comment_b(match):
+    chunk = match.group(0)
+    return b"\n" * chunk.count(b"\n") if b"\n" in chunk else b""
+
+
+def _strip_comment(match):
+    chunk = match.group(0)
+    return "\n" * chunk.count("\n") if "\n" in chunk else ""
+
 
 def files(base, exts):
     top = os.path.join(root, base)
-    for dirpath, dirnames, filenames in os.walk(top):
-        dirnames[:] = [d for d in dirnames if d not in ("node_modules", "generated", "dist", ".build")]
-        for name in filenames:
-            if name.endswith(exts) and ".test." not in name:
-                path = os.path.join(dirpath, name)
-                yield os.path.relpath(path, root), path
+    if not os.path.isdir(top):
+        return
+    rel_top = os.path.relpath(top, root)
+    stack = [(top, "" if rel_top == "." else rel_top)]
+    skip_dirs = _SKIP_DIRS
+    while stack:
+        cur, rel_cur = stack.pop()
+        subdirs = []
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    rel = f"{rel_cur}/{name}" if rel_cur else name
+                    if is_dir:
+                        if name not in skip_dirs and not entry.is_symlink():
+                            subdirs.append((entry.path, rel))
+                    elif name.endswith(exts) and ".test." not in name:
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        yield rel, entry.path
+        except OSError:
+            continue
+        if subdirs:
+            stack.extend(reversed(subdirs))
+
 
 _SWIFT_RULE_NEEDLES = ("scrollerStyle", "showsIndicators", "scrollIndicators", "autohidesScrollers")
 _NEXT_SWIFT_NEEDLES = ("NSScrollView",)
@@ -147,7 +193,7 @@ _WEB_RULE_NEEDLES = ("overflow", "scrollbar")
 def scan_text(rel, text, rules, strip, needles=None):
     if strip and "/*" in text:
         # Keep line numbers: replace each comment by its newlines.
-        text = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+        text = BLOCK_COMMENT.sub(_strip_comment, text)
     if needles is not None and not any(n in text for n in needles):
         return []
     off = ALLOWED_RULES.get(rel, {})
@@ -163,14 +209,19 @@ def scan_text(rel, text, rules, strip, needles=None):
                 out.append(f"{rel}:{number}: {why}: {line.strip()}")
     return out
 
+
 # A SwiftUI ScrollView takes the shared thin scroller on its content, and a List on its rows
 # (`.thinScrollers()`); a file needs at least one per ScrollView or List. Only a file that imports SwiftUI
 # can name SwiftUI's (no CmuxNext module re-exports it), so `List(expectedMachineID:)` in a Foundation-only
 # file (AgentCLIIntentLedger's own List request) is not one.
 SWIFTUI_SCROLL = re.compile(r"(?<![A-Za-z])(?:ScrollView|List)\s*[({]")
-SWIFTUI_IMPORT = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?SwiftUI\b",
-                            re.M)
+SWIFTUI_IMPORT = re.compile(
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+"
+    r"(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?SwiftUI\b",
+    re.M,
+)
 STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+
 
 def swiftui_scrolls_text(rel, text):
     if "SwiftUI" not in text or ("ScrollView" not in text and "List" not in text):
@@ -184,35 +235,114 @@ def swiftui_scrolls_text(rel, text):
     return [f"{rel}:{number}: a SwiftUI ScrollView or List without .thinScrollers(): {lines[number - 1].strip()}"
             for number in scrolls]
 
-problems = []
-_ANY_SWIFT_BYTE_NEEDLES = (b"scrollerStyle", b"showsIndicators", b"scrollIndicators", b"autohidesScrollers")
-_ANY_NEXT_BYTE_NEEDLES = _ANY_SWIFT_BYTE_NEEDLES + (b"NSScrollView", b"SwiftUI")
-_ANY_WEB_BYTE_NEEDLES = (b"overflow", b"scrollbar", b"/*")
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+_SCROLLBAR_WORK = []
+
+
+def _scan_scrollbars_slice(bounds):
+    start, end = bounds
+    work = _SCROLLBAR_WORK
+    out = []
+    for idx in range(start, end):
+        mode, rel, path = work[idx]
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        if mode == 2:
+            has_ov_sb = b"overflow" in raw or b"scrollbar" in raw
+            if not has_ov_sb:
+                if b"/*" not in raw or b"*/" not in raw:
+                    continue
+                stripped_b = BLOCK_COMMENT_B.sub(_strip_comment_b, raw)
+                if b"overflow" not in stripped_b and b"scrollbar" not in stripped_b:
+                    continue
+                if raw.isascii():
+                    out.extend(scan_text(rel, stripped_b.decode("ascii"), WEB_RULES, strip=False, needles=None))
+                    continue
+            text = raw.decode("utf-8", errors="replace")
+            if b"/*" in raw:
+                out.extend(scan_text(rel, text, WEB_RULES, strip=True, needles=_WEB_RULE_NEEDLES))
+            else:
+                out.extend(scan_text(rel, text, WEB_RULES, strip=False, needles=None))
+        elif mode == 1:
+            has_swift = (
+                b"scrollerStyle" in raw
+                or b"showsIndicators" in raw
+                or b"scrollIndicators" in raw
+                or b"autohidesScrollers" in raw
+            )
+            has_swiftui = b"SwiftUI" in raw and (b"ScrollView" in raw or b"List" in raw)
+            has_next = b"NSScrollView" in raw
+            if not (has_swift or has_swiftui or has_next):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if has_swift:
+                out.extend(scan_text(rel, text, SWIFT_RULES, strip=False, needles=None))
+            if has_swiftui:
+                out.extend(swiftui_scrolls_text(rel, text))
+            if has_next:
+                out.extend(scan_text(rel, text, NEXT_SWIFT_RULES, strip=False, needles=None))
+        else:
+            if (
+                b"scrollerStyle" not in raw
+                and b"showsIndicators" not in raw
+                and b"scrollIndicators" not in raw
+                and b"autohidesScrollers" not in raw
+            ):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            out.extend(scan_text(rel, text, SWIFT_RULES, strip=False, needles=None))
+    return out
+
+
+work_items = []
 for base in SWIFT_ROOTS:
-    is_next = base == "Packages/macOS/CmuxNext/Sources"
-    byte_needles = _ANY_NEXT_BYTE_NEEDLES if is_next else _ANY_SWIFT_BYTE_NEEDLES
+    mode = 1 if base == "Packages/macOS/CmuxNext/Sources" else 0
     for rel, path in files(base, (".swift",)):
-        if rel in ALLOWED:
-            continue
-        with open(path, "rb") as fh:
-            raw = fh.read()
-        if not any(n in raw for n in byte_needles):
-            continue
-        text = raw.decode("utf-8", errors="replace")
-        problems += scan_text(rel, text, SWIFT_RULES, strip=False, needles=_SWIFT_RULE_NEEDLES)
-        if is_next:
-            problems += swiftui_scrolls_text(rel, text)
-            problems += scan_text(rel, text, NEXT_SWIFT_RULES, strip=False, needles=_NEXT_SWIFT_NEEDLES)
+        if rel not in ALLOWED:
+            work_items.append((mode, rel, path))
 for base in WEB_ROOTS:
     for rel, path in files(base, WEB_EXT):
-        if rel in ALLOWED:
-            continue
-        with open(path, "rb") as fh:
-            raw = fh.read()
-        if not any(n in raw for n in _ANY_WEB_BYTE_NEEDLES):
-            continue
-        text = raw.decode("utf-8", errors="replace")
-        problems += scan_text(rel, text, WEB_RULES, strip=True, needles=_WEB_RULE_NEEDLES)
+        if rel not in ALLOWED:
+            work_items.append((2, rel, path))
+
+_SCROLLBAR_WORK = work_items
+problems = []
+n_items = len(work_items)
+workers = min(os.cpu_count() or 1, 8)
+if (
+    n_items >= 256
+    and workers >= 2
+    and threading.active_count() == 1
+    and getattr(sys.modules.get(__name__), "_scan_scrollbars_slice", None) is _scan_scrollbars_slice
+):
+    chunk_size = max(128, (n_items + workers * 2 - 1) // (workers * 2))
+    slices = [(i, min(i + chunk_size, n_items)) for i in range(0, n_items, chunk_size)]
+    try:
+        with _managed_fork_pool(workers) as pool:
+            for batch in pool.map(_scan_scrollbars_slice, slices):
+                if batch:
+                    problems.extend(batch)
+    except (OSError, ValueError):
+        problems = _scan_scrollbars_slice((0, n_items))
+else:
+    problems = _scan_scrollbars_slice((0, n_items))
 
 warn_max = int(os.environ.get("SCROLLBARS_WARN_MAX") or 0)
 if problems and len(problems) <= warn_max:
