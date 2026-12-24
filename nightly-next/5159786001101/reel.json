@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "build": "5159786001101",
+  "notes": "notes/5159786001101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88388,
+      "title": "cmux-tui: avoid UTF-8 char-boundary panic in key_broker::parse_ttl",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88388/hv-680bd79e2776-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88387,
+      "title": "fix(ci): sync mobile-api.cmux.dev in hosts.txt and seed cmux_cloud_api::me_flags egress test",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88387/hv-0507598824cd-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88406,
+      "title": "test(slow request log): the rotation test no longer times out on a loaded Mac",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88404,
+      "title": "cmux-tui: avoid UTF-8 char-boundary panic in key_broker::local::parse::parse_duration",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88378,
+      "title": "fix(perf): the scroll drive ends on its speed times its time",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88378/hv-34b436b0d869-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88359,
+      "title": "test(cmux-next): the quit's state-file steps run on a clock that does not move",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88389,
+      "title": "ci(cmux-next): the base tier's daemon tests ask for a machine by size",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88356,
+      "title": "test(cmux-next): expectations and fixtures follow what shipped",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88272,
+      "title": "Watchdog: a busy hang inside a nested run loop is reported once (swift test base red)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88272/hv-5bba4ee1bee1-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88368,
+      "title": "perf(cmux-next): a page's title or history change does not repaint the browser toolbar",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88360,
+      "title": "fix(cmux-next): the launch's layout times include what each view's layout() does",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88360/hv-47ed7d7e71ac-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88357,
+      "title": "fix(cmux-next): two right-click menus drop AppKit's own rows",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88358,
+      "title": "fix(cmux-next): a Chromium fork without the see-through switch is never sent it",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88381,
+      "title": "fix(acpmux): document 4 short-timeout constants to clear base-branch ratchet debt",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88381/hv-e96dec264052-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88322,
+      "title": "Onboarding: classic's saves and the setup page's state are read off the main thread",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88322/hv-de2ad72edb98-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
