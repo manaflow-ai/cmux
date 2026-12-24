@@ -72,7 +72,7 @@ public final class BackdropImageStore {
     /// however fast the desktop changes and however many windows ask.
     private var retiredDesktopLoads: Task<Void, Never>?
 
-    private struct Key: Hashable {
+    struct Key: Hashable {
         let id: String
         let texture: BackdropTexture
         /// Drawn for the Desktop Wallpaper (each screen's picture, movie or frame, ``DesktopShown``):
