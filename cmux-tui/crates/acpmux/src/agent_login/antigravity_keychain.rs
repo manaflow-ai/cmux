@@ -81,40 +81,6 @@ pub(crate) fn email(store: &Path) -> Option<String> {
     })
 }
 
-// Keep the shard-gated macOS test visible as a standalone test item.
-#[cfg(all(test, target_os = "macos"))]
-#[cfg(acpmux_tests_rest)]
-#[test]
-fn antigravity_private_keychain_only_login_and_disconnect() {
-    let root = tempfile::tempdir().unwrap();
-    let store = root.path().join("accounts/antigravity-2");
-    let other = root.path().join("accounts/antigravity-3");
-    let person = root.path().join("person");
-    for path in [&store, &other] {
-        let home = super::antigravity_home::prepare(path, &person, true).unwrap();
-        let (_, file) = location(path).unwrap();
-        assert!(!present(path));
-        assert!(
-            Command::new("/usr/bin/security")
-                .args([
-                    "add-generic-password",
-                    "-s",
-                    "gemini",
-                    "-a",
-                    "antigravity",
-                    "-w",
-                    "fixture"
-                ])
-                .arg(file)
-                .env("HOME", home)
-                .status_within(Duration::from_secs(3))
-                .unwrap()
-                .success()
-        );
-        assert!(super::signed_in_at(super::Agent::Antigravity, path));
-    }
-    super::antigravity::sign_out_in(&super::Cli::default(), Some(&store)).unwrap();
-    assert!(!super::signed_in_at(super::Agent::Antigravity, &store));
-    assert!(present(&other));
-    assert!(!present(&person.join(".gemini")));
-}
+#[cfg(all(test, target_os = "macos", acpmux_tests_rest))]
+#[path = "antigravity_keychain_tests.rs"]
+mod tests;
