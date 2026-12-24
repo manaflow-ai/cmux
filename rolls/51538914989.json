@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51538914989",
+  "recorded_at": "2026-12-24T07:58:46Z",
+  "reason": "cmux-tui b39d1a51880d changes the image's cmux-tui (pinned 9cdb68e1599d)",
+  "dry_run": false,
+  "cmux_tui": "b39d1a51880dc12384e4af18dc6aaba12262e09b",
+  "fixes": [
+    {
+      "sha": "7a6d4e450fa29d419b22af2d65e7ea62e7927082",
+      "mergedAt": "2026-12-23T23:10:08-08:00",
+      "subject": "fix(acpmux): prevent null _meta.acpmux.route from masking top-level route (#88264)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T07:58:46Z",
+    "snapshot_id": "sh-d03cee00c9de46bb945e629fdecf3df0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51538914989): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "92fa4dde83666f9e825bbae2a4ce387945b15b44",
+    "image": "cloud-native-auto-b39d1a51-51538914989-1",
+    "revision": "ci-51538914989-1",
+    "at": "2026-12-24T07:58:46Z"
+  },
+  "rolled_back": false
+}
