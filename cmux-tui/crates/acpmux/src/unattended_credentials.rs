@@ -35,15 +35,8 @@ pub const GUARD: &[(&str, &str)] = &[
     ("AWS_EC2_METADATA_DISABLED", "true"),
 ];
 
-/// What every unattended run sets regardless of provider: never open a browser
-/// OAuth tab on its own. Without `NO_BROWSER=true`, Gemini CLI in ACP mode
-/// skips its consent prompt and opens Google's OAuth page in the system browser
-/// whenever cached credentials are missing, expired, or rejected.
-pub const NO_BROWSER_GUARD: &[(&str, &str)] =
-    &[("NO_BROWSER", "true"), ("NO_OPEN_BROWSER", "1"), ("CODEROUTER_NO_BROWSER", "1")];
-
 /// `env` (a harness's own) for a run nobody asked to sign in: with [`GUARD`]
-/// added unless the person picked AWS for it, and [`NO_BROWSER_GUARD`] always.
+/// added unless the person picked AWS for it.
 pub fn guarded(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     guarded_with(env, |key| std::env::var(key).ok().or_else(|| crate::login_env::var(key)))
 }
@@ -63,36 +56,7 @@ pub fn guarded_with(
             out.insert((*key).to_owned(), (*value).to_owned());
         }
     }
-    for (key, value) in NO_BROWSER_GUARD {
-        out.insert((*key).to_owned(), (*value).to_owned());
-    }
     out
-}
-
-/// Suppresses unsolicited interactive browser OAuth launches on headless child
-/// processes built by `agent/command.rs`: non-session probes set every entry in
-/// [`NO_BROWSER_GUARD`], while live headless ACP sessions for Gemini CLI and
-/// Cursor suppress their out-of-band browser launches (explicit user sign-in
-/// runs separately through `agent_login`).
-pub(crate) fn apply_headless_browser_guard(
-    cmd: &mut tokio::process::Command,
-    kind: crate::config::HarnessKind,
-    family: &str,
-    base: &str,
-    is_probe: bool,
-) {
-    if is_probe {
-        for (key, value) in NO_BROWSER_GUARD {
-            cmd.env(key, value);
-        }
-    } else if kind == crate::config::HarnessKind::Acp {
-        if family == "gemini" || base == "gemini" {
-            cmd.env("NO_BROWSER", "true");
-        }
-        if family == "cursor" || base == "cursor" {
-            cmd.env("NO_OPEN_BROWSER", "1");
-        }
-    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
