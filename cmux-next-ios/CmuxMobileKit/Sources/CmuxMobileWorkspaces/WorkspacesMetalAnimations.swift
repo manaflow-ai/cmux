@@ -13,6 +13,14 @@ import UIKit
 final class WorkspacesMetalAnimations {
     /// Over the drawing and under the list's scroll view (its hosted views, a swiped row, the rename field).
     let overlay = UIView()
+    /// The lifted row's own spinner and shimmer, over `overlay`: a lifted row covers the other rows' (`liftMask`).
+    let liftedOverlay = UIView()
+    /// While a row is lifted, `overlay`'s mask: whole but for the lifted row's shape, where only what shows through
+    /// the lifted row shows (`1 - opacity`), as the UIKit list's drag preview covers the cells' spinners and shimmers
+    /// under it. Over the drawing, the other rows' shimmers swept across the lifted row (into-group at 08fbbd85).
+    let liftMask = CALayer()
+    private let maskAround = CAShapeLayer()
+    private let maskUnder = CAShapeLayer()
     private var spinners: [String: CmuxSpinnerView] = [:]
     private var spareSpinners: [CmuxSpinnerView] = []
     private var shimmers: [String: ShimmerHighlightView] = [:]
@@ -24,6 +32,14 @@ final class WorkspacesMetalAnimations {
         overlay.isUserInteractionEnabled = false
         overlay.accessibilityElementsHidden = true
         overlay.clipsToBounds = true
+        liftedOverlay.isUserInteractionEnabled = false
+        liftedOverlay.accessibilityElementsHidden = true
+        liftedOverlay.clipsToBounds = true
+        maskAround.fillRule = .evenOdd
+        for layer in [maskAround, maskUnder] {
+            layer.fillColor = UIColor.black.cgColor
+            liftMask.addSublayer(layer)
+        }
     }
 
     /// The spinners and shimmers showing now, by row (tests).
@@ -34,6 +50,34 @@ final class WorkspacesMetalAnimations {
         overlay.frame = list.bounds
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         list.insertSubview(overlay, belowSubview: list.scrollView)
+        liftedOverlay.frame = list.bounds
+        liftedOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        list.insertSubview(liftedOverlay, aboveSubview: overlay)
+    }
+
+    /// The lifted row's shape as `frame` draws it (its scale, its corners), in list points; nil: no row is lifted.
+    static func liftedShape(_ frame: ListFrame) -> (rect: CGRect, radius: CGFloat, opacity: CGFloat)? {
+        guard let row = frame.rows.first(where: \.isLifted) else { return nil }
+        return (box(CGRect(origin: .zero, size: row.frame.size), in: row), WorkspacesMetalPresenter.liftCorner * row.scale,
+                row.opacity)
+    }
+
+    private func coverLifted(_ frame: ListFrame) {
+        guard let (rect, radius, opacity) = Self.liftedShape(frame) else {
+            overlay.layer.mask = nil
+            return
+        }
+        let bounds = overlay.bounds
+        let card = UIBezierPath(roundedRect: rect, cornerRadius: radius)
+        let around = UIBezierPath(rect: bounds)
+        around.append(card)
+        liftMask.frame = bounds
+        maskAround.frame = bounds
+        maskUnder.frame = bounds
+        maskAround.path = around.cgPath
+        maskUnder.path = card.cgPath
+        maskUnder.opacity = Float(max(0, 1 - opacity))
+        if overlay.layer.mask !== liftMask { overlay.layer.mask = liftMask }
     }
 
     /// Where `display` asks for a spinner (`WorkspacesMetalPresenter.spinnerTag`), in row points; nil: none.
@@ -54,12 +98,14 @@ final class WorkspacesMetalAnimations {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        coverLifted(frame)
         var spun: Set<String> = []
         var swept: Set<String> = []
         for row in frame.rows {
             if let mark = Self.mark(in: row.display), !spun.contains(row.id) {
                 let view = spinners[row.id] ?? takeSpinner()
                 spinners[row.id] = view
+                host(view, lifted: row.isLifted)
                 view.frame = Self.box(mark, in: row)
                 view.alpha = row.opacity * (row.overrides[WorkspacesMetalPresenter.spinnerTag]?.opacity ?? 1)
                 spun.insert(row.id)
@@ -69,6 +115,7 @@ final class WorkspacesMetalAnimations {
                let text = model.lineRest {
                 let view = shimmers[row.id] ?? takeShimmer()
                 shimmers[row.id] = view
+                host(view, lifted: row.isLifted)
                 let lines = max(1, Int((line.height / lineFont.lineHeight).rounded()))
                 view.configure(text: text, font: lineFont, lines: lines)
                 // Bounds kept through a lift's scale (a new size starts the sweep again).
@@ -99,6 +146,12 @@ final class WorkspacesMetalAnimations {
                              y: frame.midY + (row.origin.y + rect.midY - frame.midY) * row.scale)
         let size = CGSize(width: rect.width * row.scale, height: rect.height * row.scale)
         return CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// A lifted row's views go over the mask with it; every other row's under it.
+    private func host(_ view: UIView, lifted: Bool) {
+        let host = lifted ? liftedOverlay : overlay
+        if view.superview !== host { host.addSubview(view) }
     }
 
     private func takeSpinner() -> CmuxSpinnerView {

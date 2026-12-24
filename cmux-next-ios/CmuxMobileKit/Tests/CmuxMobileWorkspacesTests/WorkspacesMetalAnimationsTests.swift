@@ -80,5 +80,65 @@ import UIKit
         #expect(controller.animations.shownSpinners.isEmpty)
         #expect(controller.animations.shownShimmers.isEmpty)
     }
+
+    /// A lifted row covers the spinners and shimmers of the rows under it, as the UIKit list's drag preview covers its
+    /// cells': over the drawing, a working row's shimmer swept across the lifted row (into-group at 08fbbd85, 21 frames
+    /// of text over text where the UIKit list had 5). Under the lifted row's shape only what shows through it shows.
+    @Test func aLiftedRowCoversTheSpinnersAndShimmersUnderIt() throws {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let screen = UIViewController()
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) }, menu: { _, _ in nil }, swipe: { _, _ in nil }, refresh: nil)
+        let list = try #require(controller.list)
+        let working = WorkspacesListModel.rowID("w0"), lifted = WorkspacesListModel.rowID("w2")
+        controller.update(model: model(working: true, version: 1), actions: actions, animated: false, membershipKey: 0)
+        view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        let font = controller.presenter.type(list.engine.appearance.contentSizeCategory).subheadline
+        let engine = list.engine
+        let w0 = try #require(controller.cellFrame(of: working))
+        let w2 = try #require(controller.cellFrame(of: lifted))
+        controller.animations.place(engine.frame(at: engine.now), lineFont: font)
+        #expect(controller.animations.overlay.layer.mask == nil, "nothing lifted, nothing covered")
+
+        #expect(engine.beginDrag(rowID: lifted, at: CGPoint(x: w2.midX, y: w2.midY)))
+        _ = engine.moveDrag(to: CGPoint(x: w2.midX, y: w0.midY))
+        let frame = engine.frame(at: engine.now + 1)
+        controller.animations.place(frame, lineFont: font)
+        let shape = try #require(WorkspacesMetalAnimations.liftedShape(frame))
+        let row = try #require(frame.rows.first(where: \.isLifted))
+        let spinner = try #require(controller.animations.shownSpinners[working])
+        let shimmer = try #require(controller.animations.shownShimmers[working])
+        #expect(shape.rect.intersects(spinner) && shape.rect.intersects(shimmer), "\(shape.rect) \(spinner) \(shimmer)")
+        #expect(abs(shape.radius - WorkspacesMetalPresenter.liftCorner * row.scale) < 0.001)
+        let animations = controller.animations
+        #expect(animations.overlay.layer.mask === animations.liftMask)
+        let layers = (animations.liftMask.sublayers ?? []).compactMap { $0 as? CAShapeLayer }
+        #expect(layers.count == 2)
+        // Around the lifted row the views show whole; under it, as much as shows through the lifted row.
+        let around = try #require(layers.first { $0.fillRule == .evenOdd })
+        let under = try #require(layers.first { $0.fillRule != .evenOdd })
+        #expect(around.path?.contains(CGPoint(x: shape.rect.midX, y: shape.rect.midY), using: .evenOdd) == false)
+        #expect(around.path?.contains(CGPoint(x: 4, y: shape.rect.maxY + 40), using: .evenOdd) == true)
+        let box = try #require(under.path?.boundingBox)
+        #expect(abs(box.minY - shape.rect.minY) < 0.01 && abs(box.height - shape.rect.height) < 0.01)
+        #expect(abs(CGFloat(under.opacity) - (1 - row.opacity)) < 0.001)
+
+        engine.endDrag(drop: false)
+        controller.animations.place(engine.frame(at: engine.now + 1), lineFont: font)
+        #expect(controller.animations.overlay.layer.mask == nil, "the drop uncovers them")
+    }
 }
 #endif
