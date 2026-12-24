@@ -13,7 +13,9 @@ use serde_json::Value;
 
 use super::{PathRole, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record, read_whole_json};
+use memchr::memmem;
+
+use crate::lines::{OpenedSession, fold_lines, read_whole_json};
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::text::{prompt_text, title_line};
@@ -115,13 +117,14 @@ pub(super) fn read(
         let entry = read_typescript_rollout(path, entry)?;
         return Ok(FileRead { entry, state: whole });
     }
-    let first = read_first_record(path)?;
+    let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
+    let first = session.first_record()?;
     // Rollouts before rust-v0.32.0 have no RolloutLine wrapper: line 1 is
     // `{"id","timestamp","instructions"}` and then bare response items.
     let wrapped = first.as_ref().is_some_and(|record| record.get("payload").is_some());
     if let Some(meta) = first.as_ref().filter(|record| record_type(record) == Some("session_meta"))
     {
-        let payload = &meta["payload"];
+        let payload = meta.get("payload").unwrap_or(&Value::Null);
         if is_subagent(payload) {
             return Ok(FileRead { entry: None, state: whole });
         }
@@ -138,10 +141,13 @@ pub(super) fn read(
     {
         id.clone_into(&mut entry.session_id);
     }
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let user_message_finder = memmem::Finder::new(br#""type":"user_message""#);
+    let user_text_finder = memmem::Finder::new(br#""user.text""#);
+    let role_user_finder = memmem::Finder::new(br#""role":"user""#);
+    let offset = session.fold_from(from, |line| {
         if wrapped {
-            if contains(line, br#""type":"user_message""#) {
+            if user_message_finder.find(line).is_some() {
                 tally.messages += 1;
                 if tally.first_prompt.is_none() {
                     let record: Option<Value> = serde_json::from_slice(line).ok();
@@ -150,13 +156,13 @@ pub(super) fn read(
                         .and_then(|record| record.pointer("/payload/message"))
                         .and_then(request_text);
                 }
-            } else if contains(line, br#""user.text""#)
+            } else if user_text_finder.find(line).is_some()
                 && let Some(prompt) = typed_prompt(line)
             {
                 tally.messages += 1;
                 tally.first_prompt.get_or_insert(prompt);
             }
-        } else if contains(line, br#""role":"user""#) {
+        } else if role_user_finder.find(line).is_some() {
             let Ok(item) = serde_json::from_slice::<Value>(line) else { return };
             if item.get("type").and_then(Value::as_str) != Some("message") {
                 return;
@@ -177,7 +183,7 @@ pub(super) fn read(
     if entry.cwd.is_none() {
         entry.cwd.clone_from(&tally.cwd);
     }
-    let state = FileState::folded(path, stamp, offset, tally);
+    let state = session.folded_state(stamp, offset, tally);
     Ok(FileRead { entry: (!entry.session_id.is_empty()).then_some(entry), state })
 }
 
