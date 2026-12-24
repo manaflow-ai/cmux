@@ -766,6 +766,19 @@ class ExcusedMarkerTest(unittest.TestCase):
         self.assertNotIn("LEAKED=", out)
         self.assertFalse(excused.exists())
 
+    def test_nul_bytes_in_base_or_head_log_still_compare_failed_lines(self):
+        # GNU grep without -a treats any log containing a NUL byte as binary and drops every FAILED line.
+        base_out = "setup chatter \x00 binary\nFAILED: tests/test_shared.py (exit 1)\n"
+        head_out = "FAILED: tests/test_shared.py (exit 1)\n"
+        rc, out, excused = self.run_case(base_out, head_out)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(excused.is_file(), out)
+        # A genuine new failure on head is still caught even when both logs carry NUL bytes.
+        head_extra = "chatter \x00\nFAILED: tests/test_shared.py (exit 1)\nFAILED: tests/test_new_own.py (exit 1)\n"
+        rc2, out2, excused2 = self.run_case(base_out, head_extra)
+        self.assertNotEqual(rc2, 0, out2)
+        self.assertFalse(excused2.exists())
+
 
 class OptOutsTest(unittest.TestCase):
     def test_every_opt_out_in_the_step_table_and_scripts_names_its_reason(self):

@@ -53,16 +53,17 @@ red_lines() {
   # from a passing test (e.g. a unit test asserting on synthetic "FAILED ... (exit 1)" lines) is never
   # scraped as a failure identity.
   filtered="$(mktemp)"
-  awk '
+  # Strip NUL bytes so GNU grep/mawk never classify a test log as binary and silently drop FAILED lines.
+  tr -d '\000' < "$f" | awk '
     /^==> [^ ]+ ok in [0-9.]+s$/ { skip=1; next }
     /^==> [^ ]+ FAILED \(exit -?[0-9]+\) in [0-9.]+s$/ || /^==> [0-9]+ tests? in [0-9.]+s / { skip=0 }
     !skip { print }
-  ' "$f" > "$filtered"
-  if grep -q -E '^red: ' "$filtered"; then
-    pick() { grep -E '^red: ' "$filtered" | sed -E 's/^red: //'; }
-  elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$filtered"; then
+  ' > "$filtered"
+  if grep -a -q -E '^red: ' "$filtered"; then
+    pick() { grep -a -E '^red: ' "$filtered" | sed -E 's/^red: //'; }
+  elif grep -a -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$filtered"; then
     pick() {
-      grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$filtered" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^((FAIL|ERROR): )[0-9]+ /\1N /'
+      grep -a -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$filtered" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^((FAIL|ERROR): )[0-9]+ /\1N /'
       # A checker's count summary ("FAIL: 2 runner guard check(s) failed:") is no identity: its leading count is
       # masked, so a change that fixes one of the base's two reds reads the same line, while each failure's own
       # line still compares. cmux#76370 (2026-12-13, land-gates job ce4692967fafd79b) fixed one of two base reds of
@@ -88,7 +89,7 @@ red_lines() {
     }
   else
     mask=masknum
-    pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$filtered"; }
+    pick() { grep -a -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$filtered"; }
   fi
   pick | sed -E \
     -e $'s/\\x1b\\[[0-9;]*[A-Za-z]//g' \
@@ -171,7 +172,7 @@ clean_output() {
   [[ -z "$checkpoint" ]] || rm -f "$checkpoint" "$checkpoint.part"
 }
 complete_red_head() {
-  grep -Eq '^==> [0-9]+ tests in [0-9.]+s \(jobs=[0-9]+, serial=[0-9]+\); [1-9][0-9]* failed$' "$out"
+  grep -a -Eq '^==> [0-9]+ tests in [0-9.]+s \(jobs=[0-9]+, serial=[0-9]+\); [1-9][0-9]* failed$' "$out"
 }
 trap clean_output EXIT
 save_head=false
@@ -351,7 +352,7 @@ recheck_alone() {
   # Every file must have run (a header for it), and the recheck must have ended on its own.
   if (( ${#rbound[@]} )) && (( rc2 == 124 || rc2 == 137 )); then rm -f "$paths_file" "$recheck_out"; return 0; fi
   while IFS= read -r file; do
-    grep -Eq "^==> ${file//./\\.} (ok|FAILED)" "$recheck_out" || { rm -f "$paths_file" "$recheck_out"; return 0; }
+    grep -a -Eq "^==> ${file//./\\.} (ok|FAILED)" "$recheck_out" || { rm -f "$paths_file" "$recheck_out"; return 0; }
   done < "$paths_file"
   # A recheck that exited 0 has no failure line to compare (new_reds would fall back to free text): all passed alone.
   if (( rc2 == 0 )); then added=; else added="$(new_reds "$recheck_out" "$base_cmp_root" "$base_cmp_src" "$base_cmp_timings")"; fi
@@ -506,12 +507,12 @@ else
   # cmuxterm-hq run 49228227946): the base replay crashed on `git diff HEAD^1...HEAD` (exit 128, a base tree with no
   # HEAD^1) and tests/test_ci_signing_secrets_need_release_environment.py, red on the base with the same 11 lines,
   # read as the change's red.
-  if "$python_reader" && (( base_rc != 0 )) && ! grep -Eq '^==> [0-9]+ tests? in ' "$base_out"; then
+  if "$python_reader" && (( base_rc != 0 )) && ! grep -a -Eq '^==> [0-9]+ tests? in ' "$base_out"; then
     base_unknown "ended (exit $base_rc) before its test runner reported: a crash, not a verdict"
   fi
   if [[ -n "$base_cache_key" && "${CMUX_NEW_RED_ONLY_BASE_CACHE:-1}" != 0 && -f "$here/new_red_only_base_cache.py" ]] &&
       (( base_tee_rc == 0 && base_rc >= 0 && base_rc < 128 && base_rc != 124 )); then
-    if ! "$python_reader" || ! grep -q '^not run (past the budget): ' "$base_out"; then
+    if ! "$python_reader" || ! grep -a -q '^not run (past the budget): ' "$base_out"; then
       base_reds_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-breds.XXXXXX")"
       if (( base_rc == 0 )) || [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]] || red_lines "$base_out" "$tree" > "$base_reds_file"; then
         python3 -I "$here/new_red_only_base_cache.py" put \
