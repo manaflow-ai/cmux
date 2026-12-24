@@ -61,24 +61,6 @@ fn seal(
         .chain(lines.iter().copied()))
 }
 
-/// Default [`Store::text_entries`] projection over `scan_kinds` (streams without buffering all
-/// entries).
-pub(super) fn project_from_store<S: Store + ?Sized>(
-    store: &S,
-    id: &str,
-    visit: &mut dyn FnMut(Entry),
-) -> Result<()> {
-    crate::session_search::project_records(
-        |feed| {
-            store.scan_kinds(id, KINDS, &mut |rec| {
-                feed(rec);
-                true
-            })
-        },
-        visit,
-    )
-}
-
 /// Whether a log line may hold a message: its kind is one of [`KINDS`], or its head does not say.
 pub(super) fn wanted(line: &[u8]) -> bool {
     record_kind(line).is_none_or(|kind| KINDS.iter().any(|k| k.as_bytes() == kind))
@@ -101,47 +83,6 @@ impl LocalStore {
         if let Some((_, entry)) = incoming {
             visit(entry);
         }
-        Ok(())
-    }
-
-    /// [`Store::stream_text_entries`]: streams every segment's messages without materializing
-    /// all entries in memory or writing throwaway `search-index/` files (cold archiving deletes
-    /// `search-index/` right after committing).
-    pub(super) fn stream_text_entries_in(
-        &self,
-        id: &str,
-        visit: &mut dyn FnMut(Entry),
-    ) -> Result<()> {
-        let mut projector = Projector::default();
-        let mut line = Vec::new();
-        for (_, path) in self.segments(id)? {
-            let file = super::cold_segments::open_segment(&path)?;
-            let mut reader = BufReader::with_capacity(64 * 1024, file);
-            loop {
-                line.clear();
-                if reader.read_until(b'\n', &mut line)? == 0 {
-                    break;
-                }
-                // A line still being written ends the read, matching `text_segment`.
-                if !line.ends_with(b"\n") {
-                    break;
-                }
-                if wanted(&line)
-                    && let Ok(rec) = parse_record(&line)
-                {
-                    projector.feed(&rec);
-                    let ready = projector
-                        .entries
-                        .len()
-                        .saturating_sub(usize::from(projector.open.is_some()));
-                    projector.entries.drain(..ready).for_each(&mut *visit);
-                }
-                if line.capacity() > 256 * 1024 {
-                    line.shrink_to(64 * 1024);
-                }
-            }
-        }
-        projector.entries.into_iter().for_each(visit);
         Ok(())
     }
 

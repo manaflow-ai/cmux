@@ -645,3 +645,42 @@ async fn cold_archive_releases_session_log_caches() {
     assert!(session.prompt_index.lock().unwrap().is_none(), "prompt_index cleared");
     hub.shutdown_all().await;
 }
+
+/// Streaming preview extraction via `scan_matching` + `project_records` matches `text_entries`
+/// and writes no throwaway `search-index/` directory before `commit_cold`.
+#[tokio::test]
+async fn cold_archive_preview_streams_without_writing_search_index() {
+    let root =
+        Root(std::env::temp_dir().join(format!("acpmux-cold-stream-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "stream", 2, 6);
+        store.flush().unwrap();
+    }
+    let (_, hub) = open(&root.0);
+    hub.load_logs();
+
+    let mut streamed = Vec::new();
+    crate::session_search::project_records(
+        |feed| {
+            hub.store.scan_matching("stream", 0, &preview_line_may_match, &mut |rec| {
+                feed(rec);
+                true
+            })
+        },
+        &mut |entry| streamed.push(entry),
+    )
+    .unwrap();
+    let search_index_dir = root.0.join("sessions").join("stream").join("search-index");
+    assert!(
+        !search_index_dir.exists(),
+        "streaming cold-archive preview must not create search-index/"
+    );
+
+    let mut indexed = Vec::new();
+    hub.store.text_entries("stream", &mut |entry| indexed.push(entry)).unwrap();
+    assert_eq!(streamed, indexed);
+    hub.shutdown_all().await;
+}

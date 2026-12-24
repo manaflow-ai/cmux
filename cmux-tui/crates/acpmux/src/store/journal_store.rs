@@ -1006,14 +1006,6 @@ impl Store for JournalStore {
     ) -> Result<()> {
         self.inner.fenced(id, || Store::text_entries(&self.inner.local, id, visit))
     }
-
-    fn stream_text_entries(
-        &self,
-        id: &str,
-        visit: &mut dyn FnMut(crate::session_search::Entry),
-    ) -> Result<()> {
-        self.inner.fenced(id, || Store::stream_text_entries(&self.inner.local, id, visit))
-    }
     fn scan_kinds_after(
         &self,
         id: &str,

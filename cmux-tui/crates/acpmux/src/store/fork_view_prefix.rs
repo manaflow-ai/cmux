@@ -443,22 +443,3 @@ impl ForkView {
         )
     }
 }
-
-impl ForkView {
-    pub(super) fn fork_text_entries(
-        &self,
-        id: &str,
-        stream_only: bool,
-        visit: &mut dyn FnMut(crate::session_search::Entry),
-    ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
-            return if stream_only {
-                self.inner.stream_text_entries(id, visit)
-            } else {
-                self.inner.text_entries(id, visit)
-            };
-        }
-        super::text_index::project_from_store(self, id, visit)
-    }
-}

@@ -678,15 +678,13 @@ pub trait Store: Send + Sync {
         id: &str,
         visit: &mut dyn FnMut(crate::session_search::Entry),
     ) -> Result<()> {
-        text_index::project_from_store(self, id, visit)
-    }
-    /// [`Self::text_entries`] streamed without writing `search-index/` files (for cold archiving).
-    fn stream_text_entries(
-        &self,
-        id: &str,
-        visit: &mut dyn FnMut(crate::session_search::Entry),
-    ) -> Result<()> {
-        self.text_entries(id, visit)
+        let mut projector = crate::session_search::Projector::default();
+        self.scan_kinds(id, crate::session_search::KINDS, &mut |rec| {
+            projector.feed(&rec);
+            true
+        })?;
+        projector.entries.into_iter().for_each(visit);
+        Ok(())
     }
     /// Make every appended record durable (called on shutdown).
     fn flush(&self) -> Result<()> {
@@ -1896,14 +1894,6 @@ impl Store for LocalStore {
         visit: &mut dyn FnMut(crate::session_search::Entry),
     ) -> Result<()> {
         self.text_entries_in(id, visit)
-    }
-
-    fn stream_text_entries(
-        &self,
-        id: &str,
-        visit: &mut dyn FnMut(crate::session_search::Entry),
-    ) -> Result<()> {
-        self.stream_text_entries_in(id, visit)
     }
 
     fn search_records(&self, id: &str, visit: &mut dyn FnMut(EventRecord)) -> Result<()> {

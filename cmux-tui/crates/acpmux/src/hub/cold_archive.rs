@@ -184,6 +184,22 @@ fn auto_after_now() -> Option<std::time::Duration> {
     }
 }
 
+/// Fast conservative byte filter for `Store::scan_matching` when building a cold-archive preview:
+/// skips non-message records before JSON parsing and avoids writing throwaway `search-index/`
+/// files that `commit_cold` would immediately delete.
+fn preview_line_may_match(line: &[u8]) -> bool {
+    if let Some(pos) = memchr::memmem::find(line, b"\"kind\":\"")
+        && let Some(rest) = line.get(pos + 8..)
+        && let Some(end) = memchr::memchr(b'"', rest)
+        && let Some(kind) = rest.get(..end)
+    {
+        return crate::session_search::KINDS.iter().any(|k| k.as_bytes() == kind);
+    }
+    crate::session_search::KINDS
+        .iter()
+        .any(|kind| memchr::memmem::find(line, kind.as_bytes()).is_some())
+}
+
 /// A preview's messages: each of `entries` (the log's last ones) cut to [`PREVIEW_CHARS`].
 fn preview_messages(
     entries: impl IntoIterator<Item = crate::session_search::Entry>,
@@ -268,13 +284,26 @@ impl Hub {
             || -> Result<(u64, Vec<PreviewMessage>, crate::store::StagedCold), &'static str> {
                 let mut count = 0u64;
                 let mut entries = std::collections::VecDeque::with_capacity(PREVIEW_MESSAGES + 1);
-                let read = self.store.stream_text_entries(&session.id, &mut |entry| {
-                    count += 1;
-                    entries.push_back(entry);
-                    if entries.len() > PREVIEW_MESSAGES {
-                        entries.pop_front();
-                    }
-                });
+                let read = crate::session_search::project_records(
+                    |feed| {
+                        self.store.scan_matching(
+                            &session.id,
+                            0,
+                            &preview_line_may_match,
+                            &mut |rec| {
+                                feed(rec);
+                                true
+                            },
+                        )
+                    },
+                    &mut |entry| {
+                        count += 1;
+                        entries.push_back(entry);
+                        if entries.len() > PREVIEW_MESSAGES {
+                            entries.pop_front();
+                        }
+                    },
+                );
                 if let Err(e) = read {
                     tracing::warn!(session = %session.id, "cold archive: preview: {e:#}");
                     return Err("error");
