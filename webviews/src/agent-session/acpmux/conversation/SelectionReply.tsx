@@ -18,6 +18,7 @@
 // kept to show why the chip won).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
 import { useT } from "../i18n";
 import { Quote } from "./icons";
 import {
@@ -56,7 +57,7 @@ export function RowReplyButton({ text }: { text: string }) {
 /// Calls `place` whenever the transcript under `root` or one of its rows changes size, rows the
 /// transcript mounts later included; the returned function stops watching.
 function watchTranscriptRows(view: Window & typeof globalThis, root: Element, place: () => void): () => void {
-  const sizes = new view.ResizeObserver(place);
+  const sizes = createSharedResizeObserver(place);
   const watched = new WeakSet<Element>();
   const watchRows = () => {
     for (const element of [root, ...Array.from(root.querySelectorAll("[data-row-id]"))]) {

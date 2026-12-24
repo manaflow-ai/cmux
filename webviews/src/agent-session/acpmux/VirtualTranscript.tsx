@@ -1,4 +1,10 @@
 import type { PromptHeads } from "./promptHeads";
+import {
+  createSharedResizeBatchObserver,
+  hasResizeObserver,
+  observeElementResize,
+  observeElementsResize,
+} from "../../ui/sharedResizeObserver";
 import { PendingEntrances } from "./conversation/pendingEntrances";
 import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
 import React, {
@@ -1180,7 +1186,6 @@ function TranscriptView({
         read: () => {},
         node: () => null,
         idleMs: SCROLL_GUARD_IDLE_MS,
-        observer: (callback) => (typeof ResizeObserver === "function" ? new ResizeObserver(callback) : undefined),
       }),
   );
   const [, setScroll] = useState(scrollRef.current);
@@ -2131,7 +2136,6 @@ function TranscriptView({
       stackMoves.add(move);
       move.addEventListener("finish", () => stackMoves.delete(move));
     };
-    const observer = new ResizeObserver(resized);
     /// The rise's keyframes from `start` px to `end` px on the growth's curve.
     const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
       (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
@@ -2274,7 +2278,7 @@ function TranscriptView({
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
-    observer.observe(dock);
+    const stopDockObserver = observeElementResize(dock, resized);
     noteQueue();
     const space = over();
     const fullHeight = height();
@@ -2286,7 +2290,7 @@ function TranscriptView({
     dockNoticeRef.current = notice(space);
     setDockNotice(dockNoticeRef.current);
     return () => {
-      observer.disconnect();
+      stopDockObserver();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       deferred = undefined;
@@ -3096,16 +3100,16 @@ function TranscriptView({
   };
   const observer = useMemo(
     () =>
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver((entries?: ResizeObserverEntry[]) => {
+      hasResizeObserver()
+        ? createSharedResizeBatchObserver((entries) => {
+            if (guard.pending) guardRead.current();
             // A flowing drag's rows rewrap every frame at an unplaced width: read heights once, when the width
             // holds (`endFlow`).
             if (liveResize.current.flow !== undefined || renderedFlowing.current) return;
             const targets: HTMLElement[] = [];
             const measuredTargets = new Set<HTMLElement>();
             const entryHeights = new Map<HTMLElement, number | undefined>();
-            for (const entry of entries ?? []) {
+            for (const entry of entries) {
               const target = entry.target as HTMLElement;
               targets.push(target);
               measuredTargets.add(target);
@@ -3180,8 +3184,9 @@ function TranscriptView({
             tailGlide.current?.refresh(thread.current, () => ref.current?.getBoundingClientRect());
             // The pinned live line owns its clearance outside the tail glide. Re-read only its active span; ordinary token commits keep cached geometry.
             refreshPinned(thread.current, true);
-          }),
-    [reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
+          })
+        : undefined,
+    [guard, reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
   );
   useEffect(() => () => observer?.disconnect(), [observer]);
   // A CSS motion starting out of view draws at its end (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1): unseen overscan rows play nothing (conversation/offscreenMotion.ts).
@@ -3429,7 +3434,7 @@ function TranscriptView({
       if (node.clientWidth > 0) lastTranscriptBox.width = node.clientWidth + nextLane;
     };
     // Before paint: a resized pane (tab strip showing or hiding) otherwise drew the transcript at its old offset and caught up a frame later.
-    const observer = new ResizeObserver(() => {
+    const stopBoxObserver = observeElementResize(node, () => {
       noteQueue();
       let stepped = false;
       const viewWas = box.height;
@@ -3446,7 +3451,6 @@ function TranscriptView({
       );
       if (stackOutsideRef.current && node.clientHeight !== viewWas) holdEndOnViewResize(node);
     });
-    observer.observe(node);
     measure(false);
     // Shown again (workspace switch back): the host sized the page while away, and the ResizeObserver reports that size only after the first frame's callbacks. If nothing committed at the new size, that frame drew rows at the old offset, then the observer moved them (shorter pane: 80 px up, newest lines under the composer for a frame; agent-pane-reveal-in-place.test.ts "hidden, shorter"). The box is read as the page shows, so placement runs before any frame draws (Leo, 2026-11-11: "a sliver of space at the bottom that the newest few lines started from the top").
     const doc = node.ownerDocument;
@@ -3468,7 +3472,7 @@ function TranscriptView({
     };
     doc.addEventListener("visibilitychange", shown);
     return () => {
-      observer.disconnect();
+      stopBoxObserver();
       doc.removeEventListener("visibilitychange", shown);
       // The timer is this run's; a next run (new inputs in a live resize) restarts it.
       live.rearm = timer !== undefined;
@@ -3627,11 +3631,9 @@ function TranscriptView({
       const line = Math.max(scroller.offsetTop + topInset, below);
       setClearTop((now) => (now === line ? now : line));
     };
-    const observer = new ResizeObserver(() => flushSync(measure));
-    observer.observe(scroller);
-    if (header) observer.observe(header);
+    const stop = observeElementsResize([scroller, header], () => flushSync(measure));
     measure();
-    return () => observer.disconnect();
+    return stop;
   }, [overTop, topInset]);
   /// Footer of the turn the pointer is over (a turnSummary row's id).
   const pointedTurn = useRef<string | undefined>(undefined);

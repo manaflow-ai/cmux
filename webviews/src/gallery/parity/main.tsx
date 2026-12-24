@@ -1,5 +1,6 @@
 // l10n-allow-file: development workbench labels, not shipped UI.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { createRoot, type Root } from "react-dom/client";
 import { SCENARIOS, scenarioFrame, selectedScenario } from "./scenarios";
 import { Overview } from "./Overview";
@@ -47,15 +48,13 @@ export function Workbench() {
   useEffect(() => {
     const node = toolbar.current;
     if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry)
-        node.parentElement?.style.setProperty(
-          "--parity-toolbar-height",
-          `${entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height}px`,
-        );
+    return observeElementResize(node, (entry) => {
+      if (!entry) return;
+      const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+      return () => {
+        node.parentElement?.style.setProperty("--parity-toolbar-height", `${height}px`);
+      };
     });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {

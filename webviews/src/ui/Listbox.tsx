@@ -11,7 +11,12 @@
 // each mounted row's content and attributes itself and a row compares what they draw, not the
 // callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
 // changed (data its closure reads) re-renders that row.
-import { observeElementResize } from "./sharedResizeObserver";
+import {
+  createSharedResizeObserver,
+  hasResizeObserver,
+  observeElementResize,
+  type SharedResizeObserverHandle,
+} from "./sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -217,10 +222,13 @@ export function Listbox<T>({
   // A mounted row that changes height on its own (an interface scale or text size change, a line
   // added to it) reads the heights again: one observer for the list, each row observed once.
   const [resized, setResized] = useState(0);
-  const rowObserver = useRef<{ observer: ResizeObserver; rows: Set<Element> } | undefined>(undefined);
+  const rowObserver = useRef<{ observer: SharedResizeObserverHandle; rows: Set<Element> } | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!ownWindow || typeof ResizeObserver === "undefined") return;
-    const watch = { observer: new ResizeObserver(() => setResized((count) => count + 1)), rows: new Set<Element>() };
+    if (!ownWindow || !hasResizeObserver()) return;
+    const watch = {
+      observer: createSharedResizeObserver(() => setResized((count) => count + 1)),
+      rows: new Set<Element>(),
+    };
     rowObserver.current = watch;
     return () => {
       watch.observer.disconnect();

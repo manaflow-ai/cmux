@@ -3,6 +3,7 @@
 // than a second set of synthetic thumbnails, so a card is useful for both visual scanning and
 // opening the exact entry/variant that produced it.
 import { useEffect, useMemo, useState } from "react";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import type { GalleryEnv } from "../env";
 import type { GalleryEntry } from "../format";
 import {
@@ -222,10 +223,7 @@ function BrowseCard({
     if (!previewNode) return;
     const measure = () => setWidth(previewNode.clientWidth);
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(previewNode);
-    return () => observer.disconnect();
+    return observeElementResize(previewNode, measure);
   }, [previewNode]);
   const variants = useMemo(
     () =>

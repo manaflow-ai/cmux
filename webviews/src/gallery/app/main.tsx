@@ -6,6 +6,7 @@
 // (frame.html, `source` pinned to that file), never the shell's registry of every entry; the chrome
 // around the pane is static DOM. The choices live in the query, so a link reopens the same window.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { createRoot } from "react-dom/client";
 import metrics from "virtual:cmux-gallery/metrics";
 import themes from "virtual:cmux-gallery/themes";
@@ -60,9 +61,7 @@ function useRoom(ref: React.RefObject<HTMLElement | null>) {
     if (!node) return;
     const measure = () => setRoom({ width: node.clientWidth, height: node.clientHeight });
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    return observeElementResize(node, measure);
   }, [ref]);
   return room;
 }

@@ -9,6 +9,7 @@
 // customizeRun.ts): Try it on, then Keep, Revert and Share, and each thing Share can say. They drive the
 // real card through its clicks against a stand-in daemon (`setCustomizeRunner`) and clipboard.
 import React, { useLayoutEffect, useRef } from "react";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { nextStepCardHeight } from "../permissions/cardHeight";
@@ -140,9 +141,7 @@ function NextStepInPane({
       frame.dataset.drawn = String(box.height);
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(card);
-    return () => observer.disconnect();
+    return observeElementResize(card, measure);
   });
   return (
     <div

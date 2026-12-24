@@ -16,6 +16,7 @@
 
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { pageAway } from "../../shared/pageReveal";
 import {
   type TurnEndCapture,
@@ -2777,10 +2778,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
     };
     doc.addEventListener("visibilitychange", onVisibility);
-    if (typeof ResizeObserver !== "function") {
-      return () => doc.removeEventListener("visibilitychange", onVisibility);
-    }
-    const observer = new ResizeObserver(() => {
+    const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer");
+    const stopResize = observeElementsResize([el, spacer], () => {
       if ((!boxMeasuredRef.current || pendingScrollRef.current) && el.clientHeight > 0) {
         setLayoutReadyTick((n) => n + 1);
         return;
@@ -2831,12 +2830,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         minimapPlaced.current?.(landed);
       }
     });
-    observer.observe(el);
-    const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer");
-    if (spacer) observer.observe(spacer);
     return () => {
       doc.removeEventListener("visibilitychange", onVisibility);
-      observer.disconnect();
+      stopResize();
     };
   }, [canLoadNewer, virtualApi, writeProgrammaticScrollTop, restoreReadingAnchor]);
 

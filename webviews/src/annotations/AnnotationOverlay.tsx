@@ -11,6 +11,7 @@ import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
 import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
+import { createSharedResizeObserver, hasResizeObserver } from "../ui/sharedResizeObserver";
 import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { SCROLL_ONLY_THUMB_ATTRIBUTE, installScrollers, unmarkScrolling } from "../scrollers";
@@ -350,7 +351,7 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
     view.addEventListener("resize", schedule);
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
-      const sizes = view.ResizeObserver ? new view.ResizeObserver(schedule) : undefined;
+      const sizes = hasResizeObserver(root) ? createSharedResizeObserver(schedule) : undefined;
       const seen = new Set<Element>();
       const rowsOf = (node: Element) => (rows ? Array.from(node.querySelectorAll(rows)) : []);
       const watchRows = (records?: MutationRecord[]) => {

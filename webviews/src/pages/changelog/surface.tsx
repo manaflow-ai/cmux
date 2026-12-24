@@ -8,6 +8,7 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
+import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { routeChipHost } from "./ChangePullRequest";
 import { CARD_SCROLL_ATTRIBUTE, SCROLLER_FADE_ATTRIBUTE } from "../../scrollers";
 import { NATIVE_GLASS_ATTRIBUTE } from "../../ui/glass/glassState";
@@ -243,7 +244,7 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     reported = key;
     call(SurfaceOps.size, { height, width });
   };
-  const sizer = new ResizeObserver(report);
+  const sizer = createSharedResizeObserver(report);
   sizer.observe(root);
   const observeCard = () => {
     const card = kind === "updated" ? null : root.querySelector<HTMLElement>(`[${CARD_SCROLL_ATTRIBUTE}]`);

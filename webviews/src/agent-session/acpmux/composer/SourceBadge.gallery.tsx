@@ -7,6 +7,7 @@
 // app's icon at the top-right corner. `corner` is what ships; the others are the designs it was
 // picked over. The app icons are drawn stand-ins (the host draws the real ones).
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import type { AttachmentSource, ComposerAttachment } from "../attachments";
@@ -117,7 +118,7 @@ function useLabelFit(root: RefObject<HTMLElement | null>, enabled: boolean) {
         sizes.observe(tile);
       }
     };
-    const sizes = new ResizeObserver(fit);
+    const sizes = createSharedResizeObserver(fit);
     const added = new MutationObserver(fit);
     added.observe(stage, { childList: true, subtree: true });
     fit();
