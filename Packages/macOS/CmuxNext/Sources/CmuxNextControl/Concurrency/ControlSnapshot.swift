@@ -84,8 +84,21 @@ public final class ControlSnapshotStore: Sendable {
 
     public init() {}
 
-    /// The latest published snapshot.
-    public var current: ControlSnapshot { state.withLock { $0.snapshot } }
+    /// The latest published snapshot, with its topology lookup index built once per generation off the main actor.
+    public var current: ControlSnapshot {
+        let snapshot = state.withLock { $0.snapshot }
+        guard snapshot.topology.needsIndex else { return snapshot }
+        let built = snapshot.topology.builtIndex()
+        return state.withLock { state in
+            if state.snapshot.generation == snapshot.generation {
+                state.snapshot.topology.installIndex(built)
+                return state.snapshot
+            }
+            var copy = snapshot
+            copy.topology.installIndex(built)
+            return copy
+        }
+    }
 
     /// Whether main-actor state changed since the last publish and has not been built yet.
     public var isStale: Bool { stale.load(ordering: .acquiring) }

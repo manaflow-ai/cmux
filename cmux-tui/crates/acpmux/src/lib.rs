@@ -53,6 +53,7 @@ pub fn manifest_path(suffix: &'static str) -> &'static str {
 
 pub mod abi_compat;
 pub mod abi_hello;
+pub(crate) mod fast_mutex;
 pub use acpmux_sandbox::accept_errors;
 pub mod account_lifecycle;
 pub(crate) mod acp_key_auth;

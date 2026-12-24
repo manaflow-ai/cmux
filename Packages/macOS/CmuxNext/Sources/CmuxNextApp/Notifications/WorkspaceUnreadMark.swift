@@ -32,7 +32,7 @@ enum WorkspaceUnreadMark {
     /// `handle:<n>` ids.
     static func routes(_ workspaces: [WorkspaceModel], machines: MachineRegistry) -> [(workspace: WorkspaceModel, daemon: DaemonService)] {
         workspaces.compactMap { workspace in
-            machines.daemons.first { $0.store.workspaces.contains { $0 === workspace } }.map { (workspace, $0) }
+            machines.daemon(holding: workspace).map { (workspace, $0) }
         }
     }
 
@@ -81,8 +81,6 @@ enum WorkspaceUnreadMark {
 
     /// The workspace showing tab `tabID`.
     static func workspace(ofTab tabID: String, in store: DaemonStore) -> WorkspaceModel? {
-        store.workspaces.first { workspace in
-            workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.id == tabID } } }
-        }
+        store.workspace(holdingTab: tabID)
     }
 }

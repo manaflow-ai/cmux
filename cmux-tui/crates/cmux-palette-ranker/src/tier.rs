@@ -218,23 +218,31 @@ fn phrase_bonus(query: &Query, text: &FoldedText) -> i64 {
 /// How well one token matches one field: 3 starts a word, 2 contiguous, 1 in order from a word
 /// start, 0 none.
 fn token_level(token: &[char], token_mask: u64, text: &FoldedText) -> u8 {
-    if token.is_empty() {
+    let Some(&first) = token.first() else {
         return 3;
-    }
-    if text.mask & token_mask != token_mask {
+    };
+    if text.mask & token_mask != token_mask || token.len() > text.folded.len() {
         return 0;
     }
-    if substring_start(token, &text.folded, &text.bonus, true).is_some() {
-        return 3;
+    let last_start = text.folded.len() - token.len();
+    let mut contiguous = false;
+    for (start, (&ch, &bonus)) in
+        text.folded.iter().zip(&text.bonus).take(last_start + 1).enumerate()
+    {
+        if ch == first && text.folded.get(start..start + token.len()) == Some(token) {
+            if bonus >= 7 {
+                return 3;
+            }
+            contiguous = true;
+        }
     }
-    if substring_start(token, &text.folded, &text.bonus, false).is_some() {
+    if contiguous {
         return 2;
     }
-    let from_word_start = (0..text.folded.len()).any(|index| {
-        text.folded[index] == token[0]
-            && text.bonus[index] >= 7
-            && forward_window_end(token, &text.folded, index).is_some()
-    });
+    let from_word_start =
+        text.folded.iter().zip(&text.bonus).enumerate().any(|(index, (&ch, &bonus))| {
+            ch == first && bonus >= 7 && forward_window_end(token, &text.folded, index).is_some()
+        });
     u8::from(from_word_start)
 }
 
