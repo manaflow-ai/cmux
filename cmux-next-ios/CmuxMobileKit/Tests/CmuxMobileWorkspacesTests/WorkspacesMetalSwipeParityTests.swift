@@ -77,6 +77,8 @@ import UIKit
         host.controller.openSwipe(id)
         let swipe = try #require(host.controller.swipe)
         host.controller.setSwipeOffset(-swipe.openWidth, animated: false)
+        // Laid out as a frame lays it out before it shows (each capsule's place is its action's `layoutSubviews`).
+        swipe.container.layoutIfNeeded()
         #expect(swipe.buttons.map(\.accessibilityLabel) == ["Close", "Mark as Read", "Rename"])
         // The UIKit list's look on iOS 26 and later (its parity run's video): capsules 60 x 33 pt, 10 pt apart and from
         // the trailing edge, Close there; Rename, Mark as Read, Close left to right; the row opens by 220 pt.
