@@ -219,7 +219,7 @@ private final class OnboardingCalculatorDemoCardView: NSView {
         hostLayer.shadowColor = NSColor.black.cgColor
         hostLayer.shadowOpacity = 0.62
         hostLayer.shadowRadius = 28
-        hostLayer.shadowOffset = CGSize(width: 0, height: 18)
+        hostLayer.shadowOffset = CGSize(width: 0, height: 18); let sr = min(28, min(frame.width, frame.height) / 2); hostLayer.shadowPath = frame.width > 0 && frame.height > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerWidth: sr, cornerHeight: sr, transform: nil) : nil
         layer = hostLayer
 
         // Top macOS Tahoe titlebar: red/yellow/disabled-green dots + circular glass sidebar & mode buttons
