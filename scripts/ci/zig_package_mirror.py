@@ -228,18 +228,23 @@ def zons(tree: Path):
     if not tree.is_dir():
         return
 
-    def onerror(error: OSError):
-        # Preserve pathlib's permission-denied skip; surface other I/O errors.
-        if not isinstance(error, PermissionError):
-            raise error
-
-    paths = []
+    paths: list[Path] = []
     manifest = os.path.normcase("build.zig.zon")
-    for parent, dirs, files in os.walk(tree, onerror=onerror, followlinks=False):
-        dirs[:] = [name for name in dirs if name not in SKIP_PARTS]
-        for name in (*dirs, *files):
-            if os.path.normcase(name) == manifest:
-                paths.append(Path(parent) / name)
+    if tree.is_dir():
+        stack = [str(tree)]
+        while stack:
+            cur = stack.pop()
+            try:
+                scandir_iter = os.scandir(cur)
+            except PermissionError:
+                continue
+            with scandir_iter as entries:
+                for entry in entries:
+                    name = entry.name
+                    if os.path.normcase(name) == manifest:
+                        paths.append(Path(entry.path))
+                    if name not in SKIP_PARTS and entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
     yield from sorted(paths)
 
 

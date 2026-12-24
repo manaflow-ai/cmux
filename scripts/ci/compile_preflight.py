@@ -416,13 +416,39 @@ def cmd_web_build(root: Path, out: str) -> int:
     return code or 1
 
 
+def _sha256_streaming(path: str) -> str:
+    file_digest = getattr(hashlib, "file_digest", None)
+    with open(path, "rb") as fh:
+        if file_digest is not None:
+            return file_digest(fh, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(1 << 20)
+        mv = memoryview(buf)
+        while True:
+            n = fh.readinto(buf)
+            if not n:
+                break
+            digest.update(mv[:n])
+        return digest.hexdigest()
+
+
 def artifact_manifest(directory: Path, key: str) -> dict:
     """Bind the source/toolchain key to every transported output, not a runner-local stamp."""
-    return {"source_key": key, "files": {
-        path.relative_to(directory).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(directory.rglob("*"))
-        if path.is_file() and path.name != "cmux-web-artifact.json"
-    }}
+    entries_found: list[tuple[str, str]] = []
+    if directory.is_dir():
+        stack: list[tuple[str, str]] = [(str(directory), "")]
+        while stack:
+            cur_dir, prefix = stack.pop()
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    rel = f"{prefix}/{name}" if prefix else name
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel))
+                    elif name != "cmux-web-artifact.json" and entry.is_file():
+                        entries_found.append((rel, entry.path))
+    entries_found.sort(key=lambda item: item[0].split("/"))
+    return {"source_key": key, "files": {rel: _sha256_streaming(full) for rel, full in entries_found}}
 
 
 def cmd_artifact(mode: str, directory: Path, key: str) -> int:

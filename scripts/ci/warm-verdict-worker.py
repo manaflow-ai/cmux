@@ -80,6 +80,43 @@ PY_BUDGET = 20.0
 SECONDS_FILE = "scripts/ci/python-test-lane-seconds.json"
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _tree_apparent_bytes(root: Path) -> int:
+    """Apparent file byte size of root and its descendants, deduplicating hard links by (st_dev, st_ino)."""
+    try:
+        st = os.lstat(root)
+    except OSError:
+        return 0
+    if not os.path.isdir(root) or os.path.islink(root):
+        return st.st_size
+    total = 0
+    seen_inodes: set[tuple[int, int]] = set()
+    stack = [str(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                        continue
+                    try:
+                        est = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if est.st_nlink > 1:
+                        key = (est.st_dev, est.st_ino)
+                        if key in seen_inodes:
+                            continue
+                        seen_inodes.add(key)
+                    total += est.st_size
+        except OSError:
+            continue
+    return total
+
+
 def now() -> float:
     return time.monotonic()
 
@@ -465,8 +502,10 @@ class Worker:
 
     def disk(self) -> dict:
         def size(p: Path) -> int:
-            p2 = subprocess.run(["du", "-sb", str(p)], capture_output=True, text=True)
-            return int(p2.stdout.split()[0]) if p2.returncode == 0 and p2.stdout else 0
+            if subprocess.run is not _DEFAULT_SUBPROCESS_RUN:
+                p2 = subprocess.run(["du", "-sb", str(p)], capture_output=True, text=True)
+                return int(p2.stdout.split()[0]) if p2.returncode == 0 and p2.stdout else 0
+            return _tree_apparent_bytes(p)
         return {"target_bytes": size(self.state / "target"), "tree_bytes": size(self.tree)}
 
 

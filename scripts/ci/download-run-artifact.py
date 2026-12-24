@@ -495,23 +495,26 @@ def _publish_file_exclusive(src: Path, dst: Path) -> None:
 
 def _publish_extracted(staging: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    for root, dirs, files in os.walk(staging):
-        rel_root = Path(root).relative_to(staging)
-        for name in dirs:
-            _abort_if_orphaned("while publishing extracted directories")
-            (out / rel_root / name).mkdir(parents=True, exist_ok=True)
-        for name in files:
-            _abort_if_orphaned("while publishing extracted files")
-            src = Path(root) / name
-            dst = out / rel_root / name
-            if src.is_symlink():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    os.symlink(os.readlink(src), dst)
-                except FileExistsError as error:
-                    raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
-            else:
-                _publish_file_exclusive(src, dst)
+    stack: list[tuple[str, Path]] = [(str(staging), out)]
+    while stack:
+        src_dir, dst_dir = stack.pop()
+        with os.scandir(src_dir) as entries:
+            for entry in entries:
+                dst = dst_dir / entry.name
+                if entry.is_symlink():
+                    _abort_if_orphaned("while publishing extracted files")
+                    dst_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        os.symlink(os.readlink(entry.path), dst)
+                    except FileExistsError as error:
+                        raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
+                elif entry.is_dir(follow_symlinks=False):
+                    _abort_if_orphaned("while publishing extracted directories")
+                    dst.mkdir(parents=True, exist_ok=True)
+                    stack.append((entry.path, dst))
+                else:
+                    _abort_if_orphaned("while publishing extracted files")
+                    _publish_file_exclusive(Path(entry.path), dst)
 
 
 def default_range_attempts(pattern: str | None) -> int:
