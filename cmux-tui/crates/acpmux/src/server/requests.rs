@@ -3026,9 +3026,7 @@ async fn dispatch_method(
         | method::MUX_ROUTE_TEST
         | method::MUX_ROUTE_DEFAULT_SET
         | method::MUX_CHAT_ROUTE_SET => {
-            if m == method::MUX_ROUTE_TEST && params["listModels"] == true && !conn.is_person() {
-                return Err(conn.person_only("checking a model connection"));
-            }
+            super::routes::check_access(m, conn, &params)?;
             let reply = heap(|| super::routes::handle(hub, conn.origin, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);
@@ -3048,11 +3046,7 @@ async fn dispatch_method(
         }
         method::MUX_CONNECTIONS_GROK_HOOK => Err(RpcError::method_not_found(m)),
         name if super::connections::METHODS.contains(&name) => {
-            // A connection's token goes to the person's app, never to an agent acpmux runs: only a
-            // connection that proved the person reads one (`connections::reads_token`).
-            if super::connections::reads_token(name) && !conn.is_person() {
-                return Err(conn.person_only("reading a connection's token"));
-            }
+            super::connections::check_access(name, conn)?;
             heap(|| super::connections::handle(hub, conn.origin, name, &params)).await
         }
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {

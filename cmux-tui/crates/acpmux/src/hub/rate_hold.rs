@@ -462,11 +462,35 @@ impl Hub {
     /// strikes, and the hold's lift at the reset starts the agent again ([`Hub::revive_at_reset`]).
     /// A turn that runs or was cut by this exit is the turn's to hold (`auto_resume.rs`); a chat
     /// already held for the same 429 takes no second strike, and a parked one stays parked.
-    pub(super) async fn hold_at_exit(self: &Arc<Self>, session: &Arc<Session>, error: &str) {
-        if session.turn().is_some() || session.turn_claimed() {
+    pub(super) async fn hold_at_exit(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        error: &str,
+        exited_agent: u64,
+        status_changes: u64,
+        stops: u64,
+    ) {
+        // Read config before taking `session.child` so we never hold `session.child` across
+        // an `.await` on `self.config` (avoids any lock-order inversion with config writers),
+        // and never mutate `session.rate_hold` until the post-await fence succeeds.
+        let configured = self.config.read().await.auto_resume_delays_ms.clone();
+        let base = backoff_base(&super::auto_resume::effective_delays(configured));
+        let slot = session.child.lock().await;
+        // A replacement child, a status transition, a stop/reopen, or an active turn since
+        // this exit fences the old child's rate-limit hold so it cannot hold or park a live
+        // replacement.
+        let installed =
+            session.floor.installed_child_generation.load(std::sync::atomic::Ordering::SeqCst);
+        if slot.is_some()
+            || (installed != 0 && installed != exited_agent)
+            || session.status() != SessionStatus::Disconnected
+            || session.status_changes.load(std::sync::atomic::Ordering::SeqCst) != status_changes
+            || session.stops.load(std::sync::atomic::Ordering::SeqCst) != stops
+            || session.turn().is_some()
+            || session.turn_claimed()
+        {
             return;
         }
-        let stops = session.stops.load(std::sync::atomic::Ordering::SeqCst);
         let strikes = {
             let mut s = session.rate_hold.lock();
             if s.parked.is_some() {
@@ -478,8 +502,6 @@ impl Hub {
             }
             s.strikes.saturating_add(1)
         };
-        let configured = self.config.read().await.auto_resume_delays_ms.clone();
-        let base = backoff_base(&super::auto_resume::effective_delays(configured));
         let now = now_ms();
         let exit = format!("exit-{now}");
         let parked =
@@ -487,6 +509,7 @@ impl Hub {
         if parked {
             session.rate_hold.lock().revive = None;
         }
+        drop(slot);
     }
 
     /// The hold an agent's limit exit set lifted at its reset ([`Hub::hold_at_exit`]): the agent
