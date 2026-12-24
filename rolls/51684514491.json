@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51684514491",
+  "recorded_at": "2026-12-24T23:25:35Z",
+  "reason": "cmux-tui 9803f22136a8 changes the image's cmux-tui (pinned 4172b8ed4e3f)",
+  "dry_run": false,
+  "cmux_tui": "9803f22136a8e3473f4a6b711aa2cffa251f7e0c",
+  "fixes": [
+    {
+      "sha": "9803f22136a8e3473f4a6b711aa2cffa251f7e0c",
+      "mergedAt": "2026-12-24T17:57:07-05:00",
+      "subject": "build(rust): delete 75 crates and trim features across rust-sidebar-monitor, cmux-next-ios, ssh-terminal, and optchat-chief (wave 45) (#88489)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T23:25:35Z",
+    "snapshot_id": "sh-919c5217d65b4d6aad02b4bb601468dc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51684514491): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c6beeac69003348df1031cacc227cb95e01df4fc",
+    "image": "cloud-native-auto-9803f221-51684514491-1",
+    "revision": "ci-51684514491-1",
+    "at": "2026-12-24T23:25:35Z"
+  },
+  "rolled_back": false
+}
