@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "build": "5168335669001",
+  "notes": "notes/5168335669001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88456,
+      "title": "perf(swift): decouple PhoneAccess, Wakeups, LaunchImages, KeepAwake, Keys, AppTry + prune 10 dead test deps (wave 10)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88456/hv-e2e03ae0316a-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
