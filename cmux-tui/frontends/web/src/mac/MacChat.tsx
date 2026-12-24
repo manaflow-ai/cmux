@@ -31,7 +31,14 @@ function toAsk(value: unknown): Ask | null {
   };
 }
 
-export function MacChat({ session, surface }: { session: MacSession; surface: number }) {
+interface Props {
+  session: MacSession;
+  surface: number;
+  /** The Mac's own pane draws the chat: only the questions and the message box show. */
+  bar?: boolean;
+}
+
+export function MacChat({ session, surface, bar = false }: Props) {
   const [records, setRecords] = useState<ChatRecord[]>([]);
   const [more, setMore] = useState(false);
   const [asks, setAsks] = useState<Ask[]>([]);
@@ -65,7 +72,11 @@ export function MacChat({ session, surface }: { session: MacSession; surface: nu
           } else if (message.t === "ask") {
             const ask = toAsk(message.request);
             if (ask) setAsks((current) => [...current.filter(({ id }) => id !== ask.id), ask]);
-          } else if (message.t === "fail") setError(String(message.error));
+          } else if (message.t === "fail") {
+            setError(String(message.error));
+            // A refused message goes back in the box.
+            if (typeof message.text === "string") setDraft((current) => current || String(message.text));
+          }
         },
       ),
     [session, surface],
@@ -82,71 +93,85 @@ export function MacChat({ session, surface }: { session: MacSession; surface: nu
     atEnd.current = true;
     session.post({ t: "say", surface, text });
     setDraft("");
+    setError(null);
   };
 
+  const questions = asks.map((ask) => (
+    <div className="chat-ask" key={ask.id} role="group" aria-label={m("permission")}>
+      <strong>{m("permission")}</strong>
+      <span>{ask.title}</span>
+      <div>
+        {ask.options.map((option) => (
+          <button
+            type="button"
+            key={option.optionId}
+            onClick={() => {
+              session.post({ t: "answer", surface, permission: ask.id, option: option.optionId });
+              setAsks((current) => current.filter(({ id }) => id !== ask.id));
+            }}
+          >
+            {option.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  ));
+
   return (
-    <div className="chat">
-      <div
-        className="chat-scroll"
-        ref={scroller}
-        onScroll={(event) => {
-          const node = event.currentTarget;
-          atEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
-        }}
-      >
-        <div className="chat-column">
-          {more && (
-            <button
-              type="button"
-              className="chat-older"
-              onClick={() => session.post({ t: "chat", surface, before: records[0]?.seq })}
-            >
-              {m("older")}
-            </button>
-          )}
-          {!loaded && !error && <p className="chat-note">{m("connecting")}</p>}
-          {items.map((item) =>
-            item.type === "user" ? (
-              <div className="chat-user" key={item.id}>
-                {item.text}
-              </div>
-            ) : item.type === "agent" ? (
-              <Markdown key={item.id} text={item.text} />
-            ) : (
-              <div className="chat-tool" key={item.id} data-status={item.status}>
-                <Icon name="terminal" size={13} />
-                <span>{item.title || m("tool")}</span>
-              </div>
-            ),
-          )}
-          {asks.map((ask) => (
-            <div className="chat-ask" key={ask.id} role="group" aria-label={m("permission")}>
-              <strong>{m("permission")}</strong>
-              <span>{ask.title}</span>
-              <div>
-                {ask.options.map((option) => (
-                  <button
-                    type="button"
-                    key={option.optionId}
-                    onClick={() => {
-                      session.post({ t: "answer", surface, permission: ask.id, option: option.optionId });
-                      setAsks((current) => current.filter(({ id }) => id !== ask.id));
-                    }}
-                  >
-                    {option.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-          {working && <p className="chat-note working">{m("working")}</p>}
+    <div className={bar ? "chat bar" : "chat"}>
+      {bar ? (
+        <div className="chat-asks">
+          {questions}
           {error && (
             <p className="chat-note" role="alert">
               {error}
             </p>
           )}
         </div>
-      </div>
+      ) : (
+        <div
+          className="chat-scroll"
+          ref={scroller}
+          onScroll={(event) => {
+            const node = event.currentTarget;
+            atEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
+          }}
+        >
+          <div className="chat-column">
+            {more && (
+              <button
+                type="button"
+                className="chat-older"
+                onClick={() => session.post({ t: "chat", surface, before: records[0]?.seq })}
+              >
+                {m("older")}
+              </button>
+            )}
+            {!loaded && !error && <p className="chat-note">{m("connecting")}</p>}
+            {items.map((item) =>
+              item.type === "user" ? (
+                <div className="chat-user" key={item.id}>
+                  {item.text}
+                </div>
+              ) : item.type === "agent" ? (
+                <Markdown key={item.id} text={item.text} />
+              ) : (
+                <div className="chat-tool" key={item.id} data-status={item.status}>
+                  <Icon name="terminal" size={13} />
+                  <span>{item.title || m("tool")}</span>
+                </div>
+              ),
+            )}
+            {questions}
+            {working && <p className="chat-note working">{m("working")}</p>}
+            {error && (
+              <p className="chat-note" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
       <form
         className="composer"
         onSubmit={(event) => {

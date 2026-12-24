@@ -75,8 +75,21 @@ export interface StreamMessage {
 }
 type Listener = (message: StreamMessage) => void;
 
+/** A refused command; `cwd` is the folder a refusal is about. */
+export class CommandError extends Error {
+  code?: string;
+  cwd?: string;
+  constructor({ error, code, cwd }: { [key: string]: unknown }) {
+    super(String(error));
+    this.code = code as string | undefined;
+    this.cwd = cwd as string | undefined;
+  }
+}
+
 const HIDDEN_CLOSE_MS = 15_000;
 const COMMAND_TIMEOUT_MS = 15_000;
+// Starting a chat starts its agent program.
+const START_TIMEOUT_MS = 90_000;
 
 export class MacSession {
   state: MacState = { link: "connecting", workspaces: new Map(), rows: [], elsewhere: 0, theme: null };
@@ -150,7 +163,7 @@ export class MacSession {
       } else if (message.t === "done") {
         const wait = this.waiting.get(message.id as number);
         this.waiting.delete(message.id as number);
-        if (typeof message.error === "string") wait?.reject(new Error(message.error));
+        if (typeof message.error === "string") wait?.reject(new CommandError(message));
         else wait?.resolve(message.data as { surface?: number });
       } else this.streams.get(message.surface as number)?.listener(message as unknown as StreamMessage);
     };
@@ -189,10 +202,13 @@ export class MacSession {
     return new Promise((resolve, reject) => {
       if (this.socket?.readyState !== WebSocket.OPEN) return reject(new Error("not connected"));
       const id = this.next++;
-      const timer = setTimeout(() => {
-        this.waiting.delete(id);
-        reject(new Error("no answer"));
-      }, COMMAND_TIMEOUT_MS);
+      const timer = setTimeout(
+        () => {
+          this.waiting.delete(id);
+          reject(new Error("no answer"));
+        },
+        cmd === "start-chat" ? START_TIMEOUT_MS : COMMAND_TIMEOUT_MS,
+      );
       const settle =
         <T>(then: (value: T) => void) =>
         (value: T) => {

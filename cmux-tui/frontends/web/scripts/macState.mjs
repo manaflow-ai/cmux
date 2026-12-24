@@ -197,7 +197,7 @@ export function diffState(sent, state) {
 
 const id = (value) => Number.isSafeInteger(value) && value >= 0;
 const text = (value, max) => typeof value === "string" && value.length <= max;
-const SESSION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+const folder = (value) => text(value, 4096) && value.startsWith("/");
 
 /** The session commands a browser may send: everything else is refused, because the session socket
  * itself would also accept shutdown, credential and pairing commands. */
@@ -213,10 +213,17 @@ export const COMMANDS = {
   "ack-tab-notifications": (a) => (id(a.surface) ? { surface: a.surface } : null),
   "new-chat": (a, host) =>
     id(a.pane) && host ? { cmd: "new-conversation-tab", pane: a.pane, agent_session: host } : null,
-  // Only an empty chat tab takes a chat: `expected_session: null` refuses a tab that has one.
-  "bind-chat": (a) =>
-    id(a.surface) && text(a.session, 256) && SESSION.test(a.session)
-      ? { cmd: "bind-conversation-tab-session", surface: a.surface, session: a.session, expected_session: null }
+  // An empty chat tab starts as cmux on a phone starts it (`agent-session-start-app-tab-v1`): the
+  // Mac's own defaults, in the workspace's folder, which the person must have trusted.
+  "start-chat": (a, host) =>
+    id(a.surface) && host ? { cmd: "agent-session-start", surface: a.surface, app_host: host.host } : null,
+  "first-message": (a) =>
+    id(a.surface) && text(a.text, 1 << 19) && a.text.trim() && /^[\w-]{8,64}$/.test(a.prompt ?? "")
+      ? { cmd: "agent-session-prompt", surface: a.surface, prompt_id: a.prompt, text: a.text }
+      : null,
+  "trust-folder": (a, host) =>
+    id(a.surface) && host && folder(a.cwd)
+      ? { cmd: "agent-session-trust", surface: a.surface, app_host: host.host, cwd: a.cwd, level: "trusted" }
       : null,
 };
 

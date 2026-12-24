@@ -9,15 +9,14 @@ export type FramePhase = "loading" | "signin" | "ready";
 
 interface PaneWindow extends Window {
   cmuxAcpmuxBridge?: { applyTheme(theme: Record<string, unknown>): void };
-  cmuxAcpmuxActions?: Record<string, ((params: Record<string, unknown>) => unknown) | undefined>;
 }
 
 const POLL_MS = 300;
-// This page has the sidebar already.
-const STYLE = ".acpmux-browser-sidebar{display:none!important}";
+// This page has the sidebar already, and its own message box (MacAgentPane.tsx says why).
+const STYLE = ".acpmux-browser-sidebar,.acpmux-composer{display:none!important}";
 
 /** What the pane shows now, read from its own markup. A reconnect leaves "ready" as it is, so a
- * half-written new chat stays; only the pane's sign-in card takes it back. */
+ * half-written message stays; only the pane's sign-in card takes it back. */
 export function phaseOf(page: Pick<Document, "querySelector"> | null | undefined, last: FramePhase): FramePhase {
   if (page?.querySelector(".acpmux-browser-sign-in")) return "signin";
   if (page?.querySelector(".acpmux-browser-sidebar")) return "ready";
@@ -110,20 +109,6 @@ export class ChatFrame {
     this.frame = null;
     this.themed = null;
     this.setPhase("loading");
-  }
-
-  /** Starts a chat in the pane and answers its session. */
-  async start(): Promise<string> {
-    const session = await this.page()?.cmuxAcpmuxActions?.["chat.new"]?.({});
-    if (typeof session !== "string" || !session) throw new Error("the chat did not start");
-    this.chat = this.delivered = session;
-    return session;
-  }
-
-  async send(text: string, session: string): Promise<void> {
-    const send = this.page()?.cmuxAcpmuxActions?.["chat.send"];
-    if (!send) throw new Error("the chat is not ready");
-    await send({ text, expectedSessionId: session });
   }
 
   private loaded() {

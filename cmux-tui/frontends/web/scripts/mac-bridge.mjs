@@ -82,10 +82,10 @@ class Session {
     if (!waiting) return onEvent?.(message);
     this.#pending.delete(message.id);
     if (message.ok) waiting.resolve(message.data ?? message.result);
-    else
-      waiting.reject(
-        new Error(typeof message.error === "string" ? message.error : (message.error?.message ?? "refused")),
-      );
+    else {
+      const text = typeof message.error === "string" ? message.error : (message.error?.message ?? "refused");
+      waiting.reject(Object.assign(new Error(text), { code: message.error_code, cwd: message.data?.cwd }));
+    }
   }
   #send(message) {
     if (this.closed) return Promise.reject(new Error("cmux session closed"));
@@ -332,7 +332,7 @@ class Viewer {
     else if (t === "say" && typeof message.text === "string")
       session
         .request({ cmd: "agent-session-prompt", surface, prompt_id: crypto.randomUUID(), text: message.text })
-        .catch(failed);
+        .catch((error) => this.push({ t: "fail", surface, error: error.message, text: message.text }));
     else if (t === "stop") session.request({ cmd: "agent-session-cancel", surface }).catch(failed);
     else if (t === "answer")
       session
@@ -357,7 +357,7 @@ class Viewer {
       await refresh();
       this.push({ t: "done", id, data: { surface: data?.surface } });
     } catch (error) {
-      this.push({ t: "done", id, error: error.message });
+      this.push({ t: "done", id, error: error.message, code: error.code, cwd: error.cwd });
     }
   }
   #attach(surface, onEvent) {

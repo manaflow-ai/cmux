@@ -191,14 +191,25 @@ describe("chats", () => {
     });
     expect(allowedCommand("new-chat", { pane: 4 })).toBeNull();
   });
-  it("binds a chat to an empty tab only", () => {
-    expect(allowedCommand("bind-chat", { surface: 7, session: "01a2-b", expected_session: "other" })).toEqual({
-      cmd: "bind-conversation-tab-session",
+  it("starts a chat only in this Mac's own tab, and trusts only a whole path", () => {
+    expect(allowedCommand("start-chat", { surface: 7, cwd: "/etc", app_host: "install:x" }, mine)).toEqual({
+      cmd: "agent-session-start",
       surface: 7,
-      session: "01a2-b",
-      expected_session: null,
+      app_host: "install:mac-1",
     });
-    for (const session of ["", "../x", "a b", null, "x".repeat(257)])
-      expect(allowedCommand("bind-chat", { surface: 7, session })).toBeNull();
+    expect(allowedCommand("start-chat", { surface: 7 })).toBeNull();
+    expect(allowedCommand("first-message", { surface: 7, text: "hi", prompt: "0123-4567", cwd: "/" })).toEqual({
+      cmd: "agent-session-prompt",
+      surface: 7,
+      prompt_id: "0123-4567",
+      text: "hi",
+    });
+    expect(allowedCommand("first-message", { surface: 7, text: " ", prompt: "0123-4567" })).toBeNull();
+    expect(allowedCommand("trust-folder", { surface: 7, cwd: "/work" }, mine)).toMatchObject({
+      cmd: "agent-session-trust",
+      cwd: "/work",
+      level: "trusted",
+    });
+    for (const cwd of ["work", "", null]) expect(allowedCommand("trust-folder", { surface: 7, cwd }, mine)).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { ChatFrame } from "./chatFrame";
 import { Icon } from "./icons";
 import { MacChat } from "./MacChat";
-import type { MacSession, MacTab } from "./session";
+import type { CommandError, MacSession, MacTab } from "./session";
 import { m } from "./strings";
 
 const SIMPLE = "cmux.web.simpleChat";
@@ -14,23 +14,31 @@ export function setSimpleChat(on: boolean) {
   else localStorage.removeItem(SIMPLE);
 }
 
-/** A chat tab that holds no chat yet: its first message starts one and binds it to the tab. */
-function NewChat({ session, frame, surface }: { session: MacSession; frame: ChatFrame; surface: number }) {
+/** A chat tab that holds no chat yet: its first message starts one, as on the Mac. */
+function NewChat({ session, surface }: { session: MacSession; surface: number }) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const started = useRef<string | null>(null);
   const start = async () => {
     const text = draft.trim();
     if (!text || busy) return;
     setBusy(true);
     setError(null);
     try {
-      // A retry goes on with the chat the first try made, never a second one.
-      started.current ??= await frame.start();
-      const chat = started.current;
-      await session.command("bind-chat", { surface, session: chat });
-      await frame.send(text, chat);
+      await session.command("start-chat", { surface }).catch(async (refusal: CommandError) => {
+        // The Mac started this tab's chat in the meantime: the message goes there.
+        if (refusal.code === "agent_session.bound") return;
+        const { cwd } = refusal;
+        if (refusal.code !== "agent_session.untrusted_folder" || !cwd) throw refusal;
+        if (!confirm(m("trustAsk", { folder: cwd }))) throw refusal;
+        await session.command("trust-folder", { surface, cwd });
+        await session.command("start-chat", { surface });
+      });
+      const prompt = crypto.randomUUID();
+      // The tab shows its chat by now and this box is gone, so a lost message is given back here.
+      await session.command("first-message", { surface, text, prompt }).catch((failure: Error) => {
+        alert(`${failure.message}\n\n${text}`);
+      });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       setBusy(false);
@@ -83,15 +91,16 @@ interface Props {
   focused: boolean;
 }
 
-/** A chat tab: the Mac's own agent pane in the focused pane, the simple view in any other. */
+/** A chat tab: the Mac's own agent pane in the focused pane, the simple view in any other. acpmux
+ * lets a browser read this Mac's chats but not steer them, so messages, Stop and answers go through
+ * the cmux session, the way cmux on a phone sends them. */
 export function MacAgentPane({ session, frame, tab, focused }: Props) {
   const { paneToken } = useSyncExternalStore(session.subscribe, session.snapshot);
   const phase = useSyncExternalStore(frame.subscribe, frame.current);
   const slot = useRef<HTMLDivElement>(null);
   const chat = tab.session ?? null;
   const real = focused && paneToken !== null && !simpleChat();
-  const start = real && !chat && phase === "ready";
-  const covers = real && !start;
+  const covers = real && chat !== null;
 
   useEffect(() => {
     if (real) session.askPane();
@@ -105,13 +114,14 @@ export function MacAgentPane({ session, frame, tab, focused }: Props) {
   // A pane can move without changing size.
   useLayoutEffect(frame.place);
 
-  if (start) return <NewChat key={tab.surface} session={session} frame={frame} surface={tab.surface} />;
-  if (covers)
-    return (
+  if (!chat) return <NewChat key={tab.surface} session={session} surface={tab.surface} />;
+  if (!covers) return <MacChat key={tab.surface} session={session} surface={tab.surface} />;
+  return (
+    <div className="agent-pane">
       <div className="chat-slot" ref={slot}>
         {!paneToken && <p className="note">{m("connecting")}</p>}
       </div>
-    );
-  if (chat) return <MacChat key={tab.surface} session={session} surface={tab.surface} />;
-  return <p className="note">{m(real || !focused ? "newChat" : "noPane")}</p>;
+      {phase === "ready" && <MacChat key={tab.surface} bar session={session} surface={tab.surface} />}
+    </div>
+  );
 }

@@ -116,7 +116,7 @@ describe("agent pane", () => {
     querySelector: (selector: string) => (classes.includes(selector.slice(1)) ? ({} as Element) : null),
   });
 
-  it("reads the pane's phase, and keeps a new chat's draft through a reconnect", () => {
+  it("reads the pane's phase, and keeps a written message through a reconnect", () => {
     expect(phaseOf(null, "loading")).toBe("loading");
     expect(phaseOf(page("acpmux-browser-sign-in"), "ready")).toBe("signin");
     expect(phaseOf(page("acpmux-browser-sidebar"), "signin")).toBe("ready");

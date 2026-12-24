@@ -728,10 +728,27 @@ main {
   border: 0;
   background: var(--ground);
 }
-.chat-slot {
+.agent-pane {
   flex: 1;
   min-width: 0;
-  margin-bottom: env(safe-area-inset-bottom);
+  display: flex;
+  flex-direction: column;
+}
+.chat-slot {
+  flex: 1;
+  min-height: 0;
+}
+.chat.bar {
+  flex: none;
+}
+.chat-asks {
+  max-height: 40vh;
+  padding: 0 10px;
+  overflow-y: auto;
+}
+.chat-asks > * {
+  margin: 0 auto 8px;
+  max-width: 800px;
 }
 .new-chat {
   flex: 1;
