@@ -1597,6 +1597,13 @@ struct ClipboardState {
     pending: Option<String>,
 }
 
+impl ClipboardState {
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = None;
+    }
+}
+
 pub struct RemoteSession {
     interactive_writer: InteractiveWriter,
     /// The first terminal state wins. Local shutdown is kept separate from a
@@ -2297,9 +2304,15 @@ impl RemoteSession {
     pub(crate) fn set_clipboard_surface(&self, surface: Option<SurfaceId>) {
         let mut state = self.clipboard.lock().unwrap();
         if state.surface != surface {
-            state.generation = state.generation.wrapping_add(1);
+            state.invalidate();
             state.surface = surface;
-            state.pending = None;
+        }
+    }
+
+    fn interrupt_clipboard_stream(&self, id: SurfaceId) {
+        let mut state = self.clipboard.lock().unwrap();
+        if state.surface == Some(id) {
+            state.invalidate();
         }
     }
 
@@ -2351,6 +2364,7 @@ impl RemoteSession {
             }
             Some("vt-state") => {
                 let Some(id) = surface_id() else { return };
+                self.interrupt_clipboard_stream(id);
                 let Some((cols, rows)) = remote_terminal_size(&value) else { return };
                 let Some(data) = value.get("data").and_then(|v| v.as_str()) else { return };
                 let Ok(replay) = base64::engine::general_purpose::STANDARD.decode(data) else {
@@ -2435,7 +2449,7 @@ impl RemoteSession {
                     surface.scan_cursor_provenance(&bytes);
                     let mut term = surface.term.lock().unwrap();
                     let clipboard = if let Some(generation) = generation {
-                        term.write_live_output(&bytes).map(|text| (generation, text))
+                        term.write_live_output(&bytes, generation).map(|text| (generation, text))
                     } else {
                         term.vt_write(&bytes);
                         None
@@ -2456,6 +2470,7 @@ impl RemoteSession {
             }
             Some("resized") => {
                 let Some(id) = surface_id() else { return };
+                self.interrupt_clipboard_stream(id);
                 let Some((cols, rows)) = remote_terminal_size(&value) else { return };
                 let replay = match value.get("replay").or_else(|| value.get("data")) {
                     Some(data) => {
@@ -2562,6 +2577,7 @@ impl RemoteSession {
             }
             Some("detached") => {
                 if let Some(id) = surface_id() {
+                    self.interrupt_clipboard_stream(id);
                     self.surfaces.lock().unwrap().remove(&id);
                     self.size_states.lock().unwrap().remove(&id);
                     self.emit(MuxEvent::SurfaceOutput(id));
@@ -2707,6 +2723,7 @@ impl RemoteSession {
                         if !was_attached {
                             return;
                         }
+                        self.interrupt_clipboard_stream(surface_id);
                         let reconnect_was_required =
                             self.surface_overflow_reconnect_required.load(Ordering::Acquire);
                         let (delay, stopped) = self.record_surface_overflow(surface_id);
@@ -3182,6 +3199,7 @@ impl RemoteSession {
 
     pub fn begin_shutdown(&self) {
         self.shutdown.store(true, Ordering::Release);
+        self.set_clipboard_surface(None);
         self.provider_workspaces_guarded.store(false, Ordering::Release);
         let pending = std::mem::take(&mut *self.pending.lock().unwrap());
         for (_, request) in pending {
@@ -3652,6 +3670,7 @@ impl RemoteSession {
         drop(retired_surfaces);
         let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
         let surface = self.surfaces.lock().unwrap().remove(&id);
+        self.interrupt_clipboard_stream(id);
         let mut exited = self.exited_surfaces.lock().unwrap();
         exited.ids.insert(id);
         if let Some(surface) = surface {
@@ -4973,13 +4992,13 @@ mod tests {
 
     #[test]
     fn clipboard_write_is_discarded_when_the_surface_stream_is_replaced() {
-        for event in ["vt-state", "resized", "detached"] {
+        for event in ["vt-state", "resized", "detached", "overflow", "retire"] {
             let (session, _) = test_unleased_view_surface(7);
             session.set_clipboard_surface(Some(7));
             session.test_clipboard_output(7, "queued");
             session.handle_line(json!({"event": event, "surface": 7, "data": ""}));
             assert_eq!(session.take_clipboard_write(7), None, "{event}");
-            if event != "detached" {
+            if matches!(event, "vt-state" | "resized") {
                 session.test_clipboard_output(7, "fresh");
                 assert_eq!(session.take_clipboard_write(7).as_deref(), Some("fresh"));
             }

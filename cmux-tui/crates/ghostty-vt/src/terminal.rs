@@ -855,7 +855,7 @@ pub struct Terminal {
     // Heap-pinned so the userdata pointer stays valid for the terminal's
     // lifetime.
     callbacks: Box<CallbackState>,
-    live_clipboard_stream: bool,
+    clipboard_generation: Option<u64>,
     cursor_override: CursorOverrideTracker,
     palette_override: Box<PaletteOverrideTracker>,
     color_overrides: ColorOverrideTracker,
@@ -2108,7 +2108,7 @@ impl Terminal {
             vt_boundary: VtBoundaryTracker::default(),
             prompt_semantic: PromptSemanticTracker::default(),
             callbacks: Box::new(CallbackState { handlers: callbacks, clipboard: None }),
-            live_clipboard_stream: false,
+            clipboard_generation: None,
             cursor_override: CursorOverrideTracker::default(),
             palette_override: Box::default(),
             color_overrides: ColorOverrideTracker::default(),
@@ -2186,9 +2186,9 @@ impl Terminal {
         self.ensure_history_anchor();
     }
 
-    /// Only the client parsing live output opts in, after snapshot replay.
-    pub fn write_live_output(&mut self, data: &[u8]) -> Option<String> {
-        let _ = self.feed_vt(data, true);
+    /// Only join live clipboard fragments from the same uninterrupted authorization.
+    pub fn write_live_output(&mut self, data: &[u8], generation: u64) -> Option<String> {
+        let _ = self.feed_vt(data, Some(generation));
         self.callbacks.clipboard.take()
     }
 
@@ -2221,10 +2221,10 @@ impl Terminal {
     /// Process hosts should publish this returned stream so every frontend
     /// parses the same bytes as the authoritative terminal.
     pub fn vt_write_with_normalized<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
-        self.feed_vt(data, false)
+        self.feed_vt(data, None)
     }
 
-    fn feed_vt<'a>(&mut self, data: &'a [u8], live: bool) -> Cow<'a, [u8]> {
+    fn feed_vt<'a>(&mut self, data: &'a [u8], generation: Option<u64>) -> Cow<'a, [u8]> {
         if data.is_empty() {
             return Cow::Borrowed(data);
         }
@@ -2234,16 +2234,16 @@ impl Terminal {
         let normalized = self.c1_normalizer.normalize(data);
         let normalized = self.empty_kitty_probe_filter.write(normalized);
         // An ESC dispatches any pending OSC and starts a new escape. Feed it
-        // with capture off when finishing a replay, then allow the rest of
+        // with capture off after replay or a focus change, then allow the rest of
         // this same frame. C1 introducers have already been normalized to ESC.
-        let capture_from = if !live {
-            None
-        } else if self.live_clipboard_stream || self.vt_boundary.is_safe() {
-            Some(0)
-        } else {
-            normalized.iter().position(|&byte| byte == 0x1b).map(|i| i + 1)
-        };
-        self.live_clipboard_stream = capture_from.is_some();
+        let capture_from = generation.and_then(|current| {
+            if self.clipboard_generation == Some(current) || self.vt_boundary.is_safe() {
+                Some(0)
+            } else {
+                normalized.iter().position(|&byte| byte == 0x1b).map(|i| i + 1)
+            }
+        });
+        self.clipboard_generation = capture_from.and(generation);
         self.kitty_inflight.write(&normalized);
         self.vt_boundary.feed(&normalized);
         self.prompt_semantic.feed(&normalized);

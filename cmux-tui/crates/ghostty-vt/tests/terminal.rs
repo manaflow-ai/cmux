@@ -8,25 +8,25 @@ use ghostty_vt::{
 #[test]
 fn clipboard_write_accepts_split_text_but_not_reads_or_nonstandard_data() {
     let mut term = Terminal::new(20, 4, 1000, Callbacks::default()).unwrap();
-    assert_eq!(term.write_live_output(b"\x1b]52;c;YW"), None);
-    assert_eq!(term.write_live_output(b"Jj\x1b\\").as_deref(), Some("abc"));
+    assert_eq!(term.write_live_output(b"\x1b]52;c;YW", 1), None);
+    assert_eq!(term.write_live_output(b"Jj\x1b\\", 1).as_deref(), Some("abc"));
     for payload in ["c;?", "c;", "c;!!!", "c;/w==", "p;YWJj", "s;YWJj"] {
-        assert_eq!(term.write_live_output(format!("\x1b]52;{payload}\x07").as_bytes()), None);
+        assert_eq!(term.write_live_output(format!("\x1b]52;{payload}\x07").as_bytes(), 1), None);
     }
     term.vt_write(b"\x1b]52;c;YWJj\x07");
-    assert_eq!(term.write_live_output(b"next frame"), None);
+    assert_eq!(term.write_live_output(b"next frame", 1), None);
 }
 
 #[test]
 fn clipboard_write_ignores_replayed_escape_but_keeps_the_next_live_osc() {
     let mut term = Terminal::new(20, 4, 1000, Callbacks::default()).unwrap();
     term.vt_write(b"\x1b");
-    assert_eq!(term.write_live_output(b"]52;c;YWJj\x1b\\"), None);
+    assert_eq!(term.write_live_output(b"]52;c;YWJj\x1b\\", 1), None);
     term.vt_write(b"\x1b]52;c;YW");
-    assert_eq!(term.write_live_output(b"Jj\x1b"), None);
-    assert_eq!(term.write_live_output(b"\\\x9d52;c;bmV3\x9c").as_deref(), Some("new"));
+    assert_eq!(term.write_live_output(b"Jj\x1b", 1), None);
+    assert_eq!(term.write_live_output(b"\\\x9d52;c;bmV3\x9c", 1).as_deref(), Some("new"));
     term.vt_write(b"\x1b]52;c;YW");
-    assert_eq!(term.write_live_output(b"Jj\x07\x1b]52;c;bmV3\x07").as_deref(), Some("new"));
+    assert_eq!(term.write_live_output(b"Jj\x07\x1b]52;c;bmV3\x07", 1).as_deref(), Some("new"));
 }
 
 fn snapshot_cells(term: &mut Terminal) -> Vec<Vec<Cell>> {

@@ -59,7 +59,9 @@ Menus draw bordered overlays. Divider rows collapse as needed to keep every acti
 
 By default, programs inside a pane cannot replace the host clipboard. Set `{"pane":{"allow_clipboard_write":true}}` in `cmux-tui.json` to let a full-screen editor or another program copy text through OSC 52. The host terminal must also allow clipboard writes. Any program printing to the active pane, including one over SSH, can then replace the clipboard without prompting. Clipboard reads, clears, primary selections and writes larger than 1 MiB are not forwarded. This setting does not affect selections made by cmux itself.
 
-A copy can span multiple live output frames. If a reconnect or resize restores a partial copy from a snapshot, cmux ignores that copy even if it started while you were attached. The next new copy works normally.
+A copy can span multiple live output frames while the same pane stays focused. If you switch panes or machines, disable clipboard writes, disconnect, or reload the pane from a snapshot (including on resize), cmux discards unfinished and queued copies. Copy the text again after returning. The terminal display still resumes normally.
+
+cmux relies on the outer terminal to report window focus. If it does not report focus changes or reports them late, a pane may still be treated as focused after you switch windows.
 
 Clicks, releases, and motion inside a PTY pane are forwarded when the inner app enables terminal mouse tracking. cmux uses Ghostty's encoder so X10, UTF-8, SGR, URxvt, and SGR pixel modes follow the app's terminal state. Hold Shift to bypass mouse reporting and use cmux text selection.
 
