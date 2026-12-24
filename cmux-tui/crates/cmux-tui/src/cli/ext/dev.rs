@@ -62,6 +62,72 @@ const MAX_HASHED_BYTES: u64 = 4 << 20;
 /// and `--remove-on-exit` delete only folders that have it.
 pub(super) const MARKER: &str = ".cmux-ext-dev.json";
 
+/// The variables that mark an agent's process (acpmux, Claude Code, Codex,
+/// OpenCode, pi, any `AI_AGENT`), as `chief::caller` reads them.
+const AGENT_ENV: &[&str] = &[
+    "ACPMUX_SESSION_ID",
+    "CMUX_AGENT_SESSION",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_THREAD_ID",
+    "CODEX_SANDBOX",
+    "OPENCODE",
+    "PI_CODING_AGENT",
+    "AI_AGENT",
+];
+
+/// Whether `env` is an agent's (any [`AGENT_ENV`] variable set, non-empty).
+pub(super) fn agent_caller_in(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    AGENT_ENV.iter().any(|key| env(key).is_some_and(|value| !value.trim().is_empty()))
+}
+
+/// Whether this process runs under an agent. Tests read none: their
+/// defaults must not depend on who runs `cargo test`.
+#[cfg(not(test))]
+pub(super) fn agent_caller() -> bool {
+    agent_caller_in(&|key| std::env::var(key).ok())
+}
+
+#[cfg(test)]
+pub(super) fn agent_caller() -> bool {
+    false
+}
+
+/// An agent's `ext dev` leaves nothing in the person's cmux by default (Leo,
+/// 2026-12-05, on a demo app an agent's `ext dev` left in his NIGHTLY's
+/// sidebar for three weeks: "this isn't supposed to be on by default right?
+/// why am i seeing this"): no install card, and its copy goes when the loop
+/// ends. An agent still installs on purpose (Leo: "well the whole point is
+/// that you're still able to sometimes"): `--install` asks on the same card a
+/// person gets and keeps the copy; `--keep` keeps a preview.
+pub(super) fn agent_defaults(
+    options: &mut DevOptions,
+    said_keep: bool,
+    said_install: bool,
+    agent: bool,
+) {
+    if !agent {
+        return;
+    }
+    if !said_install {
+        options.install = false;
+    }
+    if !said_keep && !said_install {
+        options.remove_on_exit = true;
+    }
+}
+
+/// The line an agent's preview ends with, so the way to keep it is in front
+/// of the agent that may need it.
+pub(super) const AGENT_KEEP_HINT: &str = "previewed only; pass --install to keep it in this app";
+
+/// Whether `apps-list` (`data`) records `app` as installed.
+pub(super) fn installed_in(data: &Value, app: &str) -> bool {
+    data.field("apps").as_array().into_iter().flatten().any(|row| {
+        row.field("id").as_str() == Some(app) && row.field("installed").as_bool() == Some(true)
+    })
+}
+
 /// The packer every sample and first-party app is built with, embedded so an
 /// extension folder outside a cmux checkout builds the same way.
 const PACK_TS: &str = include_str!("../../../../cmux-app-host/tools/pack.ts");
@@ -1900,6 +1966,9 @@ pub(super) fn run_watch(
                     folder.display()
                 ),
                 Err(message) => eprintln!("cmux: {message}"),
+            }
+            if !options.install && agent_caller() {
+                println!("{app}: {AGENT_KEEP_HINT}");
             }
         } else {
             println!("{app} stays in cmux (`cmux ext remove {app}` removes it)");
