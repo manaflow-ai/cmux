@@ -55,8 +55,9 @@ extension KeepAwakeService {
               readWorkspace: { ws, readCmds in
                   let tabs = ws.screens.flatMap(\.panes).flatMap(\.tabs)
                   let cmds: [KeepAwakeCommandEntry] = readCmds ? tabs.compactMap {
-                      KeepAwakeCommandEntry.from(KeepAwakeTabCommandSnapshot(
-                          commandSinceMs: $0.commandSinceMs, commandSeenAt: $0.commandSeenAt,
+                      guard let since = $0.commandSinceMs else { return nil }
+                      return KeepAwakeCommandEntry.from(KeepAwakeTabCommandSnapshot(
+                          commandSinceMs: since, commandSeenAt: $0.commandSeenAt,
                           lastOutputMs: $0.lastOutputMs, lastOutputSeenAt: $0.lastOutputSeenAt,
                           hasAgent: $0.agent != nil || $0.agentSession != nil, isTerminal: $0.kind == .pty))
                   } : []

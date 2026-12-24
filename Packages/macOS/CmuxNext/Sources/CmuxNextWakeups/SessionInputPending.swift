@@ -21,7 +21,7 @@ import CoreGraphics
 ///
 /// ```swift
 /// // The app:
-/// let budget = MainFrameBudget(input: SessionInputPending(), signposts: true)
+/// let budget = MainFrameBudget(input: SessionInputPending(), signposts: hooks)
 /// // A test, with its own window-server times and dispatch record:
 /// let events = FakeSessionEvents()
 /// let input = SessionInputPending(events: events)
