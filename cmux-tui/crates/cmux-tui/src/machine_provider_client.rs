@@ -379,6 +379,7 @@ pub(crate) struct ReceivedProviderEvent {
 struct ProviderEventQueueState {
     events: VecDeque<ReceivedProviderEvent>,
     disconnected: bool,
+    closed: bool,
 }
 
 #[cfg(unix)]
@@ -397,6 +398,9 @@ impl ProviderEventQueue {
         let Ok(mut state) = self.state.lock() else {
             return Err(());
         };
+        if state.closed {
+            return Ok(());
+        }
         if state.disconnected {
             return Err(());
         }
@@ -473,6 +477,14 @@ impl ProviderEventQueue {
         }
         self.ready.notify_all();
     }
+
+    fn close_subscriber(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.closed = true;
+            state.events.clear();
+        }
+        self.ready.notify_all();
+    }
 }
 
 #[cfg(unix)]
@@ -484,7 +496,7 @@ pub(crate) struct ProviderEventReceiver {
 impl ProviderEventReceiver {
     pub(crate) fn closer(&self) -> impl FnOnce() + Send + 'static {
         let queue = Arc::clone(&self.queue);
-        move || queue.disconnect()
+        move || queue.close_subscriber()
     }
 
     pub(crate) fn recv(&self) -> Option<ReceivedProviderEvent> {
@@ -506,6 +518,9 @@ impl ProviderEventReceiver {
         let deadline = timeout.map(|t| Instant::now() + t);
         let mut state = self.queue.state.lock().map_err(|_| RecvTimeoutError::Disconnected)?;
         loop {
+            if state.closed {
+                return Err(RecvTimeoutError::Disconnected);
+            }
             if let Some(event) = state.events.pop_front() {
                 return Ok(event);
             }
