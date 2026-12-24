@@ -23,7 +23,6 @@ import Testing
     /// One parked New Tab page in a window's parking view, as the pool's warm leaves it, with the App's side played by
     /// the test: the pane's size, whether the app is busy, the person's input.
     @MainActor private final class Rig {
-        /// A size no other test stores a New Tab frame at (a cover lands in the app's frames).
         static let full = CGSize(width: 947, height: 683)
 
         let turns = ParkedTurnsRig()
@@ -67,7 +66,6 @@ import Testing
                 pool?(level)
                 rested.fire()
             }
-            AgentPaneNewTabFrame.shared.pageMade(view.model)
             frames.pageMade(view.model)
             view.model.markPainted()
             view.redraw.snapshotOverride = { [weak self] in
