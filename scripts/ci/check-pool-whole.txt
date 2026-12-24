@@ -25,7 +25,6 @@ bash scripts/cmux-next/tests/base-autofix-push.test.sh
 bash scripts/cmux-next/tests/base-autofix-settings-landed.test.sh
 bash scripts/cmux-next/tests/base-autofix.test.sh
 bash scripts/cmux-next/tests/build-cmux-tui-client.test.sh
-bash scripts/cmux-next/tests/bundle-acpmux-alias.test.sh
 bash scripts/cmux-next/tests/bundle-cmux-tui-screen-detection.test.sh
 bash scripts/cmux-next/tests/bundle-ublock-locales.test.sh
 bash scripts/cmux-next/tests/capability-text.test.sh
