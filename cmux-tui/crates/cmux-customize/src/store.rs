@@ -332,10 +332,42 @@ impl Store {
         for n in &dropped {
             let _ = fs::remove_file(self.dir.join(format!("gen/{n}.json")));
         }
-        for shard in read_names(&self.dir.join("objects"))? {
-            for tail in read_names(&self.dir.join("objects").join(&shard))? {
-                if !live.contains(&format!("{shard}{tail}")) {
-                    let _ = fs::remove_file(self.dir.join("objects").join(&shard).join(&tail));
+        let objects_dir = self.dir.join("objects");
+        let shards = match fs::read_dir(&objects_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(dropped.len()),
+            Err(error) => return Err(error),
+        };
+        let mut key = String::with_capacity(64);
+        for shard_entry in shards {
+            let shard_entry = shard_entry?;
+            if shard_entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let shard_os = shard_entry.file_name();
+            let Some(shard) = shard_os.to_str() else { continue };
+            let shard_dir = objects_dir.join(shard);
+            let tails = match fs::read_dir(&shard_dir) {
+                Ok(entries) => entries,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            for tail_entry in tails {
+                let tail_entry = tail_entry?;
+                let tail_os = tail_entry.file_name();
+                let Some(tail) = tail_os.to_str() else { continue };
+                key.clear();
+                key.push_str(shard);
+                key.push_str(tail);
+                if !live.contains(key.as_str()) {
+                    let _ = fs::remove_file(shard_dir.join(tail));
                 }
             }
         }
@@ -354,21 +386,6 @@ impl Store {
 
 fn corrupt(name: &str) -> impl Fn(serde_json::Error) -> io::Error + '_ {
     move |error| io::Error::new(io::ErrorKind::InvalidData, format!("{name}: {error}"))
-}
-
-fn read_names(dir: &Path) -> io::Result<Vec<String>> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        if let Some(name) = entry?.file_name().to_str() {
-            names.push(name.to_owned());
-        }
-    }
-    Ok(names)
 }
 
 /// The settings file can hold credentials, so its copies are the owner's

@@ -300,12 +300,20 @@ struct AgentPaneCoverHandoffTests {
         #expect(drawnCount == 1 && view.pageContent.alphaValue == 1)
 
         // Deadline fallback: reveals and calls `drawn` once even when `afterNextFrame` stalls, and a late frame is ignored.
+        // The alpha is read inside `drawn`: this pane loads a real page, and its document may commit any time after,
+        // which rightly covers the page again.
         var deadlineDrawn = 0
-        view.hideMovedPage(limit: .milliseconds(40), overPicture: true) { deadlineDrawn += 1 }
-        #expect(view.pageContent.alphaValue == 0 && frameWaiters.count == 1)
-        let wait = ContinuousClock.now + .seconds(2)
-        while deadlineDrawn == 0, ContinuousClock.now < wait { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(deadlineDrawn == 1 && view.pageContent.alphaValue == 1)
+        var alphaAsDrawn: CGFloat?
+        await withCheckedContinuation { (reveal: CheckedContinuation<Void, Never>) in
+            view.hideMovedPage(limit: .milliseconds(40), overPicture: true) {
+                deadlineDrawn += 1
+                guard deadlineDrawn == 1 else { return }
+                alphaAsDrawn = view.pageContent.alphaValue
+                reveal.resume()
+            }
+            #expect(view.pageContent.alphaValue == 0 && frameWaiters.count == 1)
+        }
+        #expect(deadlineDrawn == 1 && alphaAsDrawn == 1)
         frameWaiters.removeFirst()()
         #expect(deadlineDrawn == 1, "late afterNextFrame ran drawn callback a second time")
     }

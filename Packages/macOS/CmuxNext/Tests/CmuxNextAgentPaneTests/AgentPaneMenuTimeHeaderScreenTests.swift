@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// The reply menu's time header as AppKit draws it, opened for real (Leo, 2026-11-15: "why on the ellipsis
@@ -10,7 +11,7 @@ import Testing
 /// where it starts, and checks the new one against the menu's own rows. On a display step it writes the
 /// two drawings side by side (old left, new right) to `menu-time-header-capture.png` at the package root,
 /// for `cmux-ci run --display --artifact`.
-@Suite(.serialized, .enabled(if: !NSScreen.screens.isEmpty, "needs a display: it opens the real menu and draws its window"))
+@Suite(.serialized, .enabled(if: !NSScreen.screens.isEmpty, "needs a display: it opens the real menu and draws its window"), .closesItsWindows)
 @MainActor
 struct AgentPaneMenuTimeHeaderScreenTests {
     static let time = "Today, 1:06 PM"

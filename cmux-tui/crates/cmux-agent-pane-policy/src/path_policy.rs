@@ -178,6 +178,13 @@ pub fn same(a: &str, b: &str) -> bool {
 
 /// Swift `String.hasPrefix`: whole grapheme clusters, each canonically equal.
 pub fn has_prefix(text: &str, prefix: &str) -> bool {
+    if text.is_ascii() && prefix.is_ascii() {
+        if !text.starts_with(prefix) {
+            return false;
+        }
+        // Only boundary split possible in ASCII UAX #29 is prefix ending in '\r' followed by '\n'.
+        return !(prefix.ends_with('\r') && text.as_bytes().get(prefix.len()) == Some(&b'\n'));
+    }
     let mut graphemes = text.graphemes(true);
     prefix.graphemes(true).all(|want| graphemes.next().is_some_and(|got| same(got, want)))
 }
