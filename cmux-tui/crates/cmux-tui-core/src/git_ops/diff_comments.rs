@@ -459,17 +459,26 @@ impl Store {
 
     /// Runs `body` holding `root`'s lock, shared by every connection.
     pub(super) fn exclusive<T>(&self, root: &str, body: impl FnOnce() -> T) -> T {
-        static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-        let lock = LOCKS
-            .get_or_init(Mutex::default)
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(self.path(root))
-            .or_default()
-            .clone();
+        let lock = diff_comment_lock(&self.path(root));
         let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
         body()
     }
+}
+
+fn diff_comment_locks() -> &'static Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(Mutex::default)
+}
+
+fn diff_comment_lock(path: &Path) -> Arc<Mutex<()>> {
+    let mut locks = diff_comment_locks().lock().unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = locks.get(path).and_then(std::sync::Weak::upgrade) {
+        return existing;
+    }
+    let fresh = Arc::new(Mutex::new(()));
+    locks.insert(path.to_path_buf(), Arc::downgrade(&fresh));
+    fresh
 }
 
 #[cfg(test)]
