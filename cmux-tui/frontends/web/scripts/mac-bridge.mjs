@@ -142,6 +142,19 @@ async function paneHost(fresh = false) {
   return paneBase;
 }
 
+/** The pane's big scripts, compressed once: acpmux serves them bare, to its own machine. */
+const packed = new Map();
+function pack(key, bytes) {
+  let small = packed.get(key);
+  if (!small) {
+    small = Bun.gzipSync(bytes);
+    // A new acpmux build names its files anew; only the newest few stay.
+    if (packed.size >= 40) packed.delete(packed.keys().next().value);
+    packed.set(key, small);
+  }
+  return small;
+}
+
 async function paneFile(request, url) {
   for (const fresh of [false, true]) {
     const base = await paneHost(fresh);
@@ -154,7 +167,14 @@ async function paneFile(request, url) {
     const headers = new Headers({ "Content-Security-Policy": "frame-ancestors 'self'" });
     for (const name of ["content-type", "cache-control", "referrer-policy", "x-content-type-options"])
       if (answer.headers.has(name)) headers.set(name, answer.headers.get(name));
-    return new Response(answer.body, { status: answer.status, headers });
+    // `?h=` is the file's own content hash, so that address never changes what it holds.
+    const hashed = answer.ok && url.searchParams.has("h");
+    if (hashed) headers.set("cache-control", "private, max-age=31536000, immutable");
+    if (!hashed || !request.headers.get("accept-encoding")?.includes("gzip"))
+      return new Response(answer.body, { status: answer.status, headers });
+    headers.set("content-encoding", "gzip");
+    headers.set("vary", "Accept-Encoding");
+    return new Response(pack(`${url.pathname}${url.search}`, new Uint8Array(await answer.arrayBuffer())), { headers });
   }
   return new Response("The agent pane is not available.\n", { status: 502 });
 }
