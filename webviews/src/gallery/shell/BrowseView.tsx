@@ -2,6 +2,7 @@
 // used by the entry view and matrix runner. It is intentionally a view of the registry rather
 // than a second set of synthetic thumbnails, so a card is useful for both visual scanning and
 // opening the exact entry/variant that produced it.
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useMemo, useState } from "react";
 import type { GalleryEnv } from "../env";
@@ -245,14 +246,17 @@ function BrowseCard({
   }, [selectedVariant, variant]);
   useEffect(() => {
     if (!cycle || variants.length < 2 || env.reducedMotion) return;
-    const timer = window.setInterval(() => {
-      setVariant((current) => {
-        const next = nextBrowseVariant(current, variants) ?? current;
-        if (next !== current) onPick(entry.id, next);
-        return next;
-      });
-    }, 2600);
-    return () => window.clearInterval(timer);
+    return startVisibleInterval(
+      () => {
+        setVariant((current) => {
+          const next = nextBrowseVariant(current, variants) ?? current;
+          if (next !== current) onPick(entry.id, next);
+          return next;
+        });
+      },
+      2600,
+      { runOnResume: false },
+    );
   }, [cycle, env.reducedMotion, entry.id, onPick, variants]);
   return (
     <article className="gallery-browse-card" data-gallery-browse-entry={entry.id}>
