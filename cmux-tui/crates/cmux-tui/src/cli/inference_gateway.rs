@@ -48,8 +48,8 @@ use super::cloud_client_session::secure_origin;
 use super::inference_gateway_mac::{ClaudeBorrow, Login, MacLogins, login_for, oauth_beta};
 
 #[path = "inference_gateway_watch.rs"]
-mod watch;
-use watch::{expired, next_watch_deadline};
+mod deadline_watch;
+use deadline_watch::{expired, next_watch_deadline};
 
 const PROTOCOL: &str = "cmux.inference-gateway/1";
 const CONNECT_PATH: &str = "/v1/cloud/inference-gateway/connect";
