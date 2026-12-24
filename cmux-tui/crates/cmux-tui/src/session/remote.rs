@@ -5033,6 +5033,53 @@ mod tests {
     }
 
     #[test]
+    fn deferred_colors_apply_defaults_even_if_the_application_stops_mid_title() {
+        let (session, surface) = test_unleased_view_surface(7);
+        session.handle_line(json!({
+            "event": "output", "surface": 7,
+            "data": base64::engine::general_purpose::STANDARD.encode(b"\x1b]0;title"),
+        }));
+        session.handle_line(json!({
+            "event": "colors-changed", "surface": 7,
+            "fg": "#010203", "bg": "#040506", "cursor": "#070809",
+            "cursor_style": "bar", "cursor_blink": false,
+        }));
+        let term = surface.term.lock().unwrap();
+        assert!(!term.vt_stream_is_ground());
+        assert_eq!(
+            term.effective_colors(),
+            (parse_color("#010203"), parse_color("#040506"), parse_color("#070809"))
+        );
+    }
+
+    #[test]
+    fn deferred_colors_precede_newer_cursor_and_palette_commands_in_the_same_frame() {
+        for end in [b"\x07".as_slice(), b"\x1b\\", b"\x9c"] {
+            let (session, surface) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            let output = |bytes: &[u8]| {
+                session.handle_line(json!({
+                    "event": "output", "surface": 7,
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                }))
+            };
+            output(b"\x1b]52;c;YWJj");
+            session.handle_line(json!({
+                "event": "colors-changed", "surface": 7,
+                "cursor_style": "block", "cursor_blink": false,
+                "palette": {"196": "#010203", "197": "#112233"},
+            }));
+            output(&[end, b"\x1b[5 q\x1b]4;196;rgb:aa/bb/cc\x07"].concat());
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+            let term = surface.term.lock().unwrap();
+            assert_eq!(term.effective_cursor_visual().unwrap(), (CursorShape::Bar, true));
+            let palette = term.color_overrides().palette;
+            assert_eq!(palette[196], parse_color("#aabbcc"));
+            assert_eq!(palette[197], parse_color("#112233"));
+        }
+    }
+
+    #[test]
     fn clipboard_write_uses_the_latest_sidecar_and_drops_it_on_replay() {
         let (session, surface) = test_unleased_view_surface(7);
         session.set_clipboard_surface(Some(7));
