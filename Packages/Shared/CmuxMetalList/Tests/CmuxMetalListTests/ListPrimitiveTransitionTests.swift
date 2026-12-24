@@ -46,6 +46,26 @@ import Testing
         #expect(row.overrides[ListTag("unread")] == nil, "a part whose curve is none shows at once")
     }
 
+    /// A press fill shows at once under the finger and fades after the release (SwiftUI's button style on the phone's
+    /// group headers): an `instantAppears` part takes no fade in, and still fades out on its curve.
+    @MainActor @Test func anInstantPartShowsAtOnceAndFadesOut() throws {
+        var fixture = ListFixture.make(count: 50)
+        var motion = ListMotion.default
+        motion.instantAppears = [ListTag("unread")]
+        motion.primitiveCurves = [ListTag("unread"): .spring(.critical(0.5))]
+        let engine = makeEngine(fixture, motion: motion, height: 2_000)
+        let quiet = try #require(rows(engine).first { workspace($0)?.unread == 0 })
+        fixture.apply([.unread(id: quiet.id, 3)])
+        engine.apply(fixture.snapshot(), animated: true)
+        let shown = try #require(engine.frame(at: 1.03).rows.first { $0.id == quiet.id })
+        #expect(shown.overrides[ListTag("unread")] == nil, "it shows whole in the first frame")
+
+        fixture.apply([.unread(id: quiet.id, 0)])
+        engine.apply(fixture.snapshot(), animated: true)
+        let going = try #require(engine.frame(at: 1.13).rows.first { $0.id == quiet.id }?.fadingOut.first)
+        #expect(going.opacity > 0.3 && going.opacity < 0.9, "a tenth of a second into its 0.5 s fade: \(going.opacity)")
+    }
+
     @MainActor @Test func aPartWhoseContentChangesCrossFades() throws {
         for crossfades in [false, true] {
             var fixture = ListFixture.make(count: 50)

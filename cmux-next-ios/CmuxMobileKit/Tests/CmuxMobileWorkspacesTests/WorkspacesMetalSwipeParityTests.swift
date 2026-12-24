@@ -106,6 +106,26 @@ import UIKit
         }
     }
 
+    /// The reveal springs on the UIKit list's spring, response 0.5 s and damping 0.73, fitted to its capsules frame by
+    /// frame. It was a 1.1 s response: the settle time read as the response, so each capsule grew in twice as slowly.
+    @Test func theRevealSpringsOnTheUIKitListsSpring() throws {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let host = host()
+        defer { host.window.isHidden = true; RowSwipeActions.shared.closeAll() }
+        host.controller.openSwipe(WorkspacesListModel.rowID("w2"))
+        let swipe = try #require(host.controller.swipe)
+        host.controller.setSwipeOffset(0, animated: false)
+        let close = swipe.buttons[0]
+        #expect(!close.revealed)
+        close.reveal(true, animated: true)
+        let springs = (close.layer.animationKeys() ?? []).compactMap { close.layer.animation(forKey: $0) as? CASpringAnimation }
+        let spring = try #require(springs.first, "the reveal adds a spring to the action's layer")
+        let damping = spring.damping / (2 * (spring.stiffness * spring.mass).squareRoot())
+        let response = 2 * Double.pi * (spring.mass / spring.stiffness).squareRoot()
+        #expect(abs(response - 0.5) < 0.03, "response \(response)")
+        #expect(abs(damping - 0.73) < 0.02, "damping \(damping)")
+    }
+
     @Test func anOpenRowShowsItsLiveState() throws {
         let host = host()
         defer { host.window.isHidden = true; RowSwipeActions.shared.closeAll() }

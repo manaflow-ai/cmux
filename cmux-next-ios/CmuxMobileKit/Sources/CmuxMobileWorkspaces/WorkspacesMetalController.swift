@@ -123,6 +123,8 @@ final class WorkspacesMetalController: NSObject {
     var rowDragBegan = 0
     var rowDropCount = 0
     var applyScheduled = false
+    /// A model with workspace rows has been shown: the first one is drawn with its commit (`update`).
+    private(set) var showedRows = false
     private var membershipKey: Int?
     /// The model whose rows are shown (its `version`); -1: none, or an order no model has (a drop the list made).
     private var shownVersion = -1
@@ -161,7 +163,10 @@ final class WorkspacesMetalController: NSObject {
     weak var revealedFill: UIView?
     /// A finger moves the list: on it, or its coast (UIKit's flags; tests stand in for a finger).
     var fingerMoves: @MainActor (UIScrollView) -> Bool = { $0.isTracking || $0.isDragging || $0.isDecelerating }
-    private var pressedID: String?
+    var pressedID: String?
+    /// The press that ended last and when, and a tap's press to let go after its frame (`+Press.swift`).
+    var lastPressEnd: (id: String, at: CFTimeInterval)?
+    var releasesTapPress = false
 
     init(control: WorkspacesListControl) {
         self.control = control
@@ -170,15 +175,18 @@ final class WorkspacesMetalController: NSObject {
     }
 
     /// The UICollectionView list's motion:
-    /// - rows that move, come and go: UIKit's own batch update (`apply(_:animatingDifferences:)`), 0.3 s ease in and
-    ///   out, coming and going rows fading where they stand;
+    /// - rows that move, come and go: UIKit's own batch update (`apply(_:animatingDifferences:)`), a 0.3 s spring with
+    ///   no bounce, coming and going rows fading where they stand. Fitted to the UIKit list's group fold and unfold in
+    ///   the parity run's video (69ac7ef7): response 0.31 and 0.29 s, damping 1 (a 0.3 s ease in and out, used before,
+    ///   is the live path's, off by default);
     /// - a row's parts: SwiftUI's `theme.motion.smooth` (a 0.35 s spring, no bounce: the chevron, dimming), the status
     ///   mark on `theme.motion.snap` (0.25 s), the pin glyph fading in from 0.6 of its size
     ///   (`.opacity.combined(with: .scale(scale: 0.6))`), the status line cross-fading (`.contentTransition(.opacity)`);
-    /// - no selection motion: the fill is on or off with the row, as `RowPressStyle`.
+    /// - no selection motion: the fill is on or off with the row, as `RowPressStyle`;
+    /// - a group header's press fill (`+Press.swift`).
     static var motion: CmuxMetalListCore.ListMotion {
         var motion = CmuxMetalListCore.ListMotion.default
-        let batch = ListCurve.timing(duration: 0.3, .easeInOut)
+        let batch = ListCurve.spring(ListSpring(response: 0.3, dampingFraction: 1))
         motion.move = batch
         motion.insert = batch
         motion.remove = batch
@@ -186,7 +194,9 @@ final class WorkspacesMetalController: NSObject {
         motion.insertScale = 1
         motion.removeOffset = 0
         motion.primitive = .spring(ListSpring(response: 0.35, dampingFraction: 1))
-        motion.primitiveCurves = ["mark": .spring(ListSpring(response: 0.25, dampingFraction: 1))]
+        motion.primitiveCurves = ["mark": .spring(ListSpring(response: 0.25, dampingFraction: 1)),
+                                  Self.pressFillTag: Self.pressFillFade]
+        motion.instantAppears = [Self.pressFillTag]
         motion.appearScales = ["pin": 0.6]
         motion.crossfades = ["line", "line2"]
         motion.selection = .none
@@ -306,9 +316,13 @@ final class WorkspacesMetalController: NSObject {
             pendingMoves = []
         }
         pending = model
-        if shownSections.isEmpty, !model.sections.isEmpty {
+        let firstRows = !showedRows && model.items.values.contains(where: \.isRow)
+        if firstRows || (shownSections.isEmpty && !model.sections.isEmpty) {
             // The list's first rows show in the update that brought them (as the UIKit list's): drawn now, with this
-            // turn's commit, under the drawer that commit shows, not at the next display-link tick.
+            // turn's commit, under the drawer that commit shows, not at the next display-link tick. After a model of
+            // loading placeholders too (a Mac still linking): the n5000 open at f56475fc applied the rows at the end of
+            // the turn and drew them four refreshes later, under the drawer.
+            if firstRows { showedRows = true }
             applyPending()
             list?.drawWithCommit()
             return
@@ -573,6 +587,7 @@ final class WorkspacesMetalController: NSObject {
             return
         }
         guard let item = items[id] else { return }
+        if case .group = item { showTapPress(id) }
         metal?.tap(id, item)
     }
 
@@ -593,11 +608,12 @@ final class WorkspacesMetalController: NSObject {
         case .changed:
             if list.engine.isDragging { clearPress() }
         default:
+            if let pressedID { lastPressEnd = (pressedID, CACurrentMediaTime()) }
             clearPress()
         }
     }
 
-    private func clearPress() {
+    func clearPress() {
         guard pressedID != nil, let list else { return }
         pressedID = nil
         list.engine.setPressed(nil)
@@ -685,6 +701,7 @@ final class WorkspacesMetalController: NSObject {
         frameWhy.drawn(frame)
         openTrace.drawn(frame)
         #endif
+        releaseTapPress()
         realizeNearRows()
         if let list {
             animations.place(frame, lineFont: presenter.type(list.engine.appearance.contentSizeCategory).subheadline)

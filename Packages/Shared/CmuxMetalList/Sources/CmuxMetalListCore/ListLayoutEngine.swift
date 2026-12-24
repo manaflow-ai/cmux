@@ -746,7 +746,7 @@ public final class ListLayoutEngine {
                 if abs(dy) > 0.01 { primitive.dy.animate(from: dy, curve: curve, now: now) }
                 if abs(turn) > 0.0001 { primitive.rotation.animate(from: turn, curve: curve, now: now) }
                 if abs(fade - 1) > 0.001, target.opacity > 0 { primitive.opacity.animate(from: min(1, fade), curve: curve, now: now) }
-            } else {
+            } else if !motion.instantAppears.contains(tag) {
                 primitive.opacity.animate(from: 0, curve: curve, now: now)
                 if let scale = motion.appearScales[tag] { primitive.scale.animate(from: Double(scale), curve: curve, now: now) }
             }

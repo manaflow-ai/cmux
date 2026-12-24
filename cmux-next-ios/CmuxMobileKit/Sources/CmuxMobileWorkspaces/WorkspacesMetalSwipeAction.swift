@@ -6,7 +6,9 @@ import UIKit
 /// Measured from the UIKit list's swipe in the parity UI run's video (69ac7ef7, 3 px a point): capsules 60 x 33 pt,
 /// 10 pt apart and 10 pt from the trailing edge, the title's baseline 13.3 pt under the capsule (4 pt between them),
 /// the xmark glyph 13.7 pt (a 17 pt symbol). Each action springs in from nothing once the row has slid past its slot's
-/// trailing edge, and out again below it: damping 0.74, response 1.1 s (a 2.8% overshoot, the UIKit list's 1.028 peak).
+/// trailing edge, and out again below it, on the UIKit list's spring: a fit of its Close and Mark as Read capsules'
+/// widths, frame by frame (rms 1.4%), gives response 0.48 to 0.51 s and damping 0.72 to 0.73 (peak 1.044 at 0.32 s,
+/// within 1% by 0.5 s). 1.1 s, used before, was the settle time, not the response.
 @MainActor
 final class WorkspacesMetalSwipeAction: UIControl {
     static let capsule = CGSize(width: 60, height: 33)
@@ -16,6 +18,9 @@ final class WorkspacesMetalSwipeAction: UIControl {
     static var pitch: CGFloat { capsule.width + spacing }
     static var margin: CGFloat { spacing }
     static let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+    /// The reveal's spring: its response (`springDuration`) and its bounce (1 minus the damping ratio).
+    static let springResponse: TimeInterval = 0.5
+    static let springBounce: CGFloat = 0.27
 
     let action: UIContextualAction
     let pill = UIView()
@@ -70,7 +75,7 @@ final class WorkspacesMetalSwipeAction: UIControl {
         revealed = shown
         let apply = { self.transform = shown ? .identity : CGAffineTransform(scaleX: 0.001, y: 0.001) }
         guard animated, !UIAccessibility.isReduceMotionEnabled else { return apply() }
-        UIView.animate(springDuration: 1.1, bounce: 0.26, initialSpringVelocity: 0, delay: 0,
+        UIView.animate(springDuration: Self.springResponse, bounce: Self.springBounce, initialSpringVelocity: 0, delay: 0,
                        options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
     }
 

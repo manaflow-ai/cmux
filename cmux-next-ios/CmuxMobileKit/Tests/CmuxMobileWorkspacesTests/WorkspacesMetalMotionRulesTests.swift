@@ -60,11 +60,12 @@ import UIKit
         return model
     }
 
-    /// The UIKit list's curves (the Metal list sprang its rows at 0.35 s): UIKit's batch update for rows, SwiftUI's
-    /// for a row's parts, `smooth` for a scroll to a row.
+    /// The UIKit list's curves (the Metal list sprang its rows at 0.35 s, then eased them in and out over 0.3 s, the
+    /// live path's curve): UIKit's batch update for rows (a 0.3 s spring, no bounce, fitted to the UIKit list's fold),
+    /// SwiftUI's for a row's parts, `smooth` for a scroll to a row.
     @Test func theMotionIsTheUIKitLists() {
         let motion = WorkspacesMetalController.motion
-        let batch = ListCurve.timing(duration: 0.3, .easeInOut)
+        let batch = ListCurve.spring(ListSpring(response: 0.3, dampingFraction: 1))
         #expect(motion.move == batch && motion.insert == batch && motion.remove == batch)
         #expect(motion.insertOffset == 0 && motion.removeOffset == 0 && motion.insertScale == 1)
         #expect(motion.primitive == .spring(ListSpring(response: 0.35, dampingFraction: 1)))

@@ -51,6 +51,29 @@ import UIKit
         #expect(!list.engine.lastFrame.rows.isEmpty)
     }
 
+    /// The first rows come after a model of loading placeholders (a Mac still linking), as at every open: they are
+    /// drawn with their commit too. The n5000 open at f56475fc scheduled them for the turn's end and drew them four
+    /// refreshes later, so the drawer showed over no rows for 66 ms where the UIKit list showed it over its rows.
+    @Test func theFirstRowsAfterPlaceholdersAreDrawnWithTheirCommit() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try #require(controller.list)
+        var loading = WorkspacesListModel()
+        loading.sections = [ListSectionIDs(id: "loading", items: ["loading.0", "loading.1"])]
+        loading.items["loading.0"] = .loading
+        loading.items["loading.1"] = .loading
+        loading.version = 1
+        controller.update(model: loading, actions: actions, animated: false, membershipKey: 0)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        #expect(!controller.showedRows)
+        let before = list.surface.frameSerial
+        controller.update(model: WorkspacesApplyPerFrameTests.model(50, version: 2), actions: actions,
+                          animated: false, membershipKey: 0)
+        #expect(controller.showedRows)
+        #expect(list.surface.frameSerial > before, "the rows' frame is made in the update's own turn")
+        #expect(list.engine.lastFrame.rows.contains { $0.id == WorkspacesListModel.rowID("w0") })
+    }
+
     /// UIKit can move the scroll view's insets before it tells the list (the drawer's collapse, then the settle): the
     /// frame drawn with the commit is at the scroll view's insets and offset, not the engine's stale ones.
     @Test func theCommitsFrameTakesTheScrollViewsInsetsFirst() throws {

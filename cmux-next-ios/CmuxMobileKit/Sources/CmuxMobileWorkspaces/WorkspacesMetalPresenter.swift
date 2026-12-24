@@ -545,7 +545,8 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         let alpha: CGFloat = group.isArchived ? CGFloat(WorkspaceRow.archivedOpacity) : 1
         // The button's press fill (`cmuxPressFill`: rounded 8 under the label with its padding).
         if context.state.contains(.pressed) {
-            builder.rect(CGRect(x: 0, y: top + 4, width: trailing, height: height - 4), fill: palette.fillPressed, radius: 8)
+            builder.rect(CGRect(x: 0, y: top + 4, width: trailing, height: height - 4), fill: palette.fillPressed, radius: 8,
+                         tag: WorkspacesMetalController.pressFillTag)
         }
         if isEmphasized(id) {
             // The UIKit list's highlight is the tint at 0.14 (`WorkspacesCollection+Drag.swift`), drawn while the

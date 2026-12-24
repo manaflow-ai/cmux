@@ -115,6 +115,9 @@ public struct ListMotion: Hashable, Sendable {
     /// Tags whose primitive cross-fades when its content changes (SwiftUI's `.contentTransition(.opacity)`: a
     /// status line): the old fades out where it was as the new fades in.
     public var crossfades: Set<ListTag> = []
+    /// Tags whose primitive shows at once when it appears and fades out on its curve when it goes (a press fill: on
+    /// under the finger, fading after the release, as SwiftUI's button style).
+    public var instantAppears: Set<ListTag> = []
     /// Reduce Motion: movement becomes a cross-fade, springs become short fades.
     public var reduced = false
 
