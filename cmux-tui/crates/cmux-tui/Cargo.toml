@@ -164,7 +164,7 @@ libc.workspace = true
 cmux-tui-platform.workspace = true
 fs4.workspace = true
 smallvec.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 terminput.workspace = true
 terminput-crossterm.workspace = true
 parking_lot.workspace = true
