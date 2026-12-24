@@ -104,7 +104,7 @@ extension SettingsModels {
         if let target { params["id"] = target }
         let reply: JSONValue
         do {
-            reply = try await personDaemon(environment, .chatgptBegin, params, deadline: .seconds(35))
+            reply = try await SettingsModelsPersonDaemon.call(environment, .chatgptBegin, params, deadline: .seconds(35), override: hasDaemonOverride ? { try await daemon(environment, .chatgptBegin, params) } : nil)
         } catch {
             setChatGPT(attempt: nil, error: Self.daemonRefusal(error) ?? "unreachable", target: target)
             throw error
@@ -142,7 +142,7 @@ extension SettingsModels {
             guard !Task.isCancelled, chatgptAttempt == attempt else { return }
             let reply: JSONValue
             do {
-                reply = try await personDaemon(environment, .chatgptWait, ["attempt": attempt], deadline: .seconds(40))
+                reply = try await SettingsModelsPersonDaemon.call(environment, .chatgptWait, ["attempt": attempt], deadline: .seconds(40), override: hasDaemonOverride ? { try await daemon(environment, .chatgptWait, ["attempt": attempt]) } : nil)
                 failures = 0
             } catch {
                 let refusal = Self.daemonRefusal(error)
@@ -192,36 +192,7 @@ extension SettingsModels {
     }
 
     private func endAttempt(_ attempt: String, _ environment: AcpmuxEnvironment) async {
-        _ = try? await personDaemon(environment, .chatgptCancel, ["attempt": attempt], deadline: .seconds(15))
-    }
-
-    /// Calls a sign-in or token-capture RPC over the proved-person unix line (`AcpmuxPersonLine`),
-    /// mirroring `callChatGPTDevice`. Under `hasDaemonOverride` (tests), routes through `daemon`.
-    private func personDaemon(
-        _ environment: AcpmuxEnvironment,
-        _ method: AcpmuxHarnessMethod,
-        _ params: [String: any Sendable],
-        deadline: Duration
-    ) async throws -> JSONValue {
-        if hasDaemonOverride { return try JSONValue.parse(try await daemon(environment, method, params)) }
-        guard let line = await AcpmuxPersonLine.open(environment, deadline: deadline) else {
-            throw PageError.unavailable("cannot reach the local acpmux")
-        }
-        defer { line.close() }
-        guard line.isPerson else { throw PageError.unavailable("Sign-in is unavailable") }
-        guard let reply = await line.call(method.rawValue, params) else {
-            if let reason = line.lastErrorReason, !reason.isEmpty {
-                throw PageError(code: "cmux.models.\(reason)", message: line.lastError ?? "Sign-in did not complete")
-            }
-            if let message = line.lastError, !message.isEmpty {
-                throw PageError(code: "cmux.models.failed", message: message)
-            }
-            throw PageError.unavailable("the local acpmux did not answer")
-        }
-        guard let value = JSONValue(foundation: reply) else {
-            throw PageError.invalidParams("invalid sign-in reply")
-        }
-        return value
+        _ = try? await SettingsModelsPersonDaemon.call(environment, .chatgptCancel, ["attempt": attempt], deadline: .seconds(15), override: hasDaemonOverride ? { try await daemon(environment, .chatgptCancel, ["attempt": attempt]) } : nil)
     }
 
     private func finish(
@@ -248,7 +219,7 @@ extension SettingsModels {
         var params: [String: any Sendable] = [:]
         if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { params["label"] = label }
         let reply: JSONValue
-        do { reply = try await personDaemon(environment, .claudeTokenBegin, params, deadline: .seconds(40)) } catch {
+        do { reply = try await SettingsModelsPersonDaemon.call(environment, .claudeTokenBegin, params, deadline: .seconds(40), override: hasDaemonOverride ? { try await daemon(environment, .claudeTokenBegin, params) } : nil) } catch {
             setClaudeToken(attempt: nil, phase: nil, error: Self.daemonRefusal(error) ?? "unreachable")
             throw error
         }
@@ -311,7 +282,7 @@ extension SettingsModels {
             guard !Task.isCancelled, claudeTokenAttempt == attempt else { return }
             let reply: JSONValue
             do {
-                reply = try await personDaemon(environment, .claudeTokenWait, ["attempt": attempt], deadline: .seconds(40))
+                reply = try await SettingsModelsPersonDaemon.call(environment, .claudeTokenWait, ["attempt": attempt], deadline: .seconds(40), override: hasDaemonOverride ? { try await daemon(environment, .claudeTokenWait, ["attempt": attempt]) } : nil)
                 failures = 0
             } catch {
                 let refusal = Self.daemonRefusal(error)
@@ -344,7 +315,7 @@ extension SettingsModels {
         let code = Self.withoutWhitespace(code)
         guard let attempt = claudeTokenAttempt else { throw PageError.invalidParams("claudeTokenCode needs a Claude sign-in in progress") }
         guard !code.isEmpty, code.utf8.count <= 4096 else { throw PageError.invalidParams("claudeTokenCode needs the code Claude showed") }
-        _ = try await personDaemon(try await requireDaemonEnvironment(), .claudeTokenCode, ["attempt": attempt, "code": code], deadline: .seconds(15))
+        let env = try await requireDaemonEnvironment(); _ = try await SettingsModelsPersonDaemon.call(env, .claudeTokenCode, ["attempt": attempt, "code": code], deadline: .seconds(15), override: hasDaemonOverride ? { try await daemon(env, .claudeTokenCode, ["attempt": attempt, "code": code]) } : nil)
     }
 
     func cancelClaudeToken() async {
@@ -355,7 +326,7 @@ extension SettingsModels {
     }
 
     private func endClaudeToken(_ attempt: String, _ environment: AcpmuxEnvironment) async {
-        _ = try? await personDaemon(environment, .claudeTokenCancel, ["attempt": attempt], deadline: .seconds(15))
+        _ = try? await SettingsModelsPersonDaemon.call(environment, .claudeTokenCancel, ["attempt": attempt], deadline: .seconds(15), override: hasDaemonOverride ? { try await daemon(environment, .claudeTokenCancel, ["attempt": attempt]) } : nil)
     }
 
     private func finishClaudeToken(_ attempt: String, error: String?, saved: Bool = false) {
