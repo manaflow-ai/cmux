@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "build": "5155090206001",
+  "notes": "notes/5155090206001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88296,
+      "title": "Remote layer accessibility: call each element's methods with their types, not by key",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88293,
+      "title": "perf(webviews): consolidate 28 more ResizeObservers across pages, scene, icon-picker, and pickers onto sharedResizeObserver",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88293/hv-b1f8f117ab9c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88334,
+      "title": "perf(cmux-next): accelerate check-display-writes, check-single-host-fallbacks, and check-no-process-scan (wave 8)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88320,
+      "title": "acpmux: authorize keys_mint before parsing and avoid UTF-8 panic on ttl",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88326,
+      "title": "perf(acpmux-tui): replace unconditional 80ms tick with demand-driven WakeSchedule",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88318,
+      "title": "ci(steps): migrate 6 pure-tree Linux unit suites to ci/steps.d (Slice 31)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88304,
+      "title": "fix(acpmux): avoid blocking FIFO open in remote_guard folder_path",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88300,
+      "title": "acpmux: a late answer survives a poisoned turn lock, and a keychain test is a test file",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88299,
+      "title": "Chief: two refusals say what happened instead of asking for a reconnect",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88336,
+      "title": "memory-agents: a run that took no settled windows is not told it missed them",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88333,
+      "title": "perf(tests): accelerate test_app_ffi_release_workflow and test_web_lint_prepush",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88325,
+      "title": "ci(steps): Wave 19 — eliminate dead 0%-hit writes and tighten cdn/vm ignore closures",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88315,
+      "title": "test: the launch budget gate reads idle CPU, not a load average",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88313,
+      "title": "test: the same-tree status test names the workflow it reads",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88306,
+      "title": "build(rust): trim proc-macro, unused, and default features across 12 cmux-tui crates (wave 42)",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88317,
+      "title": "App FFI release: a change to the chat markdown fuzz cases is an input",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88319,
+      "title": "Agent chat: showing a page again reads nothing for the background task panel and the overlay report",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88324,
+      "title": "test: the CEF store test passes when its second server has already ended",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88323,
+      "title": "Surface roles: the Swift copy's text has the import #87276 gave the file",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87995,
+      "title": "fix(agent-pane,policy,webviews): allow routeId on acp.session.fork and persist account-switch forks",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87995/hv-9269ee7962fe-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87604,
+      "title": "build(rust): trim default dependency features across 15 cmux-tui crates (Wave 38)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87604/hv-f893e17436a3-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88266,
+      "title": "perf(macos): precompile per-call .regularExpression patterns across hot paths",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88277,
+      "title": "perf(cmux-next): accelerate motion_inventory/check-motion-tokens, check-text-focus-rings, and check-toast-targets (wave 7)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88295,
+      "title": "test: the tab switch build stops on a measured chat that did not open",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88233,
+      "title": "perf(cmux-remote,cmux-host): replace 20 Hz /run/cmux-pausing polling with Linux inotify",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88233/hv-dea738261ecc-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88269,
+      "title": "perf(acpmux): stop 2.15 GB boot write-storm and cold-archive unpack/repack loop",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88252,
+      "title": "perf(acpmux): stop retrying missing/signed-out model probes and back off reprobes",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88252/hv-b654b77f4004-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88253,
+      "title": "ci: set safe.directory via GIT_CONFIG_* env instead of git config --global",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88279,
+      "title": "ci(steps): migrate 6 pure-tree Linux unit suites to ci/steps.d (Slice 30)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88282,
+      "title": "hot-verify: a flow's settings.set step is retried, and names the setting it sets",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88292,
+      "title": "test: the fresh install rounds run on a host with no CuaDriver",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88281,
+      "title": "loop tests: follow the loop's own rules for the unit mark, the lean cap and the serve limit",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88288,
+      "title": "hot-verify tests: follow the workflow the proof runs changed",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88284,
+      "title": "test: the cloud chat matrix's launch tests pass a Chief home",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
