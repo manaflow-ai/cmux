@@ -92,7 +92,7 @@ extension PageWebViewChromiumTests {
             if read != link.absoluteString || round == 0 {
                 let types = pasteboard.types?.map(\.rawValue).joined(separator: ",") ?? "nil"
                 RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-                print("PBDIAG round \(round) cleared \(cleared) wrote \(wrote) set \(set) read \(read ?? "nil") types \(types) count \(pasteboard.changeCount) access \(pasteboard.accessBehavior.rawValue) read again \(pasteboard.string(forType: .string) ?? "nil")")
+                print("PBDIAG round \(round) cleared \(cleared) wrote \(wrote) set \(set) read \(read ?? "nil") types \(types) count \(pasteboard.changeCount) read again \(pasteboard.string(forType: .string) ?? "nil")")
             }
             pasteboard.releaseGlobally()
         }
