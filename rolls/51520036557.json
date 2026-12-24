@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51520036557",
+  "recorded_at": "2026-12-24T05:50:26Z",
+  "reason": "cmux-tui 76bc964ff805 changes the image's cmux-tui (pinned bdf9400f59f3)",
+  "dry_run": false,
+  "cmux_tui": "76bc964ff805a758cd5d0a3847bf0de506222e33",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-24T05:50:26Z",
+    "smoke_failure": "Failed checks:\n- daemon-stays-up-after-rebind: forced rebind did not finish: rebound=0\ndetail=no instance id\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/51520036557#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
