@@ -59,9 +59,9 @@ final class ViewerService {
     func openFile(_ file: URL, parkedIn model: PaneModel, userChose: Bool, asText: Bool) -> String? {
         guard let url = AgentPaneFileOpen.resolve(file.path) else { return FilePageStrings.notAFile }
         let route = FilePageOpener.route(for: url, userChose: userChose, asText: asText)
-        guard route != .preview, let window = owner.windows.active ?? owner.windows.controllersActingFirst.first,
+        guard route != .preview, route != .quickLook, let window = owner.windows.active ?? owner.windows.controllersActingFirst.first,
               (route == .markdown ? markdownPages : editorPages).open(url, parkedIn: model, of: owner.daemon(for: model), window: window, userChose: userChose)
-        else { return FilePageStrings.noPane }
+        else { return route == .quickLook ? OfficeQuickLook.offScreenRefusal(url.lastPathComponent) : FilePageStrings.noPane }
         return nil
     }
 

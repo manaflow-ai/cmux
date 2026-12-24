@@ -47310,6 +47310,149 @@
           }
         }
       }
+    },
+    "agentPane.quickLook.onScreenOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” opens in Quick Look, not in a tab, so it opens only in a workspace on screen."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يُفتح “%@” في النظرة السريعة وليس في علامة تبويب، لذا لا يُفتح إلا في مساحة عمل ظاهرة على الشاشة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "„%@” se otvara u Brzom pregledu, a ne u kartici, pa se otvara samo u radnom prostoru na ekranu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” åbner i Quick Look, ikke i en fane, så den åbner kun i et arbejdsområde på skærmen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "„%@“ öffnet sich in der Übersicht, nicht in einem Tab, und daher nur in einem sichtbaren Arbeitsbereich."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” se abre en Vista rápida, no en una pestaña, así que solo se abre en un espacio de trabajo visible."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "« %@ » s’ouvre dans Coup d’œil, pas dans un onglet : il ne s’ouvre que dans un espace de travail affiché."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” si apre in Quick Look, non in un pannello, quindi si apre solo in uno spazio di lavoro visibile."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「%@」はタブではなく Quick Look で開くため、画面に表示中のワークスペースでのみ開けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” បើកក្នុង Quick Look មិនមែនក្នុងផ្ទាំងទេ ដូច្នេះវាបើកបានតែក្នុងកន្លែងធ្វើការដែលនៅលើអេក្រង់ប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@”은(는) 탭이 아닌 훑어보기에서 열리므로 화면에 표시된 작업 공간에서만 열립니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«%@» åpnes i Hurtigvisning, ikke i en fane, så den åpnes bare i et arbeidsområde på skjermen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "„%@” otwiera się w Szybkim przeglądzie, a nie w karcie, więc otwiera się tylko w obszarze roboczym na ekranie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” abre na Visualização Rápida, não em uma aba, então só abre em um espaço de trabalho na tela."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«%@» открывается в Быстром просмотре, а не во вкладке, поэтому открывается только в рабочем пространстве на экране."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” เปิดใน Quick Look ไม่ใช่ในแท็บ จึงเปิดได้เฉพาะในพื้นที่ทำงานที่แสดงบนหน้าจอเท่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” sekmede değil Hızlı Bakış’ta açılır, bu yüzden yalnızca ekrandaki bir çalışma alanında açılır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«%@» відкривається в Швидкому перегляді, а не у вкладці, тому відкривається лише в робочому просторі на екрані."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” mở trong Xem nhanh, không mở trong tab, nên chỉ mở được trong không gian làm việc đang hiển thị."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@”在快速查看中打开，而不是在标签页中，因此只能在屏幕上显示的工作区中打开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「%@」會在快速查看中開啟，而非分頁，因此只能在畫面上顯示的工作區中開啟。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "‘%@’ opent in Snel bekijken, niet in een tabblad, en opent dus alleen in een werkruimte op het scherm."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "”%@” öppnas i Snabbtitt, inte i en flik, så den öppnas bara i en arbetsyta på skärmen."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

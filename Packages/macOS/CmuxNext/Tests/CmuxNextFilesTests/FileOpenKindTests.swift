@@ -11,7 +11,8 @@ struct FileOpenKindTests {
         ("README.md", .markdown), ("notes.markdown", .markdown),
         ("main.swift", .editor), ("App.tsx", .editor), ("data.json", .editor), ("Makefile", .editor),
         ("notes.txt", .editor), ("run.sh", .editor),
-        ("report.docx", .other), ("archive.zip", .other), ("disk.dmg", .other),
+        ("report.docx", .office), ("report.doc", .office), ("budget.xlsx", .office),
+        ("slides.pptx", .office), ("archive.zip", .other), ("disk.dmg", .other),
     ])
     func classifiesFilesByName(name: String, expected: FileOpenKind) {
         #expect(FileOpenKind(fileName: name, isDirectory: false, isPackage: false) == expected)

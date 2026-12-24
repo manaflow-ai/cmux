@@ -26,8 +26,10 @@ public enum FileOpenKind: Sendable, Equatable {
     case folder
     /// An app or another package: only the system opens it.
     case app
-    /// A document of a known type cmux cannot show (Office files, archives, disk images): shown
-    /// selected in a Files pane tab from a chat, opened in its app from the Files pane.
+    /// A Word, Excel or PowerPoint document that Quick Look can show in its system preview panel.
+    case office
+    /// A document of a known type cmux cannot show (archives, disk images): shown selected in a
+    /// Files pane tab from a chat, opened in its app from the Files pane.
     case other
 
     /// Whether only a person's own click may open this kind this way: an app runs code outside
@@ -56,6 +58,7 @@ public enum FileOpenKind: Sendable, Equatable {
         if Self.markdownExtensions.contains(ext) { self = .markdown; return }
         if Self.webExtensions.contains(ext) { self = .web; return }
         if Self.previewExtensions.contains(ext) { self = .preview; return }
+        if Self.officeExtensions.contains(ext) { self = .office; return }
         if ext.isEmpty || Self.textExtensions.contains(ext) { self = .editor; return }
         guard let type = UTType(filenameExtension: ext), type.isDeclared else {
             // An extension the system does not know is most often code (`.tsx`, `.zig`).
@@ -119,6 +122,9 @@ public enum FileOpenKind: Sendable, Equatable {
         "png", "jpg", "jpeg", "jpe", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "ico", "avif", "pdf",
         "mp4", "mov", "m4v", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "ogv", "ogm",
     ]
+
+    /// Office documents shown through macOS Quick Look instead of the code editor.
+    public static let officeExtensions: Set<String> = ["doc", "docx", "xls", "xlsx", "ppt", "pptx"]
 
     /// Text the system types oddly (`.ts` is an MPEG stream to it) or not at all.
     static let textExtensions: Set<String> = [
