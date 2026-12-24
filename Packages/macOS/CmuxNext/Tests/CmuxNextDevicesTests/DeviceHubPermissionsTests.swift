@@ -49,7 +49,51 @@ import Testing
         await hub.handle(.state(.reconnecting("network lost")))
         scopes.set([host.id: [me.id: "view"]])
         await hub.handle(.state(.connected))
+        await hub.reconnectRefresh?.value
         #expect(hub.scope(host: host.id, viewer: me.id) == .view)
+    }
+
+    /// A host that registers while a reconnect's re-read is still walking every host's permissions is listed
+    /// at its `devices.changed` push, not after the walk. The re-read ran inside the socket's handler, which
+    /// reads no frame until it returns: on an account with many sharing hosts the walk took minutes, and a Mac
+    /// enrolled meanwhile never showed on the viewer.
+    @Test(.timeLimit(.minutes(1))) func aHostThatRegistersDuringAReconnectsRereadIsListedAtItsPush() async {
+        let late = DeviceIdentity.software("e0e0e0e0-0000-4000-8000-000000000005")
+        let devices = Locked(devicesWithSharedHost())
+        let hub = DeviceHub(client: makeClient(stub(scopes: Locked([:]), devices: devices), identity: me),
+                            secrets: MemoryRelaySecretStore(), deviceName: "Studio", now: fixedNow)
+        await hub.refreshDevices()
+        // The reconnect's re-read is held open, as a long permission walk holds it.
+        let (released, release) = AsyncStream<Void>.makeStream()
+        hub.beforeReconnectRefresh = { for await _ in released { break } }
+        // Returns with the re-read still running: the socket goes on to read its frames.
+        await hub.handle(.state(.connected))
+        #expect(hub.reconnectRefresh != nil)
+        // A new host registers; the hub pushes `devices.changed`.
+        let row = #"{"id":"\#(late.id)","name":"Enrolled","agreementKey":"\#(late.agreementKey)","online":true,"macScreenShared":true}"#
+        devices.set(devices.value.replacingOccurrences(of: "]}", with: ",\(row)]}"))
+        await hub.handle(.push(.devicesChanged))
+        #expect(hub.devices.contains { $0.id == late.id && $0.online })
+        release.yield()
+        release.finish()
+        await hub.reconnectRefresh?.value
+        #expect(hub.devices.contains { $0.id == late.id })
+    }
+
+    /// A stop ends a reconnect's re-read: nothing from the old account lands after it.
+    @Test(.timeLimit(.minutes(1))) func stoppingEndsAReconnectsReread() async {
+        let hub = DeviceHub(client: makeClient(stub(scopes: Locked([:]), devices: Locked(devicesWithSharedHost())), identity: me),
+                            secrets: MemoryRelaySecretStore(), deviceName: "Studio", now: fixedNow)
+        let (released, release) = AsyncStream<Void>.makeStream()
+        hub.beforeReconnectRefresh = { for await _ in released { break } }
+        await hub.handle(.state(.connected))
+        let reread = hub.reconnectRefresh
+        hub.stop()
+        #expect(hub.reconnectRefresh == nil)
+        release.yield()
+        release.finish()
+        await reread?.value
+        #expect(hub.devices.isEmpty)
     }
 
     /// Settings › Devices › Refresh reads every host's permissions again too.
