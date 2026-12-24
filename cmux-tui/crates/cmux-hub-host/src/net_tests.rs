@@ -128,3 +128,72 @@ fn a_signal_during_a_read_is_no_message_and_the_socket_stays_open() {
     drop(ws);
     server.join().unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() {
+    use std::io::BufRead;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: `fds` is a valid 2-int buffer for pipe(2).
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    // SAFETY: both ends are newly opened fds owned here.
+    let (pipe_rd, pipe_wr) =
+        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (send_now, sent) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = io::BufReader::new(stream.try_clone().unwrap());
+        let mut key = String::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim_end().is_empty() {
+                break;
+            }
+            if let Some(v) = line.trim_end().strip_prefix("Sec-WebSocket-Key: ") {
+                key = v.to_owned();
+            }
+        }
+        let mut out = &stream;
+        write!(
+            out,
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+            accept_key(&key)
+        )
+        .unwrap();
+        sent.recv().unwrap();
+        out.write_all(&[0x81, 2, b'o', b'k']).unwrap();
+        let _ = io::copy(&mut reader, &mut io::sink());
+    });
+
+    let url = Url::parse(&format!("ws://127.0.0.1:{port}/")).unwrap();
+    let mut ws = WebSocket::connect(&url, &[]).unwrap();
+    let waker = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        let b = [1u8];
+        // SAFETY: `pipe_wr` is an open write end of our pipe.
+        let n = unsafe { libc::write(pipe_wr.as_raw_fd(), b.as_ptr().cast(), b.len()) };
+        assert_eq!(n, 1);
+    });
+    let started = Instant::now();
+    let woke = ws.recv_or_wake(Duration::from_secs(30), pipe_rd.as_raw_fd()).unwrap();
+    let elapsed = started.elapsed();
+    assert!(woke.is_none(), "expected wake return Ok(None), got {woke:?}");
+    assert!(elapsed < Duration::from_secs(2), "wake_fd took too long: {elapsed:?}");
+    waker.join().unwrap();
+
+    // Drain the wake byte so the next recv_or_wake waits on the socket and delivers the frame.
+    let mut drain = [0u8; 8];
+    // SAFETY: `pipe_rd` is an open read end of our pipe.
+    let _ = unsafe { libc::read(pipe_rd.as_raw_fd(), drain.as_mut_ptr().cast(), drain.len()) };
+    send_now.send(()).unwrap();
+    let next = ws.recv_or_wake(Duration::from_secs(30), pipe_rd.as_raw_fd()).unwrap();
+    assert!(matches!(next, Some(Message::Text(ref t)) if t == "ok"), "{next:?}");
+    ws.close();
+    drop(ws);
+    server.join().unwrap();
+}

@@ -101,7 +101,8 @@ impl Host {
         let mut last_ping = Instant::now();
         let mut last_consent = Instant::now();
         loop {
-            if last_consent.elapsed() >= CONSENT_EVERY {
+            let serving = self.current.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            if serving && last_consent.elapsed() >= CONSENT_EVERY {
                 // Control withdrawn while this runs (linux-host `enable --view-only`, windows-host
                 // `enable` without --allow-control): a control session stops now.
                 let consent = LocalConsent::load(&self.dir);
@@ -118,7 +119,13 @@ impl Host {
                 ws.send_text(r#"{"type":"ping"}"#)?;
                 last_ping = Instant::now();
             }
-            match ws.recv(Duration::from_secs(1))? {
+            let until_ping = PING_EVERY.saturating_sub(last_ping.elapsed());
+            let wait = if serving {
+                CONSENT_EVERY.saturating_sub(last_consent.elapsed()).min(until_ping)
+            } else {
+                until_ping
+            };
+            match ws.recv(wait)? {
                 None => {}
                 Some(Message::Closed(code, reason)) => {
                     return match code {
