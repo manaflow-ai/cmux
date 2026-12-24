@@ -70,19 +70,33 @@ public struct BrowserSourceRegistry: Sendable, Codable, Equatable {
         // The cx-f58x notary test build ships an empty registry and detects no browser.
         return empty
         #else
-        guard let url = Bundle.module.url(forResource: "browser-sources", withExtension: "json") else {
-            Logger(subsystem: "com.cmuxterm.app.next", category: "browser-import").error("browser-sources.json is missing")
-            return empty
-        }
-        do {
-            return try decode(Data(contentsOf: url))
-        } catch {
-            Logger(subsystem: "com.cmuxterm.app.next", category: "browser-import")
-                .error("browser-sources.json: \(String(describing: error), privacy: .public)")
-            return empty
-        }
+        return loadBundled(in: .module) ?? empty
         #endif
     }()
+
+    static func loadBundled(in bundle: Bundle) -> BrowserSourceRegistry? {
+        let log = Logger(subsystem: "com.cmuxterm.app.next", category: "browser-import")
+        if let url = bundle.url(forResource: "browser-sources", withExtension: "json") {
+            do {
+                return try decode(Data(contentsOf: url))
+            } catch {
+                log.error("browser-sources.json: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
+        if let packed = bundle.url(forResource: "browser-sources.json", withExtension: "deflate") {
+            do {
+                let stored = try Data(contentsOf: packed)
+                let inflated = try (stored as NSData).decompressed(using: .zlib) as Data
+                return try decode(inflated)
+            } catch {
+                log.error("browser-sources.json.deflate: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
+        log.error("browser-sources.json is missing")
+        return nil
+    }
 
     public func row(_ id: String) -> BrowserSourceRow? {
         index[id].map { browsers[$0] }

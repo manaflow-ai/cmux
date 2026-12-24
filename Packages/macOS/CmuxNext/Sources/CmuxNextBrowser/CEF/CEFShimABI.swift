@@ -14,9 +14,11 @@ nonisolated enum CEFShimABI {
     /// The bundled header's identity; nil when the resource is missing.
     /// Reads the file: call it off the main thread (`CEFRuntime.loadLibrary`).
     static func bundledIdentity() -> String? {
-        guard let url = Bundle.module.url(forResource: resourceName, withExtension: "h") else { return nil }
-        // concurrency-allow: only CEFRuntime.loadLibrary (library-load thread) and tests call this
-        return (try? Data(contentsOf: url)).map(identity(of:))
+        bundledIdentity(in: .module)
+    }
+
+    static func bundledIdentity(in bundle: Bundle) -> String? {
+        PackedBundleResource.data(forResource: resourceName, withExtension: "h", in: bundle).map(identity(of:))
     }
 
     /// 64 lowercase hex digits, as `shasum -a 256` prints them.

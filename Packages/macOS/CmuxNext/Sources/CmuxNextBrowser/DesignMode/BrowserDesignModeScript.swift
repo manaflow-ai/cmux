@@ -12,7 +12,7 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
     private let resourceURL: URL?
 
     public init() {
-        self.init(resourceURL: Bundle.module.url(forResource: "BrowserDesignModeRuntime", withExtension: "js"))
+        self.init(resourceURL: PackedBundleResource.url(forResource: "BrowserDesignModeRuntime", withExtension: "js"))
     }
 
     init(resourceURL: URL?) { self.resourceURL = resourceURL }
@@ -21,7 +21,9 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
     /// - Throws: A Cocoa file error when the bundled resource is missing or unreadable.
     public func runtime() throws -> String {
         guard let resourceURL else { throw CocoaError(.fileNoSuchFile) }
-        return try String(contentsOf: resourceURL, encoding: .utf8)
+        let bytes = try PackedBundleResource.data(at: resourceURL)
+        guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        return text
     }
 
     /// The script that installs the runtime if needed, gives its comment bubble the app's words and
