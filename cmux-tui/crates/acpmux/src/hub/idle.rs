@@ -475,7 +475,9 @@ impl Hub {
         futures::stream::iter(due)
             .for_each_concurrent(IDLE_EXITS_AT_ONCE, |session| {
                 let moving = self.host_moves(&session);
-                let pressed = !moving && self.pool_pressure_sleeps(&session);
+                let pressed = !moving
+                    && !self.rss_recycle_armed(&session)
+                    && self.pool_pressure_sleeps(&session);
                 let idle = period(&session);
                 self.idle_exit(session, idle, now, moving, pressed)
             })
@@ -523,6 +525,9 @@ impl Hub {
         }
         // Its MCP servers, read before the leases: the configs are files (`idle_census.rs`).
         let Some(child) = session.child.lock().await.clone() else { return };
+        let Some(rss_recycle) = self.check_idle_rss_recycle(&session, &child, moving, now) else {
+            return;
+        };
         let sidecars = self.sidecars(&session, &child).await;
         // Held until the harness is ended: no turn, start, mode change, fork or stop
         // begins meanwhile, and one that already began keeps the harness up.
@@ -612,15 +617,7 @@ impl Hub {
         self.idle_digest(&session, super::idle_digest::Moment::Sleep);
         tracing::info!(
             session = %session.id,
-            cause = if pressed {
-                "pool-pressure"
-            } else if !moving {
-                "idle"
-            } else if quiet {
-                "restart-when-quiet"
-            } else {
-                "host-level"
-            },
+            cause = antigravity_rss::idle_exit_cause(pressed, moving, quiet, rss_recycle),
             idle_secs = idle_for / 1_000_000_000,
             policy = self.idle_policy().name(),
             exit_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -996,5 +993,7 @@ fn on_loopback(listen: &str) -> bool {
 #[path = "idle_tests.rs"]
 mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.
+#[path = "antigravity_rss.rs"]
+pub(super) mod antigravity_rss;
 #[path = "cache_compact.rs"]
 pub(super) mod cache_compact;

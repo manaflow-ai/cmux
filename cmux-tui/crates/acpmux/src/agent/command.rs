@@ -735,6 +735,13 @@ fn build_harness_command(
     let chief = (chief_route || compactor).then_some(profile);
     crate::chat_secrets::apply_checked(&mut cmd, session_id, chief)?;
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
+    crate::antigravity_memory::apply_go_runtime_env(
+        &mut cmd,
+        name,
+        profile,
+        program,
+        !remote_environment,
+    );
     // Never a background gateway priority in the env acpmux starts the agent with, whoever set
     // it (the hub, a profile, `agents.env`, the daemon's own env): every process the agent
     // starts inherits it (`subrouter_priority::is_background`). Any harness, any route. A shell
