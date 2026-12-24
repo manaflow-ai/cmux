@@ -50,6 +50,8 @@ def validate(data):
             raise ValueError('menus use menu-metrics; do not duplicate them in layout-grid')
         if not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', name):
             raise ValueError(f'invalid CSS token name: {name}')
+        if 'cssVar' in metric and not re.fullmatch(r'--(?!grid-)[a-z][a-z0-9]*(?:-[a-z0-9]+)*', metric['cssVar']):
+            raise ValueError(f'{name}: cssVar names a property outside --grid-*')
         if not number(pt) or pt < 0 or type(metric['scaled']) is not bool:
             raise ValueError(f'{name}: expected a nonnegative finite length and explicit scale policy')
         kind = metric['kind']
@@ -93,11 +95,17 @@ def lengths(data):
             yield f'optical-{glyph}-{axis}', value, True, f'Measured optical offset for {glyph}'
 
 
+def css_vars(data):
+    """{token: the CSS property it is written as}: --grid-NAME, or its `cssVar` when readers use another name."""
+    return {metric['name']: metric['cssVar'] for metric in data['metrics'] if 'cssVar' in metric}
+
+
 def css_block(data):
+    renamed = css_vars(data)
     lines = [BEGIN, ':root {', '  /* Scaled lengths follow the interface scale; native values remain points. */']
     for name, pt, scaled, description in lengths(data):
         value = f'calc({pt:g}px * var(--cmux-interface-scale, 1))' if scaled else f'{pt:g}px'
-        lines.append(f'  --grid-{name}: {value}; /* {description}. */')
+        lines.append(f'  {renamed.get(name, f"--grid-{name}")}: {value}; /* {description}. */')
     lines.extend(['}', END])
     return '\n'.join(lines)
 
