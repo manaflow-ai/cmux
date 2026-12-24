@@ -249,6 +249,14 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         return (excess / 2 * pixels).rounded() / pixels
     }
 
+    /// The top of an image beside the name in `WorkspaceRow.name`'s `HStack` (centre alignment): its centre on the name
+    /// line's, on a whole pixel as SwiftUI places a view. On the baseline, the sparkles symbol sat 2 px high on a 3x
+    /// screen (its baseline offset is not its centre's): the n5000 fling's pixel check at f56475fc, 24 frames.
+    static func besideName(_ height: CGFloat, nameTop: CGFloat, nameHeight: CGFloat, scale: CGFloat) -> CGFloat {
+        let pixels = max(scale, 1)
+        return ((nameTop + (nameHeight - height) / 2) * pixels).rounded() / pixels
+    }
+
     /// A row's height at a non-accessibility size: the cell's 10 pt margins around the name line and line 2
     /// (3 pt apart), at least 40 pt with line 2 and 32 without (`WorkspaceRow`'s `minHeight` frame).
     static func rowHeight(_ type: Typography, showsLine: Bool, scale: CGFloat) -> CGFloat {
@@ -375,15 +383,22 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
         // Line 1: pin, icon, name; the time trailing on the first baseline (or under the name).
         var x = gutter
+        // Beside the name (an `HStack` centring them) the pin and icon are centred on its line; inline in its text (at
+        // accessibility sizes) they sit on its baseline.
+        let nameTop = baseline - type.bodySemibold.ascender - overhang.above
+        func imageY(_ metrics: (size: CGSize, baseline: CGFloat)) -> CGFloat {
+            type.isAccessibility ? baseline + metrics.baseline - metrics.size.height
+                : Self.besideName(metrics.size.height, nameTop: nameTop, nameHeight: Self.textHeight(type.body, scale: scale), scale: scale)
+        }
         if let pin {
             let metrics = symbolMetrics(pin)
-            builder.symbol(pin, in: CGRect(x: x, y: baseline + metrics.baseline - metrics.size.height, width: metrics.size.width,
+            builder.symbol(pin, in: CGRect(x: x, y: imageY(metrics), width: metrics.size.width,
                                            height: metrics.size.height), tint: palette.label2, opacity: glyph, tag: "pin")
             x += metrics.size.width + 5
         }
         if let iconSymbol {
             let metrics = symbolMetrics(iconSymbol)
-            builder.symbol(iconSymbol, in: CGRect(x: x, y: baseline + metrics.baseline - metrics.size.height, width: metrics.size.width,
+            builder.symbol(iconSymbol, in: CGRect(x: x, y: imageY(metrics), width: metrics.size.width,
                                                   height: metrics.size.height), tint: palette.label2, opacity: glyph, tag: "icon")
             x += metrics.size.width + 5
         } else if let iconLine {
