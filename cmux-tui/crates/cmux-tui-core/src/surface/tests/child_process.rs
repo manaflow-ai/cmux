@@ -70,6 +70,12 @@ fn default_child_term_matches_selection_rule() {
 
 #[cfg(unix)]
 fn spawn_and_read_colorterm(id: SurfaceId, extra_env: Vec<(String, String)>) -> String {
+    spawn_and_read_env(id, "COLORTERM", extra_env)
+}
+
+/// What a child spawned with `extra_env` sees in `key`, as `CT=[value]`.
+#[cfg(unix)]
+fn spawn_and_read_env(id: SurfaceId, key: &str, extra_env: Vec<(String, String)>) -> String {
     let mux = Mux::new_for_test("colorterm-env", SurfaceOptions::default());
     let surface = Surface::spawn(
         id,
@@ -77,7 +83,7 @@ fn spawn_and_read_colorterm(id: SurfaceId, extra_env: Vec<(String, String)>) -> 
             command: Some(vec![
                 "/bin/sh".into(),
                 "-c".into(),
-                "printf 'CT=[%s]' \"$COLORTERM\"".into(),
+                format!("printf 'CT=[%s]' \"${key}\""),
             ]),
             extra_env,
             ..SurfaceOptions::default()
@@ -93,7 +99,7 @@ fn spawn_and_read_colorterm(id: SurfaceId, extra_env: Vec<(String, String)>) -> 
         {
             return text[start..=start + len].to_string();
         }
-        assert!(Instant::now() < deadline, "child never printed COLORTERM: {text:?}");
+        assert!(Instant::now() < deadline, "child never printed {key}: {text:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -252,4 +258,20 @@ fn child_env_colorterm_yields_to_extra_env() {
         spawn_and_read_colorterm(152, vec![("COLORTERM".into(), "24bit".into())]),
         "CT=[24bit]"
     );
+}
+
+/// A child with no locale gets a UTF-8 `LC_CTYPE`, and one the caller names
+/// stays. Empty values stand in for a daemon started by launchd, whatever
+/// locale this test runs in.
+#[cfg(target_os = "macos")]
+#[test]
+fn child_env_without_a_locale_gets_a_utf8_ctype() {
+    let env = |ctype: &str| {
+        [("LC_CTYPE", ctype), ("LC_ALL", ""), ("LANG", "")]
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .to_vec()
+    };
+    let ctype = spawn_and_read_env(153, "LC_CTYPE", env(""));
+    assert!(ctype.ends_with(".UTF-8]"), "got {ctype}");
+    assert_eq!(spawn_and_read_env(154, "LC_CTYPE", env("C")), "CT=[C]");
 }

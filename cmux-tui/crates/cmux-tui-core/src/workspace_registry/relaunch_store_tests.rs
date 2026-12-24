@@ -48,6 +48,16 @@ fn launch_env_keeps_only_named_keys() {
     assert_eq!(record.cwd.as_deref(), Some("/tmp"));
 }
 
+/// A restored shell keeps the locale the app gave it: without it, dates, sort
+/// order and messages changed at each restore (#86640).
+#[test]
+fn launch_env_keeps_the_locale() {
+    let env = [("LANG", "ko_KR.UTF-8"), ("LC_CTYPE", "en_US.UTF-8"), ("LC_TIME", "C")]
+        .map(|(key, value)| (key.to_string(), value.to_string()));
+    let record = RelaunchRecord::from_launch(None, None, "/bin/zsh", &env);
+    assert_eq!(record.env, env);
+}
+
 #[test]
 fn integration_flags_stay_a_shell_and_commands_keep_only_their_basename() {
     let shell =

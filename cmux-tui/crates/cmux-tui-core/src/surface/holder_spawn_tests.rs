@@ -60,6 +60,35 @@ fn holder_children_identify_as_cmux() {
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
 
+/// A shell whose launch and daemon both name no locale ran in the C locale,
+/// where `pbcopy` loses non-ASCII text (#86640). `LANG` stays unset for the
+/// shell's startup files, and a locale the launch or daemon names stays as it
+/// is.
+#[cfg(target_os = "macos")]
+#[test]
+fn holder_children_without_a_locale_get_a_utf8_ctype() {
+    let locale = |launch_env: &[(&str, &str)], inherited: &[(&str, &str)]| {
+        let launch = crate::shell_integration::ShellLaunch {
+            command: vec!["/bin/zsh".to_string()],
+            env: launch_env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        };
+        let inherited = inherited.iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let env = holder_environment(&launch, &SurfaceOptions::default(), inherited);
+        ["LANG", "LC_CTYPE"].map(|key| {
+            env.get(OsStr::new(key)).map_or(String::new(), |v| v.to_string_lossy().into_owned())
+        })
+    };
+
+    for inherited in [&[][..], &[("LANG", "")][..]] {
+        let [lang, ctype] = locale(&[], inherited);
+        assert!(lang.is_empty() && ctype.ends_with(".UTF-8"), "got {lang:?} {ctype:?}");
+    }
+    assert_eq!(locale(&[], &[("LANG", "C")]), ["C", ""]);
+    assert_eq!(locale(&[("LANG", "ja_JP.UTF-8")], &[]), ["ja_JP.UTF-8", ""]);
+    assert_eq!(locale(&[], &[("LC_ALL", "C")]), ["", ""]);
+    assert_eq!(locale(&[], &[("LC_CTYPE", "en_US.UTF-8")]), ["", "en_US.UTF-8"]);
+}
+
 /// Reattaching a holder terminal replays its prologue and ring tail through
 /// the live parser. Queries (like DA1 `\x1b[c`), bells, and notifications in
 /// those historical bytes must be suppressed so stale `\x1b[?62;22c` replies
