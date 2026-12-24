@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "build": "5166973077601",
+  "notes": "notes/5166973077601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88468,
+      "title": "test(agent-pane): read the moved page's alpha as it is revealed",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88540,
+      "title": "perf(cmux-agent-customize): cut skills/subagents/commands readlink (99%), stat, and double-config-parse overhead",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88540/hv-ed156b4158ad-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
