@@ -134,7 +134,7 @@ nonisolated public struct UpdateRelaunchHoldState: Equatable, Sendable {
     /// `updates.status`'s `relaunch_hold`: the reason, whether it is surfaced, since when and for how long.
     public func json(at now: Date) -> JSONValue {
         .object(["reason": .string(reason.rawValue), "surfaced": .bool(surfaced),
-                 "since": .string(ISO8601DateFormatter().string(from: since)),
+                 "since": .string(since.formatted(.iso8601)),
                  "age_seconds": .number(age(at: now).rounded())])
     }
 }

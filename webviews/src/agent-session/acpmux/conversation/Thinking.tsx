@@ -20,6 +20,7 @@ import {
   useReducer,
 } from "react";
 import { Tooltip } from "../../../ui/Tooltip";
+import { hasResizeObserver, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
 import { usePaneLanguage, useT } from "../i18n";
@@ -306,15 +307,16 @@ function useRoll(key: string | undefined, label: string, lead: Roll["lead"], tai
 /// or its node is new, or when a box resizes with no commit (pane width, font, theme slot), which a
 /// ResizeObserver on the line and its boxes marks for the next commit. Read in layout effects only,
 /// after this hook's own.
-/// The line's boxes as last observed (`useLineMoved`): one ResizeObserver from `connect` to its
-/// cleanup, watching the line's current boxes.
+/// The line's boxes as last observed (`useLineMoved`): watches the line's current boxes via the
+/// shared per-window ResizeObserver hub from `connect` to its cleanup.
 class LineBoxes {
   /// Whether the last commit's `check` found the boxes may have moved. Read in layout effects only.
   moved = true;
   private node: HTMLDivElement | undefined;
   private drawn: readonly unknown[] | undefined;
   private resized = false;
-  private observer: ResizeObserver | undefined;
+  private connected = false;
+  private watched = new Map<Element, () => void>();
   private boxes = new Map<Element, string>();
   /// The words' box (`output.cv-thinking`) width as the observer last reported it: the width they
   /// were drawn at, kept across a new box until its first report, read with no forced layout
@@ -326,31 +328,31 @@ class LineBoxes {
 
   /// Whether a ResizeObserver reports the boxes: then `wordsWidth` is theirs and nothing reads layout.
   get observing(): boolean {
-    return this.observer !== undefined;
+    return this.connected && hasResizeObserver(this.node);
   }
 
-  /// One observer for the line's life; the returned cleanup disconnects it.
+  private readonly onResize = (entries: readonly ResizeObserverEntry[]) => {
+    for (const entry of entries) {
+      const box = entry.borderBoxSize?.[0];
+      const size = box
+        ? `${box.inlineSize}x${box.blockSize}`
+        : `${entry.contentRect.width}x${entry.contentRect.height}`;
+      const before = this.boxes.get(entry.target);
+      this.boxes.set(entry.target, size);
+      if (entry.target.matches("output.cv-thinking")) this.wordsWidth = box ? box.inlineSize : entry.contentRect.width;
+      // A box's first report is its size when observed, already read in that commit.
+      if (before !== undefined && before !== size) this.resized = true;
+    }
+    if (this.node) this.countLefts = readLefts(this.node);
+  };
+
+  /// Connects the line to the shared observer for its life; the returned cleanup releases its boxes.
   connect(): () => void {
-    if (typeof ResizeObserver === "undefined") return () => {};
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const box = entry.borderBoxSize?.[0];
-        const size = box
-          ? `${box.inlineSize}x${box.blockSize}`
-          : `${entry.contentRect.width}x${entry.contentRect.height}`;
-        const before = this.boxes.get(entry.target);
-        this.boxes.set(entry.target, size);
-        if (entry.target.matches("output.cv-thinking"))
-          this.wordsWidth = box ? box.inlineSize : entry.contentRect.width;
-        // A box's first report is its size when observed, already read in that commit.
-        if (before !== undefined && before !== size) this.resized = true;
-      }
-      if (this.node) this.countLefts = readLefts(this.node);
-    });
-    this.observer = observer;
+    this.connected = true;
     return () => {
-      observer.disconnect();
-      if (this.observer === observer) this.observer = undefined;
+      this.connected = false;
+      for (const stop of this.watched.values()) stop();
+      this.watched.clear();
       this.boxes = new Map();
       this.wordsWidth = undefined;
       this.countLefts = undefined;
@@ -377,21 +379,22 @@ class LineBoxes {
   /// Observe the line, its direct boxes (whose sizes place the counts) and the words' box; release
   /// those gone. Only while connected.
   private track(node: HTMLDivElement | undefined) {
-    const observer = this.observer;
-    if (!observer) return;
+    if (!this.connected) return;
     const boxes = new Set<Element>();
-    if (node) {
+    if (node && hasResizeObserver(node)) {
       boxes.add(node);
       for (const child of node.children) boxes.add(child);
       const words = node.querySelector("output.cv-thinking");
       if (words) boxes.add(words);
     }
-    for (const box of this.boxes.keys())
+    for (const [box, stop] of this.watched)
       if (!boxes.has(box)) {
-        observer.unobserve(box);
+        stop();
+        this.watched.delete(box);
         this.boxes.delete(box);
       }
-    for (const box of boxes) if (!this.boxes.has(box)) observer.observe(box);
+    for (const box of boxes)
+      if (!this.watched.has(box)) this.watched.set(box, observeElementResizeBatch(box, this.onResize));
   }
 }
 

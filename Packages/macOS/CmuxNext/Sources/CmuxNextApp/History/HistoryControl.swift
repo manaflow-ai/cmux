@@ -53,7 +53,7 @@ enum HistoryControl {
                 guard ["list", "delete_all"].contains(action) else {
                     throw ControlError.invalidParams("action must be list or delete_all")
                 }
-                let backups = HistoryCookieBackupsPageProvider { [weak services] in services?.browserHost?.driver.cookieBackups }
+                let backups = HistoryCookieBackupsPageProvider { [weak services] in services?.browserHost?.driver.cookieBackups.map { b in CookieBackupStore(list: { b.pruneExpired(); return b.summaries().map { .init(restoreID: $0.restoreID, createdAt: $0.createdAt, site: $0.site) } }, remove: { (try? b.remove($0)) != nil }) } }
                 return .followUp { await debugCookieBackups(backups, action: action) }
             },
         ]
@@ -116,7 +116,7 @@ enum HistoryControl {
     static func json(_ entry: HistoryEntry) -> JSONValue {
         var object: [String: JSONValue] = [
             "id": .string(entry.id), "kind": .string(entry.kind.rawValue),
-            "time": .string(ISO8601DateFormatter().string(from: entry.time)), "title": .string(entry.title),
+            "time": .string(entry.time.formatted(.iso8601)), "title": .string(entry.title),
             "available": .bool(entry.isAvailable),
         ]
         if let detail = entry.detail { object["detail"] = .string(detail) }

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { Effect, Exit } from "effect";
 import { expect, it } from "vitest";
-import { IDEMPOTENCY_TTL_MS } from "../../src/limits/ledger.ts";
+import { IDEMPOTENCY_LEASE_MS, IDEMPOTENCY_TTL_MS } from "../../src/limits/ledger.ts";
 import { durableObjectLimitsLayer, TenantLimits } from "../../src/limits/service.ts";
 import { newSnapshotId, newVmId, TenantId, VmId, VmCreationKey } from "../../src/lib/ids.ts";
 
@@ -160,4 +160,22 @@ it("persists an absent-key cancellation fence across native RPC calls and future
   const stub = env.TENANT_LIMITS.get(env.TENANT_LIMITS.idFromName(tenant)), id = newSnapshotId();
   expect(await stub.snapshotCapture({ op: "begin", key: "never-admitted", fingerprint: "late", nonce: "late", intent: { id, sourceVmId: newVmId(), displayName: null, labels: { role: "cloud" }, createdBy: "service:cloud", createdAt: new Date().toISOString(), ttlSeconds: null, autoDeleteSeconds: null } }, Date.now() + IDEMPOTENCY_TTL_MS * 3)).toMatchObject({ state: "fenced" });
   expect(await Effect.runPromise(limits.snapshotCapture(tenant, { op: "inspect", key: "never-admitted" }))).toMatchObject({ state: "fenced", fence: { createdBy: "service:cloud" } });
+});
+
+it("fences abandon, renew and advance by holder across native Durable Object RPC", async () => {
+  const tenant = TenantId.make(crypto.randomUUID()), now = Date.now();
+  const stub = env.TENANT_LIMITS.get(env.TENANT_LIMITS.idFromName(tenant));
+  const limits = await Effect.runPromise(Effect.provide(TenantLimits, durableObjectLimitsLayer(env.TENANT_LIMITS)));
+  const takeoverAt = now + IDEMPOTENCY_LEASE_MS + 1;
+  expect(await stub.begin("holder-rpc", "request", now, undefined, undefined, "holder-a")).toEqual({ state: "new" });
+  expect(await stub.begin("holder-rpc", "request", takeoverAt, undefined, undefined, "holder-b")).toEqual({ state: "new" });
+  await stub.abandon("holder-rpc", takeoverAt + 5, "holder-a");
+  await stub.renew("holder-rpc", takeoverAt + 10, "holder-a");
+  expect(await stub.advance("holder-rpc", { phase: "done", vmId: "vm_00000000000000000000000001" }, takeoverAt + 15, "holder-a")).toBe("idempotency claim expired");
+  const record = await Effect.runPromise(limits.inspect(tenant, "holder-rpc"));
+  expect(record?.holder).toBe("holder-b");
+  expect(record?.leaseUntilMs).toBe(takeoverAt + IDEMPOTENCY_LEASE_MS);
+  expect(await stub.begin("holder-rpc", "request", takeoverAt + 20, undefined, undefined, "holder-c")).toEqual({ state: "in_progress" });
+  await stub.abandon("holder-rpc", takeoverAt + 25, "holder-b");
+  expect(await Effect.runPromise(limits.inspect(tenant, "holder-rpc"))).toBeNull();
 });

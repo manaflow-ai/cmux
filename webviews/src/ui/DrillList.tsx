@@ -12,6 +12,7 @@
 // place: the section headings and the `after` line stay, and it costs the same at a thousand rows
 // as at ten thousand. Windowed rows carry aria-posinset/aria-setsize. Each row is a memoized
 // DrillRow with stable handlers: a highlight change re-renders the two rows it moved between.
+import { observeElementResize } from "./sharedResizeObserver";
 import {
   useCallback,
   useId,
@@ -208,10 +209,8 @@ export function DrillList<T>(props: DrillListProps<T>) {
     if (!windowed) return;
     readView();
     const node = scroller.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(readView);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeElementResize(node, readView);
   }, [windowed, readView]);
   useLayoutEffect(() => {
     if (!windowed) return;
