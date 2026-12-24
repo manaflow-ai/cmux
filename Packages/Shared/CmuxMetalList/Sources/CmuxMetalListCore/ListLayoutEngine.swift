@@ -1256,7 +1256,11 @@ public final class ListLayoutEngine {
 
     /// Lifts the row at `point` (viewport). Returns false when there is none or the host refuses.
     @discardableResult
-    public func beginDrag(rowID id: String, at point: CGPoint) -> Bool {
+    /// `alreadyLifted`: the row shows lifted at once (scale, opacity, shadow), with no lift of its own: the system's
+    /// menu preview lifted it in place before the drag began, as it lifts a UICollectionView's cell. The phone's
+    /// lifted row ran the engine's lift again once the finger had moved (the folded-group clip at 1d8ad998: nine frames
+    /// of it settling over the header, where the UIKit list's preview arrived lifted).
+    public func beginDrag(rowID id: String, at point: CGPoint, alreadyLifted: Bool = false) -> Bool {
         dragIsOutside = false
         guard drag == nil, let index = indexByID[id], let drawn = lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else {
             return false
@@ -1266,9 +1270,15 @@ public final class ListLayoutEngine {
         let captured = capturePositions()
         var state = DragState(id: id, index: index, height: geometry.heights.height(index),
                               grab: CGPoint(x: point.x - drawn.origin.x, y: point.y - drawn.origin.y), pointer: point)
-        state.scale.animate(to: Double(motion.liftScale), curve: motion.lift, now: now)
-        state.opacity.animate(to: Double(motion.liftOpacity), curve: motion.lift, now: now)
-        state.shadow.animate(to: 1, curve: motion.lift, now: now)
+        if alreadyLifted {
+            state.scale.set(Double(motion.liftScale))
+            state.opacity.set(Double(motion.liftOpacity))
+            state.shadow.set(1)
+        } else {
+            state.scale.animate(to: Double(motion.liftScale), curve: motion.lift, now: now)
+            state.opacity.animate(to: Double(motion.liftOpacity), curve: motion.lift, now: now)
+            state.shadow.animate(to: 1, curve: motion.lift, now: now)
+        }
         // The gap stays where the row was until the pointer proposes another slot.
         state.gap = index
         drag = state

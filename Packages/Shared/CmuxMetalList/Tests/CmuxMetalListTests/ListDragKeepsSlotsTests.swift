@@ -99,6 +99,23 @@ import Testing
         #expect(!last.rows.contains { $0.id == "a0" }, "gone once landed")
     }
 
+    /// A drag the system's menu preview already lifted shows lifted at once, with no lift of its own to settle.
+    @MainActor @Test func aRowAlreadyLiftedShowsLiftedAtOnce() {
+        let delegate = DropsWithoutAnimation()
+        let engine = engine(delegate, motion: .default)
+        #expect(engine.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60), alreadyLifted: true))
+        let first = engine.frame(at: 1.001).rows.first { $0.isLifted }
+        #expect(first?.scale == ListMotion.default.liftScale, "lifted in its first frame")
+        let later = engine.frame(at: 1.1).rows.first { $0.isLifted }
+        #expect(later?.scale == ListMotion.default.liftScale, "and nothing settles after")
+        engine.endDrag(drop: false)
+        // Without it the lift runs (the Mac's, and any lift the system did not show).
+        #expect(engine.beginDrag(rowID: "a1", at: CGPoint(x: 50, y: 100)))
+        let lifting = engine.frame(at: 1.12).rows.first { $0.isLifted }
+        #expect((lifting?.scale ?? 0) < ListMotion.default.liftScale)
+        engine.endDrag(drop: false)
+    }
+
     /// `dragSourceOpacity`: the lifted row's own slot shows the row dimmed, as the phone's UIKit list keeps its drag
     /// source's cell at half opacity (the parity run's video at 69ac7ef7: the Metal list left the slot empty).
     @MainActor @Test func theSourceSlotShowsTheRowDimmed() {

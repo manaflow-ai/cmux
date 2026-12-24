@@ -54,7 +54,8 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     public func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
         touch()
         guard let start = systemDragStart else { return }
-        if engine.beginDrag(rowID: start.rowID, at: start.point) {
+        // The menu's preview lifted the row in place before the move began the session: it shows lifted at once.
+        if engine.beginDrag(rowID: start.rowID, at: start.point, alreadyLifted: true) {
             engine.moveDrag(to: session.location(in: self))
             UISelectionFeedbackGenerator().selectionChanged()
         }
