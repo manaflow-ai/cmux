@@ -116,16 +116,15 @@ final class FileQuitDocument: QuitUnsavedParticipant {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let answers = FlushAnswer(done, waiting: flushes.count)
             // task-owner: the quit's wait for the pages; ends when all answered or at the timeout
-            let deadline = Task { @MainActor in
+            let deadline = Task {
                 do { try await clock.sleep(for: timeout) } catch { return } // wakeup-allow: bounded quit flush
                 answers.finish()
             }
             answers.onFinish = { deadline.cancel() }
-            for flush in flushes {
-                // task-owner: one page's flush call; a dead page's call ends when the page closes
-                Task { @MainActor in
-                    _ = await flush()
-                    answers.answered()
+            // task-owner: runs every page's flush concurrently; a dead page's call ends when the page closes
+            Task {
+                await withTaskGroup(of: Void.self) { group in
+                    for flush in flushes { group.addTask { @MainActor in _ = await flush(); answers.answered() } }
                 }
             }
         }
