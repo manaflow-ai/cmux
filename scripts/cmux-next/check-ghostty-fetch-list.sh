@@ -41,6 +41,19 @@ for zon in root.rglob("build.zig.zon"):
 PY
 }
 
+# Mirror only (the default in CI): Zig has no other route, so the build also proves the mirror's set for the
+# tree is its whole fetch list. Fills mirror_only and proxy.
+mirror_route() {
+  local name
+  mirror_only="${CMUX_ZIG_MIRROR_ONLY:-}"
+  [[ -n "$mirror_only" ]] || { [[ "${CI:-}" == true ]] && mirror_only=1 || mirror_only=0; }
+  proxy=(env)
+  if [[ "$mirror_only" == 1 ]]; then
+    proxy+=(-u NO_PROXY -u no_proxy)  # a bypass list would route around the proxy
+    for name in http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY; do proxy+=("$name=http://127.0.0.1:9"); done
+  fi
+}
+
 fresh_copy() {  # <submodule path> <commit> -> a clean checkout without zig-pkg/
   local source="$ROOT/$1" dest="$work/src"
   git clone -q --shared --no-checkout "$source" "$dest"
@@ -62,16 +75,8 @@ case "$mode" in
     echo "libghostty-vt: ${line} with ${flags[*]}"
     # CMUX_VT_ZIG: the libghostty-vt tree's Zig when PATH's zig is the classic
     # ghostty's (a job that builds both); default zig on PATH.
-    # The `vt` packages from our mirror, as ghostty-vt-sys's build.rs seeds
-    # them; mirror only (the default in CI), Zig has no other route, so this
-    # also proves the lock's `vt` set is the whole fetch list.
-    mirror_only="${CMUX_ZIG_MIRROR_ONLY:-}"
-    [[ -n "$mirror_only" ]] || { [[ "${CI:-}" == true ]] && mirror_only=1 || mirror_only=0; }
-    proxy=(env)
-    if [[ "$mirror_only" == 1 ]]; then
-      proxy+=(-u NO_PROXY -u no_proxy)  # a bypass list would route around the proxy
-      for name in http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY; do proxy+=("$name=http://127.0.0.1:9"); done
-    fi
+    # The `vt` packages from our mirror, as ghostty-vt-sys's build.rs seeds them.
+    mirror_route
     CMUX_ZIG_MIRROR_ONLY="$mirror_only" CMUX_ZIG_LOCK_TAG=vt "$ROOT/scripts/ci/seed-zig-package-archives.sh" "$ZIG_GLOBAL_CACHE_DIR" "$src"
     (cd "$src" && "${proxy[@]}" "${CMUX_VT_ZIG:-zig}" build "${flags[@]}" "-Dversion-string=$version" --prefix "$work/out")
     ;;
@@ -83,7 +88,12 @@ case "$mode" in
     ln -s "$src" "$work/repo/ghostty"
     target=()
     [[ "$(uname -s)" == Darwin ]] && target=(--target aarch64-macos)
-    CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 "$work/repo/scripts/build-ghostty-cli-helper.sh" ${target[@]+"${target[@]}"} --output "$work/out/ghostty"
+    # The script's own prefetch is `zig build --fetch=all`, which unpacks every package whatever the build
+    # uses (#56519), so it is off here: the seed puts the archives in the cache, packed, and Zig unpacks
+    # only what the build asks for.
+    mirror_route
+    CMUX_ZIG_MIRROR_ONLY="$mirror_only" CMUX_ZIG_LOCK_TAG=ghostty "$ROOT/scripts/ci/seed-zig-package-archives.sh" "$ZIG_GLOBAL_CACHE_DIR" "$src"
+    CMUX_GHOSTTY_HELPER_PREFETCH=0 CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 "${proxy[@]}" "$work/repo/scripts/build-ghostty-cli-helper.sh" ${target[@]+"${target[@]}"} --output "$work/out/ghostty"
     ;;
 esac
 
