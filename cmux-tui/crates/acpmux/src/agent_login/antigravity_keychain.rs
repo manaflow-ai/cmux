@@ -81,6 +81,6 @@ pub(crate) fn email(store: &Path) -> Option<String> {
     })
 }
 
-#[cfg(all(test, target_os = "macos", acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, target_os = "macos"))]
 #[path = "antigravity_keychain_tests.rs"]
 mod tests;
