@@ -729,6 +729,7 @@ tests/test_update_release_tag.py
 tests/test_upload_sentry_dsyms.sh
 tests/test_verify_cas_replay_artifact.py
 tests/test_verify_final_dmg_staple_modes.py
+tests/test_verify_release_auth_origins.py
 tests/test_web_cas_upload_rerun.py
 tests/test_web_perf_validation_boundary.py
 tests/test_web_validation.py

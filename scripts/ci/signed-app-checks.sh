@@ -74,6 +74,9 @@ case "${1:-}" in
     # Every Mach-O must map to its notices (bundle-map.json). notarize-nightly-dmg.sh
     # checks the app and the mounted DMG again.
     step "Verify third-party notices cover every bundled binary" ./scripts/verify-app-bundle-licenses.sh "$app"
+    # Every NIGHTLY and RC build passes here before it is published. The gate comes from beside this
+    # script, as an older build tree resumed with this copy may predate it.
+    step "Verify release auth origins" python3 -I "$(dirname "$0")/verify-release-auth-origins.py" "$app"
     if [ "${CHECK_MINOS:-false}" = true ]; then
       step "Check every bundled Mach-O loads on the macOS floor" python3 scripts/ci/macho_minos.py scan "$app" --floor 14.0
     fi
