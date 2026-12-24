@@ -4,12 +4,13 @@
 //! answer or its exit (`link::spawn`, P-AUSTIN B10). Every host's death is
 //! watched by one shared thread that probes each host's lock without blocking
 //! ([`run_watcher`]): the daemon holds one thread however many hosts it waits
-//! on, and a bounded wait on a host that does not die leaves nothing behind
-//! but its entry in that thread's list.
+//! on, and once every waiter for a host times out or drops, the watcher drops
+//! its probe and lock file descriptor and exits when no watched hosts remain.
 
 use super::*;
 use crate::no_panic::LockExt;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
@@ -73,6 +74,23 @@ struct DeathWatch {
     changed: Condvar,
     /// The same end for async waiters ([`dead`]).
     ended: tokio::sync::watch::Sender<Watch>,
+    /// Live callers awaiting this watch; incremented under `watches()` and decremented on
+    /// [`WatchGuard`] drop so abandoned probes and FDs are reaped promptly.
+    waiters: AtomicUsize,
+}
+
+/// Keeps a [`DeathWatch`] registered while a caller awaits it; dropping the last guard wakes the
+/// shared watcher to reap the probe, close its lock fd, and exit the thread if no watches remain.
+struct WatchGuard {
+    watch: Arc<DeathWatch>,
+}
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        if self.watch.waiters.fetch_sub(1, Ordering::AcqRel) == 1 {
+            watcher().added.notify_one();
+        }
+    }
 }
 
 fn watches() -> &'static StdMutex<HashMap<PathBuf, Arc<DeathWatch>>> {
@@ -89,16 +107,19 @@ pub fn death_watches() -> usize {
 /// is dead). Every watch is checked by one shared thread ([`run_watcher`]),
 /// which probes each lock without blocking: the daemon holds one thread for
 /// all hosts it waits on, not one blocked in `flock` per host.
-fn watch(path: &Path) -> Option<Arc<DeathWatch>> {
+fn watch(path: &Path) -> Option<WatchGuard> {
     let mut map = watches().lock_or_recover();
     if let Some(w) = map.get(path) {
-        return Some(w.clone());
+        // Increment while holding `watches()` so `reap_if_abandoned` cannot drop `w` concurrently.
+        w.waiters.fetch_add(1, Ordering::AcqRel);
+        return Some(WatchGuard { watch: w.clone() });
     }
     let file = std::fs::OpenOptions::new().read(true).write(true).open(path).ok()?;
     let w = Arc::new(DeathWatch {
         state: StdMutex::new(Watch::Waiting),
         changed: Condvar::new(),
         ended: tokio::sync::watch::channel(Watch::Waiting).0,
+        waiters: AtomicUsize::new(1),
     });
     map.insert(path.to_owned(), w.clone());
     drop(map);
@@ -110,7 +131,7 @@ fn watch(path: &Path) -> Option<Arc<DeathWatch>> {
         watch: w.clone(),
         since: std::time::Instant::now(),
     });
-    let start = !watcher.running_flag.load(std::sync::atomic::Ordering::Acquire);
+    let start = !watcher.running_flag.load(Ordering::Acquire);
     if start {
         watcher.running_set(true);
     }
@@ -126,10 +147,10 @@ fn watch(path: &Path) -> Option<Arc<DeathWatch>> {
             for probe in ended {
                 finish(probe, Watch::Failed);
             }
-            return Some(w);
+            return Some(WatchGuard { watch: w });
         }
     }
-    Some(w)
+    Some(WatchGuard { watch: w })
 }
 
 /// A host lock the shared watcher checks.
@@ -144,12 +165,12 @@ struct Watcher {
     probes: StdMutex<Vec<Probe>>,
     added: Condvar,
     /// Whether the watcher thread runs; read and set under `probes`.
-    running_flag: std::sync::atomic::AtomicBool,
+    running_flag: AtomicBool,
 }
 
 impl Watcher {
     fn running_set(&self, on: bool) {
-        self.running_flag.store(on, std::sync::atomic::Ordering::Release);
+        self.running_flag.store(on, Ordering::Release);
     }
 }
 
@@ -158,7 +179,7 @@ fn watcher() -> &'static Watcher {
     WATCHER.get_or_init(|| Watcher {
         probes: StdMutex::new(Vec::new()),
         added: Condvar::new(),
-        running_flag: std::sync::atomic::AtomicBool::new(false),
+        running_flag: AtomicBool::new(false),
     })
 }
 
@@ -177,9 +198,13 @@ fn run_watcher() {
     loop {
         let mut i = 0;
         while let Some(probe) = probes.get(i) {
+            if reap_if_abandoned(probe) {
+                drop(probes.swap_remove(i));
+                continue;
+            }
             let status = probe_once(&probe.file);
             match status {
-                Watch::Waiting => i += 1,
+                Watch::Waiting => i = i.saturating_add(1),
                 end => finish(probes.swap_remove(i), end),
             }
         }
@@ -201,9 +226,31 @@ fn run_watcher() {
     }
 }
 
+/// Removes `probe` from `watches()` if no waiter holds a [`WatchGuard`] for it. Re-checks
+/// `waiters` under `watches()` so a newly arriving caller in [`watch`] can never observe a
+/// removed watch.
+fn reap_if_abandoned(probe: &Probe) -> bool {
+    if probe.watch.waiters.load(Ordering::Acquire) != 0 {
+        return false;
+    }
+    let mut map = watches().lock_or_recover();
+    if probe.watch.waiters.load(Ordering::Acquire) != 0 {
+        return false;
+    }
+    if map.get(&probe.path).is_some_and(|cur| Arc::ptr_eq(cur, &probe.watch)) {
+        map.remove(&probe.path);
+    }
+    true
+}
+
 /// Ends one watch with `end` and wakes its waiters.
 fn finish(probe: Probe, end: Watch) {
-    watches().lock_or_recover().remove(&probe.path);
+    {
+        let mut map = watches().lock_or_recover();
+        if map.get(&probe.path).is_some_and(|cur| Arc::ptr_eq(cur, &probe.watch)) {
+            map.remove(&probe.path);
+        }
+    }
     drop(probe.file);
     *probe.watch.state.lock_or_recover() = end;
     probe.watch.changed.notify_all();
@@ -232,25 +279,30 @@ fn probe_once(_file: &std::fs::File) -> Watch {
 /// Whether this incarnation's host is dead within `budget`. Blocks up to
 /// `budget`: call it off the async runtime (or use [`wait_dead_async`]).
 pub fn wait_dead_within(dir: &Path, session_id: &str, start_nonce: &str, budget: Duration) -> bool {
-    let Some(w) = watch(&live_path(dir, session_id, start_nonce)) else { return true };
-    let state = w.state.lock_or_recover();
-    let (state, _) = w
+    let Some(guard) = watch(&live_path(dir, session_id, start_nonce)) else { return true };
+    let state = guard.watch.state.lock_or_recover();
+    let (state, _) = guard
+        .watch
         .changed
         .wait_timeout_while(state, budget, |s| *s == Watch::Waiting)
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *state == Watch::Dead
+    let dead = *state == Watch::Dead;
+    drop(state);
+    drop(guard);
+    dead
 }
 
 /// Resolves once this incarnation's host is dead (true) or its watch failed
 /// (false). It has no deadline and holds no runtime thread: race it with one
-/// ([`within_on`]). The watch ends only with the host.
+/// ([`within_on`]). Dropping the future releases its probe if no other caller waits.
 pub async fn dead(dir: &Path, session_id: &str, start_nonce: &str) -> bool {
-    let Some(w) = watch(&live_path(dir, session_id, start_nonce)) else { return true };
-    let mut ended = w.ended.subscribe();
+    let Some(guard) = watch(&live_path(dir, session_id, start_nonce)) else { return true };
+    let mut ended = guard.watch.ended.subscribe();
     let end = match ended.wait_for(|s| *s != Watch::Waiting).await {
         Ok(end) => *end,
         Err(_) => Watch::Failed,
     };
+    drop(guard);
     end == Watch::Dead
 }
 
@@ -325,6 +377,72 @@ mod shared_watcher_tests {
                 "host {i}'s death is seen"
             );
         }
+    }
+
+    /// Timed-out and cancelled watches must not stay pinned in the shared watcher polling `flock`
+    /// at 4 Hz forever: once the last waiter drops, the probe and lock fd are reaped and the
+    /// watcher thread exits, while a second concurrent waiter on the same host keeps it alive.
+    #[tokio::test]
+    async fn abandoned_watches_reap_probes_and_preserve_remaining_waiters() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = live_path(dir.path(), "reap-live", "n1");
+        let host = std::fs::File::create(&path).unwrap();
+        host.lock().unwrap();
+
+        // Two concurrent waiters on the same live host: cancelling one keeps the watch alive for
+        // the other.
+        let dir_owned = dir.path().to_path_buf();
+        let waiter = tokio::spawn(async move { dead(&dir_owned, "reap-live", "n1").await });
+        // Give the spawned task a moment to register its watch.
+        let reg_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !watches().lock_or_recover().contains_key(&path) {
+            assert!(tokio::time::Instant::now() < reg_deadline, "waiter must register watch");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(
+            !wait_dead_async(
+                dir.path().to_path_buf(),
+                "reap-live".into(),
+                "n1".into(),
+                Duration::from_millis(20),
+            )
+            .await
+        );
+        assert!(
+            watches().lock_or_recover().contains_key(&path),
+            "remaining waiter must keep the shared watch registered"
+        );
+
+        // Once the remaining waiter is cancelled, the probe is reaped promptly even while the
+        // host lock stays held.
+        waiter.abort();
+        let _ = waiter.await;
+        let reap_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while watches().lock_or_recover().contains_key(&path) {
+            assert!(
+                tokio::time::Instant::now() < reap_deadline,
+                "abandoned watch must be reaped once last waiter drops"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            !watcher().probes.lock_or_recover().iter().any(|p| p.path == path),
+            "abandoned probe and its lock fd must be dropped from watcher"
+        );
+
+        // Re-watching the same host after reaping still detects its death cleanly.
+        host.unlock().unwrap();
+        drop(host);
+        assert!(
+            wait_dead_async(
+                dir.path().to_path_buf(),
+                "reap-live".into(),
+                "n1".into(),
+                Duration::from_secs(5),
+            )
+            .await,
+            "host death must still be detected after prior watch was reaped"
+        );
     }
 
     /// Threads of this process whose name starts with `prefix` (Linux `/proc`; elsewhere 0).
