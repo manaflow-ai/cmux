@@ -157,12 +157,21 @@ impl BrowserProviderRegistry {
         Self::target_locked(&self.state.lock().unwrap(), tab_id)
     }
 
+    /// Wakes every thread parked in `wait_for_target` or `wait_for_revision_change`.
+    /// Acquires `self.state` first so a waiter that evaluated `canceled()` right before
+    /// entering `Condvar::wait` cannot miss the wakeup.
+    pub(crate) fn wake_waiters(&self) {
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        drop(state);
+        self.changed.notify_all();
+    }
+
     pub(crate) fn wait_for_target(
         &self,
         tab_id: &TabPublicId,
         canceled: impl Fn() -> bool,
     ) -> Option<BrowserProviderTargetLease> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if let Some(lease) = Self::target_locked(&state, tab_id) {
                 return Some(lease);
@@ -170,8 +179,7 @@ impl BrowserProviderRegistry {
             if canceled() {
                 return None;
             }
-            let (next, _) = self.changed.wait_timeout(state, Duration::from_millis(250)).unwrap();
-            state = next;
+            state = self.changed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 
@@ -242,5 +250,42 @@ impl BrowserProviderRegistry {
             revision: state.revision,
             clients: state.registrations.len(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn wait_for_target_wakes_immediately_on_wake_waiters_without_polling() {
+        let registry = Arc::new(BrowserProviderRegistry::default());
+        let tab = TabPublicId::new("tab_wake_test");
+        let canceled = Arc::new(AtomicBool::new(false));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+
+        let reg_bg = Arc::clone(&registry);
+        let tab_bg = tab.clone();
+        let canceled_bg = Arc::clone(&canceled);
+        let waiter = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            let lease = reg_bg.wait_for_target(&tab_bg, || canceled_bg.load(Ordering::Acquire));
+            let _ = done_tx.send(lease.is_some());
+        });
+
+        assert!(started_rx.recv_timeout(Duration::from_secs(2)).is_ok());
+        std::thread::sleep(Duration::from_millis(15));
+        assert!(done_rx.try_recv().is_err(), "waiter must stay parked while uncanceled");
+
+        let started = Instant::now();
+        canceled.store(true, Ordering::Release);
+        registry.wake_waiters();
+
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(2)), Ok(false));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = waiter.join();
     }
 }
