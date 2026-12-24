@@ -40,100 +40,149 @@ ALLOWED_DIFFERENT="${CMUX_CEF_MERGE_ALLOWED_DIFFERENT:-gpu_shader_cache.bin}"
 for dist in "$arm" "$x86"; do
   [[ -d "$dist/$FW" && -f "$dist/.verified" ]] || { echo "error: $dist is not a verified CEF dist" >&2; exit 1; }
 done
-key="$(
-  { cat "$arm/.verified"; echo; cat "$x86/.verified"; echo; echo "$ALLOWED_DIFFERENT"; shasum -a 256 < "${BASH_SOURCE[0]}"; } |
-    shasum -a 256 | awk '{print substr($1, 1, 16)}'
-)"
-final="$root/$(basename "$arm")-universal-$key"
+# Compute cache key, check/touch/prune on hit, or perform APFS-CoW + lipo merge
+# on miss in one python3 -I process (1 execve vs 9+ incl. 2 Perl shasum on hit).
+exec /usr/bin/python3 -I - "$arm" "$x86" "$root" "$FW" "$ALLOWED_DIFFERENT" "${BASH_SOURCE[0]}" "${CMUX_CEF_UNIVERSAL_KEEP:-3}" <<'PY'
+import ctypes
+import ctypes.util
+import filecmp
+import hashlib
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 
-# Removes the entries this run does not use (see the header). Never fails the
-# merge: a cache it cannot trim is still a correct cache.
-prune() {
-  /usr/bin/python3 - "$root" "$(basename "$final")" "${CMUX_CEF_UNIVERSAL_KEEP:-3}" <<'PY' || true
-import os, shutil, sys, time
+arm, x86, root, fw_name, allowed_str, script_path, keep_str = sys.argv[1:8]
+keep = max(1, int(keep_str))
+allowed = set(allowed_str.split())
 
-root, current, keep = sys.argv[1], sys.argv[2], max(1, int(sys.argv[3]))
+MACHO = {
+    b"\xcf\xfa\xed\xfe",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xfe\xed\xfa\xce",
+    b"\xca\xfe\xba\xbe",
+}
 IN_USE, MAX_AGE, STALE_TMP = 3600, 7 * 86400, 86400
 
-def age(entry):
-    """Seconds since the entry's last use: .merged's mtime (a rename of the
-    entry leaves it alone), else the directory's for an incomplete entry."""
-    for path in (os.path.join(entry, ".merged"), entry):
-        try:
-            return time.time() - os.stat(path).st_mtime
-        except OSError:
-            pass
-    return None
 
-def remove(name):
-    path, gone = os.path.join(root, name), os.path.join(root, f".deleting.{name}.{os.getpid()}")
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+with open(os.path.join(arm, ".verified"), "rb") as f:
+    arm_verified = f.read()
+with open(os.path.join(x86, ".verified"), "rb") as f:
+    x86_verified = f.read()
+
+kh = hashlib.sha256()
+kh.update(arm_verified)
+kh.update(b"\n")
+kh.update(x86_verified)
+kh.update(b"\n")
+kh.update(allowed_str.encode("utf-8", "surrogateescape") + b"\n")
+kh.update(f"{sha_file(script_path)}  -\n".encode("ascii"))
+key = kh.hexdigest()[:16]
+
+arm_base = os.path.basename(os.path.normpath(arm))
+final_name = f"{arm_base}-universal-{key}"
+final = os.path.join(root, final_name)
+
+
+def prune() -> None:
     try:
-        os.rename(path, gone)
+        def age(entry: str):
+            for path in (os.path.join(entry, ".merged"), entry):
+                try:
+                    return time.time() - os.stat(path).st_mtime
+                except OSError:
+                    pass
+            return None
+
+        def remove(name: str) -> None:
+            path = os.path.join(root, name)
+            gone = os.path.join(root, f".deleting.{name}.{os.getpid()}")
+            try:
+                os.rename(path, gone)
+            except OSError:
+                return
+            if (age(gone) or 0) < IN_USE:
+                try:
+                    os.rename(gone, path)
+                    return
+                except OSError:
+                    pass
+            shutil.rmtree(gone, ignore_errors=True)
+
+        def alive(pid: str) -> bool:
+            try:
+                os.kill(int(pid), 0)
+            except ProcessLookupError:
+                return False
+            except (ValueError, OSError):
+                return True
+            return True
+
+        entries = []
+        with os.scandir(root) as it:
+            for entry in it:
+                name = entry.name
+                path = entry.path
+                if name.startswith(".merging.") and (age(path) or 0) > STALE_TMP:
+                    shutil.rmtree(path, ignore_errors=True)
+                elif name.startswith(".deleting.") and not alive(name.rsplit(".", 1)[-1]):
+                    shutil.rmtree(path, ignore_errors=True)
+                elif not name.startswith(".") and name != final_name and "-universal-" in name and entry.is_dir():
+                    entry_age = age(path)
+                    if entry_age is not None:
+                        entries.append((entry_age, name))
+        for index, (entry_age, name) in enumerate(sorted(entries)):
+            if entry_age > IN_USE and (index >= keep - 1 or entry_age > MAX_AGE):
+                remove(name)
+    except Exception:
+        pass
+
+
+merged_marker = os.path.join(final, ".merged")
+if os.path.isfile(merged_marker):
+    try:
+        os.utime(merged_marker, None)
     except OSError:
-        return
-    # Used between the scan and the rename: put it back, unless a new merge
-    # already took the name (then the copy here is a duplicate).
-    if (age(gone) or 0) < IN_USE:
-        try:
-            os.rename(gone, path)
-            return
-        except OSError:
-            pass
-    shutil.rmtree(gone, ignore_errors=True)
+        pass
+    prune()
+    print(final)
+    sys.exit(0)
 
-def alive(pid):
+os.makedirs(root, exist_ok=True)
+tmp = tempfile.mkdtemp(prefix=".merging.", dir=root)
+
+_clonefile = None
+if sys.platform == "darwin":
     try:
-        os.kill(int(pid), 0)
-    except ProcessLookupError:
-        return False
-    except (ValueError, OSError):
-        return True
-    return True
+        _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        _cf = _libc.clonefile
+        _cf.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32)
+        _cf.restype = ctypes.c_int
+        _clonefile = _cf
+    except (OSError, AttributeError):
+        _clonefile = None
 
-entries = []
-for name in os.listdir(root):
-    path = os.path.join(root, name)
-    if name.startswith(".merging.") and (age(path) or 0) > STALE_TMP:
-        shutil.rmtree(path, ignore_errors=True)
-    elif name.startswith(".deleting.") and not alive(name.rsplit(".", 1)[-1]):
-        shutil.rmtree(path, ignore_errors=True)  # a prune that died mid-delete
-    elif not name.startswith(".") and name != current and "-universal-" in name and os.path.isdir(path):
-        entry_age = age(path)
-        if entry_age is not None:
-            entries.append((entry_age, name))
-for index, (entry_age, name) in enumerate(sorted(entries)):
-    # `current` is one of the `keep` entries.
-    if entry_age > IN_USE and (index >= keep - 1 or entry_age > MAX_AGE):
-        remove(name)
-PY
-}
+CLONE_NOFOLLOW = 0x0001
 
-# A use marks the entry as recently used before the check, so a concurrent
-# prune that saw it as old puts it back (prune above).
-touch -c "$final/.merged" 2>/dev/null || true
-if [[ -f "$final/.merged" ]]; then
-  prune
-  echo "$final"
-  exit 0
-fi
 
-mkdir -p "$root"
-tmp="$(mktemp -d "$root/.merging.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
-echo "==> merging CEF arm64 + x86_64 into $final" >&2
-/usr/bin/python3 - "$arm/$FW" "$x86/$FW" "$tmp/$FW" "$ALLOWED_DIFFERENT" <<'PY'
-import filecmp, os, plistlib, shutil, subprocess, sys
-
-arm, x86, out, allowed = sys.argv[1], sys.argv[2], sys.argv[3], set(sys.argv[4].split())
-MACHO = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe"}
-
-def macho(path):
+def macho(path: str) -> bool:
     with open(path, "rb") as handle:
         return handle.read(4) in MACHO
 
-def same_plist(a, x):
-    """Equal apart from the build machine's Xcode and SDK keys (the arches
-    may be built on different Macs)."""
+
+def same_plist(a: str, x: str) -> bool:
     if not a.endswith(".plist"):
         return False
     try:
@@ -141,54 +190,94 @@ def same_plist(a, x):
             pa, px = plistlib.load(fa), plistlib.load(fx)
     except Exception:
         return False
+
     def strip(p):
         return {k: v for k, v in p.items() if not (k.startswith("DT") or k == "BuildMachineOSBuild")}
+
     return isinstance(pa, dict) and isinstance(px, dict) and strip(pa) == strip(px)
 
-def files(base):
-    found = set()
-    for directory, _, names in os.walk(base):
-        for name in names:
-            found.add(os.path.relpath(os.path.join(directory, name), base))
+
+def scan_files(base: str) -> set[str]:
+    found: set[str] = set()
+    stack = [("", base)]
+    while stack:
+        rel_dir, cur_dir = stack.pop()
+        with os.scandir(cur_dir) as it:
+            for entry in it:
+                rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((rel, entry.path))
+                else:
+                    found.add(rel)
     return found
 
-def copy(source, target):
+
+def copy_cow(source: str, target: str) -> None:
     os.makedirs(os.path.dirname(target), exist_ok=True)
+    if _clonefile is not None and _clonefile(os.fsencode(source), os.fsencode(target), CLONE_NOFOLLOW) == 0:
+        return
     shutil.copy2(source, target, follow_symlinks=False)
 
-arm_files, x86_files = files(arm), files(x86)
-errors, merged = [], 0
-for rel in sorted(arm_files | x86_files):
-    target = os.path.join(out, rel)
-    a, x = os.path.join(arm, rel), os.path.join(x86, rel)
-    if rel not in x86_files or rel not in arm_files:
-        copy(a if rel in arm_files else x, target)
-    elif os.path.islink(a) or os.path.islink(x):
-        if not (os.path.islink(a) and os.path.islink(x) and os.readlink(a) == os.readlink(x)):
-            errors.append(f"symlink differs: {rel}")
-        copy(a, target)
-    elif macho(a) and macho(x):
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        subprocess.run(["lipo", "-create", a, x, "-output", target], check=True)
-        shutil.copymode(a, target)
-        merged += 1
-    elif filecmp.cmp(a, x, shallow=False) or same_plist(a, x):
-        copy(a, target)
-    elif os.path.basename(rel) in allowed:
-        print(f"note: {rel} differs between arches; keeping the arm64 copy", file=sys.stderr)
-        copy(a, target)
-    else:
-        errors.append(f"differs and is not Mach-O: {rel}")
-if errors:
-    print("error: cannot merge the CEF arches:\n  " + "\n  ".join(errors), file=sys.stderr)
-    sys.exit(1)
-print(f"==> lipo-merged {merged} Mach-O files", file=sys.stderr)
+
+try:
+    print(f"==> merging CEF arm64 + x86_64 into {final}", file=sys.stderr)
+    arm_fw = os.path.join(arm, fw_name)
+    x86_fw = os.path.join(x86, fw_name)
+    out_fw = os.path.join(tmp, fw_name)
+
+    arm_files, x86_files = scan_files(arm_fw), scan_files(x86_fw)
+    errors: list[str] = []
+    merged = 0
+    for rel in sorted(arm_files | x86_files):
+        target = os.path.join(out_fw, rel)
+        a, x = os.path.join(arm_fw, rel), os.path.join(x86_fw, rel)
+        if rel not in x86_files or rel not in arm_files:
+            copy_cow(a if rel in arm_files else x, target)
+        elif os.path.islink(a) or os.path.islink(x):
+            if not (os.path.islink(a) and os.path.islink(x) and os.readlink(a) == os.readlink(x)):
+                errors.append(f"symlink differs: {rel}")
+            copy_cow(a, target)
+        elif macho(a) and macho(x):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            subprocess.run(["lipo", "-create", a, x, "-output", target], check=True)
+            shutil.copymode(a, target)
+            merged += 1
+        elif filecmp.cmp(a, x, shallow=False) or same_plist(a, x):
+            copy_cow(a, target)
+        elif os.path.basename(rel) in allowed:
+            print(f"note: {rel} differs between arches; keeping the arm64 copy", file=sys.stderr)
+            copy_cow(a, target)
+        else:
+            errors.append(f"differs and is not Mach-O: {rel}")
+    if errors:
+        print("error: cannot merge the CEF arches:\n  " + "\n  ".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print(f"==> lipo-merged {merged} Mach-O files", file=sys.stderr)
+
+    artifact_json = os.path.join(arm, "CMUX-ARTIFACT.json")
+    if os.path.isfile(artifact_json):
+        copy_cow(artifact_json, os.path.join(tmp, "CMUX-ARTIFACT.json"))
+
+    arm_line = arm_verified.decode("utf-8", "surrogateescape").rstrip("\n")
+    x86_line = x86_verified.decode("utf-8", "surrogateescape").rstrip("\n")
+    with open(os.path.join(tmp, ".merged"), "w", encoding="utf-8", errors="surrogateescape") as mf:
+        mf.write(f"{arm_line}\n{x86_line}\n")
+
+    try:
+        os.rename(tmp, final)
+        tmp = ""
+    except OSError:
+        if not os.path.isfile(merged_marker):
+            print(f"error: {final} exists but is incomplete", file=sys.stderr)
+            sys.exit(1)
+finally:
+    if tmp and os.path.exists(tmp):
+        shutil.rmtree(tmp, ignore_errors=True)
+
+try:
+    os.utime(merged_marker, None)
+except OSError:
+    pass
+prune()
+print(final)
 PY
-[[ -f "$arm/CMUX-ARTIFACT.json" ]] && cp "$arm/CMUX-ARTIFACT.json" "$tmp/"
-printf '%s\n%s\n' "$(cat "$arm/.verified")" "$(cat "$x86/.verified")" > "$tmp/.merged"
-if ! /usr/bin/python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$tmp" "$final" 2>/dev/null; then
-  [[ -f "$final/.merged" ]] || { echo "error: $final exists but is incomplete" >&2; exit 1; }
-fi
-touch -c "$final/.merged" 2>/dev/null || true
-prune
-echo "$final"
