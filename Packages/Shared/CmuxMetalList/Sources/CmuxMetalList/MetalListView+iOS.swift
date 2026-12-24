@@ -89,6 +89,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     var menuPreviewsShown: [String: Int] = [:]
     /// Rows whose menu shows, from its start to the end of its dismissal (`+MenuPreview`).
     var menusShown: Set<String> = []
+    /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
+    var droppingRow: String?
 
     /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default,

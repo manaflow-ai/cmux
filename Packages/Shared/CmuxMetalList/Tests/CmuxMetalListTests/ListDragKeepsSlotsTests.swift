@@ -192,6 +192,51 @@ import Testing
         #expect(abs((settled.rows.first { $0.id == "a0" }?.origin.y ?? 0) - 200) < 0.01)
     }
 
+    /// The system draws the lifted row (iOS's drag preview, moved by the render server): the engine draws none while
+    /// dragging, no flight into the slot on a drop or back on a cancel, and no landing into a folded group, whose box
+    /// it gives the host. Drawn by the engine on the main thread, the lifted row stood still whenever the main thread
+    /// was held mid-drag (the parity clips at d6ef20ba and 6816e940).
+    @MainActor @Test func aSystemDrawnLiftLeavesTheEngineOnlyTheRows() {
+        let delegate = DropsWithoutAnimation()
+        delegate.after = snapshot(["a1", "a2"], ["b0", "a0", "b1"])
+        let engine = engine(delegate, motion: .default)
+        engine.dragPreviewIsSystems = true
+        engine.dragSourceOpacity = 0.5
+        #expect(engine.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60), alreadyLifted: true))
+        _ = engine.moveDrag(to: CGPoint(x: 50, y: 230))
+        let held = engine.frame(at: 2)
+        #expect(!held.rows.contains { $0.isLifted }, "no lifted row of the engine's")
+        #expect(held.rows.first { $0.id == "a0" }.map { $0.origin.y == 40 && $0.opacity == 0.5 } == true,
+                "the source slot still shows the row dimmed")
+        engine.endDrag(drop: true)
+        // After the drop a0's slot is 200: it is there in the drop's first frame (the system's preview flies in).
+        let first = engine.frame(at: 2.008)
+        #expect(first.rows.first { $0.id == "a0" }?.origin.y == 200)
+        #expect(!first.rows.contains { $0.isLifted })
+
+        // Into a folded group: the box is the host's to land the system's preview in; no ghost of the engine's.
+        let folding = DropsWithoutAnimation()
+        folding.after = snapshot(["a1", "a2"], ["b0", "b1"])
+        folding.landsInto = ("hB", 200.0 / 3, 4)
+        let into = engine(folding, motion: .default)
+        into.dragPreviewIsSystems = true
+        #expect(into.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60), alreadyLifted: true))
+        #expect(into.moveDrag(to: CGPoint(x: 50, y: 180))?.intoRowID == "hB")
+        into.endDrag(drop: true)
+        #expect(into.droppedLanding.map { $0.rowID == "a0" && $0.into == "hB" && $0.insetY == 4 } == true)
+        #expect(!into.frame(at: 3.05).rows.contains { $0.id == "a0" }, "no landing row of the engine's")
+
+        // A cancel: no flight back; the source is just the row again.
+        let cancelling = engine(DropsWithoutAnimation(), motion: .default)
+        cancelling.dragPreviewIsSystems = true
+        #expect(cancelling.beginDrag(rowID: "a1", at: CGPoint(x: 50, y: 100), alreadyLifted: true))
+        _ = cancelling.moveDrag(to: CGPoint(x: 50, y: 250))
+        _ = cancelling.frame(at: 2)
+        cancelling.endDrag(drop: false)
+        let back = cancelling.frame(at: 2.008).rows.first { $0.id == "a1" }
+        #expect(back.map { $0.origin.y == 80 && !$0.isLifted && $0.opacity == 1 } == true)
+    }
+
     @MainActor @Test func reducedMotionDropsInPlace() {
         let delegate = DropsWithoutAnimation()
         delegate.after = snapshot(["a1", "a2"], ["b0", "a0", "b1"])

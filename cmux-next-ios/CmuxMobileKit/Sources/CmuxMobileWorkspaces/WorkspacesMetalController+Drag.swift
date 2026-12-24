@@ -96,10 +96,6 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         WorkspaceDropGapNaming.intoBand(holding: holding)
     }
 
-    /// How long after a drop its action is sent: the settle spring's response (`ListMotion.settle`, 0.42 s), so the
-    /// data path's work runs after the row has landed.
-    static let dropSendDelay: TimeInterval = 0.45
-
     func listPerformDrop(_ row: ListRow, at target: ListDropTarget) {
         showJoined(nil)
         clearDropLine()
@@ -160,26 +156,7 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         let id = drag.id
         let item = drag.item
         finishDrag()
-        // Sent once the row has settled: the list already shows the new order, and `dropSettle` holds the models that
-        // come before the answer. Sent in the drop's turn, the data path's work (the drop, the store's write and the
-        // screens it updates) ran under the settle and froze it, where the UIKit list's drop animation runs in the
-        // render server (the parity clips at f12c7d8f: out-of-group 165 ms and into-group 95 ms without a frame mid-
-        // settle, the UIKit list 102 and 0).
-        // The action is taken now: a list closed before the send still sends its drop (only the answer needs the list).
-        let drop = actions?.drop
-        let send: () -> Void = { [weak self] in
-            drop?(item, gap) { [weak self] accepted in self?.dropAnswered(id: id, accepted: accepted) }
-        }
-        if UIAccessibility.isReduceMotionEnabled {
-            send()
-        } else {
-            // A run loop timer in the common modes: it fires while the list scrolls, and in a run loop spun from a
-            // main queue block (a test's turn), where a main queue block queued after the drop would not run.
-            let box = DropSend(send)
-            RunLoop.main.add(Timer(timeInterval: Self.dropSendDelay, repeats: false) { _ in
-                MainActor.assumeIsolated { box.send() }
-            }, forMode: .common)
-        }
+        actions?.drop?(item, gap) { [weak self] accepted in self?.dropAnswered(id: id, accepted: accepted) }
     }
 
     /// The finger left the list (over the composer or a bar): no line, no highlight, no place, as the UIKit list's
@@ -318,10 +295,4 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
 
 #if os(iOS)
 extension WorkspacesMetalController: WorkspacesRowDropHolding {}
-
-/// A drop's send, carried into the timer's closure.
-private final class DropSend: @unchecked Sendable {
-    let send: () -> Void
-    init(_ send: @escaping () -> Void) { self.send = send }
-}
 #endif

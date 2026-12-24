@@ -146,6 +146,15 @@ public final class ListLayoutEngine {
     /// With `dragKeepsSlots`, the lifted row's own slot shows the row at this opacity, as a UICollectionView keeps its
     /// drag source's cell, dimmed (the phone's UIKit Workspaces list: 0.5); nil, the slot stays empty.
     public var dragSourceOpacity: Double?
+    /// The system draws the lifted row (iOS: the drag's targeted preview, moved by the render server, as a
+    /// UICollectionView's): the engine draws no lifted row, no flight into its slot on a drop or back on a cancel, and
+    /// no landing into a folded group (`droppedLanding` says where the system's preview lands). Drawn by the engine on
+    /// the main thread, the lifted row stood still for 100 to 240 ms whenever the main thread was held mid-drag (the
+    /// parity clips at d6ef20ba and 6816e940), where the UIKit list's preview went on.
+    public var dragPreviewIsSystems = false
+    /// The last drop into a folded group (`landDroppedRow`): the dropped row and the row it lands in, inset by
+    /// `insetX` at each side and `insetY` at top and bottom.
+    public private(set) var droppedLanding: (rowID: String, into: String, insetX: Double, insetY: Double)?
     /// Rows the system's context menu preview stands in for (iOS): each keeps its slot, its place in the motion
     /// bookkeeping and its frame row, drawn at opacity 0, as a UICollectionView hides a cell while its menu preview
     /// lifts it. A row drawn there as well showed through the menu's translucent platter as the menu rose
@@ -507,14 +516,15 @@ public final class ListLayoutEngine {
             ghosts.removeAll { !$0.lands }
             rowTracks.removeAll()
             bands.removeAll()
-            if let settling, let landing, !motion.reducedOrNone {
+            if let settling, let landing, !motion.reducedOrNone, !dragPreviewIsSystems {
                 land(settling, display: landing.display, into: landing.into, newIndex: newIndex, offset: newOffset)
             }
             dropRemovedFromCache(newIndex)
             if let settling { stateChanged(settling.id) }
             // A drop on a still layout: the rows take their places at once and the dropped row flies from the finger
             // into its slot (a collection view's drop preview), unless motion is reduced.
-            if let settling, dragKeepsSlots, !motion.reducedOrNone, let index = newIndex[settling.id] {
+            if let settling, dragKeepsSlots, !motion.reducedOrNone, !dragPreviewIsSystems,
+               let index = newIndex[settling.id] {
                 startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
             }
             if drag != nil { updateDropTarget() }
@@ -528,7 +538,9 @@ public final class ListLayoutEngine {
                                          skipped: [drag?.id, settling?.id].compactMap { $0 }))
             dropRemovedFromCache(newIndex)
             if let settling, let index = newIndex[settling.id] {
-                startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
+                if !dragPreviewIsSystems {
+                    startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
+                }
                 stateChanged(settling.id)
             }
             if drag != nil { updateDropTarget() }
@@ -569,13 +581,15 @@ public final class ListLayoutEngine {
             ghosts.append(ghost)
             rowMotion[id] = nil
         }
-        if let settling, let landing {
+        if let settling, let landing, !dragPreviewIsSystems {
             ghosts.removeAll { $0.id == settling.id }
             land(settling, display: landing.display, into: landing.into, newIndex: newIndex, offset: newOffset)
         }
         dropRemovedFromCache(newIndex)
         if let settling, let index = newIndex[settling.id] {
-            startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
+            if !dragPreviewIsSystems {
+                startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
+            }
             stateChanged(settling.id)
         }
         if drag != nil { updateDropTarget() }
@@ -998,7 +1012,7 @@ public final class ListLayoutEngine {
             if cache[id] == nil { display(at: index, sync: &sync) }
             place(index)
         }
-        if let lifted = drag, let index = indexByID[lifted.id] {
+        if let lifted = drag, !dragPreviewIsSystems, let index = indexByID[lifted.id] {
             let display = self.display(at: index, sync: &sync)
             let y = lifted.pointer.y - lifted.grab.y
             let scale = CGFloat(lifted.scale.value)
@@ -1293,6 +1307,7 @@ public final class ListLayoutEngine {
         }
         let row = items[index].row
         guard dragDelegate?.listCanDrag(row) ?? row.isDraggable else { return false }
+        droppedLanding = nil
         let captured = capturePositions()
         var state = DragState(id: id, index: index, height: geometry.heights.height(index),
                               grab: CGPoint(x: point.x - drawn.origin.x, y: point.y - drawn.origin.y), pointer: point)
@@ -1447,7 +1462,8 @@ public final class ListLayoutEngine {
     /// each side and `insetY` at top and bottom, after the apply), shrinking to fit it and fading, as a collection
     /// view's `drop(_:intoItemAt:rect:)` lands its preview. Without it such a row was gone in the drop's frame.
     public func landDroppedRow(into rowID: String, insetX: Double, insetY: Double) {
-        guard settle != nil else { return }
+        guard let settle else { return }
+        droppedLanding = (settle.id, rowID, insetX, insetY)
         settleInto = (rowID, insetX, insetY)
     }
 
@@ -1496,7 +1512,7 @@ public final class ListLayoutEngine {
         let captured = capturePositions()
         drag = nil
         geometry.drag = nil
-        if let index = indexByID[pending.id] {
+        if !dragPreviewIsSystems, let index = indexByID[pending.id] {
             startSettle(id: pending.id, index: index, fromViewportY: pending.viewportY, scale: pending.scale)
         }
         stateChanged(state.id)

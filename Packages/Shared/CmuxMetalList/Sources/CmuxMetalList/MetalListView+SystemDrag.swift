@@ -8,9 +8,12 @@ import UIKit
 /// showed, the menu took the touch and the row neither lifted nor stayed in a menu. The UICollectionView list lifts on
 /// a move after the preview, so the same hold-then-move did nothing on this list (WorkspacesMetalParityUITests,
 /// 2026-12-22). A UIDragInteraction beside the menu's interaction makes the system decide as it does for the
-/// collection view. The engine still draws the lifted row and the gaps (the system's preview is empty) and drops it.
+/// collection view. The system draws the lifted row (its targeted preview: the row as drawn, as the collection view's
+/// preview of its cell), which the render server moves, and flies it into its slot on a drop; the engine draws the
+/// rows, the dimmed source, the line and the header's tint, and scrolls (`ListLayoutEngine.dragPreviewIsSystems`).
 extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     func installSystemDrag() {
+        engine.dragPreviewIsSystems = true
         let drag = UIDragInteraction(delegate: self)
         // Off on iPhone unless asked for.
         drag.isEnabled = true
@@ -39,16 +42,49 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         return [item]
     }
 
-    /// Nothing of the system's: the engine draws the lifted row under the finger.
+    /// The row as drawn, at its slot: the system lifts it and moves it with the finger, in the render server, as
+    /// the collection view lifts its cell's preview. Drawn by the engine on the main thread, the lifted row stood
+    /// still whenever the main thread was held: about 100 ms, a frame, then about 140 ms, mid-drag, in a different
+    /// clip each run (d6ef20ba, 6816e940), where the UIKit list's preview went on.
     public func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem,
                                 session: UIDragSession) -> UITargetedDragPreview? {
-        let empty = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-        empty.backgroundColor = .clear
+        guard let id = item.localObject as? String, let preview = rowPreview(id) else { return nil }
+        return UITargetedDragPreview(view: preview.view, parameters: Self.rowPreviewParameters(preview.view.bounds),
+                                     target: UIDragPreviewTarget(container: self, center: preview.center))
+    }
+
+    /// Let go off the list or at no place: the preview flies back to the row's slot as it is now (an autoscroll
+    /// moved it), as the collection view's goes back to its cell; off screen, the system's own ending.
+    public func dragInteraction(_ interaction: UIDragInteraction, previewForCancelling item: UIDragItem,
+                                withDefault defaultPreview: UITargetedDragPreview) -> UITargetedDragPreview? {
+        guard let id = item.localObject as? String, let center = slotCenter(id) else { return nil }
+        return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: self, center: center))
+    }
+
+    /// The row drawn now, in a view its size, and its slot's centre in this view.
+    func rowPreview(_ id: String) -> (view: UIView, center: CGPoint)? {
+        guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
+              let image = surface.renderRow(id) else { return nil }
+        let view = UIImageView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
+        view.frame = CGRect(origin: .zero, size: row.frame.size)
+        for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
+        return (view, CGPoint(x: row.frame.midX, y: row.frame.midY))
+    }
+
+    /// The UIKit list's preview parameters (`dragPreviewParametersForItemAt`): the cell's bounds rounded 12 pt, on the
+    /// system background.
+    static func rowPreviewParameters(_ bounds: CGRect) -> UIDragPreviewParameters {
         let parameters = UIDragPreviewParameters()
-        parameters.backgroundColor = .clear
-        let center = session.location(in: self)
-        return UITargetedDragPreview(view: empty, parameters: parameters,
-                                     target: UIDragPreviewTarget(container: self, center: center))
+        parameters.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: 12)
+        parameters.backgroundColor = .systemBackground
+        return parameters
+    }
+
+    /// The centre of row `id`'s slot in this view while any of it is on screen.
+    func slotCenter(_ id: String) -> CGPoint? {
+        guard let index = engine.index(of: id), let slot = engine.slotFrame(index),
+              slot.maxY > 0, slot.minY < bounds.height else { return nil }
+        return CGPoint(x: slot.midX, y: slot.midY)
     }
 
     /// The system lifts the row (its preview is empty): the engine's lifted row takes over from the menu's preview
@@ -102,6 +138,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
                                 didEndWith operation: UIDropOperation) {
         // A drop elsewhere, or none: the row goes back.
         if engine.isDragging { engine.endDrag(drop: false) }
+        droppedRowLanded()
         finishSystemDrag()
     }
 
@@ -132,14 +169,44 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
 
     public func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
         touch()
-        if engine.isDragging { engine.endDrag(drop: true) }
+        if let id = engine.draggedRowID {
+            // Clear in its slot until the system's preview lands there, as the collection view keeps the dropped
+            // cell hidden under its drop preview.
+            if droppingRow == nil { menuPreview(of: id, shown: true) }
+            droppingRow = id
+            engine.endDrag(drop: true)
+        }
         finishSystemDrag()
     }
 
-    /// No drop animation of the system's: the engine settles the row.
+    /// The preview flies into the row's slot after the drop (`toItemAt`), or shrinks into the box inside the header of
+    /// the folded group it went into (`intoItemAt:rect:`, the box `landDroppedRow` gave), as the UIKit list's.
     public func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem,
                                 withDefault defaultPreview: UITargetedDragPreview) -> UITargetedDragPreview? {
-        nil
+        guard let id = item.localObject as? String else { return nil }
+        if let landing = engine.droppedLanding, landing.rowID == id, let index = engine.index(of: landing.into),
+           let slot = engine.slotFrame(index) {
+            let box = slot.insetBy(dx: landing.insetX, dy: landing.insetY)
+            let size = defaultPreview.size
+            let fit = min(box.width / max(1, size.width), box.height / max(1, size.height), 1)
+            let target = UIDragPreviewTarget(container: self, center: CGPoint(x: box.midX, y: box.midY),
+                                             transform: CGAffineTransform(scaleX: fit, y: fit))
+            return defaultPreview.retargetedPreview(with: target)
+        }
+        guard let center = slotCenter(id) else { return nil }
+        return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: self, center: center))
+    }
+
+    public func dropInteraction(_ interaction: UIDropInteraction, item: UIDragItem,
+                                willAnimateDropWith animator: any UIDragAnimating) {
+        animator.addCompletion { [weak self] _ in self?.droppedRowLanded() }
+    }
+
+    /// The system's drop preview landed (or the session ended): the dropped row shows in its slot.
+    func droppedRowLanded() {
+        guard let id = droppingRow else { return }
+        droppingRow = nil
+        menuPreview(of: id, shown: false)
     }
 
     func finishSystemDrag() {

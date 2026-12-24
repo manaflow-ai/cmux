@@ -95,6 +95,75 @@ import UIKit
         #expect(!list.engine.isDragging, "a cancelled lift puts the row back")
     }
 
+    /// The system draws the lifted row: its preview is the row as drawn, at its slot, rounded 12 pt on the system
+    /// background (the UIKit list's parameters); the engine draws no lifted row; after a drop the preview flies into
+    /// the row's new slot and the row there is clear until it lands. Drawn by the engine on the main thread, the lifted
+    /// row stood still whenever the main thread was held mid-drag (the parity clips at d6ef20ba and 6816e940).
+    @Test func theSystemDrawsTheLiftedRowAndLandsItInItsSlot() throws {
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let screen = UIViewController()
+        window.rootViewController = screen
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        var actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        actions.canDrag = { _, item in if case .row = item { true } else { false } }
+        controller.update(model: WorkspacesApplyPerFrameTests.model(6, version: 1), actions: actions, animated: false,
+                          membershipKey: 0)
+        view.layoutIfNeeded()
+        for _ in 0..<5 { turn() }
+        let list = try #require(controller.list)
+        #expect(list.engine.dragPreviewIsSystems)
+        let drag = try #require(list.scrollView.interactions.compactMap { $0 as? UIDragInteraction }.first)
+        let dropping = try #require(list.scrollView.interactions.compactMap { $0 as? UIDropInteraction }.first)
+        let id = WorkspacesListModel.rowID("w1")
+        let row = try #require(list.engine.drawnRows.first { $0.id == id })
+        let below = try #require(list.engine.drawnRows.first { $0.id == WorkspacesListModel.rowID("w4") })
+        func drawn() -> ListVisibleRow? {
+            list.engine.frame(at: CACurrentMediaTime()).rows.first { $0.id == id && $0.index != nil && !$0.isLifted }
+        }
+
+        let session = FakeDragSession(at: list, point: CGPoint(x: row.frame.midX, y: row.frame.midY))
+        let item = try #require(list.dragInteraction(drag, itemsForBeginning: session).first)
+        let lift = try #require(list.dragInteraction(drag, previewForLifting: item, session: session))
+        #expect(lift.view.bounds.size == row.frame.size, "the row's own size")
+        #expect(lift.target.container === list)
+        #expect(lift.target.center == CGPoint(x: row.frame.midX, y: row.frame.midY), "lifted from its slot")
+        #expect(lift.parameters.visiblePath?.bounds == CGRect(origin: .zero, size: row.frame.size))
+        list.dragInteraction(drag, willAnimateLiftWith: FakeDragAnimator(), session: session)
+        #expect(list.engine.draggedRowID == id)
+        #expect(!list.engine.frame(at: CACurrentMediaTime()).rows.contains { $0.isLifted }, "no lifted row of the engine's")
+
+        _ = list.engine.moveDrag(to: CGPoint(x: row.frame.midX, y: below.frame.maxY - 4))
+        turn()
+        #expect(controller.rowDrag?.gap != nil)
+        list.dropInteraction(dropping, performDrop: FakeDropSession(drag: session))
+        #expect(!list.engine.isDragging)
+        let slot = try #require(list.engine.index(of: id).flatMap { list.engine.slotFrame($0) })
+        #expect(slot.minY > row.frame.minY, "the row moved down")
+        let landing = try #require(list.dropInteraction(dropping, previewForDropping: item, withDefault: lift))
+        #expect(landing.target.center == CGPoint(x: slot.midX, y: slot.midY), "the preview flies into the new slot")
+        let landed = FakeDragAnimator()
+        list.dropInteraction(dropping, item: item, willAnimateDropWith: landed)
+        #expect(drawn()?.opacity == 0, "clear under the flying preview")
+        landed.finish(at: .end)
+        #expect(drawn()?.opacity == 1, "shown once the preview landed")
+        #expect(list.engine.previewedRows.isEmpty)
+    }
+
     /// A late display-link tick scrolls a drag one frame's worth, not the whole wait's (d6ef20ba: a 158 ms hold as the
     /// autoscroll began, then a 98 pt jump, 164 pt in all where the UIKit list scrolled 74).
     @Test func aLateTickAutoscrollsOneFrame() {
@@ -119,6 +188,22 @@ import UIKit
     func location(in view: UIView) -> CGPoint { self.view.convert(point, to: view) }
     func hasItemsConforming(toTypeIdentifiers typeIdentifiers: [String]) -> Bool { false }
     func canLoadObjects(ofClass aClass: any NSItemProviderReading.Type) -> Bool { false }
+}
+
+/// A drop of `drag`'s item on the list.
+@MainActor private final class FakeDropSession: NSObject, UIDropSession {
+    let drag: FakeDragSession
+    init(drag: FakeDragSession) { self.drag = drag }
+    var localDragSession: (any UIDragSession)? { drag }
+    var progressIndicatorStyle: UIDropSessionProgressIndicatorStyle = .none
+    var items: [UIDragItem] { drag.items }
+    var allowsMoveOperation: Bool { true }
+    var isRestrictedToDraggingApplication: Bool { true }
+    func location(in view: UIView) -> CGPoint { drag.location(in: view) }
+    func hasItemsConforming(toTypeIdentifiers typeIdentifiers: [String]) -> Bool { false }
+    func canLoadObjects(ofClass aClass: any NSItemProviderReading.Type) -> Bool { false }
+    func loadObjects(ofClass aClass: any NSItemProviderReading.Type,
+                     completion: @escaping ([any NSItemProviderReading]) -> Void) -> Progress { Progress() }
 }
 
 /// The lift's animator: its completions run when the test says where it ended.
