@@ -341,9 +341,8 @@ const SHAPING_FIELDS: &[&str] = &[
 
 /// Whether a `session/new` names a preset.
 pub(super) fn names_preset(params: &serde_json::Value, meta: Option<&serde_json::Value>) -> bool {
-    meta.and_then(|m| m.get("preset"))
-        .or_else(|| params.get("preset"))
-        .is_some_and(|p| !p.is_null())
+    meta.and_then(|m| m.get("preset")).is_some_and(|p| !p.is_null())
+        || params.get("preset").is_some_and(|p| !p.is_null())
 }
 
 /// The cwd a LocalApp preset session runs in: the caller's path must be
@@ -371,11 +370,7 @@ pub(super) fn preset_by_id_only(
     params: &serde_json::Value,
     meta: Option<&serde_json::Value>,
 ) -> Result<(), crate::rpc::RpcError> {
-    let preset = meta
-        .and_then(|m| m.get("preset"))
-        .or_else(|| params.get("preset"))
-        .is_some_and(|p| !p.is_null());
-    if !preset {
+    if !names_preset(params, meta) {
         return Ok(());
     }
     for field in SHAPING_FIELDS {
@@ -386,4 +381,69 @@ pub(super) fn preset_by_id_only(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod tests {
+    use super::{names_preset, preset_by_id_only};
+    use serde_json::json;
+
+    #[test]
+    fn null_meta_preset_does_not_mask_top_level_preset() {
+        let null_meta = json!({"preset": null});
+        let malformed_meta = json!({"preset": 123});
+        let string_meta = json!({"preset": "review"});
+        let meta_with_shaping = json!({"preset": null, "harness": "fake"});
+
+        for (params, meta) in [
+            (json!({"preset": "review", "args": ["--x"]}), Some(&null_meta)),
+            (json!({"preset": 123, "args": ["--x"]}), Some(&null_meta)),
+            (json!({"preset": "review", "args": ["--x"]}), Some(&malformed_meta)),
+            (json!({"preset": "review"}), Some(&meta_with_shaping)),
+            (json!({"preset": "review", "args": ["--x"]}), None),
+            (json!({"args": ["--x"]}), Some(&string_meta)),
+            (json!({"preset": null, "args": ["--x"]}), Some(&string_meta)),
+        ] {
+            assert!(
+                names_preset(&params, meta),
+                "expected names_preset=true for params={params} meta={meta:?}"
+            );
+            let Err(err) = preset_by_id_only(&params, meta) else {
+                panic!("expected preset_by_id_only refusal for params={params} meta={meta:?}");
+            };
+            assert_eq!(err.code, -32602, "params={params} meta={meta:?}: {err:?}");
+            assert!(
+                err.message.contains("by its id only"),
+                "params={params} meta={meta:?}: {err:?}"
+            );
+        }
+
+        for (params, meta) in [
+            (json!({"preset": "review"}), Some(&null_meta)),
+            (json!({"preset": "review"}), None),
+            (json!({}), Some(&string_meta)),
+        ] {
+            assert!(names_preset(&params, meta));
+            if let Err(err) = preset_by_id_only(&params, meta) {
+                panic!(
+                    "unexpected refusal for clean preset params={params} meta={meta:?}: {err:?}"
+                );
+            }
+        }
+
+        for (params, meta) in [
+            (json!({"args": ["--x"]}), None),
+            (json!({"preset": null, "args": ["--x"]}), None),
+            (json!({"args": ["--x"]}), Some(&null_meta)),
+            (json!({"preset": null, "args": ["--x"]}), Some(&null_meta)),
+        ] {
+            assert!(
+                !names_preset(&params, meta),
+                "expected names_preset=false for params={params} meta={meta:?}"
+            );
+            if let Err(err) = preset_by_id_only(&params, meta) {
+                panic!("unexpected refusal for non-preset params={params} meta={meta:?}: {err:?}");
+            }
+        }
+    }
 }
