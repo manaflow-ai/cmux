@@ -301,7 +301,7 @@ libc = "0.2"
 # The `watch` tool's `until` (src/watch.rs).
 regex = "1"
 # The native engine's Messages API client (blocking, like optchat-host's).
-ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+ureq = { version = "2", features = ["json"] }
 # Link previews (src/link_preview): URLs as the guard checks them (ureq's own
 # url), and the preview picture decoded and re-encoded as a small JPEG.
 url = "2"
@@ -313,7 +313,7 @@ ring = "0.17"
 base64 = "0.22"
 # `cloud pair`: the server pairing wait socket and the declared WireGuard key.
 tungstenite = { version = "0.29", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "precomputed-tables"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 sha2 = "0.10"
 # `move`: consistent SQLite copies (VACUUM INTO) and row counts; the same
 # rusqlite optchat-host links.
