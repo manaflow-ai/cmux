@@ -46,7 +46,35 @@ function epochOf(doc: Document): { epoch: number } | undefined {
     state.epoch += 1;
     scheduleRewarm(view);
   };
-  const observer = new Observer(bump);
+  const isSheetNode = (node: Node | null): boolean => {
+    const el = node && node.nodeType === 1 ? (node as Element) : node?.parentElement;
+    if (!el) return false;
+    const tag = el.tagName;
+    if (tag === "STYLE") return true;
+    if (tag === "LINK") return (el.getAttribute("rel") ?? "").toLowerCase().includes("stylesheet");
+    return false;
+  };
+  const onMutation = (records: MutationRecord[]) => {
+    for (const r of records) {
+      if (r.target === doc.documentElement || isSheetNode(r.target)) {
+        bump();
+        return;
+      }
+      for (const n of r.addedNodes) {
+        if (isSheetNode(n)) {
+          bump();
+          return;
+        }
+      }
+      for (const n of r.removedNodes) {
+        if (isSheetNode(n)) {
+          bump();
+          return;
+        }
+      }
+    }
+  };
+  const observer = new Observer(onMutation);
   observer.observe(doc.documentElement, { attributes: true, attributeFilter: MOTION_ROOT_ATTRIBUTES });
   if (doc.head) observer.observe(doc.head, { childList: true, subtree: true, characterData: true, attributes: true });
   view.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", bump);
