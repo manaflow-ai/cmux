@@ -87,7 +87,10 @@ import Testing
             SidebarSessionTree.shared.state = SidebarSessionTreeState(parents: parents, states: states)
         }
 
-        let sidebar = SidebarView(model: model, design: DesignSettings())
+        // The view applies its design's list preferences to the model on every render, so the setting goes there.
+        let design = DesignSettings()
+        design.sidebarSections.settleFinished = settlesFinished
+        let sidebar = SidebarView(model: model, design: design)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         sidebar.frame = NSRect(x: 0, y: 0, width: 260, height: 800)
@@ -257,6 +260,7 @@ import Testing
 
         // Prime settleCache and parentTitlesCache.
         let parents = try #require(SidebarSessionTree.shared.state?.parents)
+        #expect(model.settlesFinished, "the harness's setting did not reach the model")
         _ = model.settledChats()
         _ = model.parentTitles(parents)
         #expect(model.settleCache?.revision == model.contentRevision)
