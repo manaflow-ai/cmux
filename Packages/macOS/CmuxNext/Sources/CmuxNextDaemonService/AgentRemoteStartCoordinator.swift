@@ -43,6 +43,12 @@ public nonisolated struct AgentRemoteStartCoordinator: Sendable {
             if restartsInStart, refusal.keyedRestartSafe == true, current == nil || current == key.instance {
                 try await proceed(); _ = await prepare(.daemonSaidSafe)
             }
+            // The run this app has keyed since (the restart above, or another chat's): the chat starts under that key, so the
+            // first chat on a machine gets the person's own permission mode too. Refused again, or no new key: unkeyed.
+            if let bound = AcpmuxRemotePersonKeys.shared.instance(machine: approvals.machineID), bound != key.instance {
+                do { return try await start(cwd, harness, model, .init(instance: bound)) }
+                catch let refusal as AgentRemoteStartRefusal where refusal.code == AgentSessionAttachError.needsKeyedStart {}
+            }
             return try await start(cwd, harness, model, nil)
         }
     }
