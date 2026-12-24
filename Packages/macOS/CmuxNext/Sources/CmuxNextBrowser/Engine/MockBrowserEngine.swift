@@ -299,6 +299,7 @@ public final class MockBrowserTab: BrowserTab {
     public func markAgentDriven() {
         isAgentDriven = true
         commands.append(.markAgentDriven)
+        darkPagesStore?.markAgentTab(id)
     }
 
     public func close() {

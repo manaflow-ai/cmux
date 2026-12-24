@@ -10,11 +10,10 @@ extension WebKitTab: PageInfoProviding {
     /// The engine's registry; a page whose engine is gone (it no longer loads) gets an empty one in memory.
     public var pageInfoSettings: SiteSettingsRegistry { engine?.siteSettings ?? BrowserSharedStores.inMemory().siteSettings }
 
-    /// The engine's zoom per site; nil once the engine is gone.
+    /// The engine's zoom, chrome colors, and Dark Page preferences; nil once the engine is gone.
     public var siteZoomLevels: SiteZoomLevels? { engine?.stores.siteZoom }
-
-    /// The engine's persisted website chrome colors; nil once the engine is gone.
     public var siteChromeColors: SiteChromeColors? { engine?.stores.siteChrome }
+    public var darkPagesStore: DarkPagesStore? { engine?.stores.darkPages }
 
     /// WebKit has per-site hooks for these only: camera and microphone
     /// through `WKUIDelegate`, location and notifications through its

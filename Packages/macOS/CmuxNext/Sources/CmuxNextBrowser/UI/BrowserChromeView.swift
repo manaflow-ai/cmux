@@ -144,7 +144,7 @@ public final class BrowserChromeView: NSView {
     }
 
     /// Zoom per site (`SiteZoomLevels`).
-    let siteZoom = SiteZoomFollower()
+    let siteZoom = SiteZoomFollower(); let darkPages = DarkPagesFollower()
     var toolbarLayout = BrowserToolbarLayout(visiblePinned: ExtensionActionToolbar.maxVisible, showsForward: true)
 
     /// Omnibar editing boundaries. When set, the App owns focus: the chrome
@@ -409,7 +409,7 @@ public final class BrowserChromeView: NSView {
         linkStatusObservation?.cancel()
         // Another page in this toolbar: the held address was the old page's (a tab switch put back its own).
         if let old, old !== tab, !parksLeavingPage { wakingAddress = nil }
-        siteZoom.follow(tab)
+        siteZoom.follow(tab); darkPages.follow(tab)
         if boundState == nil { loads.follow(tab) }  // a bound tab's loads follow it (`BrowserChromeTabState.loads`)
         let area = BrowserPageArea(container: contentContainer)
         if let old, old !== tab {
