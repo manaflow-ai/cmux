@@ -115,7 +115,7 @@ extension AppServices {
     @MainActor
     func chiefComputerPointerPainter(chief: @escaping () -> String) -> (CALayer) -> (CGPoint?) -> Void {
         { layer in
-            let track = AgentCursorPointerTrack(host: AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() }),
+            let track = AgentCursorPointerTrack(host: AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() }, motion: AgentCursorWiring.motionPolicy),
                                                 session: "chief-computer")
             return { track.show($0, in: layer.bounds) }
         }
