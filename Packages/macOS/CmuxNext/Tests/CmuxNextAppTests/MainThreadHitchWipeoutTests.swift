@@ -4,6 +4,7 @@ import CmuxNextAppCore
 import CmuxNextDaemon
 import CmuxNextDesign
 import Foundation
+import os
 import Testing
 
 @MainActor
@@ -74,14 +75,14 @@ struct MainThreadHitchWipeoutTests {
         let doc = FileQuitDocument(url: file, drafts: drafts, writable: { true }, pageFlushTimeout: .milliseconds(80))
         _ = doc.edited(text: "after", baseHash: nil)
 
-        var firstCalled = false
-        var secondCalled = false
+        let firstCalled = OSAllocatedUnfairLock(initialState: false)
+        let secondCalled = OSAllocatedUnfairLock(initialState: false)
         _ = doc.addFlusher {
-            firstCalled = true
+            firstCalled.withLock { $0 = true }
             return true
         }
         _ = doc.addFlusher {
-            secondCalled = true
+            secondCalled.withLock { $0 = true }
             // Simulate a wedged page that exceeds pageFlushTimeout.
             try? await Task.sleep(for: .seconds(5))
             return true
@@ -90,8 +91,8 @@ struct MainThreadHitchWipeoutTests {
         let start = ContinuousClock().now
         try await doc.flushForQuit()
         let elapsed = start.duration(to: ContinuousClock().now)
-        #expect(firstCalled)
-        #expect(secondCalled)
+        #expect(firstCalled.withLock { $0 })
+        #expect(secondCalled.withLock { $0 })
         #expect(elapsed < .seconds(2))
         #expect(!doc.hasUnsavedChanges)
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")

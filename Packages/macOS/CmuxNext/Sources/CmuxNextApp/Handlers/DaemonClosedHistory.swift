@@ -213,14 +213,14 @@ enum DaemonClosedHistory {
         for entry in entries([.window], in: services) where sinceMs.map({ entry.item.closedAtMs >= $0 }) ?? true {
             releaseWindow(of: entry.item, daemon: entry.daemon, services: services)
         }
-        let daemons = services.machines.daemons.filter { $0.store.servesStateResources }
+        let daemons = services.machines.daemons.filter { $0.store.servesStateResources }, offline = ActionWorkFailure(MiscHandlerStrings.daemonOffline)
         guard !daemons.isEmpty else { return }
         services.registry.track(Task {
             await withTaskGroup(of: ActionWorkFailure?.self) { group in
                 for daemon in daemons {
                     let connection = daemon.connection, isLocal = daemon.isLocal, logger = daemon.logger
                     group.addTask {
-                        guard let connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
+                        guard let connection else { return offline }
                         do { try await connection.state.deleteAllClosed(sinceMs: sinceMs); if isLocal { await emptyAgentHomeTrash() }; return nil }
                         catch { logger.error("closed.delete all failed: \(String(describing: error), privacy: .public)"); return "closed.delete: \(error)" }
                     }

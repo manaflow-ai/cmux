@@ -20,7 +20,7 @@ final class FileQuitDocument: QuitUnsavedParticipant {
     /// `FileDocument().hash` of `latestText`, taken once per edit so a save does not hash it again;
     /// nil when no edit compared it (an edit with no base hash).
     private var latestHash: String?
-    private var flushers: [UUID: () async -> Bool] = [:]
+    private var flushers: [UUID: @MainActor @Sendable () async -> Bool] = [:]
     private var work: [Task<Void, Never>] = []
     private let clock: any Clock<Duration>
     private let pageFlushTimeout: Duration
@@ -75,7 +75,7 @@ final class FileQuitDocument: QuitUnsavedParticipant {
     }
 
     /// A page that can save the document now; returns whether edits are still unsaved.
-    func addFlusher(_ flush: @escaping () async -> Bool) -> () -> Void {
+    func addFlusher(_ flush: @escaping @MainActor @Sendable () async -> Bool) -> () -> Void {
         let id = UUID()
         flushers[id] = flush
         return { [weak self] in self?.flushers[id] = nil }
@@ -111,7 +111,7 @@ final class FileQuitDocument: QuitUnsavedParticipant {
 
     /// Asks every page to save at once and waits until all answered or `pageFlushTimeout` passed.
     /// The page calls are not awaited after the timeout: a dead page's call ends when it closes.
-    private func askPages(_ flushes: [() async -> Bool]) async {
+    private func askPages(_ flushes: [@MainActor @Sendable () async -> Bool]) async {
         let clock = clock, timeout = pageFlushTimeout
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let answers = FlushAnswer(done, waiting: flushes.count)
