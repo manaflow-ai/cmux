@@ -144,7 +144,9 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
   elif [[ "${#scoped_products[@]}" -gt 1 ]]; then
     step "Build package and tests" "$pkg" 60 bash -c 'set -euo pipefail; n="$1"; shift; args=(); while (( n > 0 )); do args+=("$1"); shift; n=$((n - 1)); done; for p in "$@"; do swift build ${args[@]+"${args[@]}"} --product "$p"; done'       bash "${#swift_test_debug_info_args[@]}" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} "${scoped_products[@]}" && build_ok=1
   else
-    step "Build package and tests" "$pkg" 60 swift build --build-tests ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} && build_ok=1
+    # At 60 min a slow Mac's run ended 96% built, red with no test run (2026-12-24, step b5d67d8f). 100 fits the 135 min
+    # swift-test-fleet-wait.sh waits in all; the native job gives this build no limit but its own 180.
+    step "Build package and tests" "$pkg" 100 swift build --build-tests ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} && build_ok=1
   fi
   if [[ "$build_ok" -eq 1 ]]; then
     step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
