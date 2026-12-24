@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "build": "5160623263401",
+  "notes": "notes/5160623263401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88412,
+      "title": "ui-preview: a Swift picture is of the commit it names, or there is none",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88372,
+      "title": "fix(acpmux): block ClaudeToken route downgrade and require person proof for route mutations and test",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88372/hv-6f74d6df4a63-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88193,
+      "title": "ci(qcow2): bound stalled R2 transfers",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88398,
+      "title": "test(flags): the event call is found by its route, not by its place (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88308,
+      "title": "fix(acpmux): fence Inbound::Exited teardown against replacement child",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88308/hv-e82c335a71c9-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88402,
+      "title": "test(settings): the claim budget holds for the best of three claims (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86445,
+      "title": "Sidebar hover card: keep top pinned on Show/Hide details, scroll tall details, and fix stale height on shorter workspaces",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86445/hv-09f47427a2b8-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
