@@ -88,7 +88,11 @@ struct WatchGuard {
 impl Drop for WatchGuard {
     fn drop(&mut self) {
         if self.watch.waiters.fetch_sub(1, Ordering::AcqRel) == 1 {
-            watcher().added.notify_one();
+            // Coordinate with `run_watcher` via `probes` so `notify_one()` cannot fire between
+            // its `waiters` check and `wait_timeout`.
+            let watcher = watcher();
+            let _probes = watcher.probes.lock_or_recover();
+            watcher.added.notify_one();
         }
     }
 }
