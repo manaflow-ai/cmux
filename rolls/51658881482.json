@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51658881482",
+  "recorded_at": "2026-12-24T20:20:15Z",
+  "reason": "cmux-tui 0436ee39742a changes the image's cmux-tui (pinned be6e24a7c51b)",
+  "dry_run": false,
+  "cmux_tui": "0436ee39742a97430e0ea12238abd543218d1175",
+  "fixes": [
+    {
+      "sha": "0436ee39742a97430e0ea12238abd543218d1175",
+      "mergedAt": "2026-12-24T11:54:21-08:00",
+      "subject": "perf(bundle): compress optchat-chief embeds (flate2) and cmux-agent-pane-policy policy.json (zstd) (-374 KiB) (#88523)"
+    },
+    {
+      "sha": "6d6bf1a85e919ec9f8427a17d44f430bc04c47e0",
+      "mergedAt": "2026-12-24T19:31:52Z",
+      "subject": "perf(cmux-palette-ranker): 2.58x faster Search All Windows Corpus::hits & 1.72x faster palette rank_full (Wave 6) (#88535)"
+    },
+    {
+      "sha": "b2f96d99e1e931a74d8050b7e1e05e87b9799ea9",
+      "mergedAt": "2026-12-24T19:22:16Z",
+      "subject": "perf(cmux-chat-index): single-stat scan_root, sidecar dir skip, and single-open OpenedSession across JSONL adapters (#88532)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T20:20:15Z",
+    "snapshot_id": "sh-2afaaa93a6cf469392f0b171553d5d69",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51658881482): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "05a66cdd117a0636b8d158b23f9c96f6e92bbb72",
+    "image": "cloud-native-auto-0436ee39-51658881482-1",
+    "revision": "ci-51658881482-1",
+    "at": "2026-12-24T20:20:15Z"
+  },
+  "rolled_back": false
+}
