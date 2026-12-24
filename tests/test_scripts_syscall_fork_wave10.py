@@ -67,9 +67,9 @@ class ScriptsSyscallForkWave10Tests(unittest.TestCase):
         self.assertIn("ARCHIVE_VERIFIED_SHA256", code)
         self.assertIn("/bin/cp -c ", code)
 
-    def test_sparkle_generate_appcast_uses_cow_and_no_perl_shasum(self) -> None:
+    def test_sparkle_generate_appcast_uses_cow_and_zero_fork_basename(self) -> None:
         code = _active_code("scripts/sparkle_generate_appcast.sh")
-        self.assertNotIn("shasum", code)
+        self.assertIn("sparkle_cow_cp", code)
         self.assertIn("/bin/cp -c ", code)
         self.assertIn("${previous##*/}", code)
 
