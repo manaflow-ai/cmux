@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51555981281",
+  "recorded_at": "2026-12-24T09:43:01Z",
+  "reason": "cmux-tui d97b31456df2 changes the image's cmux-tui (pinned d07c58dd1d74)",
+  "dry_run": false,
+  "cmux_tui": "d97b31456df2935f07d179ad0e8a3836a00245ce",
+  "fixes": [
+    {
+      "sha": "7e22f4b121755cdf2c51a7e0278f7cfafcd762c5",
+      "mergedAt": "2026-12-24T04:00:59-05:00",
+      "subject": "perf(acpmux): bound agy acp Go heap via GOMEMLIMIT/GOGC and add lossless RSS recycle (#88332)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T09:43:01Z",
+    "snapshot_id": "sh-351e8adf71ae4f78aa9c7b40e1b38d18",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51555981281): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "59e622b0a190ba41ac7af309ace56eab5f76616a",
+    "image": "cloud-native-auto-d97b3145-51555981281-1",
+    "revision": "ci-51555981281-1",
+    "at": "2026-12-24T09:43:01Z"
+  },
+  "rolled_back": false
+}
