@@ -4245,7 +4245,7 @@ jobs:
 
       # Why: note-376
       - name: Run package test shards the broad pass spilled
-        if: ${{ (!cancelled() && (steps.broad-tests.outcome == 'success' || steps.broad-tests.outcome == 'failure')) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!cancelled() && (steps.broad-tests.outcome == 'success' || steps.broad-tests.outcome == 'failure')) && !env.CMUX_MACHINE_STALLED }}
         timeout-minutes: 30
         working-directory: *swift-test-package
         env:
@@ -4258,7 +4258,7 @@ jobs:
 
       # Why: 2026-11-24-swift-test-10.md, note-233
       - name: Run the commit-boundary audit in its own process
-        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && !env.CMUX_MACHINE_STALLED }}
         timeout-minutes: 10
         working-directory: *swift-test-package
         env:
@@ -4267,14 +4267,14 @@ jobs:
 
       # Why: note-377
       - name: Run main-thread-heavy suites in their own process
-        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && env.CMUX_NEXT_MAIN_THREAD_HEAVY != '') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && env.CMUX_NEXT_MAIN_THREAD_HEAVY != '') && !env.CMUX_MACHINE_STALLED }}
         timeout-minutes: 60
         working-directory: *swift-test-package
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-run-main-thread-heavy-suites-in-their-own-process.sh
 
       # Why: 2026-11-24-swift-test-11.md, note-53
       - name: Run control package tests and callback regressions
-        if: &swift-run-tests ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
+        if: &swift-run-tests ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && !env.CMUX_MACHINE_STALLED }}
         timeout-minutes: 20
         working-directory: *swift-test-package
         env:
@@ -4293,7 +4293,7 @@ jobs:
 
       # Why: note-235
       - name: Run state-resource regressions
-        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextDaemonTests'))) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextDaemonTests'))) && !env.CMUX_MACHINE_STALLED }}
         timeout-minutes: 10
         working-directory: *swift-test-package
         env:
@@ -4302,7 +4302,7 @@ jobs:
 
       - name: Regenerate stale files
         id: regenerate
-        if: ${{ !cancelled() && (steps.actions.outcome == 'failure' || steps.settings.outcome == 'failure') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && (steps.actions.outcome == 'failure' || steps.settings.outcome == 'failure') && !env.CMUX_MACHINE_STALLED }}
         env:
           ACTIONS: ${{ steps.actions.outcome }}
         run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh regenerate
@@ -4319,7 +4319,7 @@ jobs:
       # Why: note-236
       - name: Give the generated files verdict
         id: generated-files-verdict
-        if: ${{ !cancelled() && env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' && !env.CMUX_MACHINE_STALLED }}
         env:
           ACTIONS: ${{ steps.actions.outcome }}
           # Why: note-237
@@ -4821,7 +4821,7 @@ jobs:
           exit "$status"
 
       - name: Run state-resource regressions
-        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success') && !env.CMUX_MACHINE_STALLED }}
         timeout-minutes: 10
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
         env:
@@ -4832,7 +4832,7 @@ jobs:
       - name: Regenerate stale files
         id: regenerate
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
-        if: ${{ (!cancelled() && (steps.actions.outcome == 'failure' || steps.settings.outcome == 'failure')) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!cancelled() && (steps.actions.outcome == 'failure' || steps.settings.outcome == 'failure')) && !env.CMUX_MACHINE_STALLED }}
         env:
           ACTIONS: ${{ steps.actions.outcome }}
         run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh regenerate
@@ -4849,7 +4849,7 @@ jobs:
       # Why: note-261
       - name: Give the generated files verdict
         id: generated-files-verdict
-        if: ${{ (!cancelled() && env.CMUX_NEXT_FOLD_GENERATED == 'true') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!cancelled() && env.CMUX_NEXT_FOLD_GENERATED == 'true') && steps.reuse.outputs.hit != 'true' && !env.CMUX_MACHINE_STALLED }}
         env:
           ACTIONS: ${{ steps.actions.outcome }}
           # Why: note-262
