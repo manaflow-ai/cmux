@@ -117,7 +117,7 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
         SKILL_FILES
             .iter()
             .filter(|(path, _)| path.ends_with("/SKILL.md"))
-            .map(|(_, text)| estimated_tokens(text))
+            .map(|(_, text)| estimated_tokens(&text.inflate()))
             .sum::<u64>()
     );
 }

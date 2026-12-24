@@ -2213,6 +2213,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cmux-config",
+ "cmux-embed",
  "cmux-motion",
  "cmux-theme-tokens",
  "plist",
@@ -3837,6 +3838,7 @@ dependencies = [
  "cmux-daemon-launch-core",
  "cmux-device-kind",
  "cmux-egress",
+ "cmux-embed",
  "cmux-fault",
  "cmux-file-lock",
  "cmux-focus-core",
@@ -4181,6 +4183,7 @@ dependencies = [
  "cmux-deadline",
  "cmux-device-kind",
  "cmux-egress",
+ "cmux-embed",
  "cmux-fault",
  "cmux-file-lock",
  "cmux-focus-core",
