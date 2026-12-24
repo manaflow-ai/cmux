@@ -88,6 +88,7 @@ fn modified_older_than(meta: &std::fs::Metadata, now: SystemTime, min_age: Durat
 }
 
 fn dead_socket(path: &Path) -> bool {
+    // bounded: this is a local AF_UNIX probe used only to distinguish a live listener from a stale inode.
     match std::os::unix::net::UnixStream::connect(path) {
         Ok(_) => false,
         Err(e) => matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound),
