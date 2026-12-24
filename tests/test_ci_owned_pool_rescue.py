@@ -7696,7 +7696,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(step["env"]["WATCH_RUN_ID"], "${{ inputs.run_id }}")
         self.assertIn("inputs.run_id || github.event.workflow_run.id", self.doc["concurrency"]["group"])
 
-    # A failed cmux-next DEV daily, tip Swift suite or tip daemon suite dispatch, base-branch push or
+    # A failed cmux-next DEV daily, tip Swift suite, tip daemon suite or base tier dispatch, base-branch push or
     # same-repository pull
     # request run, at any attempt (completed_target()).
     COMPLETED_DEV_RUN = (
@@ -7707,7 +7707,8 @@ class Workflow(unittest.TestCase):
         "(github.event.workflow_run.event == 'workflow_dispatch' && "
         "(startsWith(github.event.workflow_run.display_title, 'cmux NEXT DEV daily') || "
         "startsWith(github.event.workflow_run.display_title, 'cmux-next tip Swift suite') || "
-        "startsWith(github.event.workflow_run.display_title, 'cmux-next tip daemon suite')) || "
+        "startsWith(github.event.workflow_run.display_title, 'cmux-next tip daemon suite') || "
+        "startsWith(github.event.workflow_run.display_title, 'cmux-next base tier')) || "
         "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'feat-cmux-next' || "
         "github.event.workflow_run.event == 'pull_request')")
 
