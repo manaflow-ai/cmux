@@ -1000,17 +1000,6 @@ import Testing
 
         override var isVisible: Bool { onScreen }
         override var occlusionState: NSWindow.OcclusionState { onScreen ? .visible : [] }
-
-        /// The tests tick the window's frames by hand (``FrameScheduler/frameDidFire(timestamp:refreshInterval:)``). On
-        /// a Mac with a display AppKit can drive this link too, and a frame of its own ended a first-frame hold before
-        /// the test's: the link the window gives out ticks nothing.
-        override func displayLink(target: Any, selector: Selector) -> CADisplayLink {
-            super.displayLink(target: NoFrames(), selector: #selector(NoFrames.tick(_:)))
-        }
-
-        private final class NoFrames: NSObject {
-            @objc func tick(_ link: CADisplayLink) {}
-        }
     }
 
     /// A cmux window not on screen yet whose occlusion changes reach `runtime` as AppKit's reach it in the app: through
