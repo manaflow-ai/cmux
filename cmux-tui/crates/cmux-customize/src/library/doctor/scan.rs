@@ -27,9 +27,10 @@ impl Customize {
             );
         };
         // <config>/theme.css, <config>/<not a surface>/theme.css
-        for name in dir_names(config) {
-            let path = config.join(&name);
-            if name == "theme.css" && path.is_file() {
+        for entry in dir_entries(config) {
+            let name = &entry.name;
+            let path = config.join(name);
+            if name == "theme.css" && entry.is_file(&path) {
                 wrong(
                     out,
                     &path,
@@ -41,11 +42,11 @@ impl Customize {
                 );
                 continue;
             }
-            if path.is_dir()
-                && !STYLE_SURFACES.contains(&name.as_str())
+            if !STYLE_SURFACES.contains(&name.as_str())
+                && entry.is_dir(&path)
                 && path.join("theme.css").is_file()
             {
-                let near = nearest_surface(&name);
+                let near = nearest_surface(name);
                 wrong(
                     out,
                     &path.join("theme.css"),
@@ -63,11 +64,11 @@ impl Customize {
                 continue;
             }
             // A theme at the top: a JSON object with `colors` or `ghostty`.
-            if path.is_file()
-                && name.ends_with(".json")
+            if name.ends_with(".json")
                 && !KNOWN_TOP_FILES.contains(&name.as_str())
-                && !secret_name(&name)
-                && Some(path.as_path()) != Some(roots.settings_file.as_path())
+                && !secret_name(name)
+                && path.as_path() != roots.settings_file.as_path()
+                && entry.is_file(&path)
                 && looks_like_theme(&path)
             {
                 wrong(
@@ -79,9 +80,10 @@ impl Customize {
         }
         // themes/: only NAME.json at the top is read.
         let themes = theme_file::folder(config);
-        for name in dir_names(&themes) {
-            let path = themes.join(&name);
-            if path.is_dir() {
+        for entry in dir_entries(&themes) {
+            let name = &entry.name;
+            let path = themes.join(name);
+            if entry.is_dir(&path) {
                 for inner in dir_names(&path).into_iter().filter(|inner| inner.ends_with(".json")) {
                     wrong(
                         out,
@@ -89,7 +91,7 @@ impl Customize {
                         format!("{}/{inner}", display_dir(&themes, roots)),
                     );
                 }
-            } else if !name.ends_with(".json") && is_customization_text(&name) {
+            } else if !name.ends_with(".json") && is_customization_text(name) {
                 let shown = display_dir(&path, roots);
                 out.push(
                     FindingKind::Ignored,
@@ -106,15 +108,18 @@ impl Customize {
         }
         // automations/: one folder each, with automation.json in it.
         let automations = config.join("automations");
-        for name in dir_names(&automations) {
-            let path = automations.join(&name);
-            if path.is_file() && name.ends_with(".json") {
-                let stem = name.trim_end_matches(".json");
-                wrong(
-                    out,
-                    &path,
-                    format!("{}/{stem}/automation.json", display_dir(&automations, roots)),
-                );
+        for entry in dir_entries(&automations) {
+            let name = &entry.name;
+            if name.ends_with(".json") {
+                let path = automations.join(name);
+                if entry.is_file(&path) {
+                    let stem = name.trim_end_matches(".json");
+                    wrong(
+                        out,
+                        &path,
+                        format!("{}/{stem}/automation.json", display_dir(&automations, roots)),
+                    );
+                }
             }
         }
         // A views app's manifest at the top of the config folder.
@@ -233,11 +238,17 @@ pub(super) fn line_of_key(text: &str, dotted: &str) -> Option<u32> {
 }
 
 pub(super) fn looks_like_theme(path: &Path) -> bool {
+    use std::io::Read;
     // Size first: a large file is no theme, and is never read whole.
-    if std::fs::metadata(path).map_or(true, |meta| meta.len() > theme_file::MAXIMUM_BYTES as u64) {
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(meta) = file.metadata() else { return false };
+    if !meta.is_file() || meta.len() > theme_file::MAXIMUM_BYTES as u64 {
         return false;
     }
-    let Ok(text) = std::fs::read_to_string(path) else { return false };
+    let mut text = String::with_capacity(meta.len() as usize);
+    if file.read_to_string(&mut text).is_err() {
+        return false;
+    }
     if text.len() > theme_file::MAXIMUM_BYTES {
         return false;
     }
@@ -245,24 +256,84 @@ pub(super) fn looks_like_theme(path: &Path) -> bool {
         if object.contains_key("colors") || object.contains_key("ghostty"))
 }
 
+pub(super) fn ends_with_ignore_ascii_case(name: &str, suffix: &str) -> bool {
+    if name.is_ascii() {
+        let bytes = name.as_bytes();
+        let tail = suffix.as_bytes();
+        bytes
+            .len()
+            .checked_sub(tail.len())
+            .and_then(|start| bytes.get(start..))
+            .is_some_and(|slice| slice.eq_ignore_ascii_case(tail))
+    } else {
+        name.to_lowercase().ends_with(suffix)
+    }
+}
+
 pub(super) fn is_customization_text(name: &str) -> bool {
     !name.starts_with('.')
         && !name.ends_with('~')
         && [".jsonc", ".json5", ".json.bak", ".json.txt", ".theme", ".txt"]
             .iter()
-            .any(|ending| name.to_lowercase().ends_with(ending))
+            .any(|ending| ends_with_ignore_ascii_case(name, ending))
+}
+
+fn squashed_eq_ignore_ascii_case(a: &str, b: &str) -> bool {
+    let mut left =
+        a.bytes().filter(u8::is_ascii_alphanumeric).map(|byte| byte.to_ascii_lowercase());
+    let mut right =
+        b.bytes().filter(u8::is_ascii_alphanumeric).map(|byte| byte.to_ascii_lowercase());
+    loop {
+        match (left.next(), right.next()) {
+            (Some(x), Some(y)) if x == y => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// The surface a misspelled folder means: `agentpane`, `Agent_Pane` -> `agent-pane`.
 pub(super) fn nearest_surface(name: &str) -> Option<&'static str> {
-    let squash = |text: &str| {
-        text.chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|c| c.to_ascii_lowercase())
-            .collect::<String>()
-    };
-    let want = squash(name);
-    STYLE_SURFACES.iter().copied().find(|surface| squash(surface) == want)
+    STYLE_SURFACES.iter().copied().find(|surface| squashed_eq_ignore_ascii_case(surface, name))
+}
+
+pub(super) struct DirEntryInfo {
+    pub(super) name: String,
+    file_type: Option<std::fs::FileType>,
+}
+
+impl DirEntryInfo {
+    pub(super) fn is_dir(&self, path: &Path) -> bool {
+        match self.file_type {
+            Some(kind) if kind.is_dir() => true,
+            Some(kind) if kind.is_file() => false,
+            _ => path.is_dir(),
+        }
+    }
+
+    pub(super) fn is_file(&self, path: &Path) -> bool {
+        match self.file_type {
+            Some(kind) if kind.is_file() => true,
+            Some(kind) if kind.is_dir() => false,
+            _ => path.is_file(),
+        }
+    }
+}
+
+pub(super) fn dir_entries(dir: &Path) -> Vec<DirEntryInfo> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<DirEntryInfo> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if name.starts_with('.') {
+                return None;
+            }
+            Some(DirEntryInfo { name, file_type: entry.file_type().ok() })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 pub(super) fn dir_names(dir: &Path) -> Vec<String> {

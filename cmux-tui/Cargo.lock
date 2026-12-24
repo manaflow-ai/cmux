@@ -1987,6 +1987,7 @@ dependencies = [
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "hex",
  "serde",
  "serde_json",
@@ -2129,6 +2130,7 @@ dependencies = [
  "cmux-action-catalog",
  "cmux-app-manifest",
  "cmux-config",
+ "cmux-embed",
  "cmux-file-lock",
  "cmux-theme-tokens",
  "fs4",
@@ -2145,6 +2147,7 @@ dependencies = [
  "cmux-action-catalog",
  "cmux-config",
  "cmux-customize",
+ "cmux-embed",
  "serde",
  "serde_json",
  "tempfile",

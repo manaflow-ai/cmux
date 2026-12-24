@@ -302,7 +302,7 @@ nonisolated struct SignedHelperStaging: Sendable {
     /// copy of gets its privacy rows reset, so System Settings stops listing a row per build. Only
     /// `*.app` and `.staging-*` directories of this user are removed; a folder that holds anything
     /// else keeps it, and stays.
-    private func removeOtherBuildsCopies(logger: Logger) async {
+    @concurrent private func removeOtherBuildsCopies(logger: Logger) async {
         var folders: [URL] = []
         if let legacy {
             let layout = legacy.deletingLastPathComponent()
