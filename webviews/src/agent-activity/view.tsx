@@ -356,18 +356,19 @@ const Grid = memo(function Grid({
   noFrames: string;
   dispatch: (a: any) => void;
 }) {
-  const sessions = useMemo(() => groups.flatMap((g) => g.sessions), [groups]);
   return (
     <div className="grid">
-      {sessions.map((session) => (
-        <GridTile
-          key={session.id}
-          session={session}
-          events={eventsBySession[session.id] ?? EMPTY_EVENTS}
-          noFrames={noFrames}
-          dispatch={dispatch}
-        />
-      ))}
+      {groups
+        .flatMap((g) => g.sessions)
+        .map((session) => (
+          <GridTile
+            key={session.id}
+            session={session}
+            events={eventsBySession[session.id] ?? EMPTY_EVENTS}
+            noFrames={noFrames}
+            dispatch={dispatch}
+          />
+        ))}
     </div>
   );
 });
