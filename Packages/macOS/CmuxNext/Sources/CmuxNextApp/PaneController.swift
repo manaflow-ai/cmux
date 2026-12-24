@@ -123,7 +123,6 @@ final class PaneController: SurfacePresenter, PresentablePane {
         isSuspended = workspace?.drawsNothing == true // a pane made in a parked workspace starts suspended
         let views = spare ?? Spare(services: services)
         (stripModel, view) = (views.stripModel, views.view)
-        if let workspace { view.paneScope.setParent(workspace.themeScope) } // before its first page is made: no app fallback colors in a themed workspace
         stripModel.intentHandler = { [weak self] intent in self?.handle(intent) }
         stripModel.closeSuccessor = { [weak state] in state?.selection.closeRule.successor(of: $0, old: $1, surviving: $2, shown: $3, groups: $4) } // the window's one close rule
         view.stripView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
@@ -373,7 +372,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         setStripSelection(selected.map { StripTabID($0) })
         let selectedID = stripModel.selectedID
         sendTopologyIfChanged() // focus learns the selection before the show: the keyboard leaves the old tab first (showSelected)
-        // A tab this window created shows now, a close's neighbour presents, else the next frame shows it, coalescing transient selections (`pane_intents_after_apply`).
+        // A tab this window created shows now; a New Tab page with no view yet goes by the frame rule (decision 2026-11-16: no page for a tab no frame shows);
+        // a close's neighbour presents; else the next frame shows it, coalescing transient selections (`pane_intents_after_apply`).
         let newPage = selectNew != nil && selectedID.map { services.agentTabs.isNewTabPage($0.rawValue) } == true
         switch PaneIntentRules.afterApply(selectedNew: selectNew != nil, selected: selectedID?.rawValue, current: currentTabKey, selectedIsNewTabPage: newPage, selectedContentAlive: newPage && selectedContentIsAlive) {
         case .present: presentSelection()
