@@ -270,7 +270,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     @discardableResult
     public func drawWithCommit() -> Bool {
         guard !surface.rendersOffMain else { return false }
-        guard window != nil, bounds.width > 0, bounds.height > 0 else {
+        guard window != nil, bounds.width > 0, bounds.height > 0, engine.viewportHeight > 0 else {
             // A list given its rows before it is on screen (a SwiftUI host updates its view before the view joins the
             // window): its first layout draws them, so they show in the commit that shows the list. The open clip at
             // 08fbbd85 showed the new screen's drawer over no rows for three refreshes, until the display link drew.
@@ -324,12 +324,15 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     override public func layoutSubviews() {
         super.layoutSubviews()
         metalView.frame = bounds
-        settingOffset = true
-        scrollView.frame = bounds
-        settingOffset = false
+        // The engine takes its size before the scroll view moves: the scroll view's frame change calls back into the
+        // host (a scroll), which can draw, and a draw before the size was a frame of no rows (the first layout's
+        // frame at 5965d27a: viewport 0 by 0, nothing drawn, and the layout's own draw skipped as done).
         let scale = metalView.metalLayer.contentsScale
         metalView.metalLayer.drawableSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         engine.setViewport(width: bounds.width, height: Double(bounds.height), scale: scale)
+        settingOffset = true
+        scrollView.frame = bounds
+        settingOffset = false
         syncScrollView()
         setNeedsRedraw()
         if drawsWithLayout, window != nil, bounds.width > 0, bounds.height > 0 { drawWithCommit() }
