@@ -270,6 +270,7 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 serde = { version = "1", features = ["derive", "rc"] }
 # raw_value: an OpenCode config keeps its keys as written (src/opencode_ask.rs).
+parking_lot.workspace = true
 serde_json = { version = "1", features = ["raw_value"] }
 jsonschema.workspace = true
 sha1.workspace = true

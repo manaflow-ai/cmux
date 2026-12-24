@@ -4,7 +4,7 @@
 use super::*;
 
 /// Clears `slot` when it names `turn_id`; whether it did.
-fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
+fn take_if_turn(slot: &crate::fast_mutex::FastMutex<Option<String>>, turn_id: &str) -> bool {
     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
     if slot.as_deref() == Some(turn_id) {
         *slot = None;

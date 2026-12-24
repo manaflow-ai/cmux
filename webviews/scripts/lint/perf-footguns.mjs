@@ -199,6 +199,12 @@ const intlKinds = new Set([
   "Segmenter",
   "DisplayNames",
 ]);
+const localeFormatMethods = new Set(["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]);
+const isUndefinedArg = (node) =>
+  !node ||
+  (node.type === "Identifier" && node.name === "undefined") ||
+  (node.type === "UnaryExpression" && node.operator === "void");
+
 export const noIntlConstruct = {
   meta: {
     type: "problem",
@@ -206,13 +212,21 @@ export const noIntlConstruct = {
     messages: {
       found:
         "Building an Intl.{{kind}} costs far more than formatting with one. Use intl.{{kind}}(...) from src/ui/intl.ts, which shares one per locale and options.",
+      foundLocaleMethod:
+        "Calling .{{method}}(locales, options) builds a fresh Intl formatter on every call. Use {{replacement}} from src/ui/intl.ts, which shares one per locale and options.",
     },
   },
   create(context) {
     const file = (context.filename ?? context.getFilename?.() ?? "").replaceAll("\\", "/");
     if (file.endsWith("/src/ui/intl.ts")) return {};
     const source = context.sourceCode ?? context.getSourceCode?.();
-    if (typeof source?.text === "string" && !source.text.includes("Intl") && !source.text.includes("\\u")) return {};
+    if (
+      typeof source?.text === "string" &&
+      !source.text.includes("Intl") &&
+      !source.text.includes("toLocale") &&
+      !source.text.includes("\\u")
+    )
+      return {};
     return {
       NewExpression(node) {
         const callee = node.callee;
@@ -220,6 +234,18 @@ export const noIntlConstruct = {
         const kind = name(callee.property);
         if (!intlKinds.has(kind)) return;
         context.report({ node, messageId: "found", data: { kind } });
+      },
+      CallExpression(node) {
+        const callee = node.callee;
+        if (callee.type !== "MemberExpression" || callee.computed) return;
+        const method = name(callee.property);
+        if (!localeFormatMethods.has(method)) return;
+        if (node.arguments.length < 2 || isUndefinedArg(node.arguments[1])) return;
+        const replacement =
+          method === "toLocaleString"
+            ? "intl.NumberFormat(...) or formatDate(...)"
+            : "formatDate(...) or intl.DateTimeFormat(...)";
+        context.report({ node, messageId: "foundLocaleMethod", data: { method, replacement } });
       },
     };
   },

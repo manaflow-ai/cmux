@@ -133,6 +133,7 @@ dependencies = [
  "memchr",
  "mimalloc",
  "notify",
+ "parking_lot",
  "plist",
  "png",
  "proc-macro2",
@@ -1495,6 +1496,7 @@ dependencies = [
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "cmux-unix-socket",
  "regex",
  "serde",
