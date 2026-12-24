@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 /// How long one listing of a harness home answers `locate`'s "any folder" lookups.
-const INDEX_TTL_MS: u64 = 60_000;
+pub(super) const INDEX_TTL_MS: u64 = 60_000;
 
 /// Maximum distinct `(root, kind)` listings retained at once.
 const MAX_INDEX_ROOTS: usize = 16;

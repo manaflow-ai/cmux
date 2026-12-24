@@ -1084,6 +1084,8 @@ fn locate(source: &Source, ext: &str, now: u64) -> Option<PathBuf> {
 
 #[path = "usage_stats_index.rs"]
 mod transcript_index;
+#[cfg(all(test, acpmux_tests_rest))]
+use transcript_index::INDEX_TTL_MS;
 pub(crate) use transcript_index::prune_transcript_index;
 use transcript_index::{IndexKind, TranscriptIndex};
 
