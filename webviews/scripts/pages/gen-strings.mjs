@@ -503,7 +503,7 @@ export const PAGES = {
         keys: (all) =>
           all.filter(
             (key) =>
-              /^(tools|toolRun|turn|turnFrames|turnShots|edited|shell|code|table|diagram|image|media|markdown|files|fileCards|diff|changes|chip|link|render|find|prCard|message|messageRun|transcript|thinking|plan|compaction|liveLine|workedLine|waiting|since|age|duration|timeBreakdown|permission|policy|question|error|notice|row|minimap|retry|effort|picker|composer|newTabPage|preview|cmuxLink)\./.test(
+              /^(tools|toolRun|command|turn|turnFrames|turnShots|edited|shell|code|table|diagram|image|media|markdown|files|fileCards|diff|changes|chip|link|render|find|prCard|message|messageRun|transcript|thinking|plan|compaction|liveLine|workedLine|waiting|since|age|duration|timeBreakdown|permission|policy|question|error|notice|row|minimap|retry|effort|picker|composer|newTabPage|preview|cmuxLink)\./.test(
                 key,
               ) ||
               [

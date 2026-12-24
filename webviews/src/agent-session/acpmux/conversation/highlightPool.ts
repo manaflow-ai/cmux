@@ -22,8 +22,10 @@ export const HIGHLIGHT_CACHE_ENTRIES = 512;
 /// word-diff request never races a plain-diff request while changing the worker's options.
 export type HighlightLineDiffType = "none" | "word-alt";
 
-/// Whether a page at `protocol` is the bundled page, which ships the worker.
-export function usesHighlightWorker(protocol: string): boolean {
+/// Whether a page at `protocol` is the bundled page, which ships the worker. A web server that serves
+/// the bundled page says so (`cmuxServesHighlightWorker`): cmux on the web does, the dev server does not.
+export function usesHighlightWorker(protocol: string, scope: object = globalThis): boolean {
+  if ("cmuxServesHighlightWorker" in scope) return scope.cmuxServesHighlightWorker === true;
   return protocol === "cmux-agent:" || protocol === "cmux-page:";
 }
 

@@ -6,9 +6,9 @@ import "../shared/transientMaterial";
 import "./sheet";
 import { createRoot } from "react-dom/client";
 import { currentLanguage } from "../../agent-session/acpmux/i18n";
+import { pageHostClient } from "../../agent-session/acpmux/pageHostClient";
 import { installGuestPage } from "../../agent-session/guest/GuestTranscript";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
-import { createPageClient } from "../shared/pageClient";
 import { appPopupHost } from "../shared/pagePopupHost";
 import { CloudStudioPage } from "./CloudStudioPage";
 import { ensurePaneStrings } from "./paneStrings";
@@ -16,7 +16,8 @@ import { ensurePaneStrings } from "./paneStrings";
 const root = document.getElementById("root");
 if (root && document.documentElement.dataset.cmuxPage === "cloud-studio") {
   installGuestPage();
-  const client = createPageClient();
+  // The pane's own client: its composer asks for it too, and a second one would take the events.
+  const client = pageHostClient();
   void ensurePaneStrings().finally(() =>
     createRoot(root).render(
       <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(currentLanguage())}>
