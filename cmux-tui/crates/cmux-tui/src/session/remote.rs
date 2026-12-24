@@ -4968,6 +4968,53 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_write_survives_cursor_and_palette_updates_between_frames() {
+        for inline in [true, false] {
+            let (session, surface) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            let colors = json!({
+                "cursor_style": "bar", "cursor_blink": false,
+                "palette": {"196": "#010203"},
+            });
+            let mut first = json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(b"\x1b]52;c;YW"),
+            });
+            if inline {
+                first["colors"] = colors.clone();
+            }
+            session.handle_line(first);
+            if !inline {
+                let mut update = colors;
+                update["event"] = json!("colors-changed");
+                update["surface"] = json!(7);
+                session.handle_line(update);
+            }
+            assert_eq!(session.take_clipboard_write(7), None);
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(b"Jj\x07"),
+            }));
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"), "inline={inline}");
+            let term = surface.term.lock().unwrap();
+            assert_eq!(term.effective_cursor_visual().unwrap(), (CursorShape::Bar, false));
+            assert_eq!(term.color_overrides().palette[196], Some(Rgb { r: 1, g: 2, b: 3 }));
+        }
+    }
+
+    #[test]
+    fn clipboard_write_is_committed_only_once_at_handoff() {
+        let (session, _) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        session.test_clipboard_output(7, "committed");
+        let delivery = session.take_clipboard_write(7);
+        session.test_clipboard_output(7, "pending");
+        session.disconnect_transport();
+        assert_eq!(delivery.as_deref(), Some("committed"));
+        assert_eq!(session.take_clipboard_write(7), None);
+    }
+
+    #[test]
     fn clipboard_write_cannot_span_a_focus_or_permission_change() {
         let (session, _) = test_unleased_view_surface(7);
         let output = |bytes: &[u8]| {
