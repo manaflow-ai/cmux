@@ -55,7 +55,6 @@ import Testing
         (["notifications", "attention", "flashOnTyping"], .bool(false)),
         (["workspaces", "newPlacement"], .string("bottom")),
         (["layout", "splitSizing"], .string("even")),
-        (["window", "titlebar"], .string("standard")),
         (["navigation", "history", "scope"], .string("everything")),
         (["notifications", "desktop"], .string("whenInactive")),
         (["diff", "layout"], .string("split")),
@@ -92,6 +91,8 @@ import Testing
         for (path, value) in Self.expected {
             #expect(try await settings.file.value(at: path) == value, "\(path.joined(separator: "."))")
         }
+        // Every 2.0 window has the minimal titlebar: classic's minimal mode is not carried (#86305).
+        #expect(try await settings.file.value(at: ["window", "titlebar"]) == nil)
         // Moved keys are gone; the unread ring is not carried, so it stays.
         #expect(try await settings.file.value(at: ["app", "newWorkspacePlacement"]) == nil)
         #expect(try await settings.file.value(at: ["app", "globalFontMagnification"]) == .number(120))
