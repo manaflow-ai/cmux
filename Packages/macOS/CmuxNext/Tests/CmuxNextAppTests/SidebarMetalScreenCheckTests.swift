@@ -153,6 +153,8 @@ struct SidebarMetalScreenCheckTests {
         SidebarMetalPinTests.show(subject)
         try SidebarMetalStuckFoldTests.settleHost(subject)
         settle(metal, subject)
+        // AppKit runs no display pass for a window that is not on screen (a headless test host).
+        guard SidebarMetalLiveFoldTests.windowShows(subject, "DISPLAYPASS", why: "AppKit runs no display pass") else { return }
         #expect(SidebarMetalList.commitDraw & 1 != 0, "the display pass draws the Metal list's due frame")
         let surface = metal.view.surface
         let clip = try #require(subject.list.enclosingScrollView?.contentView)

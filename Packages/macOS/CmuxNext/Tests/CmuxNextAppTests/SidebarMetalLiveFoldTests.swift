@@ -160,10 +160,10 @@ struct SidebarMetalLiveFoldTests {
     /// that does, in today's list as in the Metal one; the fleet's display workers report the bench window not visible
     /// (occlusion without `.visible`, `isVisible` true), so no spinner turns there and these tests would read a still
     /// spinner as a lost row. They say so instead, and fail on a display step, which should show the window.
-    static func windowShows(_ subject: SidebarListBenchSubject, _ tag: String) -> Bool {
+    static func windowShows(_ subject: SidebarListBenchSubject, _ tag: String, why: String = "no spinner turns") -> Bool {
         guard let window = subject.hostView.window, !window.occlusionState.contains(.visible) else { return true }
         print("\(tag) skipped: the bench window is not visible here (occlusion \(window.occlusionState.rawValue), isVisible \(window.isVisible))")
-        if SidebarMetalFoldCurveTests.displayRequired { Issue.record("the bench window is not visible here: no spinner turns") }
+        if SidebarMetalFoldCurveTests.displayRequired { Issue.record("the bench window is not visible here: \(why)") }
         return false
     }
 
