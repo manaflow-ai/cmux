@@ -181,7 +181,7 @@ import Testing
 
     @Test func maintenanceUsesQuietBoundWithoutRedundantSecondCollection() async {
         let renderers = Renderers()
-        renderers.used = [4: 100 * Self.mb]
+        renderers.used = [4: 200 * Self.mb]
         let gc = CEFPageRendererGC(
             pages: { [Page(browser: 4, isCmuxPage: true, rendererClients: [6])] },
             heapUsed: { renderers.used[$0] },
