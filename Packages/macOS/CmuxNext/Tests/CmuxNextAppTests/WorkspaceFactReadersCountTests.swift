@@ -110,7 +110,7 @@ struct WorkspaceFactReadersCountTests {
     func aCommandThatStartsAdjustsKeepAwakeByItsWorkspaceOnly(workspaces: Int) async throws {
         let store = try Self.store(workspaces: workspaces)
         let totals = KeepAwakeWorkTotals()
-        let feed = KeepAwakeService.work(of: store, commands: { true }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) }, totals: totals)
+        let feed = KeepAwakeService.work(workspaces: { [weak store] in store?.workspaces }, commands: { true }, readWorkspace: { ws, readCmds in let tabs = ws.screens.flatMap(\.panes).flatMap(\.tabs); let cmds: [KeepAwakeCommandEntry] = readCmds ? tabs.compactMap { KeepAwakeCommandEntry.from(KeepAwakeTabCommandSnapshot(commandSinceMs: $0.commandSinceMs, commandSeenAt: $0.commandSeenAt, lastOutputMs: $0.lastOutputMs, lastOutputSeenAt: $0.lastOutputSeenAt, hasAgent: $0.agent != nil || $0.agentSession != nil, isTerminal: $0.kind == .pty)) } : []; return KeepAwakeWorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: cmds) }, totals: totals)
         let work = ObservationWork()
         ObservationWork.$current.withValue(work) { feed.start() }
         defer { feed.stop() }

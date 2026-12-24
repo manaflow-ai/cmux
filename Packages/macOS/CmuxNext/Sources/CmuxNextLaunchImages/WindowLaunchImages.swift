@@ -1,7 +1,6 @@
 public import AppKit
 import CCmuxLaunchImageFFI
 import CmuxNextCompat
-public import CmuxNextDesign
 public import CmuxNextWakeups
 import os
 
@@ -60,14 +59,14 @@ public final class WindowLaunchImages {
     public init(windows: @escaping @MainActor () -> [(id: String, window: NSWindow)], isTerminating: @escaping @MainActor () -> Bool,
                 work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?,
                 setRecordImage: @escaping @MainActor (_ windowID: String, _ image: LaunchImageRef?) -> Void,
-                supportDirectory: URL?) {
+                build: String, directory: URL?) {
         liveWindows = windows
         self.image = image
         self.isTerminating = isTerminating
         self.work = work
         self.setRecordImage = setRecordImage
-        build = LaunchShellPaths.build(info: Bundle.main.infoDictionary ?? [:])
-        directory = supportDirectory.map { LaunchShellPaths.images(in: $0) }
+        self.build = build
+        self.directory = directory
     }
 
     private static var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
@@ -234,11 +233,10 @@ public final class WindowLaunchImages {
     }
 
     /// Display, color and stage-0 stamp fields for `window` (`WindowRecordSaver`).
-    public static func windowStamp(for window: NSWindow, background color: ThemeRGB) -> LaunchWindowStamp {
-        let rgba = (LayoutCacheTheme.byte(color.red), LayoutCacheTheme.byte(color.green), LayoutCacheTheme.byte(color.blue), LayoutCacheTheme.byte(color.alpha))
-        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
-        return LaunchWindowStamp(
-            displayID: LayoutCacheDisplay.id(of: screen),
+    public static func windowStamp(for window: NSWindow, screen: NSScreen?, displayID: UInt32,
+                                   rgba: (UInt8, UInt8, UInt8, UInt8)) -> LaunchWindowStamp {
+        LaunchWindowStamp(
+            displayID: displayID,
             rgba: rgba,
             backingScale: Double(screen?.backingScaleFactor ?? window.backingScaleFactor),
             screenFrame: screen?.frame ?? .zero,

@@ -27,7 +27,7 @@ import CmuxNextSettingsWindow
 import CmuxNextSidebar
 import CmuxNextTerminal
 import CmuxNextUpdater
-import CmuxNextWakeups
+import CmuxNextWakeups; import CmuxNextSignposts
 import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let firstFrame = FirstFrameGate()
         self.firstFrame = firstFrame
         launchSettle = LaunchSettle(firstFrame: firstFrame); DebugTimings.markLaunch("main.delegate.first_frame_gate")
-        let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: true))
+        TypingLatencyProbe.shared.setFlowHopSink { Signposter.key.flowHop($0, flow: $1, ageMicroseconds: $2) }; let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: MainFrameSignpostHooks(beginTask: { let iv = Signposter.stall.begin(.stallMainTask, taskClass: $0, owner: $1); return { Signposter.stall.end(.stallMainTask, iv) } }, overBudget: { Signposter.stall.event(.stallOverBudget, $0) })))
         self.mainWork = mainWork; DebugTimings.markLaunch("main.delegate.main_work"); launchHold = LaunchBackgroundHold(budget: mainWork.budget) { DebugTimings.markLaunch($0) } // the hold: before anything queues background work
         control = AppControl(mainWork: mainWork); DebugTimings.markLaunch("main.delegate.control")
         super.init()
@@ -403,7 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
         // Prefetch cmux-next feature flags off the critical path so onboarding and runtime gates are hot without blocking first paint.
         services.featureFlags.refreshInBackground()
-        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(waitForSettings: { await settings.waitForLoad(atLeast: 1) }, readSettings: { let s = settings.snapshot.sessions; return KeepAwakeSettings(agents: KeepAwakePowerMode(rawValue: s.keepAwake.rawValue) ?? .pluggedIn, commands: s.keepAwakeForCommands, phone: KeepAwakePowerMode(rawValue: s.phoneKeepAwake.rawValue) ?? .pluggedIn, phoneWhileConnected: s.phoneKeepsAwakeWhileConnected) }, store: $0.daemon.store, onKeepingAwake: { [weak mb = $0.menuBarExtra] hold in mb?.keepingAwake = hold }, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) }); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
+        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(waitForSettings: { await settings.waitForLoad(atLeast: 1) }, readSettings: { let s = settings.snapshot.sessions; return KeepAwakeSettings(agents: KeepAwakePowerMode(rawValue: s.keepAwake.rawValue) ?? .pluggedIn, commands: s.keepAwakeForCommands, phone: KeepAwakePowerMode(rawValue: s.phoneKeepAwake.rawValue) ?? .pluggedIn, phoneWhileConnected: s.phoneKeepsAwakeWhileConnected) }, workspaces: { [weak s = $0.daemon.store] in s?.workspaces }, readWorkspace: { ws, readCmds in let tabs = ws.screens.flatMap(\.panes).flatMap(\.tabs); let cmds: [KeepAwakeCommandEntry] = readCmds ? tabs.compactMap { KeepAwakeCommandEntry.from(KeepAwakeTabCommandSnapshot(commandSinceMs: $0.commandSinceMs, commandSeenAt: $0.commandSeenAt, lastOutputMs: $0.lastOutputMs, lastOutputSeenAt: $0.lastOutputSeenAt, hasAgent: $0.agent != nil || $0.agentSession != nil, isTerminal: $0.kind == .pty)) } : []; return KeepAwakeWorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: cmds) }, onKeepingAwake: { [weak mb = $0.menuBarExtra] hold in mb?.keepingAwake = hold }, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
         // The agents environment checks the acpmux file's signature: off the main thread (hang 40be171618); the pager reads chats once it is known.
         AgentPageChats.wirePager(services.agentTabs, environment: nil, opener: services.chatsOpener)
         Task { [weak services] in
@@ -464,7 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 control.registerAccountsMethods(services)
                 control.registerBillingMethods(services)
                 control.registerRemoteMethods(services)
-                control.service?.router.register([services.keyRequests.controlMethod]) // keys.request (Settings > Keys)
+                control.service?.router.register([ControlMethod.async("keys.request") { [requests = services.keyRequests] call in switch await requests.handleControlRequest(params: call.params, onDisconnect: { let t = ControlConnectionClosures.shared.add(call.connection, $0); return { ControlConnectionClosures.shared.remove(t) } }) { case .stored(let n): return .object(["stored": .bool(true), "name": .string(n)]); case .declined(let n): throw ControlError(code: "declined", message: "The person declined the request for \(n)", data: ["name": .string(n)]); case .cancelled(let n): throw ControlError(code: "cancelled", message: "The request for \(n) ended before the person answered", data: ["name": .string(n)]); case .invalidParams(let m): throw ControlError.invalidParams(m) } }.withDeadline(.fixed(KeyRequests.longestWait))]) // keys.request (Settings > Keys)
                 control.registerUpdateMethods(services.updater, services: services)
                 control.registerInputMethods(services)
                 control.registerSettingsDebugMethods(services)
