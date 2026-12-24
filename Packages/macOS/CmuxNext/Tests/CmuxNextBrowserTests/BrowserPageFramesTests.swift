@@ -130,7 +130,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let data = try #require(BrowserPageFrames.encoded(try Self.picture()))
         BrowserPageFrames.write(data, key: "tab_1", scale: 2, to: folder, capacity: 1 << 20)
-        Thread.sleep(forTimeInterval: 0.02)
+        try await Task.sleep(for: .milliseconds(20))
         BrowserPageFrames.write(data, key: "tab_2", scale: 2, to: folder, capacity: 1 << 20)
 
         let frames = BrowserPageFrames(directory: folder, capacity: data.count)
