@@ -124,7 +124,7 @@ where
     if let Some(value) = managed_unit_connect_with(systemctl, current_home, path, &connect).await? {
         return Ok(value);
     }
-    start_and_connect(path, connect, hung_since).await
+    start_and_connect(current_home, path, connect, hung_since).await
 }
 
 /// One dial of the daemon (connect and its hello), which has no limit of its own: the serving
@@ -135,25 +135,45 @@ pub(super) const DIAL_BOUND: Duration = hung_holder::SERVING_STALL;
 #[cfg(not(unix))]
 pub(super) const DIAL_BOUND: Duration = Duration::from_secs(15);
 
+/// One probe dial against a lock holder that may be hung.
+#[cfg(unix)]
+const HANDOVER_PROBE_BOUND: Duration = hung_holder::PROBE_BOUND;
+#[cfg(not(unix))]
+const HANDOVER_PROBE_BOUND: Duration = DIAL_BOUND;
+
 /// How often a command tries again while another daemon holds the lock.
 pub(super) const HANDOVER_RETRY: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy)]
+struct ConnectTiming {
+    dial_bound: Duration,
+    probe_bound: Duration,
+    retry_delay: Duration,
+}
+
+impl ConnectTiming {
+    const DEFAULT: Self = Self {
+        dial_bound: DIAL_BOUND,
+        probe_bound: HANDOVER_PROBE_BOUND,
+        retry_delay: HANDOVER_RETRY,
+    };
+}
 
 /// Starts a daemon and connects. When the started daemon found the lock taken (its readiness
 /// line says `lockHeld`), another daemon is stopping or starting: the command connects once that
 /// one serves, or starts the next daemon once it has exited.
 pub(super) async fn start_and_connect<T, F, Fut>(
+    current_home: &std::path::Path,
     path: &std::path::Path,
     connect: F,
-    #[cfg_attr(not(unix), allow(unused_variables, unused_mut))] mut hung_since: Option<
-        tokio::time::Instant,
-    >,
+    hung_since: Option<tokio::time::Instant>,
 ) -> Result<T>
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
 {
     if !EXPLICIT_START.load(std::sync::atomic::Ordering::Relaxed) {
-        check_autostart(&home(), path)?;
+        check_autostart(current_home, path)?;
     }
     exe_path::check_start()?;
     // A config.json the daemon would refuse (a network listen without its opt-in, WireGuard
@@ -164,22 +184,65 @@ where
     }
     // The lock's holder serves this home at another socket: a start would wait out its own
     // handover for it (`handover::wait`), and no wait makes it serve this one.
-    if let Some(other) = holder_elsewhere(path).await {
-        return Err(serves_elsewhere(path, &other));
+    if let Some(other) = holder_elsewhere_in(current_home, path).await {
+        return Err(serves_elsewhere_in(current_home, path, &other));
     }
+    start_and_connect_loop(
+        current_home,
+        path,
+        connect,
+        start_daemon,
+        hung_since,
+        ConnectTiming::DEFAULT,
+    )
+    .await
+}
+
+async fn start_and_connect_loop<T, F, Fut, S, StartFut>(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
+    connect: F,
+    mut start: S,
+    #[cfg_attr(not(unix), allow(unused_variables, unused_mut))] mut hung_since: Option<
+        tokio::time::Instant,
+    >,
+    timing: ConnectTiming,
+) -> Result<T>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+    S: FnMut() -> StartFut,
+    StartFut: std::future::Future<Output = Result<String>>,
+{
     loop {
         // A live holder: this command never starts one more `daemon run` behind it (13 queued on
         // one Mac, 2026-11-27); it waits for that one, replacing it once it is proven hung.
         #[cfg(unix)]
-        if let Some(c) = wait_on_holder(&connect, hung_since.take()).await? {
+        if let Some(c) = wait_on_holder_in(current_home, path, &connect, hung_since.take()).await? {
             return Ok(c);
         }
-        let ready = start_daemon().await?;
-        let error = match connect().await {
-            Ok(c) => return Ok(c),
-            Err(e) => e,
+        let ready = start().await?;
+        let held = lock_held(&ready);
+        let post_start_bound = if held { timing.probe_bound } else { timing.dial_bound };
+        // timeout: hazard is a newly started daemon or racing lock holder whose accept loop is
+        // wedged; fallback is `not_ready` (no lock held) or the lock-holder wait loop.
+        #[cfg(unix)]
+        let dialed = tokio::time::Instant::now();
+        let error = match tokio::time::timeout(post_start_bound, connect()).await {
+            Ok(Ok(c)) => return Ok(c),
+            Ok(Err(e)) => e,
+            Err(_) => {
+                #[cfg(unix)]
+                if held && serving_holder(current_home) {
+                    hung_since.get_or_insert(dialed);
+                }
+                anyhow!(
+                    "timed out after {post_start_bound:?} waiting for {} to answer",
+                    path.display()
+                )
+            }
         };
-        if !lock_held(&ready) {
+        if !held {
             return Err(not_ready(path, &ready, &error));
         }
         // Another start already waits for the holder and replaces it if it hung
@@ -190,7 +253,7 @@ where
             // 2026-11-29: refused 14,196 times); past the budget the command says so.
             let budget = hung_holder::Bounds::current().starting;
             let began = tokio::time::Instant::now();
-            while hung_holder::waiter_stands(&home()) {
+            while hung_holder::waiter_stands(current_home) {
                 let waited = began.elapsed();
                 let bound = crate::client_deadline::bound();
                 if waited >= budget
@@ -199,24 +262,36 @@ where
                     return Err(crate::client_deadline::not_answering(
                         &format!("a dial of {} while another start waits on it", path.display()),
                         waited,
-                        lock::live_holder_pid(&home().join("daemon.lock")),
+                        lock::live_holder_pid(&current_home.join("daemon.lock")),
                     ));
                 }
-                tokio::time::sleep(HANDOVER_RETRY).await;
+                tokio::time::sleep(timing.retry_delay).await;
                 // Bounded: the holder may be the hung one, whose queue nobody accepts from.
-                if let Ok(Ok(c)) = tokio::time::timeout(hung_holder::PROBE_BOUND, connect()).await {
+                if let Ok(Ok(c)) = tokio::time::timeout(timing.probe_bound, connect()).await {
                     return Ok(c);
                 }
             }
             continue;
         }
         // The lock's holder serves this home at another socket: no wait makes it serve this one.
-        if let Some(other) = holder_elsewhere(path).await {
-            return Err(serves_elsewhere(path, &other));
+        if let Some(other) = holder_elsewhere_in(current_home, path).await {
+            return Err(serves_elsewhere_in(current_home, path, &other));
         }
-        tokio::time::sleep(HANDOVER_RETRY).await;
-        if let Ok(c) = connect().await {
-            return Ok(c);
+        tokio::time::sleep(timing.retry_delay).await;
+        // timeout: hazard is a lock holder whose accept loop is wedged; fallback is looping back
+        // to `wait_on_holder_in` so the stall bound and client deadline apply.
+        #[cfg(unix)]
+        let dialed = tokio::time::Instant::now();
+        match tokio::time::timeout(timing.probe_bound, connect()).await {
+            Ok(Ok(c)) => return Ok(c),
+            Ok(Err(_)) => {}
+            Err(_) =>
+            {
+                #[cfg(unix)]
+                if serving_holder(current_home) {
+                    hung_since.get_or_insert(dialed);
+                }
+            }
         }
     }
 }
@@ -250,7 +325,9 @@ fn serving_holder(_home: &std::path::Path) -> bool {
 /// (`hung_holder::replace`); a command finding another waiter standing keeps waiting for it.
 /// `Ok(None)`: no live holder now (none, or it was replaced): the caller may start one.
 #[cfg(unix)]
-pub(super) async fn wait_on_holder<T, F, Fut>(
+pub(super) async fn wait_on_holder_in<T, F, Fut>(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
     connect: &F,
     mut hung_since: Option<tokio::time::Instant>,
 ) -> Result<Option<T>>
@@ -258,7 +335,7 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
 {
-    let home = home();
+    let home = current_home.to_path_buf();
     let lock = home.join("daemon.lock");
     let bounds = hung_holder::Bounds::current();
     // timeout: hazard is a holder that keeps beating and never answers; fallback is the error,
@@ -291,7 +368,7 @@ where
             let bound = crate::client_deadline::bound();
             if unanswered >= bound {
                 return Err(crate::client_deadline::not_answering(
-                    &format!("a dial of {}", socket_path().display()),
+                    &format!("a dial of {}", path.display()),
                     unanswered,
                     Some(pid),
                 ));
@@ -334,7 +411,7 @@ where
                 "daemon {pid} holds {} and has not answered {} for {}s; `acpmux daemon restart` \
                  replaces it",
                 lock.display(),
-                socket_path().display(),
+                path.display(),
                 (now - began).as_secs()
             ));
         }
@@ -404,9 +481,17 @@ pub async fn saved_start_refusal() -> Option<String> {
 
 /// The refusal when this home's daemon serves `other`, not `path`.
 pub(super) fn serves_elsewhere(path: &std::path::Path, other: &std::path::Path) -> anyhow::Error {
+    serves_elsewhere_in(&home(), path, other)
+}
+
+fn serves_elsewhere_in(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
+    other: &std::path::Path,
+) -> anyhow::Error {
     anyhow!(
         "the acpmux daemon that holds {} serves {}, not {}; unset ACPMUX_SOCKET or set it to {}",
-        home().join("daemon.lock").display(),
+        current_home.join("daemon.lock").display(),
         other.display(),
         path.display(),
         other.display()
@@ -418,33 +503,51 @@ pub(super) fn serves_elsewhere(path: &std::path::Path, other: &std::path::Path) 
 /// status that it is this home's (`home`, `socket`).
 #[cfg(unix)]
 pub(super) async fn holder_elsewhere(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let home = home();
+    holder_elsewhere_in(&home(), path).await
+}
+
+#[cfg(unix)]
+async fn holder_elsewhere_in(
+    current_home: &std::path::Path,
+    path: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let home = current_home.to_path_buf();
     // A keeper holds the socket and no daemon holds the lock (a restart mid-swap): a dial would
     // sit in the keeper backlog until its bound, and no daemon serves elsewhere.
     if keeper_without_daemon(&home) {
         return None;
     }
-    let mut candidates = Vec::new();
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     for socket in lock::holder_socket(&home.join("daemon.lock"))
         .into_iter()
         .chain([crate::config::socket_path_for(&home, None)])
     {
-        if socket != path && !candidates.contains(&socket) {
+        if !lock::same_path(&socket, path)
+            && !candidates.iter().any(|existing| lock::same_path(existing, &socket))
+        {
             candidates.push(socket);
         }
     }
     for socket in candidates {
-        // The connect too: a stopped (suspended) daemon accepts and never answers `initialize`.
-        let Ok(client) = Client::connect(&socket).await else { continue };
-        let Ok(status) =
-            client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})).await
+        // timeout: hazard is a stopped (suspended) or wedged daemon that accepts and never answers
+        // `initialize` or `MUX_STATUS`; fallback is skipping the candidate.
+        let Ok(Ok(client)) =
+            tokio::time::timeout(hung_holder::PROBE_BOUND, Client::connect(&socket)).await
+        else {
+            continue;
+        };
+        let Ok(Ok(status)) = tokio::time::timeout(
+            hung_holder::PROBE_BOUND,
+            client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})),
+        )
+        .await
         else {
             continue;
         };
         let serves =
             |key: &str| status.get(key).and_then(Value::as_str).map(std::path::PathBuf::from);
-        if serves("home").as_deref() == Some(home.as_path())
-            && let Some(serving) = serves("socket").filter(|s| s != path)
+        if serves("home").as_deref().is_some_and(|h| lock::same_path(h, &home))
+            && let Some(serving) = serves("socket").filter(|s| !lock::same_path(s, path))
         {
             return Some(serving);
         }
@@ -454,6 +557,14 @@ pub(super) async fn holder_elsewhere(path: &std::path::Path) -> Option<std::path
 
 #[cfg(not(unix))]
 pub(super) async fn holder_elsewhere(_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(not(unix))]
+async fn holder_elsewhere_in(
+    _current_home: &std::path::Path,
+    _path: &std::path::Path,
+) -> Option<std::path::PathBuf> {
     None
 }
 
@@ -618,4 +729,155 @@ pub(super) fn not_ready(
         path.display(),
         home().join("daemon.log").display()
     )
+}
+
+#[cfg(all(test, acpmux_tests_rest, unix))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn dial_unaccepted(socket: std::path::PathBuf) -> Result<()> {
+        let mut stream = tokio::net::UnixStream::connect(&socket).await?;
+        stream.write_all(b"hello\n").await?;
+        let mut buf = [0u8; 16];
+        let _ = stream.read(&mut buf).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn start_and_connect_bounds_post_start_dial_against_wedged_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("acpmux.sock");
+        // Keep the listener bound without ever calling accept(), simulating a wedged accept loop.
+        let _wedged = tokio::net::UnixListener::bind(&socket).unwrap();
+        let timing = ConnectTiming {
+            dial_bound: Duration::from_millis(80),
+            probe_bound: Duration::from_millis(80),
+            retry_delay: Duration::from_millis(10),
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            start_and_connect_loop(
+                dir.path(),
+                &socket,
+                || dial_unaccepted(socket.clone()),
+                || async { Ok(r#"{"ready":true}"#.to_owned()) },
+                None,
+                timing,
+            ),
+        )
+        .await;
+        let err = outcome
+            .expect("post-start dial must be bounded instead of hanging forever")
+            .expect_err("wedged listener must fail the dial");
+        assert!(err.to_string().contains("timed out"), "{err:#}");
+    }
+
+    #[tokio::test]
+    async fn start_and_connect_bounds_handover_retry_dial_against_wedged_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("acpmux.sock");
+        // Keep the listener bound without ever calling accept(), simulating a wedged lock holder.
+        let _wedged = tokio::net::UnixListener::bind(&socket).unwrap();
+        let timing = ConnectTiming {
+            dial_bound: Duration::from_millis(80),
+            probe_bound: Duration::from_millis(80),
+            retry_delay: Duration::from_millis(10),
+        };
+        let start_calls = Arc::new(AtomicUsize::new(0));
+        let connect_calls = Arc::new(AtomicUsize::new(0));
+
+        let start_calls_for_start = Arc::clone(&start_calls);
+        let connect_calls_for_connect = Arc::clone(&connect_calls);
+        let socket_for_connect = socket.clone();
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            start_and_connect_loop(
+                dir.path(),
+                &socket,
+                move || {
+                    let call = connect_calls_for_connect.fetch_add(1, Ordering::SeqCst);
+                    let socket = socket_for_connect.clone();
+                    async move {
+                        if call == 0 {
+                            Err(anyhow!("transient post-start connect failure"))
+                        } else {
+                            dial_unaccepted(socket).await
+                        }
+                    }
+                },
+                move || {
+                    let call = start_calls_for_start.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        if call == 0 {
+                            Ok(r#"{"ready":false,"lockHeld":true}"#.to_owned())
+                        } else {
+                            Err(anyhow!("reached next iteration after bounded retry"))
+                        }
+                    }
+                },
+                None,
+                timing,
+            ),
+        )
+        .await;
+        let err = outcome
+            .expect("handover retry dial must be bounded instead of hanging forever")
+            .expect_err("second start returns sentinel error");
+        assert!(err.to_string().contains("reached next iteration"), "{err:#}");
+        assert_eq!(connect_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(start_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn start_and_connect_bounds_lock_held_dials_against_wedged_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("acpmux.sock");
+        // Keep the listener bound without ever calling accept(), simulating a wedged lock holder.
+        let _wedged = tokio::net::UnixListener::bind(&socket).unwrap();
+        let timing = ConnectTiming {
+            dial_bound: Duration::from_secs(30),
+            probe_bound: Duration::from_millis(80),
+            retry_delay: Duration::from_millis(10),
+        };
+        let start_calls = Arc::new(AtomicUsize::new(0));
+        let connect_calls = Arc::new(AtomicUsize::new(0));
+
+        let start_calls_for_start = Arc::clone(&start_calls);
+        let connect_calls_for_connect = Arc::clone(&connect_calls);
+        let socket_for_connect = socket.clone();
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            start_and_connect_loop(
+                dir.path(),
+                &socket,
+                move || {
+                    connect_calls_for_connect.fetch_add(1, Ordering::SeqCst);
+                    dial_unaccepted(socket_for_connect.clone())
+                },
+                move || {
+                    let call = start_calls_for_start.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        if call == 0 {
+                            Ok(r#"{"ready":false,"lockHeld":true}"#.to_owned())
+                        } else {
+                            Err(anyhow!("looped after both bounded lockHeld dials"))
+                        }
+                    }
+                },
+                None,
+                timing,
+            ),
+        )
+        .await;
+        let err = outcome
+            .expect("both lockHeld dials must use probe_bound instead of hanging")
+            .expect_err("second start returns sentinel error");
+        assert!(err.to_string().contains("looped after both bounded lockHeld dials"), "{err:#}");
+        assert_eq!(connect_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(start_calls.load(Ordering::SeqCst), 2);
+    }
 }
