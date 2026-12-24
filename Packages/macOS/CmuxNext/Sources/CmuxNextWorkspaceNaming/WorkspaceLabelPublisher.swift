@@ -69,14 +69,9 @@ public final class WorkspaceLabelPublisher {
         // Rust's `lines()` splits at "\n" (dropping a "\r" before it) and counts `char`s, Unicode scalars.
         // Scalars here too: as a `Character`, "\r\n" is one grapheme and never equals "\n". It reads up to the
         // first non-blank line only: a terminal can set a title of any length.
-        var rest = name.unicodeScalars[...]
-        while !rest.isEmpty {
-            let end = rest.firstIndex(of: "\n") ?? rest.endIndex
-            let line = String(rest[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !line.isEmpty { return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxLabelCharacters))) }
-            rest = rest[end...].dropFirst()
-        }
-        return ""
+        let text = name.unicodeScalars.drop { CharacterSet.whitespacesAndNewlines.contains($0) }
+        let line = String(text.prefix { $0 != "\n" }).trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxLabelCharacters)))
     }
 
     private let workspaces: @MainActor () -> [Shown]
