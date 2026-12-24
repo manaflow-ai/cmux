@@ -37,6 +37,8 @@ final class OmniboxSuggestionPanel {
     /// The card view (tests draw it).
     var cardView: NSView { content.card }
 
+    /// Whether the card fades in when it is presented (`show`).
+    private var fadesIn = true
     /// Row views made so far (tests: typing reuses them).
     private(set) var rowViewsMade = 0
 
@@ -49,7 +51,9 @@ final class OmniboxSuggestionPanel {
     /// Rows already on the card take the new matches in place, so typing
     /// never rebuilds the card (no flash, hover tracking kept); only a
     /// longer list adds rows and a shorter one removes the extra ones.
-    func show(_ suggestions: [BrowserSuggestion], highlighted: Int?, at anchor: NSView, upward: Bool = false, pane: NSView, in window: NSWindow) {
+    /// `fades`: false for the recent pages that stand in for rows an edit just took off (`OmnibarState.Popup.replacesTypedRows`).
+    func show(_ suggestions: [BrowserSuggestion], highlighted: Int?, at anchor: NSView, upward: Bool = false, pane: NSView, in window: NSWindow, fades: Bool = true) {
+        fadesIn = fades
         let count = rows.count
         if count > suggestions.count {
             rows[suggestions.count...].forEach { $0.removeFromSuperview() }
@@ -155,7 +159,7 @@ final class OmniboxSuggestionPanel {
         var options = OverlayOptions(kind: .attached, anchor: origin, layer: .pane(clip: clip))
         options.mouseRect = mouseRect
         options.keepsContentAlpha = true
-        if OmnibarStyle.drawsUnifiedCardBorder {
+        if OmnibarStyle.drawsUnifiedCardBorder || !fadesIn {
             content.alphaValue = 1
             let handle = WindowOverlayHost.host(for: window).present(content, options: options)
             handle.onDismiss = { [weak self, weak handle] in

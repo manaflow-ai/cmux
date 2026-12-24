@@ -34,7 +34,8 @@ extension AddressBarView: OmnibarPopupSurface {
     func showRows(_ rows: [BrowserSuggestion], highlighted: Int?) {
         keptCard.end() // the rows are this tab's own
         guard let window else { return }
-        panel.show(rows, highlighted: highlighted, at: self, upward: toolbarOpensUpward, pane: cardPane(in: window), in: window)
+        panel.show(rows, highlighted: highlighted, at: self, upward: toolbarOpensUpward, pane: cardPane(in: window), in: window,
+                   fades: !controller.state.popup.replacesTypedRows)
     }
 
     /// Keeps an open card flush under the bar (above it, with the toolbar at the bottom) after
