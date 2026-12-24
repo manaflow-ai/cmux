@@ -5,6 +5,7 @@ import AppKit
 import CmuxNextFocus
 @testable import CmuxNextPages
 import CmuxNextPagesTestSupport
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -18,7 +19,7 @@ import Testing
 /// stayed empty, and every later key kept by the router's type-ahead for a readiness the unfocused
 /// document never reports: 0 of 24 first keys kept. The hold now names its ready page, and a held
 /// key that types text goes into that page through its input bridge.
-@MainActor @Suite(.serialized, .inTreePagesOff)
+@MainActor @Suite(.serialized, .inTreePagesOff, .closesItsWindows)
 struct NewTabHoldTypesIntoItsOwnPageTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
