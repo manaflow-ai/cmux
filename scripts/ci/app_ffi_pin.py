@@ -58,9 +58,12 @@ ASSET = f"{TARGET}.xcframework.zip"
 NOT_BUILT = ("tests", "benches", "examples")
 # A quoted literal with a / in a crate's Rust or TOML that names a path into one of these directories (an include_str!
 # of a test vector, a #[path], a [lib] path, even from a #[cfg(test)] file) keeps that directory an input; so does a
-# build script that names the directory at all, since it may compute the path.
+# build script that names the directory at all, since it may compute the path. A Cargo.toml's own [[test]], [[bench]] and
+# [[example]] tables are left out: Cargo reads their path only to build that target, never the library. A crate that
+# joins its integration tests into one binary (`path = "tests/it/main.rs"`) kept its whole tests/ an input before.
 _LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 _NOT_BUILT_WORD_RES = tuple((n, re.compile(rf"\b{n}\b")) for n in NOT_BUILT)
+_OWN_TEST_TARGETS = re.compile(r"^[ \t]*\[\[(?:test|bench|example)\]\][^\n]*(?:\n(?![ \t]*\[)[^\n]*)*", re.M)
 _SKIP_SCAN_DIRS = frozenset(("target", ".git"))
 
 
@@ -107,6 +110,8 @@ def not_built(root: Path, inputs: list[str]) -> list[str]:
                                 text = handle.read()
                         except OSError:
                             continue
+                        if name == "Cargo.toml":
+                            text = _OWN_TEST_TARGETS.sub("", text)
                         if name == "build.rs":
                             for n, pat in _NOT_BUILT_WORD_RES:
                                 if pat.search(text):
