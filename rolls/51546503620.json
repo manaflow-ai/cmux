@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51546503620",
+  "recorded_at": "2026-12-24T08:45:27Z",
+  "reason": "cmux-tui 74e322632f07 changes the image's cmux-tui (pinned 41a7579830e0)",
+  "dry_run": false,
+  "cmux_tui": "74e322632f0766feb40cb33881082529a36d4349",
+  "fixes": [
+    {
+      "sha": "74ae9264d8c028d68aa8fa3d028d4757fc54955a",
+      "mergedAt": "2026-12-23T23:53:51-08:00",
+      "subject": "perf(cmux-remote,cmux-host): replace 20 Hz /run/cmux-pausing polling with Linux inotify (#88233)"
+    },
+    {
+      "sha": "579fe464ee71904bd0b1e81fb9eb6e63630f5346",
+      "mergedAt": "2026-12-24T02:47:15-05:00",
+      "subject": "perf(acpmux): stop 2.15 GB boot write-storm and cold-archive unpack/repack loop (#88269)"
+    },
+    {
+      "sha": "15a2a19f62e1888f4b2f3b6390d1e052c493bb8d",
+      "mergedAt": "2026-12-24T02:45:09-05:00",
+      "subject": "perf(acpmux): stop retrying missing/signed-out model probes and back off reprobes (#88252)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T08:45:27Z",
+    "snapshot_id": "sh-28a3d1a9817b449ea28657927e30a2ec",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51546503620): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3993ce87f933fcac61c83cac5586f7627c6da0cc",
+    "image": "cloud-native-auto-74e32263-51546503620-1",
+    "revision": "ci-51546503620-1",
+    "at": "2026-12-24T08:45:27Z"
+  },
+  "rolled_back": false
+}
