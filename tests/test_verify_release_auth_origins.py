@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """scripts/ci/verify-release-auth-origins.py refuses an app that names a staging or local sign-in."""
 
+import os
 import plistlib
 import subprocess
 import sys
@@ -46,6 +47,29 @@ class VerifyReleaseAuthOriginsTests(unittest.TestCase):
 
     def test_an_app_without_metadata_is_refused(self):
         self.assertEqual(self.verify(None).returncode, 1)
+
+    def test_the_signed_app_checks_refuse_a_staging_app(self):
+        """signed-app-checks.sh, which every NIGHTLY and RC build passes before it is published."""
+        for origin, code in (("https://cmux.com", 0), (STAGING, 1)):
+            with self.subTest(origin=origin), tempfile.TemporaryDirectory() as root:
+                tree = Path(root)
+                # The other checks read real binaries: stand-ins that pass.
+                (tree / "scripts").mkdir()
+                for name in ("verify-bundle-load-commands.sh", "verify-app-bundle-licenses.sh"):
+                    (tree / "scripts" / name).write_text("#!/bin/sh\nexit 0\n")
+                    (tree / "scripts" / name).chmod(0o755)
+                contents = tree / "cmux.app/Contents"
+                contents.mkdir(parents=True)
+                (contents / "Info.plist").write_bytes(
+                    plistlib.dumps({"LSEnvironment": {"CMUX_AUTH_WWW_ORIGIN": origin}})
+                )
+                result = subprocess.run(
+                    ["bash", str(SCRIPT.with_name("signed-app-checks.sh")), "run", "cmux.app"],
+                    cwd=tree, env={**os.environ, "RUNNER_TEMP": root},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual("failed: Verify release auth origins" in result.stdout, code == 1)
 
 
 if __name__ == "__main__":
