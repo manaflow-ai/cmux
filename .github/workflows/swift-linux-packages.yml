@@ -578,7 +578,7 @@ jobs:
               if [[ ! -s "$passed_file" ]] || ! grep -qxF -- "$pkg" "$passed_file"; then
                 rm -rf -- "$build_dir"
               fi
-            done < <(find "${roots[@]}" -maxdepth 4 -type d -name .build -prune -print0)
+            done < <(find ${roots[@]+"${roots[@]}"} -maxdepth 4 -type d -name .build -prune -print0)
           fi
           clean=0
           if [[ -s "$passed_file" ]]; then

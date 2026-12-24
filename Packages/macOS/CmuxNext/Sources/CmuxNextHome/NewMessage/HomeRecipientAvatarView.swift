@@ -37,6 +37,9 @@ final class HomeRecipientAvatarView: NSView {
     /// Pictures already read, by file: the list rebuilds its rows on every keystroke.
     /// Each New Message list starts empty (``forgetPictures()``), so a changed picture shows.
     private static var pictures: [URL: NSImage] = [:]
+    private static let maxCachedPictures = 128
+    /// 3x Retina cap for a ~32 pt suggestion disc; avoids retaining full-resolution 512 px+ bitmaps.
+    private nonisolated static let maxDecodedPixels = 96
 
     static func forgetPictures() { pictures = [:] }
 
@@ -67,13 +70,13 @@ final class HomeRecipientAvatarView: NSView {
         loading = url
         // task-owner: one read of a small avatar file; a later show() drops its result
         Task { [weak self] in
-            // Read and decoded off the main thread (an uploaded avatar is a 512 px PNG).
+            // Read and downsampled off the main thread so cached suggestion discs stay small in RAM.
             let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-                return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+                Self.decodeAvatar(at: url)
             }.value
             guard let decoded else { return }
             let image = NSImage(cgImage: decoded, size: .zero)
+            if Self.pictures.count >= Self.maxCachedPictures { Self.pictures.removeAll(keepingCapacity: true) }
             Self.pictures[url] = image
             guard let self, loading == url else { return }
             picture = image
@@ -105,6 +108,18 @@ final class HomeRecipientAvatarView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+    }
+
+    nonisolated static func decodeAvatar(at url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDecodedPixels,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            ?? CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
     /// One or two letters of `name` (two words: their first letters).
