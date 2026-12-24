@@ -51,10 +51,9 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
-    let args = if args.first().map(String::as_str) == Some("__terminal-host") {
-        &args[1..]
-    } else {
-        &args[..]
+    let args = match args.split_first() {
+        Some((first, rest)) if first == "__terminal-host" => rest,
+        _ => args.as_slice(),
     };
     match run(args) {
         Ok(()) => std::process::ExitCode::SUCCESS,

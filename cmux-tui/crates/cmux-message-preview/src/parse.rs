@@ -648,10 +648,10 @@ fn cells(line: &str) -> Vec<String> {
     let content = line.trim();
     let mut slice = cells.as_slice();
     if content.starts_with('|') && slice.first().is_some_and(blank) {
-        slice = &slice[1..];
+        slice = slice.split_first().map_or(slice, |(_, rest)| rest);
     }
     if content.ends_with('|') && !content.ends_with("\\|") && slice.last().is_some_and(blank) {
-        slice = &slice[..slice.len() - 1];
+        slice = slice.split_last().map_or(slice, |(_, rest)| rest);
     }
     slice.iter().map(|cell| cell.trim_matches([' ', '\t']).to_owned()).collect()
 }

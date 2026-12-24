@@ -1864,7 +1864,9 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
         if let Some(action) = raw_args.get(action_index).cloned() {
             raw_args.remove(action_index);
             if let Some(command) = cli::remote_action_command(&action) {
-                raw_args[0] = command.to_string();
+                if let Some(slot) = raw_args.first_mut() {
+                    *slot = command.to_string();
+                }
                 return Ok(());
             } else {
                 raw_args.insert(1, action);

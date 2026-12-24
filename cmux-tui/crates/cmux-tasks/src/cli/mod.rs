@@ -56,12 +56,10 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(split) => split,
         Err(e) => return fail(2, &e),
     };
-    let mut words =
-        std::borrow::Cow::Borrowed(if raw_words.first().map(String::as_str) == Some("task") {
-            &raw_words[1..]
-        } else {
-            &raw_words[..]
-        });
+    let mut words = std::borrow::Cow::Borrowed(match raw_words.split_first() {
+        Some((first, rest)) if first == "task" => rest,
+        _ => raw_words.as_slice(),
+    });
     if words.is_empty() {
         print!("{}", help());
         return if global.help { ExitCode::SUCCESS } else { ExitCode::from(2) };
