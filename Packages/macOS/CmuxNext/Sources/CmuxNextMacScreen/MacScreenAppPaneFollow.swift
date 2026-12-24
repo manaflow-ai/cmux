@@ -93,33 +93,52 @@ final class MacScreenAppPaneFollow {
     }
 
     private func settleSize() {
-        guard live, let window = attachedWindow, let frame = MacScreenWindowFrame(window: window) else { return }
+        guard live, let window = attachedWindow else { return }
+        sizing?.cancel()
+        // task-owner: one size settle: the window's read off the main thread, then one pause when Rust asks for it;
+        // the next size change or stop() replaces it.
+        sizing = Task { [weak self] in
+            guard let frame = await MacScreenWindowFrame.read(window: window), !Task.isCancelled else { return }
+            switch self?.resizeStep(window: window, frame: frame) {
+            case .again(let milliseconds):
+                // wakeup-allow: one-shot, only right after the pane's size changed.
+                try? await Task.sleep(for: .milliseconds(milliseconds))
+                if !Task.isCancelled { self?.settleSize() }
+            case .resize(let size):
+                // The host ends the session on the resize; `appPane.follow` restarts it on the same window.
+                await MacScreenWindowFrame.resize(window: window, to: size)
+            case nil:
+                return
+            }
+        }
+    }
+
+    private enum ResizeStep {
+        /// Look again after this many milliseconds: the pane's size has not held long enough.
+        case again(Int)
+        case resize(CGSize)
+    }
+
+    /// What Rust says to do with `window`, read as `frame`; nil when nothing is to be done.
+    private func resizeStep(window: UInt32, frame: MacScreenWindowFrame) -> ResizeStep? {
+        guard live, attachedWindow == window else { return nil }
+        let visible = frame.visibleSize
         var args: [String: Any] = [
             "pane": ["width": paneSize.width, "height": paneSize.height],
             "window": ["width": frame.size.width, "height": frame.size.height],
-            "visible": ["width": frame.visible.width, "height": frame.visible.height],
+            "visible": ["width": visible.width, "height": visible.height],
             "changedAtMs": Self.ms(paneChangedAt), "nowMs": Self.nowMs(), "live": live,
         ]
         if let lastAsked {
             args["last"] = ["width": lastAsked.size.width, "height": lastAsked.size.height, "atMs": Self.ms(lastAsked.at)]
         }
         let answer = RdUI.call("appPane.resize", args) as? [String: Any]
-        if let wait = (answer?["waitMs"] as? NSNumber)?.intValue {
-            sizing?.cancel()
-            // task-owner: one wait for the pane's size to hold; the next size change or stop() replaces it.
-            sizing = Task { [weak self] in
-                // wakeup-allow: one-shot, only right after the pane's size changed.
-                try? await Task.sleep(for: .milliseconds(wait))
-                guard let self, !Task.isCancelled else { return }
-                settleSize()
-            }
-        } else if let size = answer?["size"] as? [String: Any],
-                  let width = (size["width"] as? NSNumber)?.doubleValue, let height = (size["height"] as? NSNumber)?.doubleValue {
-            let wanted = CGSize(width: width, height: height)
-            lastAsked = (wanted, Date())
-            // The host ends the session on the resize; `appPane.follow` restarts it on the same window.
-            frame.resize(to: wanted)
-        }
+        if let pause = (answer?["waitMs"] as? NSNumber)?.intValue { return .again(pause) }
+        guard let size = answer?["size"] as? [String: Any],
+              let width = (size["width"] as? NSNumber)?.doubleValue, let height = (size["height"] as? NSNumber)?.doubleValue else { return nil }
+        let wanted = CGSize(width: width, height: height)
+        lastAsked = (wanted, Date())
+        return .resize(wanted)
     }
 
     private static func ms(_ date: Date) -> UInt64 {
@@ -129,17 +148,45 @@ final class MacScreenAppPaneFollow {
     private static func nowMs() -> UInt64 { ms(Date()) }
 }
 
-/// One window of another app through Accessibility: its size, its screen's visible frame, and setting its
-/// size. Found among its app's AX windows by its frame (the window server's bounds for its id), public API only.
-@MainActor
-struct MacScreenWindowFrame {
-    private let element: AXUIElement
+/// One window of another app through Accessibility: its size, the display it is on, and setting its size. Found
+/// among its app's AX windows by its frame (the window server's bounds for its id), public API only.
+///
+/// Each call asks the window server and the other app and waits for the answer, and that app may be hung or
+/// starting, so none of it runs on the main thread.
+nonisolated struct MacScreenWindowFrame: Sendable {
     let size: CGSize
-    /// The visible frame (points) of the screen the window is on; zero when not known.
-    let visible: CGSize
+    /// The display under the window's center; nil when not known.
+    private let display: CGDirectDisplayID?
 
     /// Nil without the Accessibility grant, or when the window is not found.
-    init?(window id: UInt32) {
+    @concurrent static func read(window id: UInt32) async -> MacScreenWindowFrame? {
+        guard !Task.isCancelled, let (_, bounds) = find(window: id) else { return nil }
+        var display: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let known = CGGetDisplaysWithPoint(center, 1, &display, &count) == .success && count > 0
+        return MacScreenWindowFrame(size: bounds.size, display: known ? display : nil)
+    }
+
+    /// Asks the window for `size` (points); the app may keep another (its own minimum).
+    @concurrent static func resize(window id: UInt32, to size: CGSize) async {
+        var wanted = size
+        guard let (element, _) = find(window: id), let value = AXValueCreate(.cgSize, &wanted) else { return }
+        let result = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+        if result != .success { logger.info("app pane: the window kept its size (\(result.rawValue, privacy: .public))") }
+    }
+
+    /// The visible size (points) of the screen the window is on; zero when not known. CG bounds are top-left
+    /// global and NSScreen frames bottom-left, so the screen is matched by the display under the window.
+    @MainActor var visibleSize: CGSize {
+        guard let display else { return .zero }
+        let screen = NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
+        }
+        return screen?.visibleFrame.size ?? .zero
+    }
+
+    private static func find(window id: UInt32) -> (element: AXUIElement, bounds: CGRect)? {
         guard AXIsProcessTrusted(),
               let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[String: Any]])?.first,
               let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -149,37 +196,23 @@ struct MacScreenWindowFrame {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement],
-              let element = windows.first(where: { Self.frame(of: $0).map { Self.close($0, bounds) } ?? false }) else { return nil }
-        self.element = element
-        size = bounds.size
-        // CG bounds are top-left global; NSScreen frames are bottom-left: match by the display under the window.
-        var display: CGDirectDisplayID = 0
-        var count: UInt32 = 0
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let screen = CGGetDisplaysWithPoint(center, 1, &display, &count) == .success && count > 0
-            ? NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display }
-            : nil
-        visible = screen?.visibleFrame.size ?? .zero
-    }
-
-    /// Asks the window for `size` (points); the app may keep another (its own minimum).
-    func resize(to size: CGSize) {
-        var wanted = size
-        guard let value = AXValueCreate(.cgSize, &wanted) else { return }
-        let result = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
-        if result != .success { logger.info("app pane: the window kept its size (\(result.rawValue, privacy: .public))") }
+              let element = windows.first(where: { frame(of: $0).map { close($0, bounds) } ?? false }) else { return nil }
+        return (element, bounds)
     }
 
     private static func frame(of element: AXUIElement) -> CGRect? {
-        var position: CFTypeRef?, size: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
-              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
-              let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
         var origin = CGPoint.zero, extent = CGSize.zero
-        // swiftlint:disable force_cast
-        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
-        // swiftlint:enable force_cast
+        guard let position = axValue(element, kAXPositionAttribute), AXValueGetValue(position, .cgPoint, &origin),
+              let size = axValue(element, kAXSizeAttribute), AXValueGetValue(size, .cgSize, &extent) else { return nil }
         return CGRect(origin: origin, size: extent)
+    }
+
+    /// `element`'s attribute when it is an AXValue; another type (an app may answer anything) is nil.
+    private static func axValue(_ element: AXUIElement, _ attribute: String) -> AXValue? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        return unsafeDowncast(value, to: AXValue.self)
     }
 
     private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
