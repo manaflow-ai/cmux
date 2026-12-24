@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "build": "5168472625301",
+  "notes": "notes/5168472625301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88489,
+      "title": "build(rust): delete 75 crates and trim features across rust-sidebar-monitor, cmux-next-ios, ssh-terminal, and optchat-chief (wave 45)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88489/hv-de6f575cbb4b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88456,
+      "title": "perf(swift): decouple PhoneAccess, Wakeups, LaunchImages, KeepAwake, Keys, AppTry + prune 10 dead test deps (wave 10)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88456/hv-e2e03ae0316a-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
