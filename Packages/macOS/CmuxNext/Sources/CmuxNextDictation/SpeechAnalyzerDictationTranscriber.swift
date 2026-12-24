@@ -364,9 +364,7 @@ public actor SpeechAnalyzerDictationTranscriber: SpeechTranscribing {
     /// stale-format tap.
     private func observeConfigurationChanges() {
         configurationChangeTask = Task { [weak self] in
-            let changes = NotificationCenter.default.notifications(
-                named: .AVAudioEngineConfigurationChange
-            )
+            let changes = AudioEngineConfigurationChanges.notifications()
             for await _ in changes {
                 guard let self else { return }
                 await self.handleConfigurationChange()

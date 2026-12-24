@@ -23,4 +23,20 @@ public protocol SpeechTranscribing: Sendable {
     /// hypothesis, then ends the event stream. Safe to call at any time,
     /// including before ``transcribe(locale:)``.
     func finishTranscribing() async
+
+    /// Aborts capture and discards any in-flight work (such as a cloud upload)
+    /// without flushing final text. Safe to call at any time.
+    func cancelTranscribing() async
+
+    /// Optional override for how long ``DictationSession/stop()`` waits after
+    /// ``finishTranscribing()`` before timing out. `nil` uses the session default.
+    var flushDeadline: Duration? { get }
+}
+
+public extension SpeechTranscribing {
+    var flushDeadline: Duration? { nil }
+
+    func cancelTranscribing() async {
+        await finishTranscribing()
+    }
 }
