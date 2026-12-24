@@ -265,6 +265,7 @@ about = "the IndexNow notifier's tests (scripts/ci/notify-indexnow.py)"
 inputs = [
   ".github/workflows/indexnow.yml",
   "scripts/ci/notify-indexnow.py",
+  "scripts/ci/deadline_http.py",
   "tests/test_indexnow_notification.py",
   "tests/workflow_jobs.py",
   "scripts/ci/gh_expressions.py",
