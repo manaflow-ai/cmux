@@ -3,6 +3,16 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
+import Observation
+
+/// Counts the changes of ``MacSession/servedLink`` for Observation, which `MacSession` itself is not
+/// part of. A link kept across a long suspension is served again with nothing else changing.
+@MainActor
+@Observable
+final class ServedLinkChanges {
+    private(set) var count = 0
+    func note() { count += 1 }
+}
 
 /// One Mac's link and everything served on it: its own `LinkController`
 /// (dial, retry, TURN path, heartbeat, transport), its workspace list, its
@@ -41,7 +51,11 @@ final class MacSession {
     /// `currentLink` once its `auth` channel opened (at once without pairing keys): what
     /// terminal tabs, files, uploads and browser tabs open their channels on, so none of
     /// them reaches the Mac ahead of `auth` (hostd refuses those `unpaired`).
-    var servedLink: (any MacLink)?
+    var servedLink: (any MacLink)? {
+        didSet { served.note() }
+    }
+    /// Observed: ``servedLink`` was set. A wait on it (a background wake's) follows this.
+    let served = ServedLinkChanges()
     /// The pairing run on a link: input-lane channels (another stream, which can
     /// overtake `auth`) wait for it (review m6), and Retry re-runs a refused one (M2).
     var pairingGate: (link: any MacLink, passed: Task<Bool, Never>)?

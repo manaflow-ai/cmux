@@ -56,8 +56,9 @@ extension LiveCoordinator {
     var chiefIsServed: Bool {
         // Read first: these are what Observation follows here.
         let connected = ChiefSession.shared.isConnected
-        guard let owner = chiefMacID.flatMap({ sessions[$0] }) else { return false }
-        guard owner.link.phase.isConnected, connected, chiefLive, !chiefStarting, let link = owner.servedLink else { return false }
+        guard let owner = (chiefMacID ?? chiefHome()).flatMap({ sessions[$0] }) else { return false }
+        _ = owner.served.count
+        guard owner.link.phase.isConnected, connected, chiefMacID != nil, chiefLive, !chiefStarting, let link = owner.servedLink else { return false }
         return chiefLink == ObjectIdentifier(link as AnyObject)
     }
 }

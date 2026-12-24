@@ -136,7 +136,12 @@ import Testing
         mine.link.send(.linkDropped(generation: mine.link.dialGeneration, reason: "dropped"))
         #expect(await live.refreshChief(within: .milliseconds(500)) == .unreachable)
         #expect(mine.link.isBackgrounded)
-        #expect(texts == ["Morning."], "the kept conversation stays")
+        let chiefSession = ChiefSession.shared
+        #expect(texts == ["Morning."], """
+        the kept conversation stays: backend \(type(of: chiefSession.backend)), mac \(chiefSession.macID ?? "none"), \
+        target \(chiefSession.chiefTarget ?? "none"), kept \(chiefSession.store.isShowingKeptTranscript), loaded \(chiefSession.store.hasLoadedNewest), \
+        phase \(mine.link.phase), on disk \(String(describing: await ChiefSession.transcripts.syncedRange("mac:mine")))
+        """)
     }
 
     /// The person opens the app during the wake: the link it brought back is theirs, not parked.
