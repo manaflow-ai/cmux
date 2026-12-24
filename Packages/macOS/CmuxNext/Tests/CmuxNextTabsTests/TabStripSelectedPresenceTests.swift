@@ -1,5 +1,6 @@
 import CmuxNextTabs
 import Observation
+import os
 import Testing
 
 @MainActor
@@ -16,30 +17,38 @@ struct TabStripSelectedPresenceTests {
 
         // Compare observation wakes: reading `selectedPresence` ignores background tab edits,
         // whereas walking `model.tabs` wakes on every single edit.
-        var scopedWakes = 0
-        var scanWakes = 0
+        let scopedWakes = OSAllocatedUnfairLock(initialState: 0)
+        let scanWakes = OSAllocatedUnfairLock(initialState: 0)
         for step in 1...40 {
-            withObservationTracking { _ = model.selectedPresence } onChange: { scopedWakes += 1 }
-            withObservationTracking { _ = model.tabs.first { $0.id == model.selectedID }?.presence } onChange: { scanWakes += 1 }
+            withObservationTracking { _ = model.selectedPresence } onChange: {
+                scopedWakes.withLock { $0 += 1 }
+            }
+            withObservationTracking { _ = model.tabs.first { $0.id == model.selectedID }?.presence } onChange: {
+                scanWakes.withLock { $0 += 1 }
+            }
             model.tabs[step].title = "Updated \(step)"
             model.tabs[step].isUnread = true
         }
-        #expect(scopedWakes == 0)
-        #expect(scanWakes == 40)
+        #expect(scopedWakes.withLock { $0 } == 0)
+        #expect(scanWakes.withLock { $0 } == 40)
 
         // Updating the selected tab's presence wakes `selectedPresence` immediately.
-        var changed = false
-        withObservationTracking { _ = model.selectedPresence } onChange: { changed = true }
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking { _ = model.selectedPresence } onChange: {
+            changed.withLock { $0 = true }
+        }
         let updatedPresence = TabPresence(colorKey: "agent-b", summary: "Agent B", drive: .browser)
         model.tabs[0].presence = updatedPresence
-        #expect(changed)
+        #expect(changed.withLock { $0 })
         #expect(model.selectedPresence == updatedPresence)
 
         // Switching to a tab with nil presence clears `selectedPresence` and wakes observers.
-        var switched = false
-        withObservationTracking { _ = model.selectedPresence } onChange: { switched = true }
+        let switched = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking { _ = model.selectedPresence } onChange: {
+            switched.withLock { $0 = true }
+        }
         model.selectedID = TabID("t1")
-        #expect(switched)
+        #expect(switched.withLock { $0 })
         #expect(model.selectedPresence == nil)
     }
 }
