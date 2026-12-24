@@ -139,9 +139,28 @@ def rule_candidates() -> dict[str, tuple[str, ...]]:
     found: dict[str, set[str]] = {"keychain": set(), "pkill": set(), any_case_rule: set()}
     rg = _real_rg()
     if rg:
+        # Read tracked regular paths and gitlink/submodule roots (mode 160000) in one ls-files call so rg never
+        # recurses into submodules (matching git grep) and untracked/gitlink paths are never returned.
+        stage_proc = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s", "-z"], capture_output=True)
+        if stage_proc.returncode != 0:
+            raise RuntimeError(stage_proc.stderr.decode(errors="replace"))
+        tracked_set: set[str] = set()
+        submodules: list[str] = []
+        for entry in stage_proc.stdout.decode().split("\0"):
+            if not entry:
+                continue
+            meta, sep, rel = entry.partition("\t")
+            if not sep or not rel:
+                continue
+            if meta.startswith("160000 "):
+                submodules.append(rel)
+            elif meta.startswith("100"):
+                tracked_set.add(rel)
         rg_specs: list[tuple[str, list[str]]] = []
         for name, words, ignore_case, skip_prose in rule_word_specs:
             argv = [rg, "--files-with-matches", "-0", "-F", "--no-ignore", "--hidden", "--glob", "!.git"]
+            for sub in submodules:
+                argv += ["--glob", f"!{sub}", "--glob", f"!{sub}/**"]
             if ignore_case:
                 argv.append("-i")
             if skip_prose:
@@ -151,14 +170,8 @@ def rule_candidates() -> dict[str, tuple[str, ...]]:
                 argv += ["-e", word]
             argv.append(".")
             rg_specs.append((name, argv))
-        tracked_proc = subprocess.Popen(["git", "-C", str(ROOT), "ls-files", "-z"],
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         rg_procs = [(name, subprocess.Popen(argv, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
                     for name, argv in rg_specs]
-        t_out, t_err = tracked_proc.communicate()
-        if tracked_proc.returncode != 0:
-            raise RuntimeError(t_err.decode(errors="replace"))
-        tracked_set = {rel for rel in t_out.decode().split("\0") if rel}
         for name, proc in rg_procs:
             out, err = proc.communicate()
             if proc.returncode not in (0, 1):
@@ -662,29 +675,26 @@ class Patterns(unittest.TestCase):
         self.assertEqual(pkill_lines('pgrep worker | while read p; do kill "$p"; done\nkill "$owned_pid"'), 1)
 
 
-    def test_fast_paths_handle_large_non_matching_inputs(self):
-        # Multi-MB TSV/JSON without matching keywords returns 0 via the fast path.
+        # Fast-path verification on large non-matching payloads and edge cases.
         blob = ("column_a\tcolumn_b\tvalue_12345\n" * 50000)
         self.assertEqual(pkill_lines(blob), 0)
         self.assertEqual(RULES[CANDIDATE_WORDS_ANY_CASE[0]][0](blob), 0)
-        # File containing "kill" (e.g. "skill") but no lookup command still counts pkill/killall accurately.
         self.assertEqual(pkill_lines("skill\n" * 1000 + "pkill -f foo\n"), 1)
         self.assertEqual(pkill_lines("skill\n" * 1000), 0)
-        # File containing lookup command but no "kill" returns 0 immediately.
         self.assertEqual(pkill_lines("pgrep -f foo\nps aux\n"), 0)
-
-    def test_rule_candidates_skips_cached_git_grep_when_left_out_empty(self):
+        # Verify sparse-vs-full --cached gating and rg submodule exclusion.
         from unittest import mock
 
         seen_argvs: list[list[str]] = []
 
         class FakeProc:
-            def __init__(self, argv):
+            def __init__(self, argv, out: bytes = b""):
                 seen_argvs.append(argv)
                 self.returncode = 0
+                self._out = out
 
             def communicate(self):
-                return b"", b""
+                return self._out, b""
 
         rule_candidates.cache_clear()
         try:
@@ -703,6 +713,26 @@ class Patterns(unittest.TestCase):
                 rule_candidates()
             self.assertEqual(len(seen_argvs), 6)
             self.assertEqual(sum("--cached" in argv for argv in seen_argvs), 3, seen_argvs)
+
+            # Verify rg excludes gitlink/submodule roots (mode 160000) and filters to tracked regular files.
+            seen_argvs.clear()
+            rule_candidates.cache_clear()
+            fake_stage = subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout=b"100644 deadbeef 0\tscripts/ok.sh\x00160000 cafebabe 0\tsubmod\x00",
+                stderr=b"",
+            )
+            rg_out = b"scripts/ok.sh\0submod/inner.sh\0untracked.sh\0"
+            with mock.patch(__name__ + "._real_rg", return_value="/usr/bin/rg"), \
+                    mock.patch(__name__ + ".left_out", return_value=frozenset()), \
+                    mock.patch("subprocess.run", return_value=fake_stage), \
+                    mock.patch("subprocess.Popen", side_effect=lambda argv, **kw: FakeProc(argv, rg_out)):
+                got = rule_candidates()
+            self.assertEqual(len(seen_argvs), 3)
+            self.assertTrue(all("!submod/**" in argv for argv in seen_argvs), seen_argvs)
+            for rels in got.values():
+                self.assertEqual(rels, ("scripts/ok.sh",))
         finally:
             rule_candidates.cache_clear()
 
