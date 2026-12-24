@@ -60,43 +60,73 @@ NOT_BUILT = ("tests", "benches", "examples")
 # of a test vector, a #[path], a [lib] path, even from a #[cfg(test)] file) keeps that directory an input; so does a
 # build script that names the directory at all, since it may compute the path.
 _LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_NOT_BUILT_WORD_RES = tuple((n, re.compile(rf"\b{n}\b")) for n in NOT_BUILT)
+_SKIP_SCAN_DIRS = frozenset(("target", ".git"))
 
 
 def not_built(root: Path, inputs: list[str]) -> list[str]:
     """The tests/, benches/ and examples/ directories of the crates among INPUTS (directories with a Cargo.toml),
     present or not (a pull request may add one), that no other file of those crates names. Sorted, no trailing /."""
     root = Path(root)
+    root_str = os.fspath(root)
     crates = sorted({i.rstrip("/") for i in inputs if (root / i.rstrip("/") / "Cargo.toml").is_file()})
     candidates = {f"{crate}/{name}" for crate in crates for name in NOT_BUILT}
 
     def inside(rel: str) -> str | None:
-        return next((d for d in candidates if rel == d or rel.startswith(d + "/")), None)
+        if rel in candidates:
+            return rel
+        for d in candidates:
+            if rel.startswith(d + "/"):
+                return d
+        return None
 
     kept: set[str] = set()
     for crate in crates:
-        for directory, subdirs, files in os.walk(root / crate):
-            here = Path(directory)
-            rel_dir = here.relative_to(root).as_posix()
-            subdirs[:] = [d for d in subdirs if inside(f"{rel_dir}/{d}") is None and d not in ("target", ".git")]
-            for name in files:
-                if not name.endswith((".rs", ".toml")):
-                    continue
-                try:
-                    text = (here / name).read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                if name == "build.rs":
-                    kept |= {f"{crate}/{n}" for n in NOT_BUILT if re.search(rf"\b{n}\b", text)}
-                for literal in _LITERAL.findall(text):
-                    # A file in such a directory is named with a /; a bare word ("tests") names no path.
-                    if "/" not in literal or not any(n in literal for n in NOT_BUILT):
-                        continue
-                    # From the file's folder (include_str!, #[path]) and from the crate (a manifest path,
-                    # concat!(env!("CARGO_MANIFEST_DIR"), "/tests/...")).
-                    for base in (here, root / crate):
-                        rel = Path(os.path.relpath(os.path.normpath(base / literal.lstrip("/")), root)).as_posix()
-                        if (hit := inside(rel)) is not None:
-                            kept.add(hit)
+        crate_dir = os.path.join(root_str, crate)
+        stack = [(crate_dir, crate)]
+        while stack:
+            directory, rel_dir = stack.pop()
+            try:
+                with os.scandir(directory) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name in _SKIP_SCAN_DIRS:
+                                    continue
+                                child_rel = f"{rel_dir}/{name}"
+                                if inside(child_rel) is None:
+                                    stack.append((entry.path, child_rel))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith((".rs", ".toml")):
+                            continue
+                        try:
+                            with open(entry.path, encoding="utf-8", errors="replace") as handle:
+                                text = handle.read()
+                        except OSError:
+                            continue
+                        if name == "build.rs":
+                            for n, pat in _NOT_BUILT_WORD_RES:
+                                if pat.search(text):
+                                    kept.add(f"{crate}/{n}")
+                        if not any(n in text for n in NOT_BUILT):
+                            continue
+                        for literal in _LITERAL.findall(text):
+                            # A file in such a directory is named with a /; a bare word ("tests") names no path.
+                            if "/" not in literal or not any(n in literal for n in NOT_BUILT):
+                                continue
+                            stripped = literal.lstrip("/")
+                            # From the file's folder (include_str!, #[path]) and from the crate (a manifest path,
+                            # concat!(env!("CARGO_MANIFEST_DIR"), "/tests/...")).
+                            for base in (directory, crate_dir):
+                                norm = os.path.normpath(os.path.join(base, stripped))
+                                rel = os.path.relpath(norm, root_str).replace(os.sep, "/")
+                                if (hit := inside(rel)) is not None:
+                                    kept.add(hit)
+            except OSError:
+                continue
     return sorted(candidates - kept)
 
 

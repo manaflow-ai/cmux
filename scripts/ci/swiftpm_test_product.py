@@ -48,11 +48,18 @@ class Miss(ValueError):
 
 
 def digest_file(path):
-    h = hashlib.sha256()
     with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = bytearray(256 * 1024)
+        view = memoryview(buf)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+        return h.hexdigest()
 
 
 def canonical(path):
@@ -81,32 +88,43 @@ def checked_link(name, target):
 
 
 def entries(root, excluded=(), excluded_roots=()):
-    """Walk without following symlinks; retain modes needed by test executables."""
+    """Walk without following symlinks using single-pass os.scandir; retain modes needed by test executables."""
     root = Path(root)
     if not root.is_dir():
         raise Miss("missing input directory: " + str(root))
+    excluded_set = frozenset(excluded)
+    excluded_roots_set = frozenset(excluded_roots)
     found = []
-    for base, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in excluded and (Path(base) != root or d not in excluded_roots))
-        for name in sorted([*dirs, *(f for f in files if f not in excluded)]):
-            path = Path(base) / name
-            rel = path.relative_to(root).as_posix()
-            checked_name(rel)
-            info = path.lstat()
-            item = {"path": rel, "mode": stat.S_IMODE(info.st_mode) & 0o777}
-            if path.is_symlink():
-                target = os.readlink(path)
-                checked_link(rel, target)
-                item.update(kind="symlink", target=target)
-            elif stat.S_ISDIR(info.st_mode):
-                item.update(kind="directory")
-            elif stat.S_ISREG(info.st_mode):
-                item.update(kind="file", size=info.st_size)
-            else:
-                raise Miss("unsupported product entry: " + rel)
-            found.append(item)
-            if len(found) > MAX_FILES:
-                raise Miss("too many product entries")
+    stack = [(os.fspath(root), "", True)]
+    while stack:
+        base, rel_prefix, is_root = stack.pop()
+        with os.scandir(base) as it:
+            for entry in it:
+                name = entry.name
+                if name in excluded_set:
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                mode = info.st_mode
+                is_dir = stat.S_ISDIR(mode)
+                if is_dir and is_root and name in excluded_roots_set:
+                    continue
+                rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                checked_name(rel)
+                item = {"path": rel, "mode": stat.S_IMODE(mode) & 0o777}
+                if stat.S_ISLNK(mode):
+                    target = os.readlink(entry.path)
+                    checked_link(rel, target)
+                    item.update(kind="symlink", target=target)
+                elif is_dir:
+                    item.update(kind="directory")
+                    stack.append((entry.path, rel, False))
+                elif stat.S_ISREG(mode):
+                    item.update(kind="file", size=info.st_size)
+                else:
+                    raise Miss("unsupported product entry: " + rel)
+                found.append(item)
+                if len(found) > MAX_FILES:
+                    raise Miss("too many product entries")
     return sorted(found, key=lambda item: item["path"])
 
 

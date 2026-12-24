@@ -220,31 +220,82 @@ def one_job_host_root(home: Path) -> Path:
     return home / STATE_ROOT / ONE_JOB_STATE / HOST_ROOT_NAME
 
 
+def _proc_ppid_and_argv0(pid: int) -> tuple[int, str] | None:
+    """Read (ppid, argv0) from /proc on Linux without forking ps; None if unavailable."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            stat_bytes = handle.read()
+        rparen = stat_bytes.rfind(b")")
+        if rparen == -1:
+            return None
+        rest = stat_bytes[rparen + 2:].split(None, 3)
+        if len(rest) < 2 or not rest[1].isdigit():
+            return None
+        ppid = int(rest[1])
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            cmd = handle.read()
+        argv0 = cmd.split(b"\0", 1)[0].decode("utf-8", "replace").strip() if cmd else ""
+        return ppid, argv0
+    except OSError:
+        return None
+
+
 def worker_pid() -> int:
     """This job's Runner.Worker: the nearest ancestor of this process by that name, 0 when there is none."""
     pid = os.getpid()
+    if os.path.isdir("/proc"):
+        for _ in range(64):
+            info = _proc_ppid_and_argv0(pid)
+            if info is None:
+                break
+            ppid, argv0 = info
+            if os.path.basename(argv0) == 'Runner.Worker':
+                return pid
+            if ppid <= 1:
+                return 0
+            pid = ppid
+        return 0
+    # macOS / non-procfs: fetch the process table in a single ps call instead of up to 64 forks.
+    try:
+        out = run_bounded(['ps', '-axo', 'pid=,ppid=,command='], capture_output=True, text=True,
+                          timeout=10, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    table: dict[int, tuple[int, str]] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        table[int(parts[0])] = (int(parts[1]), parts[2].split(' ', 1)[0].strip())
     for _ in range(64):
-        try:
-            out = run_bounded(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True,
-                                 timeout=10, check=False).stdout.split(None, 1)
-        except (OSError, subprocess.TimeoutExpired):
+        entry = table.get(pid)
+        if entry is None:
             return 0
-        if len(out) < 2 or not out[0].isdigit():
-            return 0
-        if os.path.basename(out[1].split(' ', 1)[0].strip()) == 'Runner.Worker':
+        ppid, argv0 = entry
+        if os.path.basename(argv0) == 'Runner.Worker':
             return pid
-        pid = int(out[0])
-        if pid <= 1:
+        if ppid <= 1:
             return 0
+        pid = ppid
     return 0
 
 
 def live_worker(pid: int) -> bool:
     if pid <= 1:
         return False
+    if os.path.isdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                cmd = handle.read()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True  # cannot tell: treat the holder as live
+        argv0 = cmd.split(b"\0", 1)[0].decode("utf-8", "replace").strip() if cmd else ""
+        return os.path.basename(argv0) == 'Runner.Worker'
     try:
         command = run_bounded(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True,
-                                 timeout=10, check=False).stdout.strip()
+                              timeout=10, check=False).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return True  # cannot tell: treat the holder as live
     return os.path.basename(command.split(' ', 1)[0]) == 'Runner.Worker'
@@ -685,12 +736,21 @@ def link(path: Path, target: Path) -> None:
 
 def tree_bytes(path: Path) -> int:
     total = 0
-    for parent, _, files in os.walk(path):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(parent, name)).st_size
-            except OSError:
-                pass
+    stack = [os.fspath(path)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 

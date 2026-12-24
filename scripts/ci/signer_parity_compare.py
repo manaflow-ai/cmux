@@ -264,10 +264,55 @@ def code_directory(cd: bytes) -> dict:
     return fields
 
 
+def _update_payload_digest(digest, macho: bytes) -> None:
+    """Stream payload(macho) into digest without copying the whole Mach-O slice."""
+    sig = code_signature_command(macho)
+    sig_off = sig[0] if sig else len(macho)
+    ncmds, sizeofcmds = struct.unpack("<II", macho[16:24])
+    if 32 + sizeofcmds > len(macho) or ncmds * 8 > sizeofcmds:
+        raise ValueError("malformed Mach-O: the load commands do not fit the file")
+    hdr_end = min(sig_off, 32 + sizeofcmds)
+    header = bytearray(macho[:hdr_end])
+    off = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack("<II", macho[off:off + 8])
+        if size < 8 or off + size > 32 + sizeofcmds:
+            raise ValueError("malformed Mach-O: a load command smaller than its header, or past the load commands")
+        if cmd == LC_SEGMENT_64 and macho[off + 8:off + 24].rstrip(b"\0") == b"__LINKEDIT":
+            if off + 40 <= hdr_end:
+                header[off + 32:off + 40] = b"\0" * 8  # vmsize
+            if off + 56 <= hdr_end:
+                header[off + 48:off + 56] = b"\0" * 8  # filesize
+        if cmd == LC_CODE_SIGNATURE and off + 16 <= hdr_end:
+            header[off + 12:off + 16] = b"\0" * 4  # datasize
+        off += size
+    mv = memoryview(macho)
+    digest.update(header)
+    if hdr_end < sig_off:
+        digest.update(mv[hdr_end:sig_off])
+    digest.update(b"\0TRAILER\0")
+    if sig and sig[0] + sig[1] < len(macho):
+        digest.update(mv[sig[0] + sig[1]:])
+
+
+def _file_sha256(handle) -> str:
+    if hasattr(hashlib, "file_digest"):
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+    digest = hashlib.sha256()
+    buf = bytearray(256 * 1024)
+    view = memoryview(buf)
+    while True:
+        n = handle.readinto(buf)
+        if not n:
+            break
+        digest.update(view[:n])
+    return digest.hexdigest()
+
+
 def outside_cms(a: bytes, b: bytes) -> list:
     """Whether two signed slices differ anywhere but in their CMS blob: the
     reservation fields, and every byte outside the CMS and the superblob's
-    length field, compared directly."""
+    length field, compared directly (zero-copy memoryview slices)."""
     sa, sb = code_signature_command(a), code_signature_command(b)
     if sa[0] != sb[0] or sa[1] != sb[1]:
         return ["signature reservation (LC_CODE_SIGNATURE offset or size) differs"]
@@ -287,14 +332,15 @@ def outside_cms(a: bytes, b: bytes) -> list:
     if ca is None or ca != cb:
         return ["the CMS blob starts at a different offset"]
     end = sa[0] + max(struct.unpack(">I", a[sa[0] + 4:sa[0] + 8])[0], struct.unpack(">I", b[sa[0] + 4:sa[0] + 8])[0])
-
-    def masked(m):
-        x = bytearray(m)
-        x[sa[0] + 4:sa[0] + 8] = bytes(4)
-        x[ca:end] = bytes(end - ca)
-        return bytes(x)
-
-    return [] if masked(a) == masked(b) else ["bytes outside the CMS blob differ"]
+    mv_a, mv_b = memoryview(a), memoryview(b)
+    len_pos = sa[0] + 4
+    if mv_a[:len_pos] != mv_b[:len_pos]:
+        return ["bytes outside the CMS blob differ"]
+    if len_pos + 4 < ca and mv_a[len_pos + 4:ca] != mv_b[len_pos + 4:ca]:
+        return ["bytes outside the CMS blob differ"]
+    if mv_a[end:] != mv_b[end:]:
+        return ["bytes outside the CMS blob differ"]
+    return []
 
 
 def signature_diff(a: bytes, b: bytes) -> list:
@@ -343,21 +389,31 @@ def manifest_payload(root: str, rel: str, data: bytes):
 
 
 def walk(root: str) -> dict:
+    """Single-pass iterative os.scandir walk pruning real _CodeSignature directories before descending."""
     out = {}
-    for directory, dirs, files in os.walk(root):
-        dirs.sort()
-        for name in sorted(dirs) + sorted(files):
-            path = os.path.join(directory, name)
-            rel = os.path.relpath(path, root)
+    stack = [(os.fspath(root), "")]
+    while stack:
+        directory, rel_prefix = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            try:
+                is_real_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                is_real_dir = False
             # Only the contents of a real _CodeSignature directory directly in
             # a bundle's Contents/ (or a framework version) are signature
             # output; a file or link of that name is payload like any other.
-            parts = rel.split(os.sep)
-            if any(p == "_CodeSignature" and os.path.isdir(os.path.join(root, *parts[:i + 1]))
-                   and not os.path.islink(os.path.join(root, *parts[:i + 1]))
-                   for i, p in enumerate(parts)):
+            if name == "_CodeSignature" and is_real_dir:
                 continue
-            out[rel] = path
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            out[rel] = entry.path
+            if is_real_dir:
+                stack.append((entry.path, rel))
     return out
 
 
@@ -376,15 +432,25 @@ def input_slices(input_root: str | None, rel: str) -> dict:
         return {}
 
 
+_CANDIDATE_MACHO_MAGICS = frozenset((b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"))
+
+
 def describe(root: str, rel: str, path: str, input_root: str | None = None) -> dict:
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode):
         return {"kind": "symlink", "target": os.readlink(path)}
     if stat.S_ISDIR(st.st_mode):
         return {"kind": "dir", "mode": oct(stat.S_IMODE(st.st_mode))}
+    mode_str = oct(stat.S_IMODE(st.st_mode))
+    is_manifest = is_ssh_manifest(rel)
     with open(path, "rb") as handle:
-        data = handle.read()
-    record = {"kind": "file", "mode": oct(stat.S_IMODE(st.st_mode)), "sha256": hashlib.sha256(data).hexdigest()}
+        head4 = handle.read(4)
+        if not is_manifest and head4 not in _CANDIDATE_MACHO_MAGICS:
+            handle.seek(0)
+            sha = _file_sha256(handle)
+            return {"kind": "file", "mode": mode_str, "sha256": sha, "payload_sha256": sha}
+        data = head4 + handle.read()
+    record = {"kind": "file", "mode": mode_str, "sha256": hashlib.sha256(data).hexdigest()}
     try:
         parts = slices(data)
     except struct.error:
@@ -400,7 +466,8 @@ def describe(root: str, rel: str, path: str, input_root: str | None = None) -> d
         try:
             signed = all(signature_range(body, source.get(arch)) for arch, body in parts)
             for arch, body in parts:
-                digest.update(arch.encode() + b"\0" + payload(body))
+                digest.update(arch.encode() + b"\0")
+                _update_payload_digest(digest, body)
         except (ValueError, struct.error) as error:
             record["signature_error"] = str(error) if isinstance(error, ValueError) else f"malformed Mach-O ({error})"
             signed = False
@@ -410,7 +477,7 @@ def describe(root: str, rel: str, path: str, input_root: str | None = None) -> d
         if RESIDUE:
             record["input_signature_residue_bytes"] = sum(RESIDUE)
         record["_slices"] = parts
-    elif is_ssh_manifest(rel):
+    elif is_manifest:
         body, errors = manifest_payload(root, rel, data)
         record.update(payload_sha256=hashlib.sha256(body).hexdigest(), manifest_errors=errors)
     else:
@@ -1097,21 +1164,63 @@ def is_framing(diffs: list) -> bool:
 
 def code_signature_dirs(root: str) -> dict:
     """{relative path: sorted entries} of every real _CodeSignature directory."""
-    return {os.path.relpath(d, root): sorted(os.listdir(d)) for d, dirs, _ in os.walk(root)
-            if os.path.basename(d) == "_CodeSignature" and not os.path.islink(d)}
+    out = {}
+    root_s = os.fspath(root)
+    stack = [(root_s, "")]
+    if os.path.basename(root_s) == "_CodeSignature" and not os.path.islink(root_s):
+        try:
+            out["."] = sorted(os.listdir(root_s))
+        except OSError:
+            pass
+    while stack:
+        directory, rel_prefix = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                    if entry.name == "_CodeSignature":
+                        try:
+                            out[rel] = sorted(os.listdir(entry.path))
+                        except OSError:
+                            pass
+                    stack.append((entry.path, rel))
+        except OSError:
+            continue
+    return out
 
 
 def bundle_signature_dirs(root: str) -> set:
     """Where a signature directory must be: Contents/_CodeSignature of the app and
     of every nested .app, and Versions/X/_CodeSignature of every framework version."""
     out = {os.path.join("Contents", "_CodeSignature")}
-    for d, dirs, _ in os.walk(root):
-        rel = os.path.relpath(d, root)
-        if rel != "." and d.endswith(".app") and os.path.isdir(os.path.join(d, "Contents")):
-            out.add(os.path.join(rel, "Contents", "_CodeSignature"))
-        if os.path.basename(os.path.dirname(d)) == "Versions" and d.split(os.sep)[-3].endswith(".framework") \
-                and not os.path.islink(d) and os.path.basename(d) != "Current":
-            out.add(os.path.join(rel, "_CodeSignature"))
+    stack = [(os.fspath(root), "")]
+    while stack:
+        directory, rel = stack.pop()
+        if rel:
+            if directory.endswith(".app") and os.path.isdir(os.path.join(directory, "Contents")):
+                out.add(os.path.join(rel, "Contents", "_CodeSignature"))
+            parent = os.path.dirname(directory)
+            if os.path.basename(parent) == "Versions":
+                grand = os.path.basename(os.path.dirname(parent))
+                base = os.path.basename(directory)
+                if grand.endswith(".framework") and base != "Current":
+                    out.add(os.path.join(rel, "_CodeSignature"))
+        try:
+            with os.scandir(directory) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            child_rel = f"{rel}/{entry.name}" if rel else entry.name
+                            stack.append((entry.path, child_rel))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return out
 
 
@@ -1203,8 +1312,25 @@ def strict_compare(a_root, b_root, machos: dict, labels, failures: list) -> tupl
             sealed[rel] = (home + "/" if home else "") + "_CodeSignature/CodeResources"
 
     def resources(root):
-        return {os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs
-                if f == "CodeResources" and os.path.basename(d) == "_CodeSignature"}
+        found = set()
+        stack = [(os.fspath(root), "")]
+        while stack:
+            directory, rel_prefix = stack.pop()
+            in_sig = os.path.basename(directory) == "_CodeSignature"
+            try:
+                with os.scandir(directory) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                child_rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                                stack.append((entry.path, child_rel))
+                            elif in_sig and entry.name == "CodeResources":
+                                found.add(f"{rel_prefix}/CodeResources" if rel_prefix else "CodeResources")
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return found
     ra, rb = resources(a_root), resources(b_root)
     for rel in sorted(ra ^ rb):
         raw[rel] = (None, b"")
@@ -1314,21 +1440,40 @@ def strict_compare(a_root, b_root, machos: dict, labels, failures: list) -> tupl
 
 def container_errors(da: bytes, db: bytes, pa, pb) -> list:
     """A universal file's container (header with offsets and sizes, padding,
-    length) must be byte-identical; only the slices may differ."""
+    length) must be byte-identical; only the slices may differ (zero-copy memoryview)."""
     if len(da) != len(db):
         return [f"file length differs ({len(da)} / {len(db)})"]
     fa = fat_header(da)
     if fa is None:
         return []
+    if fat_header(db) is None:
+        return ["the universal container (header, offsets or padding) differs"]
 
-    def outside(data, parts):
-        out, pos = bytearray(data), 0
-        for _, body in parts:
-            at = data.index(body, pos) if body else pos
-            out[at:at + len(body)] = bytes(len(body))
-            pos = at + len(body)
-        return bytes(out)
-    return [] if outside(da, pa) == outside(db, pb) else ["the universal container (header, offsets or padding) differs"]
+    def slice_ranges(data: bytes) -> list[tuple[int, int]]:
+        magic = struct.unpack(">I", data[:4])[0]
+        count = struct.unpack(">I", data[4:8])[0]
+        wide = FAT_MAGICS[magic]
+        ranges = []
+        for i in range(count):
+            if wide:
+                _, _, off, size, _, _ = struct.unpack(">iiQQII", data[8 + 32 * i:40 + 32 * i])
+            else:
+                _, _, off, size, _ = struct.unpack(">iiIII", data[8 + 20 * i:28 + 20 * i])
+            ranges.append((off, off + size))
+        return sorted(ranges)
+
+    ra, rb = slice_ranges(da), slice_ranges(db)
+    if ra != rb:
+        return ["the universal container (header, offsets or padding) differs"]
+    mv_a, mv_b = memoryview(da), memoryview(db)
+    pos = 0
+    for start, end in ra:
+        if start > pos and mv_a[pos:start] != mv_b[pos:start]:
+            return ["the universal container (header, offsets or padding) differs"]
+        pos = max(pos, end)
+    if pos < len(da) and mv_a[pos:] != mv_b[pos:]:
+        return ["the universal container (header, offsets or padding) differs"]
+    return []
 
 
 def special_ok(path: str) -> bool:
@@ -1352,10 +1497,21 @@ def symlink_mode_errors(a_root: str, b_root: str) -> list:
 
 
 def tree_errors(root: str) -> list:
-    """What strict mode cannot read: os.walk() otherwise skips an unreadable directory."""
+    """What strict mode cannot read: walk with os.scandir so unreadable directories are reported."""
     errors = []
-    for _ in os.walk(root, onerror=lambda e: errors.append(f"cannot read {e.filename}: {e.strerror}")):
-        pass
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError as e:
+            errors.append(f"cannot read {current}: {e.strerror}")
     return errors
 
 
@@ -1449,7 +1605,24 @@ def compare(args) -> int:
     # Signature output: differences, and a CodeResources on one side only, are
     # reported here and never fail the payload compare.
     def code_resources(root):
-        return {os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs if f == "CodeResources"}
+        found = set()
+        stack = [(os.fspath(root), "")]
+        while stack:
+            directory, rel_prefix = stack.pop()
+            try:
+                with os.scandir(directory) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                child_rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                                stack.append((entry.path, child_rel))
+                            elif entry.name == "CodeResources":
+                                found.add(f"{rel_prefix}/CodeResources" if rel_prefix else "CodeResources")
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return found
     ca, cb = code_resources(args.a), code_resources(args.b)
     for rel in sorted(ca | cb):
         if rel in ca and rel in cb:

@@ -709,16 +709,34 @@ def replay(root: Path, commits: int, out=sys.stdout) -> dict:
     Counts only commits whose change routes the step (it touches the step's inputs), as CI does."""
     table = ci_steps.load()
     step = table.steps[STEP]
-    revs = subprocess.run(["git", "rev-list", "--first-parent", f"-n{commits * 6}", "HEAD"], cwd=root,
-                          capture_output=True, text=True, check=True).stdout.split()
+    # One git log --first-parent --name-only replaces up to commits * 6 serial `git diff` forks.
+    marker = "__CMUX_CRATE_REV__:"
+    log_out = subprocess.run(
+        ["git", "log", "--first-parent", "-m", f"-n{commits * 6}",
+         f"--format={marker}%H", "--name-only", "HEAD"],
+        cwd=root, capture_output=True, text=True, check=True,
+    ).stdout
     routed = []
-    for rev in revs:
-        changed = subprocess.run(["git", "diff", "--name-only", f"{rev}^", rev], cwd=root, capture_output=True,
-                                 text=True).stdout.split()
-        if ci_steps.routed(step, changed):
-            routed.append((rev, changed))
-        if len(routed) == commits:
-            break
+    cur_rev: str | None = None
+    cur_files: list[str] = []
+
+    def _flush() -> bool:
+        if cur_rev is not None and ci_steps.routed(step, cur_files):
+            routed.append((cur_rev, list(cur_files)))
+            return len(routed) >= commits
+        return False
+
+    for line in log_out.splitlines():
+        if line.startswith(marker):
+            if _flush():
+                cur_rev = None
+                break
+            cur_rev = line[len(marker):].strip()
+            cur_files = []
+        elif line:
+            cur_files.append(line)
+    if cur_rev is not None and len(routed) < commits:
+        _flush()
     routed.reverse()
     git = GitTree(root)
     context = {"replay": True}
@@ -728,7 +746,7 @@ def replay(root: Path, commits: int, out=sys.stdout) -> dict:
     for rev, changed in routed:
         files = git.files(rev)
         ws = Workspace(files, git.reader(files))
-        planned = crates(ws, packages_args(root, rev))
+        planned = crates(ws, packages_args(root, rev, files=files, reader=git.reader(files)))
         step_k = hashlib.sha256(json.dumps(sorted([p, *v] for p, v in files.items() if ci_steps.routed(step, [p])))
                                 .encode()).hexdigest()
         step_runs += 1
@@ -752,18 +770,54 @@ def replay(root: Path, commits: int, out=sys.stdout) -> dict:
     return result
 
 
-def packages_args(root: Path, rev: str) -> list[str]:
+def packages_args(root: Path, rev: str, *, files: Files | None = None, reader: Reader | None = None) -> list[str]:
     """The packages script's arguments at a past commit, from `git grep` at that commit (the script reads the work
     tree, so replay rebuilds its answer: members by name, --lib --bins for src/, --test NAME for tests/)."""
     listing = subprocess.run(["git", "grep", "-l", "cmux_next_", rev, "--", "cmux-tui/*.rs"], cwd=root,
                              capture_output=True, text=True).stdout.split()
     names, tests, flags = [], set(), set()
+    manifest_cache: dict[str, bytes] = {}
+    if files is None or reader is None:
+        # Batch all candidate Cargo.toml reads in one git cat-file --batch instead of N git show forks.
+        cand_folders: list[str] = []
+        seen_folders: set[str] = set()
+        for entry in listing:
+            path = entry.split(":", 1)[1]
+            parts = path.split("/")
+            for i in range(len(parts) - 1, 0, -1):
+                folder = "/".join(parts[:i])
+                if folder not in seen_folders:
+                    seen_folders.add(folder)
+                    cand_folders.append(folder)
+        if cand_folders:
+            specs = "".join(f"{rev}:{folder}/Cargo.toml\n" for folder in cand_folders).encode()
+            proc = subprocess.run(["git", "cat-file", "--batch"], cwd=root, input=specs, capture_output=True)
+            out = proc.stdout
+            pos = 0
+            for folder in cand_folders:
+                nl = out.find(b"\n", pos)
+                if nl == -1:
+                    break
+                hdr = out[pos:nl].split()
+                pos = nl + 1
+                if len(hdr) >= 3 and hdr[1] == b"blob":
+                    size = int(hdr[2])
+                    manifest_cache[folder] = out[pos:pos + size]
+                    pos += size + 1
+                else:
+                    manifest_cache[folder] = b""
     for entry in listing:
         path = entry.split(":", 1)[1]
         parts = path.split("/")
         for i in range(len(parts) - 1, 0, -1):
             folder = "/".join(parts[:i])
-            raw = subprocess.run(["git", "show", f"{rev}:{folder}/Cargo.toml"], cwd=root, capture_output=True).stdout
+            if folder in manifest_cache:
+                raw = manifest_cache[folder]
+            elif reader is not None and files is not None:
+                raw = reader(f"{folder}/Cargo.toml") or b""
+                manifest_cache[folder] = raw
+            else:
+                raw = b""
             if raw and b"[package]" in raw:
                 name = re.search(rb'^name *= *"([^"]*)"', raw, re.M)
                 if not name:
@@ -779,8 +833,8 @@ def packages_args(root: Path, rev: str) -> list[str]:
                 break
         else:
             return ["--workspace"]
-    out = [w for n in sorted(names) for w in ("-p", n)] + sorted(flags)
-    return out + [w for t in sorted(tests) for w in ("--test", t)]
+    out_args = [w for n in sorted(names) for w in ("-p", n)] + sorted(flags)
+    return out_args + [w for t in sorted(tests) for w in ("--test", t)]
 
 
 def main(argv: list[str] | None = None) -> int:

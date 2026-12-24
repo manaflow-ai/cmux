@@ -118,8 +118,12 @@ def inside(entry: str, path: Path) -> bool:
 
 
 def holders(path: Path, opened: list[tuple[int, str]]) -> set[int]:
-    """The processes with a file in path open."""
-    return {pid for pid, entry in opened if inside(entry, path)}
+    """The processes with a file in path open (hoists realpath out of the per-file scan)."""
+    raw = str(path)
+    real = os.path.realpath(path)
+    exact = (raw, real)
+    prefixes = (raw + os.sep, real + os.sep)
+    return {pid for pid, entry in opened if entry in exact or entry.startswith(prefixes)}
 
 
 def executable(pid: int) -> str | None:
@@ -146,10 +150,27 @@ def own_leftovers(path: Path, pids: set[int]) -> bool:
     return True
 
 
+def _is_zombie_proc(pid: int) -> bool | None:
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            data = handle.read()
+        rparen = data.rfind(b")")
+        if rparen == -1:
+            return None
+        rest = data[rparen + 2:].lstrip()
+        return rest.startswith(b"Z")
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return None
+
+
 def end_processes(pids: set[int], grace: float = 10.0) -> bool:
     """SIGTERM, then SIGKILL after grace seconds; True once all of them are gone."""
+    has_proc = os.path.isdir("/proc")
+
     def alive() -> set[int]:
-        left = set()
+        candidates = []
         for pid in pids:
             try:
                 os.kill(pid, 0)
@@ -157,12 +178,26 @@ def end_processes(pids: set[int], grace: float = 10.0) -> bool:
                 continue
             except PermissionError:
                 pass
-            # An exited process its parent has not reaped yet holds no files.
-            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-            if state.stdout.strip().startswith("Z"):
-                continue
-            left.add(pid)
-        return left
+            candidates.append(pid)
+        if not candidates:
+            return set()
+        if has_proc:
+            left = set()
+            for pid in candidates:
+                z = _is_zombie_proc(pid)
+                if z is True:
+                    continue
+                left.add(pid)
+            return left
+        # Batch a single ps call for all candidate PIDs instead of one fork per PID.
+        pid_arg = ",".join(str(p) for p in candidates)
+        out = subprocess.run(["ps", "-o", "pid=,stat=", "-p", pid_arg], capture_output=True, text=True).stdout
+        states: dict[int, str] = {}
+        for line in out.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                states[int(parts[0])] = parts[1].strip()
+        return {pid for pid in candidates if not states.get(pid, "").startswith("Z")}
 
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for pid in alive():
@@ -201,12 +236,21 @@ def claim_tag(path: Path, lock_dir: Path) -> int | None:
 
 def allocated_gib(path: Path) -> float:
     total = 0
-    for current, dirs, files in os.walk(path):
-        for name in dirs + files:
-            try:
-                total += os.lstat(os.path.join(current, name)).st_blocks * 512
-            except (OSError, AttributeError):
-                continue
+    stack = [os.fspath(path)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                        total += st.st_blocks * 512
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except (OSError, AttributeError):
+                        continue
+        except OSError:
+            continue
     return total / 2**30
 
 
