@@ -206,15 +206,19 @@ pub(crate) fn live_holder_owner(path: &Path) -> Option<LockOwner> {
 /// its canonical folder).
 pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     fn canonical(path: &Path) -> Option<PathBuf> {
-        std::fs::canonicalize(path)
-            .ok()
-            .or_else(|| Some(std::fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?)))
+        std::fs::canonicalize(path).ok().or_else(|| {
+            let parent = path.parent()?;
+            let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+            Some(std::fs::canonicalize(parent).ok()?.join(path.file_name()?))
+        })
     }
     left == right || canonical(left).zip(canonical(right)).is_some_and(|(l, r)| l == r)
 }
 
 /// Reads a lock file's contents directly from an already-open descriptor starting at byte 0,
 /// without reopening by path (avoiding path TOCTOU between the `flock` probe and metadata read).
+/// Decodes lossily so trailing non-UTF-8 bytes (or a multi-byte sequence split at the cap) never
+/// fail open.
 #[cfg(unix)]
 fn read_lock_fd(file: &std::fs::File) -> std::io::Result<String> {
     use std::os::unix::fs::FileExt;
@@ -233,7 +237,7 @@ fn read_lock_fd(file: &std::fs::File) -> std::io::Result<String> {
         buf.extend_from_slice(&chunk[..n]);
         offset += n as u64;
     }
-    String::from_utf8(buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// Checks one already-opened `daemon.lock` descriptor: returns `Some(pid)` when another process
@@ -245,7 +249,11 @@ fn socket_held_by_other_in_file(file: &std::fs::File, socket: &Path) -> Option<u
     }
     let text = read_lock_fd(file).ok()?;
     let mut lines = text.lines();
-    let pid: u32 = lines.next()?.trim().parse().ok()?;
+    let pid: libc::pid_t = lines.next()?.trim().parse().ok()?;
+    if pid <= 0 {
+        return None;
+    }
+    let pid = pid as u32;
     let served = lines.next().map(str::trim).filter(|s| !s.is_empty()).map(Path::new)?;
     if pid == std::process::id() || !same_path(served, socket) {
         return None;
@@ -260,6 +268,7 @@ fn socket_held_by_other_in_file(file: &std::fs::File, socket: &Path) -> Option<u
 /// whether the lock is held (a probe never keeps it); the file says by whom and for which socket.
 #[cfg(unix)]
 pub(crate) fn socket_held_by_other(socket: &Path) -> Option<u32> {
+    use std::os::unix::fs::OpenOptionsExt;
     let mut locks = vec![crate::config::home().join("daemon.lock")];
     let mut push_folder_lock = |folder: &Path| {
         let lock = folder.join("daemon.lock");
@@ -276,7 +285,11 @@ pub(crate) fn socket_held_by_other(socket: &Path) -> Option<u32> {
         push_folder_lock(folder);
     }
     locks.into_iter().find_map(|lock| {
-        let file = std::fs::File::open(&lock).ok()?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&lock)
+            .ok()?;
         socket_held_by_other_in_file(&file, socket)
     })
 }
@@ -798,5 +811,35 @@ mod tests {
 
         assert_eq!(while_locked, Some(other_pid));
         assert_eq!(after_unlock, None);
+    }
+
+    #[test]
+    fn socket_held_by_other_rejects_non_positive_pid_and_tolerates_trailing_non_utf8() {
+        let dir = std::env::temp_dir().join(format!(
+            "acpmux-lock-edge-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("acpmux.sock");
+        let lock = dir.join("daemon.lock");
+        let holder = acquire_lock(&lock).unwrap();
+
+        // pid == 0 is rejected.
+        std::fs::write(&lock, format!("0\n{}\n", socket.display())).unwrap();
+        assert_eq!(socket_held_by_other(&socket), None);
+
+        // Trailing non-UTF-8 bytes after the pid and socket lines do not fail open.
+        let other_pid = std::process::id().wrapping_add(1).max(1);
+        let mut bytes = format!("{other_pid}\n{}\n", socket.display()).into_bytes();
+        bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+        std::fs::write(&lock, &bytes).unwrap();
+        assert_eq!(socket_held_by_other(&socket), Some(other_pid));
+
+        // Relative missing file path with empty parent matches `./name`.
+        assert!(same_path(Path::new("acpmux-missing.sock"), Path::new("./acpmux-missing.sock")));
+
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
