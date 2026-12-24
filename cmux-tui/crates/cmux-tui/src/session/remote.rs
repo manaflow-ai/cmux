@@ -4996,7 +4996,13 @@ mod tests {
             let (session, _) = test_unleased_view_surface(7);
             session.set_clipboard_surface(Some(7));
             session.test_clipboard_output(7, "queued");
-            session.handle_line(json!({"event": event, "surface": 7, "data": ""}));
+            if event == "retire" {
+                session.retire_surface(7);
+            } else {
+                session.handle_line(
+                    json!({"event": event, "surface": 7, "scope": "surface", "data": ""}),
+                );
+            }
             assert_eq!(session.take_clipboard_write(7), None, "{event}");
             if matches!(event, "vt-state" | "resized") {
                 session.test_clipboard_output(7, "fresh");

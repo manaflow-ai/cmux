@@ -29,6 +29,27 @@ fn clipboard_write_ignores_replayed_escape_but_keeps_the_next_live_osc() {
     assert_eq!(term.write_live_output(b"Jj\x07\x1b]52;c;bmV3\x07", 1).as_deref(), Some("new"));
 }
 
+#[test]
+fn clipboard_write_discards_every_interrupted_prefix_but_not_the_next_copy() {
+    for end in [b"\x07".as_slice(), b"\x1b\\"] {
+        let copy = [b"\x1b]52;c;YWJj".as_slice(), end].concat();
+        for split in 1..copy.len() {
+            let mut term = Terminal::new(20, 4, 1000, Callbacks::default()).unwrap();
+            // Ghostty dispatches OSC at ESC, before the trailing backslash of ST.
+            // A change after dispatch must not cause a second copy.
+            let completed = copy[split - 1] == 0x1b && split > 1;
+            assert_eq!(
+                term.write_live_output(&copy[..split], 1).as_deref(),
+                completed.then_some("abc")
+            );
+            for byte in &copy[split..] {
+                assert_eq!(term.write_live_output(&[*byte], 2), None, "split at {split}");
+            }
+            assert_eq!(term.write_live_output(&copy, 2).as_deref(), Some("abc"));
+        }
+    }
+}
+
 fn snapshot_cells(term: &mut Terminal) -> Vec<Vec<Cell>> {
     let mut rs = RenderState::new().unwrap();
     rs.update(term).unwrap();
