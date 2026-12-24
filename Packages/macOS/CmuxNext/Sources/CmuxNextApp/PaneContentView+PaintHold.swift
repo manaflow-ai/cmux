@@ -21,13 +21,13 @@ extension InternalPageView: PaneFirstPaintGated, PanePaintHoldPagePlacing {
     }
 }
 
-/// Zero-copy reveal gate for a terminal whose target size/scale changed or whose volatile IOSurface
-/// was purged while parked: holds the outgoing tab up to 100 ms (0 ms when unchanged) while keyboard
-/// focus and keystrokes go straight to the incoming terminal.
+/// Zero-copy reveal gate for a terminal. One whose target size/scale changed or whose volatile IOSurface was purged
+/// while parked holds the outgoing tab up to 100 ms (0 ms when unchanged); one that has shown no frame yet holds it as
+/// a page that never painted does (`TerminalFirstFrame`). Keyboard focus and keystrokes go straight to the incoming terminal.
 extension TerminalHostView: PaneFirstPaintGated {
     public var awaitsFirstPaint: Bool { awaitsRevealPaint }
-    public var neverPainted: Bool { false }
-    public var paintHoldLimit: Duration? { .milliseconds(100) }
+    public var neverPainted: Bool { TerminalFirstFrame.awaits(self) }
+    public var paintHoldLimit: Duration? { neverPainted ? nil : .milliseconds(100) }
     public func whenFirstPainted(_ body: @escaping () -> Void) { whenRevealPainted(body) }
 }
 
