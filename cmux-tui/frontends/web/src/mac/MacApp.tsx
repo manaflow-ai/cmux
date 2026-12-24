@@ -256,7 +256,7 @@ export function MacApp() {
                 disabled={!workspace}
                 onClick={() => workspace && workspaceMenu(workspace.key)}
               >
-                {home ? m("chief") : workspace?.name}
+                {home ? m("chief") : workspace && (workspace.name || m("untitled"))}
               </button>
               <button type="button" aria-label={m("newWorkspace")} onClick={() => newMenu(true)}>
                 <Icon name="add" size={18} />

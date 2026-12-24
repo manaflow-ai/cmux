@@ -20,6 +20,7 @@ import {
   readMac,
   readWeb,
   signInUrl,
+  typedAsk,
 } from "./cloudState.mjs";
 
 const REQUEST_MS = 90_000;
@@ -47,6 +48,8 @@ export class CloudLink {
   #shells = new Map();
   /** Watched chats: key to the pages that show it. */
   #chats = new Map();
+  /** Chats that wait for a typed answer: key to the question's id. */
+  #questions = new Map();
   #login = null;
 
   /** `helper` is the program, `stateDir` this service's own folder, `macDir` where the Mac app keeps
@@ -244,7 +247,10 @@ export class CloudLink {
       if (t === "chat") return await this.#chat(watcher, place, message);
       if (t === "shut") return this.#shut(watcher, place);
       if (t === "say") {
-        const { agent } = this.#host.threads.get(tab) ?? {};
+        const { agent, state } = this.#host.threads.get(tab) ?? {};
+        const question = state === "waiting" ? this.#questions.get(tab) : null;
+        if (question)
+          return this.#send({ op: "answer", ...place, id: question, text: message.text, request: newKey() });
         return void (await this.#ask({ op: "send", ...place, id: newKey(), agent, text: message.text }));
       }
       if (t === "stop")
@@ -303,13 +309,15 @@ export class CloudLink {
       ...(before ? { before: Math.trunc(before / 2) } : {}),
     });
     const entries = page.entries ?? [];
+    const asks = openAsks(entries, page.thread);
+    if (!before) this.#questions.set(place.tab, typedAsk(asks));
     watcher.push({
       t: "page",
       surface,
       older: Boolean(before),
       events: chatRecords(entries),
       more: page.more === true,
-      session: { title: page.thread?.title, pendingPermissions: openAsks(entries, page.thread) },
+      session: { title: page.thread?.title, pendingPermissions: asks },
     });
   }
 
@@ -377,8 +385,10 @@ export class CloudLink {
     if (type === "event" && event.entry)
       for (const watcher of this.#chats.get(tab) ?? []) {
         for (const record of chatRecords([event.entry])) watcher.push({ t: "record", surface: handle(tab), record });
-        if (event.entry.kind === "approval" || event.entry.kind === "question")
-          watcher.push({ t: "ask", surface: handle(tab), request: askOf(event.entry) });
+        if (event.entry.kind !== "approval" && event.entry.kind !== "question") continue;
+        const request = askOf(event.entry);
+        this.#questions.set(tab, typedAsk([request]));
+        watcher.push({ t: "ask", surface: handle(tab), request });
       }
     this.#waiting.get(request)?.resolve(event);
   }

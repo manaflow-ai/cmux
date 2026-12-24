@@ -13,6 +13,7 @@ import {
   readMac,
   readWeb,
   signInUrl,
+  typedAsk,
   withCloud,
 } from "./cloudState.mjs";
 
@@ -154,6 +155,9 @@ describe("Cloud chats", () => {
       { permissionId: "b", title: "Run?\nrm x", options: [{ optionId: "yes", name: "yes" }] },
     ]);
     expect(openAsks(log, { state: "running", turn: "t1" })).toEqual([]);
+    expect(typedAsk(openAsks(log, { state: "waiting", turn: "t1" }))).toBeNull();
+    const open = [{ seq: 5, id: "c", turn: "t1", kind: "question", text: "Which port?" }];
+    expect(typedAsk(openAsks(open, { state: "waiting", turn: "t1" }))).toBe("c");
   });
 });
 

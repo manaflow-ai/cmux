@@ -295,6 +295,9 @@ export function askOf({ id, label, text: body, choices }) {
   return { permissionId: id, title, options: (choices ?? []).map((choice) => ({ optionId: choice, name: choice })) };
 }
 
+/** The open question that has no choices: the next typed message is its answer. */
+export const typedAsk = (asks) => asks.find(({ options }) => !options.length)?.permissionId ?? null;
+
 /** Text for a shell's input. A program that asked for it gets a paste marked as one; the marks
  * cannot come from the pasted text itself. */
 export function inputBytes(data, { paste, bracketed } = {}) {

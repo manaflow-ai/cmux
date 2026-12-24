@@ -90,6 +90,8 @@ export function MacChat({ session, surface, bar = false }: Props) {
   const send = () => {
     const text = draft.trim();
     if (!text) return;
+    // A question with no choices is answered by the message.
+    setAsks((current) => current.filter(({ options }) => options.length));
     atEnd.current = true;
     session.post({ t: "say", surface, text });
     setDraft("");

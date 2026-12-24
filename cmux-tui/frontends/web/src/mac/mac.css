@@ -656,6 +656,7 @@ main {
   border-radius: 12px;
   background: var(--lift);
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .chat-ask div {
   display: flex;
@@ -810,8 +811,8 @@ main {
   color: var(--quiet);
 }
 .agent-pick select {
-  height: 36px;
-  padding: 0 10px;
+  height: 44px;
+  padding: 0 12px;
   border: 0;
   border-radius: 10px;
   background: var(--lift);
