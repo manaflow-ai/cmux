@@ -126,7 +126,7 @@ The v2 additions use these shapes:
 
 | `t` | Fields | Direction |
 | --- | --- | --- |
-| `surface.open` | `id`, `geometry`, `appearance`, `focus`, `args` | cmux to helper |
+| `surface.open` | `id`, `geometry`, `appearance`, `focus`, `args`, `instance`, `link`, `temporary` (the last three optional; see [Tabs that last](#tabs-that-last)) | cmux to helper |
 | `surface.close` | `id`, `reason` (optional) | cmux to helper |
 | `surface` | `id`, `state`, `reason` (optional) | cmux to helper |
 | `surface.message` | `id`, `message` (a v1 message object) | both directions |
@@ -146,7 +146,7 @@ The v2 additions use these shapes:
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional), `links` (optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. `links: true`: cmux opens your web links (`link.open`, see [Links](#links)); without it, open them yourself. |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional), `links` (optional), `tabs` (optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. `links: true`: cmux opens your web links (`link.open`, see [Links](#links)); without it, open them yourself. `tabs: true`: cmux answers `tabs.check` (see [Tabs that last](#tabs-that-last)). |
 | `geometry` | `width`, `height`, `screenX`, `screenY`, `scale`, `fence` (optional) | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. With `fence`, put the new size on screen in the commit that carries fence `fence` (see [Resizing in step](#resizing-in-step)), then answer `resized`. |
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
@@ -162,6 +162,7 @@ The v2 additions use these shapes:
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
 | `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image), or for `remoteLayer.shot`. Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
 | `access` | `access`, `blocked`, `socket`, `cli`, `env`, `request`, `answer` (all but `access` optional) | Your access to cmux changed, or the answer to your `accessRequest` `request`: the fields of `hello.cmux` without `api`, replacing all of what you knew (see [Using cmux from a helper](#using-cmux-from-a-helper)). Not input: no `ack`. |
+| `tabs.status` | `id`, `tabs` (object) | The answer to your `tabs.check` `id`: each link you sent, with `open`, `reopenable`, `gone` or `unknown` (see [Tabs that last](#tabs-that-last)). Not input: no `ack`. |
 | `quit` | none | The pane is closing. cmux closes the socket right after sending it. |
 
 ### Helper to cmux
@@ -184,6 +185,7 @@ The v2 additions use these shapes:
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
 | `accessRequest` | `id`, `access` | Asks cmux to show the person its card for `access` (`see` or `control`). cmux answers with an `access` message whose `request` is `id` (see [Using cmux from a helper](#using-cmux-from-a-helper)). It asks and nothing more: no message of yours sets a level. |
 | `link.open` | `url`, `background` (optional) | Open `url` as a link clicked in your pane opens (see [Links](#links)). Only `http` and `https` links with a host; cmux skips any other. `background: true` opens a cmux browser tab without selecting it, as a Command-click does. No answer. |
+| `tabs.check` | `id`, `links` | Asks where the tabs behind `links` are; cmux answers `tabs.status` with the same `id` (see [Tabs that last](#tabs-that-last)). At most 1,000 links; the rest are answered `unknown`. |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
 
 ## Links
@@ -204,6 +206,54 @@ With the Swift SDK, use SwiftUI's `Link` and `openURL` in a view given to `Remot
 helper serving several panes, `RemoteLayerSurface(rootView:)`), or `helper.open(url)` / `surface.open(url)` from AppKit
 code, never `NSWorkspace.shared.open` for a web link: both send `link.open` when cmux
 opens links, and fall back to the system otherwise (see [Using the Swift SDK](#using-the-swift-sdk)).
+
+## Tabs that last
+
+A version 2 helper serves many panes, so each `surface.open` says which tab the pane is:
+
+- `instance` is the tab's id. It stays the same when the helper or cmux restarts, crashes or is updated, when the tab
+  moves, and when a closed tab comes back (Reopen Closed Tab, its link, Recently Closed). A new tab has a new one.
+- `link` is the tab's link (`cmux://tab/...`, or the same in this build of cmux's own scheme), for a person or another app to come back to it: it selects the tab, and
+  reopens it when it was closed. `remoteLayer.state` has it as `link`.
+- `temporary` comes instead of both when nothing should be kept: `preview` (a new build the person has not chosen to
+  use) or `incognito` (a tab of an incognito window). Don't open or save real data then. It is advice, not protection:
+  cmux does not stop a helper from reading or writing its own files.
+
+All three are left out for a version 1 helper, by an older cmux, and when the tab does not last (an ephemeral
+session). `id` names the surface on this connection only: never save under it.
+
+cmux keeps no data for a helper. Save your own, in your own files, under `instance`, and ask cmux when to delete it:
+
+```swift
+let helper = RemoteLayerHelper(name: "Notes") { open, cmux in
+    guard let tab = open.instance, let link = open.link else { return RemoteLayerSurface(view: NoteView(.empty)) }
+    return RemoteLayerSurface(view: NoteView(notes.load(tab) ?? Note(link: link)))  // saves to <folder>/<tab>.json
+}
+helper.cleanUpTabs(saved: { notes.links }, delete: { notes.delete($0) })
+```
+
+`tabs.check` asks where some tabs are, by their links, and `tabs.status` answers for each:
+
+| Status | Meaning |
+| --- | --- |
+| `open` | The tab is open, in any window. |
+| `reopenable` | Closed, and something can bring it back: Reopen Closed Tab (Cmd-Shift-T), Recently Closed, its link, or a stash or closed workspace that holds it. |
+| `gone` | Closed, and nothing can bring it back: it left Recently Closed (the person cleared it, or it passed that list's limits), and no stash holds it. Delete what you saved for it. |
+| `unknown` | cmux cannot tell. |
+
+**`unknown` never means `gone`: delete nothing on it.** It is the answer for a link of another cmux on the same Mac
+(stable, nightly and development builds each have their own tabs, and your files may be shared by all of them), for a
+tab cmux did not give this helper, while cmux's terminal daemon is starting or does not answer, for every link while the
+helper runs in Preview, and for a tab cmux has no record of. An older cmux (no `hello.tabs`) never answers.
+
+A tab can go while the helper is not running, so ask when cmux connects. `helper.cleanUpTabs(saved:delete:)` does: it
+asks at each connection and each time cmux opens a pane, and calls `delete` for `gone` alone. `helper.tabStatus(of:)`
+asks once, whenever you like. No message says that a tab went.
+
+```json
+{"t":"tabs.check","id":1,"links":["cmux://tab/tab_1f...","cmux://tab/tab_9c..."]}
+{"t":"tabs.status","id":1,"tabs":{"cmux://tab/tab_1f...":"open","cmux://tab/tab_9c...":"gone"}}
+```
 
 ## The context
 
@@ -376,7 +426,7 @@ cmux app call remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
 `title`, `pid`, `context_id`, `starts`, `exits`, `last_error`, `sent_seq`, `acked_seq`, `route`, `preview`, `preview_sealed`
 (whether the build in Preview is sealed; null when none is), and what the pane
 shows (text input, cursor, accessibility node count, focus, size, scale, dark). `store_tab` is the id `cmux tab`
-commands know the tab by (null for a tab only this app holds): `cmux tab STORE_TAB close` closes it, and they do not
+commands know the tab by (null for a tab only this app holds), `link` its `cmux://tab/` link (null without one): `cmux tab STORE_TAB close` closes it, and they do not
 take the key. Every `tab` parameter below takes either.
 
 The helpers the person added, and reading and driving panes:
@@ -399,7 +449,8 @@ The helpers the person added, and reading and driving panes:
 `event` (`click`, `drag`, `move`, `exit`, `scroll`, `magnify`, `rotate`, `swipe`, `smart_magnify`, `pressure`, `key`,
 `text`, `compose`, `edit`, `drop`) and its fields. `tab` may be left out when only one pane exists.
 
-A pane's route (`launch:PATH` or `attach:SOCKET`) is saved with the tab, so the pane comes back after cmux restarts.
+A pane's route (`launch:PATH`, or `attach:SOCKET`) is saved with the tab, with the arguments `args` gave it, so the pane comes back after cmux
+restarts as it was opened.
 
 A pane's tab shows its helper's app icon when the helper is an app: the app named by `path` (an `.app`, or the
 executable in its `Contents/MacOS`), or, for a helper reached by `socket`, the app whose code is listening there, as
@@ -448,7 +499,7 @@ can move without telling the pane), so anything the helper opens on input lands 
 | State | When | What the pane offers |
 | --- | --- | --- |
 | Empty | No helper was chosen. | "Choose Helper...", an open panel for an app or executable. |
-| Paused | The pane came back after cmux restarted. A stored route never starts a program by itself. | "Start NAME". |
+| Paused | The pane came back after cmux restarted, or its closed tab was reopened, and its helper is not running. A stored route never starts a program by itself. | "Start NAME". |
 | Starting | The helper was started or reached and hasn't sent `context` yet, or not yet a `resized` of the pane's size. Until it sends `ready`, it is starting, never not responding. | A spinner. |
 | Running | The first `context` arrived, and a `resized` of the pane's size (or 0.5 seconds passed without one). | The helper's picture. A non-fatal `error` shows as a banner over it. |
 | Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |
@@ -981,6 +1032,10 @@ Its "cmux" row shows the access to cmux the person gave it (see [Using cmux from
 Its notification row posts a notification with "Notify" (`helper.notify`), counts the badge up with "Badge +1"
 (`helper.setBadge`) and takes it off with "Clear Badge" (`helper.clearBadge`), and logs each.
 
+Each pane keeps its presses, checkbox, slider and text in the sample's own folder
+(`~/Library/Application Support/cmux-helper-sample/tabs/<tab id>.json`), and the sample deletes the files of tabs that
+are `gone` (see [Tabs that last](#tabs-that-last)); its lifecycle log says each one.
+
 It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
 the other controls:
 
@@ -1053,6 +1108,8 @@ SDK does, and what that asks of your app:
 | Drag data | The first pasteboard item only; non-text data about 4 MiB in total |
 | Custom cursor image | A PNG of 256 x 256 points and 512 x 512 pixels (256 points at 2x), 2 MiB, else the arrow |
 | Snapshot picture | A PNG of the pane's size in pixels (its size in points at its screen's scale), 3 MiB, else none |
+| Links in one `tabs.check` | 1,000; the rest are answered `unknown` |
+| Tabs of one helper cmux answers for | The newest 2,000 it was given; an older one is `unknown` |
 | Accessibility tree (SDK) | 2,000 nodes |
 | Accessibility tree cmux mirrors | 5,000 nodes; the rest of a larger tree is cut |
 | Panes per listening helper (SDK) | One at a time |

@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: fb4e03ef3a5a0d7a1bdc9e96579b415024b2ba69f21495908ee685e1f7533172
+// app-ffi-pin-checksum: f3cc470311e55f351ab7830518a472f999791b121f0a875effbe01784a7cf079
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -724,13 +724,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextHistoryPages",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowserAutomation",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextHistory",
                 "CmuxNextPages",
                 "CmuxNextSettings",
-                "CmuxNextStash",
                 "CmuxNextWakeups",
             ],
             resources: [
@@ -1441,7 +1439,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextAgentCursor",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextAgentCursorVisibility",
-                "CmuxNextDesign",
                 .product(name: "CmuxAgentCursor", package: "CmuxAgentCursor"),
                 .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
             ],
@@ -2165,6 +2162,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextControl",
+                "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextRemoteLayerPane",
                 "CmuxNextSettings",

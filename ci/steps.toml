@@ -1463,11 +1463,15 @@ about = "the CI artifact transport's and fallback's Python tests (node product c
 inputs = [
   ".github/workflows/ci.yml",
   ".github/workflows/ci-macos.yml",
+  ".github/workflows/nightly.yml",
   "workers/ci-artifacts/**",
+  "scripts/ci/_vendor/**",
+  "scripts/ci/ci_process_tree.py",
   "scripts/ci/restore-r2-artifact.py",
   "scripts/ci/parallel_artifact_download.py",
   "scripts/ci/deadline_http.py",
   "tests/test_ci_parallel_artifact_transport.py",
+  "tests/test-execution.d/ci.toml",
   "scripts/ci/node_product_cache.py",
   "docs/ci/node-product-cache-maintenance.md",
   "scripts/ci/peer_product_source.py",
@@ -1482,6 +1486,7 @@ inputs = [
   "tests/test_ci_r2_artifact.py",
   ".github/actions/download-test-product/action.yml",
   "scripts/ci/measure-r2-artifact-run.py",
+  "tests/fleet_test_host.py",
   "tests/git_fixture_env.py",
 ]
 ignore = ["**/*.md"]
@@ -5409,6 +5414,7 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-next-ios/scripts/**", "cmux-next-ios/backend/**",
           "!cmux-next-ios/scripts/instant_perf_table.py", "!cmux-next-ios/scripts/generate-launch-mark.swift",
           "!cmux-next-ios/scripts/check-notification-extension.sh", "!cmux-next-ios/scripts/check-production-binary.sh",
+          "!cmux-next-ios/scripts/kit_recheck_alone.py",
           "!cmux-next-ios/CmuxMobileKit/**/Resources/**",
           "!Packages/Shared/**/Resources/**", "!Packages/iOS/**/Resources/**",
           # A Rust crate's tests/, benches/ and examples/ sources are their own Cargo targets: the FFI's release build
@@ -5452,7 +5458,8 @@ python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 
   --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests || status=1
 CMUX_KIT_MEASURED_ALONE=1 python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
   swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests \
-  --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats || status=1
+  --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats \
+  --filter ChatLongTurnMiddleLiveTests --filter ChatOlderPageReconnectLiveTests || status=1
 exit $status
 '''
 
@@ -5554,6 +5561,7 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-next-ios/scripts/**", "cmux-next-ios/backend/**",
           "!cmux-next-ios/scripts/instant_perf_table.py", "!cmux-next-ios/scripts/generate-launch-mark.swift",
           "!cmux-next-ios/scripts/check-notification-extension.sh", "!cmux-next-ios/scripts/check-production-binary.sh",
+          "!cmux-next-ios/scripts/kit_recheck_alone.py",
           "!cmux-next-ios/CmuxMobileKit/**/Resources/**",
           "!Packages/Shared/**/Resources/**", "!Packages/iOS/**/Resources/**",
           # A Rust crate's tests/, benches/ and examples/ sources are their own Cargo targets: the FFI's release build
@@ -5613,7 +5621,12 @@ mac_start=$(date +%s)
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
 rm -rf "$bundle"
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# Swift Testing starts every test at once unless capped: uncapped, about 6,400 tests shared one main thread and the
+# waits, time limits and frame budgets failed a different set each run (run 51192632146: 13 failed tests, then 6). The
+# width is the cores, as every other kit run caps it (tests/test_ci_kit_test_width.py).
+(cd cmux-next-ios/CmuxMobileKit && \
+  TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") || sim=$?
 mac_seconds=$(( $(date +%s) - mac_start ))
@@ -5647,7 +5660,18 @@ measured=0
   xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet) || measured=$?
-(( sim )) || sim=$measured
+# A failed test runs once more with nothing beside it: one that passes alone was failed by a neighbour in the shared
+# process and is named in a warning; one that fails alone, a crash, a time out or a test that never ran stays red.
+if (( sim || measured )); then
+  recheck=0
+  (cd cmux-next-ios/CmuxMobileKit && python3 -I ../scripts/kit_recheck_alone.py \
+    --result "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-recheck" --timeout 600 --summary "${GITHUB_STEP_SUMMARY:-/dev/null}" \
+    --failed "$sim" "$bundle" --measured "$measured" "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-measured.xcresult" -- \
+    xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+    -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
+    CODE_SIGNING_ALLOWED=NO -quiet) || recheck=$?
+  if (( recheck )); then (( sim )) || sim=$measured; else sim=0; fi
+fi
 if [[ "$mode" == shadow && -f "$pool_dir/submitted" ]]; then
   # Advisory: the pool started before the swift tests, so a short wait is enough; its verdict never fails the step.
   pool="$(CMUX_IOS_SIM_POOL_DIR="$pool_dir" CMUX_IOS_SIM_POOL_WAIT=300 bash scripts/ci/ios-sim-pool.sh collect 2>/dev/null)"
@@ -5707,7 +5731,9 @@ mkdir -p "$out"
 bash scripts/ci/ios_link_ffi.sh 4
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 # Not -quiet: the report reads each test's result and its MATRIX lines.
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+(cd cmux-next-ios/CmuxMobileKit && \
+  TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO \
   -only-testing:CmuxMobileLiveTests/ConnectivityMatrixTests \

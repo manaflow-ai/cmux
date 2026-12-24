@@ -167,8 +167,7 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     /// it was, and a day shown as a time would read as the evening before west of UTC; an
     /// appcast time of exactly 00:00:00 only falls back to its day.
     static func instant(_ date: Date) -> String? {
-        let formatter = ISO8601DateFormatter()
-        let text = formatter.string(from: date)
+        let text = date.formatted(.iso8601)
         return text.hasSuffix("T00:00:00Z") ? nil : text
     }
 
