@@ -21,7 +21,7 @@ public nonisolated struct CLIRunOutput: Sendable {
 /// last line.
 @MainActor
 public struct CLIRowToast: Sendable {
-    public typealias CLIRunner = @Sendable (_ cli: URL, _ arguments: [String], _ timeout: Duration) async -> CLIRunOutput?
+    public typealias CLIRunner = @MainActor @Sendable (_ cli: URL, _ arguments: [String], _ timeout: Duration) async -> CLIRunOutput?
 
     private let id: String
     private let category: String
