@@ -39,6 +39,28 @@ struct SplitBrowserFailureTests {
         }
     }
 
+    /// A person's browser tab that cannot open says so where refusals show, once, in the person's words: it was only
+    /// logged, so Open as Page and a new tab just did nothing. `placed`: the open whose caller moves the tab (no
+    /// stand-in); else the stand-in shows and goes again.
+    @Test(arguments: [false, true])
+    func aPersonsFailedOpenShowsARefusal(placed: Bool) async throws {
+        try await PinnedPageTests.withApp { services, _ in
+            services.cache.browserTabs.create = { _, _, _, _, _, _, _, _ in throw Refused() }
+            let model = try #require(services.daemon.store.workspaces.first?.screens.first?.panes.first)
+            let controller = try #require(services.paneController(for: model)), tabs = model.tabs.count
+            var shown: [String] = []
+            let earlier = services.registry.refusalObserver
+            services.registry.refusalObserver = { reason, quiet in if !quiet { shown.append(reason) }; earlier?(reason, quiet) }
+            var made = false
+            #expect(controller.newBrowserTab(url: URL(string: "about:blank"), engine: "webkit", background: placed, placementOwner: placed,
+                                             then: placed ? { _ in made = true } : nil))
+            try await PasswordManagerRouteTests.until({ !shown.isEmpty }, report: { "the failed open showed nothing" })
+            #expect(shown.count == 1, "the failure shows more than once: \(shown)")
+            #expect(!shown.contains { $0.contains("new-frontend-browser-tab") || $0.contains("the test refused") }, "daemon text reached the person: \(shown)")
+            #expect(!made && model.tabs.count == tabs, "a refused open left its tab")
+        }
+    }
+
     /// Leo 2026-11-03: "it's so slow to open and close ... we nede to be at least as fast". Split Browser
     /// Right made its tab in the source pane and then moved it (`daemonEcho`: nothing showed until two daemon
     /// replies). Where the daemon serves `frontend-browser-tab-split-v1`, the split and its browser stand-in
