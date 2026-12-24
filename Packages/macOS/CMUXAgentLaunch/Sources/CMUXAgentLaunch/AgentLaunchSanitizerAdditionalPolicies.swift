@@ -40,6 +40,7 @@ extension AgentLaunchSanitizer {
             "--plugin-dir",
             "--prompt",
             "-p",
+            "-r",
             "--reasoning-effort",
             "--resume",
             "--secret-env-vars",
@@ -58,6 +59,7 @@ extension AgentLaunchSanitizer {
             "--deny-url",
             "--excluded-tools",
             "--mouse",
+            "-r",
             "--resume",
             "--secret-env-vars",
             "--share"
@@ -92,6 +94,7 @@ extension AgentLaunchSanitizer {
             "--continue",
             "--interactive",
             "-i",
+            "-r",
             "--resume",
             "--session-id"
         ],
@@ -99,6 +102,7 @@ extension AgentLaunchSanitizer {
             "--connect=",
             "--interactive=",
             "-i=",
+            "-r=",
             "--resume=",
             "--session-id="
         ],
