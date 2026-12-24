@@ -321,7 +321,7 @@ impl Hub {
             terminal: terminal.map(|pid| driver(pid, root.clone())),
             owner: owner.map(|pid| driver(pid, root)),
             queued: Vec::new(),
-            unshown: Vec::new(),
+            unshown: std::collections::VecDeque::new(),
         };
         session.meta.lock().unwrap_or_else(|e| e.into_inner()).watching = Some(watching);
         self.save_meta(session);
