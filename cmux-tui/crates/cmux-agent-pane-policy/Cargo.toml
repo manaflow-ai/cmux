@@ -17,7 +17,7 @@ workspace = true
 cmux-unix-socket = { path = "../cmux-unix-socket" }
 serde.workspace = true
 serde_json.workspace = true
-regex.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 # The digest a gesture ticket binds a question's answers by (src/canonical.rs).
 sha2.workspace = true
 unicode-normalization.workspace = true

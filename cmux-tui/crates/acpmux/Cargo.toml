@@ -414,7 +414,7 @@ turmoil = "0.7.2"
 cmux-relay = { path = "../cmux-relay" }
 # hub/turn_attestation_tests.rs mocks `cmux_server::pairing::Transport`.
 cmux-server = { path = "../cmux-server" }
-axum.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 # The Remote and Cloud fault harness (tests/rc_faults.rs: disk-full mid-turn).
 cmux-fault.workspace = true
 # The one chat send queue the send bench's attachment leg sends through (tests/mobile_link_conditions.rs).
