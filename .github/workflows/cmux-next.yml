@@ -4974,8 +4974,7 @@ jobs:
         run: |
           home="$RUNNER_TEMP/acpmux-home"
           rm -rf "$home" && mkdir -m 700 "$home"
-          echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
-          echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
+          printf 'ACPMUX_HOME=%s\nACPMUX_SOCKET=\nGIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=safe.directory\nGIT_CONFIG_VALUE_0=%s\n' "$home" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
       - name: Install checkout tools
         # Why: 2026-12-11-apt-dpkg-lock.md
         timeout-minutes: 12
@@ -5014,9 +5013,6 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
-      - name: Trust workspace
-        run: |
-          printf 'GIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=safe.directory\nGIT_CONFIG_VALUE_0=%s\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Can this runner export?
