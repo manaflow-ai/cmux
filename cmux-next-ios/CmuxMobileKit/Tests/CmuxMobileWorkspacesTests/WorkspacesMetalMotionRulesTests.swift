@@ -160,7 +160,7 @@ import UIKit
         #expect(frame.maxY <= host.list.bounds.height + 1, "the row is on screen then: \(frame)")
     }
 
-    @Test func revealFlashesThePressFillAndFadesIt() throws {
+    @Test func revealFlashesThePressFillAndFadesIt() async throws {
         let host = try host(rows: 200)
         defer { host.window.isHidden = true }
         let id = WorkspacesListModel.rowID("w150")
@@ -168,12 +168,18 @@ import UIKit
         let deadline = Date().addingTimeInterval(3)
         while host.controller.revealedFill == nil, Date() < deadline { turn() }
         let fill = try #require(host.controller.revealedFill)
-        #expect(fill.backgroundColor == CmuxMobileTheme.standard.colors.fillPressed.uiColor)
+        // The token's colour, as resolved where the fill is: each `uiColor` is a new dynamic colour, and two of them
+        // are never equal as objects.
+        let traits = fill.traitCollection
+        #expect(fill.backgroundColor?.resolvedColor(with: traits)
+            == CmuxMobileTheme.standard.colors.fillPressed.uiColor.resolvedColor(with: traits))
         let row = try #require(host.controller.rowFrame(id, in: host.list.scrollView))
         #expect(abs(fill.frame.midY - row.midY) < 12, "over the revealed row: \(fill.frame) \(row)")
-        // It fades (held 0.4 s, then 1.2 s), and is gone after.
+        // It fades (held 0.4 s, then 1.2 s), and is gone after. The fade's completion is a main-queue block, which a
+        // nested run loop inside this main-actor test never runs (the main queue does not drain inside its own job):
+        // the test lets the main actor go.
         #expect(fill.layer.animationKeys()?.isEmpty == false)
-        turn(1.8)
+        try await Task.sleep(for: .milliseconds(1800))
         #expect(fill.superview == nil)
     }
 }

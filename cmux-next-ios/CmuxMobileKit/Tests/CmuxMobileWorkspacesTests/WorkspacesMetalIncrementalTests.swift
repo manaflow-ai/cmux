@@ -1,4 +1,5 @@
 #if os(iOS)
+@preconcurrency import CmuxMetalList
 @preconcurrency import CmuxMetalListCore
 import CmuxMobileModel
 import Foundation
@@ -45,6 +46,15 @@ import UIKit
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
     }
 
+    /// Turns until the list has drawn the frame it owes: the mount's first frame at the list's size, which lays out the
+    /// rows on screen. The list gets its size in the layout after the update, and a single 20 ms turn could end before
+    /// the frame that follows: the renamed row's update then drew that frame and laid out all 28 rows on screen (the
+    /// kit run at f56475fc, argument 2), where the update itself laid out one.
+    private func settle(_ host: Host) {
+        let deadline = Date().addingTimeInterval(1)
+        repeat { turn() } while host.controller.list?.surface.wantsFrame == true && Date() < deadline
+    }
+
     /// What one update cost the presenter and the engine.
     struct Cost: Equatable {
         var converted = 0, updated = 0, estimated = 0, laidOut = 0, applied = 0
@@ -78,7 +88,7 @@ import UIKit
         let first = cost(host) {
             host.controller.update(model: WorkspacesApplyPerFrameTests.model(1000, version: 1), actions: host.actions,
                                    animated: false, membershipKey: 0)
-            turn()
+            settle(host)
         }
         #expect(first.converted + host.controller.snapshots.pending.count == 1000)
         #expect(first.converted < 200, "rows converted at the mount: \(first.converted)")

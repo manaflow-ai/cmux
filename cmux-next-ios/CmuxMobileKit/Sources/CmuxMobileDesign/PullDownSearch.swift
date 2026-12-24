@@ -72,12 +72,18 @@ public enum PullDownSearchLists {
     private static let settling = NSMapTable<UIScrollView, NSNumber>.weakToStrongObjects()
 
     /// A list that draws on its own display link calls this from its offset's observer: once the drawer of a tuck in
-    /// flight has collapsed, the list settles on its new top at once. Returns whether it settled (the list then draws
-    /// that frame with the turn's commit, beside the collapsed drawer).
+    /// flight has collapsed and the list rests past its new top, the list settles on that top at once. Returns whether
+    /// it settled (the list then draws that frame with the turn's commit, beside the collapsed drawer).
+    ///
+    /// The collapse's new inset tells the offset's observers first, the offset unchanged and already at the new top
+    /// (a scroll view's `setContentInset:` sets its offset again), and only then does the content move past it. The
+    /// settle went on that first call, a move too early: the list stayed 54 pt past its top (offset -62 against a top
+    /// of 116, `WorkspacesMetalTuckTests` in the kit run at f56475fc).
     @discardableResult
     public static func offsetChanged(_ scroll: UIScrollView) -> Bool {
         guard let below = settling.object(forKey: scroll),
-              Double(scroll.adjustedContentInset.top) < below.doubleValue else { return false }
+              Double(scroll.adjustedContentInset.top) < below.doubleValue,
+              scroll.contentOffset.y > -scroll.adjustedContentInset.top + 0.5 else { return false }
         settling.removeObject(forKey: scroll)
         scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
         return true

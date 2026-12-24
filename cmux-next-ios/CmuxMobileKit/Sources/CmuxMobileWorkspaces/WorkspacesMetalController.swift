@@ -211,6 +211,7 @@ final class WorkspacesMetalController: NSObject {
         self.container = container
         container.accessibilityIdentifier = "workspaces.metal"
         presenter.hostsSpinners = true
+        presenter.pendingSpoken = { [weak self] id in self?.spokenContent(id) }
         guard let list = MetalListView(presenter: presenter, motion: Self.motion,
                                        pipelines: shaders?.pipelines ?? ListPipelineCache()) else {
             metalListLog.error("no Metal device: the Metal Workspaces list draws nothing")
@@ -652,7 +653,7 @@ final class WorkspacesMetalController: NSObject {
             // cells whose items changed). Measuring a SwiftUI view again is most of a whole update's time.
             if hosted[id] != nil, hostedItems[id] == item, hostedWidth == width, width > 0,
                hostedTextSize == list.traitCollection.preferredContentSizeCategory { continue }
-            let view = actions.content(id, item)
+            let view = Self.sized(actions.content(id, item), list.traitCollection.preferredContentSizeCategory)
             let host: UIHostingController<AnyView>
             if let known = hosted[id] {
                 host = known

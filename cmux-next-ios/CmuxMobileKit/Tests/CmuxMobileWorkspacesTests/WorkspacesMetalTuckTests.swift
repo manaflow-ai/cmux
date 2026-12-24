@@ -82,7 +82,7 @@ import UIKit
         #expect(scroll.settles == 1)
     }
 
-    @Test func aCollectionViewKeepsItsTuckAsItWas() {
+    @Test func aCollectionViewKeepsItsTuckAsItWas() async throws {
         let scroll = DrawerCollection(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
         let window = shown(scroll)
         defer { window.isHidden = true }
@@ -91,18 +91,23 @@ import UIKit
         // The UIKit list's path is unchanged: its settle comes a turn later, before its commit draws.
         #expect(scroll.contentOffset.y == -Self.openTop + Self.field)
         window.layoutIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // The settle is a main-queue block (`DispatchQueue.main.async`). This test runs as a main-actor job on the main
+        // queue, which does not drain inside its own job: a nested run loop never ran the block, and the list stayed
+        // at -62 (the kit run at f56475fc). Sleeping lets the main queue run it.
+        try await Task.sleep(for: .milliseconds(50))
         #expect(scroll.contentOffset.y == -(Self.openTop - Self.field))
     }
 
-    @Test func aDrawerThatDoesNotCollapseAtOnceSettlesAsBefore() {
+    @Test func aDrawerThatDoesNotCollapseAtOnceSettlesAsBefore() async throws {
         // No navigation bar collapses it in this turn: the list keeps the field's offset and settles a turn later.
         let scroll = UIScrollView()
         let window = shown(scroll)
         defer { window.isHidden = true }
         PullDownSearchLists.tuck(scroll, field: Self.field)
         #expect(scroll.contentOffset.y == -Self.openTop + Self.field)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // The settle is a main-queue block, which a nested run loop inside this main-actor test never runs: the test
+        // lets the main actor go for it.
+        try await Task.sleep(for: .milliseconds(50))
         #expect(scroll.contentOffset.y == -Self.openTop)
     }
 }

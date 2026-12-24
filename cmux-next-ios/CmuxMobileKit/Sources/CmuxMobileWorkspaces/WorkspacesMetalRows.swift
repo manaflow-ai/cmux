@@ -433,9 +433,18 @@ final class WorkspacesMetalSnapshotBuilder {
             titleInk: status == .offline ? .label3 : archived ? .label2 : .label,
             glyphOpacity: glyphOpacity, lineOpacity: status == .offline ? 0.6 : glyphOpacity,
             isStale: model.isStale, compact: model.compact)
+        return spokenContent(model, body: .row(row), spacing: spacing, now: now)
+    }
+
+    /// A workspace row's content with what VoiceOver reads of it (`WorkspaceListRow`): its words, hint, actions and
+    /// identifier around `body`. A converted row's (`rowContent`) and a `pending` row's when VoiceOver asks
+    /// (`WorkspacesMetalController.spokenContent`) alike.
+    static func spokenContent(_ model: WorkspaceRowModel, body: WorkspacesMetalContent.Body, spacing: Double,
+                              now: Date) -> WorkspacesMetalContent {
+        let ws = model.workspace
         return WorkspacesMetalContent(
-            body: .row(row), spacingAbove: spacing,
-            label: WorkspaceRow.spoken(ws, status: status, macName: model.macName, now: now),
+            body: body, spacingAbove: spacing,
+            label: WorkspaceRow.spoken(ws, status: model.status, macName: model.macName, now: now),
             value: nil, hint: model.offlineMacName.map { "\($0) is offline" }, actions: WorkspacesMetalActionName.rowActions(model),
             isHeading: false, identifier: "workspace.row.\(ws.id)")
     }

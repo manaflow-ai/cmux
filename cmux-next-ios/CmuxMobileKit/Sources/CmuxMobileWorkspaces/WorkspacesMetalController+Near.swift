@@ -30,5 +30,14 @@ extension WorkspacesMetalController {
         guard !rows.isEmpty else { return }
         if !timed("ws.metal.update", { list.update(rows: rows, animated: false) }) { show(animated: false) }
     }
+
+    /// What VoiceOver reads of a row held `pending` (`WorkspacesMetalPresenter.pendingSpoken`): its words, hint,
+    /// actions and identifier, made when VoiceOver asks and not kept (the row still converts for drawing when it comes
+    /// near), so every row of the list is a VoiceOver element, drawn or not.
+    func spokenContent(_ id: String) -> WorkspacesMetalContent? {
+        guard case let .row(model)? = items[id] else { return nil }
+        return WorkspacesMetalSnapshotBuilder.spokenContent(model, body: .pending(showsLine: false), spacing: 0,
+                                                           now: SurfaceMinuteClock.workspaces.now)
+    }
 }
 #endif

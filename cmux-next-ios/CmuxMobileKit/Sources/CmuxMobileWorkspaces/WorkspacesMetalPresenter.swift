@@ -39,6 +39,11 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     /// invisible mark tagged `spinnerTag` where the dots go, names its shimmering line `shimmerName`, and draws
     /// nothing timed. Set before the first layout.
     var hostsSpinners = false
+    /// What VoiceOver reads of a `pending` row (a workspace row away from the screen, not converted yet), by its id:
+    /// the host converts its words when VoiceOver asks (`WorkspacesMetalController.spokenContent`). A pending row read as
+    /// nothing, so only the rows converted at the mount were VoiceOver elements (118 of 200), where every cell of the
+    /// UICollectionView list is reachable. VoiceOver asks on the main thread.
+    var pendingSpoken: (@MainActor (String) -> WorkspacesMetalContent?)?
     static var spinnerTag: ListTag { "spinner" }
     static var shimmerName: String { "shimmer" }
 
@@ -179,7 +184,11 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     }
 
     func accessibility(for row: ListRow) -> ListRowAccessibility {
-        guard let content = row.content(as: WorkspacesMetalContent.self) else { return ListRowAccessibility(label: row.id) }
+        guard var content = row.content(as: WorkspacesMetalContent.self) else { return ListRowAccessibility(label: row.id) }
+        if case .pending = content.body, Thread.isMainThread, let spoken = pendingSpoken,
+           let words = MainActor.assumeIsolated({ spoken(row.id) }) {
+            content = words
+        }
         var info = ListRowAccessibility(label: content.label, value: content.value, hint: content.hint, actions: content.actions,
                                         isHeading: content.isHeading)
         info.identifier = content.identifier
