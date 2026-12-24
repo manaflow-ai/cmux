@@ -9,6 +9,7 @@
 // long dashboard mounts only the lines near the viewport (useDashboardWindow, over the page's own
 // scroll), each row is a memoized CiRow that draws again only when its own jobs change, and the
 // clock's tick redraws only the rows with a running job.
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import {
   defaultRangeExtractor,
   measureElement,
@@ -72,10 +73,7 @@ function useClock(now: () => number, running: boolean): number {
   useEffect(() => {
     if (!running) return;
     setAt(now());
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") setAt(now());
-    }, 1000);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => setAt(now()), 1000);
   }, [now, running]);
   return at;
 }

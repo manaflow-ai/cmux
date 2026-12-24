@@ -232,22 +232,28 @@ function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): 
     const view = box.ownerDocument.defaultView;
     if (!view?.ResizeObserver) return;
     // Everything that can throw runs before the observers exist, so the cleanup below always owns them.
-    const stops = new Set<() => void>();
-    const watched = new Set<Element>([box]);
-    stops.add(observeElementResize(box, measure));
+    const stops = new Map<Element, () => void>();
     const watchNode = (node: Element | null) => {
-      if (!node || watched.has(node)) return;
-      watched.add(node);
-      stops.add(observeElementResize(node, measure));
+      if (!node || stops.has(node)) return;
+      stops.set(node, observeElementResize(node, measure));
     };
+    watchNode(box);
     watchNode(box.querySelector(".cv-shell__output"));
     const changed = new view.MutationObserver(() => {
-      watchNode(box.querySelector(".cv-shell__output"));
+      const output = box.querySelector(".cv-shell__output");
+      for (const [el, stop] of stops) {
+        if (el !== box && el !== output) {
+          stop();
+          stops.delete(el);
+        }
+      }
+      watchNode(output);
       measure();
     });
     changed.observe(box, { childList: true });
     return () => {
-      for (const stop of stops) stop();
+      for (const stop of stops.values()) stop();
+      stops.clear();
       changed.disconnect();
     };
   }, [ref, watching]);
@@ -264,7 +270,7 @@ function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): 
 function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, following: boolean) {
   const away = useRef(false);
   const watch = useRef<{
-    onResize: () => void;
+    onResize: () => (() => void) | undefined;
     stopBox: () => void;
     output: Element | null;
     stopOutput: (() => void) | null;
@@ -279,7 +285,11 @@ function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, foll
     const view = box.ownerDocument.defaultView;
     if (view?.ResizeObserver) {
       const onResize = () => {
-        if (!away.current) box.scrollTop = box.scrollHeight;
+        if (away.current) return undefined;
+        const nextTop = box.scrollHeight;
+        return () => {
+          if (!away.current) box.scrollTop = nextTop;
+        };
       };
       watch.current = {
         onResize,
