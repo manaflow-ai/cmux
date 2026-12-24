@@ -146,6 +146,12 @@ final class Client {
             guard let e else { return ["error": "no element"] }
             let t = now(), r = AXUIElementPerformAction(e, (q["name"] as? String ?? "AXPress") as CFString)
             return ["err": r.rawValue, "ms": now() - t]
+        case "attraction":  // an action on the element an attribute of this one names (the window's AXZoomButton, which has no frame to click)
+            guard let e else { return ["error": "no element"] }
+            let v = get(e, q["attr"] as? String ?? "AXZoomButton").1
+            guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return ["error": "no element in that attribute"] }
+            let t = now(), r = AXUIElementPerformAction(v as! AXUIElement, (q["name"] as? String ?? "AXPress") as CFString)
+            return ["err": r.rawValue, "ms": now() - t]
         case "set":
             guard let e else { return ["error": "no element"] }
             var v = q["value"] as CFTypeRef? ?? NSNull()
