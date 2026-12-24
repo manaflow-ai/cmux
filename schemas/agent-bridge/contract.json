@@ -200,6 +200,7 @@
     "pane.setComposerRing": "pane.setComposerRing",
     "pane.setDictationSource": "pane.setDictationSource",
     "pane.setDisplay": "pane.setDisplay",
+    "pane.setFollowUpMode": "pane.setFollowUpMode",
     "pane.setQuickActions": "pane.setQuickActions",
     "pane.setRemoteControl": "pane.setRemoteControl",
     "pane.setScrollToBottomOnSend": "pane.setScrollToBottomOnSend",

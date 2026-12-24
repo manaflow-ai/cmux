@@ -1,0 +1,121 @@
+# Compile-check the app's C ABI Cargo workspace (cmux-tui/crates/cmux-app-ffi) on Linux so
+# changes to its crates or path dependencies cannot break the pool image build.
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/pool-build-path.yml
+# so landing gates and base Linux runs execute it through the step table.
+[step.pool-build-path]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 900
+title = "app FFI workspace compiles (pool build path)"
+about = "cargo check --locked --workspace --all-targets in cmux-tui/crates/cmux-app-ffi"
+needs = ["rust"]
+# reads_diff = false: pure cargo check on the cmux-app-ffi workspace tree, never the diff.
+reads_diff = false
+ignore = ["cmux-tui/crates/**/*.md"]
+inputs = [
+  "ci/steps.d/pool-build-path.toml",
+  "cmux-tui/bindings/rust/**",
+  "cmux-tui/crates/acpmux-client/**",
+  "cmux-tui/crates/acpmux-list-types/**",
+  "cmux-tui/crates/cmux-acpmux-remote-wire/**",
+  "cmux-tui/crates/cmux-action-catalog/**",
+  "cmux-tui/crates/cmux-agent-pane-policy/**",
+  "cmux-tui/crates/cmux-app-closed-tabs/**",
+  "cmux-tui/crates/cmux-app-feed/**",
+  "cmux-tui/crates/cmux-app-ffi/**",
+  "cmux-tui/crates/cmux-app-host/**",
+  "cmux-tui/crates/cmux-app-workspace-creation/**",
+  "cmux-tui/crates/cmux-background-ready/**",
+  "cmux-tui/crates/cmux-bookmarks-core/**",
+  "cmux-tui/crates/cmux-browser-rules/**",
+  "cmux-tui/crates/cmux-build-space/**",
+  "cmux-tui/crates/cmux-chat-markdown/**",
+  "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-cloud-disk/**",
+  "cmux-tui/crates/cmux-cloud-environment/**",
+  "cmux-tui/crates/cmux-cloud-handlers/**",
+  "cmux-tui/crates/cmux-cloud-machine/**",
+  "cmux-tui/crates/cmux-cloud-start-core/**",
+  "cmux-tui/crates/cmux-config/**",
+  "cmux-tui/crates/cmux-cookie-sync/**",
+  "cmux-tui/crates/cmux-daemon-conn-core/**",
+  "cmux-tui/crates/cmux-daemon-launch-core/**",
+  "cmux-tui/crates/cmux-deadline/**",
+  "cmux-tui/crates/cmux-design-core/**",
+  "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-embed/**",
+  "cmux-tui/crates/cmux-embed-macros/**",
+  "cmux-tui/crates/cmux-error-journal/**",
+  "cmux-tui/crates/cmux-feed-push-core/**",
+  "cmux-tui/crates/cmux-felt/**",
+  "cmux-tui/crates/cmux-focus-core/**",
+  "cmux-tui/crates/cmux-health-core/**",
+  "cmux-tui/crates/cmux-home-rules/**",
+  "cmux-tui/crates/cmux-imessage/**",
+  "cmux-tui/crates/cmux-interactivity/**",
+  "cmux-tui/crates/cmux-json/**",
+  "cmux-tui/crates/cmux-keymap/**",
+  "cmux-tui/crates/cmux-launch-draft/**",
+  "cmux-tui/crates/cmux-launch-image/**",
+  "cmux-tui/crates/cmux-launch-record/**",
+  "cmux-tui/crates/cmux-launch-shell/**",
+  "cmux-tui/crates/cmux-layout-cache/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
+  "cmux-tui/crates/cmux-layout-reducer-ffi/**",
+  "cmux-tui/crates/cmux-lifeline/**",
+  "cmux-tui/crates/cmux-local-auth/**",
+  "cmux-tui/crates/cmux-message-preview/**",
+  "cmux-tui/crates/cmux-mobile-host-core/**",
+  "cmux-tui/crates/cmux-motion/**",
+  "cmux-tui/crates/cmux-palette-ranker/**",
+  "cmux-tui/crates/cmux-pane-pictures/**",
+  "cmux-tui/crates/cmux-phone-core/**",
+  "cmux-tui/crates/cmux-process/**",
+  "cmux-tui/crates/cmux-rd-core/**",
+  "cmux-tui/crates/cmux-rd-engine/**",
+  "cmux-tui/crates/cmux-rd-ffi/**",
+  "cmux-tui/crates/cmux-rd-proto/**",
+  "cmux-tui/crates/cmux-rd-screen/**",
+  "cmux-tui/crates/cmux-remote-browser/**",
+  "cmux-tui/crates/cmux-rollout/**",
+  "cmux-tui/crates/cmux-scope/**",
+  "cmux-tui/crates/cmux-screen-stream/**",
+  "cmux-tui/crates/cmux-screenshots/**",
+  "cmux-tui/crates/cmux-sdk-ffi/**",
+  "cmux-tui/crates/cmux-share-approval/**",
+  "cmux-tui/crates/cmux-sign-clone-sweep/**",
+  "cmux-tui/crates/cmux-signed-envelope/**",
+  "cmux-tui/crates/cmux-tab-discard/**",
+  "cmux-tui/crates/cmux-tasks-core/**",
+  "cmux-tui/crates/cmux-terminal-prediction/**",
+  "cmux-tui/crates/cmux-theme-tokens/**",
+  "cmux-tui/crates/cmux-unix-socket/**",
+  "cmux-tui/crates/cmux-update-prewarm-core/**",
+  "cmux-tui/crates/cmux-url-input/**",
+  "cmux-tui/crates/cmux-vnc/**",
+  "cmux-tui/crates/cmux-wallpaper/**",
+  "cmux-tui/crates/cmux-window-rules/**",
+  "cmux-tui/rust-toolchain.toml",
+  ".cargo/config.toml",
+  ".github/rust-workspaces.toml",
+  ".github/scripts/rust-workspaces.py",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+source "$root/scripts/ci/cargo-mem-env.sh"
+export CARGO_TERM_COLOR=never
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
+  bash "$root/scripts/ci/apt-retry.sh" -y clang libclang-dev pkg-config
+fi
+(cd "$root/cmux-tui/crates/cmux-app-ffi" && rustup toolchain install >/dev/null 2>&1 || true)
+(cd "$root/cmux-tui/crates/cmux-app-ffi" && timeout 900 cargo check --locked --workspace --all-targets)
+'''

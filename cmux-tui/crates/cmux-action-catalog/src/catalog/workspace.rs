@@ -45,7 +45,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "openFolder",
         group: GROUP,
-        title: t("ActionCatalog", "action.openFolder", "Open Folder…"),
+        title: t("ActionCatalog", "action.openFolder", "Open Folder in New Workspace…"),
         keywords: &["directory", "project"],
         default_shortcut: Some(Shortcut { key: "o", modifiers: CMD }),
         category: "workspace",

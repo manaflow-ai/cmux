@@ -127,3 +127,18 @@ fn remote_harnesses_hide_profile_and_inline_defaults_env() {
     assert_eq!(reply["defaults"]["fake"]["hasEnv"], true);
     assert!(!reply.to_string().contains("canary"));
 }
+
+#[test]
+fn peer_origin_hides_default_machine() {
+    let mut peers = json!({"peers": [{"name": "home-vm"}], "defaultMachine": "home-vm"});
+    hide_peers_from_peer(&mut peers);
+    assert_eq!(peers["peers"], json!([]));
+    assert!(peers.get("defaultMachine").is_none(), "{peers}");
+
+    let mut status =
+        json!({"peers": [{"name": "home-vm"}], "defaultMachine": "home-vm", "ready": true});
+    hide_peers_from_peer(&mut status);
+    assert_eq!(status["peers"], json!([]));
+    assert!(status.get("defaultMachine").is_none(), "{status}");
+    assert_eq!(status["ready"], true);
+}

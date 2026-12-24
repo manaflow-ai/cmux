@@ -21,6 +21,7 @@
 // The sentinels' IntersectionObservers (one above the mounted rows, one below a window opened around
 // a task) are the only observers here: each disconnects when it fires, once every row on its side is
 // mounted, and on unmount.
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { Button } from "../../../ui/Button";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
@@ -163,7 +164,7 @@ export function SubagentTranscript({
   // Scrolled up, the row the reader is on and its edge, taken from their scrolling once a frame: the
   // place a replacement of the rows keeps (`replaced`), read from the rows drawn before it.
   const place = useRef<Hold | undefined>(undefined);
-  const placeFrame = useRef(0);
+  const cancelPlaceFrame = useRef<(() => void) | null>(null);
   // Rows removed: the window is taken again before the paint (the layout effect below), around the
   // reader's row when they were scrolled up.
   const [replaced, setReplaced] = useState(false);
@@ -195,6 +196,13 @@ export function SubagentTranscript({
       else view.scrollTop = view.scrollHeight;
       return;
     }
+    // Flush any rAF-coalesced scroll read before checking pin-to-bottom or row replacement.
+    if (cancelPlaceFrame.current) {
+      cancelPlaceFrame.current();
+      cancelPlaceFrame.current = null;
+      atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+      if (!atBottom.current && held.current === undefined) place.current = capture(view, true);
+    }
     // The window moved: hold what the reader sees where it was.
     if (held.current !== undefined) {
       restore(view, held.current);
@@ -217,7 +225,13 @@ export function SubagentTranscript({
     setRange(windowRange(units, unit));
   }, [replaced, units]);
 
-  useEffect(() => () => cancelAnimationFrame(placeFrame.current), []);
+  useEffect(
+    () => () => {
+      cancelPlaceFrame.current?.();
+      cancelPlaceFrame.current = null;
+    },
+    [],
+  );
 
   // Rows streaming in keep the mounted units bounded. Following the newest row, once a window's worth
   // has streamed in under the reader, the units above the newest window unmount (the top sentinel
@@ -233,20 +247,21 @@ export function SubagentTranscript({
   // that reaches the newest row follows it from then on.
   useEffect(() => {
     const view = scroller.current;
-    if (!view || typeof IntersectionObserver === "undefined") return;
-    const observers: IntersectionObserver[] = [];
+    if (!view || !hasIntersectionObserver(view)) return;
+    const stops: Array<() => void> = [];
     const watch = (sentinel: HTMLElement | null, margin: string, grow: () => void) => {
       if (!sentinel) return;
-      const observer = new IntersectionObserver(
-        (entries) => {
-          if (!entries.some((entry) => entry.isIntersecting)) return;
-          observer.disconnect();
-          grow();
-        },
-        { root: view, rootMargin: margin },
+      stops.push(
+        observeElementIntersection(
+          sentinel,
+          (entry, stop) => {
+            if (!entry.isIntersecting) return;
+            stop();
+            grow();
+          },
+          { root: view, rootMargin: margin },
+        ),
       );
-      observer.observe(sentinel);
-      observers.push(observer);
     };
     // Each move keeps at most MOUNTED units: a window gained at one end unmounts as many at the other.
     if (first > 0)
@@ -279,7 +294,7 @@ export function SubagentTranscript({
             : { start: Math.max(first, end - MOUNTED), end },
         );
       });
-    return () => observers.forEach((observer) => observer.disconnect());
+    return () => stops.forEach((stop) => stop());
   }, [first, last, units.length, loadOlder]);
 
   return (
@@ -288,12 +303,27 @@ export function SubagentTranscript({
       className="acpmux-bg__transcript"
       onScroll={(event) => {
         const view = event.currentTarget;
-        atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
-        if (atBottom.current || placeFrame.current !== 0) return;
-        placeFrame.current = requestAnimationFrame(() => {
-          placeFrame.current = 0;
-          place.current = capture(view, true);
+        if (cancelPlaceFrame.current) return;
+        const win = view.ownerDocument.defaultView;
+        const raf =
+          win?.requestAnimationFrame ??
+          (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
+        const caf =
+          win?.cancelAnimationFrame ?? (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : undefined);
+        const readScroll = () => {
+          if (!view.isConnected) return;
+          atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+          if (!atBottom.current) place.current = capture(view, true);
+        };
+        if (!raf) {
+          readScroll();
+          return;
+        }
+        const id = raf(() => {
+          cancelPlaceFrame.current = null;
+          readScroll();
         });
+        cancelPlaceFrame.current = () => caf?.(id);
       }}
     >
       {notice && <p className="acpmux-bg__notice">{notice}</p>}

@@ -1608,12 +1608,21 @@ jobs:
               ;;
           esac
 
-          NU_DIR="$RUNNER_TEMP/cmux-nushell"
-          mkdir -p "$NU_DIR"
-          curl -fsSL --retry 3 -o "$NU_DIR/nu.tar.gz" \
-            "https://github.com/nushell/nushell/releases/download/${NU_VERSION}/nu-${NU_VERSION}-${NU_ARCH}.tar.gz"
-          echo "$NU_SHA256  $NU_DIR/nu.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$NU_DIR/nu.tar.gz" -C "$NU_DIR" --strip-components=1
+          NU_DIR="$HOME/Library/Caches/cmux-ci/nushell/${NU_VERSION}-${NU_ARCH}"
+          if [[ ! -x "$NU_DIR/nu" ]]; then
+            work="$(mktemp -d "$RUNNER_TEMP/cmux-nushell.XXXXXX")"
+            curl -fsSL --retry 3 -o "$work/nu.tar.gz" \
+              "https://github.com/nushell/nushell/releases/download/${NU_VERSION}/nu-${NU_VERSION}-${NU_ARCH}.tar.gz"
+            echo "$NU_SHA256  $work/nu.tar.gz" | shasum -a 256 -c -
+            mkdir -p "$(dirname "$NU_DIR")" "$work/extract"
+            tar -xzf "$work/nu.tar.gz" -C "$work/extract" --strip-components=1
+            test -x "$work/extract/nu"
+            rm -rf "$NU_DIR.part"
+            mv "$work/extract" "$NU_DIR.part"
+            rm -rf "$NU_DIR"
+            mv "$NU_DIR.part" "$NU_DIR"
+            rm -rf "$work"
+          fi
           test -x "$NU_DIR/nu"
           "$NU_DIR/nu" --version
           echo "$NU_DIR" >> "$GITHUB_PATH"
@@ -2454,9 +2463,28 @@ jobs:
           source scripts/ci/lib/fleet-cache-fallback.sh
           release_build() {
             local fleet_cache_settings=()
+            local size_opt_args=()
+            local setting cas_limit_bytes cas_dir cas_free_kib
             while IFS= read -r setting; do
               fleet_cache_settings+=("$setting")
             done < <(CMUX_FLEET_CAS_DERIVED_DATA="$PWD/build-universal" bash scripts/ci/fleet-compilation-cache.sh)
+            cas_limit_bytes=3221225472
+            cas_dir=/Users/Shared
+            for setting in ${fleet_cache_settings[@]+"${fleet_cache_settings[@]}"}; do
+              case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+            done
+            while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+            cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+            if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+              cas_limit_bytes=10737418240
+            fi
+            if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+              # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+              source scripts/cmux-next/lib/swift-size-opt.sh
+              while IFS= read -r setting; do
+                [[ -n "$setting" ]] && size_opt_args+=("$setting")
+              done < <(swift_size_opt_xcodebuild_args)
+            fi
             CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Release -derivedDataPath build-universal \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
@@ -2464,8 +2492,9 @@ jobs:
               ARCHS="$RELEASE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_LIMIT_SIZE=3221225472 \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
               ${fleet_cache_settings[@]+"${fleet_cache_settings[@]}"} \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon-Nightly build
           }

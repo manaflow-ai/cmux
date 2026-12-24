@@ -160,3 +160,91 @@ fn another_build_or_a_bad_file_has_no_map() {
     assert!(SymbolMap::parse(b"CMXSYM1\0garbage", &[7u8; 16]).is_none());
     assert!(SymbolMap::parse(b"", &[7u8; 16]).is_none());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cmxsym3_lzma_decodes_shared_prefix_names_and_rejects_corrupt_payload() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let uuid = [0x33u8; 16];
+    let symbols: &[(u64, &str)] = &[
+        (0x1000, "_ZN4core3fmt5write17h0123456789abcdefE"),
+        (0x1100, "_ZN4core3fmt5write17hfedcba9876543210E"),
+        (0x1300, "_ZN4cmux4main17h1111222233334444E"),
+        (0x1800, "tokio_poll"),
+        (0x2000, ""),
+    ];
+    let mut body = (symbols.len() as u32).to_le_bytes().to_vec();
+    let mut prev_off = 0u64;
+    for &(offset, _) in symbols {
+        let mut delta = offset - prev_off;
+        prev_off = offset;
+        loop {
+            let byte = (delta & 0x7F) as u8;
+            delta >>= 7;
+            body.push(byte | if delta != 0 { 0x80 } else { 0 });
+            if delta == 0 {
+                break;
+            }
+        }
+    }
+    let mut prev_name: Vec<u8> = Vec::new();
+    let (mut shared, mut rests) = (Vec::new(), Vec::new());
+    for &(_, name) in symbols {
+        let mut name = name.as_bytes().to_vec();
+        if let Some(at) = rust_hash_at(&name) {
+            name.truncate(at);
+            name.push(1);
+        }
+        let same = name.iter().zip(&prev_name).take_while(|(a, b)| a == b).count().min(255);
+        shared.push(same as u8);
+        rests.extend_from_slice(&name[same..]);
+        rests.push(0);
+        prev_name = name;
+    }
+    body.extend(shared);
+    body.extend(rests);
+
+    // Compress with Python stdlib lzma (FORMAT_XZ, preset=6), matching write-app-symbol-map.py.
+    let mut child = Command::new("python3")
+        .args(["-I", "-c", "import lzma, sys; sys.stdout.buffer.write(lzma.compress(sys.stdin.buffer.read(), format=lzma.FORMAT_XZ, preset=6))"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn python3");
+    child.stdin.as_mut().unwrap().write_all(&body).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "python3 lzma compress failed");
+    let xz_payload = output.stdout;
+
+    let mut file = b"CMXSYM3\0".to_vec();
+    file.extend(1u32.to_le_bytes());
+    file.extend(uuid);
+    file.extend((xz_payload.len() as u32).to_le_bytes());
+    file.extend(&xz_payload);
+
+    let map = SymbolMap::parse(&file, &uuid).expect("CMXSYM3 slice for uuid");
+    assert_eq!(map.function(0x1000), Some(("_ZN4core3fmt5write17h0000000000000000E", 0)));
+    assert_eq!(map.function(0x1150), Some(("_ZN4core3fmt5write17h0000000000000000E", 0x50)));
+    assert_eq!(map.function(0x1300), Some(("_ZN4cmux4main17h0000000000000000E", 0)));
+    assert_eq!(map.function(0x1810), Some(("tokio_poll", 0x10)));
+    assert_eq!(map.function(0x2000), None);
+    assert!(SymbolMap::parse(&file, &[0x99u8; 16]).is_none());
+
+    // Corrupt XZ payload and trailing bytes must be rejected.
+    let mut corrupt = b"CMXSYM3\0".to_vec();
+    corrupt.extend(1u32.to_le_bytes());
+    corrupt.extend(uuid);
+    corrupt.extend(8u32.to_le_bytes());
+    corrupt.extend(b"not-xz!!");
+    assert!(SymbolMap::parse(&corrupt, &uuid).is_none());
+
+    let mut trailing = b"CMXSYM3\0".to_vec();
+    trailing.extend(1u32.to_le_bytes());
+    trailing.extend(uuid);
+    trailing.extend(((xz_payload.len() + 4) as u32).to_le_bytes());
+    trailing.extend(&xz_payload);
+    trailing.extend(b"junk");
+    assert!(SymbolMap::parse(&trailing, &uuid).is_none());
+}

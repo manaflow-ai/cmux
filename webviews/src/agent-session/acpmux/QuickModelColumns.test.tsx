@@ -380,6 +380,24 @@ async function openMenu(
   return calls;
 }
 
+test("a Chief tab hides the account footer only while that tab owns the picker", async () => {
+  const chief: QuickFamily = {
+    id: "chief",
+    name: "Chief",
+    accountFamily: "chief",
+    models: [],
+    more: [],
+    note: "Your Chief picks its own model.",
+  };
+  await openMenu([claude, chief, codex]);
+  expect(profileFooter()).not.toBeNull();
+  await click(tab("Chief"));
+  expect(popup().textContent).toContain(chief.note!);
+  expect(popup().querySelector(".acpmux-cols-profile-foot")).toBeNull();
+  await click(tab("Codex"));
+  expect(profileFooter()).not.toBeNull();
+});
+
 const popup = () => document.querySelector<HTMLElement>(".acpmux-cols")!;
 // Accounts render inline inside the model picker frame; Add account opens Settings > Models.
 const profileFooter = () => popup().querySelector<HTMLElement>(".acpmux-cols-profile-bar");

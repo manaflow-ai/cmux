@@ -74,10 +74,15 @@ final class FileInfoWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     private func fill(_ info: FileInfo, folderSize: FolderSize?) {
         while grid.numberOfRows > 0 { grid.removeRow(at: 0) }
-        let bytes = ByteCountFormatter()
-        bytes.countStyle = .file
+        let bytes = Self.byteFormatter
         let sizeText: String
         if let size = info.size {
             sizeText = FilesStrings.infoBytes(bytes.string(fromByteCount: size), size)

@@ -1,6 +1,6 @@
 public import CmuxNextDesign
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 public import Observation
 
 /// How a new person wants to work in cmux (cmux#48416): GUI-first, the recommended default (agent
@@ -172,6 +172,7 @@ public final class MakeItYoursStepModel {
     public private(set) var setupShelf = false
 
     @ObservationIgnored public let source: (any FirstRunChoicesSource)?
+    @ObservationIgnored private var supplementalBackgrounds: [FirstRunBackground] = []
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
 
@@ -207,7 +208,24 @@ public final class MakeItYoursStepModel {
             let found = await source.backgrounds()
             guard let self, !Task.isCancelled else { return }
             backgrounds = found
+            mergeSupplementalBackgrounds()
             loaded = true
+        }
+    }
+
+    /// Registers extra selectable backgrounds (such as living Metal shaders in Setup Modal) so
+    /// they remain merged into `backgrounds` regardless of load order.
+    public func setSupplementalBackgrounds(_ extra: [FirstRunBackground]) {
+        supplementalBackgrounds = extra
+        mergeSupplementalBackgrounds()
+    }
+
+    private func mergeSupplementalBackgrounds() {
+        guard !supplementalBackgrounds.isEmpty else { return }
+        let existing = Set(backgrounds.map(\.id))
+        let additions = supplementalBackgrounds.filter { !existing.contains($0.id) }
+        if !additions.isEmpty {
+            backgrounds.append(contentsOf: additions)
         }
     }
 
@@ -256,7 +274,17 @@ public final class MakeItYoursStepModel {
     @discardableResult
     public func setBackground(_ id: String?) -> Bool {
         guard id == nil || backgrounds.contains(where: { $0.id == id }) else { return false }
-        update { $0.background = id }
+        update { next in
+            if id == nil, next.background != nil {
+                // Restore the plain window the person started with. If setup opened
+                // on a wallpaper, drop its override and follow the theme. Settings
+                // pairs the material and opacity when removing a blur override.
+                let plain = opened?.background == nil ? opened : nil
+                next.material = plain?.material
+                next.opacity = plain?.opacity
+            }
+            next.background = id
+        }
         return true
     }
 

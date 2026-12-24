@@ -2,12 +2,13 @@
 // by their precomputed top. Scrolling re-renders only when the first visible row changes, and the
 // row keys are stable, so React keeps the DOM of rows that stay on screen. The viewport is a tiny
 // external store driven by the scroll and resize events (no effects).
+import { observeElementResize } from "../ui/sharedResizeObserver";
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { rowAt, scrollToReveal, visibleRows, type GridLayout } from "./gridModel";
 
 export class GridViewport {
   private element: HTMLElement | null = null;
-  private observer?: ResizeObserver;
+  private stopResize?: () => void;
   private state = { row: 0, height: 0, top: 0 };
   private readonly listeners = new Set<() => void>();
   /** Called with the usable width when it changes (the store derives columns from it). */
@@ -26,14 +27,12 @@ export class GridViewport {
   readonly attach = (element: HTMLElement | null) => {
     if (this.element === element) return;
     this.element?.removeEventListener("scroll", this.onScroll);
-    this.observer?.disconnect();
+    this.stopResize?.();
+    this.stopResize = undefined;
     this.element = element;
     if (!element) return;
     element.addEventListener("scroll", this.onScroll, { passive: true });
-    if (typeof ResizeObserver !== "undefined") {
-      this.observer = new ResizeObserver(() => this.measure());
-      this.observer.observe(element);
-    }
+    this.stopResize = observeElementResize(element, () => this.measure());
     this.measure();
   };
 

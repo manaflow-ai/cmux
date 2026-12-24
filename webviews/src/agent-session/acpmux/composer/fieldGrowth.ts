@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
@@ -136,15 +137,11 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
   const check = () => {
     if (motionMode(doc) !== "full") still();
   };
-  const observer = typeof MutationObserver === "function" ? new MutationObserver(check) : undefined;
-  observer?.observe(doc.documentElement, {
-    attributes: true,
-    attributeFilter: ["data-cmux-motion", "data-agent-motion", "style"],
-  });
+  const stopRoot = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion", "style"], check);
   const media = doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
   media?.addEventListener?.("change", check);
   return () => {
-    observer?.disconnect();
+    stopRoot();
     media?.removeEventListener?.("change", check);
   };
 }

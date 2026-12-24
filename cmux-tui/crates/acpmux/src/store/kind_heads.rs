@@ -24,6 +24,7 @@ pub(crate) const KEYED_KINDS: &[&str] = &[
     "turn_started",
     "turn_result",
     "prompt_refused",
+    "steer_withdrawn",
     "queue_declined",
     "queue_removed",
     "dequeued",
@@ -48,6 +49,8 @@ fn keyed(line: &[u8]) -> bool {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct KindHead<'a> {
     pub kind: &'a str,
+    /// The record's sequence number, when its line head carried one.
+    pub seq: Option<u64>,
     /// `msg.promptId`.
     pub prompt_id: Option<&'a str>,
     /// `msg.turnId`.
@@ -56,6 +59,8 @@ pub struct KindHead<'a> {
     pub joined_turn_id: Option<&'a str>,
     /// `msg.digestPromptId` (a prompt an inbox digest took, `inbox_digest.rs`).
     pub digest_prompt_id: Option<&'a str>,
+    /// `msg.noticePromptId` (inbox notice/return/answer correlation, `inbox.rs`).
+    pub notice_prompt_id: Option<&'a str>,
     /// The record names other prompts by a list (`msg.promptIds`, `msg.took`,
     /// `msg._meta.provenance.parts`): [`Self::names`] says which.
     pub names_many: bool,
@@ -84,7 +89,7 @@ impl<'a> KindHead<'a> {
     /// The head of a record read whole.
     pub fn of(rec: &'a EventRecord) -> Self {
         let field = |k: &str| rec.msg.get(k).and_then(Value::as_str);
-        let unread = ["promptId", "turnId", "joinedTurnId", "digestPromptId"]
+        let unread = ["promptId", "turnId", "joinedTurnId", "digestPromptId", "noticePromptId"]
             .iter()
             .any(|k| rec.msg.get(*k).is_some_and(|v| !v.is_string() && !v.is_null()));
         let names_many = rec.msg.get("promptIds").is_some()
@@ -92,10 +97,12 @@ impl<'a> KindHead<'a> {
             || rec.msg.pointer("/_meta/provenance/parts").is_some();
         Self {
             kind: &rec.kind,
+            seq: Some(rec.seq),
             prompt_id: field("promptId"),
             turn_id: field("turnId"),
             joined_turn_id: field("joinedTurnId"),
             digest_prompt_id: field("digestPromptId"),
+            notice_prompt_id: field("noticePromptId"),
             names_many,
             unread,
             named: if names_many { Named::Msg(&rec.msg) } else { Named::Nothing },
@@ -179,6 +186,7 @@ struct Head {
     turn_id: Option<Box<str>>,
     joined_turn_id: Option<Box<str>>,
     digest_prompt_id: Option<Box<str>>,
+    notice_prompt_id: Option<Box<str>>,
     names_many: bool,
     /// The ids its lists name; None with `names_many` for a list that did not read ([`listed`]).
     named: Option<Box<[Box<str>]>>,
@@ -203,6 +211,8 @@ struct MsgHead<'a> {
     joined_turn_id: Option<std::borrow::Cow<'a, str>>,
     #[serde(rename = "digestPromptId", borrow)]
     digest_prompt_id: Option<std::borrow::Cow<'a, str>>,
+    #[serde(rename = "noticePromptId", borrow)]
+    notice_prompt_id: Option<std::borrow::Cow<'a, str>>,
     #[serde(rename = "promptIds")]
     prompt_ids: Option<Value>,
     took: Option<Value>,
@@ -235,6 +245,7 @@ impl Head {
             turn_id: None,
             joined_turn_id: None,
             digest_prompt_id: None,
+            notice_prompt_id: None,
             names_many: false,
             named: None,
         };
@@ -256,6 +267,7 @@ impl Head {
             head.turn_id = boxed(msg.turn_id);
             head.joined_turn_id = boxed(msg.joined_turn_id);
             head.digest_prompt_id = boxed(msg.digest_prompt_id);
+            head.notice_prompt_id = boxed(msg.notice_prompt_id);
         }
         head
     }
@@ -263,10 +275,12 @@ impl Head {
     fn view(&self) -> KindHead<'_> {
         KindHead {
             kind: self.kind.and_then(|i| INDEXED_KINDS.get(usize::from(i))).copied().unwrap_or(""),
+            seq: self.seq,
             prompt_id: self.prompt_id.as_deref(),
             turn_id: self.turn_id.as_deref(),
             joined_turn_id: self.joined_turn_id.as_deref(),
             digest_prompt_id: self.digest_prompt_id.as_deref(),
+            notice_prompt_id: self.notice_prompt_id.as_deref(),
             names_many: self.names_many,
             unread: self.kind.is_none(),
             named: match (&self.named, self.names_many) {
@@ -278,7 +292,13 @@ impl Head {
     }
 
     fn bytes(&self) -> usize {
-        let ids = [&self.prompt_id, &self.turn_id, &self.joined_turn_id, &self.digest_prompt_id];
+        let ids = [
+            &self.prompt_id,
+            &self.turn_id,
+            &self.joined_turn_id,
+            &self.digest_prompt_id,
+            &self.notice_prompt_id,
+        ];
         let named = self.named.iter().flatten();
         std::mem::size_of::<Self>()
             + ids.iter().map(|s| s.as_ref().map_or(0, |s| s.len())).sum::<usize>()

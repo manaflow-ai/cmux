@@ -53,6 +53,21 @@ pub(in crate::cli) fn new_session(
     })
 }
 
+/// The compatibility pin must agree with the inherited control
+/// socket. A standalone Chief can pin a direct path or its no-app
+/// sentinel. An explicit --app-socket still wins over the owner.
+fn inherited_chief_pin(global: &GlobalArgs) -> bool {
+    let Some(app) = global.app_socket.as_deref() else { return false };
+    let Some(home) = std::env::var_os("CMUX_CHIEF_HOME").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    Path::new(&home).is_absolute()
+        && app.is_absolute()
+        && ["CMUX_CHIEF_MCP_APP_PIN", chief_target::APP_CONTROL_KEY]
+            .iter()
+            .all(|key| std::env::var_os(key).is_some_and(|v| Path::new(&v) == app))
+}
+
 impl ChatRoute {
     pub(in crate::cli::agents) fn resolve(
         global: &GlobalArgs,
@@ -60,10 +75,10 @@ impl ChatRoute {
     ) -> Result<Self, CallFailure> {
         let mut route = Self { global: global.clone(), acpmux: None };
         let daemon = wire::resolve_socket_with_origin(global);
-        let chief_owner_fallback = global.app_socket.is_none()
+        let chief_owner_fallback = (global.app_socket.is_none() || inherited_chief_pin(global))
             && global.socket.is_none()
             && global.session.is_none()
-            && matches!(&daemon, Ok((path, false))
+            && matches!(&daemon, Ok((path, _))
                 if std::env::var_os(chief_target::OWNER_KEY)
                     .is_some_and(|owner| Path::new(&owner) == path));
         // Existing chats in Chief's owner daemon stay reachable while the app links are
@@ -158,7 +173,10 @@ impl ChatRoute {
                 not_run("socket.invalid", error.to_string(), json!({"daemon_socket_path": path}))
             })?;
             route.global.paired_daemon_socket = Some(path);
-        } else if app_only && needs_daemon {
+        } else if (app_only && needs_daemon) || global.session.is_some() || global.socket.is_some()
+        {
+            // A legacy app that does not identify its daemon cannot
+            // confirm a second, independently selected destination.
             return Err(no_daemon());
         }
         Ok(route)
@@ -166,7 +184,7 @@ impl ChatRoute {
 }
 
 /// One socket can be named two ways (`/tmp` and `/private/tmp`, a relative path).
-fn same_socket(left: &Path, right: &Path) -> bool {
+pub(in crate::cli) fn same_socket(left: &Path, right: &Path) -> bool {
     left == right
         || matches!(
             (std::fs::canonicalize(left), std::fs::canonicalize(right)),
@@ -181,8 +199,14 @@ fn acpmux_path(answer: &Value) -> Option<PathBuf> {
 /// The socket of the acpmux the cmux app's own chats use (`agent.acpmux`), when the app
 /// answers and it is not the one `cmux acp` reaches from here; None otherwise.
 pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
-    let answer = mcp::agent_app(global, "agent.acpmux", json!({}), app::READ_TIMEOUT, None).ok()?;
-    acpmux_path(&answer).filter(|path| !same_socket(&acp::own_socket(), path))
+    required_app_acpmux(global).ok().filter(|path| !same_socket(&acp::own_socket(), path))
+}
+
+/// Keep a named app authoritative even on a timeout. Its own daemon
+/// and an unresponsive app must be distinguishable for pinned moves.
+pub(in crate::cli) fn required_app_acpmux(global: &GlobalArgs) -> Result<PathBuf, Value> {
+    let answer = mcp::agent_app(global, "agent.acpmux", json!({}), app::READ_TIMEOUT, None)?;
+    acpmux_path(&answer).ok_or_else(||json!({"code":"acpmux.unreachable","message":"the selected app did not name its agent socket","details":{},"retryable":true}))
 }
 
 pub(super) fn scoped_chat_on(route: &ChatRoute, target: &str) -> Result<Chat, CallFailure> {

@@ -62,6 +62,11 @@ fn main() -> anyhow::Result<()> {
     // Before anything reads `acpmux::hub::build()`. It only sets a OnceLock:
     // still one thread when `process_main` runs.
     acpmux::hub::install_build(acpmux_build_id::build());
-    // SAFETY: no other thread runs yet (the line above starts none).
+    // `acpmux task-wait ARGS` execs the standalone tool before anything else starts
+    // (`cli/task_wait.rs`).
+    if let Some(args) = acpmux::cli::task_wait::forwarded_args(std::env::args_os()) {
+        return acpmux::cli::task_wait::run(args);
+    }
+    // SAFETY: no other thread runs yet (the lines above start none).
     unsafe { acpmux::cli::entry::process_main() }
 }

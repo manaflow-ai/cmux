@@ -1,8 +1,6 @@
-import CmuxNextActions
-import CmuxNextBridge
+public import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextDaemon
-public import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 
@@ -37,40 +35,47 @@ public final class KeepAwakeService {
     /// One deadline at a time: a young command comes of age or a counting one goes quiet
     /// (the plan's `recheck_ms`); cancelled when no command is young or counting.
     private let recheck = DemandTimer(owner: "keep-awake.commands")
-    /// The menu bar item, told what holds the Mac awake (its Keeping Mac awake line).
-    private weak var menuBar: MenuBarExtra?
+    /// Called with what holds the Mac awake (the menu bar's Keeping Mac awake line), or nil when nothing does.
+    private var onKeepingAwake: (@MainActor (MenuBarMenuState.KeepingAwake?) -> Void)?
 
-    /// Follows the setting, local agent work and the power source, and tells `menuBar` what holds.
+    public static func defaultWaitForSettings() async {}
+
+    /// Follows the setting, local agent work and the power source, and reports what holds to `onKeepingAwake`.
     /// Call once the settings controller exists; a second call does nothing.
-    public func start(settings: SettingsController, store: DaemonStore, menuBar: MenuBarExtra? = nil) {
+    public func start(waitForSettings: @escaping @MainActor () async -> Void = KeepAwakeService.defaultWaitForSettings,
+                      readSettings: @escaping @MainActor @Sendable () -> KeepAwakeSettings,
+                      store: DaemonStore,
+                      onKeepingAwake: (@MainActor (MenuBarMenuState.KeepingAwake?) -> Void)? = nil,
+                      hasWorkingChat: @escaping @MainActor () -> Bool = { false },
+                      tabsWorking: @escaping @MainActor @Sendable ([TabModel]) -> Bool = { _ in false }) {
         guard observation == nil else { return }
-        self.menuBar = menuBar
+        self.onKeepingAwake = onKeepingAwake
         power.onChange = { [weak self] onBattery in self?.policy.onBattery = onBattery }
         policy.onBattery = power.start()
         // A hold taken before this (the Keep Mac Awake action, the iPhone host: keep-awake starts after the first
         // frame) began with no menu bar to tell; tell it now. A policy that did not change here applies nothing.
         apply()
         observation = Task { [weak self] in
-            await settings.waitForLoad(atLeast: 1)
+            await waitForSettings()
             let totals = KeepAwakeWorkTotals()
-            let work = Self.work(of: store, commands: { settings.snapshot.sessions.keepAwakeForCommands }, totals: totals)
+            let work = Self.work(of: store, commands: { readSettings().commands }, tabsWorking: tabsWorking, totals: totals)
             self?.work = work
             work.start()
             // Four cells: the settings, the acpmux sessions (a chat with no tab showing it) and the workspaces' totals
             // (whether one works, and a count that moves when their commands change).
             for await (sessions, chatWorks, tabsWork, _) in ObservationStream({
-                (settings.snapshot.sessions, AgentTurnStateStore.shared.hasWorkingSession, totals.agentsWorking, totals.commandsRevision)
+                (readSettings(), hasWorkingChat(), totals.agentsWorking, totals.commandsRevision)
             }) {
                 guard let self else { return }
                 self.commands = totals.commands
                 // One write, so the hold never drops between the fields.
                 var next = self.policy
-                (next.agents, next.phone) = (sessions.keepAwake, sessions.phoneKeepAwake)
-                next.phoneWhileConnected = sessions.phoneKeepsAwakeWhileConnected
+                (next.agents, next.phone) = (sessions.agents, sessions.phone)
+                next.phoneWhileConnected = sessions.phoneWhileConnected
                 // Some local agent runs a turn: an acpmux session works (with or without a tab showing it), or a tab
                 // has agent hooks or an OSC 7501 `working` record. Other machines' agents keep that machine awake.
                 next.agentsWorking = chatWorks || tabsWork
-                next.commands = sessions.keepAwakeForCommands
+                next.commands = sessions.commands
                 next.commandsRunning = self.planCommands()
                 self.policy = next
             }
@@ -80,6 +85,7 @@ public final class KeepAwakeService {
     /// Each workspace's agent work and running commands of `store`, one observation per workspace, added up in
     /// `totals` as they change; not started. `commands` is `sessions.keepAwakeForCommands`.
     static func work(of store: DaemonStore, commands: @escaping @MainActor @Sendable () -> Bool,
+                     tabsWorking: @escaping @MainActor @Sendable ([TabModel]) -> Bool = { _ in false },
                      totals: KeepAwakeWorkTotals) -> ObservedItemsFeed<WorkspaceModel, WorkspaceWork> {
         ObservedItemsFeed<WorkspaceModel, WorkspaceWork>(
             list: { [weak store] in store?.workspaces },
@@ -89,7 +95,7 @@ public final class KeepAwakeService {
                 let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
                 // The command facts are read only while the setting is on, so off, no tab wakes this.
                 let running = commands() ? KeepAwakeCommands.of(tabs) : KeepAwakeCommands()
-                return WorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: running.commands)
+                return WorkspaceWork(agentsWorking: tabsWorking(tabs), commands: running.commands)
             },
             // One workspace's change adjusts the totals by that workspace, with no pass over the others.
             update: { totals.apply($0) })
@@ -133,7 +139,7 @@ public final class KeepAwakeService {
             activity = nil
         }
         // The menu bar's line: what holds, nil once nothing does.
-        menuBar?.keepingAwake = activity == nil ? nil
-            : MenuBarMenuState.KeepingAwake(commands: policy.countedCommands, setting: policy.setting)
+        onKeepingAwake?(activity == nil ? nil
+            : MenuBarMenuState.KeepingAwake(commands: policy.countedCommands, setting: policy.setting))
     }
 }

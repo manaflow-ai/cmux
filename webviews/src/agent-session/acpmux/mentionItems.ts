@@ -1,3 +1,4 @@
+import { intl } from "../../ui/intl";
 // What the composer's @ picker lists (MentionMenu.tsx), as Codex's @ does: the plugins (computer use,
 // browser use), another installed harness to ask, installed extensions' own items
 // (`cmux.composer.mention/1`, composer/extensionMentions.ts; first when the word names their prefix,
@@ -113,7 +114,34 @@ const ascending = (indexes: Set<number>) => [...indexes].sort((a, b) => a - b);
 /// its characters in order (greedy, the way the host's file search marks a path). An emoji covers
 /// both of its string units, so a row bolds it whole and the letters after it stay where they are.
 /// Undefined when it does not match; an empty query matches with none.
+function isAsciiString(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) >= 128) return false;
+  }
+  return true;
+}
+
 export function fuzzyIndices(query: string, text: string): number[] | undefined {
+  if (!query) return [];
+  if (isAsciiString(query) && isAsciiString(text)) {
+    const q = query.toLowerCase();
+    const t = text.toLowerCase();
+    const at = t.indexOf(q);
+    if (at >= 0) {
+      const out: number[] = [];
+      for (let i = 0; i < q.length; i += 1) out.push(at + i);
+      return out;
+    }
+    const out: number[] = [];
+    let from = 0;
+    for (let i = 0; i < q.length; i += 1) {
+      const index = t.indexOf(q[i]!, from);
+      if (index < 0) return undefined;
+      out.push(index);
+      from = index + 1;
+    }
+    return out;
+  }
   const q = folded(query).text;
   if (!q) return [];
   const t = folded(text);
@@ -149,19 +177,22 @@ export function canBeGuest(entry: AcpmuxSnapshot["catalog"][number]): boolean {
 }
 
 function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], query: string): MentionItem[] {
+  const lower = query.toLowerCase();
   const ranked: { entry: AcpmuxSnapshot["catalog"][number]; score: number; indexes: number[]; label: string }[] = [];
   for (const entry of catalog) {
-    if (!canBeGuest(entry) || TOOL_IDS.has(entry.id.toLowerCase())) continue;
+    const idLower = entry.id.toLowerCase();
+    if (!canBeGuest(entry) || TOOL_IDS.has(idLower)) continue;
     const label = entry.name?.trim() || entry.id;
     // A harness answers only to its own name's start: "@ini" is a file, never Gemini.
-    const lower = query.toLowerCase();
-    const named = label.toLowerCase().startsWith(lower);
-    if (query && !named && !entry.id.toLowerCase().startsWith(lower)) continue;
+    const named = query ? label.toLowerCase().startsWith(lower) : true;
+    const idStarts = query ? idLower.startsWith(lower) : false;
+    if (query && !named && !idStarts) continue;
     const indexes = query && named ? Array.from({ length: query.length }, (_, index) => index) : [];
-    const score = query ? (entry.id.toLowerCase().startsWith(lower) ? 2 : 1) : 0;
+    const score = query ? (idStarts ? 2 : 1) : 0;
     ranked.push({ entry, score, indexes, label });
   }
-  ranked.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
+  const collator = intl.Collator();
+  ranked.sort((a, b) => b.score - a.score || collator.compare(a.entry.id, b.entry.id));
   return ranked.slice(0, 8).map(({ entry, indexes, label }) => ({
     kind: "harness",
     key: `harness:${entry.id}`,
@@ -175,19 +206,39 @@ function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], que
 /// `@id` naming one outside code (a fenced block or an inline span is literal text, never a
 /// mention). One guest per send: each guest request spends the send's one gesture. Only that
 /// token leaves the question, so a file's `@path` and the rest of the text stay as written.
+const CODE_SPAN_RE = /(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g;
+const NON_NEWLINE_RE = /[^\n]/g;
+const AT_MENTION_RE = /(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g;
+const PATH_CHAR_RE = /[./]/;
+
+function pathBasenameEquals(path: string, lowerTarget: string): boolean {
+  const end = path.endsWith("/") ? path.length - 1 : path.length;
+  if (end === 0) return lowerTarget.length === 0;
+  const start = path.lastIndexOf("/", end - 1) + 1;
+  if (end - start > lowerTarget.length) return false;
+  return path.slice(start, end).toLowerCase() === lowerTarget;
+}
+
 export function guestMention(
   text: string,
   catalog: readonly AcpmuxSnapshot["catalog"][number][],
 ): { harnessId: string; question: string } | undefined {
+  if (!text.includes("@") || catalog.length === 0) return undefined;
   // Quoted reply text in a response annotations block never names a guest: only the person's words do.
   text = withoutAnnotationsBlock(text);
-  const outsideCode = text.replace(/(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g, (code) => code.replace(/[^\n]/g, " "));
-  for (const match of outsideCode.matchAll(/(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g)) {
+  if (!text.includes("@")) return undefined;
+  const outsideCode =
+    text.includes("`") || text.includes("~~~")
+      ? text.replace(CODE_SPAN_RE, (code) => code.replace(NON_NEWLINE_RE, " "))
+      : text;
+  AT_MENTION_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AT_MENTION_RE.exec(outsideCode)) !== null) {
     const id = match[2]!.toLowerCase();
     if (TOOL_IDS.has(id)) continue;
     const entry = catalog.find((candidate) => candidate.id.toLowerCase() === id && canBeGuest(candidate));
     if (!entry) continue;
-    const start = match.index! + match[1]!.length;
+    const start = match.index + match[1]!.length;
     const question = `${text.slice(0, start)}${text.slice(start + 1 + match[2]!.length)}`.trim();
     return { harnessId: entry.id, question };
   }
@@ -196,14 +247,21 @@ export function guestMention(
 
 /// `text` as runs marked matched or not, without splitting it at a slash as a path is.
 function textRuns(text: string, indexes: readonly number[] = []): Run[] {
+  if (!text) return [];
+  if (indexes.length === 0) return [{ text, matched: false }];
   const hit = new Set(indexes);
   const out: Run[] = [];
-  for (let index = 0; index < text.length; index++) {
+  let runStart = 0;
+  let runMatched = hit.has(0);
+  for (let index = 1; index < text.length; index += 1) {
     const matched = hit.has(index);
-    const last = out[out.length - 1];
-    if (last && last.matched === matched) last.text += text[index];
-    else out.push({ text: text[index]!, matched });
+    if (matched !== runMatched) {
+      out.push({ text: text.slice(runStart, index), matched: runMatched });
+      runStart = index;
+      runMatched = matched;
+    }
   }
+  out.push({ text: text.slice(runStart), matched: runMatched });
   return out;
 }
 
@@ -212,14 +270,17 @@ function folderItems(files: readonly FileMatch[], query: string): MentionItem[] 
   if (!query) return [];
   const seen = new Set<string>();
   const ranked: { path: string; score: number; order: number }[] = [];
-  for (const file of files) {
-    const parts = file.path.split("/").slice(0, -1);
-    for (let depth = 1; depth <= parts.length; depth++) {
-      const path = parts.slice(0, depth).join("/");
+  for (let i = 0; i < files.length; i += 1) {
+    const filePath = files[i]!.path;
+    let prev = -1;
+    for (let slash = filePath.indexOf("/"); slash >= 0; slash = filePath.indexOf("/", slash + 1)) {
+      const path = filePath.slice(0, slash);
+      const segment = filePath.slice(prev + 1, slash);
+      prev = slash;
       if (seen.has(path)) continue;
       seen.add(path);
-      const score = fuzzyScore(query, parts[depth - 1]!);
-      if (score != null) ranked.push({ path, score, order: ranked.length });
+      const score = fuzzyScore(query, segment);
+      if (score !== null) ranked.push({ path, score, order: ranked.length });
     }
   }
   ranked.sort((a, b) => b.score - a.score || a.order - b.order);
@@ -281,51 +342,94 @@ export function mentionItems({
     const indexes = named ? Array.from({ length: text.length }, (_, index) => index) : [];
     return { kind: "tool", key: `tool:${tool.id}`, toolId: tool.id, icon: tool.icon, name: textRuns(label, indexes) };
   });
-  const known = new Set(files.map((file) => file.path));
-  const matching = (entry: RecentMention) => !text || fuzzyIndices(text, entry.path) !== undefined;
-  const recentFiles = recent
-    .filter((entry) => entry.kind === "file" && !known.has(entry.path) && matching(entry))
-    .map((entry): FileMatch => ({ path: entry.path, ...(text ? { matches: fuzzyIndices(text, entry.path) } : {}) }));
+  const known = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) known.add(files[i]!.path);
+  const recentFiles: FileMatch[] = [];
+  for (let i = 0; i < recent.length; i += 1) {
+    const entry = recent[i]!;
+    if (entry.kind !== "file" || known.has(entry.path)) continue;
+    if (!text) {
+      recentFiles.push({ path: entry.path });
+      continue;
+    }
+    const matches = fuzzyIndices(text, entry.path);
+    if (matches !== undefined) recentFiles.push({ path: entry.path, matches });
+  }
   // A bare @ leads with recent picks; once there is a query, the host's own results come first.
-  const allFiles = text ? [...files, ...recentFiles] : [...recentFiles, ...files];
+  const allFiles = recentFiles.length === 0 ? files : text ? [...files, ...recentFiles] : [...recentFiles, ...files];
   const searchedFolders = folderItems(allFiles, text);
-  const shownFolders = new Set(searchedFolders.flatMap((item) => (item.kind === "folder" ? [item.path] : [])));
-  const recentFolders = recent
-    .filter((entry) => entry.kind === "folder" && !shownFolders.has(entry.path) && matching(entry))
-    .map((entry): MentionItem => {
-      const indexes = text ? fuzzyIndices(text, entry.path) : undefined;
-      return { kind: "folder", key: `folder:${entry.path}`, path: entry.path, ...matchRuns(entry.path, indexes) };
-    });
+  const shownFolders = new Set<string>();
+  for (let i = 0; i < searchedFolders.length; i += 1) {
+    const item = searchedFolders[i]!;
+    if (item.kind === "folder") shownFolders.add(item.path);
+  }
+  const recentFolders: MentionItem[] = [];
+  for (let i = 0; i < recent.length; i += 1) {
+    const entry = recent[i]!;
+    if (entry.kind !== "folder" || shownFolders.has(entry.path)) continue;
+    if (!text) {
+      recentFolders.push({
+        kind: "folder",
+        key: `folder:${entry.path}`,
+        path: entry.path,
+        ...matchRuns(entry.path, undefined),
+      });
+      continue;
+    }
+    const indexes = fuzzyIndices(text, entry.path);
+    if (indexes !== undefined) {
+      recentFolders.push({
+        kind: "folder",
+        key: `folder:${entry.path}`,
+        path: entry.path,
+        ...matchRuns(entry.path, indexes),
+      });
+    }
+  }
   // A short word lists only a file or folder it names exactly (`@go`, a root file `go`): specific
   // enough, while a short word's partial matches would bury the plugins.
-  const exactly = (path: string) =>
-    (path.replace(/\/$/, "").split("/").pop() ?? "").toLowerCase() === text.toLowerCase();
-  const paths = !wantsFiles
-    ? text
-      ? [
-          ...[...searchedFolders, ...recentFolders].filter((item) => item.kind === "folder" && exactly(item.path)),
-          ...allFiles
-            .filter((file) => exactly(file.path))
-            .map((file): MentionItem => ({
-              kind: "file",
-              key: `file:${file.path}`,
-              path: file.path,
-              ...matchRuns(file.path, file.matches),
-            })),
-        ]
-      : []
-    : [
-        ...(text ? [...searchedFolders, ...recentFolders] : [...recentFolders, ...searchedFolders]),
-        ...allFiles.map((file): MentionItem => ({
-          kind: "file",
-          key: `file:${file.path}`,
-          path: file.path,
-          ...matchRuns(file.path, file.matches),
-        })),
-      ];
+  const paths: MentionItem[] = [];
+  if (!wantsFiles) {
+    if (text) {
+      const lowerText = text.toLowerCase();
+      for (let i = 0; i < searchedFolders.length; i += 1) {
+        const item = searchedFolders[i]!;
+        if (item.kind === "folder" && pathBasenameEquals(item.path, lowerText)) paths.push(item);
+      }
+      for (let i = 0; i < recentFolders.length; i += 1) {
+        const item = recentFolders[i]!;
+        if (item.kind === "folder" && pathBasenameEquals(item.path, lowerText)) paths.push(item);
+      }
+      for (let i = 0; i < allFiles.length; i += 1) {
+        const file = allFiles[i]!;
+        if (pathBasenameEquals(file.path, lowerText)) {
+          paths.push({
+            kind: "file",
+            key: `file:${file.path}`,
+            path: file.path,
+            ...matchRuns(file.path, file.matches),
+          });
+        }
+      }
+    }
+  } else {
+    const firstFolders = text ? searchedFolders : recentFolders;
+    const secondFolders = text ? recentFolders : searchedFolders;
+    for (let i = 0; i < firstFolders.length; i += 1) paths.push(firstFolders[i]!);
+    for (let i = 0; i < secondFolders.length; i += 1) paths.push(secondFolders[i]!);
+    for (let i = 0; i < allFiles.length; i += 1) {
+      const file = allFiles[i]!;
+      paths.push({
+        kind: "file",
+        key: `file:${file.path}`,
+        path: file.path,
+        ...matchRuns(file.path, file.matches),
+      });
+    }
+  }
   const extensionRows = extensionItems(extension, text);
   if (extensionFirst) return [...extensionRows, ...toolRows, ...harnessRows, ...paths];
-  if (/[./]/.test(text)) return [...paths, ...toolRows, ...harnessRows, ...extensionRows];
+  if (PATH_CHAR_RE.test(text)) return [...paths, ...toolRows, ...harnessRows, ...extensionRows];
   // The plugins lead, typed word or not, as Codex's @ lists them first (Lucas 2026-11-21): `@c` is
   // Computer Use before a guest harness; files follow, and a word that names no plugin lists only them.
   return [...toolRows, ...harnessRows, ...extensionRows, ...paths];

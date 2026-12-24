@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The settings file's own values at some paths, present or absent, as one moment read them: what a
 /// "put it all back" (the first run's Skip) writes again so the file is as it was.
@@ -9,6 +9,12 @@ public nonisolated struct SettingsFileValues: Sendable, Equatable {
     public let paths: [[String]]
     /// Each parent object of `paths` that existed then: a restore removes only the parents it did not.
     let presentParents: Set<[String]>
+
+    /// Restore just this group, including absent values, without replaying linked edits.
+    package func restricted(to keys: [[String]]) -> SettingsFileValues {
+        SettingsFileValues(values: values.filter { keys.contains($0.key) },
+                           paths: paths.filter { keys.contains($0) }, presentParents: presentParents)
+    }
 }
 
 extension SettingsController {

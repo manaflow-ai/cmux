@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1'
+IR_SHA256 = '075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8'
 
 
 @dataclass(frozen=True)
@@ -3329,7 +3329,7 @@ COMMANDS = {
             'expect_agent': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'expect_foreground': CommandFieldMetadata(None, 'send-expect-foreground-v1'),
             'flow': CommandFieldMetadata(None, None),
-            'key': CommandFieldMetadata(None, 'send-key-v1'),
+            'input_id': CommandFieldMetadata(None, 'send-input-id-v1'),
             'paste': CommandFieldMetadata(7, None),
             'submit': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'surface': CommandFieldMetadata(None, None),
@@ -3744,6 +3744,19 @@ COMMANDS = {
         None,
         {
             'title': CommandFieldMetadata(None, None),
+        },
+    ),
+    'set-workspace-label': CommandMetadata(
+        'set-workspace-label',
+        'control',
+        12,
+        'workspace-label-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'key': CommandFieldMetadata(None, None),
+            'label': CommandFieldMetadata(None, None),
+            'workspace': CommandFieldMetadata(None, None),
         },
     ),
     'set-workspace-metadata': CommandMetadata(

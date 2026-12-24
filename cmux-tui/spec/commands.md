@@ -1265,7 +1265,7 @@ Params:
 | `capabilities` | `array<string>` | default unchanged | Additive client features understood by the server |
 | `user_id` | `string` | default unchanged | Shared sizing identity; asserted by the client and not verified |
 | `display_name` | `string` | default unchanged | Shared sizing identity; defaults to `name` |
-| `device_kind` | `string` | default unchanged | `mac`, `iphone`, `ipad`, `tui`, `browser`, `linux`, `windows`; anything else is `unknown`; defaults to `kind` |
+| `device_kind` | `string` | default unchanged | `mac`, `iphone`, `ipad`, `android`, `tui`, `browser`, `linux`, `windows`; anything else is `unknown`; defaults to `kind` |
 | `device_name` | `string` | default unchanged | Shared sizing identity |
 | `device_id` | `string` | default unchanged | Stable per-install device id; tells two devices of one user apart and extends the priority key |
 | `api_revision` | `uint32` | default none | The API revision the client reads and writes; absent: revision 12 |
@@ -1277,10 +1277,11 @@ or the request origin. Identity fields are clamped like `name`. A connection tha
 subscribe and attach streams and `participant`/`size_state` in terminal
 `attach-surface` responses.
 
-`linux` and `windows` are the GPUI desktop app on Linux and Windows. A
-connection that also sends `open-device-kinds-v1` (advertised in `identify`)
-decodes every `device_kind` and reads a kind it does not know as `unknown`; it
-receives `linux`, `windows` and any later kind as they are in every size state
+`linux` and `windows` are the GPUI desktop app on Linux and Windows. `android`
+is an Android phone or tablet and is a handheld distinct from `iphone` and
+`ipad`. A connection that also sends `open-device-kinds-v1` (advertised in
+`identify`) decodes every `device_kind` and reads a kind it does not know as
+`unknown`; it receives `linux`, `windows`, `android` and any later kind as they are in every size state
 (`size-state`, `attach-surface`, `get-size-state`, `set-size-policy`,
 `reattach-view`). Other connections receive those kinds as `unknown`, because
 SDKs built before them reject an unknown `device_kind`. `priority_key` keeps
@@ -2046,6 +2047,7 @@ CLI mapping: verb `apply-layout`; flags `[--workspace <id>] [--name <name>] [--c
 | since | protocol 5 |
 | `paste` field | protocol 7 additive extension |
 | `terminal_id` field | `terminal-input-while-creating-v1` additive extension |
+| `input_id` field | `send-input-id-v1` additive extension |
 | `expect_foreground` field | `send-expect-foreground-v1` additive extension |
 | `expect_agent`, `submit` fields | `send-expect-agent-v1` additive extension |
 | `key` field | `send-key-v1` additive extension |
@@ -2060,6 +2062,7 @@ Params:
 | --- | --- | --- | --- |
 | `surface` | `Id` | required unless `terminal_id` | Must identify a live PTY surface |
 | `terminal_id` | `string` | default null | `terminal-input-while-creating-v1`; the host terminal id (32 hex digits) instead of `surface`, also of a terminal still being created |
+| `input_id` | `string` | default null | Client-chosen batch id, 1 to 128 UTF-8 bytes |
 | `text` | `string` | default null | Written before `bytes` when both are present |
 | `bytes` | `Base64` | default null | Decoded with standard base64 |
 | `paste` | `boolean` | default false | Protocol 7; conditionally wraps the combined non-empty payload when DEC mode 2004 is enabled |
@@ -2067,6 +2070,17 @@ Params:
 | `expect_agent` | `{session: string}` | default null | `send-expect-agent-v1`; needs `surface`; write only while the terminal's agent is `idle` in `session` |
 | `submit` | `boolean` | default false | `send-expect-agent-v1`; needs `surface`; Return after the payload, in the same request |
 | `key` | `string` | default null | `send-key-v1`; 1 to 128 bytes; a repeat of an applied key writes nothing and returns success |
+
+With `send-input-id-v1`, choose one opaque `input_id` for each logical batch (for example
+`<client-instance>:<counter>`). After a lost reply, resend the original fields and id on the same
+terminal. While the receipt is retained, an accepted repeat returns `{"duplicate":true}` and
+writes nothing, including any trailing Return. An ambiguous write error is retained too:
+a retry returns an error and cannot repeat a partially written batch. Refusal before a write
+lets the caller retry. Each terminal retains the latest 1000 identified outcomes in FIFO order.
+Legacy sends consume no entries. The window belongs to the daemon's current terminal instance
+and is lost on restart or terminal replacement. Only retry while the peer advertises the
+capability, the daemon and terminal identities still match, and the batch is inside the window.
+Without the capability, older hosts may ignore the id and apply each request.
 
 With `send-expect-foreground-v1`, `expect_foreground` names the executable the caller saw in the
 foreground (`process-info`'s `foreground_executable`, compared byte for byte). Right before the write the
@@ -2129,7 +2143,7 @@ After the creator's [`cancel-creating-input`](#cancel-creating-input) (`creating
 Result:
 
 ```text
-object{queued?:boolean}
+object{queued?:boolean,duplicate?:boolean}
 ```
 
 Errors:
@@ -5705,7 +5719,7 @@ Example:
 Removes the requesting client's sizing lease for a surface without closing its attach stream. Frontends use this when a pane switches tabs or otherwise stops displaying the surface.
 
 Fixed-grid handhelds (`host-grid-view-v1`, advertised in `identify`): a
-phone or tablet connection (`device_kind` `iphone` or `ipad`) that does not
+phone or tablet connection (`device_kind` `iphone`, `ipad` or `android`) that does not
 list `host-grid-view-v1` in `set-client-info` `capabilities` never gets a PTY
 grid larger than the size it reported for a terminal while it is attached
 with that size and counts: the daemon caps the applied grid per dimension at
@@ -7419,6 +7433,43 @@ Result:
 
 ```text
 object{workspace:Id,key:string,color:string|null,icon:string|null,title:string|null,pinned:bool,marked_unread:bool,keep_awake:bool,workspace_revision:uint64,changed:bool,replayed:bool,registry_id:string,generation:string}
+```
+
+### set-workspace-label
+
+| Field | Value |
+| --- | --- |
+| name | `set-workspace-label` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `workspace-label-v1` |
+
+Publishes the name a workspace's sidebar row shows: what the frontend drawing
+the row resolved (its title, else the name the person gave it, else, while it
+keeps the daemon's default `workspace-N`, the title of its front tab's chat,
+page or terminal). `list-workspaces` rows and `workspace-changed` entities
+carry it as `label`, so another client (the iPhone app) names the workspace
+as the sidebar does. A string sets it (trimmed, its first non-blank line, at
+most 512 characters); `null`, an absent field or blank text clears it.
+
+The label lives in memory only: it takes no mutation envelope, commits no
+workspace-registry revision and is gone after a daemon restart, when the
+frontend publishes it again. A change emits `workspace-presentation-changed`
+with the workspace's entity (`tree-changed` to a subscriber without
+`tree-selection-deltas-v1`); the same label again emits nothing. Labels of
+closed workspaces are dropped.
+
+Params:
+
+| Name | JSON type | Required/default | Constraints |
+| --- | --- | --- | --- |
+| `workspace` | `Id` | one of id/key | Workspace to label |
+| `key` | string | one of id/key | Workspace key |
+| `label` | string or null | optional | The row's name; null or blank clears it |
+
+Result:
+
+```text
+object{key:string,label:string|null,changed:bool}
 ```
 
 ### list-workspace-groups

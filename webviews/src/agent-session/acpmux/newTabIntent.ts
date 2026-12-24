@@ -98,8 +98,27 @@ const FILE_EXTENSIONS = new Set([
 /// Whether `text` holds an old Mac Screen pairing link (`cmux-vnc://pair?…` or
 /// `cmux-vnc:pair?…`, any case, anywhere). The Swift `BrowserURLResolver.containsPairingLink`
 /// is the same rule; the intent table holds both to it.
+const PAIRING_LINK_RE = /cmux-vnc:(\/\/)?pair/i;
+const WS_U_RE = /\s/u;
+const NON_SPACE_WS_U_RE = /[^\S ]/u;
+const WRAP_BREAK_GLOBAL_RE = /[\n\r\t]/g;
+const DELIM_U_RE = /[/?#]/u;
+const SLASH_CMD_RE = /^\/[^/\s]+\s/u;
+const NAMES_CMD_RE = /^\/([^/\s]+)(?:\s|$)/u;
+const SCHEME_CANDIDATE_RE = /^\p{L}[\p{L}\p{N}+.-]*$/u;
+const LEADING_DIGITS_RE = /^[0-9]*/;
+const FILE_SCHEME_RE = /^file:\/\/\//i;
+const ABOUT_SPLIT_RE = /[?#]/u;
+const LEADING_SLASHES_RE = /^\/+/u;
+const CHROMIUM_HOST_RE = /^[a-z0-9._-]+$/u;
+const HOST_EXTRACT_RE = /^[^:]+:\/\/([^/?#]*)/;
+const USERINFO_RE = /^[^@]*@/;
+const PORT_TAIL_RE = /:[0-9]*$/;
+const IPV6_NON_UNIQUE_RE = /^(fc|fd|fe[89ab])/;
+const TLD_LETTERS_RE = /^\p{L}{2,}$/u;
+
 export function containsPairingLink(text: string): boolean {
-  return /cmux-vnc:(\/\/)?pair/i.test(text);
+  return text.includes(":") && PAIRING_LINK_RE.test(text);
 }
 
 export function classifyNewTabInput(input: string, options: NewTabIntentOptions = {}): NewTabIntent {
@@ -124,7 +143,7 @@ export function newTabURL(input: string, home?: string, commands?: ReadonlySet<s
   if (text === undefined) return undefined;
   const file = fileURL(text, home, commands);
   if (file !== undefined) return file;
-  if (/\s/u.test(text)) return encodingSpaces(text);
+  if (WS_U_RE.test(text)) return encodingSpaces(text);
   const scheme = explicitScheme(text);
   if (scheme !== undefined) return explicitURL(text, scheme);
   if (looksLikeFileName(text)) return undefined;
@@ -140,12 +159,12 @@ function encodingSpaces(text: string): string | undefined {
   const delimiter = text.indexOf("://");
   if (delimiter < 0) return undefined;
   const start = delimiter + 3;
-  const endAfterHost = text.slice(start).search(/[/?#]/u);
+  const endAfterHost = text.slice(start).search(DELIM_U_RE);
   if (endAfterHost < 0) return undefined;
   const authorityEnd = start + endAfterHost;
-  const firstSpace = text.search(/\s/u);
-  if (firstSpace < 0 || authorityEnd >= firstSpace || /[^\S ]/u.test(text)) return undefined;
-  const encoded = text.replace(/ /g, "%20");
+  const firstSpace = text.search(WS_U_RE);
+  if (firstSpace < 0 || authorityEnd >= firstSpace || NON_SPACE_WS_U_RE.test(text)) return undefined;
+  const encoded = text.replaceAll(" ", "%20");
   // The ordinary explicitURL check only extracts a nonempty host. This new path
   // must refuse malformed authorities/ports instead of turning bad pasted text
   // into an Open action (for example https://example.com:bad/path with space).
@@ -163,52 +182,83 @@ function encodingSpaces(text: string): string | undefined {
 /// The text with wrap breaks from a terminal paste removed when every break comes after the
 /// host ended; unchanged without breaks; undefined when a break sits inside the host.
 function removingWrapBreaks(text: string): string | undefined {
-  const firstBreak = text.search(/[\n\r\t]/);
+  let firstBreak = -1;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 10 || c === 13 || c === 9) {
+      firstBreak = i;
+      break;
+    }
+  }
   if (firstBreak < 0) return text;
   const scheme = text.indexOf("://");
   const authorityStart = scheme < 0 ? 0 : scheme + 3;
   if (authorityStart > firstBreak) return undefined;
-  const after = text.slice(authorityStart).search(/[/?#]/);
-  if (after < 0 || authorityStart + after >= firstBreak) return undefined;
-  const compacted = text.replace(/[\n\r\t]/g, "");
-  return /\s/u.test(compacted) ? undefined : compacted;
+  let after = -1;
+  for (let i = authorityStart; i < firstBreak; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 47 || c === 63 || c === 35) {
+      after = i;
+      break;
+    }
+  }
+  if (after < 0) return undefined;
+  const compacted = text.replace(WRAP_BREAK_GLOBAL_RE, "");
+  return WS_U_RE.test(compacted) ? undefined : compacted;
 }
 
 /// `/resume <id>`, `/model opus`: a slash command with its arguments, whose first word has no
 /// second `/`. Never a file (user 2026-11-20: New Tab offered `file:///resume%20<id>` on top); a
 /// path with a space after a folder (`/Users/me/My Notes.txt`) still is one.
-const isSlashCommandText = (text: string) => /^\/[^/\s]+\s/u.test(text);
+const isSlashCommandText = (text: string) => text.charCodeAt(0) === 47 && SLASH_CMD_RE.test(text);
 
 /// `/emil-color`, `/cmux:cmux-chat`: a first word that names one of the agent's `commands`, alone too.
 const namesCommand = (text: string, commands?: ReadonlySet<string>) => {
-  const name = /^\/([^/\s]+)(?:\s|$)/u.exec(text)?.[1];
-  return name !== undefined && !!commands?.has(name);
+  if (!commands || commands.size === 0 || text.charCodeAt(0) !== 47) return false;
+  const name = NAMES_CMD_RE.exec(text)?.[1];
+  return name !== undefined && commands.has(name);
 };
 
 function fileURL(text: string, home?: string, commands?: ReadonlySet<string>): string | undefined {
-  if (isSlashCommandText(text) || namesCommand(text, commands)) return undefined;
-  if (text.startsWith("/")) return "file://" + encodePath(text);
-  if (!home || (text !== "~" && !text.startsWith("~/"))) return undefined;
+  const c0 = text.charCodeAt(0);
+  if (c0 === 47) {
+    if (isSlashCommandText(text) || namesCommand(text, commands)) return undefined;
+    return "file://" + encodePath(text);
+  }
+  if (c0 !== 126 || !home || (text.length > 1 && text.charCodeAt(1) !== 47)) return undefined;
   const base = home.endsWith("/") ? home : home + "/";
-  return "file://" + encodePath(text === "~" ? base : base + text.slice(2));
+  return "file://" + encodePath(text.length === 1 ? base : base + text.slice(2));
 }
 
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
-const isPort = (text: string) => /^[0-9]+$/.test(text) && Number(text) <= 65535;
+function isAsciiDigits(text: string): boolean {
+  const len = text.length;
+  if (len === 0) return false;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
+const isPort = (text: string) => isAsciiDigits(text) && Number(text) <= 65535;
+const isOctet = (label: string) => isAsciiDigits(label) && Number(label) <= 255;
 
 /// The scheme when the text starts with one. `localhost:3000` and `example.com:8080/x` are a
 /// host and port, not a scheme.
 function explicitScheme(text: string): string | undefined {
   const colon = text.indexOf(":");
-  if (colon < 0) return undefined;
+  if (colon <= 0) return undefined;
   const candidate = text.slice(0, colon);
-  if (!/^\p{L}[\p{L}\p{N}+.-]*$/u.test(candidate)) return undefined;
+  if (!SCHEME_CANDIDATE_RE.test(candidate)) return undefined;
   const after = text.slice(colon + 1);
-  const port = /^[0-9]*/.exec(after)![0];
+  const port = LEADING_DIGITS_RE.exec(after)![0];
   if (port && !after.startsWith("//")) {
     const rest = after.slice(port.length);
-    if (!rest || "/?#".includes(rest[0]!)) return undefined;
+    if (!rest) return undefined;
+    const rc = rest.charCodeAt(0);
+    if (rc === 47 || rc === 63 || rc === 35) return undefined;
   }
   return candidate.toLowerCase();
 }
@@ -219,7 +269,7 @@ function explicitURL(text: string, scheme: string): string | undefined {
     case "https":
       return hostOf(text) ? text : undefined;
     case "file":
-      return /^file:\/\/\//i.test(text) ? text : undefined;
+      return FILE_SCHEME_RE.test(text) ? text : undefined;
     case "about":
       return text.toLowerCase() === "about:blank" ? "about:blank" : chromiumInternalURL(text, scheme);
     case "chrome":
@@ -238,14 +288,14 @@ function explicitURL(text: string, scheme: string): string | undefined {
 function chromiumInternalURL(text: string, scheme: string): string | undefined {
   let rest = text.slice(text.indexOf(":") + 1);
   if (scheme === "about") {
-    const page = rest.split(/[?#]/u, 1)[0]!.toLowerCase();
+    const page = rest.split(ABOUT_SPLIT_RE, 1)[0]!.toLowerCase();
     if (page === "blank" || page === "srcdoc") return undefined;
   }
   const canonicalScheme = scheme === "about" ? "chrome" : scheme;
-  rest = rest.replace(/^\/+/u, "");
-  const end = rest.search(/[/?#]/u);
+  rest = rest.replace(LEADING_SLASHES_RE, "");
+  const end = rest.search(DELIM_U_RE);
   const host = (end < 0 ? rest : rest.slice(0, end)).toLowerCase();
-  if (!host || !/^[a-z0-9._-]+$/u.test(host)) return undefined;
+  if (!host || !CHROMIUM_HOST_RE.test(host)) return undefined;
   let tail = end < 0 ? "" : rest.slice(end);
   if (!tail.startsWith("/")) tail = "/" + tail;
   return `${canonicalScheme}://${host}${tail}`;
@@ -253,14 +303,27 @@ function chromiumInternalURL(text: string, scheme: string): string | undefined {
 
 /// The host of `scheme://host...`, or "" when there is none.
 function hostOf(text: string): string {
-  const match = /^[^:]+:\/\/([^/?#]*)/.exec(text);
+  const match = HOST_EXTRACT_RE.exec(text);
   if (!match) return "";
-  const authority = match[1]!.replace(/^[^@]*@/, "");
-  return authority.startsWith("[") ? authority.slice(1, authority.indexOf("]")) : authority.replace(/:[0-9]*$/, "");
+  const raw = match[1]!;
+  const authority = raw.includes("@") ? raw.replace(USERINFO_RE, "") : raw;
+  return authority.charCodeAt(0) === 91
+    ? authority.slice(1, authority.indexOf("]"))
+    : authority.includes(":")
+      ? authority.replace(PORT_TAIL_RE, "")
+      : authority;
+}
+
+function findAuthorityEnd(text: string): number {
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 47 || c === 63 || c === 35) return i;
+  }
+  return -1;
 }
 
 function schemeLessURL(text: string): string | undefined {
-  const end = text.search(/[/?#]/);
+  const end = findAuthorityEnd(text);
   const authority = end < 0 ? text : text.slice(0, end);
   if (!authority || authority.includes("@")) return undefined;
   const { host, hasPort } = splitHostAndPort(authority);
@@ -269,33 +332,12 @@ function schemeLessURL(text: string): string | undefined {
   if (isNonUniqueHost(host)) {
     // Chromium never upgrades private IPs or intranet names to https (no certificate). A single
     // label needs a port or a path (`go/gday`, `devbox:8080`, `router/`); alone it is text.
-    const hasPath = text.charAt(authority.length) === "/";
-    if (!/[.:]/.test(host) && !hasPort && !hasPath) return undefined;
+    const hasPath = text.charCodeAt(authority.length) === 47;
+    if (!host.includes(".") && !host.includes(":") && !hasPort && !hasPath) return undefined;
     return "http://" + text;
   }
   if (hasPort || isDottedHost(host)) return "https://" + text;
   return undefined;
-}
-
-/// Names and addresses that are not globally unique (BrowserURLResolver.isNonUniqueHost,
-/// Chromium's `net::IsHostnameNonUnique`): private, shared and link-local IPv4, unique-local and
-/// link-local IPv6, single-label hosts and the reserved or intranet suffixes.
-function isNonUniqueHost(host: string): boolean {
-  if (host.includes(":")) return /^(fc|fd|fe[89ab])/.test(host);
-  const labels = host.split(".");
-  if (labels.length === 4 && labels.every(isOctet)) {
-    const [a, b] = labels.map(Number) as [number, number];
-    return (
-      a === 10 ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 100 && b >= 64 && b <= 127)
-    );
-  }
-  if (labels.some((label) => !label)) return false;
-  if (labels.length === 1) return !/^[0-9]+$/.test(host);
-  return INTRANET_SUFFIXES.some((suffix) => host === suffix || host.endsWith("." + suffix));
 }
 
 const INTRANET_SUFFIXES = [
@@ -311,18 +353,49 @@ const INTRANET_SUFFIXES = [
   "invalid",
   "home.arpa",
 ];
+const INTRANET_SUFFIX_SET = new Set(INTRANET_SUFFIXES);
+const INTRANET_DOT_SUFFIXES = INTRANET_SUFFIXES.map((s) => `.${s}`);
+
+/// Names and addresses that are not globally unique (BrowserURLResolver.isNonUniqueHost,
+/// Chromium's `net::IsHostnameNonUnique`): private, shared and link-local IPv4, unique-local and
+/// link-local IPv6, single-label hosts and the reserved or intranet suffixes.
+function isNonUniqueHost(host: string): boolean {
+  if (!host) return false;
+  if (host.includes(":")) return IPV6_NON_UNIQUE_RE.test(host);
+  if (!host.includes(".")) return !isAsciiDigits(host);
+  const labels = host.split(".");
+  if (labels.length === 4 && isOctet(labels[0]!) && isOctet(labels[1]!) && isOctet(labels[2]!) && isOctet(labels[3]!)) {
+    const a = Number(labels[0]!);
+    const b = Number(labels[1]!);
+    return (
+      a === 10 ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  for (let i = 0; i < labels.length; i += 1) {
+    if (!labels[i]) return false;
+  }
+  if (INTRANET_SUFFIX_SET.has(host)) return true;
+  for (let i = 0; i < INTRANET_DOT_SUFFIXES.length; i += 1) {
+    if (host.endsWith(INTRANET_DOT_SUFFIXES[i]!)) return true;
+  }
+  return false;
+}
 
 /// Lowercased host (IPv6 brackets stripped) and whether a numeric port follows. A non-numeric
 /// port gives an empty host.
 function splitHostAndPort(authority: string): { host: string; hasPort: boolean } {
   const lower = authority.toLowerCase();
-  if (lower.startsWith("[")) {
+  if (lower.charCodeAt(0) === 91) {
     const close = lower.indexOf("]");
     if (close < 0) return { host: "", hasPort: false };
     const host = lower.slice(1, close);
     const rest = lower.slice(close + 1);
     if (!rest) return { host, hasPort: false };
-    return rest.startsWith(":") && isPort(rest.slice(1)) ? { host, hasPort: true } : { host: "", hasPort: false };
+    return rest.charCodeAt(0) === 58 && isPort(rest.slice(1)) ? { host, hasPort: true } : { host: "", hasPort: false };
   }
   const colon = lower.indexOf(":");
   if (colon < 0) return { host: lower, hasPort: false };
@@ -332,19 +405,22 @@ function splitHostAndPort(authority: string): { host: string; hasPort: boolean }
 /// `localhost`, `*.localhost`, `127.0.0.0/8`, `::1` and `0.0.0.0`.
 function isLoopback(host: string): boolean {
   if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || host === "0.0.0.0") return true;
+  if (!host.startsWith("127.")) return false;
   const octets = host.split(".");
-  return octets.length === 4 && octets[0] === "127" && octets.every(isOctet);
+  return octets.length === 4 && isOctet(octets[1]!) && isOctet(octets[2]!) && isOctet(octets[3]!);
 }
-
-const isOctet = (label: string) => /^[0-9]+$/.test(label) && Number(label) <= 255;
 
 /// Two or more labels whose last looks like a TLD (letters, or a numeric IPv4 address).
 function isDottedHost(host: string): boolean {
+  if (!host.includes(".")) return false;
   const labels = host.split(".");
-  if (labels.length < 2 || labels.some((label) => !label)) return false;
-  if (labels.length === 4 && labels.every(isOctet)) return true;
+  for (let i = 0; i < labels.length; i += 1) {
+    if (!labels[i]) return false;
+  }
+  if (labels.length === 4 && isOctet(labels[0]!) && isOctet(labels[1]!) && isOctet(labels[2]!) && isOctet(labels[3]!))
+    return true;
   const tld = labels[labels.length - 1]!;
-  return /^\p{L}{2,}$/u.test(tld) || tld.startsWith("xn--");
+  return tld.startsWith("xn--") || TLD_LETTERS_RE.test(tld);
 }
 
 /// `node.js`, `readme.md`: one token, no port, no path, no `www.`, ending in a file extension.

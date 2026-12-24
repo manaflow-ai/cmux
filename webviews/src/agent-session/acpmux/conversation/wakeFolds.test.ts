@@ -1,7 +1,14 @@
 // A hidden chat's page let go (agents.hiddenChats.discard) keeps its open folds and says whether its
 // composer holds a draft, through the wake state the host keeps (AgentPaneWakeState.swift).
 import { expect, test } from "bun:test";
-import { readWakeFolds, WAKE_FOLD_LIMIT, wakeFolds, type PaneFolds } from "./wakeFolds";
+import {
+  FOLD_AWAY_RESET_MS,
+  foldsAfterTimeAway,
+  readWakeFolds,
+  WAKE_FOLD_LIMIT,
+  wakeFolds,
+  type PaneFolds,
+} from "./wakeFolds";
 
 /// The host keeps the answer as JSON (Codable) and hands it back with the next page's handshake.
 const throughHost = (value: unknown): unknown => JSON.parse(JSON.stringify({ folds: value })).folds;
@@ -47,4 +54,39 @@ test("a long chat keeps only its newest folds", () => {
   expect(folds?.expanded?.at(-1)).toBe(`tool-r${WAKE_FOLD_LIMIT + 49}`);
   // A longer list from the host is bounded on the way back too.
   expect(readWakeFolds({ session: "s-1", expanded: many }, "s-1")?.expanded.size).toBe(WAKE_FOLD_LIMIT);
+});
+
+test("time away past FOLD_AWAY_RESET_MS closes stale expanded folds while keeping opened and viewToggles", () => {
+  const leftAt = 1_000_000;
+  const left: PaneFolds = {
+    expanded: new Set(["worked-r1", "tool-r7"]),
+    opened: new Set(["subagents-2"]),
+    viewToggles: new Map([["thinking", new Set(["worked-r1"])]]),
+  };
+  const saved = throughHost(wakeFolds("s-1", left, leftAt));
+  // Before the threshold, expanded folds stay open.
+  const soon = readWakeFolds(saved, "s-1", leftAt + FOLD_AWAY_RESET_MS - 1);
+  expect([...(soon?.expanded ?? [])]).toEqual(["worked-r1", "tool-r7"]);
+  expect([...(soon?.opened ?? [])]).toEqual(["subagents-2"]);
+  expect([...(soon?.viewToggles.get("thinking") ?? [])]).toEqual(["worked-r1"]);
+
+  // At or after the threshold, manually-opened expanded folds close, while opened & viewToggles survive.
+  const later = readWakeFolds(saved, "s-1", leftAt + FOLD_AWAY_RESET_MS);
+  expect([...(later?.expanded ?? [])]).toEqual([]);
+  expect([...(later?.opened ?? [])]).toEqual(["subagents-2"]);
+  expect([...(later?.viewToggles.get("thinking") ?? [])]).toEqual(["worked-r1"]);
+
+  // If only expanded folds were saved and they expired, nothing remains to restore.
+  const expandedOnly = throughHost(
+    wakeFolds("s-1", { expanded: new Set(["tool-r1"]), opened: new Set(), viewToggles: new Map() }, leftAt),
+  );
+  expect(readWakeFolds(expandedOnly, "s-1", leftAt + FOLD_AWAY_RESET_MS)).toBeUndefined();
+
+  // Direct foldsAfterTimeAway helper respects threshold and undefined leftAt.
+  expect(foldsAfterTimeAway(left, undefined, leftAt + FOLD_AWAY_RESET_MS * 2)).toBe(left);
+  expect(foldsAfterTimeAway(left, leftAt, leftAt + FOLD_AWAY_RESET_MS - 10)).toBe(left);
+  const reset = foldsAfterTimeAway(left, leftAt, leftAt + FOLD_AWAY_RESET_MS);
+  expect(reset.expanded.size).toBe(0);
+  expect(reset.opened).toBe(left.opened);
+  expect(reset.viewToggles).toBe(left.viewToggles);
 });

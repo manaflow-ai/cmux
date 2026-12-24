@@ -40,7 +40,7 @@ enum ChiefInspectorHandlers {
         let memory = ChiefMemoryPageService(services: context.services)
         context.services.pages.register(memory)
         ChiefComputerPages.bind(into: registry, context: context)
-        // Not offered when the web fallback has no Chief to read here or on a paired server (as `chief.openUsage`).
+        // Not offered when the web fallback has no Chief to read here or on a paired server.
         registry.bind(actionID, unavailable: { opensWebPage && !HomeBrainHost.canStart() && remoteChief(context) == nil ? ChiefInspectorStrings.noLocalChief : nil }, run: { invocation in
             if opensWebPage {
                 try openWeb(invocation, remotePage: remotePage, context: context)

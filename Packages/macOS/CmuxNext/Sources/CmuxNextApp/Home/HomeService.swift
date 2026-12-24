@@ -7,7 +7,7 @@ import CmuxNextDaemon
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
-import CmuxNextHostedChief
+import CmuxNextHostedChief; import CmuxNextPages
 import CmuxNextWakeups
 import Foundation
 import Observation
@@ -131,7 +131,7 @@ final class HomeService {
     /// Mermaid fences in Home chat draw as diagrams with the bundled Ondine
     /// (`markdown-viewer/ondine.min.js`); one renderer (one JavaScriptCore context) for every pane.
     /// nil when the bundle lacks the script: fences stay text.
-    @ObservationIgnored private(set) lazy var diagrams: OndineMermaidRenderer? = OndineMermaidRenderer.bundled()
+    @ObservationIgnored private(set) lazy var diagrams: OndineMermaidRenderer? = OndineMermaidRenderer.bundled(exists: { PackedResource.app.exists($0) }, readData: { PackedResource.app.data($0) })
     @ObservationIgnored let homeSource = DaemonHomeSource(me: HomeCoreMapping.participant(HomeService.localUser), startedAgents: { HomeAgentStarts(peers: AgentLaneStore.chief.chiefSubagentPeers, startedAt: AgentLaneStore.chief.chiefSubagentStarts) })
     /// Cloud conversations through the daemon's proxy (home-cloud-proxy.md),
     /// merged with the local ones into the one store.
@@ -277,6 +277,7 @@ final class HomeService {
         // task-owner: lives as long as the service; event-driven (Observation)
         homeStore.start()
         keepHomeListForLaunch()
+        followChiefAvatars()
         availability = Task { [weak self] in
             for await connection in ObservationStream({ chief.supports(DaemonCapability.localConversations.rawValue) ? chief.connection : nil }) {
                 guard let self else { continue }
@@ -378,10 +379,9 @@ final class HomeService {
             homeSource.publish(changed)
         case .cloudConversations(let event):
             handleCloud(event)
-        case .unknown(name: "chief-changed", let payload) where payload["change"]?.stringValue == "created":
-            // A Chief made by a Chief's chiefs tool or `cmux chief new` has no conversation yet:
-            // the list read again opens its direct message (openChiefDirectMessages).
-            if let connection { reloadList(connection) }
+        case .unknown(name: "chief-changed", let payload):
+            directory.refreshChiefAvatars()
+            if payload["change"]?.stringValue == "created", let connection { reloadList(connection) }
         default:
             break
         }

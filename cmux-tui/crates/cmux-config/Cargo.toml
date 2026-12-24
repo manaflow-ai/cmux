@@ -2,6 +2,7 @@
 name = "cmux-config"
 version = "0.1.0"
 edition.workspace = true
+autotests = false
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -10,42 +11,103 @@ description = "Owner of the settings file (~/.config/cmux/cmux-next.json) in the
 [lints]
 workspace = true
 
+[features]
+default = ["full"]
+# Kernel file watcher (`watch::Watcher`). Callers that only need `jsonc`,
+# `location`, `value`, `keypath`, `render`, or `text` disable default features
+# (and opt into `watch` only when watching a config file) to skip `plist`,
+# `quick-xml`, `chrono-tz`, `regex`, `url`, `uuid`, `cmux-app-host`, and `notify`.
+watch = ["dep:notify"]
+# Pure color math for theme frame tones and two-tone pairings
+# (`theme_file::frame_tone`, `theme_file::two_tone`).
+theme-tone = ["dep:cmux-theme-tokens"]
+# keybindings.json parser and comment-preserving editor (`keybindings`, without `owner`).
+keybindings = ["dep:serde"]
+# Embedded cmux-app v2 JSON Schema (`schema::APP_MANIFEST_SCHEMA`), zero extra deps.
+app-manifest-schema = []
+# Single-key managed-preference reads (`managed::applied_to`, `managed::read_keys`),
+# skipping `chrono-tz`, `notify`, `regex`, `url`, `uuid`, `cmux-embed`, and the schema catalog.
+managed-read = [
+    "dep:plist",
+    "dep:core-foundation",
+    "dep:core-foundation-sys",
+]
+# Embedded settings schema, validation, theme files, font faces, key migrations, pure reducer,
+# and atomic writes (`schema`, `theme_file`, `font_faces`, `migrations`, `fsio`, `domains`,
+# `refusal`, `store`, `effective`, `diagnostics`, `history`, `guard`, `sidebar_look`), skipping
+# `watch` (`notify`), `backdrop_switch` (`chrono`, `chrono-tz`), `managed` readers (`plist`,
+# `core-foundation`), `link_rules` (`url`/`idna`/`icu_*`), `app_ops` (`cmux-message-preview`,
+# `unicode-segmentation`), `notifications`, and `owner`.
+schema = [
+    "theme-tone",
+    "app-manifest-schema",
+    "dep:base64",
+    "dep:cmux-app-host",
+    "dep:cmux-embed",
+    "dep:cmux-json",
+    "dep:cmux-layout-reducer",
+    "dep:regex",
+    "dep:serde",
+    "dep:sha2",
+    "dep:uuid",
+]
+# Full settings owner, schema, managed layers, app ops, theme files, store, and watcher.
+full = [
+    "watch",
+    "keybindings",
+    "managed-read",
+    "schema",
+    "dep:chrono",
+    "dep:chrono-tz",
+    "dep:cmux-message-preview",
+    "dep:unicode-segmentation",
+    "dep:url",
+]
+
 [dependencies]
-cmux-json.workspace = true
+cmux-json = { workspace = true, optional = true }
 # The one cmux.particles/1 validator (src/particles.rs), for agentPane.display.thinking.glyph:
 # only its wire types, no VM (`default-features = false` in the workspace).
-cmux-app-host.workspace = true
+cmux-app-host = { workspace = true, optional = true }
 # The sidebar row layout reducer: the bounds of sidebar.workspaceRow.lines/linesByKind/linesByAgent
 # (schema/sidebar_rows.rs). Pure, serde only.
-cmux-layout-reducer.workspace = true
+cmux-layout-reducer = { workspace = true, optional = true }
 # The settings schema compiled in compressed (src/schema/mod.rs).
-cmux-embed.workspace = true
+cmux-embed = { workspace = true, optional = true }
 # A Home reply's pipe tables (app_ops/home_table.rs).
-cmux-message-preview.workspace = true
-cmux-theme-tokens.workspace = true
-base64.workspace = true
+cmux-message-preview = { workspace = true, optional = true }
+cmux-theme-tokens = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 # The Time of Day schedule and shuffle periods in the person's time zone (src/backdrop_switch.rs).
-chrono.workspace = true
-chrono-tz.workspace = true
-notify.workspace = true
-plist = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+chrono-tz = { workspace = true, optional = true }
+notify = { workspace = true, optional = true }
+plist = { version = "1", optional = true }
 # The app manifest schema's id pattern (tabs.newTabApp, schema/app_id.rs).
-regex.workspace = true
-serde.workspace = true
+regex = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 # raw_value: the embedded settings schema keeps each row as a slice of its text.
 serde_json = { workspace = true, features = ["raw_value"] }
-sha2.workspace = true
+sha2 = { workspace = true, optional = true }
 # Swift's `count` (grapheme clusters) for a one-character shortcut key (app_ops/shortcut.rs).
-unicode-segmentation.workspace = true
+unicode-segmentation = { workspace = true, optional = true }
 # link_rules: host normalization (IDN as punycode, IPv6 hosts) as Foundation's URL.host gives them.
-url.workspace = true
-uuid.workspace = true
+url = { workspace = true, optional = true }
+uuid = { version = "1", default-features = false, features = ["v4"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-core-foundation-sys = "0.8"
+core-foundation = { version = "0.10", optional = true }
+core-foundation-sys = { version = "0.8", optional = true }
 
 [dev-dependencies]
 jsonschema.workspace = true
 # site_engines_tests.rs: the shared cases' URLs, split as the daemon splits them.
 url.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "published_keys"
+path = "tests/published_keys.rs"

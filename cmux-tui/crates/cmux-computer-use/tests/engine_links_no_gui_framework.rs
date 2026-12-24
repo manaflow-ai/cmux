@@ -71,3 +71,39 @@ fn engine_code_links_no_gui_framework_outside_the_desktop_feature() {
     }
     assert!(found.is_empty(), "GUI framework links in engine code: {found:?}");
 }
+
+#[test]
+fn desktop_protocol_deps_are_gated_behind_desktop_feature() {
+    let manifest =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    let desktop_crates = [
+        "cmux-process",
+        "x11rb",
+        "zbus",
+        "wayland-client",
+        "wayland-protocols",
+        "wayland-protocols-wlr",
+        "wayland-protocols-misc",
+        "objc2",
+        "block2",
+        "windows",
+    ];
+    for dep in desktop_crates {
+        let needle = format!("\"dep:{dep}\"");
+        assert!(
+            manifest.contains(&needle),
+            "Cargo.toml desktop feature must gate {dep} via {needle}"
+        );
+        let dep_line = manifest
+            .lines()
+            .find(|l| {
+                let s = l.trim();
+                s.starts_with(&format!("{dep} =")) || s.starts_with(&format!("{dep}."))
+            })
+            .unwrap_or_else(|| panic!("Cargo.toml missing dependency declaration for {dep}"));
+        assert!(
+            dep_line.contains("optional = true"),
+            "Cargo.toml dependency {dep} must be optional = true so engine-only builds (acpmux, cmux-tui-core) skip it: {dep_line}"
+        );
+    }
+}

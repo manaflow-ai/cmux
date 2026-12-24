@@ -197,3 +197,21 @@ fn inference_token_uses_only_the_active_account_and_never_changes_plain_requests
         assert!(parsed(&words).is_err(), "{words:?}");
     }
 }
+
+#[test]
+fn a_bridge_token_refresh_must_match_its_issuer() {
+    let ask = parsed(&["auth", "token", "--expect-api-origin=https://owner.invalid"]).unwrap();
+    let Invocation::ForIssuer(issuer) = ask else { panic!("missing issuer constraint") };
+    assert!(matches_issuer(&json!({"api_origin":"https://owner.invalid/"}), &issuer));
+    for wrong in
+        ["", "http://owner.invalid", "https://owner.invalid.other", "https://owner.invalid/path"]
+    {
+        assert!(!matches_issuer(&json!({"api_origin":wrong}), &issuer));
+    }
+    assert!(!matches_issuer(&json!({"access_token":"fixture"}), &issuer));
+    assert!(parsed(&["auth", "token", "--expect-api-origin="]).is_err());
+    assert!(
+        parsed(&["auth", "token", "--team=other", "--expect-api-origin=https://other.invalid"])
+            .is_err()
+    );
+}

@@ -155,9 +155,9 @@ it("resumes an unkeyed fork's retained allocation after the source is deleted", 
 
 it("discovers a service fork's retained snapshot before VM admission and resumes it after source deletion", async () => {
   const limits = await Effect.runPromise(Effect.provide(TenantLimits, memoryLimitsLayer())); let fail = true;
-  await h.dispose(); h = await makeHarness({ maxVms: 2, limits: Layer.succeed(TenantLimits, { ...limits, advance: (tenant, key, progress) => {
+  await h.dispose(); h = await makeHarness({ maxVms: 2, limits: Layer.succeed(TenantLimits, { ...limits, advance: (tenant, key, progress, holder) => {
     if (fail && progress.phase === "creating") { fail = false; return Effect.fail(new LimitsUnavailable({ cause: "intent write failed" })); }
-    return limits.advance(tenant, key, progress);
+    return limits.advance(tenant, key, progress, holder);
   } }) });
   token = await h.addKey("team_alpha", ["vm:write"]);
   const source = h.addVm("team_alpha", "running", { role: "cloud" });

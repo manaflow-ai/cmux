@@ -130,13 +130,7 @@ pub trait TokenVerifier: Send + Sync + 'static {
     }
 }
 
-/// The caller's machine role signed by CloudDO for this individual dial.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VmKind {
-    Owner,
-    Team,
-}
+pub use crate::stamp::VmKind;
 
 /// Identity and issue time from an accepted token's authenticated claims.
 #[derive(Debug, Clone, PartialEq, Eq)]

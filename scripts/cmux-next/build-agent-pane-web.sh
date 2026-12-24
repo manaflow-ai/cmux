@@ -73,6 +73,12 @@ LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.jso
 # chunks (agent-pane/frameSites.mjs): `cmux app chat perf` names a frame owner's file with it.
 # These bundles read only the sources and write their own outputs, so they run side by side (the
 # build was a serial chain of them): a failure stops the build at the wait below.
+# Share one persistent content-addressed React Compiler transform cache across standalone builds,
+# web-bundle-matrix.sh, and warm rebuilds on the same host (matching build-web-bundles.sh). An
+# explicit caller setting (including empty string to opt out) is preserved.
+if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+fi
 PIDS=''
 (
   if [ -n "$REPORT_DIR" ]; then
@@ -136,30 +142,60 @@ PIDS="$PIDS $!"
   bun scripts/agent-pane/bundle.mjs "$SRC/acpmux/dev.tsx" "$SRC/acpmux/shiki" "$WORK/order/dev.js" --split --css-inputs "$WORK/page-sheets" --css-inputs-only
 ) &
 PIDS="$PIDS $!"
+# Tailwind utilities (acpmux/tailwind.css) depend only on source files, so compile in parallel with the JS bundles
+# and append last below in the exact same order.
+(
+  bun scripts/agent-pane/tailwind-css.mjs "$SRC/acpmux/tailwind.css" > "$WORK/tailwind.css"
+) &
+PIDS="$PIDS $!"
 for pid in $PIDS; do wait "$pid"; done
 # A sheet's own @import never loads here (mid-sheet in the joined pane.css): the walk
 # lists an imported local sheet before its importer, and Tailwind's import is compiled last below.
-strip_imports() { perl -ne 'print unless /^\@import /' "$1"; }
-: > "$WORK/styles.css"
-while IFS= read -r sheet; do
-  case "$sheet" in src/agent-session/acpmux/tailwind.css) continue ;; esac
-  strip_imports "$ROOT/webviews/$sheet" >> "$WORK/styles.css"
-done < "$WORK/page-sheets"
 # Every sheet the pane imports ships (main.tsx's list against the page): dev.tsx imports main.tsx,
 # so this holds unless the dev entry stops loading the pane.
-while IFS= read -r sheet; do
-  strip_imports "$ROOT/webviews/$sheet" > "$WORK/one.css"
-  perl -0777 -e 'open my $all, "<", shift or die; open my $one, "<", shift or die; exit(index(<$all>, <$one>) < 0)' \
-    "$WORK/styles.css" "$WORK/one.css" && continue
-  echo "error: the agent pane imports webviews/$sheet but the page's styles (dev.tsx's sheets) leave it out" >&2
-  exit 1
-done < "$WORK/imported-sheets"
+perl -e '
+  use strict;
+  use warnings;
+  my ($webviews, $page_list, $imported_list, $out_css) = @ARGV;
+  sub strip_sheet {
+    my ($path) = @_;
+    open my $fh, "<", $path or die "open $path: $!\n";
+    my $buf = "";
+    while (my $line = <$fh>) {
+      $buf .= $line unless $line =~ /^\@import /;
+    }
+    close $fh;
+    return $buf;
+  }
+  my $all = "";
+  open my $pfh, "<", $page_list or die "open $page_list: $!\n";
+  while (my $sheet = <$pfh>) {
+    chomp $sheet;
+    next if $sheet eq "" || $sheet eq "src/agent-session/acpmux/tailwind.css";
+    $all .= strip_sheet("$webviews/$sheet");
+  }
+  close $pfh;
+  open my $ofh, ">", $out_css or die "open $out_css: $!\n";
+  print {$ofh} $all;
+  close $ofh;
+  open my $ifh, "<", $imported_list or die "open $imported_list: $!\n";
+  while (my $sheet = <$ifh>) {
+    chomp $sheet;
+    next if $sheet eq "";
+    my $one = strip_sheet("$webviews/$sheet");
+    if (index($all, $one) < 0) {
+      print STDERR "error: the agent pane imports webviews/$sheet but the page\x27s styles (dev.tsx\x27s sheets) leave it out\n";
+      exit 1;
+    }
+  }
+  close $ifh;
+' "$ROOT/webviews" "$WORK/page-sheets" "$WORK/imported-sheets" "$WORK/styles.css"
 if grep -n '^@import ' "$WORK/styles.css" >&2; then
   echo "error: an @import reached the agent pane's styles, where it never loads; inline the sheet in build-agent-pane-web.sh" >&2
   exit 1
 fi
 # Tailwind utilities last (acpmux/tailwind.css): compiled over the classes the pane's sources use.
-bun scripts/agent-pane/tailwind-css.mjs "$SRC/acpmux/tailwind.css" >> "$WORK/styles.css"
+cat "$WORK/tailwind.css" >> "$WORK/styles.css"
 # FOCUS-RING: every `:focus-visible` asks whether the keyboard earned the ring, as in the Vite build
 # (postcss.config.mjs, which this joined sheet never reads).
 bun scripts/postcss/gate-css.mjs "$WORK/styles.css"

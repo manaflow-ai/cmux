@@ -31,7 +31,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
+import threading
 import re
 import subprocess
 import sys
@@ -145,17 +147,46 @@ def tracked(root: Path) -> list[str]:
     if not names:  # not a git tree (an exported copy): walk it
         names = [p.relative_to(root).as_posix() for pre in SURFACES if (root / pre).is_dir()
                  for p in (root / pre).rglob("*") if p.is_file()]
-    return sorted(n for n in names if (root / n).is_file())
+    root_str = str(root)
+    return sorted(n for n in names if os.path.isfile(os.path.join(root_str, n)))
+
+
+def _tracked_split(root: Path) -> tuple[list[str], list[str]]:
+    """Return (string_tables, candidate_sources) without statting 25k source files up front."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SURFACES],
+                             check=True, capture_output=True).stdout.decode()
+        names = [n for n in out.split("\0") if n]
+    except (OSError, subprocess.CalledProcessError):
+        names = []
+    if not names:  # not a git tree (an exported copy): walk it
+        names = [p.relative_to(root).as_posix() for pre in SURFACES if (root / pre).is_dir()
+                 for p in (root / pre).rglob("*") if p.is_file()]
+    root_str = str(root)
+    tables = sorted(n for n in names if n.endswith(STRING_TABLE) and os.path.isfile(os.path.join(root_str, n)))
+    work = sorted(n for n in names if n.endswith(SOURCE_SUFFIXES) and not SKIP.search(n))
+    return tables, work
+
+
+_RETRY_STEMS_B = (b"again", b"retry", b"re-try", b"reload", b"reconnect")
+_KEY_TOKEN_B = re.compile(rb"[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+")
 
 
 def retry_keys(root: Path, files: list[str]) -> set[str]:
     """Every string-table key whose English value asks for a retry."""
     keys: set[str] = set()
+    root_str = str(root)
     for path in files:
         if not path.endswith(STRING_TABLE):
             continue
         try:
-            strings = json.loads((root / path).read_text(encoding="utf-8")).get("strings", {})
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
+            if b"\\u" not in raw_b:
+                low_b = raw_b.lower()
+                if not any(stem in low_b for stem in _RETRY_STEMS_B):
+                    continue
+            strings = json.loads(raw_b.decode("utf-8")).get("strings", {})
         except (OSError, ValueError, AttributeError):
             continue
         for key, entry in strings.items():
@@ -168,9 +199,36 @@ def retry_keys(root: Path, files: list[str]) -> set[str]:
     return keys
 
 
+LINE_COMMENT_ML = re.compile(r"(^|[^:\"'\\\n])//[^\n]*", re.M)
+
+
+_NO_COMMENT_PREV = frozenset(":\"'\\")
+
+
 def strip_comments(source: str) -> str:
-    source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
-    return "\n".join(LINE_COMMENT.sub(lambda m: m.group(1), line) for line in source.split("\n"))
+    if "/*" in source:
+        source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
+    pos = source.find("//")
+    if pos < 0:
+        return source
+    out: list[str] = []
+    last = 0
+    n = len(source)
+    no_prev = _NO_COMMENT_PREV
+    while pos >= 0:
+        if pos == 0 or source[pos - 1] not in no_prev:
+            out.append(source[last:pos])
+            nl = source.find("\n", pos + 2)
+            if nl < 0:
+                last = n
+                break
+            last = nl
+            pos = source.find("//", nl + 1)
+        else:
+            pos = source.find("//", pos + 1)
+    if last < n:
+        out.append(source[last:])
+    return "".join(out)
 
 
 def rust_code_mask(source: str) -> str:
@@ -357,22 +415,113 @@ def has_default_value_after(lines: list[str], i: int) -> bool:
     return any(DEFAULT_VALUE.search(line) for line in lines[i:i + 1 + DEFAULT_VALUE_REACH])
 
 
-def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
-    """The unmarked prompts in one file, and how many marked ones it has."""
-    raw_lines = raw.split("\n")
-    if path.endswith(".rs"):
-        raw_lines = rust_without_test_items(raw).split("\n")
-    lines = strip_comments("\n".join(raw_lines)).split("\n")
+_RETRY_STEMS = ("again", "retry", "re-try", "reload", "reconnect")
+_RETRY_STEMS_RE = re.compile(r"(?i)again|retry|re-try|reload|reconnect")
+# A dotted/hyphenated key can only match a string literal (quotes) or JSX text (>...<).
+_KEY_TOKEN = re.compile(r"[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+")
+
+
+def _compile_key_trie_str(keys: set[str]) -> re.Pattern[str] | None:
+    if not keys:
+        return None
+    trie: dict[str, dict] = {}
+    for k in sorted(keys):
+        node = trie
+        for ch in k:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+
+    def _emit(node: dict[str, dict]) -> str:
+        if "" in node and len(node) == 1:
+            return ""
+        parts = [re.escape(ch) + _emit(sub) for ch, sub in sorted((c, s) for c, s in node.items() if c != "")]
+        body = parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+        if "" in node:
+            is_single = len(body) == 1 or (len(body) == 2 and body[0] == "\\")
+            return f"{body}?" if (len(parts) > 1 or is_single) else f"(?:{body})?"
+        return body
+
+    return re.compile(_emit(trie))
+
+
+def _compile_key_trie_bytes_pair(
+    keys_b: frozenset[bytes],
+) -> tuple[re.Pattern[bytes] | None, re.Pattern[bytes] | None]:
+    """Quote-anchored bytes trie regexes: keys only match whole string literals (or JSX text in .tsx)."""
+    if not keys_b:
+        return None, None
+    trie: dict[bytes, dict] = {}
+    for k in sorted(keys_b):
+        node = trie
+        for idx in range(len(k)):
+            b = k[idx:idx + 1]
+            node = node.setdefault(b, {})
+        node[b""] = {}
+
+    def _emit(node: dict[bytes, dict]) -> bytes:
+        if b"" in node and len(node) == 1:
+            return b""
+        parts = [re.escape(c) + _emit(sub) for c, sub in sorted((c, s) for c, s in node.items() if c != b"")]
+        body = parts[0] if len(parts) == 1 else b"(?:" + b"|".join(parts) + b")"
+        if b"" in node:
+            is_single = len(body) == 1 or (len(body) == 2 and body[0:1] == b"\\")
+            return body + b"?" if (len(parts) > 1 or is_single) else b"(?:" + body + b")?"
+        return body
+
+    core = _emit(trie)
+    quoted = re.compile(b"[\"\x27`]" + core + b"[\"\x27`]")
+    tsx = re.compile(b"(?:[\"\x27`]|(?:>|\\*/)(?:[ \t\f\v\x1c-\x1f]|[\xc2-\xf4][\x80-\xbf]{1,3})*)" + core + b"(?![A-Za-z0-9_.\\-])")
+    return quoted, tsx
+
+
+def _match_line_indices(source: str, pattern: re.Pattern[str]) -> set[int]:
+    out: set[int] = set()
+    prev = 0
+    lineno = 0
+    for m in pattern.finditer(source):
+        pos = m.start()
+        lineno += source.count("\n", prev, pos)
+        prev = pos
+        out.add(lineno)
+    return out
+
+
+def _scan_lines(
+    path: str,
+    raw_text: str,
+    keys: set[str],
+    has_words: bool,
+    has_keys: bool,
+    key_re: re.Pattern[str] | None = None,
+) -> tuple[list[Site], int]:
+    stripped = strip_comments(raw_text)
+    cand_lines: set[int] = set()
+    if has_words:
+        cand_lines.update(_match_line_indices(stripped, _RETRY_STEMS_RE))
+    if has_keys:
+        if key_re is not None:
+            cand_lines.update(_match_line_indices(stripped, key_re))
+        elif keys and ("." in stripped or "-" in stripped):
+            cand_lines.update(_match_line_indices(stripped, _KEY_TOKEN))
+    if not cand_lines:
+        return [], 0
+    raw_lines = raw_text.split("\n")
+    lines = stripped.split("\n")
+    is_rs = path.endswith(".rs")
+    is_tsx = path.endswith(".tsx")
     unmarked: list[Site] = []
     marked = 0
-    for i, line in enumerate(lines):
+    for i in sorted(cand_lines):
+        line = lines[i]
+        if is_rs and '"' not in line:
+            continue
         if NOT_UI_LINE.search(line):
             continue
-        if path.endswith(".rs"):
+        if is_rs:
             said = [m.group(1) for m in RUST_STRING.finditer(line)]
         else:
             said = [g for m in STRING_LITERAL.finditer(line) for g in m.groups() if g is not None]
-            if path.endswith(".tsx"):
+            if is_tsx:
                 said += [m.group(1).strip() for m in JSX_TEXT.finditer(line)]
         hit = next((s for s in said if is_prompt(s, keys)), None)
         if hit is None:
@@ -388,18 +537,112 @@ def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
     return unmarked, marked
 
 
-def scan(root: Path) -> tuple[dict[str, list[Site]], int]:
-    files = tracked(root)
-    keys = retry_keys(root, files)
-    by_file: dict[str, list[Site]] = {}
+def _sites_in_prechecked(
+    path: str,
+    raw: str,
+    keys: set[str],
+    has_words: bool,
+    has_keys: bool,
+    key_re: re.Pattern[str] | None = None,
+) -> tuple[list[Site], int]:
+    if not has_words and not has_keys:
+        return [], 0
+    if path.endswith(".rs") and "cfg(" in raw and "test" in raw:
+        # rust_without_test_items only blanks #[cfg(test)] items; if the unmasked file has no prompt in any
+        # string literal at all, masking test items cannot create one.
+        unmasked_unmarked, unmasked_marked = _scan_lines(path, raw, keys, has_words, has_keys, key_re)
+        if not unmasked_unmarked and not unmasked_marked:
+            return [], 0
+        masked_raw = rust_without_test_items(raw)
+        return _scan_lines(path, masked_raw, keys, has_words, has_keys, key_re)
+    return _scan_lines(path, raw, keys, has_words, has_keys, key_re)
+
+
+def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
+    """The unmarked prompts in one file, and how many marked ones it has."""
+    low = raw.lower()
+    has_words = any(stem in low for stem in _RETRY_STEMS)
+    key_re = _compile_key_trie_str(keys) if keys and ("." in raw or "-" in raw) else None
+    has_keys = key_re is not None and key_re.search(raw) is not None
+    return _sites_in_prechecked(path, raw, keys, has_words, has_keys, key_re)
+
+
+_SCAN_CTX: tuple[str, set[str], re.Pattern[bytes] | None, re.Pattern[bytes] | None, re.Pattern[str] | None] | None = None
+
+
+def _scan_one_retry(path: str) -> tuple[str, list[Site], int]:
+    assert _SCAN_CTX is not None
+    root_str, keys, key_re_b_quoted, key_re_b_tsx, key_re_s = _SCAN_CTX
+    try:
+        with open(os.path.join(root_str, path), "rb") as handle:
+            raw_b = handle.read()
+    except OSError:
+        return path, [], 0
+    low_b = raw_b.lower()
+    has_word_b = any(stem in low_b for stem in _RETRY_STEMS_B)
+    key_re_b = key_re_b_tsx if path.endswith(".tsx") else key_re_b_quoted
+    has_key_b = (
+        key_re_b is not None
+        and (b"." in raw_b or b"-" in raw_b)
+        and key_re_b.search(raw_b) is not None
+    )
+    if not has_word_b and not has_key_b:
+        return path, [], 0
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    found, kept = _sites_in_prechecked(path, text, keys, has_word_b, has_key_b, key_re_s)
+    return path, found, kept
+
+
+def _scan_chunk_retry(paths: list[str]) -> tuple[list[tuple[str, list[Site]]], int]:
+    non_empty: list[tuple[str, list[Site]]] = []
     marked = 0
-    for path in files:
-        if not path.endswith(SOURCE_SUFFIXES) or SKIP.search(path):
-            continue
-        found, kept = sites_in(path, (root / path).read_text(encoding="utf-8", errors="replace"), keys)
+    for path in paths:
+        _, found, kept = _scan_one_retry(path)
         marked += kept
         if found:
+            non_empty.append((path, found))
+    return non_empty, marked
+
+
+def scan(root: Path) -> tuple[dict[str, list[Site]], int]:
+    global _SCAN_CTX
+    tables, work = _tracked_split(root)
+    keys = retry_keys(root, tables)
+    keys_b = frozenset(k.encode("utf-8") for k in keys)
+    key_re_b_quoted, key_re_b_tsx = _compile_key_trie_bytes_pair(keys_b)
+    key_re_s = _compile_key_trie_str(keys)
+    prev_ctx = _SCAN_CTX
+    _SCAN_CTX = (str(root), keys, key_re_b_quoted, key_re_b_tsx, key_re_s)
+    by_file: dict[str, list[Site]] = {}
+    marked = 0
+    try:
+        if (
+            len(work) >= 256
+            and sys.modules.get(__name__) is not None
+            and len(threading.enumerate()) == 1
+        ):
+            workers = min(os.cpu_count() or 1, 8)
+            if workers > 1:
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+                    chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+                    with ctx.Pool(processes=workers) as pool:
+                        for part_files, part_marked in pool.map(_scan_chunk_retry, chunks):
+                            marked += part_marked
+                            for path, found in part_files:
+                                by_file[path] = found
+                    return by_file, marked
+                except Exception:
+                    pass
+        part_files, part_marked = _scan_chunk_retry(work)
+        marked += part_marked
+        for path, found in part_files:
             by_file[path] = found
+    finally:
+        _SCAN_CTX = prev_ctx
     return by_file, marked
 
 

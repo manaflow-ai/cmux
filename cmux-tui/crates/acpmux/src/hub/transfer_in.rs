@@ -315,21 +315,11 @@ impl Hub {
         else {
             return;
         };
-        let landed = if let (Some(transfer_id), true) = (
-            value.get("transferId").and_then(Value::as_str),
-            super::transfer::is_plain_id(outer_id),
-        ) {
-            let mut landed = false;
-            let _ =
-                self.store.scan_kinds(outer_id, &["transferred_in"], &mut |event: EventRecord| {
-                    landed |= event.kind == "transferred_in"
-                        && event.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id);
-                    !landed
-                });
-            landed
-        } else {
-            false
-        };
+        let landed = value
+            .get("transferId")
+            .and_then(Value::as_str)
+            .filter(|_| super::transfer::is_plain_id(outer_id))
+            .is_some_and(|transfer_id| self.has_transferred_in(outer_id, transfer_id));
         let outer_committed = phase == "committed"
             || landed
             || std::fs::read(root.join(format!(".{outer_id}.replacement-state.json")))
@@ -420,7 +410,7 @@ impl Hub {
     /// and the move it previews hear the same answer. `preflight`: the source has not begun the
     /// move, so a manifest without an epoch has none yet and is not judged stale. Answers the
     /// harness here the chat lands on when it is not its own name's (`received_harness`).
-    async fn receive_admission(
+    pub(super) async fn receive_admission(
         &self,
         manifest: &Value,
         guard: Option<&Guard>,
@@ -501,7 +491,7 @@ impl Hub {
             return Err(transfer_error("size", format!("{} files", files.len())));
         }
         if let Some(g) = guard {
-            self.guarded_receive_check(g, manifest).await?;
+            self.guarded_receive_check(g, manifest, lands.as_deref().unwrap_or(harness)).await?;
         }
         Ok(lands)
     }
@@ -550,9 +540,7 @@ impl Hub {
         let dir = transfers_dir().join(format!("in-{receive_id}"));
         let made = crate::home_fs::create_dirs(dir.join("bundle")).and_then(|()| {
             // The guard first: a receive with a manifest and no guard file is an unguarded one.
-            if let Some(g) = &guard {
-                g.store(&dir)?;
-            }
+            super::transfer_guard::store_receive_guard_or_marker(&dir, guard.as_ref(), params)?;
             // `transfer_finish` lands it on the `--as` harness.
             let mut stored = manifest.clone();
             if let Some(name) = as_harness {
@@ -771,12 +759,12 @@ impl Hub {
         // harness that cannot load its session starts a new one on each machine it moves to
         // (an ACP agent without loadSession), so its id differs on the way back and the chat
         // is still this one: the outer id and the harness say so.
-        let replacing_durable = old.as_ref().is_some_and(|existing| {
-            let existing_meta = existing.meta();
-            existing_meta.harness == bundle_meta.harness
-                && (existing_meta.agent_session_id == bundle_meta.agent_session_id
-                    || bundle_meta.harness != "cmux-harness")
-        });
+        let replacing_durable = if let Some(existing) = old.as_ref() {
+            let cfg = self.config.read().await;
+            super::transfer_guard::replaces_moved_session(&cfg, &existing.meta(), &bundle_meta)
+        } else {
+            false
+        };
         if old.is_some() && !replacing_durable {
             return Err(transfer_error(
                 "exists",
@@ -913,7 +901,7 @@ impl Hub {
             .import_into(
                 &bundle,
                 name,
-                super::transfer::Live::Moved(credential),
+                super::transfer_guard::live_move(credential, guard.is_none(), &dir),
                 guarded,
                 replacing_durable,
                 true,
@@ -1048,17 +1036,9 @@ impl Hub {
                 let _ = crate::home_fs::remove_dir_all(entry.path());
             }
         }
-        let here = self.session_get(session_id);
-        let mut landed = false;
-        if let Some(session) = here {
-            // Its `transferred_in` records, from the kind index, off the runtime's workers.
-            let _ = crate::qos::off_worker(|| {
-                self.store.scan_kinds(&session.id, &["transferred_in"], &mut |e: EventRecord| {
-                    landed |= e.kind == "transferred_in" && e.msg["transferId"] == transfer_id;
-                    !landed
-                })
-            });
-        }
+        let landed = self.session_get(session_id).is_some_and(|session| {
+            crate::qos::off_worker(|| self.has_transferred_in(&session.id, transfer_id))
+        });
         Ok(json!({"transferId": transfer_id, "landed": landed}))
     }
 }
@@ -1151,10 +1131,7 @@ pub(super) fn received_harness(
         );
         return Err(e.with_data(json!({"harness": source, "as": name})));
     };
-    // A custom profile's own family (`claude-router`) still runs the agent `theirs` runs.
-    let same_agent = agent.or(Some(ours.as_str())).is_some_and(|a| {
-        cfg.harnesses.get(name).is_some_and(|p| crate::config::base_agent(name, p) == a)
-    });
+    let same_agent = super::transfer_guard::same_received_agent(cfg, name, &ours, agent);
     if ours != theirs && !same_agent {
         let e = transfer_error(
             "harness",

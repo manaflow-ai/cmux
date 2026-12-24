@@ -233,7 +233,18 @@ export function FindPill(props: FindPillProps) {
       props.onClose();
     }
   };
-  const rootClass = ["find-pill", "ui-glass", replace?.open ? "find-pill--replace" : "", props.className ?? ""]
+  const hasTerminalToggles =
+    toggles &&
+    ((labels.wholeWord !== undefined && props.onWholeWordChange !== undefined) ||
+      (labels.regex !== undefined && props.onRegexChange !== undefined));
+  const widthClass = hasTerminalToggles ? "find-pill--terminal" : toggles || replace ? "find-pill--toggles" : "";
+  const rootClass = [
+    "find-pill",
+    "ui-glass",
+    widthClass,
+    replace?.open ? "find-pill--replace" : "",
+    props.className ?? "",
+  ]
     .filter(Boolean)
     .join(" ");
   return (

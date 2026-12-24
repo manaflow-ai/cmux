@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import CoreGraphics
+import CoreGraphics
 import AppKit
 
 /// Hand-tuned values of the sidebar's rows (Home, the pinned rows and the workspace list), each a Debug Settings
@@ -167,10 +167,32 @@ public nonisolated struct SidebarRowTuning {
          headingWeight.descriptor, statusDot.descriptor]
     }
 
-    /// Every override as set now, in one value: the sidebar lays its rows out again when it changes. Each read
-    /// registers an Observation dependency on its key, so a tuner edit re-renders the sidebar.
-    @MainActor static var signature: [String] {
-        all.map { descriptor in TunableStore.shared.override(descriptor.key).map { "\($0)" } ?? "" }
+    /// Zero-allocation value representing all row-tuner overrides for `SidebarView.RenderState`.
+    nonisolated struct Signature: Hashable, Sendable {
+        var rowHeight, rowGap, outerInset, contentInset, cornerRadius: TunableValue?
+        var sectionGap, bandGap, glyphSize, iconColumn, glyphGap, glyphOpacity: TunableValue?
+        var titleSize, titleWeight, titleOpacity, headingSize, headingWeight, statusDot: TunableValue?
+
+        static let inactive = Self()
+    }
+
+    /// Every override as set now, in one value: the sidebar lays its rows out again when it changes. While
+    /// `TunableStore` is active, each read registers an Observation dependency on its key; while inactive (Release/RC),
+    /// it returns `.inactive` directly with zero allocations.
+    @MainActor static var signature: Signature {
+        let store = TunableStore.shared
+        guard store.isActive else { return .inactive }
+        return Signature(
+            rowHeight: store.override(rowHeight.tunable.key), rowGap: store.override(rowGap.tunable.key),
+            outerInset: store.override(outerInset.tunable.key), contentInset: store.override(contentInset.tunable.key),
+            cornerRadius: store.override(cornerRadius.tunable.key), sectionGap: store.override(sectionGap.tunable.key),
+            bandGap: store.override(bandGap.tunable.key), glyphSize: store.override(glyphSize.tunable.key),
+            iconColumn: store.override(iconColumn.tunable.key), glyphGap: store.override(glyphGap.tunable.key),
+            glyphOpacity: store.override(glyphOpacity.key), titleSize: store.override(titleSize.tunable.key),
+            titleWeight: store.override(titleWeight.key), titleOpacity: store.override(titleOpacity.key),
+            headingSize: store.override(headingSize.tunable.key), headingWeight: store.override(headingWeight.key),
+            statusDot: store.override(statusDot.tunable.key)
+        )
     }
 }
 

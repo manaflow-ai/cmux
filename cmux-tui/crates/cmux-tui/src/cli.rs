@@ -68,17 +68,6 @@ mod breakglass;
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
-mod cloud_host_call;
-#[cfg(unix)]
-mod device_login;
-mod engine_verbs;
-#[cfg(unix)]
-mod fs_stranded;
-#[cfg(unix)]
-mod share_requests;
-#[cfg(unix)]
-pub(crate) mod ssh_native;
-// `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
@@ -111,6 +100,7 @@ mod cloud_environment;
 #[cfg(unix)]
 mod cloud_hands;
 mod cloud_help;
+mod cloud_host_call;
 #[cfg(unix)]
 mod cloud_install_post;
 #[cfg(unix)]
@@ -155,9 +145,14 @@ mod codex_app_server;
 mod command;
 mod completion;
 #[cfg(unix)]
+mod device_login;
+mod engine_verbs;
+#[cfg(unix)]
 mod env_command;
 #[cfg(unix)]
 mod feedback;
+#[cfg(unix)]
+mod fs_stranded;
 mod intent;
 #[cfg(unix)]
 mod key_broker;
@@ -165,6 +160,12 @@ mod key_broker;
 mod mac_screen_view;
 #[cfg(unix)]
 mod notification_banners;
+#[cfg(unix)]
+mod share_requests;
+#[cfg(unix)]
+pub(crate) mod ssh_native;
+#[cfg(unix)]
+mod staff_flags;
 #[cfg(unix)]
 mod vault;
 #[cfg(unix)]
@@ -229,15 +230,13 @@ mod repo_mcp_lazy;
 #[cfg(unix)]
 mod repo_remote;
 #[cfg(unix)]
+mod repro;
+#[cfg(unix)]
 pub(crate) mod runnable_link;
 #[cfg(unix)]
 mod safe_mode;
-// Like the other scopes its dispatch is in (`run`, `#[cfg(unix)]`): Unix only.
-#[cfg(unix)]
-mod repro;
 #[cfg(unix)]
 mod sandbox_run;
-// `cmux search QUERY`: sessions, workspaces, scrollback and browser history (cli/search.rs).
 #[cfg(unix)]
 mod search;
 #[cfg(unix)]
@@ -362,6 +361,7 @@ mod mcp;
 #[cfg(unix)]
 mod migrate;
 mod older_daemon;
+mod own_options;
 // `cmux pack`: theme packs (a whole look as one folder), swap, undo, redo, live edit.
 #[cfg(unix)]
 mod pack;
@@ -1183,6 +1183,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| automation::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
         .or_else(|| api_tokens::run_if_requested(args))
+        .or_else(|| staff_flags::run_if_requested(args))
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
         .or_else(|| live_code::run_if_requested(args))
@@ -1619,14 +1620,11 @@ fn scan_globals(
             index += 1;
             continue;
         }
-        // Cloud repo and chat verbs name a chat, not a daemon, with --session.
-        if command
-            .get(..2)
-            .is_some_and(|words| words == ["cloud", "repo"] || words == ["cloud", "chat"])
-            && (value == "--session" || value.starts_with("--session="))
-        {
+        // A command's own option named like a global one (`cloud chat --session`, `helper open
+        // --socket`): it names the command's object, not a daemon or cmux (own_options.rs).
+        if let Some(flag) = own_options::own_option(&command, value) {
             command.push(value.clone());
-            if value == "--session"
+            if value == flag
                 && let Some(next) = args.get(index + 1)
             {
                 command.push(next.clone());

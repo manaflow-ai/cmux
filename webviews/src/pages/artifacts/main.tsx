@@ -3,6 +3,7 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import { ArtifactsPage } from "./ArtifactsPage";
@@ -11,13 +12,18 @@ import { ArtifactsStore } from "./store";
 import "../shared/pageBase.css";
 import "./styles.css";
 
-export function mountArtifactsPage(root: HTMLElement, client: PageClient | null = defaultClient()): ArtifactsStore {
+export function mountArtifactsPage(
+  root: HTMLElement,
+  client: PageClient | null = defaultClient(),
+  options?: { holdPaint?: boolean },
+): ArtifactsStore {
   const store = new ArtifactsStore(client);
   const strings = createStrings(table);
   document.documentElement.lang = strings.language;
   document.title = strings.t("artifacts.page.title");
   createRoot(root).render(<ArtifactsPage store={store} strings={strings} />);
-  void store.start();
+  const started = store.start();
+  if (options?.holdPaint) void holdFirstPaint(started);
   // Coming back to the tab reads the tree again: agents kept saving meanwhile.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void store.start();
@@ -31,4 +37,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "artifacts") mountArtifactsPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "artifacts") {
+  mountArtifactsPage(root, defaultClient(), { holdPaint: true });
+}

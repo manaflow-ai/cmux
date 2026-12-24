@@ -37,6 +37,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 
 BASELINE = "scripts/cmux-next/focus-routes-baseline.tsv"
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
@@ -60,6 +61,10 @@ WEB_SKIP = re.compile(r"^\s*(//|/\*|\*)|\bautoFocus\s*[?:]|\binterface\b")
 MARKER = re.compile(r"focus-route:\s*\S")
 # Every pattern needs one of these words: a file without them is skipped unscanned.
 TRIGGERS = ("FirstResponder", "makeKey", "activate", "focus", "Focus", "blur")
+_SWIFT_TRIGGERS = ("FirstResponder", "makeKey", "activate")
+_WEB_TRIGGERS = ("focus", "Focus", "blur")
+_SWIFT_TRIGGERS_B = tuple(w.encode("ascii") for w in _SWIFT_TRIGGERS)
+_WEB_TRIGGERS_B = tuple(w.encode("ascii") for w in _WEB_TRIGGERS)
 SWIFT_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 WEB_STRING = re.compile(r"`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
 
@@ -67,10 +72,15 @@ WEB_STRING = re.compile(r"`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*
 def direct_calls(rel: str, text: str) -> list[tuple[int, str]]:
     """Each line of REL with a direct focus call that carries no `focus-route:` reason."""
     swift = rel.endswith(".swift")
-    call, skip, strings = (SWIFT_CALL, SWIFT_SKIP, SWIFT_STRING) if swift else (WEB_CALL, WEB_SKIP, WEB_STRING)
+    if swift:
+        call, skip, strings, triggers = SWIFT_CALL, SWIFT_SKIP, SWIFT_STRING, _SWIFT_TRIGGERS
+    else:
+        call, skip, strings, triggers = WEB_CALL, WEB_SKIP, WEB_STRING, _WEB_TRIGGERS
     lines = text.split("\n")
     out = []
     for index, line in enumerate(lines):
+        if not any(word in line for word in triggers):
+            continue
         code = strings.sub('""', line)
         if not call.search(code) or skip.search(line):
             continue
@@ -80,9 +90,29 @@ def direct_calls(rel: str, text: str) -> list[tuple[int, str]]:
     return out
 
 
+def _scan_focus_chunk(items: list[tuple[str, str, bool]]) -> list[tuple[str, list[tuple[int, str]]]]:
+    out: list[tuple[str, list[tuple[int, str]]]] = []
+    for path, rel, is_swift in items:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        triggers_b = _SWIFT_TRIGGERS_B if is_swift else _WEB_TRIGGERS_B
+        if not any(word in raw for word in triggers_b):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = direct_calls(rel, text)
+        if found:
+            out.append((rel, found))
+    return out
+
+
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
-    hits: dict[str, list[tuple[int, str]]] = {}
-    for top, suffixes in ((SWIFT_ROOT, (".swift",)), (WEB_ROOT, (".ts", ".tsx"))):
+    items: list[tuple[str, str, bool]] = []
+    for top, suffixes, is_swift in ((SWIFT_ROOT, (".swift",), True), (WEB_ROOT, (".ts", ".tsx"), False)):
         base = os.path.join(root, top)
         if not os.path.isdir(base):
             continue
@@ -95,17 +125,19 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 rel = os.path.relpath(path, root).replace(os.sep, "/")
                 if rel in ROUTE_FILES:
                     continue
-                try:
-                    with open(path, encoding="utf-8", errors="replace") as f:
-                        text = f.read()
-                except OSError:
-                    continue
-                if not any(word in text for word in TRIGGERS):
-                    continue
-                found = direct_calls(rel, text)
-                if found:
-                    hits[rel] = found
-    return hits
+                items.append((path, rel, is_swift))
+    workers = min(os.cpu_count() or 1, 16)
+    if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_focus_chunk", None) is _scan_focus_chunk):
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        chunks = [items[i:i + 64] for i in range(0, len(items), 64)]
+        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+            rows = [row for group in pool.map(_scan_focus_chunk, chunks) for row in group]
+    else:
+        rows = _scan_focus_chunk(items)
+    return dict(rows)
 
 
 def read_baseline(root: str) -> dict[str, int]:

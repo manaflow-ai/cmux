@@ -8,6 +8,7 @@ import type { PageClient } from "../../../pages/shared/pageClient";
 import { appPanelsDevClient } from "../../../apps/scene/panelsClient";
 import { pageHostClient } from "../pageHostClient";
 import type { SlashCommand } from "../slashCommands";
+import { sameJson } from "../../../sameJson";
 
 const EMPTY: readonly SlashCommand[] = [];
 
@@ -101,7 +102,7 @@ export class ComposerContributions {
     if (!this.active || !this.client) return;
     const reading = ++this.reading;
     const next = await this.client.call("cmux.apps.panels.composer", {}).catch(() => null);
-    if (!this.active || reading !== this.reading || JSON.stringify(next) === JSON.stringify(this.reply)) return;
+    if (!this.active || reading !== this.reading || sameJson(next, this.reply)) return;
     this.reply = next;
     for (const listener of this.listeners) listener();
   }

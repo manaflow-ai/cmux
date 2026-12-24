@@ -43,16 +43,21 @@ const WARM_BOUND: std::time::Duration = std::time::Duration::from_secs(8);
 /// setup. It is bounded by [`WARM_BOUND`], and a refusal or timeout leaves the agent as it was
 /// (a Claude Code with no `side_question` simply starts unwarmed).
 ///
+/// An answer that is Claude Code's own API error ("(API error: Your account can't receive
+/// replies...)") is `Err` with its text: the agent's route cannot answer, so the pool ends it
+/// rather than hand it to a chat, whose first turn would retry for minutes and fail (12-18: a
+/// phone chat took such a spare; a fresh agent on the same route answered in 4 s).
+///
 /// The call is for an agent no one waits on yet (a spare, a hint ahead of its chat). A person's
 /// `session/new` already waiting on this entry (`Hub::pool_claim_waits`) skips it, and one that
 /// starts waiting while it runs stops it being waited on: the claim would otherwise pay the warm
 /// call's API round trip, up to `WARM_BOUND`, on top of the boot (run 46309451110: a warm
 /// `session_new` of 7532 ms against 1.7 to 3.7 s cold).
-async fn warm_claude(hub: &Hub, key: &PoolKey, p: &Pooled) {
+async fn warm_claude(hub: &Hub, key: &PoolKey, p: &Pooled) -> Result<(), String> {
     let claimed = || hub.pool_claim_waits(key);
     if claimed() {
         tracing::debug!(session = %p.session_id, "pooled claude warm skipped: a start waits on it");
-        return;
+        return Ok(());
     }
     let started = std::time::Instant::now();
     let warm = p.child.request_within(crate::claude_stdio::WARM, json!({}), WARM_BOUND);
@@ -69,20 +74,37 @@ async fn warm_claude(hub: &Hub, key: &PoolKey, p: &Pooled) {
         answer = warm => answer,
         () = claim => {
             tracing::debug!(session = %p.session_id, "pooled claude warm left: a start waits on it");
-            return;
+            return Ok(());
         }
     };
     match answer {
-        Some(Ok(_)) => tracing::debug!(
-            session = %p.session_id,
-            ms = started.elapsed().as_millis() as u64,
-            "pooled claude warmed"
-        ),
+        Some(Ok(reply)) => {
+            if let Some(said) = warm_api_error(&reply) {
+                return Err(said);
+            }
+            tracing::debug!(
+                session = %p.session_id,
+                ms = started.elapsed().as_millis() as u64,
+                "pooled claude warmed"
+            )
+        }
         Some(Err(e)) => {
             tracing::debug!(session = %p.session_id, "pooled claude warm refused: {}", e.message)
         }
         None => tracing::debug!(session = %p.session_id, "pooled claude warm timed out"),
     }
+    Ok(())
+}
+
+/// The text of a warm answer (`{response}`) that is Claude Code's own API error, which its side
+/// question words "(API error: ...)" (2.1.348) and its main loop "API Error: ..."; None for a
+/// reply.
+pub(super) fn warm_api_error(reply: &Value) -> Option<String> {
+    let said = reply.get("response").and_then(Value::as_str)?.trim();
+    let bare = said.strip_prefix('(').unwrap_or(said);
+    bare.get(..9)
+        .filter(|head| head.eq_ignore_ascii_case("api error"))
+        .map(|_| said.chars().take(300).collect())
 }
 
 fn pooled_host_spec(
@@ -117,6 +139,7 @@ fn pooled_host_spec(
         // Never a sub-session's checked folder: a sub-session start takes no pooled harness.
         cwd_pin: None,
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
         holder: None,
         copilot_scratch: None,
@@ -253,7 +276,7 @@ impl Hub {
             spec.spawn.kind,
         )
         .await;
-        host_spec.orphan_exit = servers.orphan_exit(self.orphan_exit());
+        servers.configure_host(&mut host_spec, self.orphan_exit());
         // `link::spawn` waits for the host while its process is alive. Do not
         // wrap that wait in a wall-clock cutoff: a loaded machine can take
         // minutes to schedule the host and that is still a valid start. The
@@ -352,7 +375,8 @@ impl Hub {
                                 &child,
                                 &spec.answer,
                                 &init,
-                            ),
+                            )
+                            .await,
                         )
                         .await?,
                 )
@@ -402,6 +426,10 @@ impl Hub {
             ready_at: Duration::ZERO,
             harness_epoch: 0,
         };
+        if !spec.context_current().await {
+            end_pooled(p).await;
+            anyhow::bail!("the folder instructions changed while the session was warming");
+        }
         // An off this start began under, or that began while it ran, holds though an unset
         // followed (review 73): an agent that came up in full access then is not kept.
         if latch.off() && p.runs_full_access(&spec.spawn.argv) {
@@ -409,7 +437,10 @@ impl Hub {
             anyhow::bail!("it came up in full access, which MDM forces off");
         }
         if claude && crate::config::spare_warm_enabled() {
-            warm_claude(self, &spec.key, &p).await;
+            if let Err(said) = warm_claude(self, &spec.key, &p).await {
+                end_pooled(p).await;
+                anyhow::bail!("its warm call answered with an API error: {said}");
+            }
         }
         Ok(p)
     }

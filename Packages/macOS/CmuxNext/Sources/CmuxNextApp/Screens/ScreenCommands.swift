@@ -133,7 +133,7 @@ enum ScreenCommands {
     }
 
     static func move(_ screen: ScreenModel, toWorkspace target: WorkspaceModel, daemon: DaemonService, services: AppServices) {
-        let source = daemon.store.workspaces.first { $0.screens.contains { $0 === screen } }?.id
+        let source = daemon.store.workspace(holding: screen)?.id
         guard !services.windows.crossesIncognito(from: source, to: target.id) else {
             return services.registry.refuse(RefusalStrings.incognitoMismatch)
         }
@@ -147,7 +147,7 @@ enum ScreenCommands {
         guard let connection = daemon.connection else { return }
         let handle = screen.handle
         let state = services.windows.active?.state
-        let origin = services.windows.moveOrigin(of: daemon.store.workspaces.first { $0.screens.contains { $0 === screen } }?.id)
+        let origin = services.windows.moveOrigin(of: daemon.store.workspace(holding: screen)?.id)
         Task {
             do {
                 let result = try await connection.moveScreen(handle, to: nil, newWorkspace: true)

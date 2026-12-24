@@ -157,11 +157,14 @@ jobs:
     needs: [pick-sign-runner, resolve-release-ghostty-cli-helper]
     if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' }}
     # The pinned Ghostty uses Zig 0.16.0, which links both slices on macOS 26 / Xcode 27.2.
-    # Only runs on an R2 miss; use the picker's live macOS 26 runner (or MACOS_RUNNER_26 /
-    # RUNNER_POOLS.macos_26 fallback) instead of waiting on a small macOS 15 pool.
+    # Only runs on an R2 miss; use the picker's live macOS 26 runner instead of waiting on a
+    # small macOS 15 pool. With no pick, the Blacksmith fallback (MACOS_RUNNER_26 /
+    # RUNNER_POOLS.macos_26) sits behind the macOS off switch, vars.CI_BLACKSMITH_MACOS
+    # (docs/ci/cmux-next-workflow-notes.md#note-350); off, it falls to the owned cmux-mac
+    # label like this file's other picker-routed jobs.
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || vars.CI_BLACKSMITH_MACOS == 'on' && (vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) || 'cmux-mac' }}
     timeout-minutes: 20
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -889,26 +892,8 @@ jobs:
             slot_root="${CMUX_DERIVED_DATA_SLOT%/}"
             slot_dd="$slot_root/release-universal"
             mkdir -p "$slot_dd" "$slot_root/CompilationCache"
-            if [[ ! -d "$slot_dd/Build" && -f scripts/ci/apfs_clone.py ]]; then
-              seed_build=""
-              if [[ -d "$slot_root/Build" ]]; then
-                seed_build="$slot_root/Build"
-              else
-                for cand in "$slot_root"/release-*/Build; do
-                  [[ -d "$cand" && "$cand" != "$slot_dd/Build" ]] && { seed_build="$cand"; break; }
-                done
-              fi
-              if [[ -n "$seed_build" ]]; then
-                staging="$slot_dd/Build.seed.$$"
-                rm -rf "$staging"
-                if python3 scripts/ci/apfs_clone.py "$seed_build" "$staging" 2>/dev/null; then
-                  rm -rf "$staging/Intermediates.noindex/XCBuildData"
-                  find "$staging/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
-                  mv "$staging" "$slot_dd/Build" || rm -rf "$staging"
-                else
-                  rm -rf "$staging"
-                fi
-              fi
+            if [[ ! -d "$slot_dd/Build" && -f scripts/cmux-next/seed-release-derived-data.sh ]]; then
+              bash scripts/cmux-next/seed-release-derived-data.sh "$slot_root" "$slot_dd" || true
             fi
             find "$slot_dd/Build/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
             rm -rf "$derived_data"
@@ -925,6 +910,26 @@ jobs:
             done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
           fi
 
+          cas_limit_bytes=3221225472
+          cas_dir=/Users/Shared
+          for setting in ${cache_settings[@]+"${cache_settings[@]}"}; do
+            case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+          done
+          while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+          cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+          if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+            cas_limit_bytes=10737418240
+          fi
+
+          size_opt_args=()
+          if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+            # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+            source scripts/cmux-next/lib/swift-size-opt.sh
+            while IFS= read -r setting; do
+              [[ -n "$setting" ]] && size_opt_args+=("$setting")
+            done < <(swift_size_opt_xcodebuild_args)
+          fi
+
           run_build() {
             local caching="$1"
             shift
@@ -933,11 +938,15 @@ jobs:
               -derivedDataPath "$derived_data" \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
+              -packageCachePath "$PWD/.spm-cache/.package-cache" \
               -showBuildTimingSummary \
               ARCHS="$NIGHTLY_COMPILE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING="$caching" \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               "$@" build
           }
 
@@ -2018,26 +2027,8 @@ jobs:
             slot_root="${CMUX_DERIVED_DATA_SLOT%/}"
             slot_dd="$slot_root/release-${RELEASE_VARIANT}"
             mkdir -p "$slot_dd" "$slot_root/CompilationCache"
-            if [[ ! -d "$slot_dd/Build" && -f scripts/ci/apfs_clone.py ]]; then
-              seed_build=""
-              if [[ -d "$slot_root/Build" ]]; then
-                seed_build="$slot_root/Build"
-              else
-                for cand in "$slot_root"/release-*/Build; do
-                  [[ -d "$cand" && "$cand" != "$slot_dd/Build" ]] && { seed_build="$cand"; break; }
-                done
-              fi
-              if [[ -n "$seed_build" ]]; then
-                staging="$slot_dd/Build.seed.$$"
-                rm -rf "$staging"
-                if python3 scripts/ci/apfs_clone.py "$seed_build" "$staging" 2>/dev/null; then
-                  rm -rf "$staging/Intermediates.noindex/XCBuildData"
-                  find "$staging/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
-                  mv "$staging" "$slot_dd/Build" || rm -rf "$staging"
-                else
-                  rm -rf "$staging"
-                fi
-              fi
+            if [[ ! -d "$slot_dd/Build" && -f scripts/cmux-next/seed-release-derived-data.sh ]]; then
+              bash scripts/cmux-next/seed-release-derived-data.sh "$slot_root" "$slot_dd" || true
             fi
             # Never carry an earlier build's .app bundle forward into this release.
             find "$slot_dd/Build/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
@@ -2055,6 +2046,26 @@ jobs:
             done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
           fi
 
+          cas_limit_bytes=3221225472
+          cas_dir=/Users/Shared
+          for setting in ${cache_settings[@]+"${cache_settings[@]}"}; do
+            case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+          done
+          while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+          cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+          if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+            cas_limit_bytes=10737418240
+          fi
+
+          size_opt_args=()
+          if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+            # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+            source scripts/cmux-next/lib/swift-size-opt.sh
+            while IFS= read -r setting; do
+              [[ -n "$setting" ]] && size_opt_args+=("$setting")
+            done < <(swift_size_opt_xcodebuild_args)
+          fi
+
           run_build() {
             local caching="$1"
             shift
@@ -2063,11 +2074,15 @@ jobs:
               -derivedDataPath "$derived_data" \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
+              -packageCachePath "$PWD/.spm-cache/.package-cache" \
               -showBuildTimingSummary \
               ARCHS="$NIGHTLY_COMPILE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING="$caching" \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               "$@" build
           }
 
@@ -2133,7 +2148,7 @@ jobs:
         run: node scripts/nightly/release-presign-checkpoint.cjs save-compiled
 
       - name: Attest SSH daemon release assets
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant)
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant)
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
@@ -2168,7 +2183,7 @@ jobs:
         run: ./scripts/thin-app-bundle.sh build-universal/Build/Products/Release/cmux.app "$RELEASE_VARIANT"
 
       - name: Verify binary architectures
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           APP_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/MacOS/cmux"
@@ -2376,6 +2391,10 @@ jobs:
       - name: Verify version surfaces
         if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: ./scripts/cmux-next/check-version-surfaces.sh "build-universal/Build/Products/Release/cmux.app"
+
+      - name: Verify release auth origins
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        run: python3 -I scripts/ci/verify-release-auth-origins.py "build-universal/Build/Products/Release/cmux.app"
 
       - name: Verify signed app SSH daemon contract
         if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')

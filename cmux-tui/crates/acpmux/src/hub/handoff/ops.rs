@@ -256,7 +256,7 @@ impl Hub {
         };
         // A target tagged with this key whose record was never saved (the
         // daemon stopped in between) is adopted, not created twice.
-        let target = match self.handoff_orphan(key, &profile, &sm.cwd) {
+        let (target, created) = match self.handoff_orphan(key, &profile, &sm.cwd) {
             Some(t) => {
                 let current = self.policy_for(&t, default_policy);
                 // Adopting a target never makes it run more without asking
@@ -275,7 +275,7 @@ impl Hub {
                 if current != policy {
                     self.set_policy(&t, policy).await;
                 }
-                t
+                (t, false)
             }
             None => {
                 let inherited = crate::session_env::inference::inherited(&sm.session_env, &profile);
@@ -306,7 +306,7 @@ impl Hub {
                 let mut tag = serde_json::Map::new();
                 tag.insert(TARGET_TAG.into(), Value::String(key.to_owned()));
                 self.set_tags(&t, Some(&tag), &[], None);
-                t
+                (t, true)
             }
         };
         let at = now();
@@ -330,12 +330,14 @@ impl Hub {
             turn_id: None,
             created_at: at.clone(),
             updated_at: at,
-            drafts: Vec::new(),
+            drafts: std::collections::VecDeque::new(),
             web: false,
             cloud_mobile: false,
         };
         if let Err(e) = self.handoffs.put(&record) {
-            let _ = self.kill(&target, true).await;
+            if created {
+                let _ = self.kill(&target, true).await;
+            }
             return Err(e);
         }
         Ok(self.handoff_view(&record))
@@ -641,6 +643,8 @@ impl Hub {
             full_access_device: device.filter(|_| !r.web),
             no_queue: false,
             admitted: false,
+            fallback_steer_seq: None,
+            from_queue_turn: None,
             send_now: false,
             thread: None,
             wake_or_fail: false,
@@ -716,3 +720,7 @@ impl Hub {
         found
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "ops_tests.rs"]
+mod tests;

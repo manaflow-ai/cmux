@@ -125,23 +125,23 @@ export class TenantLimitsObject extends DurableObject {
 
   listGenerated(scope: string, cursor: string | undefined, limit: number, pending?: boolean): Promise<GeneratedCreationPage> { return this.ledger.listGenerated(scope, cursor, limit, pending); }
 
-  begin(key: string, fingerprint: string, nowMs: number, clientFingerprint?: string, generated?: GeneratedCreation): Promise<IdempotencyBegin> {
-    return this.ledger.begin(key, fingerprint, nowMs, clientFingerprint, generated);
+  begin(key: string, fingerprint: string, nowMs: number, clientFingerprint?: string, generated?: GeneratedCreation, holder?: string): Promise<IdempotencyBegin> {
+    return this.ledger.begin(key, fingerprint, nowMs, clientFingerprint, generated, holder);
   }
 
   /** true, or the ledger's refusal reason (never swallowed: a bare false became an anonymous 503 on staging). */
-  async advance(key: string, progress: IdempotencyProgress, nowMs: number): Promise<true | string> {
+  async advance(key: string, progress: IdempotencyProgress, nowMs: number, holder?: string): Promise<true | string> {
     // Expected stale/conflicting claims return a receipt rather than a rejected RPC promise.
-    try { await this.ledger.advance(key, progress, nowMs); return true; }
+    try { await this.ledger.advance(key, progress, nowMs, holder); return true; }
     catch (cause) { return cause instanceof Error && cause.message !== "" ? cause.message : "allocation journal write was not confirmed"; }
   }
 
-  renew(key: string, nowMs: number): Promise<void> {
-    return this.ledger.renew(key, nowMs);
+  renew(key: string, nowMs: number, holder?: string): Promise<void> {
+    return this.ledger.renew(key, nowMs, holder);
   }
 
-  abandon(key: string, nowMs: number): Promise<void> {
-    return this.ledger.abandon(key, nowMs);
+  abandon(key: string, nowMs: number, holder?: string): Promise<void> {
+    return this.ledger.abandon(key, nowMs, holder);
   }
 
   lock(key: string, holder: string, leaseMs: number, nowMs: number): Promise<boolean> {

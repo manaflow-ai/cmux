@@ -344,12 +344,14 @@ jobs:
           # GIT_NO_LAZY_FETCH, so sparse-gitignore-blobs.sh read them as present). Checked out, any git fetches them.
           sparse-checkout: |
             /.cargo/
+            /.github/actions/ci-infra-lay/
             /.github/actions/runner-cargo-home/
             /.github/actions/setup-cmux-tui-rust/
             /Native/DiffSidecar/
             /Native/OptChat/
             /Resources/sidebar-looks/
             /Resources/theme-files/
+            /cmux-next-ios/contract/telemetry/
             /cmux-next-ios/rust/
             /cmux-tui/
             /plans/cmux-next/spec-proposals/visuals/design-tokens.json
@@ -368,7 +370,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         timeout-minutes: 2
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Use the merge ref's Nightly driver for the source checkout

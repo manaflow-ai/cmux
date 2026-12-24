@@ -404,7 +404,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
   return (
     tab.routes.find(
-      (route) => route.id === running && !route.unavailable && !route.notInstalled && !(isLegacyGemini(route) && route.note),
+      (route) =>
+        route.id === running && !route.unavailable && !route.notInstalled && !(isLegacyGemini(route) && route.note),
     ) ??
     (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
     preferredRoutes.find(listsModels) ??

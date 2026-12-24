@@ -18,7 +18,7 @@ import {
 import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useSettingsSelector, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type HarnessesRun, type ModelsState, type ProviderAccount } from "../ops";
@@ -776,8 +776,15 @@ export function InlineAddAccountDrawer({
   const store = useStore();
   // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
   // the drawer offers the update from that record only, never from a sign-in reply.
-  const harnessRows = useSettingsSelector((state) => state.harnesses?.harnesses);
-  const claudeUpdateNeeded = harnessRows?.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
+  const { claudeUpdateNeeded, hasMacGoogleHarness } = useSettingsSelector(
+    (state) => ({
+      claudeUpdateNeeded:
+        state.harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false,
+      hasMacGoogleHarness:
+        state.harnesses?.harnesses.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem) ?? false,
+    }),
+    shallowEqual,
+  );
   const labelId = useId();
   const [methodId, setMethodId] = useState<StackLoginMethod["id"]>(
     initialMethod && stack.methods.some((m) => m.id === initialMethod)
@@ -880,11 +887,8 @@ export function InlineAddAccountDrawer({
   const keyProvider = activeMethod?.keyProviderId ? providerById(activeMethod.keyProviderId) : undefined;
   const isKeyProvider = keyProvider?.kind === "api-key" ? keyProvider : undefined;
   const canCheck = models.connectionTools === true;
-  const trimmedLabel = label.trim();
-  const showLabelField = !(
-    (activeMethod?.id === "cli" && !activeMethod.accountFamily) ||
-    activeMethod?.id === "endpoint"
-  );
+  const showLabelField = activeMethod?.id === "key" || activeMethod?.id === "token";
+  const trimmedLabel = showLabelField ? label.trim() : "";
 
   const startBrowserSignIn = () => {
     setLocalError(null);
@@ -917,10 +921,7 @@ export function InlineAddAccountDrawer({
   // Antigravity's Google sign-in: in place (the page opens in the default browser and
   // the card takes the code it shows), when agy is here and the host runs in-place sign-ins.
   // Otherwise the terminal tab, which installs Antigravity first when it is missing.
-  const googleInPlace =
-    stack.id === "antigravity" &&
-    accountSignIn.inPlace &&
-    (harnessRows?.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem) ?? false);
+  const googleInPlace = stack.id === "antigravity" && accountSignIn.inPlace && hasMacGoogleHarness;
   const startGoogleSignIn = () => {
     const terminal = () => {
       setCliBusy(true);
@@ -987,7 +988,11 @@ export function InlineAddAccountDrawer({
         <div className="models-inline-add-head">
           <div>
             <div className="models-inline-add-title">Add account to {stack.name}</div>
-            <div className="row-help">Give it a label and choose how to sign in or connect credentials.</div>
+            <div className="row-help">
+              {showLabelField
+                ? "Give it a label and choose how to sign in or connect credentials."
+                : "Choose how to sign in or connect credentials."}
+            </div>
           </div>
           <Button
             type="button"

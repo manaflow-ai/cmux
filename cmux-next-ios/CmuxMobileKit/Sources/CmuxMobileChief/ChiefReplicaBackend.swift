@@ -198,10 +198,11 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
         private func loop() async {
             var attempt = 0
             while !closed, !Task.isCancelled {
-                let welcomed = await connectOnce()
+                let welcomedFor = await connectOnce()
                 if closed || Task.isCancelled { return }
                 continuation?.yield(.disconnected(reason: String(localized: "mobile.chief.reconnecting", defaultValue: "Reconnecting…", bundle: .module)))
-                attempt = welcomed ? 0 : attempt + 1
+                // A welcome is no proof the socket holds: only one that held past it starts over.
+                attempt = Self.attempt(after: attempt, welcomedFor: welcomedFor)
                 // A bounded, cancellable wait between dials (close() cancels the runner).
                 try? await Task.sleep(for: ChiefCloudBackend.Core.retryDelay(attempt: attempt))
             }
@@ -215,9 +216,16 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
             return components.url
         }
 
-        private func connectOnce() async -> Bool {
-            guard let url = socketURL(), let token = try? await http.token(forceRefresh: false) else { return false }
-            guard let request = try? http.socketRequest(url, token: token) else { return false }
+        /// The dial count after a socket ended: the next one, unless it held ``ChiefCloudBackend/Core/heldAfter``
+        /// past its welcome. Before, any welcome cleared it, so a welcome-then-drop loop dialed every second.
+        static func attempt(after attempt: Int, welcomedFor held: Duration?) -> Int {
+            ChiefCloudBackend.Core.attempt(after: attempt + 1, welcomedFor: held)
+        }
+
+        /// How long the socket stayed open past the owner's welcome (nil: none came).
+        private func connectOnce() async -> Duration? {
+            guard let url = socketURL(), let token = try? await http.token(forceRefresh: false) else { return nil }
+            guard let request = try? http.socketRequest(url, token: token) else { return nil }
             let task = CmuxEgress.websocket(http.session, with: request, site: "CmuxMobileChief.ChiefReplicaBackend")
             socket = task
             task.resume()
@@ -227,21 +235,21 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
                 for (_, waiter) in waiting { waiter.resume(returning: .refused(String(localized: "The connection dropped; try again."))) }
                 waiting = [:]
             }
-            var welcomed = false
+            var welcomedAt: ContinuousClock.Instant?
             do {
                 while !closed, !Task.isCancelled {
                     guard let text = try await ChiefCloudBackend.Core.receive(task),
                           let data = text.data(using: .utf8),
                           let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
                     if frame["t"] as? String == "welcome" {
-                        welcomed = true
+                        if welcomedAt == nil { welcomedAt = ContinuousClock.now }
                         try await task.send(.string(try ChiefCloudBackend.Core.text(["t": "subscribe", "stream": stream])))
                         continue
                     }
                     handle(frame)
                 }
             } catch {}
-            return welcomed
+            return welcomedAt.map { ContinuousClock.now - $0 }
         }
 
         private func handle(_ frame: [String: Any]) {

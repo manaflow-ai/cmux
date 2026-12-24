@@ -157,11 +157,13 @@ fn fill_create_defaults(caller: &ChiefRecord, profile: &mut Map<String, Value>) 
             .collect();
         profile.insert("self_edit".into(), json!(mine));
     }
-    for (field, value) in [
-        ("harness", &caller.engine.harness),
-        ("model", &caller.engine.model),
-        ("effort", &caller.engine.effort),
-    ] {
+    // A child can inherit the caller's choices only on the same
+    // harness. An explicit choice in the create is always retained.
+    let mut engine = caller.engine.clone();
+    engine.apply(profile);
+    for (field, value) in
+        [("harness", &engine.harness), ("model", &engine.model), ("effort", &engine.effort)]
+    {
         if let Some(value) = value
             && !profile.contains_key(field)
         {

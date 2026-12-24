@@ -10,7 +10,7 @@ description = "Braid's path manager (RFD 0164): one racer for every dial, the la
 # Plain version deps, not `workspace = true`: cmux-next-ios/rust builds this crate as a path dependency
 # under its own workspace table (as it does cmux-transport).
 [dependencies]
-cmux-transport = { path = "../cmux-transport" }
+cmux-transport = { path = "../cmux-transport", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["time", "macros"] }
 

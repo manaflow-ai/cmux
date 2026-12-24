@@ -18,10 +18,10 @@ public struct TerminalGridSize: Codable, Hashable, Sendable {
 
 /// The kind of device behind one attached view.
 public enum TerminalDeviceKind: String, Codable, Hashable, Sendable, CaseIterable {
-    case mac, iphone, ipad, tui, browser, linux, windows, unknown
+    case mac, iphone, ipad, tui, browser, linux, windows, unknown, android
 
     /// Phones and tablets defer to a desktop of the same user.
-    public var isHandheld: Bool { self == .iphone || self == .ipad }
+    public var isHandheld: Bool { self == .iphone || self == .ipad || self == .android }
 
     /// A Mac, a TUI, or the desktop app on Linux or Windows: a handheld of
     /// the same user defers to it.

@@ -5,6 +5,8 @@
 // Return took a different row. Pure: NewTabScreen keeps the state and wakes when a held row expires.
 
 /// How long a row stays after its source stops listing it, while the text is unchanged.
+import { sameJson } from "../../../sameJson";
+
 export const ROW_HOLD_MS = 1000;
 
 export type SteadyState<T> = {
@@ -54,19 +56,29 @@ export function steadyRows<T>(
   // The highlighted row's key, or a function naming the row Return takes among the shown rows.
   const lit = typeof highlight === "function" ? highlight(previous.rows) : highlight;
   const at = lit === undefined ? -1 : previous.rows.findIndex((row) => keyOf(row) === lit);
+  const prevRows = previous.rows;
   const head: T[] = [];
   const headKeys = new Set<string>();
-  for (const row of previous.rows.slice(0, at + 1)) {
-    const shown = kept(row);
+  const headEnd = Math.min(at + 1, prevRows.length);
+  for (let i = 0; i < headEnd; i += 1) {
+    const shown = kept(prevRows[i]!);
     if (shown === undefined) continue;
     head.push(shown);
     headKeys.add(keyOf(shown));
   }
   // Below the highlight: `next`'s order, each held row after the shown row it followed.
-  const tail: T[] = next.filter((row) => !headKeys.has(keyOf(row)));
-  const placed = new Set(tail.map(keyOf));
+  const tail: T[] = [];
+  const placed = new Set<string>();
+  for (let i = 0; i < next.length; i += 1) {
+    const row = next[i]!;
+    const key = keyOf(row);
+    if (headKeys.has(key)) continue;
+    tail.push(row);
+    placed.add(key);
+  }
   let after: string | undefined;
-  for (const row of previous.rows.slice(at + 1)) {
+  for (let i = at + 1; i < prevRows.length; i += 1) {
+    const row = prevRows[i]!;
     const key = keyOf(row);
     if (placed.has(key)) {
       after = key;
@@ -81,17 +93,39 @@ export function steadyRows<T>(
     after = key;
   }
   // A row equal to the one shown keeps the shown object, so an update that changes nothing is the same list.
-  const shownByKey = new Map(previous.rows.map((row) => [keyOf(row), row] as const));
-  const rows = [...head, ...tail].map((row) => {
+  const shownByKey = new Map<string, T>();
+  for (let i = 0; i < prevRows.length; i += 1) {
+    const row = prevRows[i]!;
+    shownByKey.set(keyOf(row), row);
+  }
+  const rows: T[] = [];
+  let same = head.length + tail.length === prevRows.length;
+  for (let i = 0; i < head.length; i += 1) {
+    const row = head[i]!;
     const shown = shownByKey.get(keyOf(row));
-    return shown !== undefined && sameRow(shown, row) ? shown : row;
-  });
-  const same = rows.length === previous.rows.length && rows.every((row, index) => row === previous.rows[index]);
+    const settled = shown !== undefined && sameRow(shown, row) ? shown : row;
+    if (same && settled !== prevRows[rows.length]) same = false;
+    rows.push(settled);
+  }
+  for (let i = 0; i < tail.length; i += 1) {
+    const row = tail[i]!;
+    const shown = shownByKey.get(keyOf(row));
+    const settled = shown !== undefined && sameRow(shown, row) ? shown : row;
+    if (same && settled !== prevRows[rows.length]) same = false;
+    rows.push(settled);
+  }
   // Nothing changed: the same state, so the hook that keeps it settles.
-  const sameMissing =
-    missing.size === previous.missing.size && [...missing].every(([key, since]) => previous.missing.get(key) === since);
+  let sameMissing = missing.size === previous.missing.size;
+  if (sameMissing) {
+    for (const [key, since] of missing) {
+      if (previous.missing.get(key) !== since) {
+        sameMissing = false;
+        break;
+      }
+    }
+  }
   if (same && sameMissing) return previous;
-  return { query, rows: same ? previous.rows : rows, missing };
+  return { query, rows: same ? prevRows : rows, missing };
 }
 
 /// When the next held row expires (ms from `now`), or undefined when none is held.
@@ -106,10 +140,15 @@ export function nextExpiry<T>(state: SteadyState<T>, now: number): number | unde
 
 /// Two lists of rows equal by value, in order.
 function sameRows<T>(left: readonly T[], right: readonly T[]): boolean {
-  return left === right || (left.length === right.length && left.every((row, index) => sameRow(row, right[index]!)));
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (!sameRow(left[i]!, right[i]!)) return false;
+  }
+  return true;
 }
 
 /// Two rows equal by value: rows are plain data (strings, numbers, small objects).
 function sameRow<T>(left: T, right: T): boolean {
-  return left === right || JSON.stringify(left) === JSON.stringify(right);
+  return left === right || sameJson(left, right);
 }

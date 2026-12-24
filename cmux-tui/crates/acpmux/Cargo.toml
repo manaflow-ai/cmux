@@ -57,11 +57,14 @@ name = "log_volume"
 harness = false
 
 [features]
-default = ["build-id"]
-# The stamped build id (acpmux-build-id) as the default of `hub::build()`.
-# The cmux-tui binary and the shipped standalone acpmux (acpmux-standalone)
-# turn it off and install the same value at start, so a new stamp does not
-# recompile this crate (acpmux-build-id docs).
+default = []
+# Opt-in stamped build id (acpmux-build-id) as the default of `hub::build()`.
+# Off by default so `cargo test -p acpmux --lib` and dev/test builds do not
+# depend on the per-commit `acpmux-build-id` leaf crate and recompile the
+# acpmux lib on every unrelated commit. Shipped binaries (`cmux-tui`,
+# `acpmux-standalone`) depend on `acpmux-build-id` directly and install it at
+# start (`acpmux::hub::install_build`), keeping release/app/daemon build IDs
+# stamped without recompiling this crate (acpmux-build-id docs).
 build-id = ["dep:acpmux-build-id"]
 tailnet = ["dep:cmux-tailnet", "dep:cmux-tailnet-join", "dep:tokio-rustls", "cmux-tailnet-front/tsnet"]
 # The deterministic simulation's in-process agent seam (src/sim_agent.rs, tests/sim.rs). Never in
@@ -105,6 +108,8 @@ mimalloc-v2 = ["mimalloc/v2", "mimalloc-gnu"]
 musl-malloc = []
 
 [target.'cfg(unix)'.dependencies]
+# Restored Chief sessions keep the host's app links and owner session.
+cmux-home-rules.workspace = true
 signal-hook-registry = "1.4"
 # `acpmux fork-run` (`src/cli/fork_run.rs`): cmux Cloud's fork runs, called with the caller's own
 # Cloud credential.
@@ -162,6 +167,7 @@ cmux-tailnet-local.workspace = true
 acpmux-book = { path = "../acpmux-book" }
 # The model catalog, RPC schema, secret rules and web page compiled in compressed.
 cmux-embed.workspace = true
+cmux-redact = { path = "../cmux-redact" }
 # The list's read and follow for the CLI and MCP list callers (`cli/list_read.rs`).
 acpmux-client = { path = "../acpmux-client", features = ["tokio"] }
 acpmux-core = { path = "../acpmux-core" }
@@ -176,7 +182,8 @@ dhat = { version = "0.3", optional = true }
 imbl.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
-cmux-server = { path = "../cmux-server" }
+# Only `pairing::EnrolledIdentity` (skip reqwest/blocking, tokio-tungstenite, store/tar/flate2, and aws-lc-rs).
+cmux-server = { path = "../cmux-server", default-features = false, features = ["pairing-identity"] }
 # The four words a person compares for a Mac key (`cli/consent_grant.rs`).
 cmux-server-core = { path = "../cmux-server-core" }
 cmux-json.workspace = true
@@ -185,7 +192,7 @@ cmux-json.workspace = true
 cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-netwatch.workspace = true
 # The agent dot signature (`session/signature`, src/server/requests/signature.rs).
-cmux-wallpaper = { path = "../cmux-wallpaper", features = ["schema"] }
+cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature", features = ["schema"] }
 # The settings file's path and JSONC reader (src/user_settings.rs), the settings owner's.
 cmux-config.workspace = true
 # Auto mode's shared core (src/auto_session/): the Cloud API's types, the holder's state machine
@@ -202,7 +209,7 @@ cmux-cloud-client.workspace = true
 # The `cmux.wire/1` op trait the earned-access record read implements (`hub/earned_events.rs`).
 cmux-cloud-wire.workspace = true
 # Each deployment's device hub origin, for the share host's machine sign-in (`share_host/`).
-cmux-cloud-environment.workspace = true
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 # A browser's own email-code sign-in on the web listener (`server/web_device.rs`).
 cmux-stack-auth.workspace = true
 # The event log's journal (R-DURABILITY S2; always on).
@@ -225,7 +232,7 @@ cmux-transport = { path = "../cmux-transport" }
 # Where the running cmux link registers its socket (`peer_carriers.rs`).
 cmux-tui-platform.workspace = true
 # SKILL.md frontmatter, read as YAML (`agent_guidance::frontmatter`), shared with `cmux agent-config skills`.
-cmux-agent-customize.workspace = true
+cmux-agent-customize = { path = "../cmux-agent-customize", default-features = false }
 cmux-file-lock.workspace = true
 # Session Info's per-chat usage stats, invalidated by chat and transcript tag (`hub/usage_view.rs`),
 # and the model picker's lists, served stale while a probe refreshes them (`hub/model_lists.rs`).
@@ -233,7 +240,7 @@ cmux-tag-cache.workspace = true
 cmux-supervise-core.workspace = true
 cmux-git.workspace = true
 # The trusted session-flag hook a Codex start at a repository head gets (src/codex_repo_gate.rs).
-cmux-tui-hooks.workspace = true
+cmux-tui-hooks = { path = "../cmux-tui-hooks", default-features = false }
 cmux-worktree-care.workspace = true
 cmux-wg.workspace = true
 anyhow = "1"
@@ -256,10 +263,14 @@ dirs = "6"
 # Read the containing app identity for DEV helper discovery and the app orphan exit
 # (src/daemon/app_orphan.rs).
 plist = "1.10"
-futures = "0.3"
-futures-util = "0.3"
+# Production code only uses futures combinators/streams/sinks (not `futures::executor` or
+# `futures-macro` proc-macros like `select!`/`join!`); `[dev-dependencies]` enables
+# `executor` and `async-await` for unit tests (`block_on`, `poll!`).
+futures = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 serde = { version = "1", features = ["derive", "rc"] }
 # raw_value: an OpenCode config keeps its keys as written (src/opencode_ask.rs).
+parking_lot.workspace = true
 serde_json = { version = "1", features = ["raw_value"] }
 jsonschema.workspace = true
 sha1.workspace = true
@@ -279,7 +290,7 @@ tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "process", 
 tokio-tungstenite.workspace = true
 cmux-process.workspace = true
 cmux-tui-util = { workspace = true, features = ["tokio"] }
-cmux-pool-pod.workspace = true
+cmux-pool-pod = { path = "../cmux-pool-pod", default-features = false }
 # Bounded waits (`hub/forward_wait.rs`): every waiting state declares its bound and recovery.
 cmux-bounded = { workspace = true, features = ["tokio"] }
 cmux-scope.workspace = true
@@ -302,6 +313,8 @@ glob.workspace = true
 base64 = "0.22"
 bytes.workspace = true
 tempfile = "3"
+# Online WAL-safe SQLite backup when cloning Antigravity Desktop conversations on adopt (`adopt_antigravity.rs`).
+rusqlite = { workspace = true, features = ["backup"] }
 # Model-sized copies of large PNG uploads (src/model_copies.rs).
 png.workspace = true
 jpeg-encoder.workspace = true
@@ -330,7 +343,8 @@ rustls.workspace = true
 # Codex over `codex app-server` as an ACP agent, in process
 # (src/codex_app_server.rs). Pinned to an exact commit.
 cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "f8413d3ca02f7ac31e354b354ec1539378e78e33", default-features = false }
-cmux-host.workspace = true
+# Cloud/GitHub/identity helpers only; skip cmux-git-cache (axum, axum-macros, matchit).
+cmux-host = { path = "../cmux-host", default-features = false }
 # Listening ports on macOS (src/listening_ports.rs); Linux reads /proc via cmux-host.
 cmux-tcp-listeners.workspace = true
 # The vault egress proxy (src/vault/egress.rs): agents get placeholders.
@@ -339,7 +353,7 @@ cmux-vault-egress.workspace = true
 cmux-egress.workspace = true
 # The hub carrier (feature `hub-carrier`).
 cmux-remote = { workspace = true, optional = true }
-cmux-remote-protocol = { workspace = true, optional = true }
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false, optional = true }
 async-trait = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 # The hub carrier's iroh path (`hub_carrier_iroh.rs`), on where `irohDirect` or `directPort` is set.
@@ -371,6 +385,8 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+cmux-redact = { path = "../cmux-redact", features = ["test-support"] }
+futures = { version = "0.3", features = ["executor", "async-await"] }
 # The wire lockstep: the manifest snapshot and the old-against-new runs (tests/wire_lockstep.rs).
 cmux-wire-lockstep.workspace = true
 cmux-build-space = { workspace = true, features = ["testing"] }
@@ -397,17 +413,15 @@ cmux-tui-platform = { workspace = true, features = ["test-support"] }
 turmoil = "0.7.2"
 # The native relay the hub carrier's integration test runs in process (tests/hub_carrier.rs).
 cmux-relay = { path = "../cmux-relay" }
-axum.workspace = true
-# A ConPTY PowerShell behind the Windows session circuit test (tests/windows_session_circuit.rs).
-cmux-pty.workspace = true
+# hub/turn_attestation_tests.rs mocks `cmux_server::pairing::Transport`.
+cmux-server = { path = "../cmux-server" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 # The Remote and Cloud fault harness (tests/rc_faults.rs: disk-full mid-turn).
 cmux-fault.workspace = true
 # The one chat send queue the send bench's attachment leg sends through (tests/mobile_link_conditions.rs).
 cmux-composer-send.workspace = true
 # WireGuard's construction hash, which the hub carrier's Noise hash must equal (tests/hub_carrier.rs).
 blake2 = "0.10"
-# A Codex state database for the Codex desktop bridge's tests (`codex_desktop_tests.rs`).
-rusqlite.workspace = true
 # The test-hooks check over this crate's own sources (`src/test_hooks_tree.rs`, cmux#41350).
 cmux-source-scan = { path = "../cmux-source-scan" }
 # The crate's own sources, read by the detector of writes under the home by path
@@ -418,6 +432,10 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 [target.'cfg(unix)'.dev-dependencies]
 # The share host's device channel test seals a relay secret as a viewer does (`share_host/tests.rs`).
 hpke = { version = "0.13", default-features = false, features = ["alloc", "p256"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# A ConPTY PowerShell behind the Windows session circuit test (tests/windows_session_circuit.rs).
+cmux-pty.workspace = true
 
 # The deterministic simulation of the daemon (HQ#6740): `cargo test --features sim --test sim`.
 [[test]]

@@ -57,6 +57,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import threading
 
 SCOPE = "Packages/macOS"
 ALLOWLIST = "scripts/cmux-next/no-swiftui-allowlist.txt"
@@ -85,12 +86,27 @@ def swift_files(root: pathlib.Path) -> list[str]:
 
 def imports_swiftui(path: pathlib.Path) -> bool:
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        raw = path.read_bytes()
     except OSError:
         return False
+    if b"SwiftUI" not in raw:
+        return False
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     # Ignore block and line comments that mention an import.
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    if "/*" in text:
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
     return IMPORT.search(text) is not None
+
+
+_SWIFTUI_ROOT: pathlib.Path | None = None
+
+
+def _swiftui_chunk(rels: list[str]) -> list[str]:
+    assert _SWIFTUI_ROOT is not None
+    root = _SWIFTUI_ROOT
+    return [rel for rel in rels if imports_swiftui(root / rel)]
 
 
 def parse_allowlist(text: str) -> list[str]:
@@ -197,7 +213,23 @@ def main() -> int:
         # A base red only while the change leaves the list as the base had it; a change that edits it sorts it.
         finding(f"{ALLOWLIST}: keep it sorted with no duplicates", old_list is not None and allowed == old_list)
 
-    importing = {f for f in swift_files(root) if imports_swiftui(root / f)}
+    all_swift = swift_files(root)
+    global _SWIFTUI_ROOT
+    _SWIFTUI_ROOT = root
+    workers = min(os.cpu_count() or 1, 16)
+    try:
+        if (len(all_swift) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_swiftui_chunk", None) is _swiftui_chunk):
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+            chunks = [all_swift[i:i + 128] for i in range(0, len(all_swift), 128)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                importing = {p for group in pool.map(_swiftui_chunk, chunks) for p in group}
+        else:
+            importing = set(_swiftui_chunk(all_swift))
+    finally:
+        _SWIFTUI_ROOT = None
     for f in sorted(importing - allowed_set):
         # A base red: the file (under its path at the base, if it moved) imported SwiftUI there unlisted.
         was = moves.get(f, f)

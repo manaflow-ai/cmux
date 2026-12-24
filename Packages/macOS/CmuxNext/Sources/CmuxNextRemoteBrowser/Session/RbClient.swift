@@ -1,6 +1,6 @@
 import CCmuxRdFFI
-public import CmuxNextRemoteView
-public import Foundation
+import CmuxNextRemoteView
+import Foundation
 
 #if DEBUG
 /// Why the client reducer refused a call.

@@ -62,6 +62,14 @@ use tokio::time::Instant;
 
 /// Queueing delay the window aims to add over the base delay.
 pub(crate) const TARGET: Duration = Duration::from_millis(5);
+/// The target on a direct LAN route ([`crate::Underlay::on_direct_lan`]).
+/// Wi-Fi delays a frame by up to tens of milliseconds while it waits for
+/// airtime or for a frame to aggregate with: under [`TARGET`] that jitter
+/// reads as a queue, and the window shrinks to a fraction of the path (a
+/// 116 MB video arrived at 3 Mbit/s over a home network). The LAN's own base
+/// is a few milliseconds, so this target still keeps a keystroke's echo
+/// within a frame or two of an idle link.
+pub(crate) const LAN_TARGET: Duration = Duration::from_millis(30);
 /// The smallest window: four full-size segments.
 const MIN_WINDOW: u32 = 4 * SEGMENT;
 /// The window before the first round is measured.
@@ -118,6 +126,8 @@ struct Round {
 pub(crate) struct DelayWindow {
     /// Bytes the connection may have on the wire.
     window: u32,
+    /// The session is on a direct LAN route: [`DelayWindow::window`] holds nothing back.
+    lan: bool,
     slow_start: bool,
     /// Sequence end and departure of fresh segments not yet acknowledged.
     departures: VecDeque<(u32, Instant)>,
@@ -141,12 +151,16 @@ pub(crate) struct DelayWindow {
     /// Rounds in a row, past slow start, that showed a queue over the target, and the smallest
     /// round trip among them ([`Self::stuck`]).
     stuck: (u32, Option<Duration>),
+    /// The end of a segment that left with nothing else of the connection's on the wire: its
+    /// round trip met no queue of this connection's ([`Self::acked`]).
+    lone: Option<u32>,
 }
 
 impl Default for DelayWindow {
     fn default() -> Self {
         Self {
             window: INITIAL_WINDOW,
+            lan: false,
             slow_start: true,
             departures: VecDeque::new(),
             base: VecDeque::new(),
@@ -158,6 +172,7 @@ impl Default for DelayWindow {
             ack_times: VecDeque::new(),
             round_rate: 0.0,
             stuck: (0, None),
+            lone: None,
         }
     }
 }
@@ -168,6 +183,12 @@ impl DelayWindow {
         enabled().then_some(self.window)
     }
 
+    /// On a direct LAN route the window aims at [`LAN_TARGET`]
+    /// ([`crate::Underlay::on_direct_lan`]).
+    pub(crate) fn set_lan(&mut self, lan: bool) {
+        self.lan = lan;
+    }
+
     /// The base delay: the smallest sample of the history.
     pub(crate) fn base(&self) -> Option<Duration> {
         self.base.iter().map(|(_, min)| *min).min()
@@ -176,6 +197,9 @@ impl DelayWindow {
     /// A fresh segment ending at `end` left at `now`, with `flight` bytes on
     /// the wire after it.
     pub(crate) fn departed(&mut self, end: u32, flight: u32, now: Instant) {
+        if self.departures.is_empty() && flight <= SEGMENT {
+            self.lone = Some(end);
+        }
         if self.departures.len() < MAX_DEPARTURES {
             self.departures.push_back((end, now));
         }
@@ -189,6 +213,7 @@ impl DelayWindow {
     pub(crate) fn resent(&mut self) {
         // Karn: an ACK after a resend may be for either copy.
         self.departures.clear();
+        self.lone = None;
         self.round_min = None;
         self.recent.clear();
         self.round = self.round.map(|round| Round { until: None, ..round });
@@ -205,7 +230,23 @@ impl DelayWindow {
             }
             self.departures.pop_front();
             newest = Some(departed);
+            // A segment that left alone waited behind nothing of ours, so a round trip far
+            // over the base is the path's now (a keystroke, or the first segment of a
+            // transfer, after the path got longer): the base, before a round reads it as a
+            // queue and cuts the window for it. A shorter sample lowers it again as always.
+            if self.lone == Some(end) {
+                let sample = now.saturating_duration_since(departed);
+                let limit = self.target() * OVERSHOOT;
+                if self.base().is_some_and(|base| sample.saturating_sub(base) > limit)
+                    && let Some(&(at, _)) = self.base.back()
+                {
+                    self.base.clear();
+                    self.base.push_back((at, sample));
+                    self.stuck = (0, None);
+                }
+            }
         }
+        self.lone = None;
         let Some(round) = self.round.as_mut() else { return };
         if let Some(departed) = newest {
             let sample = now.saturating_duration_since(departed);
@@ -317,9 +358,10 @@ impl DelayWindow {
     /// time at the window's rate where that is longer (on a slow path one
     /// segment alone queues past [`TARGET`], so it could never be met).
     fn target(&self) -> Duration {
-        let Some(base) = self.base() else { return TARGET };
+        let floor = if self.lan { LAN_TARGET } else { TARGET };
+        let Some(base) = self.base() else { return floor };
         let rate = f64::from(self.window.max(1)) / base.as_secs_f64().max(1e-6);
-        TARGET.max(Duration::from_secs_f64(f64::from(2 * SEGMENT) / rate))
+        floor.max(Duration::from_secs_f64(f64::from(2 * SEGMENT) / rate))
     }
 
     /// A new connection on the same 4-tuple: same path, so the base stays.

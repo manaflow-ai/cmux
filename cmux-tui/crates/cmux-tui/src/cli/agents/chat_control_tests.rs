@@ -208,3 +208,10 @@ fn a_chat_started_with_no_app_stays_and_an_app_refusal_ends_it() {
         assert!(!no_app(&json!({"code": code})), "{code}");
     }
 }
+
+#[test]
+fn codex_service_tier_is_in_the_create_before_the_prompt() {
+    let chat = parse_new(&["--harness", "codex", "--service-tier=fast", "--", "go"]).unwrap();
+    assert_eq!(session_meta(&chat, "workspace").get("serviceTier"), Some(&json!("fast")));
+    assert_eq!(chat.prompt.as_deref(), Some("go"));
+}

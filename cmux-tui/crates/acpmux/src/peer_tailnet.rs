@@ -149,6 +149,7 @@ impl Peer {
             }
             None => {
                 let switch = self.with_paths(|paths| paths.remove(Via::Tailnet));
+                self.wake_probes();
                 if switch.is_some() {
                     tracing::info!(peer = %self.name, "the tailnet path to this machine is no longer offered");
                 }

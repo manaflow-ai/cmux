@@ -6,6 +6,7 @@ import { chatOwnFolder } from "../folderlessCloud";
 import { readHeaderIconsStyle, type HeaderIconsStyle } from "./headerRelevance";
 import { evacuateOf, placeOf, type EvacuateState, type PlaceState } from "../place/placeModel";
 import { readTopRightLayout, type TopRightLayout } from "./topRightLayout";
+import { sameJson } from "../../../sameJson";
 
 /// What the chat header shows from the chat's tab (CmuxNextAgentPane AgentPaneHeaderState): the pin the
 /// "..." menu's labels read, whether the panes beside the chat show ([+] New tab reads Hide tabs), and
@@ -306,7 +307,7 @@ export function setHeaderState(value: unknown, view: string | null = null): void
     ...(shown.place ? { place: shown.place } : {}),
     moveTargets: shown.moveTargets,
   };
-  if (JSON.stringify(next) === JSON.stringify(current)) return;
+  if (sameHeaderState(next, current)) return;
   // The App's own reply or push (version 1 and up) is what the next page load starts from.
   if (version > 0) saveLook(next);
   const pr = next.pullRequest;
@@ -385,4 +386,100 @@ export function headerBreadcrumb(chat: {
   const name = repo?.name ?? folder.split("/").pop() ?? "";
   const branch = chat.branch?.trim() || repo?.branch;
   return [name, branch].filter((part): part is string => Boolean(part && part !== "/"));
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameStringRecord(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  if (a === b) return true;
+  let aCount = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key) || a[key] === undefined) continue;
+    aCount += 1;
+    if (b[key] !== a[key]) return false;
+  }
+  let bCount = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key) && b[key] !== undefined) bCount += 1;
+  }
+  return aCount === bCount;
+}
+
+function sameMoveTargets(a: readonly HeaderMoveTarget[], b: readonly HeaderMoveTarget[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === y) continue;
+    if (x.id !== y.id || x.label !== y.label || x.status !== y.status || x.kind !== y.kind || x.reason !== y.reason) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function samePullRequest(a: HeaderPullRequest | undefined, b: HeaderPullRequest | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.url !== b.url ||
+    a.number !== b.number ||
+    a.title !== b.title ||
+    a.headSha !== b.headSha ||
+    a.state !== b.state ||
+    a.review !== b.review ||
+    a.mergeable !== b.mergeable ||
+    a.checks.state !== b.checks.state ||
+    a.checks.passed !== b.checks.passed ||
+    a.checks.total !== b.checks.total ||
+    a.checks.failingOnBase !== b.checks.failingOnBase ||
+    a.checkList.length !== b.checkList.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.checkList.length; i += 1) {
+    const x = a.checkList[i]!;
+    const y = b.checkList[i]!;
+    if (x === y) continue;
+    if (x.name !== y.name || x.state !== y.state || x.url !== y.url || x.onBase !== y.onBase) return false;
+  }
+  return true;
+}
+
+function sameWorkspace(a: HeaderWorkspace | undefined, b: HeaderWorkspace | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.title === b.title && a.chats === b.chats;
+}
+
+function sameHeaderState(a: HeaderState, b: HeaderState): boolean {
+  if (a === b) return true;
+  return (
+    a.pinned === b.pinned &&
+    a.sideTabs === b.sideTabs &&
+    a.floatingChat === b.floatingChat &&
+    a.sessionInfo === b.sessionInfo &&
+    a.headerControls === b.headerControls &&
+    a.headerMotion === b.headerMotion &&
+    a.headerIcons === b.headerIcons &&
+    a.topRightLayout === b.topRightLayout &&
+    a.terminalSwitch === b.terminalSwitch &&
+    a.version === b.version &&
+    sameStringArray(a.lit, b.lit) &&
+    sameStringArray(a.moves, b.moves) &&
+    sameStringRecord(a.moveReasons, b.moveReasons) &&
+    sameMoveTargets(a.moveTargets, b.moveTargets) &&
+    sameWorkspace(a.workspace, b.workspace) &&
+    samePullRequest(a.pullRequest, b.pullRequest) &&
+    sameJson(a.place, b.place) &&
+    sameJson(a.evacuate, b.evacuate)
+  );
 }

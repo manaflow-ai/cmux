@@ -53,8 +53,14 @@ impl Hub {
     pub fn load_live_logs(self: &Arc<Self>) {
         let started = std::time::Instant::now();
         let hosted = self.load_plan.lock().unwrap_or_else(|e| e.into_inner()).hosted.clone();
-        let sessions: Vec<Arc<Session>> =
-            self.sessions().into_iter().filter(|s| hosted.contains(&s.id)).collect();
+        let sessions: Vec<Arc<Session>> = self
+            .sessions()
+            .into_iter()
+            .filter(|s| hosted.contains(&s.id) && !self.session_log_loaded(s))
+            .collect();
+        if sessions.is_empty() {
+            return;
+        }
         self.load_session_logs(&sessions);
         tracing::info!(
             "loaded the chat logs of {} sessions with a running agent in {} ms",
@@ -349,28 +355,18 @@ impl Hub {
             );
         }
         loaded.done();
-        // Warm live chats' inboxes in the background; closed chats stay lazy (`Session::inbox`).
-        if session.hub_ref.get().is_some()
-            && session.status() != SessionStatus::Closed
-            && !session.inbox_loaded.load(Ordering::Acquire)
-            && tokio::runtime::Handle::try_current().is_ok()
-        {
-            let session = session.clone();
-            tokio::task::spawn_blocking(move || {
-                crate::qos::background(|| drop(session.inbox()));
-            });
-        }
+        self.warm_inbox_in_background(session);
         self.resume_loaded(session, hosted);
         // Where the next adoption of a host started on it reads from; an adopted host's own
-        // adoption saves its own (`hosts.rs` `adopt_held`).
-        if !hosted {
+        // adoption saves its own (`hosts.rs` `adopt_held`). Closed chats have no host to adopt.
+        if !hosted && session.status() != SessionStatus::Closed {
             self.checkpoint_after_load(session);
         }
     }
 
     /// Whether `session` holds records apart from its journal (`kept_unstored`): a restore point
     /// saved then would carry what they changed, and they would be read again past it.
-    fn keeps_unstored(session: &Session) -> bool {
+    pub(super) fn keeps_unstored(session: &Session) -> bool {
         !session.unparked.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
             || session
                 .parked
@@ -435,14 +431,13 @@ impl Hub {
         let closed = session.status() == SessionStatus::Closed;
         // A closed chat's is read too, only to know it ended with none: its restore point then
         // lets the next start skip its log, and a chat reopened later has no turn behind the point.
-        let open = self.open_turn(session, after);
+        let recover = !closed && !hosted && session.read_meta(|m| m.watching.is_none());
+        let open = self.read_open_turn(session, after, recover);
         if self.shutting_down() {
             return None;
         }
         let continued = match &open {
-            Some(Some(turn))
-                if !closed && !hosted && session.read_meta(|m| m.watching.clone()).is_none() =>
-            {
+            Some(Some(turn)) if recover => {
                 self.settle_open_turn(session, turn.clone(), from_copy.is_some())
             }
             _ => None,
@@ -697,13 +692,18 @@ impl Hub {
         }
         // A log read before adoption kept its cut turn for the host: settle it now, and queue
         // its continuation at the head (`restore_queue` adds only what it has not restored).
-        if gone
-            && *loaded
-            && let Some(prompt_id) = self.mark_unknown_outcome(session, false)
-        {
-            self.restore_queue(session);
-            self.drop_unsent_subagent_retries(session);
-            let _ = self.move_queued(session, &prompt_id, 0, None);
+        if gone && *loaded {
+            let before = session.seq.load(Ordering::SeqCst);
+            let continued = self.mark_unknown_outcome(session, false);
+            // A yielded turn leaves no parent continuation, but a
+            // confirmed unread correction may now be in the journal.
+            if continued.is_some() || session.seq.load(Ordering::SeqCst) > before {
+                self.restore_queue(session);
+                self.drop_unsent_subagent_retries(session);
+                if let Some(prompt_id) = continued {
+                    let _ = self.move_queued(session, &prompt_id, 0, None);
+                }
+            }
         }
     }
 
@@ -729,26 +729,45 @@ impl Hub {
         if meta.watching.is_some() || meta.status == SessionStatus::Closed {
             return None;
         }
-        let open = self.open_turn(session, 0)??;
+        let open = self.read_open_turn(session, 0, true)??;
         self.settle_open_turn(session, open, restored)
     }
 
     /// The turn `session`'s log has started and not settled, read from the records past
     /// `after`; none when the log did not read.
-    fn open_turn(&self, session: &Session, after: u64) -> Option<Option<OpenTurn>> {
+    pub(super) fn open_turn(&self, session: &Arc<Session>, after: u64) -> Option<Option<OpenTurn>> {
+        self.read_open_turn(session, after, false)
+    }
+
+    fn read_open_turn(
+        &self,
+        session: &Arc<Session>,
+        after: u64,
+        recover: bool,
+    ) -> Option<Option<OpenTurn>> {
+        let mut first_steer = None;
         // Scan the whole log (or all of it past a restore point): a long turn can stream far
         // more records than any fixed tail window after its `turn_started`.
         let mut open: Option<(u64, Value, Value, bool)> = None;
         // The turns (by id) a `user_message` with a hidden context went into: the prompt that
         // started one is logged before its `turn_started`, a steer after it.
-        let mut hidden_turns: std::collections::HashSet<String> = Default::default();
+        let mut hidden_turns = std::collections::HashMap::<String, Vec<u64>>::new();
         let mut cancelled = false;
+        // Keep the common closed-chat path entirely on the kind index.
+        // Cancellation receipts are wire events, needed only on a cut turn.
         let kinds = ["turn_started", "turn_result", "user_message"];
         self.store
             .scan_kinds_after(&session.id, after, &kinds, &mut |e: EventRecord| {
                 if self.shutting_down() {
                     cancelled = true;
                     return false;
+                }
+                if first_steer.is_none()
+                    && e.dir == "mux"
+                    && e.kind == "user_message"
+                    && e.msg.get("steer") == Some(&Value::Bool(true))
+                {
+                    first_steer = Some(e.seq);
                 }
                 match e.kind.as_str() {
                     "turn_started" => {
@@ -762,7 +781,7 @@ impl Hub {
                     "turn_result" => open = None,
                     "user_message" if e.msg.get("hiddenContext").is_some() => {
                         if let Some(turn) = e.msg.get("turnId").and_then(Value::as_str) {
-                            hidden_turns.insert(turn.to_owned());
+                            hidden_turns.entry(turn.to_owned()).or_default().push(e.seq);
                         }
                     }
                     _ => {}
@@ -773,10 +792,35 @@ impl Hub {
         if cancelled || self.shutting_down() {
             return None;
         }
-        Some(open.map(|(seq, turn_id, prompt_id, trigger)| {
-            let hidden = turn_id.as_str().is_some_and(|t| hidden_turns.contains(t));
-            OpenTurn { seq, turn_id, prompt_id, trigger, hidden }
-        }))
+        if let Some(seq) = first_steer
+            && (recover || open.is_none())
+            && self.clone_of().is_none()
+            && !self.settle_steer_receipts(session, seq.saturating_sub(1), recover)
+        {
+            // Never checkpoint an unsettled steer. On a read failure,
+            // also defer the continuation: it could quote a correction
+            // that still needs its own place in the queue.
+            return None;
+        }
+        let Some((seq, turn_id, prompt_id, trigger)) = open else { return Some(None) };
+        let mut yielded = false;
+        self.store
+            .scan_kinds_after_strict(
+                &session.id,
+                seq,
+                &[super::stop_cause::CANCEL_RECEIPT],
+                &mut |event| {
+                    yielded = super::stop_cause::yielded_turn(&event)
+                        .is_some_and(|target| Some(target) == turn_id.as_str());
+                    !yielded
+                },
+            )
+            .ok()?;
+        let hidden = match turn_id.as_str().and_then(|t| hidden_turns.remove(t)) {
+            Some(ids) => self.kept_hidden_input(session, seq, ids)?,
+            None => false,
+        };
+        Some(Some(OpenTurn { seq, turn_id, prompt_id, trigger, hidden, yielded }))
     }
 
     /// Ends `open`, the turn a restart cut off: `turn_result failed outcome_unknown`, and its
@@ -788,10 +832,25 @@ impl Hub {
         open: OpenTurn,
         restored: bool,
     ) -> Option<String> {
-        let OpenTurn { seq, turn_id, prompt_id, trigger, hidden } = open;
+        let OpenTurn { seq, turn_id, prompt_id, trigger, hidden, yielded } = open;
         // A copy's first start: stopped, not continued (`clone_boot.rs`).
         if let Some(from) = self.clone_of() {
             self.settle_cloned_turn(session, from, (seq, turn_id, prompt_id, trigger));
+            return None;
+        }
+        // The host recorded the exact interrupt, even though the
+        // daemon missed the end of the turn. A retry of the old prompt
+        // should see the same cancellation as a live client.
+        if yielded && !trigger {
+            self.append_unknown_outcome(
+                session,
+                json!({
+                    "status":"cancelled", "stopReason":"cancelled", "textYield":true,
+                    "stopCause":super::stop_cause::StopCause::TextYield.as_str(),
+                    "turnSeq":seq, "turnId":turn_id, "promptId":prompt_id, "trigger":false
+                }),
+            );
+            self.save_meta(session);
             return None;
         }
         let rerun = restored && hidden && !trigger && !self.at_4bce();
@@ -826,7 +885,7 @@ impl Hub {
 
 /// Marks a chat's log read when its load ends, however it ends (`load_session_log`).
 /// The third field: the read is to be tried again, so it is not marked done.
-struct Loaded<'a>(std::sync::MutexGuard<'a, bool>, &'a AtomicBool, bool);
+struct Loaded<'a>(parking_lot::MutexGuard<'a, bool>, &'a AtomicBool, bool);
 
 impl Loaded<'_> {
     fn done(&mut self) {
@@ -901,12 +960,13 @@ pub(crate) fn test_hold(var: &str) {
 /// A turn a log started and never settled (`Hub::open_turn`): its `turn_started` seq, turn id,
 /// prompt id, whether a trigger ran it, and whether a prompt with a hidden context went into it.
 #[derive(Debug, Clone)]
-struct OpenTurn {
+pub(super) struct OpenTurn {
     seq: u64,
     turn_id: Value,
     prompt_id: Value,
     trigger: bool,
     hidden: bool,
+    yielded: bool,
 }
 
 /// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked

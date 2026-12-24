@@ -1,7 +1,7 @@
 public import CmuxNextCompat
 public import CmuxNextWakeups
 public import CmuxNextDaemon
-public import Foundation
+import Foundation
 public import Observation
 
 /// Every harness's icon for the native surfaces (user 12922): the `iconSpec`s of this Mac's acpmux

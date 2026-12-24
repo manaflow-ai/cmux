@@ -199,6 +199,48 @@ def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, flo
     return scored if sorted(label for label, _, _ in scored) == sorted(IDLE_GOAL_LABELS) else []
 
 
+def score_refusal(report: dict, base: float | None) -> list[str]:
+    """The strict settled-window gates that kept the goal rows from being written (pure).
+
+    Diagnostics rows deliberately survive a partial capture, but before this list a run that
+    produced those rows only said "settled windows unrecorded". Keep the scorer strict and
+    expose each refused input in the part report so the next fleet run names the source failure.
+    """
+    reasons = []
+    if base is None:
+        reasons.append("missing valid no-app GPU baseline")
+    engine = engine_missing(report)
+    if engine:
+        reasons.append("no Chromium app/CEF engine")
+    samples = [s for s in report.get("samples") or [] if isinstance(s, dict)]
+    for label, expected_workspaces in IDLE_GOAL_LABELS.items():
+        matches = [s for s in samples if s.get("label") == label]
+        if not matches:
+            reasons.append(f"{label}: missing settled sample")
+            continue
+        sample = matches[-1]
+        if sample.get("workspaces") != expected_workspaces:
+            reasons.append(f"{label}: expected {expected_workspaces} workspaces, got {sample.get('workspaces')!r}")
+        if sample.get("pane_failures") != 0:
+            reasons.append(f"{label}: pane failures {sample.get('pane_failures')!r}")
+        if gpu_pct(sample.get("gpu") or {}) is None:
+            reasons.append(f"{label}: missing or invalid GPU sample")
+        seconds = sample.get("measure_s")
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < GOAL_WINDOW_S:
+            reasons.append(f"{label}: measure_s {seconds!r} is below {GOAL_WINDOW_S} s or invalid")
+        if sample.get("disk_write_unmeasured_pids") != []:
+            reasons.append(f"{label}: disk write attribution incomplete")
+        processes = sample.get("processes") or []
+        if not any(p.get("kind") == "app" for p in processes if isinstance(p, dict)):
+            reasons.append(f"{label}: app process missing")
+        if not any(str(p.get("kind", "")).startswith("cef-") for p in processes if isinstance(p, dict)):
+            reasons.append(f"{label}: CEF process missing")
+        writes = [p.get("disk_write_bytes") for p in processes if isinstance(p, dict)]
+        if any(type(value) is not int or value < 0 for value in writes):
+            reasons.append(f"{label}: disk write counter missing or invalid")
+    return reasons
+
+
 def idle_rows(report: dict, *, score: bool = True) -> list[dict]:
     """Goal idle-gpu-disk's rows from bench_memory.py's report (pure), scored only with both required settled windows:
     - GPU_ROW: the Mac's GPU Device Utilization % over the window (ioreg, whole Mac) minus the same Mac's with no app
@@ -586,6 +628,11 @@ def main(argv: list[str] | None = None) -> int:
     engine = engine_missing(report)
     if engine:
         missing.append(engine)
+    # Only a run that asked for the settled windows can miss them: --settled-at 0 takes none by request.
+    if float(args.settled_at or 0) > 0 and not (launch_off or app_off) and report.get("samples") and not any(
+            r["name"] in (GPU_ROW, DISK_ROW) for r in rows):
+        missing.extend(f"idle-gpu-disk score: {reason}" for reason in score_refusal(
+            report, gpu_pct(report.get("gpu_no_app") or {})))
     out["chats"] = chat_counts(memory_report, args.agents)
     for c in out["chats"]:
         n = c["expected"]

@@ -13,6 +13,7 @@ type Tool = NonNullable<AcpmuxActivity["tool"]>;
 export const HARNESS_TOOLS = {
   ScheduleWakeup: "scheduleWakeup",
   SendMessage: "sendMessage",
+  send_message: "sendMessage",
   TaskStop: "taskStop",
   TaskOutput: "taskOutput",
   CronCreate: "cronCreate",
@@ -42,12 +43,14 @@ function skillName(tool: Tool): string | undefined {
 /// code-review skill"), the row the 11-05 audit found still drawn as a bare "Skill".
 export function harnessToolLabel(t: Translate, tool: Tool, name: string): string | undefined {
   const running = tool.status === "pending" || tool.status === "in_progress";
-  if (name.trim() === "Skill") {
+  const trimmed = name.trim();
+  if (trimmed === "Skill") {
     const skill = skillName(tool);
     if (skill) return t(running ? "tools.skill.running" : "tools.skill.done", { name: skill });
     return t(running ? "tools.skill.runningUnnamed" : "tools.skill.doneUnnamed");
   }
-  const stem = (HARNESS_TOOLS as Record<string, string>)[name.trim()];
+  const table = HARNESS_TOOLS as Record<string, string>;
+  const stem = table[trimmed] ?? table[trimmed.replace(/^run\s+/i, "")];
   if (!stem) return undefined;
   return t(`tools.harness.${stem}.${running ? "running" : "done"}` as StringKey);
 }

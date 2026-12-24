@@ -1,7 +1,7 @@
 public import CmuxNextAgentPanePlacement
 import CmuxNextDesign
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// The kinds the new tab page offers in its Terminal | Browser | Agent switch.
 public nonisolated enum AgentPaneTabKind: String, CaseIterable, Codable, Sendable {
@@ -55,8 +55,8 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     public var projects: [String]
     /// The design to show; nil is the page's default (B).
     public var layout: AgentPaneNewTabLayout?
-    /// The template (`tabs.newTabTemplate`: "minimal", "classic" or "terminal"); the settings
-    /// snapshot already reads a retired value (composer, cards, default, threads, console) as
+    /// The template (`tabs.newTabTemplate`: "minimal" or "terminal"); the settings
+    /// snapshot already reads a retired value (composer, cards, default, threads, console, classic) as
     /// "minimal", and the web page maps one to Minimal too. nil follows `layout`. The page validates it.
     public var template: String?
     /// The extension that draws over the composer (`tabs.newTabApp`, an app id with `cmux.newtab/1`);

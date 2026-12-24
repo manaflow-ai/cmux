@@ -31,6 +31,30 @@ export type SessionAuth = {
   login?: { kind: "terminal" | "route"; command?: string; host?: string | null; routeId?: string | null };
 };
 export const UNKNOWN_AUTH: SessionAuth = { state: "unknown", source: "none", evidenceAt: null };
+
+export function sameSessionAuth(a: SessionAuth, b: SessionAuth): boolean {
+  if (a === b) return true;
+  const ea = typeof a.evidenceAt === "number" && Number.isFinite(a.evidenceAt) ? a.evidenceAt : null;
+  const eb = typeof b.evidenceAt === "number" && Number.isFinite(b.evidenceAt) ? b.evidenceAt : null;
+  if (
+    a.state !== b.state ||
+    a.source !== b.source ||
+    ea !== eb ||
+    a.detail !== b.detail ||
+    a.harness !== b.harness ||
+    a.host !== b.host ||
+    a.routeId !== b.routeId ||
+    a.fromSessionId !== b.fromSessionId ||
+    a.credential !== b.credential ||
+    a.provider !== b.provider
+  )
+    return false;
+  const la = a.login;
+  const lb = b.login;
+  if (la === lb) return true;
+  if (!la || !lb) return false;
+  return la.kind === lb.kind && la.command === lb.command && la.host === lb.host && la.routeId === lb.routeId;
+}
 const states = new Set<SessionAuthState>([
   "ready",
   "signedOut",
@@ -97,7 +121,7 @@ export function isAuthPreflightPending(
 }
 
 export function useRouteAuthSwitch(
-  apply: (sessionId: string, routeId: string | null) => Promise<void>,
+  apply: (sessionId: string, routeId: string | null) => Promise<string | void>,
   onEpoch: () => void,
 ) {
   const [routeChanging, setRouteChanging] = useState<string>();
@@ -120,8 +144,11 @@ export function useRouteAuthSwitch(
       setRouteAuthPending(true);
       setRouteAuthStarted(false);
       try {
-        await apply(sessionId, routeId);
+        const nextSessionId = await apply(sessionId, routeId);
         if (request !== serial.current) return;
+        if (typeof nextSessionId === "string" && nextSessionId && nextSessionId !== sessionId) {
+          setRouteChanging(nextSessionId);
+        }
         onEpoch();
         setRouteAuthStarted(true);
       } catch (error) {
@@ -406,7 +433,7 @@ export function useSessionAuth(
           }
           // The chat drawn from its last answer, and this one says the same: nothing changes on screen.
           setResult((previous) =>
-            previous?.selection !== selection && before && JSON.stringify(before) === JSON.stringify(auth)
+            previous?.selection !== selection && before && sameSessionAuth(before, auth)
               ? previous
               : { selection, auth },
           );

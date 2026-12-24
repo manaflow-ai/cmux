@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// `TerminalSizeState`, `TerminalSizePolicy` and `TerminalSizeParticipant` are generated from the schema's
 /// `SizeState`, `SizePolicy` and `SizeParticipant` (swift_app/bindings.json, Terminals family).

@@ -1,5 +1,4 @@
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 import Foundation
 
 /// What `workspace.importClassic` opened and what it left in classic.
@@ -16,10 +15,13 @@ public struct ClassicImportSummary: Equatable, Sendable {
     public var leftTabs = false
     /// Classic workspaces an earlier run brought over that are still open here.
     public var alreadyHere = 0
+    /// The workspaces joined a sidebar that already held the person's own, below them (a launch that did not
+    /// land on an empty tree, or Settings › Import): the toast says where they went.
+    public var besideOwn = false
 
     public init(opened: Int = 0, settingsOnly: Bool = false, leftCloudVMs: Bool = false,
                 leftSSH: Bool = false, leftSSHScrollback: Bool = false, leftTabs: Bool = false,
-                alreadyHere: Int = 0) {
+                alreadyHere: Int = 0, besideOwn: Bool = false) {
         self.opened = opened
         self.settingsOnly = settingsOnly
         self.leftCloudVMs = leftCloudVMs
@@ -27,6 +29,7 @@ public struct ClassicImportSummary: Equatable, Sendable {
         self.leftSSHScrollback = leftSSHScrollback
         self.leftTabs = leftTabs
         self.alreadyHere = alreadyHere
+        self.besideOwn = besideOwn
     }
 
     /// Adds what `other` (one workspace's import) opened and left.
@@ -37,6 +40,7 @@ public struct ClassicImportSummary: Equatable, Sendable {
         leftSSHScrollback = leftSSHScrollback || other.leftSSHScrollback
         leftTabs = leftTabs || other.leftTabs
         alreadyHere += other.alreadyHere
+        besideOwn = besideOwn || other.besideOwn
     }
 }
 
@@ -77,9 +81,22 @@ public struct ClassicWorkspaceTurn: Sendable {
     }
 }
 
+/// Determinate progress for a Classic restore.
+public struct ClassicImportProgress: Sendable {
+    public let fraction: Double
+    public let handled: Int
+    public let total: Int
+
+    public init(fraction: Double, handled: Int, total: Int) {
+        self.fraction = fraction
+        self.handled = handled
+        self.total = total
+    }
+}
+
 /// One run's state, which each workspace it makes writes.
 @MainActor
-public final class ClassicMigrationRunState {
+public final class ClassicMigrationRunState<Host> {
     /// Records each step in the daemon's ledger.
     public let client: ClassicImportClient
     public var outcome: ClassicMigrationOutcome
@@ -92,21 +109,25 @@ public final class ClassicMigrationRunState {
     /// cmux-next group ids by classic group id.
     public let groups: [String: WorkspaceGroupID]
     /// The daemon of each SSH destination, connecting since the run's start.
-    public let hosts: [String: DaemonService]
+    public let hosts: [String: Host]
     /// The window each classic window's workspaces go to, by index.
     public let targets: [String]
+    /// Every item the run handles, including per-window Docks.
+    public let totalHandled: Int
     public var unreachable = Set<String>()
     public var lastError: (any Error)?
     public var reveal: String?
     public var openedInFirstWindow = false
     /// Hears the share of the plan's workspaces handled so far.
-    public let progress: (@MainActor (Double) -> Void)?
+    public let progress: (@MainActor (ClassicImportProgress) -> Void)?
     private var handledCount = 0
 
+    nonisolated deinit {}
+
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
-                groups: [String: WorkspaceGroupID], hosts: [String: DaemonService],
+                groups: [String: WorkspaceGroupID], hosts: [String: Host],
                 parksBackgroundTerminals: Bool? = nil,
-                progress: (@MainActor (Double) -> Void)? = nil, targets: [String]) {
+                progress: (@MainActor (ClassicImportProgress) -> Void)? = nil, targets: [String]) {
         self.client = client
         self.outcome = outcome
         self.mode = mode
@@ -115,13 +136,15 @@ public final class ClassicMigrationRunState {
         self.groups = groups
         self.hosts = hosts
         self.targets = targets
+        self.totalHandled = plan.windows.reduce(0) { $0 + $1.workspaces.count + ($1.dock == nil ? 0 : 1) }
         self.progress = progress
     }
 
     /// One more of the plan's workspaces was handled: opened, left in classic or failed.
     public func handled() {
         handledCount += 1
-        progress?(Double(handledCount) / Double(max(plan.workspaces.count, 1)))
+        progress?(ClassicImportProgress(fraction: Double(handledCount) / Double(max(totalHandled, 1)),
+                                       handled: handledCount, total: totalHandled))
     }
 }
 

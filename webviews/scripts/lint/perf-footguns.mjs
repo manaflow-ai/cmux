@@ -44,6 +44,14 @@ const domCalls = new Set([
   "insertAdjacentHTML",
 ]);
 const dirtyingAssignments = new Set(["className", "innerHTML", "textContent", "outerHTML"]);
+// Sound raw-source pre-filters (matching effect-cleanup.mjs): skip AST traversal when a file
+// contains none of the identifiers a rule can possibly flag (and no \u identifier escapes).
+const LAYOUT_READ_HINT =
+  /\b(?:offsetWidth|offsetHeight|offsetTop|offsetLeft|offsetParent|clientWidth|clientHeight|clientTop|clientLeft|scrollWidth|scrollHeight|innerText|getBoundingClientRect|getClientRects|getComputedStyle|elementFromPoint)\b/;
+const LAYOUT_WRITE_HINT =
+  /\b(?:style|classList|className|innerHTML|textContent|outerHTML|setAttribute|appendChild|insertBefore|removeChild|replaceChild|replaceChildren|append|prepend|before|after|replaceWith|insertAdjacentElement|insertAdjacentHTML)\b/;
+const SCROLL_WRITE_HINT = /\b(?:scrollTop|scrollTo|scrollBy|scrollIntoView)\b/;
+const ROW_MOTION_HINT = /\b(?:ResizeObserver|flushSync|setProperty|animate|style)\b/;
 
 const name = (node) => (node?.type === "Identifier" ? node.name : undefined);
 const memberName = (node) => (node?.type === "MemberExpression" && !node.computed ? name(node.property) : undefined);
@@ -81,7 +89,14 @@ function layoutRule(messages, report) {
   return {
     meta: { type: "problem", schema: [], messages },
     create(context) {
-      const source = context.sourceCode;
+      const source = context.sourceCode ?? context.getSourceCode?.();
+      if (
+        typeof source?.text === "string" &&
+        !source.text.includes("\\u") &&
+        (!LAYOUT_READ_HINT.test(source.text) || !LAYOUT_WRITE_HINT.test(source.text))
+      ) {
+        return {};
+      }
       // Per function, and per loop body: its layout reads and writes.
       const scopes = new Map();
       const scopeOf = (node) => {
@@ -184,6 +199,12 @@ const intlKinds = new Set([
   "Segmenter",
   "DisplayNames",
 ]);
+const localeFormatMethods = new Set(["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]);
+const isUndefinedArg = (node) =>
+  !node ||
+  (node.type === "Identifier" && node.name === "undefined") ||
+  (node.type === "UnaryExpression" && node.operator === "void");
+
 export const noIntlConstruct = {
   meta: {
     type: "problem",
@@ -191,11 +212,21 @@ export const noIntlConstruct = {
     messages: {
       found:
         "Building an Intl.{{kind}} costs far more than formatting with one. Use intl.{{kind}}(...) from src/ui/intl.ts, which shares one per locale and options.",
+      foundLocaleMethod:
+        "Calling .{{method}}(locales, options) builds a fresh Intl formatter on every call. Use {{replacement}} from src/ui/intl.ts, which shares one per locale and options.",
     },
   },
   create(context) {
     const file = (context.filename ?? context.getFilename?.() ?? "").replaceAll("\\", "/");
     if (file.endsWith("/src/ui/intl.ts")) return {};
+    const source = context.sourceCode ?? context.getSourceCode?.();
+    if (
+      typeof source?.text === "string" &&
+      !source.text.includes("Intl") &&
+      !source.text.includes("toLocale") &&
+      !source.text.includes("\\u")
+    )
+      return {};
     return {
       NewExpression(node) {
         const callee = node.callee;
@@ -203,6 +234,18 @@ export const noIntlConstruct = {
         const kind = name(callee.property);
         if (!intlKinds.has(kind)) return;
         context.report({ node, messageId: "found", data: { kind } });
+      },
+      CallExpression(node) {
+        const callee = node.callee;
+        if (callee.type !== "MemberExpression" || callee.computed) return;
+        const method = name(callee.property);
+        if (!localeFormatMethods.has(method)) return;
+        if (node.arguments.length < 2 || isUndefinedArg(node.arguments[1])) return;
+        const replacement =
+          method === "toLocaleString"
+            ? "intl.NumberFormat(...) or formatDate(...)"
+            : "formatDate(...) or intl.DateTimeFormat(...)";
+        context.report({ node, messageId: "foundLocaleMethod", data: { method, replacement } });
       },
     };
   },
@@ -227,8 +270,12 @@ export const transcriptScrollWriter = {
   },
   create(context) {
     const source = context.sourceCode ?? context.getSourceCode();
-    const lines = source.text.split("\n");
+    if (typeof source?.text === "string" && !SCROLL_WRITE_HINT.test(source.text) && !source.text.includes("\\u")) {
+      return {};
+    }
+    let lines;
     const marked = (node) => {
+      lines ??= source.text.split("\n");
       const line = node.loc.start.line;
       return SCROLL_WRITER_OK.test(lines[line - 1] ?? "") || SCROLL_WRITER_OK.test(lines[line - 2] ?? "");
     };
@@ -299,10 +346,14 @@ export const transcriptRowMotion = {
   },
   create(context) {
     const source = context.sourceCode ?? context.getSourceCode();
-    const lines = source.text.split("\n");
+    if (typeof source?.text === "string" && !ROW_MOTION_HINT.test(source.text) && !source.text.includes("\\u")) {
+      return {};
+    }
+    let lines;
     const file = context.physicalFilename ?? context.filename ?? context.getFilename();
     const found = new Map();
     const marked = (node) => {
+      lines ??= source.text.split("\n");
       const line = node.loc.start.line;
       return ROW_MOTION_OK.test(lines[line - 1] ?? "") || ROW_MOTION_OK.test(lines[line - 2] ?? "");
     };

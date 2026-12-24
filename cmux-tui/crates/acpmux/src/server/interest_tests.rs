@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 fn event(session: &str, dir: &str, kind: &str) -> HubEvent {
     HubEvent {
-        session_id: session.to_owned(),
+        session_id: session.into(),
         record: Arc::new(EventRecord {
             seq: 0,
             at: 0,
@@ -118,4 +118,88 @@ async fn recv_waits_for_the_next_routed_event() {
     send(&router, event("b", "mux", "titled"));
     send(&router, event("a", "mux", "renamed"));
     assert_eq!(reader.await.unwrap().ok().as_deref(), Some("renamed"));
+}
+
+#[test]
+fn router_send_drops_routes_lock_before_push_and_broadcast_and_handles_concurrent_senders() {
+    let router = Arc::new(Router::new(10_000));
+
+    // 1. Broadcast callback can mutate routes (attach/detach) without deadlocking, proving
+    // `routes` lock is dropped before `broadcast(ev)` runs.
+    let pane = router.inbox();
+    let extra = router.inbox();
+    router.attach(&pane, "s0");
+    router.send(event("s0", "in", "agent_message_chunk"), |_ev| {
+        router.attach(&extra, "s0");
+        assert!(router.hears("s0"));
+        router.detach(&extra, "s0");
+    });
+    assert_eq!(drain(&pane), ["s0:agent_message_chunk"]);
+
+    // 2. A stalled inbox queue mutex (slow subscriber) does NOT block `routes` mutations
+    // (`attach` / `detach` / `hears`), proving `routes` lock is dropped before `inbox.push()`.
+    let stalled = router.inbox();
+    router.attach(&stalled, "stalled-session");
+    let guard = lock(&stalled.queue);
+    let router_for_send = Arc::clone(&router);
+    let entered_send = Arc::new(std::sync::Barrier::new(2));
+    let entered_clone = Arc::clone(&entered_send);
+    let sender = std::thread::spawn(move || {
+        entered_clone.wait();
+        router_for_send.send(event("stalled-session", "in", "agent_message_chunk"), |_| ());
+    });
+    entered_send.wait();
+    // Give the sender thread a moment to enter `stalled.push()` and block on `stalled.queue`.
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let other = router.inbox();
+    router.attach(&other, "other-session");
+    assert!(router.hears("other-session"));
+    router.detach(&other, "other-session");
+    drop(guard);
+    sender.join().unwrap();
+    assert_eq!(drain(&stalled), ["stalled-session:agent_message_chunk"]);
+    router.forget(&stalled);
+    router.forget(&other);
+    router.forget(&pane);
+    router.forget(&extra);
+
+    // 3. Exercises both inline (<= INLINE_TARGETS) and heap (> INLINE_TARGETS) target paths with
+    // deduplication across attached + watching + activity, plus 16 concurrent sender threads.
+    let mut many = Vec::new();
+    for _ in 0..12 {
+        let ib = router.inbox();
+        router.attach(&ib, "hot");
+        router.set_watching(&ib, true);
+        router.hear_activity(&ib);
+        many.push(ib);
+    }
+    send(&router, event("hot", "mux", "status"));
+    for ib in &many {
+        assert_eq!(drain(ib), ["hot:status"], "each of 12 overlapping inboxes gets event once");
+    }
+
+    let mut handles = Vec::new();
+    for t in 0..16usize {
+        let router = Arc::clone(&router);
+        handles.push(std::thread::spawn(move || {
+            for n in 0..250usize {
+                let kind = if n % 50 == 0 { "status" } else { "agent_message_chunk" };
+                let dir = if kind == "status" { "mux" } else { "in" };
+                send(&router, event("hot", dir, kind));
+                if t == 0 && n % 25 == 0 {
+                    let transient = router.inbox();
+                    router.attach(&transient, "transient");
+                    router.detach(&transient, "transient");
+                    router.forget(&transient);
+                }
+            }
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    for ib in &many {
+        let got = drain(ib);
+        assert_eq!(got.len(), 16 * 250, "all concurrent events delivered cleanly");
+    }
 }

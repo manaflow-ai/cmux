@@ -10,6 +10,7 @@ import { WEB_SWAP_KEPT_TEXT } from "../../../pages/shared/webSwap";
 import { agentKey } from "../../shared/agentKey";
 import { watchFocusVisible } from "../focusVisibleMark";
 import React, {
+  startTransition,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -31,7 +32,7 @@ import type { CloudMachine } from "../cloudMachines";
 import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
 import { isActive, type Dictation, type DictationField } from "../dictation";
-import { FOCUS_LOCATION_EVENT, type NewTabHost } from "../newTabModel";
+import { FOCUS_LOCATION_EVENT } from "../newTabModel";
 import { acpmuxPerf } from "../perf";
 import type { AcpmuxSnapshot } from "../model";
 import { EMPTY_OMNIBAR, stepSelection, type OmnibarContext } from "../omnibar";
@@ -493,6 +494,7 @@ export function NewTabScreen(props: Props) {
     (location ?? "").replace(/[!-/:-@[-`{-~]/g, "\\$&").replace(/\r\n?|\n/g, "\\\n"),
   );
   const [text, setText] = useState(carried?.text || untouchedText);
+  const textRef = useRef(text);
   // New Project chosen: the send creates the folder first (askInNewProject). `name` is what the person
   // typed, else the prompt's (projectNameFrom).
   const [newProject, setNewProject] = useState<{ name?: string } | undefined>(() =>
@@ -561,19 +563,22 @@ export function NewTabScreen(props: Props) {
     () => undefined,
   );
   const [heldReady, setHeldReady] = useState<string>();
-  /// A place was picked on this page (machine, folder, New project, run mode): the last pick's machine
-  /// (`startMachine`) no longer replaces it, even if acpmux lists that machine later.
+  /// A place was picked on this page (machine, folder, New project, run mode): the last pick's or
+  /// daemon default's machine (`startMachine`) no longer replaces it, even if acpmux updates later.
   const placePicked = useRef(false);
+  const appliedStartMachine = useRef<string | undefined>(undefined);
   const pickPeerForCloud = (peer: string | undefined) =>
     props.onCloudMachinePicked?.(undefined, peer && snapshot.peerKinds?.[peer] === "ssh" ? null : peer);
   const pickInitialPeerForCloud = useEffectEvent(pickPeerForCloud);
   // A split from a chat starts where that chat runs (`startAs`), not on the last pick's machine.
   const startsAsPlaced = props.startAs?.place !== undefined;
   useEffect(() => {
-    if (!props.startMachine || placePicked.current || startsAsPlaced) return;
-    placePicked.current = true;
-    setMachine({ peer: props.startMachine });
-    pickInitialPeerForCloud(props.startMachine);
+    if (placePicked.current || startsAsPlaced) return;
+    const next = props.startMachine;
+    if (next === appliedStartMachine.current) return;
+    appliedStartMachine.current = next;
+    setMachine(next ? { peer: next } : undefined);
+    pickInitialPeerForCloud(next);
   }, [props.startMachine, startsAsPlaced]);
   const folderless = !props.cwd || props.cwd === home || isAgentHome(props.cwd);
   // A temporary folder (tab beside a scratch chat or terminal in /tmp, also proposed as start folder)
@@ -654,15 +659,16 @@ export function NewTabScreen(props: Props) {
   const [pendingBootSubmit, setPendingBootSubmit] = useState<NewTabBootPendingSubmit | null>(null);
   const bootActionsRef = useRef({ edit: (_value: string) => {}, touch: () => {} });
   const fieldElement = () => field.current?.element() ?? null;
-  const fieldText = useCallback(
-    () =>
+  const fieldText = () => {
+    const fallback = textRef.current;
+    return (
       field.current?.text() ?? {
-        value: text,
-        selectionStart: text.length,
-        selectionEnd: text.length,
-      },
-    [text],
-  );
+        value: fallback,
+        selectionStart: fallback.length,
+        selectionEnd: fallback.length,
+      }
+    );
+  };
   // Cmd-V anywhere outside a text field goes into the field, caret at the end, as in a chat
   // (composer/pasteAnywhere.ts; Leo 2026-10-22: "cmd v anywhere
   // in chat should put it in chat").
@@ -815,6 +821,8 @@ export function NewTabScreen(props: Props) {
   // The input card a file drag rings (composer/DropOverlay.tsx).
   const dropLandingTarget = () => fieldElement()?.closest(".nt-box") ?? null;
   const submitNow = useRef((_beside?: boolean, _heldForFiles?: boolean) => {});
+  /// Cmd-Return: typed text goes to the agent whatever row leads. Declared before its layout-effect reader so React Compiler compiles NewTabScreen.
+  const askNow = useRef(() => {});
   /// Set while the send a finished dictation session waited for goes (submit, below).
   const dictationEnded = useRef(false);
   /// Starts the chat on `harness` with the current draft (`model`: the chip's pick). Setup's
@@ -962,7 +970,7 @@ export function NewTabScreen(props: Props) {
   // noteStartState, read by scripts/cmux-next/new-pane-start-state-bench.py).
   const startShown = none ? "none" : projectPending ? "pending" : (askFolder ?? "");
   // Every commit, a string compare: an adopt that keeps the screen mounted is measured again too.
-  useEffect(() => acpmuxPerf.noteStartState(`newTab:${startShown}`));
+  useEffect(() => acpmuxPerf.noteStartState(`newTab:${startShown}`), [startShown]);
   // Each folder choice takes a number; a worktree reply applies only while its choice is latest.
   const projectChoice = useRef(0);
   // A GitHub repository carries over to Cloud; a This Mac folder path cannot.
@@ -1399,20 +1407,15 @@ export function NewTabScreen(props: Props) {
   const keptKey = `${harness ?? ""}\u0000${chatFolder ?? ""}`;
   const [keptRead, setKeptRead] = useState<{ key: string; commands: SlashCommand[] }>();
   const keptCommands = keptRead?.key === keptKey ? keptRead.commands : undefined;
-  const slashCommands = useMemo(
-    () => slashMenuCommands(withFolderCommands(snapshot.commands ?? [], keptCommands)),
-    [snapshot.commands, keptCommands],
-  );
+  const snapshotCommands = snapshot.commands;
+  const slashCommands = slashMenuCommands(withFolderCommands(snapshotCommands ?? [], keptCommands));
   // Names the field draws blue. A `/name` among them is the agent's, never a root file (screenModel
   // isAddress); shell mode has none, so `/usr/bin` stays a path.
   const commandNames = useSlashNames(shell ? undefined : slashCommands);
   // Saved prompts (savedPrompts.ts) first, as in the chat composer; re-read as the list opens.
   const commandOpening = commandAt !== undefined;
   const savedPrompts = useSavedPrompts(commandOpening);
-  const menuCommands = useMemo(
-    () => [...savedPromptCommands(savedPrompts), ...slashCommands],
-    [savedPrompts, slashCommands],
-  );
+  const menuCommands = [...savedPromptCommands(savedPrompts), ...slashCommands];
   useEffect(() => {
     if (commandOpening) void refreshSavedPrompts();
   }, [commandOpening]);
@@ -1422,7 +1425,6 @@ export function NewTabScreen(props: Props) {
   const readChatCommands = props.readChatCommands;
   const keptReadFor = keptRead?.key;
   const sessionsNow = useRef(snapshot.sessions);
-  sessionsNow.current = snapshot.sessions;
   useEffect(() => {
     if (!commandOpening || !readChatCommands || keptReadFor === keptKey) return;
     const chats = folderChats(sessionsNow.current, harness, chatFolder);
@@ -1439,10 +1441,7 @@ export function NewTabScreen(props: Props) {
       current = false;
     };
   }, [commandOpening, readChatCommands, keptReadFor, keptKey, harness, chatFolder]);
-  const commandMatches = useMemo(
-    () => (commandAt ? slashMatches(menuCommands, commandAt) : []),
-    [commandAt, menuCommands],
-  );
+  const commandMatches = commandAt ? slashMatches(menuCommands, commandAt) : [];
   // Escape (the person's, or the host's as its list closes, ui/popupHost.ts) hides the list for that
   // text only: any edit, a cleared draft too, forgets it, so retyping the word reopens the list, as
   // in the chat composer (Composer `edit`).
@@ -1542,7 +1541,7 @@ export function NewTabScreen(props: Props) {
   // A dismiss (outside press, Escape, or the host's: another app, a resize) hides the rows until
   // the text changes or the field is pressed; the text stays (Leo 10-13).
   const [dismissed, setDismissed] = useState<string>();
-  const textRef = useRef(text);
+
   /// The field's value is Markdown, which escapes typed punctuation (`http\:`, `\*`, `\[`). The page
   /// acts on the text as typed, as the chat composer sends it (`agentText`).
   /// Parsed once per value change, not per render.
@@ -1572,42 +1571,47 @@ export function NewTabScreen(props: Props) {
     barText ? listingWanted(barText, barAgents, home, harness) : undefined,
     props.completeFolder,
   );
-  const suggested = profilePick
-    ? profileRows(typed, profilePick.url, profiles ?? [])
-    : touched && !shell && !commandTyping
-      ? searchWords(
-          screenRows(typed, {
-            omnibar: profiles ? omnibar : { ...omnibar, profiles: undefined },
-            home,
-            translate: nt,
-            create: props.onCreate ? ["terminal", "browser", "chat"] : ["chat"],
-            ...(ask ? { ask } : {}),
-            folders: barFolders,
-            agents: barAgents,
-            ...(harness ? { defaultAgent: harness } : {}),
-            ...(barListing ? { listing: barListing } : {}),
-            ...(props.suggestionOrder ? { order: props.suggestionOrder } : {}),
-          }),
-          (words) => withoutInlineTokens(words),
-        )
-      : [];
-  // A prompt naming a plugin (`@computer-use`, toolMentions.ts) is for an agent: only Ask rows stay,
-  // no web search or address; a tab or workspace named exactly the typed text (`QA @computer-use`)
-  // stays, so Return still goes there (read unescaped, full tab title too).
-  // Return reads `offered` once rows are dismissed, so Escape never brings back a Run or search.
-  const exactRow = exactMatch(typed.trim(), suggested, omnibar);
-  // An address (a path, a URL) is never a prompt: its rows stay whatever the text names.
-  // Staged or still-reading files go to an agent: only Ask rows stay (screenModel attachedRows).
-  // So does a blue skill or command (`/emil-color`, `use /emil-color now`): screenModel commandRows.
-  const offeredNow = profilePick
-    ? suggested
-    : attachments.length > 0 || reading.length > 0
-      ? attachedRows(suggested)
-      : usingCommand
-        ? commandRows(suggested)
-        : toolMentionsIn(text).length > 0 && !isAddress(typed.trim(), home, commandNames.leading)
-          ? suggested.filter((row) => row.type === "ask" || row === exactRow)
-          : suggested;
+  const computeRowsFor = (rawTyped: string, rawText: string, isTouched: boolean) => {
+    const isUsingCmd = usesCommand(rawTyped, commandNames) && !isAddress(rawTyped.trim(), home, commandNames.leading);
+    const nextSuggested = profilePick
+      ? profileRows(rawTyped, profilePick.url, profiles ?? [])
+      : isTouched && !shell && !commandTyping
+        ? searchWords(
+            screenRows(rawTyped, {
+              omnibar: profiles ? omnibar : { ...omnibar, profiles: undefined },
+              home,
+              translate: nt,
+              create: props.onCreate ? ["terminal", "browser", "chat"] : ["chat"],
+              ...(ask ? { ask } : {}),
+              folders: barFolders,
+              agents: barAgents,
+              ...(harness ? { defaultAgent: harness } : {}),
+              ...(barListing ? { listing: barListing } : {}),
+              ...(props.suggestionOrder ? { order: props.suggestionOrder } : {}),
+            }),
+            (words) => withoutInlineTokens(words),
+          )
+        : [];
+    // A prompt naming a plugin (`@computer-use`, toolMentions.ts) is for an agent: only Ask rows stay,
+    // no web search or address; a tab or workspace named exactly the typed text (`QA @computer-use`)
+    // stays, so Return still goes there (read unescaped, full tab title too).
+    // Return reads `offered` once rows are dismissed, so Escape never brings back a Run or search.
+    const nextExactRow = exactMatch(rawTyped.trim(), nextSuggested, omnibar);
+    // An address (a path, a URL) is never a prompt: its rows stay whatever the text names.
+    // Staged or still-reading files go to an agent: only Ask rows stay (screenModel attachedRows).
+    // So does a blue skill or command (`/emil-color`, `use /emil-color now`): screenModel commandRows.
+    const nextOffered = profilePick
+      ? nextSuggested
+      : attachments.length > 0 || reading.length > 0
+        ? attachedRows(nextSuggested)
+        : isUsingCmd
+          ? commandRows(nextSuggested)
+          : toolMentionsIn(rawText).length > 0 && !isAddress(rawTyped.trim(), home, commandNames.leading)
+            ? nextSuggested.filter((row) => row.type === "ask" || row === nextExactRow)
+            : nextSuggested;
+    return { suggested: nextSuggested, offeredNow: nextOffered };
+  };
+  const { suggested, offeredNow } = computeRowsFor(typed, text, touched);
   // The rows hold still while the text is the same (steadyRows.ts; Leo 2026-12-08: "the composer
   // search area seems to sometimes have these errant suggestions flicker in and out of suggestion"):
   // a row whose source drops it stays a second, and a new one comes in under the highlighted row.
@@ -1856,6 +1860,7 @@ export function NewTabScreen(props: Props) {
   const keepInView = useCallback((row: HTMLElement | null) => {
     const box = list.current;
     if (!box || !row) return;
+    if (box.scrollTop === 0 && row === box.firstElementChild) return;
     const inner = box.getBoundingClientRect();
     const at = row.getBoundingClientRect();
     // Rects include the composer's density zoom; scrollTop is in the list's own CSS pixels.
@@ -2014,27 +2019,48 @@ export function NewTabScreen(props: Props) {
   const edit = (next: string) => {
     touch();
     emoji.request();
-    setTouched(true);
+    const prevText = textRef.current;
     // Profile search text names a profile: no shell mode, no agent to warm.
     if (profilePick) {
-      setText(next);
-      setSelected(undefined);
+      textRef.current = next;
+      touchedRef.current = true;
+      leaving.current.text = next;
+      leaving.current.typed = true;
+      startTransition(() => {
+        setTouched(true);
+        setText(next);
+        setSelected(undefined);
+      });
       return;
     }
     const entry =
       composing.current || shell
         ? undefined
-        : shellEntry(text, next, wholeSelection.current, attachments.length > 0 || reading.length > 0);
+        : shellEntry(prevText, next, wholeSelection.current, attachments.length > 0 || reading.length > 0);
     wholeSelection.current = false;
     if (entry) {
       shellEntryDraft.current = entry.command;
+      textRef.current = entry.command;
+      touchedRef.current = true;
+      leaving.current.text = entry.command;
+      leaving.current.typed = true;
+      setTouched(true);
       setShell(true);
       setText(entry.command);
       props.onPromptTyped?.("");
       return;
     }
-    setText(next);
-    setSelected(undefined);
+    textRef.current = next;
+    touchedRef.current = true;
+    leaving.current.text = next;
+    leaving.current.typed = true;
+    // Defer the full New Tab screen + suggestion popover commit into a transition so the browser
+    // paints the ProseMirror keystroke first instead of blocking on suggestion ranking and layout.
+    startTransition(() => {
+      setTouched(true);
+      setText(next);
+      setSelected(undefined);
+    });
     // A shell command, saved environment or no project has no local agent to warm; an address typed releases it once cleared.
     props.onPromptTyped?.(
       shell ? "" : next,
@@ -2054,17 +2080,25 @@ export function NewTabScreen(props: Props) {
       );
       return;
     }
+    const liveText = field.current?.value() ?? textRef.current;
+    const textPending = liveText !== text;
+    const liveTyped = textPending ? (field.current ? field.current.agentText(liveText) : liveText) : typed;
+    const liveComputed = textPending ? computeRowsFor(liveTyped, liveText, touchedRef.current) : undefined;
+    const liveSuggested = liveComputed ? liveComputed.suggested : suggested;
+    const liveOffered = liveComputed ? liveComputed.offeredNow : offered;
+    const liveRows = textPending ? (liveText !== dismissed ? liveOffered : NO_ROWS) : rows;
+    const liveCurrent = textPending ? defaultSelection(liveRows) : current;
     // Profile search: Return opens the address in the highlighted (first) profile.
     if (profilePick) {
-      const row = rows[current] ?? suggested[defaultSelection(suggested)];
+      const row = liveRows[liveCurrent] ?? liveSuggested[defaultSelection(liveSuggested)];
       if (row) activate(row, beside);
       return;
     }
-    const prompt = typed.trim();
+    const prompt = liveTyped.trim();
     if (command.intercept(prompt, harness, attachments.length, true)) return;
     // Held for Computer Use before anything waits or spends the gesture, when Return asks an agent (not a named tab or workspace): the prompt stays.
     const navigates = (() => {
-      const chosen = returnRow(rows, offered, current, {
+      const chosen = returnRow(liveRows, liveOffered, liveCurrent, {
         address: isAddress(prompt, home, commandNames.leading),
         attachments: attachments.length,
       });
@@ -2074,15 +2108,15 @@ export function NewTabScreen(props: Props) {
       );
     })();
     // A pairing link (room secret) is never searched, asked or opened: the host refuses it with the address bar's word and the page keeps the text.
-    if (!shell && pairingLinkRefused(typed)) return props.onOpen(typed.trim());
+    if (!shell && pairingLinkRefused(liveTyped)) return props.onOpen(prompt);
     if (!shell && !navigates && holdsSend(prompt)) return;
     // A just-pasted screenshot is still being read: Return goes once its chip is ready.
     if (holdForAttachments(() => resumeSend(() => submitNow.current(beside, true)))) return;
     if (command.intercept(prompt, harness, attachments.length)) return;
     // Closed suggestions still answer Return with their top row ("reddit" opens reddit.com), as does an address with no row selected (no prompt to send).
     // Navigation keeps staged files in chat; an explicit creation command keeps its own action.
-    const { row, takes: keeps } = returnRow(rows, offered, current, {
-      address: isAddress(typed.trim(), home, commandNames.leading),
+    const { row, takes: keeps } = returnRow(liveRows, liveOffered, liveCurrent, {
+      address: isAddress(prompt, home, commandNames.leading),
       attachments: attachments.length,
     });
     // With no harness, a default text suggestion would search before setup opens. Keyboard-selected rows and navigation matches keep their actions.
@@ -2091,7 +2125,7 @@ export function NewTabScreen(props: Props) {
       prompt &&
       !isAddress(prompt, home, commandNames.leading) &&
       row?.type === "search" &&
-      selected === undefined
+      (textPending || selected === undefined)
     ) {
       openSetup();
       return;
@@ -2111,7 +2145,6 @@ export function NewTabScreen(props: Props) {
     askChat(harness, prompt, project, chipModel);
   };
   /// Cmd-Return: typed text goes to the agent whatever row leads. The one key back to Ask when the page guessed wrong ("reddit", an exact tab name).
-  const askNow = useRef(() => {});
   const askTyped = () => {
     if (listening && props.dictation && !dictationEnded.current) {
       props.dictation.finish(() => withDictationEnded(dictationEnded, () => resumeSend(() => askNow.current())));
@@ -2119,10 +2152,12 @@ export function NewTabScreen(props: Props) {
     }
     // Shell mode: Cmd-Return runs the command, as Return does.
     if (shell) return send();
-    const prompt = typed.trim();
+    const liveText = field.current?.value() ?? textRef.current;
+    const liveTyped = liveText !== text ? (field.current ? field.current.agentText(liveText) : liveText) : typed;
+    const prompt = liveTyped.trim();
     if (!prompt && attachments.length === 0) return;
     if (command.intercept(prompt, harness, attachments.length, true)) return;
-    if (pairingLinkRefused(typed)) return props.onOpen(prompt);
+    if (pairingLinkRefused(liveTyped)) return props.onOpen(prompt);
     if (holdsSend(prompt)) return;
     if (holdForAttachments(() => resumeSend(() => askNow.current()))) return;
     if (command.intercept(prompt, harness, attachments.length)) return;
@@ -2185,7 +2220,9 @@ export function NewTabScreen(props: Props) {
   const send = () => {
     touch();
     if (!shell) return submit();
-    const command = typed.trim();
+    const liveText = field.current?.value() ?? textRef.current;
+    const liveTyped = liveText !== text ? (field.current ? field.current.agentText(liveText) : liveText) : typed;
+    const command = liveTyped.trim();
     if (command) props.onShell(command);
   };
   const sendRef = useRef(send);
@@ -2217,7 +2254,7 @@ export function NewTabScreen(props: Props) {
     return () => {
       assignRef(dictationField, null);
     };
-  }, [dictationField, fieldText]);
+  }, [dictationField]);
   // A key typed anywhere goes into the field, first key kept (Lawrence 2026-10-09: "if i just start typing it needs to automatically start typing"). Other fields, menus with own keys, chords and IME keep theirs.
   const typeAnywhere = useRef<(event: KeyboardEvent) => void>(() => undefined);
   const typeAnywhereNow = (event: KeyboardEvent): void => {
@@ -2404,7 +2441,9 @@ export function NewTabScreen(props: Props) {
     if (shell) {
       if (event.key === "Enter") {
         event.preventDefault();
-        const command = typed.trim();
+        const liveText = input.value();
+        const liveTyped = liveText !== text ? input.agentText(liveText) : typed;
+        const command = liveTyped.trim();
         if (command) props.onShell(command);
       } else if (event.key === "Escape" || (event.key === "Backspace" && state.selectionEnd === 0)) {
         // Leaves shell mode; what was typed stays in the field.
@@ -2430,8 +2469,9 @@ export function NewTabScreen(props: Props) {
     wholeSelection.current =
       state.value !== "" && state.selectionStart === 0 && state.selectionEnd === state.value.length;
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const rowsCurrent = input.value() === text;
     const completion =
-      plain && state.selectionStart === state.value.length && state.selectionEnd === state.value.length
+      rowsCurrent && plain && state.selectionStart === state.value.length && state.selectionEnd === state.value.length
         ? inlineCompletion(typed, rows)
         : undefined;
     if ((event.key === "ArrowRight" || event.key === "End") && completion) {
@@ -2449,7 +2489,7 @@ export function NewTabScreen(props: Props) {
     // A launch row's folder completes like a shell (Tab, → and End): the field takes the folder and a
     // slash, then lists subfolders (launchRows.ts `fill`). Only the row typing lit fills; on a row
     // stepped to, Tab steps on.
-    const fillRow = kept < 0 ? rows[current >= 0 ? current : defaultSelection(rows)] : undefined;
+    const fillRow = rowsCurrent && kept < 0 ? rows[current >= 0 ? current : defaultSelection(rows)] : undefined;
     const fill = fillRow?.type === "launch" ? fillRow.fill : undefined;
     if (
       event.key === "Tab" &&
@@ -2497,7 +2537,7 @@ export function NewTabScreen(props: Props) {
     } else if (event.key === "Escape") {
       // First Escape closes the suggestions, the next leaves the field; text stays.
       event.preventDefault();
-      if (rows.length) setDismissed(text);
+      if (rows.length) setDismissed(input.value());
       else fieldElement()?.querySelector<HTMLElement>(".ProseMirror")?.blur();
     }
   };
@@ -2781,7 +2821,7 @@ export function NewTabScreen(props: Props) {
   const runPlusSearch = (id: string) => {
     setPlusRefusal(undefined);
     const action = plusSearchRows.find((row) => row.id === id)?.name ?? id;
-    const asked = text;
+    const asked = textRef.current;
     void onPlusCommand?.(id).catch(() => setPlusRefusal({ action, text: asked }));
   };
   const attachmentPicker = (
@@ -2823,6 +2863,7 @@ export function NewTabScreen(props: Props) {
   );
   // Where the chat starts: the folder Enter asks in (askFolder), picked as in the agent composer's
   // location strip; never the inherited home ~ (cx-7fje0).
+  const newProjectDerived = newProject ? projectNameFrom(text) : "";
   const folderStrip = (
     <div className="nt-location" data-project-pending={projectPending || undefined} onPointerDownCapture={touch}>
       <ComposerContext
@@ -2882,7 +2923,7 @@ export function NewTabScreen(props: Props) {
               newProjectName: newProject && (
                 <NewProjectName
                   {...(newProject.name !== undefined ? { name: newProject.name } : {})}
-                  derived={projectNameFrom(text)}
+                  derived={newProjectDerived}
                   onName={(name) => setNewProject({ name })}
                   onDone={() => field.current?.focus()}
                 />
@@ -3091,7 +3132,11 @@ export function NewTabScreen(props: Props) {
   // The composer: at the foot in the stage layout, else at the top. A model pick returns the
   // keyboard to the field (promptFocus.ts).
   const focusField = () => field.current?.focus();
-  const placed = new Set(readyField?.inlineIds() ?? inlineTokenIds(text));
+  const hasAttachments = attachments.length > 0 || reading.length > 0;
+  const placed = hasAttachments ? new Set(readyField?.inlineIds() ?? inlineTokenIds(text)) : undefined;
+  const stripAttachments =
+    attachmentView === "inline" && placed ? attachments.filter((item) => !placed.has(item.id)) : attachments;
+  const stripPending = attachmentView === "inline" && placed ? reading.filter((item) => !placed.has(item.id)) : reading;
   const composerCard = (
     <PromptFocusProvider focus={focusField}>
       {/* One card, the agent composer's (Composer.tsx; Leo 2026-10-13): the field on top, then the
@@ -3267,8 +3312,8 @@ export function NewTabScreen(props: Props) {
             the composer, no shift). The field gives up the strip's band from its max height
             (screen.css), so a capped draft keeps the box's height and edges as they come and go. */}
           <AttachmentStrip
-            attachments={attachmentView === "inline" ? attachments.filter((item) => !placed.has(item.id)) : attachments}
-            pending={attachmentView === "inline" ? reading.filter((item) => !placed.has(item.id)) : reading}
+            attachments={stripAttachments}
+            pending={stripPending}
             {...(command.error || attachError || heldForHost
               ? { error: command.error ?? attachError ?? t("composer.sendingWhenReady") }
               : {})}
@@ -3335,10 +3380,15 @@ export function NewTabScreen(props: Props) {
                 }
                 onCaret={() => {
                   const current = field.current;
-                  if (current) setPromptMention({ text: current.value(), query: current.mentionWord() });
+                  if (current) {
+                    const value = current.value();
+                    const query = current.mentionWord();
+                    setPromptMention((prev) => updatePromptMention(prev, value, query));
+                  }
                 }}
                 onChange={(value) => {
-                  setPromptMention({ text: value, query: field.current?.mentionWord() });
+                  const query = field.current?.mentionWord();
+                  setPromptMention((prev) => updatePromptMention(prev, value, query));
                   // The editor canonicalizes escaping on mount; that is still the untouched location, not a typed
                   // draft, so no suggestions and no held web swap.
                   if (!fieldReady && field.current?.agentText(value) === originalLocation.current) {
@@ -3576,8 +3626,10 @@ export function NewTabScreen(props: Props) {
   // re-rendered every child per key (typing lag, Lawrence 2026-11-19; chat composer #46224).
   useInsertionEffect(() => {
     attachmentsRef.current = attachments;
+    sessionsNow.current = snapshot.sessions;
     onInputReady.current = props.onInputReady;
-    textRef.current = text;
+    // Never overwrite a newer live field value while a typing transition is still pending.
+    if (!field.current || field.current.value() === text) textRef.current = text;
     sendRef.current = send;
     askChatRef.current = askChat;
     cloudStartingRef.current = props.cloudStarting === true;
@@ -3590,10 +3642,11 @@ export function NewTabScreen(props: Props) {
     continueAfterSetup.current = continueAfterSetupNow;
     onSetup.current = props.onSetup;
     typeAnywhere.current = typeAnywhereNow;
+    const liveLeavingText = field.current?.value() ?? textRef.current;
     leaving.current = {
-      text,
+      text: liveLeavingText,
       attachments,
-      typed: Boolean(carried?.text) || text !== untouchedText,
+      typed: Boolean(carried?.text) || liveLeavingText !== untouchedText,
       onLeaveDraft: props.onLeaveDraft,
     };
   });
@@ -3614,6 +3667,24 @@ export function NewTabScreen(props: Props) {
       <OnNewTab.Provider value={true}>{page}</OnNewTab.Provider>
     </SignInContext.Provider>
   );
+}
+
+/// Keeps the previous mention state reference when neither before nor after has an `@word` mention,
+/// so plain typing and arrow-key caret moves never allocate state or re-render `NewTabScreen`.
+function updatePromptMention(
+  previous: { text: string; query: string | undefined } | undefined,
+  value: string,
+  query: string | undefined,
+): { text: string; query: string | undefined } | undefined {
+  if (
+    query === undefined &&
+    previous?.query === undefined &&
+    (!value.includes("@") || mentionQuery(value, value.length) === undefined)
+  ) {
+    return previous;
+  }
+  if (previous?.text === value && previous.query === query) return previous;
+  return { text: value, query };
 }
 
 /// Down or Ctrl-N is 1, Up or Ctrl-P is -1 (R85: native list.next keys, for a field that is not a

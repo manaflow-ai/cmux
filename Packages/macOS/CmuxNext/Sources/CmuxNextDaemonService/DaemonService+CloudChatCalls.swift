@@ -1,5 +1,5 @@
 public import CmuxNextAgentPane
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Foundation
 
 extension DaemonService {

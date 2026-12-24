@@ -20,7 +20,11 @@ final class OmniboxSuggestionPanel {
 
     private lazy var content = SuggestionCardView()
     private var rows: [SuggestionRowView] = []
-    private(set) var overlay: OverlayHandle?
+    /// Preview favicon for the bar's leading chip (``PageInfoChipButton``): the highlighted row's loaded site icon, or nil.
+    var onPreviewFavicon: ((NSImage?) -> Void)?
+    private(set) var overlay: OverlayHandle? {
+        didSet { if overlay == nil { onPreviewFavicon?(nil) } }
+    }
     /// The bar's window rect the card was last placed at, and on which side,
     /// so a later layout can tell whether the card must move (`follow`).
     private var placedAnchor: NSRect?
@@ -37,7 +41,7 @@ final class OmniboxSuggestionPanel {
     private(set) var rowViewsMade = 0
 
     /// Site icons for page rows (`AddressBarView.rowFavicon`).
-    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
+    var faviconSource: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)? {
         didSet { rows.forEach { $0.faviconSource = faviconSource } }
     }
 
@@ -56,9 +60,9 @@ final class OmniboxSuggestionPanel {
             if index < rows.count {
                 rows[index].show(suggestion, detail: details[index])
             } else {
-                let row = SuggestionRowView(suggestion: suggestion, faviconSource: faviconSource)
-                row.show(suggestion, detail: details[index])
+                let row = SuggestionRowView(suggestion: suggestion, detail: details[index], faviconSource: faviconSource)
                 rowViewsMade += 1
+                row.onFaviconLoaded = { [weak self] in self?.updatePreview() }
                 row.onClick = { [weak self] disposition in self?.onPick?(index, disposition) }
                 row.onPointer = { [weak self] inside, pointer in
                     guard let self else { return }
@@ -76,6 +80,13 @@ final class OmniboxSuggestionPanel {
         if rows.count != count { content.setAccessibilityRows(rows) }
         overlay?.startTakingMouse() // a kept card (`keep`) is the bar's own again
         place(at: anchor, upward: upward, pane: pane, in: window)
+        updatePreview()
+    }
+
+    /// Reads the current highlight even when a previous row's icon finishes loading.
+    private func updatePreview() {
+        let row = isVisible ? rows.first(where: { $0.isHighlighted }) : nil
+        onPreviewFavicon?(row?.showsFavicon == true ? row?.icon.image : nil)
     }
 
     /// Leaves the card where it is for a bar that keeps it over its tab's close (`OmnibarKeptCard`): its rows are the
@@ -179,6 +190,7 @@ final class OmniboxSuggestionPanel {
             row.isHighlighted = offset == index
         }
         if changed {
+            updatePreview()
             NSAccessibility.post(element: content.card, notification: .selectedChildrenChanged)
         }
     }
@@ -212,19 +224,20 @@ final class SuggestionCardListView: NSView {
 
 final class SuggestionCardView: NSView {
     let card = SuggestionCardListView()
-    var cardFrame: NSRect = .zero { didSet { needsLayout = true } }
+    var cardFrame: NSRect = .zero { didSet { if cardFrame != oldValue { needsLayout = true } } }
     /// The part of the card above the rows, around the bar (zero when the card opens upward or has no outset): its top
     /// corners rounded as the card's, `ringHole` (the bar) cut out.
-    var ringFrame: NSRect = .zero { didSet { needsLayout = true } }
-    var ringHole: NSRect = .zero { didSet { needsLayout = true } }
+    var ringFrame: NSRect = .zero { didSet { if ringFrame != oldValue { needsLayout = true } } }
+    var ringHole: NSRect = .zero { didSet { if ringHole != oldValue { needsLayout = true } } }
     let ring = CALayer()
     /// The ring's mask: all of it but the bar.
     let ringCut = CAShapeLayer()
     private let shadowClip = CALayer()
     private let shadowCaster = CALayer()
+    private var casterShadowCache = ShadowPathCache()
     private let borderLayer = CAShapeLayer()
     /// Above the bar: rounded at the top, not the bottom.
-    var opensUpward = false { didSet { needsLayout = true } }
+    var opensUpward = false { didSet { if opensUpward != oldValue { needsLayout = true } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -290,13 +303,14 @@ final class SuggestionCardView: NSView {
             shadowCaster.frame = opensUpward
                 ? CGRect(x: bleed, y: -40, width: cardFrame.width, height: cardFrame.height + 40)
                 : CGRect(x: bleed, y: bleed, width: cardFrame.width, height: cardFrame.height + 40)
-            shadowCaster.shadowPath = CGPath(roundedRect: shadowCaster.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            casterShadowCache.update(layer: shadowCaster, active: true, rect: shadowCaster.bounds, cornerRadius: radius)
             let lineWidth = Metrics.lineWidth(1)
             borderLayer.frame = card.bounds
             borderLayer.lineWidth = lineWidth
             borderLayer.path = OmnibarStyle.openSeamBorderPath(in: card.bounds, radius: radius, lineWidth: lineWidth, openBottom: opensUpward)
         } else {
             shadowClip.isHidden = true
+            casterShadowCache.update(layer: shadowCaster, active: false, cornerRadius: 0)
             borderLayer.path = nil
         }
         CATransaction.commit()

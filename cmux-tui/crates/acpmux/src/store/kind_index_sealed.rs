@@ -17,7 +17,7 @@ use super::*;
 use std::io::{Seek as _, SeekFrom};
 
 /// A compressed copy's schema; a plain copy's is `SCHEMA`.
-pub(super) const SCHEMA_ZST: &str = "acpmux.kind-index.v6.zst";
+pub(super) const SCHEMA_ZST: &str = "acpmux.kind-index.v7.zst";
 /// About how many bytes of lines one chunk holds: a page reads a few lines of one or two.
 const CHUNK_RAW: usize = 64 * 1024;
 const LEVEL: i32 = 3;
@@ -207,6 +207,22 @@ pub(in crate::store) const SEAL_PER_PASS: usize = 64;
 /// time then: a settle of an unchanged folder reads no header again.
 static SEALED_AT: std::sync::LazyLock<Mutex<HashMap<PathBuf, std::time::SystemTime>>> =
     std::sync::LazyLock::new(Default::default);
+
+impl Stamp {
+    /// Whether an index header's `(dev, ino, born_ns)` matches this segment's identity.
+    ///
+    /// Cold segments use [`COLD_DEV`] (`u64::MAX`) with SHA-256 hash halves, so all three words
+    /// must match exactly. Local segment files live in the same session folder on one volume,
+    /// where macOS APFS dynamically reassigns `st_dev` across reboots while `(ino, born_ns)`
+    /// remain invariant.
+    pub(in crate::store) fn matches_file_id(&self, header_id: (u64, u64, u64)) -> bool {
+        if header_id.0 == COLD_DEV || self.id.0 == COLD_DEV {
+            header_id == self.id
+        } else {
+            header_id.1 == self.id.1 && header_id.2 == self.id.2
+        }
+    }
+}
 
 impl LocalStore {
     /// Compresses at most `max` plain copies of chat `id`'s cold segments (module docs), each

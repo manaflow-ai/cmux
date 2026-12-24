@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextBrowser
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 public import CmuxNextSettings
 
 /// Lightweight value snapshot of a daemon workspace for onboarding orchestration.
@@ -41,7 +40,10 @@ public struct ImmersiveBrowserLoadState: Sendable {
 /// orchestration lives in `CmuxNextOnboarding` without pulling app-target types into the package.
 @MainActor
 public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImportCapable, ImmersiveDemoWorkspaceAdapter {
-    var daemon: DaemonService { get }
+    var daemonStore: DaemonStore { get }
+    var daemonConnection: DaemonConnection? { get }
+    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (isolated DaemonConnection) async throws -> Void)
+    func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async
     var settings: SettingsController? { get }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
     func localBrowserTabIDs() -> [String]
@@ -67,7 +69,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func isSidebarHidden() -> Bool
     func setSidebarVisible(_ visible: Bool, animated: Bool)
     func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect?
-    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?)
+    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?, first: String?)
     func setNewTabPrewarm(count: Int?)
 
     func makeOnboardingModel() -> OnboardingModel
@@ -276,7 +278,7 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
 public extension ImmersiveOnboardingAppAdapter {
     func splashSidebarMetricsData() -> Data? { nil }; func ensureOnboardingWindow() async -> NSWindow? { realAppWindow() }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] {
-        daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }
+        daemonStore.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }
     }
 
     var ownsDedicatedOnboardingWindow: Bool { false }
@@ -295,15 +297,15 @@ public extension ImmersiveOnboardingAppAdapter {
     }
     func restoreUserWindowAfterDedicatedExit() {}
     func notifyPostOnboardingAgentsReady() {}
-    func isAppAndDaemonReady() -> Bool { realAppWindow() != nil && daemon.connection != nil }
+    func isAppAndDaemonReady() -> Bool { realAppWindow() != nil && daemonConnection != nil }
     func mountedPaneCount() -> Int { mountedPaneIDs().count }
     func firstOtherPaneID(excluding paneID: String) -> String? { mountedPaneIDs().first { $0 != paneID } }
 
     func lockWorkspaceDisplayName(id: String, name: String) async {
-        guard let conn = daemon.connection else { return }
+        guard let conn = daemonConnection else { return }
         var key: WorkspaceKey?
         for _ in 0..<25 {
-            if let ws = daemon.store.workspaces.first(where: { $0.id == id }), !ws.isProvisional, let k = ws.key {
+            if let ws = daemonStore.workspace(id: id), !ws.isProvisional, let k = ws.key {
                 key = k
                 break
             }
@@ -315,18 +317,18 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func daemonPaneCount(inWorkspace workspaceID: String) -> Int {
-        daemon.store.workspaces.first(where: { $0.id == workspaceID })?.screens.flatMap(\.panes).count ?? 0
+        daemonStore.workspace(id: workspaceID)?.screens.flatMap(\.panes).count ?? 0
     }
 
     func ptySurfaceIDs(inWorkspace workspaceID: String) -> [String] {
-        daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+        daemonStore.workspace(id: workspaceID)?
             .screens.flatMap(\.panes).flatMap(\.tabs)
             .filter { $0.kind == .pty }
             .map { String($0.surface.rawValue) } ?? []
     }
 
     func firstConfirmedNewPTY(inWorkspace workspaceID: String, excluding baseline: Set<String>) -> String? {
-        daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+        daemonStore.workspace(id: workspaceID)?
             .screens.flatMap(\.panes).flatMap(\.tabs)
             .first {
                 $0.kind == .pty
@@ -338,27 +340,28 @@ public extension ImmersiveOnboardingAppAdapter {
 
     func sendTerminalText(_ text: String, toSurface surfaceID: String) async {
         guard let raw = UInt64(surfaceID) else { return }
-        _ = try? await daemon.connection?.send(SurfaceID(rawValue: raw), text: text)
+        _ = try? await daemonConnection?.send(SurfaceID(rawValue: raw), text: text)
     }
 
     func createDirectTerminalAndSplitDown(
         inWorkspace workspaceID: String,
         argv: [String],
         name: String,
-        targetPaneID: String
+        targetPaneID: String,
+        terminalShare: Double? = nil
     ) async -> String? {
-        guard let conn = daemon.connection,
-              let wsKey = daemon.store.workspaces.first(where: { $0.id == workspaceID })?.key,
+        guard let conn = daemonConnection,
+              let wsKey = daemonStore.workspace(id: workspaceID)?.key,
               let handle = paneHandle(id: targetPaneID),
               let surface = (try? await conn.createTerminal(in: wsKey, argv: argv, name: name))?.surface else {
             return nil
         }
-        _ = try? await conn.split(handle, direction: .down, movingTab: surface)
+        _ = try? await conn.moveTabToSplit(surface, pane: handle, edge: .bottom, ratio: terminalShare)
         return String(surface.rawValue)
     }
 
     func browserPaneID(inWorkspace workspaceID: String, matchingSurface surfaceID: String?) -> String? {
-        daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+        daemonStore.workspace(id: workspaceID)?
             .screens.flatMap(\.panes)
             .last { pane in
                 pane.tabs.contains { $0.kind == .browser || (surfaceID != nil && String($0.surface.rawValue) == surfaceID) }
@@ -366,7 +369,7 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func findAnyBrowserTab(inWorkspace workspaceID: String) -> ImmersiveBrowserMatch? {
-        if let tab = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+        if let tab = daemonStore.workspace(id: workspaceID)?
             .screens.flatMap(\.panes).flatMap(\.tabs)
             .last(where: { $0.kind == .browser }) {
             return ImmersiveBrowserMatch(tabID: tab.id, surfaceID: String(tab.surface.rawValue))
@@ -383,7 +386,7 @@ public extension ImmersiveOnboardingAppAdapter {
             }
             return host != "newtab" && host != "blank"
         }
-        if let tab = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+        if let tab = daemonStore.workspace(id: workspaceID)?
             .screens.flatMap(\.panes).flatMap(\.tabs)
             .first(where: { $0.kind == .browser && isReal(browserTabCurrentURL($0)) }) {
             return ImmersiveBrowserMatch(tabID: tab.id, surfaceID: String(tab.surface.rawValue))
@@ -395,9 +398,7 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func findBrowserTabID(forSurface surfaceID: String) -> String? {
-        daemon.store.workspaces
-            .flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-            .first(where: { String($0.surface.rawValue) == surfaceID })?.id
+        UInt64(surfaceID).flatMap { daemonStore.tab(surface: SurfaceID(rawValue: $0))?.id }
             ?? localBrowserTabIDs().last
     }
 
@@ -406,11 +407,6 @@ public extension ImmersiveOnboardingAppAdapter {
         if !onlyIfNil || tab.state.url == nil {
             tab.load(url)
         }
-    }
-
-    func browserLoadState(forTabID tabID: String) -> ImmersiveBrowserLoadState? {
-        guard let state = existingBrowserEntry(tabID)?.tab.state else { return nil }
-        return ImmersiveBrowserLoadState(hasEndedLoad: state.hasEndedLoad, isLoading: state.isLoading)
     }
 
     func evaluateBrowserPoint(_ script: String, inTabID tabID: String, xKey: String, yKey: String) async -> (Double, Double)? {
@@ -429,14 +425,14 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func sendDaemonNotification(inWorkspace workspaceID: String, title: String, body: String) {
-        guard let tabs = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+        guard let tabs = daemonStore.workspace(id: workspaceID)?
             .screens.flatMap(\.panes).flatMap(\.tabs) else {
             return
         }
         let surf = tabs.first(where: { $0.kind != .pty })?.surface
             ?? tabs.first(where: { hasAgentChatView(forTabID: $0.id) })?.surface
             ?? tabs.first?.surface
-        daemon.send("immersive onboarding notification") {
+        sendDaemonNotification("immersive onboarding notification") {
             _ = try await $0.notify(title: title, body: body, level: .info, surface: surf, source: "agent")
         }
     }
@@ -468,13 +464,13 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func closeWorkspaces(_ ids: [String]) async {
-        guard daemon.connection != nil else { return }
+        guard daemonConnection != nil else { return }
         let unique = Array(Set(ids))
         guard !unique.isEmpty else { return }
-        let work = WorkspaceLanes.shared.run(in: onboardingWindowID) {
-            guard let conn = self.daemon.connection else { return nil }
+        await runOnOnboardingWorkspaceLane {
+            guard let conn = self.daemonConnection else { return }
             let targets: [(id: String, key: WorkspaceKey)] = unique.compactMap { id in
-                if let key = self.daemon.store.workspace(id: id)?.key {
+                if let key = self.daemonStore.workspace(id: id)?.key {
                     return (id, key)
                 }
                 if !id.hasPrefix("handle:"), UUID(uuidString: id) != nil {
@@ -482,7 +478,7 @@ public extension ImmersiveOnboardingAppAdapter {
                 }
                 return nil
             }
-            guard !targets.isEmpty else { return nil }
+            guard !targets.isEmpty else { return }
             self.beginInstantCloseWorkspaces(targets.map(\.id))
             await withTaskGroup(of: Void.self) { group in
                 for target in targets {
@@ -494,13 +490,11 @@ public extension ImmersiveOnboardingAppAdapter {
                 await OnboardingClock.pause(milliseconds: 20, reason: "wait-close-ws")
             }
             self.reconcileWindowMembership()
-            return nil
         }
-        _ = await work.value
     }
 
     func bottomRightTerminalTargetPaneID(inWorkspace workspaceID: String) -> String? {
-        guard let ws = daemon.store.workspaces.first(where: { $0.id == workspaceID }) else { return nil }
+        guard let ws = daemonStore.workspace(id: workspaceID) else { return nil }
         let mounted = Set(mountedPaneIDs())
         return ws.screens.flatMap(\.panes)
             .last { pane in !pane.tabs.contains { $0.kind == .browser || hasAgentChatView(forTabID: $0.id) } }
@@ -516,7 +510,7 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func prewarmChatView(forWorkspaceID workspaceID: String) {
-        guard let tab = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+        guard let tab = daemonStore.workspace(id: workspaceID)?
             .screens.flatMap(\.panes).flatMap(\.tabs)
             .first(where: { $0.kind != .pty }),
               !hasAgentChatView(forTabID: tab.id) else {

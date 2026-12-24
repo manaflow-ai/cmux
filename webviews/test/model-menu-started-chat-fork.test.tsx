@@ -156,6 +156,7 @@ async function mount(
   fork?: boolean,
   activeHarness = "claude",
   suppliedCatalog?: Snapshot["catalog"],
+  live?: { model: string; listed: string[] },
 ) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
@@ -170,6 +171,16 @@ async function mount(
     const snapshot = chat(catalog, turnCount);
     snapshot.summary!.harness = activeHarness;
     if (activeHarness === "unii") snapshot.summary!.model = "unii/default";
+    if (live) {
+      snapshot.summary!.model = live.model;
+      snapshot.summary!.configOptions!.push({
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: live.model,
+        options: live.listed.map((value) => ({ value, name: value })),
+      });
+    }
     const picker = usePickerCatalog(snapshot.catalog, { harness: activeHarness }, snapshot.sessions);
     return (
       <ComposerPickers
@@ -393,6 +404,38 @@ test("picking the chat's own model again drops the held pick", async () => {
   expect(forkMark()).toBeNull();
   expect(picked).toEqual([]);
 });
+
+// Austin 2026-12-21: after a look at another model, Opus 5.6 could not be picked back. Claude Code's
+// session listed only the releases its build knew, so the pick was held as a fork of the chat and the
+// chat stayed on Fable 5.2.
+for (const running of ["claude-opus-5-6", "claude-fable-5-2"])
+  test(`a Claude chat on ${running} goes back to a release its session does not list, with no fork`, async () => {
+    const catalog = (await acpmuxCatalog()).map((entry) =>
+      entry.id === "claude"
+        ? {
+            ...entry,
+            kind: "claude-stdio",
+            models: [
+              { id: "claude-opus-5-6", name: "Opus 5.6" },
+              { id: "claude-fable-5-2", name: "Fable 5.2" },
+            ],
+          }
+        : entry,
+    );
+    const { picked } = await mount(1, true, "claude", catalog, {
+      model: running,
+      listed: ["default", "opus", "claude-fable-5-2"],
+    });
+    await open();
+    await showTab("Codex");
+    await click(models()[0]!);
+    expect(await heldHarness()).toBe("codex");
+    await showTab("Claude Code");
+    await click(models().find((row) => nameOf(row) === "Opus 5.6")!);
+    expect(await heldPick()).toBeUndefined();
+    expect(forkMark()).toBeNull();
+    expect(picked).toEqual(running === "claude-opus-5-6" ? [] : ["claude-opus-5-6"]);
+  });
 
 test("a held pick goes with the composer: none comes back when the chat shows again", async () => {
   await mount(1, true);

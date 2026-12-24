@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Pure layout reducer and tab-conservation invariants for the cmux workspace store"
+autotests = false
 
 [dependencies]
 # sidebar.nav validates its ids against the action catalog (sidebar_nav.rs).
@@ -23,7 +24,17 @@ unicode-normalization = { workspace = true }
 unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
+# The sidebar stress tests time a run in its thread's CPU time.
+libc = { workspace = true }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "layout_tree_stress"
+path = "tests/layout_tree_stress.rs"

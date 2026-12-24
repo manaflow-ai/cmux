@@ -8135,6 +8135,10 @@
           "normal"
         ]
       },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/entity/marked_unread": {
         "ty": "boolean"
       },
@@ -9005,6 +9009,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -9877,6 +9885,10 @@
           "normal"
         ]
       },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/entity/marked_unread": {
         "ty": "boolean"
       },
@@ -10747,6 +10759,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -11619,6 +11635,10 @@
           "normal"
         ]
       },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/entity/marked_unread": {
         "ty": "boolean"
       },
@@ -12467,6 +12487,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -15695,6 +15719,7 @@
         "required": true
       }
     },
+    "request:describe-api": {},
     "request:detach-attached-view": {
       "/lease": {
         "ty": "string",
@@ -18210,7 +18235,7 @@
         "ty": "uint64",
         "nullable": true
       },
-      "/key": {
+      "/input_id": {
         "ty": "string",
         "nullable": true
       },
@@ -18824,6 +18849,20 @@
       "/title": {
         "ty": "string",
         "required": true
+      }
+    },
+    "request:set-workspace-label": {
+      "/key": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/label": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/workspace": {
+        "ty": "uint64",
+        "nullable": true
       }
     },
     "request:set-workspace-metadata": {
@@ -23613,6 +23652,12 @@
         "required": true
       }
     },
+    "response:describe-api": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:detach-attached-view": {
       "/data/outcome": {
         "ty": "enum",
@@ -24996,6 +25041,10 @@
           "normal"
         ]
       },
+      "/data/changed/*/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/changed/*/marked_unread": {
         "ty": "boolean"
       },
@@ -25942,6 +25991,10 @@
           "home",
           "normal"
         ]
+      },
+      "/data/workspaces/*/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/data/workspaces/*/marked_unread": {
         "ty": "boolean"
@@ -28574,6 +28627,9 @@
     "response:select-tab": {},
     "response:select-workspace": {},
     "response:send": {
+      "/data/duplicate": {
+        "ty": "boolean"
+      },
       "/data/queued": {
         "ty": "boolean"
       }
@@ -30333,6 +30389,12 @@
       }
     },
     "response:set-window-title": {},
+    "response:set-workspace-label": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:set-workspace-metadata": {
       "/data": {
         "ty": "json",

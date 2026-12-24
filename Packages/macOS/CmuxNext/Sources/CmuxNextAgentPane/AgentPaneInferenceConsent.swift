@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import Foundation
+import Foundation
 
 /// These two methods carry no credentials or consent. Only the app may obtain a device proof.
 public nonisolated enum AgentPaneInferenceAction: String, Sendable {

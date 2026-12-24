@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1";
+inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -620,6 +620,7 @@ struct SetTerminalKeepRequest;
 struct SetTerminalTailPinRequest;
 struct SetViewportPaneWidthRequest;
 struct SetWindowTitleRequest;
+struct SetWorkspaceLabelRequest;
 struct SetWorkspaceMetadataRequest;
 struct ShellReadRequest;
 struct ShellRunRequest;
@@ -5624,7 +5625,7 @@ struct SendRequest {
     Field<SendExpectAgent> expect_agent{};
     Field<std::string> expect_foreground{};
     Field<std::uint64_t> flow{};
-    Field<std::string> key{};
+    Field<std::string> input_id{};
     std::optional<bool> paste{};
     std::optional<bool> submit{};
     Field<Id> surface{};
@@ -5634,6 +5635,7 @@ struct SendRequest {
 };
 
 struct SendResult {
+    std::optional<bool> duplicate{};
     std::optional<bool> queued{};
     friend bool operator==(const SendResult&, const SendResult&) = default;
 };
@@ -6204,6 +6206,13 @@ struct SetViewportPaneWidthRequest {
 struct SetWindowTitleRequest {
     std::string title{};
     friend bool operator==(const SetWindowTitleRequest&, const SetWindowTitleRequest&) = default;
+};
+
+struct SetWorkspaceLabelRequest {
+    Field<std::string> key{};
+    Field<std::string> label{};
+    Field<Id> workspace{};
+    friend bool operator==(const SetWorkspaceLabelRequest&, const SetWorkspaceLabelRequest&) = default;
 };
 
 struct SetWorkspaceMetadataRequest {
@@ -6839,6 +6848,7 @@ struct Workspace {
     std::optional<bool> keep_awake{};
     std::optional<std::string> key{};
     std::optional<WorkspaceKind> kind{};
+    Field<std::string> label{};
     std::optional<bool> marked_unread{};
     std::string name{};
     std::optional<std::string> name_revision{};
@@ -10848,6 +10858,12 @@ template <>
 struct Codec<SetWindowTitleRequest> {
     static Result<Json> encode(const SetWindowTitleRequest& value);
     static Result<SetWindowTitleRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<SetWorkspaceLabelRequest> {
+    static Result<Json> encode(const SetWorkspaceLabelRequest& value);
+    static Result<SetWorkspaceLabelRequest> decode(const Json& value);
 };
 
 template <>

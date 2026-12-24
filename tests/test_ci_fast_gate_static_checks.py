@@ -170,5 +170,106 @@ class ConcurrencyReuse(unittest.TestCase):
                 self.assertEqual(receipt.read_text(), "concurrency_pass=true\n")
 
 
+class ControllerBeforeCheckout(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Exercise the actual workflow step, including its shell and step conditions.
+        import yaml
+        path = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
+        cls.steps = yaml.safe_load(path.read_text())["jobs"]["static-checks"]["steps"]
+        cls.probe = cls.steps[0]
+
+    def test_only_same_repo_controller_verdict_skips_checkout_and_guards(self):
+        self.assertEqual(self.probe["id"], "controller-precheckout")
+        self.assertIn("github.repository == 'manaflow-ai/cmux'", self.probe["if"])
+        self.assertIn("github.event_name == 'pull_request'", self.probe["if"])
+        self.assertIn("github.event.pull_request.base.ref == 'feat-cmux-next'", self.probe["if"])
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", self.probe["if"])
+        self.assertIn("format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'", self.probe["if"])
+        self.assertEqual(self.probe["env"]["BASH_ENV"], "")
+        self.assertEqual(self.probe["timeout-minutes"], 8)
+        for step in self.steps[1:]:
+            self.assertIn("steps.controller-precheckout.outputs.verdict != 'pass'", step["if"], step["name"])
+        late = next(step for step in self.steps if step.get("id") == "controller")
+        self.assertIn("steps.controller-precheckout.outputs.checked != 'true'", late["if"])
+        self.assertIn("--wait 360 --no-record 0 --queued-max 30", late["run"])
+        self.assertEqual({k: self.probe["env"][k] for k in late["env"]}, late["env"])
+
+    def run_probe(self, word, reader_rc=0, curl_rc=0, timed_out=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            reader = root / "reader.py"
+            reader.write_text(
+                "import os, sys\n"
+                "assert sys.argv[1:] == ['--sha', 'a'*40, '--base', 'b'*40, "
+                "'--repo', 'manaflow-ai/cmux', '--pr', '42', '--phase', 'fast-static-checks', "
+                "'--wait', '360', '--no-record', '0', '--queued-max', '30'], sys.argv\n"
+                "print(os.environ['VERDICT'])\n"
+                "sys.exit(int(os.environ['READER_RC']))\n"
+            )
+            curl = bin_dir / "curl"
+            curl.write_text(
+                "#!/bin/bash\n"
+                "test \"$*\" = \"-fsSL --proto =https --proto-redir =https --connect-timeout 3 --max-time 8 "
+                "-o ${11} https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/"
+                "fleet_compile_result.py\" || exit 98\n"
+                "while [[ $1 != -o ]]; do shift; done\n"
+                "cp \"$READER_FIXTURE\" \"$2\"\n"
+                "exit \"$CURL_RC\"\n"
+            )
+            # Simulate the wall timeout without waiting 420 seconds.
+            timeout = bin_dir / "timeout"
+            timeout.write_text(
+                "#!/bin/bash\n"
+                "[[ $1 == 420s ]] || exit 99\n"
+                "shift\n"
+                "[[ $TIMED_OUT == 1 ]] && exit 124\n"
+                "exec \"$@\"\n"
+            )
+            for program in (curl, timeout):
+                program.chmod(0o755)
+            summary, output = root / "summary", root / "output"
+            summary.touch()
+            output.touch()
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                   "BASH_ENV": "", "HEAD_SHA": "a"*40, "BASE_SHA": "b"*40, "PR": "42",
+                   "GITHUB_REPOSITORY": "manaflow-ai/cmux", "RUNNER_TEMP": tmp,
+                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                   "READER_FIXTURE": str(reader), "VERDICT": word, "READER_RC": str(reader_rc),
+                   "CURL_RC": str(curl_rc), "TIMED_OUT": str(int(timed_out))}
+            proc = subprocess.run(["bash", "-e", "-c", self.probe["run"]], cwd=root, env=env,
+                                  capture_output=True, text=True, timeout=10)
+            self.assertEqual(list(root.glob("controller-static.*")), [])
+            return proc, output.read_text(), summary.read_text()
+
+    def test_terminal_pass_reuses_and_terminal_fail_remains_red(self):
+        proc, output, summary = self.run_probe("pass")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(output, "verdict=pass\n")
+        self.assertIn("before checkout", summary)
+        proc, output, _ = self.run_probe("fail")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(output, "")
+        self.assertIn("static checks failed", proc.stdout)
+
+    def test_inconclusive_and_errors_preserve_original_fallback(self):
+        for word, reader_rc, curl_rc, timed_out, expected_out in (
+            ("pending", 0, 0, False, "checked=true\n"),
+            ("none", 0, 0, False, "checked=true\n"),
+            ("down", 0, 0, False, "checked=true\n"),
+            ("superseded", 0, 0, False, "checked=true\n"),
+            ("pass", 1, 0, False, ""),
+            ("pass", 0, 1, False, ""),
+            ("pass", 0, 0, True, ""),
+        ):
+            with self.subTest(word=word, reader_rc=reader_rc, curl_rc=curl_rc, timed_out=timed_out):
+                proc, output, _ = self.run_probe(word, reader_rc, curl_rc, timed_out)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(output, expected_out)
+                self.assertIn("using the normal checkout", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

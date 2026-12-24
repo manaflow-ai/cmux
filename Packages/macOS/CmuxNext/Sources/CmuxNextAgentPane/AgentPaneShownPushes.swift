@@ -66,6 +66,14 @@ import AppKit
         for push in sends { push.send(view) }
     }
 
+    /// Whether anyone sees the pane may have changed with no event the probe hears: a move between
+    /// a pane and an off-screen parking in the same window, or the drawn keep's away mark
+    /// (``AgentPaneView/sightMayHaveChanged()``). A held pane sends what it owes if it is seen now.
+    func sightMayHaveChanged(_ view: AgentPaneView) {
+        guard probe != nil else { return }
+        flush(view)
+    }
+
     private func stopWatching() {
         probe?.removeFromSuperview()
         probe = nil
@@ -85,6 +93,16 @@ import AppKit
 }
 
 extension AgentPaneView {
+    /// Whether anyone sees this pane may have changed with no window, hide or occlusion event: it was
+    /// parked or came back in the same window, or the drawn keep marked its page away or back. Every
+    /// owner that holds work while nobody sees the pane hears it here, so none keeps holding after the
+    /// pane shows: the transport's frames, and the app-wide pushes (the Needs you list, whose updates
+    /// waited for a window event after a chat came back from parking).
+    func sightMayHaveChanged() {
+        transportPacer?.visibilityChanged()
+        shownPushes.sightMayHaveChanged(self)
+    }
+
     /// Runs `work` once while someone can see this pane: on a later turn when it shows now, else
     /// when it shows. Work of the same `name` still owed is replaced, so only the newest runs. For
     /// work whose result only a person at this chat uses (the diff warm of a turn's end): as Chrome

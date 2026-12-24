@@ -2551,7 +2551,7 @@ export interface SendRequest extends CmuxRequestBase {
   "expect_agent"?: (T.SendExpectAgent) | null;
   "expect_foreground"?: (string) | null;
   "flow"?: (bigint) | null;
-  "key"?: (string) | null;
+  "input_id"?: (string) | null;
   "paste"?: boolean;
   "submit"?: boolean;
   "surface"?: (T.Id) | null;
@@ -2559,6 +2559,7 @@ export interface SendRequest extends CmuxRequestBase {
   "text"?: (string) | null;
 }
 export type SendResult = {
+  "duplicate"?: boolean;
   "queued"?: boolean;
 };
 
@@ -2848,6 +2849,15 @@ export interface SetWindowTitleRequest extends CmuxRequestBase {
   "title": string;
 }
 export type SetWindowTitleResult = T.EmptyResult;
+
+/** Protocol v12; authority: control. */
+export interface SetWorkspaceLabelRequest extends CmuxRequestBase {
+  cmd: "set-workspace-label";
+  "key"?: (string) | null;
+  "label"?: (string) | null;
+  "workspace"?: (T.Id) | null;
+}
+export type SetWorkspaceLabelResult = T.JsonValue;
 
 /** Protocol v12; authority: control. */
 export interface SetWorkspaceMetadataRequest extends CmuxRequestBase {
@@ -3579,6 +3589,7 @@ export type CmuxRequest =
   | SetTerminalTailPinRequest
   | SetViewportPaneWidthRequest
   | SetWindowTitleRequest
+  | SetWorkspaceLabelRequest
   | SetWorkspaceMetadataRequest
   | ShellReadRequest
   | ShellRunRequest
@@ -5835,6 +5846,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 6;
     capability: null;
+    stream: null;
+  };
+  "set-workspace-label": {
+    request: SetWorkspaceLabelRequest;
+    result: SetWorkspaceLabelResult;
+    authority: "control";
+    since: 12;
+    capability: "workspace-label-v1";
     stream: null;
   };
   "set-workspace-metadata": {

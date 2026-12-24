@@ -20,6 +20,7 @@
 //     the page alone is the fork, as for any tail of another session.
 import type { EventRecord } from "./eventRecord";
 import { KEPT_EVENTS, type KeptTail } from "./tailCache";
+import { sameJson } from "../../sameJson";
 
 /// The records a fork shows of its chat (acpmux `store/fork_view.rs` `HISTORY_KINDS`).
 export const FORK_HISTORY_KINDS: ReadonlySet<string> = new Set([
@@ -91,23 +92,43 @@ export function forkHistoryTail(source: ForkSource, reply: Record<string, unknow
 /// message. A record of either that the other lacks there fails it. Older records only the page
 /// holds (a page that reads further back than the tail kept) are the fork's history before it.
 export function sameForkHistory(page: EventRecord[], drawn: EventRecord[], through: number): boolean {
-  const drawnHistory = drawn.filter((event) => event.seq <= through);
-  const pageHistory = page.filter((event) => event.seq <= through);
-  if (pageHistory.length === 0 || drawnHistory.length === 0) return true;
-  const oldest = (events: EventRecord[]) => events.reduce((min, event) => Math.min(min, event.seq), Infinity);
-  const from = Math.max(oldest(pageHistory), oldest(drawnHistory));
-  const shared = pageHistory.filter((event) => event.seq >= from);
+  let hasDrawn = false;
+  let oldestDrawn = Infinity;
+  for (let i = 0; i < drawn.length; i += 1) {
+    const seq = drawn[i]!.seq;
+    if (seq <= through) {
+      hasDrawn = true;
+      if (seq < oldestDrawn) oldestDrawn = seq;
+    }
+  }
+  if (!hasDrawn) return true;
+  let hasPage = false;
+  let oldestPage = Infinity;
+  for (let i = 0; i < page.length; i += 1) {
+    const seq = page[i]!.seq;
+    if (seq <= through) {
+      hasPage = true;
+      if (seq < oldestPage) oldestPage = seq;
+    }
+  }
+  if (!hasPage) return true;
+  const from = Math.max(oldestPage, oldestDrawn);
   const drawnBySeq = new Map<number, EventRecord>();
-  for (const event of drawnHistory) if (event.seq >= from) drawnBySeq.set(event.seq, event);
-  if (drawnBySeq.size !== shared.length) return false;
-  for (const event of shared) {
+  for (let i = 0; i < drawn.length; i += 1) {
+    const event = drawn[i]!;
+    if (event.seq >= from && event.seq <= through) drawnBySeq.set(event.seq, event);
+  }
+  let sharedCount = 0;
+  for (let i = 0; i < page.length; i += 1) {
+    const event = page[i]!;
+    if (event.seq < from || event.seq > through) continue;
+    sharedCount += 1;
     const kept = drawnBySeq.get(event.seq);
     if (!kept || kept.kind !== event.kind || kept.at !== event.at || kept.dir !== event.dir) return false;
-    if (JSON.stringify(kept.msg) !== JSON.stringify(event.msg)) return false;
+    if (!sameJson(kept.msg, event.msg)) return false;
   }
-  return true;
+  return drawnBySeq.size === sharedCount;
 }
-
 function startsTurn(event: EventRecord): boolean {
   return event.kind === "user_message" || event.kind === "turn_started";
 }

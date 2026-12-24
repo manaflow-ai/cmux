@@ -34,7 +34,8 @@ env:
 
 jobs:
   request:
-    if: github.repository == 'manaflow-ai/cmux'
+    # Native-timer cutover switch: set repo variable NIGHTLY_NEXT_TICK_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.NIGHTLY_NEXT_TICK_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux') }}
     # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
     # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
     environment:

@@ -42,12 +42,15 @@ Usage: scripts/cmux-next/check-main-actor-work.py [--root <repo>] [--update-base
 from __future__ import annotations
 
 import argparse
+import contextlib
+import multiprocessing
 import json
 import os
 import posixpath
 import re
 import subprocess
 import sys
+import threading
 from typing import NamedTuple
 
 try:
@@ -239,6 +242,24 @@ _ARGUMENT_LABEL = re.compile(r"\s*([A-Za-z_]\w*)\s*:")
 _PLAIN_LITERAL = re.compile(r'"([^"\\]*)"')
 
 
+_MASK_OPEN = re.compile(r'//|/\*|(#*)("""|")')
+_BLOCK_COMMENT_TOKEN = re.compile(r"/\*|\*/")
+_INTERP_TOKEN = re.compile(r'//|/\*|(#*)("""|")|[()]')
+_NON_NL = re.compile(r"[^\n]")
+_STRING_STOPS: dict[tuple[str, str], re.Pattern[str]] = {}
+
+
+def _string_stop_re(hashes: str, quotes: str) -> re.Pattern[str]:
+    key = (hashes, quotes)
+    pat = _STRING_STOPS.get(key)
+    if pat is None:
+        alts = [re.escape("\\" + hashes), re.escape(quotes + hashes)]
+        if quotes == '"':
+            alts.append("\n")
+        pat = _STRING_STOPS[key] = re.compile("|".join(alts))
+    return pat
+
+
 def mask_code(text: str) -> str:
     """TEXT with comments and string-literal contents blanked (same length; line breaks and quote delimiters
     kept), so the parentheses, brackets and commas left are code.
@@ -246,12 +267,21 @@ def mask_code(text: str) -> str:
     Handles nested block comments, multi-line and raw (`#"..."#`) strings, and strings inside `\\( ... )`
     interpolations.
     """
-    n, out = len(text), list(text)
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text
+    n = len(text)
+    out: list[str] = []
+    kept = 0
 
     def blank(start: int, end: int) -> None:
-        for k in range(start, min(end, n)):
-            if out[k] != "\n":
-                out[k] = " "
+        nonlocal kept
+        end = min(end, n)
+        if end <= start:
+            return
+        out.append(text[kept:start])
+        seg = text[start:end]
+        out.append(" " * len(seg) if "\n" not in seg else _NON_NL.sub(" ", seg))
+        kept = end
 
     def comment_end(i: int) -> int:
         if text.startswith("//", i):
@@ -259,54 +289,69 @@ def mask_code(text: str) -> str:
             return n if j < 0 else j
         depth, j = 1, i + 2
         while j < n and depth:
-            if text.startswith("/*", j):
-                depth, j = depth + 1, j + 2
-            elif text.startswith("*/", j):
-                depth, j = depth - 1, j + 2
-            else:
-                j += 1
+            m = _BLOCK_COMMENT_TOKEN.search(text, j)
+            if m is None:
+                return n
+            depth += 1 if m.group(0) == "/*" else -1
+            j = m.end()
         return j
 
-    def string_end(literal: re.Match) -> tuple[int, int]:
-        """(end of the contents, end of the closing delimiter) of the literal LITERAL opens."""
-        hashes, quotes = literal.groups()
-        close, escape, j = quotes + hashes, "\\" + hashes, literal.end()
+    def string_end(hashes: str, quotes: str, j: int) -> tuple[int, int]:
+        """(end of the contents, end of the closing delimiter) of the literal opened before J."""
+        close, escape = quotes + hashes, "\\" + hashes
+        escape_len = len(escape)
+        close_len = len(close)
+        stops = _string_stop_re(hashes, quotes)
         while j < n:
-            if text.startswith(escape + "(", j):
-                j = interpolation_end(j + len(escape) + 1)
-            elif text.startswith(escape, j):
-                j += len(escape) + 1
+            m = stops.search(text, j)
+            if m is None:
+                return n, n
+            j = m.start()
+            if text.startswith(escape, j):
+                if j + escape_len < n and text[j + escape_len] == "(":
+                    j = interpolation_end(j + escape_len + 1)
+                else:
+                    j += escape_len + 1
             elif text.startswith(close, j):
-                return j, j + len(close)
-            elif quotes == '"' and text[j] == "\n":
-                return j, j  # an unterminated one-line literal ends at its line break
+                return j, j + close_len
             else:
-                j += 1
+                return j, j  # an unterminated one-line literal ends at its line break
         return n, n
 
     def interpolation_end(j: int) -> int:
         depth = 1
         while j < n and depth:
-            if text.startswith(("//", "/*"), j):
-                j = comment_end(j)
-            elif (literal := _STRING_OPEN.match(text, j)) is not None:
-                j = string_end(literal)[1]
+            m = _INTERP_TOKEN.search(text, j)
+            if m is None:
+                return n
+            tok = m.group(0)
+            if tok == "//" or tok == "/*":
+                j = comment_end(m.start())
+            elif tok == "(":
+                depth += 1
+                j = m.end()
+            elif tok == ")":
+                depth -= 1
+                j = m.end()
             else:
-                depth += (text[j] == "(") - (text[j] == ")")
-                j += 1
+                j = string_end(m.group(1), m.group(2), m.end())[1]
         return j
 
     i = 0
     while i < n:
-        if text.startswith(("//", "/*"), i):
-            j = comment_end(i)
-            blank(i, j)
+        m = _MASK_OPEN.search(text, i)
+        if m is None:
+            break
+        tok = m.group(0)
+        if tok == "//" or tok == "/*":
+            start = m.start()
+            j = comment_end(start)
+            blank(start, j)
             i = j
-        elif (literal := _STRING_OPEN.match(text, i)) is not None:
-            contents, i = string_end(literal)
-            blank(literal.end(), contents)
         else:
-            i += 1
+            contents, i = string_end(m.group(1), m.group(2), m.end())
+            blank(m.end(), contents)
+    out.append(text[kept:])
     return "".join(out)
 
 
@@ -402,17 +447,34 @@ def row_lines(lines: list[str], rows: list[Row]) -> tuple[dict[int, Row], list[R
 
 
 def strip(line: str) -> str:
-    code = STRING_LITERAL.sub('""', line)
-    return code.split("//", 1)[0]
+    code = STRING_LITERAL.sub('""', line) if '"' in line else line
+    return code.split("//", 1)[0] if "//" in code else code
 
 
-def main_actor_lines(lines: list[str], default_main: bool) -> list[bool]:
+_PAREN_BRACE = re.compile(r"[(){}]")
+
+
+def main_actor_lines(lines: list[str], default_main: bool, *, text: str | None = None) -> list[bool]:
     """Whether each line is main-actor code, by lexical scope (brace depth).
 
     The innermost enclosing `nonisolated` / `@concurrent` declaration, `actor`,
     `Task.detached` or global-queue closure makes a scope off-main; an
     `@MainActor` declaration makes it main; otherwise the target default holds.
     """
+    if text is not None:
+        if default_main:
+            if (
+                "nonisolated" not in text
+                and "@concurrent" not in text
+                and "actor" not in text
+                and "Task.detached" not in text
+                and "DispatchQueue" not in text
+                and "mayBlock:" not in text
+            ):
+                return [True] * len(lines)
+        else:
+            if "@MainActor" not in text:
+                return [False] * len(lines)
     result: list[bool] = []
     stack: list[tuple[int, bool]] = []
     depth = 0
@@ -436,7 +498,8 @@ def main_actor_lines(lines: list[str], default_main: bool) -> list[bool]:
         main = stack[-1][1] if stack else default_main
         result.append(main if pending is None else pending)
         skipped = False  # a `{` inside the declaration's own parentheses was passed over on this line
-        for char in code:
+        for tok in _PAREN_BRACE.finditer(code):
+            char = tok.group(0)
             if char == "(":
                 parens += 1
             elif char == ")":
@@ -448,7 +511,7 @@ def main_actor_lines(lines: list[str], default_main: bool) -> list[bool]:
                     pending = None
                 elif pending is not None:
                     skipped = True
-            elif char == "}":
+            else:
                 while stack and stack[-1][0] >= depth:
                     stack.pop()
                 depth -= 1
@@ -469,49 +532,233 @@ ATTRIBUTE_ONLY = re.compile(r"^\s*((@\w+(\([^)]*\))?|nonisolated)\s*)+$")
 DECL_KEYWORD = re.compile(r"\b(func|init|var|class|struct|enum|extension|actor)\b")
 
 
+_PER_RULE_NEEDLES: dict[str, tuple[str, ...]] = {
+    "line split of a whole input": (".components(separatedBy:", ".split(", ".enumerateLines"),
+    "regular expression": ("NSRegularExpression(", "Regex", "#/", ".matches(in:", ".firstMatch(of:", ".wholeMatch(of:"),
+    "JSON / property-list decode": ("JSONDecoder()", "JSONSerialization.jsonObject(", "PropertyListDecoder()", "PropertyListSerialization.propertyList("),
+    "JSON / property-list encode": ("JSONSerialization.data(", "JSONEncoder()", "PropertyListEncoder()", "PropertyListSerialization.data("),
+    "JSON encode with sorted keys": (".sortedKeys",),
+    "directory walk": (".enumerator(", ".contentsOfDirectory(", ".subpathsOfDirectory(", ".subpaths("),
+    "process launch": ("Process()", "posix_spawn("),
+    "keychain call (securityd IPC; can wait on a prompt)": ("SecItem", "SecKeychain"),
+    "trust evaluation (can fetch revocation over the network)": ("SecTrustEvaluate",),
+    "Accessibility IPC (waits up to 6 s on an app that does not answer)": ("AXUIElement",),
+    "window-server list query (CGWindowList*)": ("CGWindowList",),
+    "DNS lookup": ("getaddrinfo(", "gethostbyname", "getnameinfo(", "CFHostStartInfoResolution("),
+    "child wait (waitpid blocks until the child exits)": ("waitpid(", "wait4(", "waitid("),
+    "fsync (waits for the disk)": ("fsync(", "F_FULLFSYNC", "F_BARRIERFSYNC"),
+    "SQLite statement": ("sqlite3_",),
+    "synchronous file write or file-system change": (
+        ".write(to", ".blockingWrite(to:",
+        ".createDirectory(", ".removeItem(", ".moveItem(", ".copyItem(", ".linkItem(",
+        ".replaceItemAt(", ".trashItem(", ".createFile(", ".createSymbolicLink(", ".setAttributes(",
+    ),
+}
+_RULE_NEEDLE_LIST = [(name, rx, _PER_RULE_NEEDLES.get(name)) for name, rx in RULES]
+_SCAN_NEEDLES = (
+    ".range(of:", ".firstRange(of:", ".firstIndex(of:", ".lastIndex(of:",
+    ".index(after:", ".index(", ".components(separatedBy:", ".distance(from:",
+    ".hasPrefix(", '.contains("',
+)
+_LOOP_MULTILINE = re.compile(LOOP.pattern, re.M)
+
+
+_ALL_TRIGGER_NEEDLES_B = tuple(sorted({
+    b"main-actor-ok",
+    b"@MainActor",
+    b"while",
+    b"repeat",
+    *(n.encode("ascii") for needles in _PER_RULE_NEEDLES.values() for n in needles),
+}))
+_KNOWN_TRIGGER_NEEDLES_B = frozenset((
+    b"main-actor-ok", b"@MainActor", b"while", b"repeat",
+    b".components(separatedBy:", b".split(", b".enumerateLines",
+    b"NSRegularExpression(", b"Regex", b"#/", b".matches(in:", b".firstMatch(of:", b".wholeMatch(of:",
+    b"JSONDecoder()", b"JSONSerialization.jsonObject(", b"JSONSerialization.data(", b"JSONEncoder()",
+    b"PropertyListDecoder()", b"PropertyListSerialization.propertyList(",
+    b"PropertyListEncoder()", b"PropertyListSerialization.data(",
+    b".sortedKeys",
+    b".enumerator(", b".contentsOfDirectory(", b".subpathsOfDirectory(", b".subpaths(",
+    b"Process()", b"posix_spawn(",
+    b"SecItem", b"SecKeychain", b"SecTrustEvaluate",
+    b"AXUIElement", b"CGWindowList",
+    b"getaddrinfo(", b"gethostbyname", b"getnameinfo(", b"CFHostStartInfoResolution(",
+    b"waitpid(", b"wait4(", b"waitid(",
+    b"fsync(", b"F_FULLFSYNC", b"F_BARRIERFSYNC",
+    b"sqlite3_",
+    b".write(to", b".blockingWrite(to:",
+    b".createDirectory(", b".removeItem(", b".moveItem(", b".copyItem(", b".linkItem(",
+    b".replaceItemAt(", b".trashItem(", b".createFile(", b".createSymbolicLink(", b".setAttributes(",
+))
+_ALL_RULES_COVERED = all(_PER_RULE_NEEDLES.get(name) is not None for name, _ in RULES)
+_USE_FAST_TRIGGER_B = _ALL_RULES_COVERED and _KNOWN_TRIGGER_NEEDLES_B.issuperset(_ALL_TRIGGER_NEEDLES_B)
+_ALL_TRIGGER_RE_B = (
+    None
+    if _USE_FAST_TRIGGER_B
+    else (re.compile(b"|".join(re.escape(n) for n in _ALL_TRIGGER_NEEDLES_B)) if _ALL_RULES_COVERED else None)
+)
+
+
+def _has_scan_needle_b(raw_b: bytes) -> bool:
+    return (
+        b".range(of:" in raw_b
+        or b".firstRange(of:" in raw_b
+        or b".firstIndex(of:" in raw_b
+        or b".lastIndex(of:" in raw_b
+        or b".index(" in raw_b
+        or b".components(separatedBy:" in raw_b
+        or b".distance(from:" in raw_b
+        or b".hasPrefix(" in raw_b
+        or b'.contains("' in raw_b
+    )
+
+
+def _has_trigger_b(raw_b: bytes) -> bool:
+    """Factored C-fastsearch check covering every rule, inline exemption, MainActor-Task, and loop-scan trigger."""
+    if b"main-actor-ok" in raw_b:
+        return True
+    if b"@MainActor" in raw_b and b"Task" in raw_b:
+        return True
+    if (b"while" in raw_b or b"repeat" in raw_b) and _has_scan_needle_b(raw_b):
+        return True
+    if b".split(" in raw_b or b".components(separatedBy:" in raw_b or b".enumerateLines" in raw_b:
+        return True
+    if b"JSON" in raw_b:
+        if (
+            b"JSONDecoder()" in raw_b
+            or b"JSONEncoder()" in raw_b
+            or b"JSONSerialization.jsonObject(" in raw_b
+            or b"JSONSerialization.data(" in raw_b
+        ):
+            return True
+    if b"PropertyList" in raw_b:
+        if (
+            b"PropertyListDecoder()" in raw_b
+            or b"PropertyListEncoder()" in raw_b
+            or b"PropertyListSerialization.propertyList(" in raw_b
+            or b"PropertyListSerialization.data(" in raw_b
+        ):
+            return True
+    if b"Regex" in raw_b or b"#/" in raw_b or b"NSRegularExpression(" in raw_b or b".matches(in:" in raw_b:
+        return True
+    if b"Match(of:" in raw_b and (b".firstMatch(of:" in raw_b or b".wholeMatch(of:" in raw_b):
+        return True
+    if b"Item(" in raw_b:
+        if (
+            b".removeItem(" in raw_b
+            or b".moveItem(" in raw_b
+            or b".copyItem(" in raw_b
+            or b".linkItem(" in raw_b
+            or b".trashItem(" in raw_b
+        ):
+            return True
+    if b".create" in raw_b:
+        if b".createDirectory(" in raw_b or b".createFile(" in raw_b or b".createSymbolicLink(" in raw_b:
+            return True
+    if b"OfDirectory(" in raw_b and (b".contentsOfDirectory(" in raw_b or b".subpathsOfDirectory(" in raw_b):
+        return True
+    if b"Sec" in raw_b and (b"SecItem" in raw_b or b"SecKeychain" in raw_b or b"SecTrustEvaluate" in raw_b):
+        return True
+    if b"wait" in raw_b and (b"waitpid(" in raw_b or b"wait4(" in raw_b or b"waitid(" in raw_b):
+        return True
+    if b"FSYNC" in raw_b and (b"F_FULLFSYNC" in raw_b or b"F_BARRIERFSYNC" in raw_b):
+        return True
+    return (
+        b".sortedKeys" in raw_b
+        or b".enumerator(" in raw_b
+        or b".subpaths(" in raw_b
+        or b"Process()" in raw_b
+        or b"posix_spawn(" in raw_b
+        or b"AXUIElement" in raw_b
+        or b"CGWindowList" in raw_b
+        or b"getaddrinfo(" in raw_b
+        or b"gethostbyname" in raw_b
+        or b"getnameinfo(" in raw_b
+        or b"CFHostStartInfoResolution(" in raw_b
+        or b"fsync(" in raw_b
+        or b"sqlite3_" in raw_b
+        or b".write(to" in raw_b
+        or b".blockingWrite(to:" in raw_b
+        or b".replaceItemAt(" in raw_b
+        or b".setAttributes(" in raw_b
+    )
+
+
 def scan_file(path: str, default_main: bool, rows: list[Row] | None = None) -> list[tuple[int, str, str]]:
     """(line number, rule, source line) for every main-actor hit; ROWS are the file's exemption rows."""
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        lines = handle.read().split("\n")
-    main_lines = main_actor_lines(lines, default_main)
+    with open(path, "rb") as handle:
+        raw_b = handle.read()
+    if not rows:
+        if _USE_FAST_TRIGGER_B:
+            if not _has_trigger_b(raw_b):
+                return []
+        elif _ALL_TRIGGER_RE_B is not None and _ALL_TRIGGER_RE_B.search(raw_b) is None:
+            return []
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    has_inline = "main-actor-ok" in text
+    has_main_task = "Task" in text and "@MainActor" in text
+    active_rules = [
+        (name, rx)
+        for name, rx, needles in _RULE_NEEDLE_LIST
+        if (needles is None or any(n in text for n in needles)) and rx.search(text)
+    ]
+    has_loop_scan = (
+        ("while" in text or "repeat" in text)
+        and any(n in text for n in _SCAN_NEEDLES)
+        and bool(_LOOP_MULTILINE.search(text))
+        and bool(SCAN.search(text))
+    )
+    if not rows and not has_inline and not has_main_task and not active_rules and not has_loop_scan:
+        return []
+    lines = text.split("\n")
     exempt, stale = row_lines(lines, rows or [])
     hits: list[tuple[int, str, str]] = []
     # Any isolation: the callback itself may run anywhere; the Task lands on main.
-    for index, raw in enumerate(lines):
-        if COMMENT_ONLY.match(raw) or index in exempt or not MAIN_TASK.search(strip(raw)):
-            continue
-        window = lines[max(0, index - PER_LINE_WINDOW):index + 1]
-        if any(PER_LINE_CALLBACK.search(strip(line)) for line in window):
-            hits.append((index + 1, PER_LINE_RULE, raw.strip()))
-    for index, raw in enumerate(lines):
-        if INLINE.search(raw):
-            hits.append((index + 1, INLINE_RULE, raw.strip()))
+    if has_main_task:
+        for index, raw in enumerate(lines):
+            if "Task" not in raw or "@MainActor" not in raw:
+                continue
+            if COMMENT_ONLY.match(raw) or index in exempt or not MAIN_TASK.search(strip(raw)):
+                continue
+            window = lines[max(0, index - PER_LINE_WINDOW):index + 1]
+            if any(PER_LINE_CALLBACK.search(strip(line)) for line in window):
+                hits.append((index + 1, PER_LINE_RULE, raw.strip()))
+    if has_inline:
+        for index, raw in enumerate(lines):
+            if "main-actor-ok" in raw and INLINE.search(raw):
+                hits.append((index + 1, INLINE_RULE, raw.strip()))
     for index, row in sorted(exempt.items()):
         if not row.typed:
             hits.append((index + 1, UNTYPED_RULE, lines[index].strip()))
     for row in stale:
         hits.append((0, STALE_RULE, row.site))
+    if not active_rules and not has_loop_scan:
+        return hits
+    main_lines = main_actor_lines(lines, default_main, text=text)
     loop_until, loop_open = -1, None
     for index, raw in enumerate(lines):
         if COMMENT_ONLY.match(raw) or not main_lines[index] or index in exempt:
             continue
         code = strip(raw)
-        for name, rx in RULES:
+        for name, rx in active_rules:
             if rx.search(raw if name == "line split of a whole input" else code):
                 hits.append((index + 1, name, raw.strip()))
-        loop = LOOP.search(code)
-        if loop:
-            loop_until = index + LOOP_WINDOW
-            loop_open = None  # the body's open braces, from the loop's own `{` on
-        if index <= loop_until and SCAN.search(raw):
-            hits.append((index + 1, LOOP_RULE, raw.strip()))
-            loop_until = -1
-        if index <= loop_until:
-            body = code[loop.start(2):] if loop else code
-            if loop_open is not None or "{" in body:
-                loop_open = (loop_open or 0) + body.count("{") - body.count("}")
-                if loop_open <= 0:
-                    loop_until = -1
+        if has_loop_scan:
+            loop = LOOP.search(code)
+            if loop:
+                loop_until = index + LOOP_WINDOW
+                loop_open = None  # the body's open braces, from the loop's own `{` on
+            if index <= loop_until and SCAN.search(raw):
+                hits.append((index + 1, LOOP_RULE, raw.strip()))
+                loop_until = -1
+            if index <= loop_until:
+                body = code[loop.start(2):] if loop else code
+                if loop_open is not None or "{" in body:
+                    loop_open = (loop_open or 0) + body.count("{") - body.count("}")
+                    if loop_open <= 0:
+                        loop_until = -1
     return hits
 
 
@@ -527,7 +774,49 @@ def changed_files(root: str, spec: str) -> set[str] | None:
     return None if paths & whole else paths
 
 
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+_MAIN_ACTOR_WORK: list[tuple[str, str, bool, list[Row] | None]] | None = None
+
+
+def _scan_main_actor_slice(bounds: tuple[int, int]) -> list[tuple[str, list[tuple[int, str, str]]]]:
+    assert _MAIN_ACTOR_WORK is not None
+    return _scan_main_actor_chunk(_MAIN_ACTOR_WORK[bounds[0]:bounds[1]])
+
+
+def _scan_main_actor_chunk(
+    items: list[tuple[str, str, bool, list[Row] | None]],
+) -> list[tuple[str, list[tuple[int, str, str]]]]:
+    out: list[tuple[str, list[tuple[int, str, str]]]] = []
+    for path, relative, default_main, file_rows in items:
+        file_hits = scan_file(path, default_main, file_rows)
+        if file_hits:
+            out.append((relative, file_hits))
+    return out
+
+
 def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list[tuple[int, str]]]]:
+    global _MAIN_ACTOR_WORK
     package_root = os.path.join(root, PACKAGE)
     sources = os.path.join(package_root, "Sources")
     with open(os.path.join(package_root, "Package.swift"), encoding="utf-8") as handle:
@@ -535,18 +824,84 @@ def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list
     rows = load_exemptions(root)
     result: dict[str, dict[str, list[tuple[int, str]]]] = {}
     seen: set[str] = set()
-    for dirpath, _, files in os.walk(sources):
-        for filename in sorted(files):
-            if not filename.endswith(".swift"):
+    root_prefix = root.rstrip(os.sep) + os.sep
+    root_plen = len(root_prefix)
+    pkg_prefix = package_root.rstrip(os.sep) + os.sep
+    pkg_plen = len(pkg_prefix)
+    work: list[tuple[str, str, bool, list[Row] | None]] = []
+    if os.path.isdir(sources):
+        stack = [sources]
+        while stack:
+            dirpath = stack.pop()
+            subdirs: list[tuple[str, str]] = []
+            swift_entries: list[tuple[str, str]] = []
+            try:
+                with os.scandir(dirpath) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not entry.is_symlink():
+                                subdirs.append((name, entry.path))
+                            continue
+                        if not name.endswith(".swift"):
+                            continue
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        swift_entries.append((name, entry.path))
+            except OSError:
                 continue
-            path = os.path.join(dirpath, filename)
-            relative = os.path.relpath(path, root).replace(os.sep, "/")
-            if only is not None and relative not in only:
+            subdirs.sort(reverse=True)
+            stack.extend(p for _, p in subdirs)
+            if not swift_entries:
                 continue
-            seen.add(relative)
-            in_package = os.path.relpath(path, package_root).replace(os.sep, "/")
-            for line, rule, text in scan_file(path, default_isolation(in_package, targets) is True, rows.get(relative)):
-                result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
+            swift_entries.sort()
+            dir_in_pkg = (
+                dirpath[pkg_plen:].replace(os.sep, "/")
+                if dirpath.startswith(pkg_prefix)
+                else os.path.relpath(dirpath, package_root).replace(os.sep, "/")
+            )
+            dir_default_main = default_isolation(dir_in_pkg + "/", targets) is True
+            for _, path in swift_entries:
+                relative = (
+                    path[root_plen:].replace(os.sep, "/")
+                    if path.startswith(root_prefix)
+                    else os.path.relpath(path, root).replace(os.sep, "/")
+                )
+                if only is not None and relative not in only:
+                    continue
+                seen.add(relative)
+                work.append((path, relative, dir_default_main, rows.get(relative)))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_main_actor_slice", None) is _scan_main_actor_slice
+    ):
+        chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+        bounds = [(i, min(i + chunk_size, len(work))) for i in range(0, len(work), chunk_size)]
+        prev_work = _MAIN_ACTOR_WORK
+        _MAIN_ACTOR_WORK = work
+        try:
+            with _managed_fork_pool(workers) as pool:
+                if pool is not None:
+                    for batch in pool.map(_scan_main_actor_slice, bounds):
+                        for relative, file_hits in batch:
+                            for line, rule, text in file_hits:
+                                result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
+                    work = []
+        finally:
+            _MAIN_ACTOR_WORK = prev_work
+    for relative, file_hits in _scan_main_actor_chunk(work):
+        for line, rule, text in file_hits:
+            result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
     # A row for a file that is gone is stale too.
     for relative, file_rows in rows.items():
         if relative not in seen and (only is None or relative in only):

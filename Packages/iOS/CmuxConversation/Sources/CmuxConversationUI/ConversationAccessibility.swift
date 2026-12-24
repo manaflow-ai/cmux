@@ -91,6 +91,8 @@ final class MessageCellAccessibility {
             reactions.frameProvider = { [unowned cell, unowned badge] in cell.shiftable.convert(badge.frame, to: cell.contentView) }
             elements.append(reactions)
         }
+        // The app's button under the message ("Try Again"), read right after it.
+        if let action = cell.actionButtonIfLoaded, !action.isHidden { elements.append(action) }
         if let edited = cell.editedLabelIfLoaded, !edited.isHidden { elements.append(edited) }
         if let frame = layout.repliesFrame, let label = cell.repliesLabelIfLoaded, !label.isHidden {
             replies.accessibilityLabel = label.text

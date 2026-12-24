@@ -355,6 +355,13 @@ copy_pids() {
     if (pid ~ /^[0-9]+$/ && index($0, ENVIRON["CMUX_COPY_PREFIX"]) == 1) print pid
   }'
 }
+pids_alive() {
+  local p
+  for p in "$@"; do
+    if kill -0 "$p" 2>/dev/null; then return 0; fi
+  done
+  return 1
+}
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -935,16 +942,17 @@ case "$cmd" in
     if [[ "$original" =~ ^(.+)\.side-[a-z0-9-]+-[0-9a-f]{6}(-f[0-9a-f]{6})?$ ]]; then original="${BASH_REMATCH[1]}"; fi
     # The root's hash keeps two roots' NAMEs (a measurement's and yours) apart: their data roots
     # follow the bundle id.
-    bundle="$original.side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
+    root_hash="$(printf %s "$root" | shasum | cut -c1-6)"
+    bundle="$original.side-$name-$root_hash"
     helper_id=""
     if [[ -n "$fresh" ]]; then
       # A new id per make: macOS keys TCC grants and defaults by it, and the app its data roots, so nothing an
       # earlier make was granted or saved reaches this one.
       nonce="$(python3 -c 'import secrets; print(secrets.token_hex(3))')"
       bundle="$bundle-f$nonce"
-      helper_id="com.cmuxterm.app.side-$name-$(printf %s "$root" | shasum | cut -c1-6)-f$nonce.screen-sharing"
+      helper_id="com.cmuxterm.app.side-$name-$root_hash-f$nonce.screen-sharing"
     fi
-    scheme="cmux-side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
+    scheme="cmux-side-$name-$root_hash"
     plist_set "$plist" CFBundleIdentifier "$bundle"
     plist_set "$plist" CrProductDirName "$bundle/Chromium"
     plist_set "$plist" CFBundleName "$label"
@@ -974,11 +982,11 @@ case "$cmd" in
     # A Unix socket path is at most 104 bytes on macOS (LC_ALL=C: ${#} counts bytes). Past that, the user's own
     # temp folder (launchd's per-user TMPDIR, mode 0700), never shared /tmp where another user could plant it.
     sock="$dir/control.sock"
-    if (( $(LC_ALL=C; printf %s "$sock" | wc -c) > 100 )); then
+    _old_lc="${LC_ALL-}"; LC_ALL=C; _sock_bytes=${#sock}; if [[ -n "$_old_lc" ]]; then LC_ALL="$_old_lc"; else unset LC_ALL; fi; if (( _sock_bytes > 100 )); then
       private="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}"
       [[ -n "$private" && -d "$private" ]] || die "no per-user temp folder (TMPDIR) for $name's control socket"
       sock="${private%/}/cmux-side-$(printf %s "$dir" | shasum | cut -c1-12).sock"
-      (( $(printf %s "$sock" | wc -c) <= 103 )) || die "$name's control socket path is too long: $sock"
+      _old_lc="${LC_ALL-}"; LC_ALL=C; _sock_bytes=${#sock}; if [[ -n "$_old_lc" ]]; then LC_ALL="$_old_lc"; else unset LC_ALL; fi; (( _sock_bytes <= 103 )) || die "$name's control socket path is too long: $sock"
     fi
     plist_set "$plist" LSEnvironment:CMUX_NEXT_SOCKET_PATH "$sock"
     # Chromium's mock keychain (CEFSwitches): the copy has no Keychain group, so the real one only asks for the
@@ -1244,12 +1252,31 @@ PY
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
+    term_s="${SIDE_INSTANCE_STOP_TERM_SECONDS:-8}"
+    [[ "$term_s" =~ ^[1-9][0-9]*$ ]] || term_s=8
+    helper_term_s="${SIDE_INSTANCE_STOP_HELPER_TERM_SECONDS:-5}"
+    [[ "$helper_term_s" =~ ^[1-9][0-9]*$ ]] || helper_term_s=5
+    kill_s="${SIDE_INSTANCE_STOP_KILL_SECONDS:-5}"
+    [[ "$kill_s" =~ ^[1-9][0-9]*$ ]] || kill_s=5
+    term_ticks=$((term_s * 10))
+    helper_ticks=$((helper_term_s * 10))
+    kill_ticks=$((kill_s * 10))
     if running; then
       recorded="$(pid_of)"
       side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
-      for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
-      kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"
+      for (( _i = 0; _i < term_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        # A wedged copy (frozen main thread / modal sheet) ignores TERM indefinitely: escalate to KILL
+        # after the grace period (running proved the pid is still this copy's own executable, never a
+        # reused pid). Before, stop waited 30 s and died without KILL, leaving the wedged copy alive.
+        ( trap '' PIPE; echo "side-instance: $name: pid $recorded ignored TERM for ${term_s} s, sending KILL" >&2 ) || true
+        kill -KILL "$recorded" 2>/dev/null || true
+        for (( _i = 0; _i < kill_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      fi
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        die "$name (pid $recorded) is still running after KILL"
+      fi
     fi
     rm -f "$dir/pid"
     park_stop
@@ -1258,16 +1285,19 @@ PY
     if [[ -n "$left" ]]; then
       # shellcheck disable=SC2086 # one pid per word
       kill -TERM $left 2>/dev/null || true
-      for _ in $(seq 1 75); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
-      # A helper that ignores TERM for 15 s gets KILL: copy_pids matches only executables inside this
+      # Poll kill -0 on the known pids (zero forks per tick), then re-scan copy_pids once they exit.
+      # shellcheck disable=SC2086 # one pid per word
+      for (( _i = 0; _i < helper_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
+      # A helper that ignores TERM gets KILL: copy_pids matches only executables inside this
       # copy's own bundle, so nothing else can be hit. Before, stop died here and hot-verify marked a
       # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
       left="$(copy_pids)"
       if [[ -n "$left" ]]; then
-        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2 ) || true
+        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for ${helper_term_s} s, sending KILL: $(echo $left)" >&2 ) || true
         # shellcheck disable=SC2086 # one pid per word
         kill -KILL $left 2>/dev/null || true
-        for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
+        # shellcheck disable=SC2086 # one pid per word
+        for (( _i = 0; _i < kill_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
       fi
       if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run after KILL: $(copy_pids | tr '\n' ' ')"; fi
     fi

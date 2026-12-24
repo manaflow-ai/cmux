@@ -32,6 +32,7 @@ test("a change to an input every count reads (the script, the baseline, the lock
     "webviews/scripts/compiler-bails-baseline.tsv",
     "webviews/scripts/check-compiler-bails.mjs",
     "webviews/scripts/reactCompilerSkips.mjs",
+    "webviews/scripts/reactCompilerCheckCache.mjs",
     "webviews/bun.lock",
     "webviews/reactCompiler.mjs",
     "webviews/package.json",

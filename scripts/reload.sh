@@ -1705,67 +1705,126 @@ if [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" ]]; then
   echo "==> cmux-next: acpmux provenance from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN (bin/acpmux is the link to bin/cmux)"
 fi
 
-# The Home Chief's brain host (Native/OptChat/optchat-chief, see
-# HomeBrainHost.swift). Fleet and CI builds compile it and require it in the
-# bundle; a local reload bundles a cached build when one exists and otherwise
-# builds an app whose Chief does not answer (never Cargo on the developer Mac).
-if [[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" && -x "$PWD/scripts/cmux-next/build-optchat-chief.sh" ]]; then
-  if optchat_cached="$("$PWD/scripts/cmux-next/build-optchat-chief.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_OPTCHAT_CHIEF_BIN="$optchat_cached"
-  elif "$PWD/scripts/cmux-next/build-optchat-chief.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-optchat-chief.sh" || exit 1
-    export CMUX_NEXT_OPTCHAT_CHIEF_BIN="$("$PWD/scripts/cmux-next/build-optchat-chief.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1
-  fi
-fi
-[[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
-
-# The cmux mobile iPhone host (cmux-next-ios/rust/crates/cmux-mobile-host), which Settings >
-# Mobile runs. Same rule as optchat-chief: fleet and CI builds
-# compile it on a miss and require it; a local reload bundles a cached build
-# when one exists and otherwise builds an app whose iPhone section says it is
-# unavailable (never Cargo on the developer Mac).
+# Prepare the three independent Rust helpers (optchat-chief, cmux-mobile-host,
+# cmux-screen-sharing-helper) and the web bundles concurrently before xcodebuild.
+# Each helper uses its own CARGO_TARGET_DIR and cache; web bundles write only to
+# their generated JS/resource outputs. Local reloads bundle cached helper builds
+# when present without running Cargo; fleet/CI builds compile misses in parallel
+# and fail closed if any task exits non-zero.
 if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_MOBILE_HOST_ARCHS="${CMUX_NEXT_MOBILE_HOST_ARCHS:-$RELOAD_HELPER_ARCHS}"
-fi
-if [[ -z "${CMUX_NEXT_MOBILE_HOST_BIN:-}" && -x "$PWD/scripts/cmux-next/build-mobile-host.sh" ]]; then
-  if cmux_mobile_host_cached="$("$PWD/scripts/cmux-next/build-mobile-host.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_MOBILE_HOST_BIN="$cmux_mobile_host_cached"
-  elif "$PWD/scripts/cmux-next/build-mobile-host.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-mobile-host.sh" || exit 1
-    export CMUX_NEXT_MOBILE_HOST_BIN="$("$PWD/scripts/cmux-next/build-mobile-host.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_MOBILE_HOST=1
-  fi
-fi
-[[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
-
-# The Screen Sharing helper (plans/cmux-next/screen-sharing-helper.md): the cmux.rd/1 host in
-# its own signed app, which holds the Screen Recording and Accessibility grants so a grant
-# never relaunches cmux. Same rule as cmux-mobile-host: fleet and CI builds compile it on a
-# miss and require it; a local reload bundles a cached build when one exists and otherwise
-# builds an app that shares its screen from its own process (never Cargo on the developer Mac).
-if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_SCREEN_HELPER_ARCHS="${CMUX_NEXT_SCREEN_HELPER_ARCHS:-$RELOAD_HELPER_ARCHS}"
 fi
-if [[ -z "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" ]]; then
-  if cmux_screen_helper_cached="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_SCREEN_HELPER_BIN="$cmux_screen_helper_cached"
-  elif "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" || exit 1
-    export CMUX_NEXT_SCREEN_HELPER_BIN="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_SCREEN_HELPER=1
-  fi
+_cmux_helper_caches="${SCRIPT_DIR:-$PWD/scripts}/lib/helper-caches.sh"
+if [[ -f "$_cmux_helper_caches" ]]; then
+  # shellcheck source=scripts/lib/helper-caches.sh
+  source "$_cmux_helper_caches"
+  cmux_export_shared_helper_caches
 fi
-[[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
 
-# The web bundles (agent pane, pages, Agent Activity, webviews
-# app) are build output, not committed: they are built from the sources before
-# the compile, so the app never ships a stale or missing copy (cx-vn5). A warm
-# tree skips the build in about a second. The Xcode "Verify web bundles" phase
-# refuses an app build that skipped this.
-if [[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]]; then
+prepare_reload_helper() {
+  local script="$1" out_bin="$2" out_req="$3" out_log="$4" cached=""
+  if cached="$("$script" --cached-only --print-path 2>/dev/null)" && [[ -n "$cached" ]]; then
+    printf '%s' "$cached" > "$out_bin"
+    printf '0' > "$out_req"
+    return 0
+  fi
+  if "$script" --check-build-allowed >/dev/null 2>&1; then
+    "$script" >"$out_log" 2>&1 || return $?
+    cached="$("$script" --cached-only --print-path)" || return $?
+    printf '%s' "$cached" > "$out_bin"
+    printf '1' > "$out_req"
+  fi
+  return 0
+}
+
+reload_need_chief=0; reload_need_mobile=0; reload_need_screen=0; reload_need_web=0
+[[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" && -x "$PWD/scripts/cmux-next/build-optchat-chief.sh" ]] && reload_need_chief=1
+[[ -z "${CMUX_NEXT_MOBILE_HOST_BIN:-}" && -x "$PWD/scripts/cmux-next/build-mobile-host.sh" ]] && reload_need_mobile=1
+[[ -z "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" ]] && reload_need_screen=1
+[[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]] && reload_need_web=1
+reload_prep_count=$(( reload_need_chief + reload_need_mobile + reload_need_screen + reload_need_web ))
+
+if (( reload_prep_count == 1 && reload_need_web == 1 )); then
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
   echo "==> cmux-next: web bundles"
   "$PWD/scripts/cmux-next/build-web-bundles.sh" || exit 1
+elif (( reload_prep_count > 0 )); then
+  reload_prep_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-reload-prep.XXXXXX")"
+  trap 'rm -rf "${reload_prep_dir:-}"' EXIT
+  pid_chief=""; pid_mobile=""; pid_screen=""; pid_web=""
+  if (( reload_need_chief )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-optchat-chief.sh" \
+      "$reload_prep_dir/chief.bin" "$reload_prep_dir/chief.req" "$reload_prep_dir/chief.log" &
+    pid_chief=$!
+  fi
+  if (( reload_need_mobile )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-mobile-host.sh" \
+      "$reload_prep_dir/mobile.bin" "$reload_prep_dir/mobile.req" "$reload_prep_dir/mobile.log" &
+    pid_mobile=$!
+  fi
+  if (( reload_need_screen )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" \
+      "$reload_prep_dir/screen.bin" "$reload_prep_dir/screen.req" "$reload_prep_dir/screen.log" &
+    pid_screen=$!
+  fi
+  if (( reload_need_web )); then
+    "$PWD/scripts/cmux-next/build-web-bundles.sh" >"$reload_prep_dir/web.log" 2>&1 &
+    pid_web=$!
+  fi
+  rc_chief=0; rc_mobile=0; rc_screen=0; rc_web=0
+  [[ -n "$pid_chief" ]] && { wait "$pid_chief" || rc_chief=$?; }
+  [[ -n "$pid_mobile" ]] && { wait "$pid_mobile" || rc_mobile=$?; }
+  [[ -n "$pid_screen" ]] && { wait "$pid_screen" || rc_screen=$?; }
+  [[ -n "$pid_web" ]] && { wait "$pid_web" || rc_web=$?; }
+
+  [[ -s "$reload_prep_dir/chief.log" ]] && cat "$reload_prep_dir/chief.log"
+  if (( rc_chief == 0 )) && [[ -s "$reload_prep_dir/chief.bin" ]]; then
+    CMUX_NEXT_OPTCHAT_CHIEF_BIN="$(cat "$reload_prep_dir/chief.bin")"
+    export CMUX_NEXT_OPTCHAT_CHIEF_BIN
+    if [[ "$(cat "$reload_prep_dir/chief.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+
+  [[ -s "$reload_prep_dir/mobile.log" ]] && cat "$reload_prep_dir/mobile.log"
+  if (( rc_mobile == 0 )) && [[ -s "$reload_prep_dir/mobile.bin" ]]; then
+    CMUX_NEXT_MOBILE_HOST_BIN="$(cat "$reload_prep_dir/mobile.bin")"
+    export CMUX_NEXT_MOBILE_HOST_BIN
+    if [[ "$(cat "$reload_prep_dir/mobile.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_MOBILE_HOST=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+
+  [[ -s "$reload_prep_dir/screen.log" ]] && cat "$reload_prep_dir/screen.log"
+  if (( rc_screen == 0 )) && [[ -s "$reload_prep_dir/screen.bin" ]]; then
+    CMUX_NEXT_SCREEN_HELPER_BIN="$(cat "$reload_prep_dir/screen.bin")"
+    export CMUX_NEXT_SCREEN_HELPER_BIN
+    if [[ "$(cat "$reload_prep_dir/screen.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_SCREEN_HELPER=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
+
+  if (( reload_need_web )); then
+    echo "==> cmux-next: web bundles"
+    [[ -s "$reload_prep_dir/web.log" ]] && cat "$reload_prep_dir/web.log"
+  fi
+
+  rm -rf "$reload_prep_dir"
+  reload_prep_dir=""
+  trap - EXIT
+  if (( rc_chief != 0 || rc_mobile != 0 || rc_screen != 0 || rc_web != 0 )); then
+    exit 1
+  fi
+else
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
 fi
 
 # The live web UI of a tagged Debug launch (--no-live-web turns it off): this checkout's webviews
@@ -2170,12 +2229,38 @@ else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
 [[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
+# Release and bench reloads use Xcode's unified CompilationCache settings
+# (prefix mapping, disk-aware CAS limit, Xcode 27.2 batch-mode guard, and the
+# host fleet-cas plugin when live) so Release reloads feed into and reuse the
+# same CAS keys as Nightly, RC, DEV Release, PR Release Compile, and swap-binary.
+# Debug reloads keep implicit modules by default (faster incremental local edits)
+# and opt in via CMUX_RELOAD_COMPILATION_CACHE=1 (which also keeps explicit modules on).
+reload_uses_compilation_cache() {
+  local cfg="$1"
+  [[ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-0}" != 1 ]] || return 1
+  [[ "${CMUX_LIVE_CODE_BUILD:-0}" != 1 && "${CMUX_LINK_ORDER_PROBE:-0}" != 1 && "${SWIFT_FRONTEND_WORKAROUND_EFFECTIVE:-0}" != 1 ]] || return 1
+  case "${CMUX_RELOAD_COMPILATION_CACHE:-auto}" in
+    0|no|off) return 1 ;;
+    1|yes|on) return 0 ;;
+    *) [[ "$cfg" == Release ]] ;;
+  esac
+}
+if reload_uses_compilation_cache "$BUILD_CONFIGURATION" && [[ -f "$SCRIPT_DIR/cmux-next/lib/compilation-cache.sh" ]]; then
+  # shellcheck source=scripts/cmux-next/lib/compilation-cache.sh
+  source "$SCRIPT_DIR/cmux-next/lib/compilation-cache.sh"
+  while IFS= read -r _cas_arg; do
+    [[ -n "$_cas_arg" ]] && XCODEBUILD_ARGS+=("$_cas_arg")
+  done < <(cmux_next_cas_settings "${DERIVED_DATA:-}" "$PWD")
+  while IFS= read -r _cas_arg; do
+    [[ -n "$_cas_arg" ]] && XCODEBUILD_ARGS+=("$_cas_arg")
+  done < <(cmux_next_fleet_cas_plugin_settings)
+fi
 # Explicit module builds make every Debug edit re-plan and re-scan the module graph; on the
 # same Mac and DerivedData, turning them off cut a one-file edit's rebuild p50 from 278 s
 # to 212 s (scripts/measure/dev-loop/debug_link.sh, arm noexplicitall). Release keeps them.
-# CMUX_RELOAD_EXPLICIT_MODULES=1 keeps them on for one Debug build.
+# CMUX_RELOAD_EXPLICIT_MODULES=1 or CMUX_RELOAD_COMPILATION_CACHE=1 keeps them on for Debug.
 reload_disables_explicit_modules() {
-  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 ]]
+  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 && "${CMUX_RELOAD_COMPILATION_CACHE:-0}" != 1 ]]
 }
 if reload_disables_explicit_modules "$BUILD_CONFIGURATION"; then
   XCODEBUILD_ARGS+=(SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO)
@@ -2329,7 +2414,8 @@ import sys
 lock_dir = sys.argv[1]
 concurrency = int(sys.argv[2])
 wait_seconds = int(sys.argv[3])
-command = sys.argv[4:]
+lib_dir = sys.argv[4]
+command = sys.argv[5:]
 
 try:
     os.makedirs(lock_dir, mode=0o700, exist_ok=True)
@@ -2482,11 +2568,15 @@ if fd is None:
             except OSError:
                 pass
 
+sys.path.insert(0, lib_dir)
+import xcodebuild_env
+clean_env = xcodebuild_env.scrub_xcodebuild_env(os.environ)
+
 try:
-    os.execvp(command[0], command)
+    os.execvpe(command[0], command, clean_env)
 except OSError as exc:
     raise SystemExit(f"error: exec: {exc}")
-' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
+' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "$SCRIPT_DIR/lib" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
 sleep 0.2
 if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2
@@ -2514,26 +2604,54 @@ if [[ -n "$DERIVED_DATA" ]]; then
     APP_EXECUTABLE_NAME="$FALLBACK_APP_NAME"
   fi
 else
-  APP_BINARY="$(
-    find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/${BUILD_CONFIGURATION}/${SEARCH_APP_NAME}.app/Contents/MacOS/${SEARCH_APP_NAME}" -print0 \
-    | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-    | sort -nr \
-    | head -n 1 \
-    | cut -d' ' -f2-
-  )"
-  if [[ -n "${APP_BINARY}" ]]; then
-    APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
-  fi
-  if [[ -z "${APP_PATH}" && "$SEARCH_APP_NAME" != "$FALLBACK_APP_NAME" ]]; then
-    APP_BINARY="$(
-      find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/${BUILD_CONFIGURATION}/${FALLBACK_APP_NAME}.app/Contents/MacOS/${FALLBACK_APP_NAME}" -print0 \
-      | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-      | sort -nr \
-      | head -n 1 \
-      | cut -d' ' -f2-
-    )"
-    if [[ -n "${APP_BINARY}" ]]; then
-      APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
+  # Probe only top-level DerivedData project directories via os.scandir (O(projects)
+  # instead of walking every build artifact under ~/Library/Developer/Xcode/DerivedData).
+  IFS=$'\t' read -r _found_app_path _found_app_exe < <(
+    /usr/bin/python3 -I - "$HOME/Library/Developer/Xcode/DerivedData" "$BUILD_CONFIGURATION" "$SEARCH_APP_NAME" "$FALLBACK_APP_NAME" <<'PY'
+import os, sys
+
+dd_root, cfg, search_name, fallback_name = sys.argv[1:5]
+
+
+def find_newest(app_name: str) -> str:
+    best_mtime = -1.0
+    best_app = ""
+    try:
+        it = os.scandir(dd_root)
+    except OSError:
+        return ""
+    with it:
+        for entry in it:
+            if not entry.is_dir(follow_symlinks=True):
+                continue
+            app_dir = os.path.join(entry.path, "Build", "Products", cfg, f"{app_name}.app")
+            bin_path = os.path.join(app_dir, "Contents", "MacOS", app_name)
+            try:
+                st = os.stat(bin_path)
+            except OSError:
+                continue
+            if st.st_mtime > best_mtime:
+                best_mtime = st.st_mtime
+                best_app = app_dir
+    return best_app
+
+
+found = find_newest(search_name)
+if found:
+    print(f"{found}\t{search_name}")
+elif search_name != fallback_name:
+    fb = find_newest(fallback_name)
+    if fb:
+        print(f"{fb}\t{fallback_name}")
+    else:
+        print("\t")
+else:
+    print("\t")
+PY
+  )
+  if [[ -n "${_found_app_path:-}" ]]; then
+    APP_PATH="$_found_app_path"
+    if [[ "$_found_app_exe" == "$FALLBACK_APP_NAME" && "$SEARCH_APP_NAME" != "$FALLBACK_APP_NAME" ]]; then
       APP_EXECUTABLE_NAME="$FALLBACK_APP_NAME"
     fi
   fi
@@ -2560,7 +2678,10 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
   # shellcheck source=scripts/live-code/lib/two-pass.sh
   source "$SCRIPT_DIR/live-code/lib/two-pass.sh"
   if live_code_list "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" "$LIVE_CODE_DEV_DIR" >/dev/null 2>&1; then
-    live_code_list_sum="$(shasum "$LIVE_CODE_DEV_DIR/interposable.txt" | cut -c1-12)"
+    live_code_list_sum="$(/usr/bin/python3 -I -c 'import hashlib,sys; h=hashlib.sha1();
+with open(sys.argv[1],"rb") as f:
+    for c in iter(lambda: f.read(65536), b""): h.update(c)
+print(h.hexdigest()[:12])' "$LIVE_CODE_DEV_DIR/interposable.txt")"
     live_code_list_path="$LIVE_CODE_DEV_DIR/interposable-$live_code_list_sum.txt"
     mv -f "$LIVE_CODE_DEV_DIR/interposable.txt" "$live_code_list_path"
     if [[ "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" != "$live_code_list_path" && "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
@@ -3072,39 +3193,59 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       )
     fi
     TAG_LAUNCH_PLIST="$CMUX_TAG_LAUNCH_LOG_DIRECTORY/$TAG_LAUNCHD_LABEL.plist"
-    /usr/bin/plutil -create xml1 "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert Label -string "$TAG_LAUNCHD_LABEL" "$TAG_LAUNCH_PLIST"
     # A launchd job inherits the GUI domain environment even when the plist has
     # its own EnvironmentVariables dictionary. That domain can contain stale
     # test/socket overrides from another dev session. Run through `env -i` so
     # the app receives only the ordinary user context and this tag's explicit
     # values; `env` execs the app in place, so launchd still tracks its lifetime.
-    TAG_LAUNCH_PROGRAM_ARGUMENTS=(
-      /usr/bin/env
-      -i
-      HOME="${HOME:-/Users/$(id -un)}"
-      USER="$(id -un)"
-      LOGNAME="$(id -un)"
-      SHELL="${SHELL:-/bin/zsh}"
-      PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-      TMPDIR="${TMPDIR:-/tmp}"
-    )
-    if [[ -n "${SSH_AUTH_SOCK:-}" ]]; then
-      TAG_LAUNCH_PROGRAM_ARGUMENTS+=(SSH_AUTH_SOCK="$SSH_AUTH_SOCK")
-    fi
-    TAG_LAUNCH_PROGRAM_ARGUMENTS+=("${TAG_LAUNCH_ENV[@]}" "$APP_EXECUTABLE")
-    /usr/bin/plutil -insert ProgramArguments -array "$TAG_LAUNCH_PLIST"
-    for TAG_LAUNCH_ARGUMENT_INDEX in "${!TAG_LAUNCH_PROGRAM_ARGUMENTS[@]}"; do
-      /usr/bin/plutil -insert "ProgramArguments.$TAG_LAUNCH_ARGUMENT_INDEX" \
-        -string "${TAG_LAUNCH_PROGRAM_ARGUMENTS[$TAG_LAUNCH_ARGUMENT_INDEX]}" \
-        "$TAG_LAUNCH_PLIST"
-    done
-    /usr/bin/plutil -insert RunAtLoad -bool true "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert KeepAlive -bool false "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert ProcessType -string Interactive "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert StandardOutPath -string "$TAG_LAUNCH_LOG" "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert StandardErrorPath -string "$TAG_LAUNCH_LOG" "$TAG_LAUNCH_PLIST"
-    chmod 0600 "$TAG_LAUNCH_PLIST"
+    # Write the full launchd plist in one python3 -I plistlib.dump call instead
+    # of 10-25 sequential /usr/bin/plutil spawns and 3 `id -un` subshells.
+    /usr/bin/python3 -I - \
+      "$TAG_LAUNCH_PLIST" "$TAG_LAUNCHD_LABEL" "$TAG_LAUNCH_LOG" \
+      "${HOME:-}" "${SHELL:-/bin/zsh}" "${TMPDIR:-/tmp}" "${SSH_AUTH_SOCK:-}" \
+      ${TAG_LAUNCH_ENV[@]+"${TAG_LAUNCH_ENV[@]}"} "$APP_EXECUTABLE" <<'PY'
+import os, plistlib, pwd, sys
+
+plist_path, label, log_path, home_val, shell_val, tmpdir_val, ssh_sock = sys.argv[1:8]
+tail_args = sys.argv[8:]
+user_name = pwd.getpwuid(os.getuid()).pw_name
+if not home_val:
+    home_val = f"/Users/{user_name}"
+prog_args = [
+    "/usr/bin/env",
+    "-i",
+    f"HOME={home_val}",
+    f"USER={user_name}",
+    f"LOGNAME={user_name}",
+    f"SHELL={shell_val}",
+    "PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    f"TMPDIR={tmpdir_val}",
+]
+if ssh_sock:
+    prog_args.append(f"SSH_AUTH_SOCK={ssh_sock}")
+prog_args.extend(tail_args)
+
+payload = {
+    "Label": label,
+    "ProgramArguments": prog_args,
+    "RunAtLoad": True,
+    "KeepAlive": False,
+    "ProcessType": "Interactive",
+    "StandardOutPath": log_path,
+    "StandardErrorPath": log_path,
+}
+fd = os.open(plist_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+try:
+    with os.fdopen(fd, "wb") as f:
+        plistlib.dump(payload, f, fmt=plistlib.FMT_XML)
+    os.chmod(plist_path, 0o600)
+except Exception:
+    try:
+        os.unlink(plist_path)
+    except OSError:
+        pass
+    raise
+PY
     if ! /bin/launchctl bootstrap "$TAG_LAUNCHD_DOMAIN" "$TAG_LAUNCH_PLIST"; then
       echo "error: failed to bootstrap one-shot tagged launch job: $TAG_LAUNCHD_LABEL" >&2
       exit 1

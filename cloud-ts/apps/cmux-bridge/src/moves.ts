@@ -180,7 +180,7 @@ export function failureOf(e: unknown): MoveFailure {
   if (e instanceof MoveError) return { code: e.code, message: e.message, ...(e.files.length ? { files: e.files } : {}) };
   if (e instanceof CloudError) {
     // The server's details go along (a Cloud setup refusal's route facts): words alone hid why (matrix run 48778368226).
-    const code = e.status === 409 ? "busy" : `http_${e.status}`;
+    const code = e.status === 409 ? "busy" : e.status === 404 && e.refusal?.code ? e.refusal.code : `http_${e.status}`;
     return { code, message: e.message, ...(e.refusal?.details ? { details: e.refusal.details } : {}) };
   }
   return { code: "failed", message: e instanceof Error ? e.message : String(e) };

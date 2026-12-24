@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.page.right` (`cmux browser right <verb>`): the browser in the
@@ -69,7 +69,7 @@ extension BrowserPageService {
                 // tabs elsewhere (#74419). A Chief (no agent caller) releases everywhere, as before.
                 // One the app no longer places releases nothing: its leases lapse on their own.
                 var scope: Set<String>?
-                if let caller = try ControlCaller(call.request.params), !caller.homeChat {
+                if let caller = try ControlCaller(call.request.params), caller.hasLocation, !caller.homeChat {
                     scope = ControlCallerLocation.resolve(caller, in: call.snapshot.topology)
                         .map { Set(BrowserRightColumn.resolve(near: $0).workspaceBrowserTabs.map(\.id)) } ?? []
                 }
@@ -105,19 +105,19 @@ extension BrowserPageService {
                 return answer(own, created: false, navigated: false)
             }
             // A tab it already drives stays its own, even once another tab is shown.
-            if url == nil, let kept = await leases.heldTab(of: agent, among: candidates.map(\.id)) {
+            if url == nil, let kept = await leases.heldTab(of: agent, among: BrowserAgentSignedOut.rightHeldPool(call, usable: usable, candidates: candidates)) {
                 _ = await leases.acquire(kept, for: agent)
                 return answer(kept, created: false, navigated: false)
             }
             if url == nil, column.pane != nil, let shown = column.shownBrowserTab {
+                try BrowserAgentSignedOut.checkRightShown(shown, take: take, verb: Self.optionalString(call, "verb"), call: call)
                 if take {
                     if let holder = await leases.acquire(shown.id, for: agent) { throw held(holder, shown.id) }
                     return answer(shown.id, created: false, navigated: false)
                 }
                 if reads { return answer(shown.id, created: false, navigated: false, shared: true) }
-                throw ControlError(code: "user_tab",
-                                   message: ControlStrings.text("control.error.rightUserTab",
-                                                                "The shown tab is the person's: read it, or open your own with `cmux browser right navigate <url>`"),
+                throw ControlError(code: "user_tab", message: ControlStrings.text("control.error.rightUserTab",
+                                   "The shown tab is the person's: read it, or open your own with `cmux browser right navigate <url>`"),
                                    data: ["tab": .string(shown.id), "url": .string(shown.url ?? "about:blank")])
             }
             // No URL and no tab to run the verb on: a new tab would be a blank New Tab page nobody asked
@@ -139,7 +139,7 @@ extension BrowserPageService {
     /// Chief's (the Home chat, or no caller) is the column right of the Home chat. An agent the topology
     /// does not show is refused, never given Home's column (#74419).
     static func rightColumn(_ params: [String: JSONValue], in topology: ControlTopology) throws -> BrowserRightColumn {
-        if let caller = try ControlCaller(params), !caller.homeChat {
+        if let caller = try ControlCaller(params), caller.hasLocation, !caller.homeChat {
             guard let location = ControlCallerLocation.resolve(caller, in: topology) else { throw BrowserCallerTarget.missingCaller(caller) }
             return BrowserRightColumn.resolve(near: location)
         }

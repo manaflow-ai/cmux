@@ -29535,7 +29535,7 @@ type SendRequest struct {
 	ExpectAgent      Presence[SendExpectAgent] `json:"-"`
 	ExpectForeground Presence[string]          `json:"-"`
 	Flow             Presence[uint64]          `json:"-"`
-	Key              Presence[string]          `json:"-"`
+	InputID          Presence[string]          `json:"-"`
 	Paste            *bool                     `json:"paste,omitempty"`
 	Submit           *bool                     `json:"submit,omitempty"`
 	Surface          Presence[ID]              `json:"-"`
@@ -29601,17 +29601,17 @@ func (value SendRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["flow"] = encodedField
 	}
-	if value.Key.IsAbsent() {
-		delete(object, "key")
-	} else if value.Key.IsNull() {
-		object["key"] = json.RawMessage("null")
+	if value.InputID.IsAbsent() {
+		delete(object, "input_id")
+	} else if value.InputID.IsNull() {
+		object["input_id"] = json.RawMessage("null")
 	} else {
-		fieldValue, _ := value.Key.Get()
+		fieldValue, _ := value.InputID.Get()
 		encodedField, err := json.Marshal(fieldValue)
 		if err != nil {
-			return nil, fmt.Errorf("encode SendRequest.Key: %w", err)
+			return nil, fmt.Errorf("encode SendRequest.InputID: %w", err)
 		}
-		object["key"] = encodedField
+		object["input_id"] = encodedField
 	}
 	if value.Surface.IsAbsent() {
 		delete(object, "surface")
@@ -29661,7 +29661,7 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 		ExpectAgent      Presence[SendExpectAgent] `json:"expect_agent"`
 		ExpectForeground Presence[string]          `json:"expect_foreground"`
 		Flow             Presence[uint64]          `json:"flow"`
-		Key              Presence[string]          `json:"key"`
+		InputID          Presence[string]          `json:"input_id"`
 		Paste            optionalNonNullJSON[bool] `json:"paste"`
 		Submit           optionalNonNullJSON[bool] `json:"submit"`
 		Surface          Presence[ID]              `json:"surface"`
@@ -29677,7 +29677,7 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 	decoded.ExpectAgent = fields.ExpectAgent
 	decoded.ExpectForeground = fields.ExpectForeground
 	decoded.Flow = fields.Flow
-	decoded.Key = fields.Key
+	decoded.InputID = fields.InputID
 	if fields.Paste.null {
 		return fmt.Errorf("decode SendRequest: non-nullable field paste is null")
 	}
@@ -29698,7 +29698,8 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 }
 
 type SendResult struct {
-	Queued *bool `json:"queued,omitempty"`
+	Duplicate *bool `json:"duplicate,omitempty"`
+	Queued    *bool `json:"queued,omitempty"`
 }
 
 func (value *SendResult) UnmarshalJSON(data []byte) error {
@@ -29706,13 +29707,20 @@ func (value *SendResult) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SendResult: expected object")
 	}
 	var fields struct {
-		Queued optionalNonNullJSON[bool] `json:"queued"`
+		Duplicate optionalNonNullJSON[bool] `json:"duplicate"`
+		Queued    optionalNonNullJSON[bool] `json:"queued"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SendResult: %w", err)
 	}
 	type wire SendResult
 	var decoded wire
+	if fields.Duplicate.null {
+		return fmt.Errorf("decode SendResult: non-nullable field duplicate is null")
+	}
+	if fields.Duplicate.set {
+		decoded.Duplicate = &fields.Duplicate.value
+	}
 	if fields.Queued.null {
 		return fmt.Errorf("decode SendResult: non-nullable field queued is null")
 	}
@@ -33411,6 +33419,161 @@ func (value *SetWindowTitleRequest) UnmarshalJSON(data []byte) error {
 }
 
 type SetWindowTitleResult = EmptyResult
+
+// SetWorkspaceLabelRequest is the exact set-workspace-label wire payload.
+type SetWorkspaceLabelRequest struct {
+	Key       Presence[string] `json:"-"`
+	Label     Presence[string] `json:"-"`
+	Workspace Presence[ID]     `json:"-"`
+}
+
+func (value SetWorkspaceLabelRequest) MarshalJSON() ([]byte, error) {
+	type wire SetWorkspaceLabelRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Key.IsAbsent() {
+		delete(object, "key")
+	} else if value.Key.IsNull() {
+		object["key"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Key.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceLabelRequest.Key: %w", err)
+		}
+		object["key"] = encodedField
+	}
+	if value.Label.IsAbsent() {
+		delete(object, "label")
+	} else if value.Label.IsNull() {
+		object["label"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Label.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceLabelRequest.Label: %w", err)
+		}
+		object["label"] = encodedField
+	}
+	if value.Workspace.IsAbsent() {
+		delete(object, "workspace")
+	} else if value.Workspace.IsNull() {
+		object["workspace"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Workspace.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceLabelRequest.Workspace: %w", err)
+		}
+		object["workspace"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *SetWorkspaceLabelRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode SetWorkspaceLabelRequest: expected object")
+	}
+	var fields struct {
+		Key       Presence[string] `json:"key"`
+		Label     Presence[string] `json:"label"`
+		Workspace Presence[ID]     `json:"workspace"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode SetWorkspaceLabelRequest: %w", err)
+	}
+	type wire SetWorkspaceLabelRequest
+	var decoded wire
+	decoded.Key = fields.Key
+	decoded.Label = fields.Label
+	decoded.Workspace = fields.Workspace
+	*value = SetWorkspaceLabelRequest(decoded)
+	return nil
+}
+
+type SetWorkspaceLabelResult = JSONValue
+
+type SetWorkspaceLabelOptions struct {
+	Key       Presence[string] `json:"-"`
+	Label     Presence[string] `json:"-"`
+	Workspace Presence[ID]     `json:"-"`
+}
+
+func (value SetWorkspaceLabelOptions) MarshalJSON() ([]byte, error) {
+	type wire SetWorkspaceLabelOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Key.IsAbsent() {
+		delete(object, "key")
+	} else if value.Key.IsNull() {
+		object["key"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Key.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceLabelOptions.Key: %w", err)
+		}
+		object["key"] = encodedField
+	}
+	if value.Label.IsAbsent() {
+		delete(object, "label")
+	} else if value.Label.IsNull() {
+		object["label"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Label.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceLabelOptions.Label: %w", err)
+		}
+		object["label"] = encodedField
+	}
+	if value.Workspace.IsAbsent() {
+		delete(object, "workspace")
+	} else if value.Workspace.IsNull() {
+		object["workspace"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Workspace.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetWorkspaceLabelOptions.Workspace: %w", err)
+		}
+		object["workspace"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *SetWorkspaceLabelOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode SetWorkspaceLabelOptions: expected object")
+	}
+	var fields struct {
+		Key       Presence[string] `json:"key"`
+		Label     Presence[string] `json:"label"`
+		Workspace Presence[ID]     `json:"workspace"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode SetWorkspaceLabelOptions: %w", err)
+	}
+	type wire SetWorkspaceLabelOptions
+	var decoded wire
+	decoded.Key = fields.Key
+	decoded.Label = fields.Label
+	decoded.Workspace = fields.Workspace
+	*value = SetWorkspaceLabelOptions(decoded)
+	return nil
+}
 
 // SetWorkspaceMetadataRequest is the exact set-workspace-metadata wire payload.
 type SetWorkspaceMetadataRequest struct {
@@ -42091,6 +42254,18 @@ func (c *Client) SetViewportPaneWidth(ctx context.Context, pane ID, width float3
 func (c *Client) SetWindowTitle(ctx context.Context, title string) error {
 	err := c.requestGenerated(ctx, commandMetadata["set-window-title"], "set-window-title", map[string]any{"title": title}, nil)
 	return err
+}
+
+// SetWorkspaceLabel sends set-workspace-label. Protocol v12; authority control.
+func (c *Client) SetWorkspaceLabel(ctx context.Context, options SetWorkspaceLabelOptions) (SetWorkspaceLabelResult, error) {
+	var result SetWorkspaceLabelResult
+	params, err := commandMap(options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode set-workspace-label parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["set-workspace-label"], "set-workspace-label", params, &result)
+	return result, err
 }
 
 // SetWorkspaceMetadata sends set-workspace-metadata. Protocol v12; authority control.

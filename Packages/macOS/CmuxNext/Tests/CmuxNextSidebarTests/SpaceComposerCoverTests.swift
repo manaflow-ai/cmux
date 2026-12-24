@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import QuartzCore
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 /// view laid out under it is cleared (alpha 0, never hidden, so the switch slide and the rows' layout run as usual
 /// under it), and given back when the page goes. A hidden list left the Chief row at a stale height under the new
 /// space's workspace (2026-12-07).
-@MainActor @Suite(.serialized) struct SpaceComposerCoverTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SpaceComposerCoverTests {
     private func sidebar() -> SidebarView {
         let sidebar = SidebarView(model: SidebarModel(sections: []), design: DesignSettings())
         sidebar.frame = NSRect(x: 0, y: 0, width: 260, height: 600)
@@ -78,6 +79,7 @@ import Testing
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = oldReduce }
         let (sidebar, window) = windowedSidebar()
+        defer { window.closeAfterTest() }
         defer { window.contentView = nil }
 
         let transition = sidebar.prepareSpaceComposerTransition()
@@ -123,6 +125,7 @@ import Testing
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = oldReduce }
         let (sidebar, window) = windowedSidebar()
+        defer { window.closeAfterTest() }
         defer { window.contentView = nil }
 
         let transition = sidebar.prepareSpaceComposerTransition()
@@ -140,6 +143,7 @@ import Testing
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = oldReduce }
         let (sidebar, window) = windowedSidebar()
+        defer { window.closeAfterTest() }
         defer { window.contentView = nil }
 
         let space0 = ProfileKey("space0"), space1 = ProfileKey("space1")
@@ -190,6 +194,7 @@ import Testing
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = oldReduce }
         let (sidebar, window) = windowedSidebar()
+        defer { window.closeAfterTest() }
         defer { window.contentView = nil }
 
         let space0 = ProfileKey("space0"), space1 = ProfileKey("space1")
@@ -210,6 +215,7 @@ import Testing
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = oldReduce }
         let (sidebar, window) = windowedSidebar()
+        defer { window.closeAfterTest() }
         defer { window.contentView = nil }
 
         let first = SpaceComposerView()
@@ -232,6 +238,7 @@ import Testing
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = oldReduce }
         let (sidebar, window) = windowedSidebar()
+        defer { window.closeAfterTest() }
         defer { window.contentView = nil }
 
         #expect(sidebar.claimPendingSpaceCreate())

@@ -4,6 +4,8 @@
 // lasts while the Settings page is open. A pure model, so the stack and its labels are tested
 // without a page.
 
+import { sameJson } from "../../sameJson";
+
 /** One setting's state: `customized` false means unset (the default), whatever `value` says. */
 export type KeyState = { kind: "setting"; key: string; value: unknown; customized: boolean };
 /** One theme level of the active window (`cmux.settings.theme.set`); null spec is the Ghostty config. */
@@ -46,7 +48,7 @@ export function targetId(state: TargetState): string {
 export function sameState(a: TargetState, b: TargetState): boolean {
   if (a.kind === "setting" && b.kind === "setting") {
     if (!a.customized && !b.customized) return true;
-    return a.customized === b.customized && JSON.stringify(a.value) === JSON.stringify(b.value);
+    return a.customized === b.customized && sameJson(a.value, b.value);
   }
   if (a.kind === "theme" && b.kind === "theme") return a.spec === b.spec;
   if (a.kind === "workspace" && b.kind === "workspace") return a.value === b.value;
@@ -56,7 +58,11 @@ export function sameState(a: TargetState, b: TargetState): boolean {
 /** The changes between two state lists of the same targets, in `before`'s order; unchanged
  * targets are left out. */
 export function diff(before: readonly TargetState[], after: readonly TargetState[]): Change[] {
-  const next = new Map(after.map((state) => [targetId(state), state]));
+  const next = new Map<string, TargetState>();
+  for (let i = 0; i < after.length; i += 1) {
+    const state = after[i]!;
+    next.set(targetId(state), state);
+  }
   const changes: Change[] = [];
   for (const state of before) {
     const other = next.get(targetId(state));

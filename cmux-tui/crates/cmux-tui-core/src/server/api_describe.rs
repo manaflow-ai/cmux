@@ -425,6 +425,7 @@ impl<'a> ResourceConverter<'a> {
                 }
             }
         }
+        // skew: strict request schema per RFD 0246; unknown fields are typed request errors.
         let mut selector_schema = json!({"type":"object", "properties":Value::Object(selector_properties), "additionalProperties":false});
         if !selector_required.is_empty() {
             selector_schema["required"] = Value::Array(selector_required);
@@ -447,6 +448,7 @@ impl<'a> ResourceConverter<'a> {
             field_schema["required"] = Value::Array(field_required);
         }
         properties.insert("fields".into(), field_schema);
+        // skew: strict request schema per RFD 0246; unknown fields are typed request errors.
         let result = json!({"type":"object", "properties":Value::Object(properties), "required":["selectors","fields"], "additionalProperties":false, "$id":format!("cmux://resource/{key}/input")});
         document(result, &self.definitions)
     }

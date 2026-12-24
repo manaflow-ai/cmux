@@ -70,7 +70,7 @@ fn told(
         if event.record.kind != "row" {
             continue;
         }
-        *per_chat.entry(event.session_id.clone()).or_default() += 1;
+        *per_chat.entry(event.session_id.as_str().to_owned()).or_default() += 1;
         if let Ok(session) = hub.resolve(&event.session_id) {
             bytes += hub.session_list_summary(&session).to_string().len();
         }

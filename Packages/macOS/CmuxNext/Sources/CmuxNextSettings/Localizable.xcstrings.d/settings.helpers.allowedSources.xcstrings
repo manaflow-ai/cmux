@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.helpers.allowedSources" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "value" : "Helpers: Allowed Sources",
+            "state" : "translated"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "value" : "التطبيقات المساعدة: المصادر المسموح بها",
+            "state" : "translated"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "value" : "Pomoćne aplikacije: dozvoljeni izvori",
+            "state" : "translated"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "value" : "Hjælpeprogrammer: tilladte kilder",
+            "state" : "translated"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "value" : "Hilfsprogramme: Erlaubte Quellen",
+            "state" : "translated"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "value" : "Aplicaciones auxiliares: fuentes permitidas",
+            "state" : "translated"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "value" : "Applications auxiliaires : sources autorisées",
+            "state" : "translated"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "value" : "App ausiliarie: fonti consentite",
+            "state" : "translated"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "value" : "ヘルパー：許可する提供元",
+            "state" : "translated"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "value" : "កម្មវិធីជំនួយ៖ ប្រភពដែលអនុញ្ញាត",
+            "state" : "translated"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "value" : "도우미: 허용된 출처",
+            "state" : "translated"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "value" : "Hjelpeprogrammer: tillatte kilder",
+            "state" : "translated"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "value" : "Aplikacje pomocnicze: dozwolone źródła",
+            "state" : "translated"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "value" : "Apps auxiliares: fontes permitidas",
+            "state" : "translated"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "value" : "Вспомогательные приложения: разрешённые источники",
+            "state" : "translated"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "value" : "แอปตัวช่วย: แหล่งที่อนุญาต",
+            "state" : "translated"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "value" : "Yardımcı uygulamalar: İzin verilen kaynaklar",
+            "state" : "translated"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "value" : "Допоміжні програми: дозволені джерела",
+            "state" : "translated"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "value" : "Ứng dụng trợ giúp: Nguồn được phép",
+            "state" : "translated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "value" : "辅助程序：允许的来源",
+            "state" : "translated"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "value" : "輔助程式：允許的來源",
+            "state" : "translated"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

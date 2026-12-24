@@ -315,20 +315,15 @@ extension AgentTabStore {
             return MainPaneLayout.openAgentTab(from: controller, side: side, focus: focus, services: services, open: open,
                                          created: created, finished: finished)
         }
-        // A tab's git reads (Changes, file search) go to the machine whose acpmux runs its session
-        // (AgentPaneHostKind): a Cloud or SSH machine's session reads its folder there (cx-d0tq).
+        // A tab's git reads go to the machine running its session (Cloud, SSH, or canonical acpmux peer; cx-d0tq).
         tabs.gitLinkScoped = { [weak services, weak tabs] key in
             guard let services else { return nil }
-            guard let tabs, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession,
-                  tabs.hostKind(record, listedHere: services.machines.daemon(forTab: tab).isLocal) == .remote else { return services.agentGit.local }
-            // A tab naming another machine than the one listing it reads nothing (never this Mac's folder).
-            guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
-            return services.agentGit.link(for: daemon)
+            guard let tabs, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return services.agentGit.local }
+            return services.machines.gitLink(for: tab, tabs: tabs, agentGit: services.agentGit)
         }
         tabs.startPermissionMode = { [weak services] in services?.settings?.chatSettings.permissionMode }
-        tabs.remoteMachineName = { [weak services] daemon in
-            services?.machines.machineName(daemon.machineID).flatMap(AgentMachineDisplayName.clean)
-        }
+        tabs.remoteMachineName = { [weak services] daemon in services?.machines.machineName(daemon.machineID).flatMap(AgentMachineDisplayName.clean) }
+        tabs.peerMachineID = { [weak services] peer in services?.machines.canonicalPeerMachineID(peer: peer) }
         // A new chat on another machine with no folder in its seed starts in a folder of its
         // workspace there (a terminal's), never a folder of this Mac.
         tabs.remoteFolderScoped = { [weak services] key in

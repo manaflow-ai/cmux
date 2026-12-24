@@ -86,3 +86,23 @@ async fn every_connection_is_told_the_phone_refusal_reasons() {
         assert_eq!(meta["reasons"], reasons, "{meta}");
     }
 }
+
+#[tokio::test]
+async fn a_text_interrupt_is_negotiated_only_on_local_links() {
+    use super::super::Origin;
+    for (origin, expected) in [
+        (Origin::Local, true),
+        (Origin::LocalApp, true),
+        (Origin::Web, false),
+        (Origin::Peer, false),
+    ] {
+        let meta = initialize_meta(&hub_with(&[]), origin).await;
+        assert_eq!(
+            meta["features"].as_array().unwrap().iter().any(|f| f == "cancelTextAtRevision"),
+            expected
+        );
+        for name in ["cancelRunningPrompt", "steerRunningPrompt"] {
+            assert_eq!(meta["features"].as_array().unwrap().iter().any(|f| f == name), expected);
+        }
+    }
+}

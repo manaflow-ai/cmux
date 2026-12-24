@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What Back and Forward walk (`navigation.historyScope`; plans/cmux-next/history.md 4.2a, R69).
 public nonisolated enum HistoryScope: String, CaseIterable, Hashable, Sendable, Codable {

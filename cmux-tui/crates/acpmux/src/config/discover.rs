@@ -26,6 +26,8 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
             &cli,
             cmux_cloud_client::backend::platform_origin_env(),
         );
+        #[cfg(unix)]
+        super::chief_builtins::handoff::restore_model(&mut found);
     }
     found
 }

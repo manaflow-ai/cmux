@@ -151,7 +151,7 @@ type RowFramesView = {
   setSizeRef: React.MutableRefObject<string>;
   rowWidth: number;
   expanded: Folds;
-  observer: ResizeObserver | undefined;
+  observer: Pick<ResizeObserver, "observe" | "unobserve" | "disconnect"> | undefined;
   measureRef?: (node: HTMLElement | null) => void;
   queueDrawn: QueueDrawn;
   sentPromptIds: ReadonlySet<string>;
@@ -276,7 +276,12 @@ export function drawRowFrames(
       inputs.selected = view.selectedRows.has(absoluteIndex);
       inputs.tabStop = view.tabStopId === row.id;
       inputs.finalFooter = row.id === view.finalFooter;
-      inputs.sendThinking = row.kind === THINKING && row.verbKey !== undefined && view.sentPromptIds.has(row.verbKey);
+      inputs.sendThinking =
+        (row.kind === THINKING && row.verbKey !== undefined && view.sentPromptIds.has(row.verbKey)) ||
+        (row.kind === WORKED &&
+          row.turnPhase === "running" &&
+          row.id.startsWith(`${WORKED}-`) &&
+          view.sentPromptIds.has(row.id.slice(WORKED.length + 1)));
       inputs.enter = entering?.has(frameId) ?? false;
       inputs.loadFade = loadFade?.fades(row.id) ?? false;
       inputs.shelved = shelvedHeight(inputs.top, geometry.heightAt(absoluteIndex), view.shelfAbove);

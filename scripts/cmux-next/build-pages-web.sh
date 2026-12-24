@@ -68,8 +68,9 @@ SPLIT_STRINGS="settings home-channels onboarding"
 # Pages that also carry a subset of the agent pane's table (generated/pane-strings.json, for the
 # pane rows they reuse): it ships the same way, as pane-locales/<locale>.js into __cmuxPaneStrings.
 SPLIT_PANE_STRINGS="home-channels"
-# Pages kept unpacked (pack-pages.mjs --keep): the first window's, and onboarding (a first launch's).
-UNPACKED_PAGES="home-channels,sidebar-chats,setup-card,onboarding"
+# Pages kept unpacked (pack-pages.mjs --keep): the warm first window's pages.
+# First-run onboarding and on-demand setup-card pack into __shared like the other cold pages.
+UNPACKED_PAGES="home-channels,sidebar-chats"
 command -v bun >/dev/null 2>&1 || { echo "error: bun is required to build the pages" >&2; exit 1; }
 "$ROOT/scripts/check-webviews-bun-version.sh"
 
@@ -87,6 +88,12 @@ cd "$ROOT/webviews"
 # never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
 bun scripts/gen-github-refs-wasm.mjs
 
+# Share one persistent content-addressed React Compiler transform cache across standalone builds,
+# web-bundle-matrix.sh, and warm rebuilds on the same host (matching build-web-bundles.sh). An
+# explicit caller setting (including empty string to opt out) is preserved.
+if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+fi
 # No CSP meta: the scheme handler sends each page's policy as a header (PageCSP, strict unless a
 # first-party page widens it). A meta policy would also apply and could only narrow it.
 if [ -n "${CMUX_ARTIFACT_RUNTIME_METAFILE:-}" ]; then export CMUX_ARTIFACT_RUNTIME_METAFILE; fi

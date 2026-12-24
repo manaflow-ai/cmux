@@ -6,7 +6,8 @@
 import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
-import { createPageClient, type PageClient } from "../shared/pageClient";
+import { createPageClient, PARKED_NAME, type PageClient } from "../shared/pageClient";
+import { holdPaintUntil } from "../shared/paintGate";
 import { renderLocalized } from "../shared/localizedRoot";
 import { CloudPage } from "./CloudPage";
 import table from "./generated/strings.json";
@@ -66,4 +67,7 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "cloud") mountCloudPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "cloud") {
+  const store = mountCloudPage(root);
+  holdPaintUntil(() => store.start(), (globalThis as Record<string, unknown>)[PARKED_NAME] === true);
+}

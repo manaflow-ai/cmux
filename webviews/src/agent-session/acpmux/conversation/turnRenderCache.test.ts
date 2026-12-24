@@ -7,6 +7,7 @@ import { KeptLayouts } from "./keptLayouts";
 import {
   TurnRenderCache,
   contentHash,
+  createIndexedDbBackend,
   markdownCacheKey,
   rowHeightCacheKey,
   setTurnRenderCacheForTest,
@@ -493,5 +494,211 @@ describe("turnRenderCache", () => {
     console.log(
       `TURN_RENDER_CACHE_BENCH turns=200 cold_ms=${coldMs.toFixed(2)} warm_ms=${warmMs.toFixed(2)} cold_chars=${coldChars} warm_chars=${warmChars}`,
     );
+  });
+
+  test("idle flush writes pending records in bounded chunks while explicit flush() drains all", async () => {
+    const disk = createSimulatedDisk();
+    const putSizes: number[] = [];
+    let resolveDrained: (() => void) | null = null;
+    const drained = new Promise<void>((resolve) => {
+      resolveDrained = resolve;
+    });
+    const cache = new TurnRenderCache({
+      backend: {
+        ...disk,
+        async putMany(records) {
+          putSizes.push(records.length);
+          await disk.putMany(records);
+          if (disk.store.size >= 25) resolveDrained?.();
+        },
+      },
+      flushDelayMs: 1,
+      idleFlushBatch: 10,
+    });
+
+    // Queue 25 records and let idle/timer flushes drain them in bounded batches of <= 10.
+    for (let i = 0; i < 25; i += 1) {
+      cache.putRowHeight({ id: `c-${i}`, kind: "assistant", version: 1, text: `chunked row ${i}` }, 760, 1, "look", {
+        width: 760,
+        height: 80 + i,
+      });
+    }
+    await drained;
+    expect(disk.store.size).toBe(25);
+    expect(putSizes.length).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...putSizes)).toBeLessThanOrEqual(10);
+
+    // Explicit `await cache.flush()` still drains all remaining pending records immediately.
+    putSizes.length = 0;
+    for (let i = 25; i < 60; i += 1) {
+      cache.putRowHeight({ id: `c-${i}`, kind: "assistant", version: 1, text: `explicit row ${i}` }, 760, 1, "look", {
+        width: 760,
+        height: 80 + i,
+      });
+    }
+    await cache.flush();
+    expect(disk.store.size).toBe(60);
+    expect(putSizes).toEqual([35]);
+  });
+
+  test("IndexedDB backend prune skips cursor when under maxEntries and deletes only excess via openKeyCursor", async () => {
+    const records = new Map<string, DiskRecord>();
+    let countCalls = 0;
+    let keyCursorCalls = 0;
+    let valueCursorCalls = 0;
+    let cursorSteps = 0;
+
+    function fire<T>(req: { onsuccess?: (() => void) | null; result?: T }, value: T) {
+      req.result = value;
+      queueMicrotask(() => req.onsuccess?.());
+    }
+
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      transaction(_name: string, _mode: string) {
+        const tx: { oncomplete?: (() => void) | null; onerror?: (() => void) | null; onabort?: (() => void) | null } =
+          {};
+        let pendingOps = 0;
+        const doneOp = () => {
+          pendingOps -= 1;
+          if (pendingOps === 0) queueMicrotask(() => tx.oncomplete?.());
+        };
+        const beginOp = () => {
+          pendingOps += 1;
+        };
+        const store = {
+          put(rec: DiskRecord) {
+            records.set(rec.key, rec);
+          },
+          delete(key: string) {
+            records.delete(String(key));
+          },
+          count() {
+            countCalls += 1;
+            const req: { onsuccess?: (() => void) | null; result?: number } = {};
+            beginOp();
+            queueMicrotask(() => {
+              req.result = records.size;
+              req.onsuccess?.();
+              doneOp();
+            });
+            return req;
+          },
+          index(_name: string) {
+            const makeCursor = (keyOnly: boolean) => {
+              if (keyOnly) keyCursorCalls += 1;
+              else valueCursorCalls += 1;
+              const sorted = [...records.values()].sort((a, b) => a.usedAt - b.usedAt);
+              let at = 0;
+              const req: { onsuccess?: (() => void) | null; result?: unknown } = {};
+              const step = () => {
+                if (at >= sorted.length) {
+                  req.result = null;
+                  req.onsuccess?.();
+                  doneOp();
+                  return;
+                }
+                cursorSteps += 1;
+                const rec = sorted[at]!;
+                let continued = false;
+                const cursor = keyOnly
+                  ? {
+                      primaryKey: rec.key,
+                      continue() {
+                        continued = true;
+                        at += 1;
+                        queueMicrotask(step);
+                      },
+                    }
+                  : {
+                      primaryKey: rec.key,
+                      value: rec,
+                      continue() {
+                        continued = true;
+                        at += 1;
+                        queueMicrotask(step);
+                      },
+                    };
+                req.result = cursor;
+                req.onsuccess?.();
+                if (!continued) doneOp();
+              };
+              beginOp();
+              queueMicrotask(step);
+              return req;
+            };
+            return {
+              openKeyCursor: () => makeCursor(true),
+              openCursor: () => makeCursor(false),
+            };
+          },
+        };
+        queueMicrotask(() => {
+          if (pendingOps === 0) tx.oncomplete?.();
+        });
+        return {
+          ...tx,
+          set oncomplete(fn: (() => void) | null) {
+            tx.oncomplete = fn;
+          },
+          get oncomplete() {
+            return tx.oncomplete ?? null;
+          },
+          set onerror(fn: (() => void) | null) {
+            tx.onerror = fn;
+          },
+          set onabort(fn: (() => void) | null) {
+            tx.onabort = fn;
+          },
+          objectStore: () => store,
+        };
+      },
+    };
+
+    const scope = globalThis as { indexedDB?: unknown };
+    const hadIdb = "indexedDB" in scope;
+    const prevIdb = scope.indexedDB;
+    scope.indexedDB = {
+      open() {
+        const req: { onsuccess?: (() => void) | null; result?: unknown } = {};
+        fire(req, fakeDb);
+        return req;
+      },
+    };
+    try {
+      const backend = createIndexedDbBackend("test-fast-prune")!;
+      expect(backend).toBeDefined();
+      const batch: DiskRecord[] = Array.from({ length: 10 }, (_, i) => ({
+        key: `k-${i}`,
+        schema: "v1",
+        kind: "row",
+        usedAt: 100 + i,
+        bytes: 128,
+        payload: { width: 760, height: 100 },
+      }));
+      await backend.putMany(batch);
+
+      // Under maxEntries and maxBytes: uses O(1) count() and opens zero cursors.
+      await backend.prune(20, 1024 * 1024);
+      expect(countCalls).toBe(1);
+      expect(keyCursorCalls).toBe(0);
+      expect(valueCursorCalls).toBe(0);
+      expect(records.size).toBe(10);
+
+      // Over maxEntries by 3: opens key-only cursor and visits only 3 oldest entries, not all 10.
+      await backend.prune(7, 1024 * 1024);
+      expect(countCalls).toBe(2);
+      expect(keyCursorCalls).toBe(1);
+      expect(valueCursorCalls).toBe(0);
+      expect(cursorSteps).toBe(3);
+      expect(records.size).toBe(7);
+      expect(records.has("k-0")).toBe(false);
+      expect(records.has("k-1")).toBe(false);
+      expect(records.has("k-2")).toBe(false);
+      expect(records.has("k-3")).toBe(true);
+    } finally {
+      if (hadIdb) scope.indexedDB = prevIdb;
+      else delete scope.indexedDB;
+    }
   });
 });

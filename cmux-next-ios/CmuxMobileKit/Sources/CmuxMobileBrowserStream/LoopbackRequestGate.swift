@@ -12,6 +12,14 @@ import Foundation
 ///   page load (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, `GET`), as
 ///   desktop browsers and SameSite=Lax cookies allow: a sign-in callback works, an
 ///   internet page's script can't send requests into the Mac's dev server.
+/// - **The Mac's own files.** A page that is a Mac file (`cmux-mac-file://mac`, the phone's
+///   address for `file:///…/report.html`) is the Mac's, as a `file:` page on the Mac is: a
+///   request with its `Origin` is not another site's (its `fetch` of the dev server's API), any
+///   method. No web page can send that `Origin`. Its pictures and video send none (`no-cors`),
+///   so on a port a Mac file's page named (`macFilePage`), a `GET` or `HEAD` for a picture, video,
+///   audio or captions
+///   (`Sec-Fetch-Mode: no-cors`, `Sec-Fetch-Dest` one of those) passes too: a page that shows
+///   one can't read its bytes, and a page load of the same address already passes.
 /// - **HTTP only.** Anything else (TLS included: the Mac's certificate isn't trusted
 ///   on this iPhone anyway) is refused. A chunked request body is refused (WebKit
 ///   sends none). A WebSocket passes unchecked only once the Mac answered `101`.
@@ -35,6 +43,8 @@ final class LoopbackRequestGate: @unchecked Sendable {
     }
 
     let port: UInt16
+    /// A Mac file's page named the port: its pictures and video pass (above).
+    let macFilePage: Bool
     private let lock = NSLock()
     private var head = Data()
     private var bodyLeft = 0
@@ -45,8 +55,9 @@ final class LoopbackRequestGate: @unchecked Sendable {
     /// The longest request head held before a request is refused.
     static let maximumHead = 64 * 1024
 
-    init(port: UInt16) {
+    init(port: UInt16, macFilePage: Bool = false) {
         self.port = port
+        self.macFilePage = macFilePage
     }
 
     /// The next bytes from the page: what may go to the Mac now, or why the connection ends.
@@ -133,13 +144,19 @@ final class LoopbackRequestGate: @unchecked Sendable {
         guard let host = headers["host"], isLoopback(authority: host) else { return "the request names another host" }
         let site = headers["sec-fetch-site"]?.lowercased()
         let origin = headers["origin"]
-        let crossSite = site == "cross-site"
-            || (origin.map { !Self.isLoopbackOrigin($0) } ?? false && site != "same-origin" && site != "same-site")
+        // A Mac file's page is the Mac's own (WebKit calls it another site: its scheme isn't http).
+        let fromMacFile = origin?.lowercased() == Self.macFileOrigin
+        let crossSite = !fromMacFile && (site == "cross-site"
+            || (origin.map { !Self.isLoopbackOrigin($0) } ?? false && site != "same-origin" && site != "same-site"))
         if crossSite {
             // A page load the person sees (a link or a sign-in callback from another site).
-            let topLevel = parts[0] == "GET" && headers["sec-fetch-mode"]?.lowercased() == "navigate"
-                && headers["sec-fetch-dest"]?.lowercased() == "document"
-            if !topLevel { return "a request from another site" }
+            let mode = headers["sec-fetch-mode"]?.lowercased()
+            let dest = headers["sec-fetch-dest"]?.lowercased()
+            let topLevel = parts[0] == "GET" && mode == "navigate" && dest == "document"
+            // A Mac file's page's picture or video: it sends no `Origin`.
+            let macFileMedia = macFilePage && ["GET", "HEAD"].contains(String(parts[0])) && mode == "no-cors"
+                && dest.map(Self.mediaDestinations.contains) == true
+            if !topLevel && !macFileMedia { return "a request from another site" }
         }
         if headers["transfer-encoding"] != nil { return "a chunked request body" }
         if headers["upgrade"] != nil {
@@ -152,6 +169,10 @@ final class LoopbackRequestGate: @unchecked Sendable {
     }
 
     static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "[::1]"]
+    /// A Mac file's page (`MacFileScheme`'s origin, in CmuxMobileWorkspaces).
+    static let macFileOrigin = "cmux-mac-file://mac"
+    /// What a page shows without reading its bytes: pictures, video, audio, captions.
+    static let mediaDestinations: Set<String> = ["image", "video", "audio", "track"]
 
     /// `http://localhost:5173`: a loopback origin, any port (another dev server on this Mac is the same site).
     /// `null` (a sandboxed frame, a file) is not.

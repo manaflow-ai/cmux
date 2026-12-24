@@ -137,17 +137,35 @@ function messageDate(at: number, now: number, locale?: string): string {
 /// "1 minute ago", "59 minutes ago"; Polish adds "22 minuty temu", wider than "59 minut temu"): the row
 /// lays them out in a hidden line so the widest sets its width (conversation.css `.cv-user__time::before`).
 /// Digits are tabular there, so one line per wording; kept per language, 60 labels once.
+export const MAX_AGES_WIDEST = 32;
 const agesWidest = new Map<string, string>();
+
+export function agesWidestCacheSizeForTest(): number {
+  return agesWidest.size;
+}
+
+export function resetAgesWidestCacheForTest(): void {
+  agesWidest.clear();
+}
+
 export function messageAgeWidest(locale?: string): string {
   const key = locale ?? "";
   const kept = agesWidest.get(key);
-  if (kept !== undefined) return kept;
+  if (kept !== undefined) {
+    agesWidest.delete(key);
+    agesWidest.set(key, kept);
+    return kept;
+  }
   const lines = new Map<string, string>();
   for (let minute = 0; minute < 60; minute += 1) {
     const label = messageAge(0, minute * 60_000 + 30_000, locale);
     lines.set(label.replace(/\p{Nd}/gu, "0"), label);
   }
   const widest = [...lines.values()].join("\n");
+  if (agesWidest.size >= MAX_AGES_WIDEST) {
+    const oldest = agesWidest.keys().next().value;
+    if (oldest !== undefined) agesWidest.delete(oldest);
+  }
   agesWidest.set(key, widest);
   return widest;
 }

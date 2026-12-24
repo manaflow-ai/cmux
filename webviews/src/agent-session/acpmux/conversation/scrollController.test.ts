@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeScrollBy, writeScrollTop } from "./scrollController";
+import { scrollWrites, writeBoxScrollTop, writeScrollBy, writeScrollTop } from "./scrollController";
 
 const scope = globalThis as { __cmuxScrollTrace?: unknown };
 afterEach(() => {
@@ -42,4 +42,21 @@ test("a trace names each write that moved the offset, with where the browser put
     { writer: "jump", from: 0, to: 500 },
     { writer: "fold", from: 500, to: 460 },
   ]);
+});
+
+test("a box beside the transcript is written uncounted, and never becomes a second transcript writer", () => {
+  const trace: { writer: string }[] = [];
+  scope.__cmuxScrollTrace = trace;
+  const box = scroller();
+  writeBoxScrollTop(box, 40);
+  expect(box.scrollTop).toBe(40);
+  expect(scrollWrites(box)).toBe(0);
+  expect(trace).toEqual([]);
+
+  const transcript = scroller();
+  writeScrollTop(transcript, 10, "open");
+  writeBoxScrollTop(transcript, 90);
+  expect(transcript.scrollTop).toBe(90);
+  expect(scrollWrites(transcript)).toBe(2);
+  expect(trace.map((entry) => entry.writer)).toEqual(["open", "box"]);
 });

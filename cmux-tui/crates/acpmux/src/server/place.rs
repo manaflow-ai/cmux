@@ -19,6 +19,17 @@ use serde_json::{Value, json};
 #[path = "place_hub_health.rs"]
 mod hub_health;
 
+/// `_acpmux/peers`: trigger a coalesced non-blocking hub-health refresh when any live hub peer
+/// has a missing or stale health reading, then return the current peer listing.
+pub(super) fn peers(hub: &Hub) -> Value {
+    hub_health::refresh_background(hub);
+    let default_machine = hub.default_machine.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match default_machine {
+        Some(default_machine) => json!({"peers": hub.peers(), "defaultMachine": default_machine}),
+        None => json!({"peers": hub.peers()}),
+    }
+}
+
 /// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,
 /// "skip": [host]}` →
 /// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a

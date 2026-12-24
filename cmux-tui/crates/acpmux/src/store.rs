@@ -35,7 +35,7 @@ pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
 mod superseded;
 mod write_if_changed;
-pub use superseded::{Superseded, starts_prompt};
+pub use superseded::{Superseded, SupersededVerdict, starts_prompt};
 mod forward_scan;
 mod kind_heads;
 mod kind_index;
@@ -65,7 +65,7 @@ pub use meta_parts::PARTS_FILE;
 pub(crate) use meta_parts::to_writer_without_parts;
 mod shared_value;
 mod text_index;
-pub use shared_value::{SharedRows, SharedText, SharedValue};
+pub use shared_value::{CompactJson, SharedRows, SharedText, SharedValue};
 
 mod session_records;
 pub(crate) use session_records::ClaudeTokenRecovery;
@@ -859,6 +859,8 @@ pub trait Store: Send + Sync {
     /// id and wake a worker. Set once.
     fn on_log_grown(&self, _hook: SealHook) {}
     fn delete(&self, id: &str) -> Result<()>;
+    /// Drops per-session in-memory caches held by the store when `id` leaves memory (`hub/evict.rs`).
+    fn forget_evicted(&self, _id: &str) {}
     fn session_dir(&self, _id: &str) -> Option<PathBuf> {
         None
     }
@@ -944,7 +946,9 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
-pub(crate) use log_line::{Needle, SPAWN_AGENT, SUBAGENT_OBJECT};
+pub(crate) use log_line::{
+    Needle, SPAWN_AGENT, SUBAGENT_OBJECT, SUBAGENTS_ARRAY, line_names_subagent,
+};
 pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
@@ -2197,11 +2201,22 @@ impl Store for LocalStore {
         Ok(out)
     }
 
+    fn forget_evicted(&self, id: &str) {
+        self.parts.forget(id);
+        self.forget_stamp(id);
+    }
+
     fn delete(&self, id: &str) -> Result<()> {
         let _open = self.writable()?;
-        if let Some(w) = self.lock_writers().open.remove(id) {
+        let retired = {
+            let mut writers = self.lock_writers();
+            writers.stamps.remove(id);
+            writers.open.remove(id)
+        };
+        if let Some(w) = retired {
             w.retire();
         }
+        self.parts.forget(id);
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
         self.kind_lines.forget(id);
@@ -2210,6 +2225,7 @@ impl Store for LocalStore {
         self.segment_kinds.forget(id);
         self.segment_table.forget(id);
         let dir = self.dir(id);
+        write_if_changed::forget_session_dir(&dir);
         // macOS returns ENOTEMPTY when a file lands mid-removal; retry briefly.
         let mut last = None;
         for _ in 0..5 {
