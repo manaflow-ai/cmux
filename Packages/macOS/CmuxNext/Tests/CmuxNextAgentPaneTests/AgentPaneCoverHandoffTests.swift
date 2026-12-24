@@ -266,7 +266,7 @@ struct AgentPaneCoverHandoffTests {
 
     /// `hideMovedPage` waits for a WebKit owed New Tab frame before revealing, and invokes `drawn` once
     /// atomically even when the deadline fires before `afterNextFrame`.
-    @Test func hideMovedPageWaitsForWebKitOwedFrameAndClearsOnDeadline() async throws {
+    @Test func OLDhideMovedPageWaitsForWebKitOwedFrameAndClearsOnDeadline() async throws {
         let size = NSSize(width: 600, height: 420)
         let here = AgentPaneNewTab(kind: .agent, cwd: "/webkit-owed/here-\(UUID().uuidString)")
         let there = AgentPaneNewTab(kind: .agent, cwd: "/webkit-owed/there-\(UUID().uuidString)")
@@ -301,11 +301,66 @@ struct AgentPaneCoverHandoffTests {
 
         // Deadline fallback: reveals and calls `drawn` once even when `afterNextFrame` stalls, and a late frame is ignored.
         var deadlineDrawn = 0
-        view.hideMovedPage(limit: .milliseconds(40), overPicture: true) { deadlineDrawn += 1 }
+        view.hideMovedPage(limit: .milliseconds(40), overPicture: true) { deadlineDrawn += 1; DispatchQueue.main.async { view.documentWillChange(.committed) } }
         #expect(view.pageContent.alphaValue == 0 && frameWaiters.count == 1)
         let wait = ContinuousClock.now + .seconds(2)
         while deadlineDrawn == 0, ContinuousClock.now < wait { try await Task.sleep(for: .milliseconds(10)) }
         #expect(deadlineDrawn == 1 && view.pageContent.alphaValue == 1)
+        frameWaiters.removeFirst()()
+        #expect(deadlineDrawn == 1, "late afterNextFrame ran drawn callback a second time")
+    }
+
+    /// `hideMovedPage` waits for a WebKit owed New Tab frame before revealing, and invokes `drawn` once
+    /// atomically even when the deadline fires before `afterNextFrame`.
+    @Test func hideMovedPageWaitsForWebKitOwedFrameAndClearsOnDeadline() async throws {
+        let size = NSSize(width: 600, height: 420)
+        let here = AgentPaneNewTab(kind: .agent, cwd: "/webkit-owed/here-\(UUID().uuidString)")
+        let there = AgentPaneNewTab(kind: .agent, cwd: "/webkit-owed/there-\(UUID().uuidString)")
+        let (view, window) = try Self.makePane(newTab: here, size: size, pageHost: false)
+        defer {
+            view.redraw.nextFrameOverride = nil
+            view.close()
+            window.close()
+        }
+        view.model.hasHandshake = true
+        view.model.markPainted()
+        var frameWaiters: [() -> Void] = []
+        view.redraw.nextFrameOverride = { frameWaiters.append($0) }
+        view.model.newTabOwedFrame.trustRead = { $0() }
+
+        #expect(view.prepareNewTab(there))
+        try #require(view.owesNewTabFrame && frameWaiters.count == 1)
+
+        var drawnCount = 0
+        view.hideMovedPage(limit: .seconds(5), overPicture: true, requiringFrame: true) { drawnCount += 1 }
+        #expect(view.pageContent.alphaValue == 0)
+        // Only the owed-frame wait is queued; hideMovedPage must not attach onto frame 1.
+        #expect(frameWaiters.count == 1)
+        frameWaiters.removeFirst()() // owed frame 1 -> queues owed frame 2
+        #expect(view.owesNewTabFrame && drawnCount == 0 && view.pageContent.alphaValue == 0)
+        #expect(frameWaiters.count == 1)
+        frameWaiters.removeFirst()() // owed frame 2 pays debt -> queues reveal frame
+        #expect(!view.owesNewTabFrame && drawnCount == 0 && view.pageContent.alphaValue == 0)
+        #expect(frameWaiters.count == 1)
+        frameWaiters.removeFirst()() // post-debt presentation frame reveals atomically
+        #expect(drawnCount == 1 && view.pageContent.alphaValue == 1)
+
+        // Deadline fallback: reveals and calls `drawn` once even when `afterNextFrame` stalls, and a late frame is ignored.
+        // The alpha is read inside `drawn`: this pane loads a real page, and its document may commit any time after,
+        // which rightly covers the page again.
+        var deadlineDrawn = 0
+        var alphaAsDrawn: CGFloat?
+        await withCheckedContinuation { (reveal: CheckedContinuation<Void, Never>) in
+            view.hideMovedPage(limit: .milliseconds(40), overPicture: true) {
+                deadlineDrawn += 1
+                guard deadlineDrawn == 1 else { return }
+                alphaAsDrawn = view.pageContent.alphaValue
+                reveal.resume()
+                DispatchQueue.main.async { view.documentWillChange(.committed) }
+            }
+            #expect(view.pageContent.alphaValue == 0 && frameWaiters.count == 1)
+        }
+        #expect(deadlineDrawn == 1 && alphaAsDrawn == 1)
         frameWaiters.removeFirst()()
         #expect(deadlineDrawn == 1, "late afterNextFrame ran drawn callback a second time")
     }
