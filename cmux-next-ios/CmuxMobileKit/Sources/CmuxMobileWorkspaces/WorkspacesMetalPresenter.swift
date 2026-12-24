@@ -17,7 +17,9 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         /// CmuxSpinner's ink when its host gives none (`UIColor.secondaryLabel`): the working mark's dots.
         var spinner: ListColor
         /// A group header's press wash: `.cmuxPressFill`'s own (`UIColor.cmuxMobileFillPressed`, black at 0.13 on the
-        /// light page), not the theme's `fillPressed`, which drew it at half the old header's (236 where it read 221).
+        /// light page). The theme's `fillPressed` is the same colour today; this follows the button style if they part.
+        /// (The 236 the fold clip read under the Metal header at 08fbbd85 was a fill already half faded, not a colour:
+        /// `WorkspacesMetalController+Press.swift`.)
         var buttonPressed: ListColor
     }
 

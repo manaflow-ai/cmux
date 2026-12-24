@@ -12,8 +12,20 @@ extension WorkspacesMetalController {
     nonisolated static let pressFillTag: ListTag = "pressFill"
     nonisolated static let pressFillFade = ListCurve.spring(ListSpring(response: 0.5, dampingFraction: 1))
 
-    /// How long a tap's fill waits for a fold before it fades anyway (a tap that folds nothing).
-    static let tapPressWait: Duration = .milliseconds(250)
+    /// How long a tap's fill waits for a fold before it fades anyway (a tap that folds nothing). Longer than the data
+    /// path takes to fold: the UIKit list's unfold came 400 ms after its fill in the parity run at 5965d27a, and a
+    /// 250 ms wait let the Metal fill go before the fold, half faded in the fold's first frame (237 where the UIKit
+    /// list's read 221 on the 253 page).
+    static let tapPressWait: Duration = .seconds(1)
+
+    /// Shows the press fill on `id` (nil: lets it go, fading). The engine's clock is moved to now first: it stands at
+    /// the last frame drawn, and an idle list's fade started there was already part done when the next frame came.
+    func showPress(_ id: String?) {
+        guard let list else { return }
+        list.engine.advance(to: CACurrentMediaTime())
+        list.engine.setPressed(id)
+        list.setNeedsRedraw()
+    }
 
     /// A tap on a group header that ended before its press showed: the fill shows in the next frame and holds until the
     /// fold is drawn.
@@ -21,8 +33,7 @@ extension WorkspacesMetalController {
         guard let list, pressedID != id else { return }
         if let last = lastPressEnd, last.id == id, CACurrentMediaTime() - last.at < 0.5 { return }
         pressedID = id
-        list.engine.setPressed(id)
-        list.setNeedsRedraw()
+        showPress(id)
         releasesTapPress = true
         tapPressApplies = applyCount
         // A deadline, not a sync: a tap whose fold never comes still lets its fill go.

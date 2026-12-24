@@ -612,8 +612,7 @@ final class WorkspacesMetalController: NSObject {
             switch item {
             case .row, .group:
                 pressedID = row.id
-                list.engine.setPressed(row.id)
-                list.setNeedsRedraw()
+                showPress(row.id)
                 metal?.pressBegan(row.id, item)
             default:
                 break
@@ -629,8 +628,7 @@ final class WorkspacesMetalController: NSObject {
     func clearPress() {
         guard pressedID != nil, let list else { return }
         pressedID = nil
-        list.engine.setPressed(nil)
-        list.setNeedsRedraw()
+        showPress(nil)
     }
 
     @objc private func panned(_ gesture: UIPanGestureRecognizer) {

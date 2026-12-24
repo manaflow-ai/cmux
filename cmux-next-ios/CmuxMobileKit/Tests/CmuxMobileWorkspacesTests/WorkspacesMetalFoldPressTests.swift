@@ -98,6 +98,45 @@ import UIKit
                 "it fades out from the next frame")
     }
 
+    /// The data path can take longer to fold than the old 250 ms wait: the parity run at 5965d27a showed the Metal
+    /// header's fill half faded (237 where the UIKit list's read 221) in the fold's first frame. A fold that comes
+    /// 400 ms after the tap, as the UIKit list's unfold did, still finds the fill whole.
+    @Test func aTapWhoseFoldComesLateStillFindsItsFillWhole() async throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        let list = try #require(controller.list)
+        list.onSelect?("group.g")
+        #expect(list.drawWithCommit())
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(list.engine.pressedID == "group.g", "held: the fold has not come")
+        controller.update(model: folded(), actions: actions, animated: true, membershipKey: 0)
+        controller.applyPending()
+        list.setNeedsRedraw()
+        #expect(list.drawWithCommit())
+        let first = list.engine.lastFrame.rows.first { $0.id == "group.g" }
+        #expect(pressFill(first), "the fill is in the late fold's first frame")
+        #expect(first?.overrides[WorkspacesMetalController.pressFillTag] == nil, "whole")
+    }
+
+    /// The engine's clock stands at the last frame drawn: a fill let go after an idle spell faded from there, part
+    /// gone by the next frame. It fades from whole.
+    @Test func aFillLetGoAfterAnIdleSpellFadesFromWhole() async throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        let list = try #require(controller.list)
+        controller.pressedID = "group.g"
+        controller.showPress("group.g")
+        #expect(list.drawWithCommit())
+        try await Task.sleep(for: .milliseconds(200))
+        controller.clearPress()
+        #expect(list.drawWithCommit())
+        let row = try #require(list.engine.lastFrame.rows.first { $0.id == "group.g" })
+        let fading = try #require(row.fadingOut.first { $0.display.items[$0.item].tag == WorkspacesMetalController.pressFillTag })
+        #expect(fading.opacity > 0.9, "fades from whole, not \(fading.opacity)")
+    }
+
     /// A tap whose fold never comes (nothing to fold) still lets its fill go.
     @Test func aTapThatFoldsNothingLetsItsFillGo() async throws {
         let (window, controller, actions) = mounted()
@@ -112,8 +151,7 @@ import UIKit
         #expect(!controller.releasesTapPress)
     }
 
-    /// The header's wash is `.cmuxPressFill`'s own colour: the fold clip at 08fbbd85 read 236 under the Metal header
-    /// where the UIKit list's read 221 (black at 0.13 on the 253 page), as the theme's `fillPressed` drew it.
+    /// The header's wash is `.cmuxPressFill`'s own colour (black at 0.13 on the light page, 221 on the 253 page).
     @Test func theHeadersFillIsThePressFillStylesColour() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }

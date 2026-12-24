@@ -201,8 +201,7 @@ extension WorkspacesMetalController {
     }
 
     private func clearPressFill() {
-        list?.engine.setPressed(nil)
-        list?.setNeedsRedraw()
+        showPress(nil)
     }
 }
 #endif
