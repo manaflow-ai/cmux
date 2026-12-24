@@ -46493,7 +46493,30 @@ mod tests {
         assert_eq!(remote.take_clipboard_write(7), None);
         remote.test_clipboard_output(7, "while cached");
         assert_eq!(remote.take_clipboard_write(7), None);
-        remote.set_clipboard_surface(Some(7));
+
+        let generation = app.session_generation + 1;
+        let (session, event_worker, mux_titles, mux_recovery_generation) = prepare_ordered_session(
+            Session::Remote(remote.clone()),
+            app.pty_input.sender(),
+            app.app_events.clone(),
+            generation,
+            None,
+        )
+        .unwrap();
+        app.install_prepared_machine_session(
+            super::PreparedMachineSession {
+                session,
+                event_worker,
+                generation,
+                mux_titles,
+                mux_recovery_generation,
+                tree: notify_tree(7, false),
+                label: "first".into(),
+                session_available: true,
+                machine: None,
+            },
+            false,
+        );
         assert_eq!(remote.take_clipboard_write(7), None);
         remote.test_clipboard_output(7, "fresh");
         assert_eq!(remote.take_clipboard_write(7).as_deref(), Some("fresh"));

@@ -4949,6 +4949,53 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_write_cannot_span_a_focus_or_permission_change() {
+        let (session, _) = test_unleased_view_surface(7);
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }));
+        };
+        session.set_clipboard_surface(Some(7));
+        for away in [None, Some(8)] {
+            output(b"\x1b]52;c;YW");
+            session.set_clipboard_surface(away);
+            session.set_clipboard_surface(Some(7));
+            output(b"Jj\x07");
+            assert_eq!(session.take_clipboard_write(7), None);
+            output(b"\x1b]52;c;YW");
+            session.set_clipboard_surface(Some(7));
+            output(b"Jj\x07");
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+        }
+    }
+
+    #[test]
+    fn clipboard_write_is_discarded_when_the_surface_stream_is_replaced() {
+        for event in ["vt-state", "resized", "detached"] {
+            let (session, _) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            session.test_clipboard_output(7, "queued");
+            session.handle_line(json!({"event": event, "surface": 7, "data": ""}));
+            assert_eq!(session.take_clipboard_write(7), None, "{event}");
+            if event != "detached" {
+                session.test_clipboard_output(7, "fresh");
+                assert_eq!(session.take_clipboard_write(7).as_deref(), Some("fresh"));
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_write_does_not_survive_transport_shutdown() {
+        let (session, _) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        session.test_clipboard_output(7, "queued");
+        session.disconnect_transport();
+        assert_eq!(session.take_clipboard_write(7), None);
+    }
+
+    #[test]
     fn clipboard_write_must_start_after_the_replay_boundary() {
         let (session, surface) = test_unleased_view_surface(7);
         session.set_clipboard_surface(Some(7));
