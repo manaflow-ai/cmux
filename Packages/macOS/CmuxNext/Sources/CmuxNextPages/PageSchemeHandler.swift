@@ -344,11 +344,14 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         return Bundle.languagePackFile(for: file) ?? file
     }
 
+    private nonisolated static let mimeTypeRegex = try? NSRegularExpression(
+        pattern: #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
+    )
+
     /// `type` when it is a plain `type/subtype` with an optional `charset` (no header injection),
     /// else nil.
     nonisolated static func validMIMEType(_ type: String) -> String? {
-        let pattern = #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
-        return type.range(of: pattern, options: .regularExpression) != nil ? type : nil
+        mimeTypeRegex?.firstMatch(in: type, range: NSRange(type.startIndex..., in: type)) != nil ? type : nil
     }
 
     nonisolated static func mimeType(forExtension pathExtension: String) -> String {

@@ -571,3 +571,41 @@ fn json_answers_mask_the_value_anywhere_in_them() {
     let masked = mask_json(&json!({"a": [format!("x{VALUE}y")], VALUE: 1}), &[VALUE]);
     assert!(!masked.to_string().contains(VALUE));
 }
+
+#[test]
+fn parse_duration_rejects_non_ascii_and_out_of_range_without_panicking() {
+    let max = Duration::from_secs(24 * 3_600);
+    for bad in [
+        "1é",
+        "é",
+        "90€",
+        "é1d",
+        "+1m",
+        "-1m",
+        "",
+        "m",
+        "0d",
+        "0h",
+        "0m",
+        "2d",
+        "25h",
+        "1441m",
+        "9999999999999999999999d",
+        "18446744073709551615m",
+    ] {
+        assert!(
+            parse::parse_duration("--timeout", bad, max).is_err(),
+            "expected error for duration={bad:?}"
+        );
+    }
+    assert_eq!(parse::parse_duration("--timeout", "1m", max).unwrap(), Duration::from_secs(60));
+    assert_eq!(parse::parse_duration("--timeout", "1h", max).unwrap(), Duration::from_secs(3_600));
+    assert_eq!(parse::parse_duration("--timeout", "1d", max).unwrap(), max);
+    assert_eq!(parse::parse_duration("--timeout", "24h", max).unwrap(), max);
+    assert_eq!(parse::parse_duration("--timeout", "1440m", max).unwrap(), max);
+    assert!(
+        parse("request", &words("EVAL_KEY --purpose evals --timeout 1é"))
+            .expect("a local verb")
+            .is_err()
+    );
+}

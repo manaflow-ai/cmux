@@ -2127,7 +2127,7 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 answer = rpc(sock, "action.run", params)
                 ok = "error" not in answer
             elif kind == "rpc":
-                answer = rpc(sock, step["rpc"], step.get("params") or {})
+                answer = control_settings.send(lambda m, p: rpc(sock, m, p), step["rpc"], step.get("params") or {})
                 ok = "error" not in answer
             elif kind == "cmux":
                 done = subprocess.run([str(cli), "--socket", sock, *map(str, step["cmux"])], capture_output=True,
@@ -4595,7 +4595,7 @@ def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, e
         name = step.get("rpc") or " ".join(step.get("cmux") or [])
         try:
             if step.get("rpc"):
-                answer = rpc(sock, step["rpc"], step.get("params") or {})
+                answer = control_settings.send(lambda m, p: rpc(sock, m, p), step["rpc"], step.get("params") or {})
                 ok, said = "error" not in answer, json.dumps(answer.get("error"), default=str)[:300]
                 running = not ok and still_running(json.dumps(answer, default=str))
             else:

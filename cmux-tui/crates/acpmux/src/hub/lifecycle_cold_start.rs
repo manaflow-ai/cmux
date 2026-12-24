@@ -422,7 +422,7 @@ impl Hub {
                 }
                 return Err(super::shutdown::shutting_down_error());
             }
-            *slot = Some(child.clone());
+            session.set_child(&mut slot, child.clone());
         }
         // A new harness runs none of the background subagents of one it replaced.
         self.end_background_subagents(session);

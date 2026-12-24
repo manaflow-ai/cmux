@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import Security
 
 /// What a viewer needs to reach a host over WebRTC: the signaling Worker,

@@ -2543,12 +2543,17 @@ function wrapRoom(edit: TurnFile["edits"][number], card: number, code: number): 
 /// SF Mono are 0.602; another advance moves a long line's wrap by a row). 0.602 where nothing lays out or the
 /// font is still loading (not kept then).
 const MONO_ADVANCE = 0.602;
+const MAX_MONO_ADVANCE_CACHE = 32;
 const monoAdvanceRead = new Map<string, number>();
 function monoAdvance(): number {
   const display = chatDisplay();
   const key = display.codeFamily ?? "";
   const known = monoAdvanceRead.get(key);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    monoAdvanceRead.delete(key);
+    monoAdvanceRead.set(key, known);
+    return known;
+  }
   if (typeof document === "undefined" || !document.body) return MONO_ADVANCE;
   const family = chatDisplayVariables(display)["--cv-mono"] ?? "var(--cv-mono)";
   const probe = document.createElement("span");
@@ -2566,6 +2571,9 @@ function monoAdvance(): number {
   if (!styled || !(width > 0) || !(size > 0) || document.fonts?.status === "loading") return MONO_ADVANCE;
   const advance = width / (50 * size);
   monoAdvanceRead.set(key, advance);
+  while (monoAdvanceRead.size > MAX_MONO_ADVANCE_CACHE) {
+    monoAdvanceRead.delete(monoAdvanceRead.keys().next().value!);
+  }
   return advance;
 }
 

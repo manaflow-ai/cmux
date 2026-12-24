@@ -256,8 +256,14 @@ impl ChildAgent {
                 // `exited` and the exit notify follow the Exit entry's ack
                 // (`start_reader`), so a terminate that waits on them never
                 // returns before the host knows its Exit is logged.
-                let _ =
-                    inbound.send(Inbound::Exited { pid: self.pid, code, host_seq: Some(h) }).await;
+                let _ = inbound
+                    .send(Inbound::Exited {
+                        agent: self.generation,
+                        pid: self.pid,
+                        code,
+                        host_seq: Some(h),
+                    })
+                    .await;
                 true
             }
         }

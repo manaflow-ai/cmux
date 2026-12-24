@@ -40,21 +40,41 @@ package struct NotificationBannerFormatter {
     /// `markdown` as banner text: no heading, quote or emphasis marks, links and images as their
     /// text, code fences dropped (their code kept), list items as bullets, blank lines removed,
     /// cut on a word to ``maxBodyCharacters`` with an ellipsis.
+    private nonisolated static let headingRegex = try? NSRegularExpression(pattern: #"^#{1,6}\s+"#)
+    private nonisolated static let quoteRegex = try? NSRegularExpression(pattern: #"^(>\s?)+"#)
+    private nonisolated static let bulletRegex = try? NSRegularExpression(pattern: #"^[-*+]\s+"#)
+    private nonisolated static let imageRegex = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\([^)]*\)"#)
+    private nonisolated static let linkRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\([^)]*\)"#)
+    private nonisolated static let boldRegex = try? NSRegularExpression(pattern: #"(\*\*|__)(\S(?:.*?\S)?)\1"#)
+    // Single-star emphasis, not `2*3*4`: the opening star follows no word character.
+    private nonisolated static let italicRegex = try? NSRegularExpression(pattern: #"(^|[^\w*])\*(\S(?:[^*]*?\S)?)\*(?![\w*])"#)
+    private nonisolated static let strikeRegex = try? NSRegularExpression(pattern: #"~~(.+?)~~"#)
+
+    private nonisolated static func replace(_ line: inout String, with regex: NSRegularExpression?, template: String) {
+        guard let regex else { return }
+        line = regex.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: template)
+    }
+
     package func plainText(_ markdown: String) -> String {
         var lines: [String] = []
         for raw in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") || line.hasPrefix("~~~") || line.isEmpty { continue }
-            line = line.replacing(/^#{1,6}\s+/, with: "")
-            line = line.replacing(/^(>\s?)+/, with: "")
-            line = line.replacing(/^[-*+]\s+/, with: "• ")
-            line = line.replacing(/!\[([^\]]*)\]\([^)]*\)/) { String($0.output.1) }
-            line = line.replacing(/\[([^\]]+)\]\([^)]*\)/) { String($0.output.1) }
-            line = line.replacing(/(\*\*|__)(\S(?:.*?\S)?)\1/) { String($0.output.2) }
-            // Single-star emphasis, not `2*3*4`: the opening star follows no word character.
-            line = line.replacing(/(^|[^\w*])\*(\S(?:[^*]*?\S)?)\*(?![\w*])/) { $0.output.1 + $0.output.2 }
-            line = line.replacing(/~~(.+?)~~/) { String($0.output.1) }
-            line = line.replacing("`", with: "")
+            if line.utf8.first == UInt8(ascii: "#") { Self.replace(&line, with: Self.headingRegex, template: "") }
+            if line.utf8.first == UInt8(ascii: ">") { Self.replace(&line, with: Self.quoteRegex, template: "") }
+            if let first = line.utf8.first, first == UInt8(ascii: "-") || first == UInt8(ascii: "*") || first == UInt8(ascii: "+") {
+                Self.replace(&line, with: Self.bulletRegex, template: "• ")
+            }
+            if line.utf8.contains(UInt8(ascii: "[")) {
+                if line.utf8.contains(UInt8(ascii: "!")) { Self.replace(&line, with: Self.imageRegex, template: "$1") }
+                Self.replace(&line, with: Self.linkRegex, template: "$1")
+            }
+            if line.utf8.contains(UInt8(ascii: "*")) || line.utf8.contains(UInt8(ascii: "_")) {
+                Self.replace(&line, with: Self.boldRegex, template: "$2")
+                if line.utf8.contains(UInt8(ascii: "*")) { Self.replace(&line, with: Self.italicRegex, template: "$1$2") }
+            }
+            if line.utf8.contains(UInt8(ascii: "~")) { Self.replace(&line, with: Self.strikeRegex, template: "$1") }
+            if line.utf8.contains(UInt8(ascii: "`")) { line = line.replacingOccurrences(of: "`", with: "") }
             line = line.trimmingCharacters(in: .whitespaces)
             if !line.isEmpty { lines.append(line) }
         }
