@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
@@ -130,11 +131,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
         current.particles.length = 0;
       }
     };
-    const switches = new view.MutationObserver(recheck);
-    switches.observe(doc.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-cmux-motion", "data-agent-motion"],
-    });
+    const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion"], recheck);
     const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
     reduced?.addEventListener?.("change", recheck);
     doc.addEventListener("visibilitychange", recheck);
@@ -142,7 +139,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
       stop();
       stopResize();
       stopVisibility();
-      switches.disconnect();
+      stopSwitches();
       reduced?.removeEventListener?.("change", recheck);
       doc.removeEventListener("visibilitychange", recheck);
       kick.current = () => {};
