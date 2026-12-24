@@ -4,9 +4,10 @@ import CmuxMobileModel
 import UIKit
 
 /// Where a dragged row lands in the Metal list, shown as the UIKit list shows it (`WorkspacesCollection+Drag.swift`,
-/// "Between rows: a line says where"): a 3 pt tint line, 20 pt in (44 pt when the gap joins the group above), between
-/// the still rows around the place. The engine draws it under the rows (`ListLayoutEngine.contentMark`), so the lifted
-/// row passes over it as the system's drag preview does.
+/// "Between rows: a line says where"): a 3 pt line in the tint as the system's drag dims it (the label colour, as the
+/// UIKit list's line and header highlight show in its parity run's video at 69ac7ef7), 20 pt in (44 pt when the gap
+/// joins the group above), between the still rows around the place. The engine draws it under the rows
+/// (`ListLayoutEngine.contentMark`), so the lifted row passes over it as the system's drag preview does.
 extension WorkspacesMetalController {
     /// A row's cell in viewport coordinates: its slot without the room above it (a collection view cell's frame).
     func cellFrame(of id: String) -> CGRect? {
@@ -39,7 +40,7 @@ extension WorkspacesMetalController {
             return
         }
         list.engine.contentMark = Self.dropLine(y: y + CGFloat(list.engine.offset), inner: inner,
-                                                width: list.bounds.width, color: presenter.palette(list.engine.appearance).tint)
+                                                width: list.bounds.width, color: presenter.palette(list.engine.appearance).label)
     }
 
     /// The line's rect and look in content coordinates, the UIKit list's measurements.

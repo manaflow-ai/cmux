@@ -215,6 +215,9 @@ final class WorkspacesMetalController: NSObject {
         list.engine.dragDelegate = self
         // The UIKit list's drag: rows hold still, a line shows the place (`WorkspacesMetalController+DropLine.swift`).
         list.engine.dragKeepsSlots = true
+        // Its own slot keeps the row, dimmed, as the UICollectionView keeps its drag source's cell (0.5, measured
+        // against the row before the lift in the parity run's video at 69ac7ef7).
+        list.engine.dragSourceOpacity = 0.5
         list.engine.overscan = 1
         // The hosted spinners and live text move with their rows: each scroll step draws in its own turn and every
         // frame goes with the commit that places those views, as a UICollectionView's cells and their subviews do.

@@ -70,10 +70,16 @@ import UIKit
         #expect(host.controller.rowDrag?.moves == true)
         #expect(host.controller.cellFrame(of: id(1)) == w1, "no row moved up into the lifted row's slot")
         #expect(engine.drawnRows.first { $0.id == id(1) && !$0.isLifted }?.frame.minY == engine.slotFrame(engine.index(of: id(1))!)?.minY)
-        #expect(!engine.drawnRows.contains { $0.id == id(0) && !$0.isLifted }, "the lifted row's slot is empty")
+        // The lifted row's slot keeps the row at half opacity, as the UIKit list keeps its drag source's cell (the
+        // parity run's video at 69ac7ef7: the Metal list left it empty).
+        let source = engine.drawnRows.filter { $0.id == id(0) && !$0.isLifted }
+        #expect(source.count == 1 && source.first?.opacity == 0.5)
+        #expect(source.first?.frame.minY == engine.slotFrame(engine.index(of: id(0))!)?.minY)
         let line = try #require(host.controller.dropLineShown)
         #expect(abs(line.frame.midY - ((w3.maxY + w4.minY) / 2 + CGFloat(engine.offset))) < 0.01)
         #expect(line.frame.minX == 20 && line.frame.height == 3)
+        // In the tint as the system's drag dims it: the label colour, as the UIKit list's line shows.
+        #expect(line.fill == host.controller.presenter.palette(engine.appearance).label)
 
         engine.endDrag(drop: true)
         #expect(host.controller.shownItemIDs(inSection: "recent") == [1, 2, 3, 0, 4, 5].map(id))

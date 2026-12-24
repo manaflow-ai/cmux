@@ -548,7 +548,10 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             builder.rect(CGRect(x: 0, y: top + 4, width: trailing, height: height - 4), fill: palette.fillPressed, radius: 8)
         }
         if isEmphasized(id) {
-            builder.rect(CGRect(x: 8, y: top + 2, width: context.width - 16, height: height - 4), fill: palette.tint.withAlpha(0.14), radius: 10)
+            // The UIKit list's highlight is the tint at 0.14 (`WorkspacesCollection+Drag.swift`), drawn while the
+            // system's drag dims the app's tint: it shows as the label colour at 0.14 (217 on the light page in the
+            // parity run's video at 69ac7ef7, where an undimmed tint drew 217,236,254).
+            builder.rect(CGRect(x: 8, y: top + 2, width: context.width - 16, height: height - 4), fill: palette.label.withAlpha(0.14), radius: 10)
         }
         let rowTop = top + 14
         let center = rowTop + line / 2
