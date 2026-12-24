@@ -296,6 +296,14 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
                                     waitsForDrawable: true)
     }
 
+    /// How far in time one autoscroll step goes: the time since the last tick, at most one refresh. A late tick (the
+    /// main thread held) scrolls one frame's worth, not the whole wait's: the parity run at d6ef20ba lost 158 ms of
+    /// frames as the autoscroll began and the next frame jumped 98 pt, which took the list 164 pt in a hold where the
+    /// UIKit list scrolled 74.
+    public static func autoscrollSeconds(dt: Double, refreshInterval: Double) -> Double {
+        refreshInterval > 0 ? min(dt, refreshInterval) : dt
+    }
+
     @objc private func tick(_ link: CADisplayLink) {
         refreshInterval = link.targetTimestamp - link.timestamp
         let dt = lastTick > 0 ? min(0.05, link.targetTimestamp - lastTick) : refreshInterval
@@ -303,7 +311,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         onTick?(link)
         let moving = scrollView.isTracking || scrollView.isDecelerating
         surface.inMotion = moving || onTick != nil || surface.stats.isRecording
-        if engine.isDragging, engine.autoscroll(frameSeconds: dt) { syncScrollView() }
+        let step = Self.autoscrollSeconds(dt: dt, refreshInterval: refreshInterval)
+        if engine.isDragging, engine.autoscroll(frameSeconds: step) { syncScrollView() }
         if surface.drawIfNeeded(layer: metalView.metalLayer, now: link.targetTimestamp) || moving {
             idleTicks = 0
         } else {

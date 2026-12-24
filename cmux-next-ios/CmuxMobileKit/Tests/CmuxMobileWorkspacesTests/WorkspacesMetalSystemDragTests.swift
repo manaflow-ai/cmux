@@ -94,6 +94,17 @@ import UIKit
         cancelled.finish(at: .start)
         #expect(!list.engine.isDragging, "a cancelled lift puts the row back")
     }
+
+    /// A late display-link tick scrolls a drag one frame's worth, not the whole wait's (d6ef20ba: a 158 ms hold as the
+    /// autoscroll began, then a 98 pt jump, 164 pt in all where the UIKit list scrolled 74).
+    @Test func aLateTickAutoscrollsOneFrame() {
+        let frame = 1.0 / 60
+        #expect(MetalListView.autoscrollSeconds(dt: frame, refreshInterval: frame) == frame)
+        #expect(MetalListView.autoscrollSeconds(dt: 0.05, refreshInterval: frame) == frame)
+        #expect(MetalListView.autoscrollSeconds(dt: 0.004, refreshInterval: frame) == 0.004)
+        #expect(MetalListView.autoscrollSeconds(dt: 0.008, refreshInterval: 1.0 / 120) == 0.008)
+        #expect(MetalListView.autoscrollSeconds(dt: 0.02, refreshInterval: 0) == 0.02, "before the first tick")
+    }
 }
 
 /// A drag session at one point of `view`.
