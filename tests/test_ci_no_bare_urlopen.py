@@ -707,5 +707,55 @@ class ConnectionPoolTests(unittest.TestCase):
         self.assertEqual(stats["accepts"], 2)
 
 
+
+    def test_keepalive_pool_honors_monkeypatched_urlopen_for_legacy_tests(self):
+        import importlib.util
+        import io
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("notify_indexnow_test", CI / "notify-indexnow.py")
+        assert spec is not None and spec.loader is not None
+        notify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notify)
+
+        err_401 = urllib.error.HTTPError("https://example.test", 401, "Unauthorized", {}, io.BytesIO())
+        with mock.patch.object(notify.urllib.request, "urlopen", side_effect=err_401) as patched:
+            with self.assertRaises(urllib.error.HTTPError):
+                notify.request("https://example.test")
+        self.assertEqual(patched.call_count, 1)
+        self.assertEqual(patched.call_args.kwargs["timeout"], 30)
+
+        err_503 = urllib.error.HTTPError("https://example.test", 503, "Unavailable", {}, io.BytesIO())
+        import types
+        with mock.patch.object(notify.urllib.request, "urlopen", side_effect=err_503) as patched, \
+                mock.patch.object(notify, "time", types.SimpleNamespace(sleep=lambda _: None)):
+            with self.assertRaises(urllib.error.HTTPError):
+                notify.request("https://example.test")
+        self.assertEqual(patched.call_count, 3)
+        self.assertEqual(patched.call_args.kwargs["timeout"], 30)
+
+        pool = deadline_http.ConnectionPool(max_per_host=2)
+        self.addCleanup(pool.close)
+
+        class _FakeResp:
+            status = 200
+            headers = {"X-Test": "ok"}
+
+            def read(self, n=-1):
+                return b"mock-body" if n < 0 else b"mock-body"[:n]
+
+            def close(self):
+                pass
+
+        with mock.patch.object(urllib.request, "urlopen", return_value=_FakeResp()) as patched:
+            status, body, hdrs = pool.request("https://example.test/ok", seconds=7)
+            self.assertEqual((status, body, hdrs.get("x-test")), (200, b"mock-body", "ok"))
+            self.assertEqual(patched.call_args.kwargs["timeout"], 7)
+            with pool.stream("https://example.test/stream", seconds=9) as answer:
+                self.assertEqual(answer.status, 200)
+                self.assertEqual(answer.read(), b"mock-body")
+            self.assertEqual(patched.call_args.kwargs["timeout"], 9)
+
+
 if __name__ == "__main__":
     unittest.main()

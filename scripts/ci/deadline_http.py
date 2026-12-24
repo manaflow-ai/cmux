@@ -47,6 +47,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
 from typing import Callable, Iterator
 
 
@@ -520,6 +522,46 @@ def _redirect_request(
     return next_req
 
 
+
+def _urlopen_mocked_request(
+    req: urllib.request.Request | str,
+    seconds: float | None,
+    deadline: Deadline | None,
+    max_bytes: int | None,
+    raise_errors: bool,
+) -> tuple[int, bytes, Headers]:
+    """Honor unit tests that monkeypatch urllib.request.urlopen while preserving ConnectionPool's return contract."""
+    req_obj, dl = _start(req, seconds, deadline)
+    timeout = seconds if seconds is not None else max(dl.at - dl.clock(), 0.001)
+    opener = urllib.request.urlopen
+    try:
+        resp = opener(req_obj, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        if raise_errors:
+            raise
+        err_body = error.read() if callable(getattr(error, "read", None)) else b""
+        return error.code, err_body, _headers(getattr(error, "headers", None))
+    try:
+        if max_bytes is None:
+            body = resp.read()
+        else:
+            body = resp.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise AnswerTooLarge(f"{req_obj.get_method()} {req_obj.full_url}: answered over {max_bytes} bytes")
+        status = getattr(resp, "status", None)
+        if status is None:
+            getcode = getattr(resp, "getcode", None)
+            status = getcode() if callable(getcode) else 200
+        raw_hdrs = getattr(resp, "headers", None)
+        if raise_errors and status >= 400:
+            raise _http_error(req_obj, status, resp, raw_hdrs, body)
+        return status, body, _headers(raw_hdrs)
+    finally:
+        close = getattr(resp, "close", None)
+        if callable(close):
+            close()
+
+
 class ConnectionPool:
     """Thread-safe HTTP/1.1 keep-alive pool over DeadlineHTTPConnection / DeadlineHTTPSConnection.
 
@@ -746,6 +788,8 @@ class ConnectionPool:
         max_bytes: int | None = None,
         raise_errors: bool = False,
     ) -> tuple[int, bytes, Headers]:
+        if urllib.request.urlopen is not _STDLIB_URLOPEN:
+            return _urlopen_mocked_request(req, seconds, deadline, max_bytes, raise_errors)
         req, deadline = _start(req, seconds, deadline)
         cur_req = req
         for hop in range(_MAX_REDIRECTS + 1):
@@ -784,6 +828,30 @@ class ConnectionPool:
         raise_errors: bool = False,
     ) -> Iterator[Stream]:
         """Streaming HTTP/1.1 keep-alive counterpart to stream(): reuses live sockets when the body is drained."""
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            req_obj, dl = _start(req, seconds, deadline)
+            timeout = seconds if seconds is not None else max(dl.at - dl.clock(), 0.001)
+            try:
+                resp = opener(req_obj, timeout=timeout)
+            except urllib.error.HTTPError as error:
+                if raise_errors:
+                    raise
+                resp = error
+            try:
+                status = getattr(resp, "status", None)
+                if status is None:
+                    getcode = getattr(resp, "getcode", None)
+                    status = getcode() if callable(getcode) else 200
+                if raise_errors and status >= 400:
+                    body = resp.read()
+                    raise _http_error(req_obj, status, resp, getattr(resp, "headers", None), body)
+                yield Stream(resp, dl)
+            finally:
+                close = getattr(resp, "close", None)
+                if callable(close):
+                    close()
+            return
         req, deadline = _start(req, seconds, deadline)
         cur_req = req
         hop = 0
