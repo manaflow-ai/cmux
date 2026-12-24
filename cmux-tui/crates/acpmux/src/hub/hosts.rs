@@ -910,7 +910,7 @@ impl Hub {
         {
             let handoff = child.translator.is_none()
                 && session.read_meta(|m| {
-                    super::steer_end::answers_earlier_prompt_early(m.agent_info.as_ref())
+                    super::steer_end::answers_earlier_prompt_early(m.agent_info.as_deref())
                 });
             // A handoff's earlier logged response only closes the old prompt.
             let answer = if handoff {

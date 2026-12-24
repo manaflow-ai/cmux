@@ -21,7 +21,7 @@ fn session_with(
     }))
     .unwrap();
     if let Some(name) = agent_name {
-        meta.agent_info = Some(json!({"name": name, "version": "1.5.20"}));
+        meta.agent_info = Some(json!({"name": name, "version": "1.5.20"}).into());
     }
     store.save(&meta).unwrap();
     let hub = Hub::new(config, store);

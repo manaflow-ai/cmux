@@ -56,7 +56,7 @@ impl Hub {
         let report = self.remember_models_from_with(
             agent,
             meta.config_options.as_deref(),
-            meta.models.as_ref(),
+            meta.models.as_deref(),
             fingerprint,
             now,
         );
