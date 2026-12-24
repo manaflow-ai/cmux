@@ -152,7 +152,7 @@ extension MacScreenHomeView {
         case .offline:
             // Start cmux on NAME is an offline row's one button: the only thing that row can do now.
             (subtitle, subtitleInk, subtitleId) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil)
-            trailing = setup.showsStart ? setupControls.startButton(device, compact: true) : nil
+            trailing = nil
         }
         return MacScreenHomeParts.deviceRow(
             glyph: device.glyph, name: device.name, subtitle: subtitle, subtitleInk: subtitleInk, subtitleId: subtitleId,
