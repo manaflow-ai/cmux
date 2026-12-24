@@ -19,7 +19,7 @@ use serde_json::Value;
 /// with any synthetic full-access stand-in row (`start_mode::augment_standin_modes`) included so
 /// restored or persisted sessions expose the same menu as freshly started ones.
 pub(crate) fn of_session(meta: &SessionMeta) -> Option<Value> {
-    let mut modes = permission_modes(meta.modes.as_ref(), meta.config_options.as_deref())?;
+    let mut modes = permission_modes(meta.modes.as_deref(), meta.config_options.as_deref())?;
     let family = crate::web_modes::family_of(meta);
     super::start_mode::augment_standin_modes(&family, &mut modes);
     Some(modes)
@@ -129,3 +129,19 @@ mod tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "permission_modes_standin_tests.rs"]
 mod standin_tests;
+
+/// Augments `modes` with synthetic Full access only when needed, keeping `SharedValue` shared on
+/// loaded sessions that require no edit and re-interning after an edit.
+pub(crate) fn augment_shared_standin_modes(family: &str, modes: &mut crate::store::SharedValue) {
+    let Some(list) = modes.get("availableModes").and_then(Value::as_array) else { return };
+    let ids: Vec<String> = list
+        .iter()
+        .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    if super::start_mode::full_access_standin(family, &ids).is_none() {
+        return;
+    }
+    let mut updated = (**modes).clone();
+    super::start_mode::augment_standin_modes(family, &mut updated);
+    *modes = updated.into();
+}
