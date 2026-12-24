@@ -4,6 +4,7 @@ import CmuxNextAgentActivity
 import CmuxNextFocus
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
+import CmuxNextBridge
 import CmuxNextDesign
 import CmuxNextPalette
 import CmuxNextSidebar
