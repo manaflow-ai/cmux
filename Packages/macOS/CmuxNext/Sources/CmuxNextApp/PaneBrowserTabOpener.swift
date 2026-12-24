@@ -150,7 +150,8 @@ struct PaneBrowserTabOpener {
                     controller.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, generation: intent)
                     return nil
                 } catch {
-                    OpenPageTrace.note("browserTab FAILED: \(String(reflecting: error)) pane now=\(model.handle)")
+                    let record = controller.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).first { $0.id == model.id }
+                    OpenPageTrace.note("browserTab FAILED: \(String(reflecting: error)) pane now=\(model.handle) store's=\(record.map { "\($0.handle) same record=\($0 === model)" } ?? "none") pending=\(controller.daemon.store.pendingIntents.count)")
                     outbound?.finish(moved: false)
                     if callerOwnsHomePlacement { OutboundTab.cancelLatest(in: controller) }
                     child?.close()

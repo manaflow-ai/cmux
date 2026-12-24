@@ -10,7 +10,7 @@ import Testing
 @MainActor @Suite(.serialized, .enabled(if: SameTreeDaemonBinary.url != nil))
 struct OpenAsPageTraceTests {
     typealias F = FileSourceSwitchTests
-    static let delays = [0, 0, 0, 0, 0, 1, 2, 4, 6, 8, 10, 12, 15, 18, 22, 26, 30, 35, 40, 45, 50, 60, 75, 100, 150, 300]
+    static let delays = (0..<120).map { 8 + $0 % 15 }
 
     @Test func sweep() async throws {
         var lost: [String] = []
@@ -49,7 +49,7 @@ struct OpenAsPageTraceTests {
             }
             if !outcome.hasPrefix("OPENED") { lost.append("#\(index) \(delay)ms \(outcome)") }
             print("TRACE #\(index) delay=\(delay)ms \(outcome)")
-            for line in trace { print("TRACE #\(index)   \(line)") }
+            if !outcome.hasPrefix("OPENED") { for line in trace { print("TRACE #\(index)   \(line)") } }
         }
         #expect(lost.isEmpty, "lost: \(lost)")
     }

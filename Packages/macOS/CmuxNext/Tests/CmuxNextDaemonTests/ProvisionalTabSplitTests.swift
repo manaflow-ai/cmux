@@ -122,6 +122,31 @@ struct ProvisionalTabSplitTests {
         #expect(store.mirrorViolations.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func aCreateOnTheStandInAfterTheMoveSettledNamesTheDaemonsPane(_ bySnapshot: Bool) async throws {
+        let store = Self.store()
+        let provisional = ProvisionalPane(), transaction = ClientTransactionID.generate(), made = PaneID(rawValue: 9)
+        store.intend(.splitTab(surface: Self.second, pane: Self.pane, target: Self.pane, direction: .right, provisional: provisional),
+                     transaction: transaction)
+        if !bySnapshot {
+            _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .paneAdded(PaneDelta(
+                workspace: WorkspaceHandle(rawValue: 1), screen: ScreenID(rawValue: 2), pane: made, index: 1,
+                entity: PaneSnapshot(id: made, resourceID: ResourceID(rawValue: provisional.paneID), tabs: []),
+                clientTransactionID: nil)))])
+        }
+        let layout = LayoutNode.split(id: SplitID(rawValue: 10), resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(Self.pane), b: .leaf(made))
+        store.apply(snapshot: DaemonTree(workspaceRevision: 2, workspaces: [WorkspaceSnapshot(
+            id: WorkspaceHandle(rawValue: 1), key: Self.key, name: "1",
+            screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), active: true, activePane: made, layout: layout,
+                                     panes: [PaneSnapshot(id: Self.pane, tabs: [TabSnapshot(surface: Self.first)]),
+                                             PaneSnapshot(id: made, resourceID: ResourceID(rawValue: provisional.paneID),
+                                                          tabs: [TabSnapshot(surface: Self.second)])])])]))
+        store.noteSettled(transaction, at: 0)
+        #expect(store.pendingIntents.isEmpty, "the move still waits after the daemon placed its pane")
+        #expect(try await store.daemonTarget(provisional.handle) == made, "a create on the settled stand-in lost its pane")
+        #expect(store.daemonPane(takingOver: provisional.handle) == made)
+    }
+
     /// A refusal that comes after the daemon's records moved on (another client's tab arrived in the pane) still puts
     /// the tab back in its pane and takes the stand-in out.
     @Test func aRefusalAfterTheRecordsChangedStillPutsTheTabBack() throws {
