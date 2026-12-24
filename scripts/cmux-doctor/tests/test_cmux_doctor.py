@@ -12,6 +12,7 @@ DOCTOR_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(DOCTOR_DIR) not in sys.path:
     sys.path.insert(0, str(DOCTOR_DIR))
 
+import engine  # noqa: E402
 from engine import Finding, compute_score, run_doctor  # noqa: E402
 from packs import BUILTIN_PACKS, resolve_packs  # noqa: E402
 
@@ -511,6 +512,61 @@ class FastPathEquivalenceTests(unittest.TestCase):
             [(m.start(), m.end()) for m in _web._iter_json_eq(js_src)],
             [(m.start(), m.end()) for m in _web.JSON_EQ_RE.finditer(js_src)],
         )
+
+
+class Wave9EngineParallelAndSymlinkTests(unittest.TestCase):
+    def test_python39_ast_and_managed_fork_pool_lifecycle(self) -> None:
+        import ast
+        from unittest import mock
+
+        eng_path = pathlib.Path(__file__).resolve().parents[1] / "engine.py"
+        ast.parse(eng_path.read_text(encoding="utf-8"), str(eng_path), feature_version=(3, 9))
+
+        fake_ok = mock.MagicMock()
+        fake_ctx = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_ok
+        with mock.patch.object(engine.multiprocessing, "get_context", return_value=fake_ctx):
+            with engine._managed_fork_pool(2) as pool:
+                self.assertIs(pool, fake_ok)
+        fake_ok.close.assert_called_once()
+        fake_ok.terminate.assert_not_called()
+        fake_ok.join.assert_called_once()
+
+        fake_err = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_err
+        with mock.patch.object(engine.multiprocessing, "get_context", return_value=fake_ctx):
+            with self.assertRaises(KeyboardInterrupt):
+                with engine._managed_fork_pool(2) as pool:
+                    self.assertIs(pool, fake_err)
+                    raise KeyboardInterrupt("stop")
+        fake_err.terminate.assert_called_once()
+        fake_err.close.assert_not_called()
+        fake_err.join.assert_called_once()
+
+    def test_fallback_scandir_skips_symlinked_dir_with_source_ext(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            src = root / "src"
+            ext = root / "ext"
+            src.mkdir()
+            ext.mkdir()
+            (ext / "Hidden.swift").write_text("let x = BAD_TOKEN\n", encoding="utf-8")
+            (src / "Linked.swift").symlink_to(ext)
+            (src / "Real.swift").write_text("let x = BAD_TOKEN\n", encoding="utf-8")
+            pack = engine.DoctorPack(
+                name="test-pack",
+                description="test",
+                roots=("src",),
+                extensions=(".swift",),
+                rules=(engine.RuleSpec("test.bad", "test-pack", "error", "bad", "fix"),),
+                scan_file=lambda rel, raw, masked: [
+                    engine.Finding("test.bad", "test-pack", "error", rel, 1, "bad", "fix")
+                ] if "BAD_TOKEN" in masked else [],
+                prefilter_pattern=None,
+            )
+            rep = engine.run_doctor(root, [pack])
+            files = [f.file for f in rep.findings]
+            self.assertEqual(files, ["src/Real.swift"])
 
 
 if __name__ == "__main__":
