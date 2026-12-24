@@ -403,7 +403,7 @@ impl Hub {
             let _ = target.send(session.inbound_tx().clone());
         }
         let child = p.child.clone();
-        *session.child.lock().await = Some(child.clone());
+        session.install_child(child.clone()).await;
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
         let init = &p.init;

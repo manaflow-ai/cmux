@@ -443,48 +443,44 @@ impl ProviderMachineController {
     }
 
     fn subscribe_ui_updates(&self) -> anyhow::Result<MachineUpdateStream> {
-        let provider_updates = self.provider.subscribe_ui_updates()?;
-        let (provider_receiver, provider_stop, provider_worker) = provider_updates.into_parts();
-        let local_ui = self.local_ui(self.active_local);
-        let active_local = self.active_local;
-        let pending_provider_switch = self.pending_provider_switch;
+        let (provider_receiver, provider_stop, provider_worker) =
+            self.provider.subscribe_ui_updates()?.into_parts();
+        let (local_ui, active_local, pending_provider_switch) =
+            (self.local_ui(self.active_local), self.active_local, self.pending_provider_switch);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
-        let (sender, receiver) = mpsc::sync_channel(8);
+        let (sender, receiver) = crossbeam_channel::bounded(8);
+        let (cancel_tx, cancel_rx) = crossbeam_channel::bounded::<()>(0);
         let worker =
             std::thread::Builder::new().name("machine-local-overlay".into()).spawn(move || {
                 while !worker_stop.load(Ordering::Acquire) {
-                    match provider_receiver.recv_timeout(Duration::from_millis(250)) {
-                        Ok(update) => {
-                            let update = match update {
-                                MachineUpdate::Ui(ui) => MachineUpdate::Ui(Box::new(
-                                    merge_local_machine_ui_for_provider_switch(
-                                        *ui,
-                                        &local_ui,
-                                        active_local,
-                                        pending_provider_switch,
-                                    ),
-                                )),
-                                MachineUpdate::DurableNotice(notice) => {
-                                    MachineUpdate::DurableNotice(notice)
-                                }
-                                MachineUpdate::ConnectionProgress { machine_id, latest } => {
-                                    MachineUpdate::ConnectionProgress { machine_id, latest }
-                                }
-                            };
-                            if sender.send(update).is_err() {
-                                break;
-                            }
+                    let update = crossbeam_channel::select_biased! {
+                        recv(cancel_rx) -> _ => break,
+                        recv(provider_receiver) -> res => match res {
+                            Ok(u) => u,
+                            Err(_) => break,
+                        },
+                    };
+                    let update = match update {
+                        MachineUpdate::Ui(ui) => {
+                            MachineUpdate::Ui(Box::new(merge_local_machine_ui_for_provider_switch(
+                                *ui,
+                                &local_ui,
+                                active_local,
+                                pending_provider_switch,
+                            )))
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        other => other,
+                    };
+                    if sender.send(update).is_err() {
+                        break;
                     }
                 }
                 provider_stop.store(true, Ordering::Release);
                 drop(provider_receiver);
                 let _ = provider_worker.join();
             })?;
-        Ok(MachineUpdateStream::new(receiver, stop, worker))
+        Ok(MachineUpdateStream::new(receiver, stop, worker).with_on_stop(move || drop(cancel_tx)))
     }
 
     fn close(&mut self) {

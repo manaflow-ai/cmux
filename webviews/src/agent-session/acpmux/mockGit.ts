@@ -119,13 +119,35 @@ export function mockGitStatus(sessionId: string) {
   };
 }
 
+export const MAX_MOCK_GIT_REPOS = 64;
+export const MAX_MOCK_GIT_REPLIES = 256;
 /// Each session's HEAD and how far it is ahead of origin/main, as the mock's commits and pushes
 /// leave them; and each key's first result, so a retry replays it as the session host does.
 const repos = new Map<string, { head: string; ahead: number; made: number }>();
 const replies = new Map<string, unknown>();
+
+export function mockGitCacheSizesForTest(): { repos: number; replies: number } {
+  return { repos: repos.size, replies: replies.size };
+}
+
+export function resetMockGitCachesForTest(): void {
+  repos.clear();
+  replies.clear();
+}
+
 const repo = (sessionId: string) => {
-  let state = repos.get(sessionId);
-  if (!state) repos.set(sessionId, (state = { head: "4be1c2e9a0f1b2c3d4e5f60718293a4b5c6d7e8f", ahead: 1, made: 0 }));
+  const existing = repos.get(sessionId);
+  if (existing) {
+    repos.delete(sessionId);
+    repos.set(sessionId, existing);
+    return existing;
+  }
+  if (repos.size >= MAX_MOCK_GIT_REPOS) {
+    const oldest = repos.keys().next().value;
+    if (oldest !== undefined) repos.delete(oldest);
+  }
+  const state = { head: "4be1c2e9a0f1b2c3d4e5f60718293a4b5c6d7e8f", ahead: 1, made: 0 };
+  repos.set(sessionId, state);
   return state;
 };
 
@@ -140,8 +162,16 @@ function refused(operation: string, reason: string, output?: string) {
 function keyed(sessionId: string, key: unknown, run: () => unknown) {
   const id = `${sessionId}\u0000${String(key)}`;
   const first = replies.get(id);
-  if (first) return { ...(first as object), replayed: true };
+  if (first) {
+    replies.delete(id);
+    replies.set(id, first);
+    return { ...(first as object), replayed: true };
+  }
   const result = run();
+  if (replies.size >= MAX_MOCK_GIT_REPLIES) {
+    const oldest = replies.keys().next().value;
+    if (oldest !== undefined) replies.delete(oldest);
+  }
   replies.set(id, result);
   return result;
 }

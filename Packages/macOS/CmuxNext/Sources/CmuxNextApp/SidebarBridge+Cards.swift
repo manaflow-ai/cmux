@@ -1,7 +1,7 @@
 import CmuxNextCompat
 import Foundation
 import CmuxNextActions
-import CmuxNextAgentLanes
+import CmuxNextAgentLanes; import CmuxNextAgentPane
 import CmuxNextDaemonService
 import CmuxNextNowPlaying
 import CmuxNextPages
@@ -14,7 +14,7 @@ extension SidebarBridge {
     func observeCards() {
         cardsObservation?.cancel()
         let requests = services.cache.pageRequests
-        let nowPlaying = model.followNowPlaying(requests.sidebarSources, dismissal: requests.nowPlayingCard, settings: { [weak services] in services?.settings }, registry: services.registry)
+        let nowPlaying = model.followNowPlaying(requests.sidebarSources, dismissal: requests.nowPlayingCard, settings: { [weak services] in services?.settings }, registry: services.registry, player: .agentPane(.shared))
         // The Priority view (`sidebar.priorityView.*`) ends with the cards.
         let priority = SidebarPriorityFeed(services: services).start(container.sidebarView, approvals: SidebarApprovals(environment: QuitAgents.environment(services)))
         let updateButton = SidebarCardFeed.followAvailableUpdate(container.sidebarView, updater: services.updater)
@@ -24,13 +24,14 @@ extension SidebarBridge {
     }
 }
 
-/// The bottom-left cards: the staged update card (UPDATE-CARD), the "cmux
-/// Updated!" card and the shared notice card for every message to the user
-/// (the update status, the test-feed notice, announcements, the "Did you
-/// know" tip; What's New is the sidebar's top item). Card actions go back
-/// to their owners.
-@MainActor
-enum SidebarCardFeed {
+extension NewTabNowPlayingPlayer {
+    static func agentPaneTrack(_ t: NewTabNowPlayingTrack) -> AgentPaneNowPlaying.Track {
+        .init(title: t.title, artist: t.artist, artwork: t.artwork, isPlaying: t.isPlaying, position: t.position, duration: t.duration, rate: t.rate, positionDate: t.positionDate, canPrevious: t.canPrevious, canNext: t.canNext, labels: t.labels, source: t.source)
+    }
+    static func agentPane(_ player: AgentPaneNowPlaying) -> NewTabNowPlayingPlayer { NewTabNowPlayingPlayer(setTrack: { [weak player] t in player?.track = t.map(agentPaneTrack) }, setOnCommand: { [weak player] handler in player?.onCommand = { cmd in switch cmd { case .playPause: handler(.playPause); case .previous: handler(.previous); case .next: handler(.next); case .seek(let s): handler(.seek(s)); case .open: handler(.open); case .show(let on): handler(.show(on)); case .settings: handler(.settings) } } }) }
+}
+/// Bottom-left cards (UPDATE-CARD, Updated!, notice/tip; What's New is the top item). Actions go back to their owners.
+@MainActor enum SidebarCardFeed {
     static let updateCardID = "update"
     /// Tip notices are `tip:<tip id>`; their one button is `try`, their x's menu `UpdaterService.tipMenu`.
     static let tipPrefix = "tip:"

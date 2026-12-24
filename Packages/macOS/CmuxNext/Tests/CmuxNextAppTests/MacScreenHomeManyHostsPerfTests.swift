@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDevices
 @testable import CmuxNextDesign
 @testable import CmuxNextMacScreen
+import CmuxNextTestSupport
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -11,7 +12,7 @@ import Testing
 /// acpmux lists ~137 machines): one full build, a presence storm (one host changes per turn, 150 turns) and a
 /// permission-reply storm (one host's permission list lands per turn, 150 turns, as `readPermissions` read them
 /// one by one). Each prints `MACSCREEN_PERF` lines (ms) and bounds the worst main-thread block.
-@MainActor @Suite(.serialized) struct MacScreenHomeManyHostsPerfTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct MacScreenHomeManyHostsPerfTests {
     static let count = 150
 
     static func hubDevices(_ n: Int = count) -> [HubDevice] {

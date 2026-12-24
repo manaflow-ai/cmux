@@ -1,5 +1,5 @@
-import Foundation
-import WebRTC
+public import Foundation
+public import WebRTC
 
 /// One peer connection with one ordered, reliable data channel (`rfb`) that
 /// carries the RFB byte stream. The viewer offers and opens the channel; the

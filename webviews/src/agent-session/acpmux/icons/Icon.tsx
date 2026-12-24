@@ -8,7 +8,22 @@ import type { IconLayer } from "./types";
 /// Drawn when neither the icon nor the pack's icon.missing exists: a dashed square.
 const PLACEHOLDER: IconLayer[] = [{ d: "M5 5L19 5L19 19L5 19Z", op: "stroke", w: 1.5, dash: [2, 2] }];
 
+const MAX_WARNED_ICONS = 256;
 const warned = new Set<string>();
+
+function recordMissingIconWarning(name: string): boolean {
+  if (warned.has(name)) {
+    warned.delete(name);
+    warned.add(name);
+    return false;
+  }
+  if (warned.size >= MAX_WARNED_ICONS) {
+    const oldest = warned.keys().next().value;
+    if (oldest !== undefined) warned.delete(oldest);
+  }
+  warned.add(name);
+  return true;
+}
 
 /// One cmux icon from the active pack, in the text color. Selected draws the Solid form; `row`
 /// crops the grid margin so the icon sits on a label line (size it with rowIconSize); `color`
@@ -44,8 +59,7 @@ export function Icon({
   const style = selected ? "solid" : "line";
   let layers = resolveIcon(pack, name, style, accent);
   if (!layers) {
-    if (!warned.has(name)) {
-      warned.add(name);
+    if (recordMissingIconWarning(name)) {
       console.warn(`cmux icon "${name}" is not in pack ${pack.id}`);
     }
     layers = resolveIcon(pack, MISSING_ICON, style, accent) ?? PLACEHOLDER;

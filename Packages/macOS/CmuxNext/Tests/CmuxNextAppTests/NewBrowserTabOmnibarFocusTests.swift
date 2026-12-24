@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextTerminal
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -12,7 +13,7 @@ import Testing
 /// can start typing into it, is still too long"). It used to take it only after the daemon's reply, a round trip later,
 /// and the keys typed meanwhile waited in the creation hold. Every key typed right after the shortcut, and after the
 /// daemon's tab replaced the stand-in, lands in the omnibar, in order, none lost and none in the terminal.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
+@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"), .closesItsWindows)
 struct NewBrowserTabOmnibarFocusTests {
     private static let codes: [Character: UInt16] = ["q": 12, "w": 13, "z": 6, "j": 38, "k": 40, "v": 9]
 

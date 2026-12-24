@@ -18,7 +18,9 @@ use serde_json::Value;
 
 use super::{PathRole, argv, file_stem, role, whole};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record, read_head_tail};
+use memchr::memmem;
+
+use crate::lines::{OpenedSession, read_head_tail};
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::text::{prompt_text, title_field};
@@ -73,11 +75,14 @@ pub(super) fn read(
     if path.extension().is_some_and(|ext| ext == "json") {
         return whole(super::gemini::read_as(AdapterKind::QwenCode, path, stamp), stamp);
     }
-    let first = read_first_record(path)?;
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
-        let user = contains(line, br#""type":"user""#);
-        if !user && !contains(line, br#""type":"assistant""#) {
+    let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
+    let first = session.first_record()?;
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let user_finder = memmem::Finder::new(br#""type":"user""#);
+    let assistant_finder = memmem::Finder::new(br#""type":"assistant""#);
+    let offset = session.fold_from(from, |line| {
+        let user = user_finder.find(line).is_some();
+        if !user && assistant_finder.find(line).is_none() {
             return;
         }
         let Ok(record) = serde_json::from_slice::<Value>(line) else { return };
@@ -99,7 +104,8 @@ pub(super) fn read(
     let field = |key: &str| first.and_then(|record| record.get(key)).and_then(Value::as_str);
     let session_id = field("sessionId").filter(|id| !id.is_empty()).map(str::to_owned);
     let Some(session_id) = session_id.or_else(|| file_stem(path)) else {
-        return Ok(FileRead { entry: None, state: FileState::folded(path, stamp, offset, tally) });
+        let state = session.folded_state(stamp, offset, tally);
+        return Ok(FileRead { entry: None, state });
     };
     let (title, title_source) = match custom_title(path) {
         Some(named) => (Some(named.0), Some(named.1)),
@@ -123,7 +129,8 @@ pub(super) fn read(
         resume: Resume::Argv { argv: argv(&["qwen", "--resume", &session_id]), cwd_needed: true },
         session_id,
     };
-    Ok(FileRead { entry: Some(entry), state: FileState::folded(path, stamp, offset, tally) })
+    let state = session.folded_state(stamp, offset, tally);
+    Ok(FileRead { entry: Some(entry), state })
 }
 
 /// `systemPayload.displayText` (what the user typed), else the text parts.

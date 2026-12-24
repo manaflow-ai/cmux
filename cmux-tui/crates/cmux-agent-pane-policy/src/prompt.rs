@@ -7,6 +7,7 @@
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -40,24 +41,94 @@ static VALUED: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     )
 });
 
-pub fn scrub(text: &str, prefix: bool) -> String {
-    let mut out: String =
-        if prefix { text.graphemes(true).take(SCRUB_WINDOW).collect() } else { text.to_owned() };
-    if out.is_empty() {
-        return out;
+#[inline]
+fn apply_replace<'a>(current: Cow<'a, str>, rule: &Regex, replacement: &str) -> Cow<'a, str> {
+    match current {
+        Cow::Borrowed(s) => rule.replace_all(s, replacement),
+        Cow::Owned(s) => match rule.replace_all(&s, replacement) {
+            Cow::Borrowed(_) => Cow::Owned(s),
+            Cow::Owned(replaced) => Cow::Owned(replaced),
+        },
     }
+}
+
+#[inline]
+fn apply_no_expand<'a>(current: Cow<'a, str>, rule: &Regex, replacement: &str) -> Cow<'a, str> {
+    match current {
+        Cow::Borrowed(s) => rule.replace_all(s, regex::NoExpand(replacement)),
+        Cow::Owned(s) => match rule.replace_all(&s, regex::NoExpand(replacement)) {
+            Cow::Borrowed(_) => Cow::Owned(s),
+            Cow::Owned(replaced) => Cow::Owned(replaced),
+        },
+    }
+}
+
+#[inline]
+fn whole_pattern_may_match(index: usize, text: &str) -> bool {
+    let bytes = text.as_bytes();
+    match index {
+        0 => text.contains("-----BEGIN "),
+        1 => text.contains("eyJ"),
+        2 => bytes.len() >= 19 && bytes.windows(3).any(|w| matches!(w, b"sk-" | b"pk-" | b"rk-")),
+        3 => {
+            bytes.len() >= 24
+                && bytes
+                    .windows(4)
+                    .any(|w| matches!(w, b"ghp_" | b"gho_" | b"ghs_" | b"ghu_" | b"ghr_"))
+        }
+        4 => text.contains("github_pat_"),
+        5 => text.contains("glpat-"),
+        6 => text.contains("xox"),
+        7 => bytes.len() >= 20 && bytes.windows(4).any(|w| matches!(w, b"AKIA" | b"ASIA")),
+        8 => text.contains("AIza"),
+        9 => text.contains("npm_"),
+        10 => bytes.contains(&b'@') && text.contains("://"),
+        _ => true,
+    }
+}
+
+#[inline]
+fn has_bearer_or_basic_hint(bytes: &[u8]) -> bool {
+    bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"basic") || w.eq_ignore_ascii_case(b"beare"))
+}
+
+pub fn scrub(text: &str, prefix: bool) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let slice = if !prefix || text.len() <= SCRUB_WINDOW {
+        text
+    } else if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        text.get(..SCRUB_WINDOW).unwrap_or(text)
+    } else {
+        match text.grapheme_indices(true).nth(SCRUB_WINDOW) {
+            Some((end, _)) => text.get(..end).unwrap_or(text),
+            None => text,
+        }
+    };
     let (Ok(whole), Ok(bearer), Ok(valued)) = (&*WHOLE, &*BEARER, &*VALUED) else {
         // A malformed pattern must never disclose the text it failed to scrub.
         return REDACTED.to_owned();
     };
-    for pattern in whole {
-        out = pattern.replace_all(&out, REDACTED).into_owned();
+    let mut out = Cow::Borrowed(slice);
+    for (index, pattern) in whole.iter().enumerate() {
+        if whole_pattern_may_match(index, out.as_ref()) {
+            out = apply_no_expand(out, pattern, REDACTED);
+        }
     }
-    out = bearer.replace_all(&out, "${1}[redacted]").into_owned();
-    valued.replace_all(&out, "${1}[redacted]").into_owned()
+    if has_bearer_or_basic_hint(out.as_bytes()) {
+        out = apply_replace(out, bearer, "${1}[redacted]");
+    }
+    if out.as_bytes().iter().any(|&b| b == b':' || b == b'=') {
+        out = apply_replace(out, valued, "${1}[redacted]");
+    }
+    out.into_owned()
 }
 
 pub fn visible(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let n = u32::from(c);
@@ -103,15 +174,32 @@ pub fn shown_command(value: Option<&Value>) -> Option<String> {
 }
 
 pub fn cut(text: &str, limit: usize) -> String {
-    if text.graphemes(true).count() <= limit {
+    if text.len() <= limit {
         return text.to_owned();
     }
     if limit == 0 {
         return String::new();
     }
-    let mut out: String = text.graphemes(true).take(limit.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    let keep = limit.saturating_sub(1);
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        let head = text.get(..keep).unwrap_or(text);
+        let mut out = String::with_capacity(head.len() + '…'.len_utf8());
+        out.push_str(head);
+        out.push('…');
+        return out;
+    }
+    let mut indices = text.grapheme_indices(true);
+    let cut_at = indices.nth(keep).map(|(idx, _)| idx);
+    // If there is a cluster past `limit` (i.e. at least `limit + 1` clusters), truncate.
+    if cut_at.is_some() && indices.next().is_some() {
+        let head = cut_at.and_then(|end| text.get(..end)).unwrap_or(text);
+        let mut out = String::with_capacity(head.len() + '…'.len_utf8());
+        out.push_str(head);
+        out.push('…');
+        out
+    } else {
+        text.to_owned()
+    }
 }
 
 pub fn input_summary(input: &Map<String, Value>) -> Option<Value> {
@@ -137,7 +225,7 @@ pub fn input_summary(input: &Map<String, Value>) -> Option<Value> {
             truncated = true;
         }
         let text = visible(&scrubbed);
-        if key.graphemes(true).count() > 40 || text.graphemes(true).count() > 200 {
+        if crate::page_request::graphemes(key) > 40 || crate::page_request::graphemes(&text) > 200 {
             truncated = true;
         }
         fields.insert(cut(&visible(key), 40), Value::String(cut(&text, 200)));

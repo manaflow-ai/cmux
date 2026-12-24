@@ -34,11 +34,8 @@ extension DaemonStore {
         return heard ?? reopenedWorkspace(id)
     }
 
-    /// The store key of the workspace whose public id is `id`. A miss of the index also reads each
-    /// workspace's resource id: one set on a workspace already listed changes no list a tracked read
-    /// of the index would observe. Only the reopen wait pays that walk: while it waits, and once
-    /// when it ends without hearing the workspace.
+    /// The store key of the workspace whose public id is `id`, in O(1) from the index's per-id cell.
     private func reopenedWorkspace(_ id: ResourceID) -> String? {
-        workspace(resourceID: id)?.id ?? workspaces.first { $0.resourceID == id }?.id
+        listedWorkspace(resourceID: id)?.id
     }
 }

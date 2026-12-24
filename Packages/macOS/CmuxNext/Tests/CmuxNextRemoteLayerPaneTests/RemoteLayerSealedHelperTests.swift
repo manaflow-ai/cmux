@@ -137,8 +137,7 @@ nonisolated struct RemoteLayerSealedHelperTests {
         sleep.arguments = ["30"]
         try sleep.run()
         defer {
-            sleep.terminate()
-            sleep.waitUntilExit()
+            sleep.endAndWait()
         }
         return try RemoteLayerCode.process(sleep.processIdentifier).get().sealed
     }

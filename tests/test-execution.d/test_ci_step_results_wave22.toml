@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave22.py"
+lane = "manual"
+reason = "Guards Step-Results Wave 22 transitive input closures on ios-matrix-protocol and r2-upload."

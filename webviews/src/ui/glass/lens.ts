@@ -12,6 +12,7 @@
 // requestAnimationFrame loop runs only after a scroll, resize, DOM change, transition or animation,
 // reads every rect in one pass (no layout writes), draws only when a rect changed, and stops after
 // STABLE_FRAMES unchanged frames.
+import { observeRootAttributes } from "../rootAttributeObserver";
 import { parseComputedColor, type RGBA } from "../../backdrop";
 import {
   BACKDROP_EVENT,
@@ -370,7 +371,6 @@ class GlassLens {
   private readonly observed = new Set<Element>();
   private resizeObserver: ResizeObserver | null = null;
   private readonly mutations: MutationObserver;
-  private readonly rootWatch: MutationObserver;
 
   private width = 0;
   private height = 0;
@@ -410,10 +410,9 @@ class GlassLens {
     this.reduceQuery?.addEventListener("change", this.reconcile);
     this.view.addEventListener(BACKDROP_EVENT, this.onBackdrop);
     this.view.addEventListener("cmux-theme", this.onTheme);
-    this.rootWatch = new MutationObserver(this.reconcile);
-    this.rootWatch.observe(this.root, {
-      attributes: true,
-      attributeFilter: [
+    observeRootAttributes(
+      doc,
+      [
         GLASS_ATTRIBUTE,
         NATIVE_GLASS_ATTRIBUTE,
         LIVE_BACKGROUND_ATTRIBUTE,
@@ -421,7 +420,8 @@ class GlassLens {
         "data-cmux-motion",
         "data-reduce-transparency",
       ],
-    });
+      this.reconcile,
+    );
     this.mutations = new MutationObserver(this.onMutations);
     this.reconcile();
   }

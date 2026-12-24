@@ -23,7 +23,6 @@
 //! transcript would outlive that retention for good.
 
 use super::*;
-use crate::no_panic::LockExt;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};

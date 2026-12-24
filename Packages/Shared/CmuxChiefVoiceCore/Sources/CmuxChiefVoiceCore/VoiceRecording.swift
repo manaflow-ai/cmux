@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Records the microphone into a file. The iOS adapter wraps `AVAudioRecorder`.
 public protocol VoiceRecording: Sendable {

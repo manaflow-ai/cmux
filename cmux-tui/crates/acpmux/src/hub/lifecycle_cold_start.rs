@@ -3,7 +3,6 @@
 //! `lifecycle.rs`).
 
 use super::*;
-use crate::no_panic::LockExt;
 
 impl Hub {
     /// Its starting harness while the start itself is not being polled: the start may hold the
@@ -422,7 +421,7 @@ impl Hub {
                 }
                 return Err(super::shutdown::shutting_down_error());
             }
-            *slot = Some(child.clone());
+            session.set_child(&mut slot, child.clone());
         }
         // A new harness runs none of the background subagents of one it replaced.
         self.end_background_subagents(session);

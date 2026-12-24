@@ -23,8 +23,15 @@ type ResizeHub = {
   observer: ResizeObserver;
   byTarget: Map<Element, Set<ListenerRecord>>;
   liveCounts: Map<ElementResizeListener | BatchResizeListener, number>;
+  deliveredTargets: Set<Element>;
   observingTarget: Element | null;
 };
+
+export interface SharedResizeObserverHandle {
+  observe(element: Element): void;
+  unobserve(element: Element): void;
+  disconnect(): void;
+}
 
 const hubs = new WeakMap<typeof ResizeObserver, ResizeHub>();
 
@@ -43,10 +50,12 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
   if (existing) return existing;
   const byTarget = new Map<Element, Set<ListenerRecord>>();
   const liveCounts = new Map<ElementResizeListener | BatchResizeListener, number>();
+  const deliveredTargets = new Set<Element>();
   const hub: ResizeHub = {
     observer: null as unknown as ResizeObserver,
     byTarget,
     liveCounts,
+    deliveredTargets,
     observingTarget: null,
   };
   hub.observer = new ctor((entries?: ResizeObserverEntry[]) => {
@@ -78,9 +87,13 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
 
     if (!entries || entries.length === 0) {
       if (hub.observingTarget !== null) {
+        deliveredTargets.add(hub.observingTarget);
         collect(byTarget.get(hub.observingTarget), undefined);
       } else {
-        for (const set of Array.from(byTarget.values())) collect(set, undefined);
+        for (const [target, set] of Array.from(byTarget.entries())) {
+          deliveredTargets.add(target);
+          collect(set, undefined);
+        }
       }
     } else {
       const latestByTarget = new Map<Element, ResizeObserverEntry>();
@@ -97,10 +110,14 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
       }
 
       for (const [target, entry] of latestByTarget) {
+        deliveredTargets.add(target);
         collect(byTarget.get(target), entry);
       }
       if (hasUntargeted) {
-        for (const set of Array.from(byTarget.values())) collect(set, untargetedEntry);
+        for (const [target, set] of Array.from(byTarget.entries())) {
+          deliveredTargets.add(target);
+          collect(set, untargetedEntry);
+        }
       }
     }
 
@@ -179,6 +196,7 @@ function subscribe(element: Element, rec: ListenerRecord): () => void {
       else hub.liveCounts.set(rec.fn, nextCount);
       if (set.size === 0) {
         hub.byTarget.delete(element);
+        hub.deliveredTargets.delete(element);
         if (hub.byTarget.size === 0) {
           hub.observer.disconnect();
           hubs.delete(ctor);
@@ -201,6 +219,7 @@ function subscribe(element: Element, rec: ListenerRecord): () => void {
     else hub.liveCounts.set(rec.fn, nextCount);
     if (current.size > 0) return;
     hub.byTarget.delete(element);
+    hub.deliveredTargets.delete(element);
     if (hub.byTarget.size === 0) {
       hub.observer.disconnect();
       hubs.delete(ctor);
@@ -246,6 +265,53 @@ export function observeElementsResize(
   return () => {
     for (let i = 0; i < stops.length; i += 1) stops[i]!();
   };
+}
+
+function createHandle(subscribeOne: (element: Element) => () => void): SharedResizeObserverHandle {
+  const stops = new Map<Element, () => void>();
+  return {
+    observe(element: Element) {
+      if (stops.has(element)) return;
+      stops.set(element, subscribeOne(element));
+    },
+    unobserve(element: Element) {
+      const stop = stops.get(element);
+      if (!stop) return;
+      stops.delete(element);
+      stop();
+    },
+    disconnect() {
+      for (const stop of stops.values()) stop();
+      stops.clear();
+    },
+  };
+}
+
+/**
+ * Creates a dynamic `observe`/`unobserve`/`disconnect` handle backed by the shared per-window
+ * ResizeObserver hub, invoking `listener` at most once per delivery batch across its observed elements.
+ */
+export function createSharedResizeObserver(listener: ElementResizeListener): SharedResizeObserverHandle {
+  return createHandle((element) => observeElementResize(element, listener));
+}
+
+/**
+ * Creates a dynamic `observe`/`unobserve`/`disconnect` handle backed by the shared per-window
+ * ResizeObserver hub, delivering all matching entries for its observed elements in a single batch.
+ */
+export function createSharedResizeBatchObserver(listener: BatchResizeListener): SharedResizeObserverHandle {
+  return createHandle((element) => observeElementResizeBatch(element, listener));
+}
+
+/**
+ * Whether the shared hub has already delivered at least one ResizeObserver notification for `element`.
+ * Useful for subscribers that ignore a target's initial observation: if `element` is already observed
+ * and has already delivered its initial entry, the next notification for it will be a real resize.
+ */
+export function hasDeliveredInitialResize(element: Element): boolean {
+  const ctor = resolveResizeObserverCtor(element);
+  if (!ctor) return false;
+  return hubs.get(ctor)?.deliveredTargets.has(element) ?? false;
 }
 
 /** Active target count for the shared hub behind `ctor`, for tests. */

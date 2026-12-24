@@ -21,6 +21,7 @@
 // The sentinels' IntersectionObservers (one above the mounted rows, one below a window opened around
 // a task) are the only observers here: each disconnects when it fires, once every row on its side is
 // mounted, and on unmount.
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { Button } from "../../../ui/Button";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
@@ -246,20 +247,21 @@ export function SubagentTranscript({
   // that reaches the newest row follows it from then on.
   useEffect(() => {
     const view = scroller.current;
-    if (!view || typeof IntersectionObserver === "undefined") return;
-    const observers: IntersectionObserver[] = [];
+    if (!view || !hasIntersectionObserver(view)) return;
+    const stops: Array<() => void> = [];
     const watch = (sentinel: HTMLElement | null, margin: string, grow: () => void) => {
       if (!sentinel) return;
-      const observer = new IntersectionObserver(
-        (entries) => {
-          if (!entries.some((entry) => entry.isIntersecting)) return;
-          observer.disconnect();
-          grow();
-        },
-        { root: view, rootMargin: margin },
+      stops.push(
+        observeElementIntersection(
+          sentinel,
+          (entry, stop) => {
+            if (!entry.isIntersecting) return;
+            stop();
+            grow();
+          },
+          { root: view, rootMargin: margin },
+        ),
       );
-      observer.observe(sentinel);
-      observers.push(observer);
     };
     // Each move keeps at most MOUNTED units: a window gained at one end unmounts as many at the other.
     if (first > 0)
@@ -292,7 +294,7 @@ export function SubagentTranscript({
             : { start: Math.max(first, end - MOUNTED), end },
         );
       });
-    return () => observers.forEach((observer) => observer.disconnect());
+    return () => stops.forEach((stop) => stop());
   }, [first, last, units.length, loadOlder]);
 
   return (
