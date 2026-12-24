@@ -21,6 +21,7 @@ use crate::agent_login::Cli;
 use crate::hub::Hub;
 
 /// The longest `grok whoami` may take before the row stays without an email.
+// timeout: best-effort background label lookup (`grok whoami`); past 10s the child is killed and Settings simply omits the email.
 pub(super) const WHOAMI_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most of `grok whoami`'s output read: its JSON is a few hundred bytes.
 const WHOAMI_LIMIT: u64 = 64 * 1024;
