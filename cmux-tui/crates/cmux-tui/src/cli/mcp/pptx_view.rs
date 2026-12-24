@@ -39,7 +39,7 @@ pub(super) const RENDERER_URL: &str = "https://cdn.jsdelivr.net/npm/@aiden0z/ppt
 pub(super) const RENDERER_SRI: &str =
     "sha384-nWoyDjq4Cw0UZP+rLW/OfUcTxM1HfIiso2fL4BsfcEe4QhM5WyJiUXCGfiUtHNV6";
 
-const PAGE: &str = include_str!("pptx_view.html");
+static PAGE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("pptx_view.html"));
 const DECK_TYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
 /// Whether `open` shows `path` through the deck viewer.
@@ -379,7 +379,8 @@ fn deck(path: &Path) -> Response {
 
 /// The page with the deck's name and the renderer pinned in.
 pub(super) fn viewer_html(name: &str) -> String {
-    PAGE.replace("{{TITLE}}", &escape(name))
+    PAGE.inflate()
+        .replace("{{TITLE}}", &escape(name))
         .replace("{{LIB_URL}}", RENDERER_URL)
         .replace("{{LIB_SRI}}", RENDERER_SRI)
 }

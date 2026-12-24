@@ -25,7 +25,7 @@ struct TurnStateFeedListFollowTests {
 
     @Test func aReconnectWithACursorSendsOneFollowAndNoListRead() throws {
         var follow = AgentListFollow()
-        guard case .initialized(let follows) = try message(["jsonrpc": "2.0", "id": 1, "result": [
+        guard case .initialized(let follows, _) = try message(["jsonrpc": "2.0", "id": 1, "result": [
             "_meta": ["acpmux": ["capabilities": ["memory-inbox-v1", AgentListFollow.capability]]],
         ]]) else { Issue.record("initialize is not read"); return }
         #expect(follows)
@@ -168,7 +168,7 @@ struct TurnStateFeedListFollowTests {
         follow.rewind(to: ("run-a", 10))
         #expect((follow.watchParams["afterSeq"] as? UInt64) == 10)
 
-        guard case .change(_, _, _, _, _, _, _, _, _, _, _, _, _, let listSeq, _) = try message([
+        guard case .change(_, _, _, _, _, _, _, _, _, _, _, _, _, let listSeq, _, _) = try message([
             "jsonrpc": "2.0", "method": "_acpmux/session_changed",
             "params": ["sessionId": "a", "kind": "status", "listSeq": 13, "session": summary("a", indicator: "working", title: "A")],
         ]) else { Issue.record("a push is not read"); return }
@@ -177,7 +177,7 @@ struct TurnStateFeedListFollowTests {
 
     @Test func anOlderDaemonIsReadAsBefore() throws {
         var follow = AgentListFollow()
-        guard case .initialized(let follows) = try message(["jsonrpc": "2.0", "id": 1, "result": ["_meta": ["acpmux": [:]]]]) else {
+        guard case .initialized(let follows, _) = try message(["jsonrpc": "2.0", "id": 1, "result": ["_meta": ["acpmux": [:]]]]) else {
             Issue.record("initialize is not read"); return
         }
         follow.follows = follows

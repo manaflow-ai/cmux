@@ -1,10 +1,12 @@
 import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextFocus
 @testable import CmuxNextPages
 import CmuxNextPagesTestSupport
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -18,7 +20,7 @@ import Testing
 /// stayed empty, and every later key kept by the router's type-ahead for a readiness the unfocused
 /// document never reports: 0 of 24 first keys kept. The hold now names its ready page, and a held
 /// key that types text goes into that page through its input bridge.
-@MainActor @Suite(.serialized, .inTreePagesOff)
+@MainActor @Suite(.serialized, .inTreePagesOff, .closesItsWindows)
 struct NewTabHoldTypesIntoItsOwnPageTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
@@ -30,10 +32,10 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         override func sendEvent(_ event: NSEvent) { if event.type == .keyDown { sent.append(event.characters ?? "") } }
     }
 
-    /// One workspace, two panes side by side, each with one tab.
+    /// One workspace, two panes side by side: one tab on the left; on the right the tab the pane shows at the opening and the one the hold opens.
     private static func tree() -> DaemonTree {
         let first = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1), title: "~")])
-        let second = PaneSnapshot(id: PaneID(rawValue: 2), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "~")])
+        let second = PaneSnapshot(id: PaneID(rawValue: 2), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "~"), TabSnapshot(surface: SurfaceID(rawValue: 3), title: "~")])
         let layout: LayoutNode = .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(first.id), b: .leaf(second.id))
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: layout, panes: [first, second])
         var tree = DaemonTree(registryID: "s-local", workspaces: [
@@ -114,7 +116,8 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         if left.currentTabKey == nil { left.showSelected() }
         if right.currentTabKey == nil { right.showSelected() }
         let otherKey = try #require(left.currentTabKey, "the left pane shows no tab")
-        let ownKey = try #require(right.currentTabKey, "the right pane shows no tab")
+        let openingKey = try #require(right.currentTabKey, "the right pane shows no tab")
+        let ownKey = try #require(models[1].tabs.map(\.id).first { $0 != openingKey }, "the right pane has no second tab")
         keys = [otherKey, ownKey]
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -126,27 +129,36 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         // The right pane shows the page the hold opened.
         let (own, ownPage) = try await Self.chromiumNewTab(file)
         views = [other, own]
-        for (view, pane, key) in [(other, left, otherKey), (own, right, ownKey)] {
-            view.frame = pane.view.bounds
-            pane.view.addSubview(view)
+        for (view, key) in [(other, otherKey), (own, ownKey)] {
             services.agentTabs.views[key] = view
             services.agentTabs.newTabPages[key] = (AgentPaneNewTab(kind: .agent),
                                                    NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
+        }
+        // The opening's hold, as NewTabPage.open begins it: on the tab the pane shows at the key, before the page's tab
+        // shows. Only the field's readiness ends it here.
+        let router = services.keyRouter
+        let input = router.newTabInputCoordinator
+        input.holdLimit = .seconds(600)
+        input.scheduleDeadline = { _, _ in Task {} }
+        let token = try #require(input.begin(for: right))
+        right.select(StripTabID(ownKey))
+        for _ in 0..<100 where right.currentTabKey != ownKey { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(right.currentTabKey == ownKey, "the right pane never showed the tab the hold opened: \(right.currentTabKey ?? "none")")
+        for (view, pane) in [(other, left), (own, right)] {
+            view.frame = pane.view.bounds
+            pane.view.addSubview(view)
             try #require(view.window === window && !view.isHiddenOrHasHiddenAncestor, "a page is not shown in the window")
         }
         let otherContent = otherPage.contentView
         otherWindow.setFrame(window.convertToScreen(otherContent.convert(otherContent.bounds, to: nil)), display: false)
         window.addChildWindow(otherWindow, ordered: .above)
 
-        // The opening's hold, as NewTabPage.open begins it: only the field's readiness ends it here.
-        let router = services.keyRouter
-        let input = router.newTabInputCoordinator
-        input.holdLimit = .seconds(600)
-        input.scheduleDeadline = { _, _ in Task {} }
-        let token = try #require(input.begin(for: right))
         input.didShow(in: window)
         let typed = [try Self.key("/", keyCode: 44, in: window), try Self.key("h", keyCode: 4, in: window), try Self.key("i", keyCode: 34, in: window)]
-        for event in typed { #expect(router.interceptKeyDown(event, in: window), "the hold did not take \(event.characters ?? "")") }
+        for event in typed {
+            let took = router.interceptKeyDown(event, in: window) // not in the macro: a failure there prints the whole router, 58 MB
+            #expect(took, "the hold did not take \(event.characters ?? ""): \(input.log)")
+        }
 
         // The opened page's field reports ready: the held keys go into that page.
         input.acknowledge(token, in: window)

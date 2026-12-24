@@ -29,6 +29,7 @@ public struct TabUserIcon {
 /// Drawn emoji and known symbol names, cached (a tab strip snapshot runs on
 /// every model change, so neither is recomputed per snapshot).
 final class TabUserIconImages {
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
     static let shared = TabUserIconImages()
     private var emoji: [String: TabImage] = [:]
     private var symbols: [String: Bool] = [:]
@@ -53,7 +54,7 @@ final class TabUserIconImages {
 
     /// `text` in the system emoji font, centered on a clear square of `pixels`.
     static func draw(_ text: String, pixels: Int) -> CGImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = srgbSpace,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let side = CGFloat(pixels)

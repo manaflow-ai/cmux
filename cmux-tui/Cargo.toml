@@ -558,7 +558,7 @@ cmux-cloud-api = { path = "crates/cmux-cloud-api" }
 cmux-cloud-environment = { path = "crates/cmux-cloud-environment" }
 cmux-unix-socket = { path = "crates/cmux-unix-socket" }
 cmux-panic-log = { path = "crates/cmux-panic-log" }
-cmux-agent-pane-policy = { path = "crates/cmux-agent-pane-policy" }
+cmux-agent-pane-policy = { path = "crates/cmux-agent-pane-policy", features = ["packed"] }
 cmux-daemon-conn-core = { path = "crates/cmux-daemon-conn-core" }
 acpmux-hot = { path = "crates/acpmux-hot" }
 cmux-chat-index = { path = "crates/cmux-chat-index" }

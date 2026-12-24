@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextAgentPane
+@testable import CmuxNextApp
 @testable import CmuxNextNowPlaying
 import CmuxNextSidebar
 import Foundation
@@ -296,7 +297,7 @@ import Testing
                                         otherApps: { otherApps.on })
         let model = SidebarModel()
         let page = AgentPaneNowPlaying()
-        let feed = model.followNowPlaying(sources, enabled: { true }, onNewTab: { true }, player: page)
+        let feed = model.followNowPlaying(sources, enabled: { true }, onNewTab: { true }, player: .agentPane(page))
         defer { feed.cancel() }
         try await Task.sleep(for: .milliseconds(100))
         #expect(adapter.starts == 0, "macOS Now Playing was read while other apps are off")

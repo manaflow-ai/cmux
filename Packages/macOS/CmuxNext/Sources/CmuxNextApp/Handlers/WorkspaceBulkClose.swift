@@ -128,8 +128,8 @@ enum WorkspaceBulkClose {
         } else {
             WorkspaceClose.close(members)
         }
-        // task-owner: one cleanup per group, bounded by `GroupCloseCleanup.settleLimit` and its delete
-        for cleanup in cleanups { Task { @MainActor in await cleanup.run() } }
+        // task-owner: one batch for this close's group cleanups, each bounded by `GroupCloseCleanup.settleLimit` and its delete
+        if !cleanups.isEmpty { Task { await GroupCloseCleanup.runAll(cleanups) } }
         guard invocation.origin == .user, members.count > 1, let window else { return }
         WorkspaceGroupClose.offerUndo("workspaces-closed", closedToast(members.count), groups: groups, after: seen, in: window, services,
                                       cleanups: cleanups)

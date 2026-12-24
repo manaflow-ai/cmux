@@ -37,7 +37,7 @@ cmux-config = { path = "../cmux-config" }
 # The Mac Home, chat list and Chief rules (src/home.rs: cmux-home-rules' ops).
 cmux-home-rules = { path = "../cmux-home-rules" }
 # The agent pane relay policy (src/ffi.rs: one check per page frame).
-cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy" }
+cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy", features = ["packed"] }
 # Predictive local echo for a terminal on another machine (cmux-terminal-prediction src/ffi.rs).
 cmux-terminal-prediction = { path = "../cmux-terminal-prediction" }
 # The typed address-bar policy: what the omnibox and New Tab field load or search

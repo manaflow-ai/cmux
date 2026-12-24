@@ -4,6 +4,7 @@
 // metrics (12px on 20px lines), so its height is final as it grows; when it closes, Pierre renders
 // it once underneath, and the highlighted card fades in over the plain one only after Pierre has
 // painted its lines. Same metrics, so nothing moves; only the colors arrive.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { CodeHeader } from "./CodeHeader";
@@ -215,13 +216,10 @@ function CodeHandoffFade({ code, lang, actions, artifactIdentity, artifactRevisi
   // its animationend event. Finish when the setting turns off mid-fade (the root's
   // data-agent-motion changes), so the plain card does not stay mounted under the highlighted one.
   useEffect(() => {
-    if (stage !== "fading" || typeof MutationObserver === "undefined") return;
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => {
+    if (stage !== "fading") return;
+    return observeRootAttributes(document, ["data-agent-motion"], () => {
       if (isAgentMotionOff()) setStage("done");
     });
-    observer.observe(root, { attributes: true, attributeFilter: ["data-agent-motion"] });
-    return () => observer.disconnect();
   }, [stage]);
   return (
     <div ref={ref} className={`cv-code-handoff is-${stage}`}>

@@ -49,6 +49,7 @@ final class BrowserCookieImportCard: NSView {
     private let reduceTransparency: ReduceTransparency
     /// The height of the last layout, so a new one tells the chrome.
     private var laidOutHeight: CGFloat = 0
+    private var shadowPathCache = ShadowPathCache()
 
     /// - Parameters:
     ///   - toastCenter: Whose toasts' glass the card draws on (the app's; tests pass their own).
@@ -221,9 +222,7 @@ final class BrowserCookieImportCard: NSView {
         // new height, which the chrome places again.
         if laidOutHeight > 0, bounds.height != laidOutHeight { RunLoop.main.perform { [weak self] in self?.onResize?() } }
         laidOutHeight = bounds.height
-        // CoreGraphics refuses a corner wider than half the rect.
-        let radius = min(Self.outerRadius, min(bounds.width, bounds.height) / 2)
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: Self.outerRadius) }
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

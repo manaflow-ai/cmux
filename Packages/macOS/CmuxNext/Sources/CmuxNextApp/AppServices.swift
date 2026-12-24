@@ -220,7 +220,7 @@ final class AppServices {
                                                                  activeWindow: { [weak self] in self?.windows.active?.window })
     private(set) lazy var updateSheet: UpdateSheetController = UpdateSheetController(source: UpdateSheetModel(service: updater, openLink: { LinkRouter.shared.open($0) }))  // first read in init (no IUO)
     /// cmux.json controller; set by `AppDelegate` once it starts. Agent tabs made before it (by launch's action bindings) follow it from here.
-    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(local: machines.local, waitForSettings: { await settings.waitForLoad(atLeast: 1) }, isEnabled: { settings.snapshot.sessions.publishesCloudReplica }, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) } } }
+    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(replicaConnection: { [weak local = machines.local] in guard let local, local.supports(DaemonCapability.cloudHostReplica.rawValue), let conn = local.connection else { return nil }; let c = CloudHostReplicaClient(conn); return (CloudHostReplicaClientHandle(id: ObjectIdentifier(conn), status: { let s = try await c.status(); return CloudHostReplicaStatus(state: s.state, purgePending: s.purgePending) }, set: { _ = try await c.set(CloudHostReplicaSetRequest(apiBaseURL: $0.apiBaseURL, installToken: $0.installToken, expiresAt: $0.expiresAt, clientVersion: $0.clientVersion, hostName: $0.hostName)) }, clear: { _ = try await c.clear(purge: $0) }), local.identity?.pid) }, waitForSettings: { await settings.waitForLoad(atLeast: 1) }, isEnabled: { settings.snapshot.sessions.publishesCloudReplica }, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) } } }
     /// Writes the palette shortcut recorder's edits (the recorder holds it weakly).
     var paletteShortcutEditor: PaletteShortcutEditor?
     /// Where Chromium comes from: embedded, or downloaded on first use (bundle-size-DESIGN.md section 6).
@@ -321,9 +321,9 @@ final class AppServices {
     private(set) lazy var computerUsePreviews: ComputerUsePreviewRouter = makeComputerUsePreviews()
 
     private func makeComputerUsePreviews() -> ComputerUsePreviewRouter {
-        let router = ComputerUsePreviewRouter(chat: { [weak self] chat in
-            guard let tabs = self?.agentTabs else { return nil }
-            return tabs.views.entries.first { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat }?.value
+        let router = ComputerUsePreviewRouter(showChat: { [weak self] chat, card, onAction in
+            guard let tabs = self?.agentTabs, let view = tabs.views.entries.first(where: { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat })?.value else { return false }
+            AppComputerUseFocus.showPreview(card, on: view, onAction: onAction); return true
         }, terminal: { [weak self] id in
             guard let self, let tab = daemon.store.tab(terminalResource: ResourceID(rawValue: id)) ?? daemon.store.tab(terminal: TerminalID(rawValue: id)),
                   let host = cache.existingTerminal(tab.id)?.session.view else { return nil }

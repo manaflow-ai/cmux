@@ -524,3 +524,26 @@ fn a_named_worktree_refuses_what_it_cannot_reuse() {
     assert!(e.contains("checked out in another worktree") && e.contains("elsewhere"), "{e}");
     assert!(ensure_worktree_under(&repo, "//", None, &home, None).is_err());
 }
+
+#[test]
+fn repo_lock_and_name_lock_release_unheld_entries_while_preserving_mutual_exclusion() {
+    let base = std::env::temp_dir().join("cmux-worktree-weak-lock-test");
+    for i in 0..128usize {
+        let path = base.join(format!("repo-{i}"));
+        let first = repo_lock(&path);
+        let second = repo_lock(&path);
+        assert!(std::sync::Arc::ptr_eq(&first, &second), "active repo lock must be shared");
+        let weak = std::sync::Arc::downgrade(&first);
+        drop((first, second));
+        assert!(weak.upgrade().is_none(), "released repo lock must not stay strongly pinned");
+    }
+    for i in 0..128usize {
+        let path = base.join(format!("worktree-{i}"));
+        let first = name_lock(&path);
+        let second = name_lock(&path);
+        assert!(std::sync::Arc::ptr_eq(&first, &second), "active name lock must be shared");
+        let weak = std::sync::Arc::downgrade(&first);
+        drop((first, second));
+        assert!(weak.upgrade().is_none(), "released name lock must not stay strongly pinned");
+    }
+}

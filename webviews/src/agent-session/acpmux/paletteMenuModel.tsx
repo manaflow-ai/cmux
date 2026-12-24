@@ -26,6 +26,15 @@ export type PaletteSection = {
   verb?: string;
 };
 
+// Registry rows are actions the user opens from the palette. App commands are the one group whose
+// action is execution, so its highlighted-row hint says "Run" while the navigation groups say "Open".
+const PALETTE_RETURN_VERBS = {
+  tools: "Open",
+  apps: "Run",
+  sessions: "Open",
+  tabs: "Open",
+} as const;
+
 /** How the highlighted row says what Return will do before Return (Beyer's P3, pushed past New Tab's ↩):
  * nothing (today), the Return keycap alone, the keycap with a verb, or the keycap and verb with the
  * whole outcome and its target in a quiet line under the list. */
@@ -66,6 +75,7 @@ export function paletteSections(
                 section
               ] as Parameters<Translate>[0],
             ),
+            verb: PALETTE_RETURN_VERBS[section],
             choices: entries.map((entry) => ({
               id: entry.id,
               name: entry.name,

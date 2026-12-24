@@ -22,8 +22,6 @@ export const FRESHNESS_INTERVAL = 4000;
 export const UNFOCUSED_FRESHNESS_INTERVAL = 30_000;
 /** The baseline of a shown diff that was loaded from a session host without the read: no digits equal it. */
 const NO_DIGITS = "";
-/** Read at each use: the page can become hidden while a read is in flight. */
-const pageHidden = () => document.visibilityState === "hidden";
 
 /** Reads the fingerprint of the diff `shown` compares; undefined where the host can't say. */
 export function diffFingerprintReader(
@@ -205,7 +203,7 @@ export function useDiffFreshness(
           latest.current.onUnavailable?.(error.message);
           // An older session host has no timer that asks again: one runs until its machine answers.
           // Not in a page that was hidden while this read was in flight: the return asks again.
-          if (unsupported.current && !pageHidden())
+          if (unsupported.current && !isPageHidden())
             setRetryEvery(document.hasFocus() ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
         }
         // Other repository failures retry on the next check as before.
