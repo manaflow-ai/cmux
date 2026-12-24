@@ -5,6 +5,7 @@ import CmuxNextAppCore
 @testable import CmuxNextApp
 import CmuxNextBridge
 @testable import CmuxNextDaemon
+import CmuxNextDaemonService
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
@@ -483,11 +484,11 @@ struct ClassicMigrationTests {
             let made = try #require(try mac.readLedger().workspaces[ClassicTestHome.pinnedKey]?.nextWorkspace)
             let tab = try #require(store.workspace(id: made)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
             tab.applyState(nil, progress: nil, commandSinceMs: 1_000)
-            await daemon.closeUnusedWorkspace(made)
+            await UnusedWorkspaceClose.close(made, on: daemon)
             _ = try await daemon.appliedThroughSyncBarrier()
             #expect(store.workspace(id: made) != nil, "the workspace in use was closed")
             tab.applyState(nil, progress: nil)
-            await daemon.closeUnusedWorkspace(made)
+            await UnusedWorkspaceClose.close(made, on: daemon)
             _ = try await daemon.appliedThroughSyncBarrier()
             #expect(store.workspace(id: made) == nil, "the idle workspace stayed open")
         }

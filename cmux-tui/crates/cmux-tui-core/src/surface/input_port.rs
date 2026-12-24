@@ -47,6 +47,9 @@
 //!   while the writer waits for a reconnect: the connection that frame goes to is gone, and the replacement is
 //!   installed under the runtime lock that frame's writer may hold. The install ends the writer's wait at once.
 
+#[path = "input_turn.rs"]
+mod input_turn;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
@@ -335,7 +338,7 @@ pub(crate) struct InputPort {
     /// Recent identified sends for this terminal, shared by every surface placement.
     pub(crate) input_ids: crate::input_ids::InputIds,
     /// Orders a resume the daemon types with the clients' input.
-    pub(super) turn: super::input_turn::InputTurn,
+    pub(super) turn: input_turn::InputTurn,
 }
 
 /// A write the port took, whose result is still to come ([`InputPort::begin_write`]).

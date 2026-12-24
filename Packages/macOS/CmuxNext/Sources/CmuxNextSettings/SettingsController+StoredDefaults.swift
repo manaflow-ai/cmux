@@ -243,7 +243,7 @@ extension SettingsController {
         guard !marker.bool(forKey: Self.classicConfigImportedKey) else { return }
         let classic = classicURL ?? CmuxConfigFile.classicURL(environment: environment)
         let allEdits = try await file.missingClassicSettings(from: classic)
-        let edits = preserveNextSidebarRowDefaults ? allEdits.flatMap(Self.withoutRowDetailsTurnedOn) : allEdits
+        let edits = preserveNextSidebarRowDefaults ? allEdits.flatMap(ClassicRowDetails.withoutTurnedOn) : allEdits
         if !edits.isEmpty {
             _ = try await file.setUnset(edits)
             await reloadAfterWrite()
@@ -252,8 +252,14 @@ extension SettingsController {
         marker.set(true, forKey: Self.classicConfigImportedKey)
     }
 
+    /// The per-user marker for the confirmed Classic config import.
+    static let classicConfigImportedKey = "classicConfigImported.1"
+}
+
+/// The sidebar row details an update from Classic leaves to NEXT's own default.
+private enum ClassicRowDetails {
     /// The sidebar row details that are off in NEXT, under each name a Classic file can hold.
-    private static let rowDetails: Set<[String]> = [
+    private static let paths: Set<[String]> = [
         ["sidebar", "showBranchDirectory"], ["sidebar", "showPullRequests"], ["sidebar", "showPorts"],
         ["sidebar", "showWorkspaceDirectory"], ["sidebar", "workspaceRow", "directory"], ["sidebar", "workspaceRow", "branch"],
         ["sidebar", "workspaceRow", "pullRequest"], ["sidebar", "workspaceRow", "ports"],
@@ -261,13 +267,10 @@ extension SettingsController {
 
     /// `edit` without the row details Classic had on: after the update a row is its name, until the person turns a
     /// detail on. Off comes over. A missing `sidebar` arrives as one edit with the whole object, so it is split first.
-    private static func withoutRowDetailsTurnedOn(_ edit: (path: [String], value: JSONValue)) -> [(path: [String], value: JSONValue)] {
+    static func withoutTurnedOn(_ edit: (path: [String], value: JSONValue)) -> [(path: [String], value: JSONValue)] {
         if edit.path.first == "sidebar", case .object(let values) = edit.value, !values.isEmpty {
-            return values.flatMap { withoutRowDetailsTurnedOn((edit.path + [$0.key], $0.value)) }
+            return values.flatMap { withoutTurnedOn((edit.path + [$0.key], $0.value)) }
         }
-        return rowDetails.contains(edit.path) && edit.value == .bool(true) ? [] : [edit]
+        return paths.contains(edit.path) && edit.value == .bool(true) ? [] : [edit]
     }
-
-    /// The per-user marker for the confirmed Classic config import.
-    static let classicConfigImportedKey = "classicConfigImported.1"
 }

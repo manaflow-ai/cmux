@@ -72,8 +72,6 @@ mod hosted_stager;
 #[cfg(any(unix, windows))]
 pub(crate) mod input_port;
 #[cfg(any(unix, windows))]
-mod input_turn;
-#[cfg(any(unix, windows))]
 use hosted_stager::{HostedFrameStager, HostedTransition};
 pub(crate) use input_port::{InputReply, input_may_be_written};
 #[cfg(test)]

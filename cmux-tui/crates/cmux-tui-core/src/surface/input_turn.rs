@@ -9,8 +9,8 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use super::input::InputTaken;
-use super::*;
+use super::super::input::InputTaken;
+use super::super::*;
 
 /// How often a client's input started on this terminal.
 #[derive(Default)]

@@ -562,6 +562,9 @@ fn a_row_detail_classic_had_off_stays_off() {
     }
     let file = json!({"sidebar": {"workspaceRow": {"ports": true}}});
     for file in [json!({}), file] {
-        assert_eq!(preference_edits(&BTreeSet::new(), &file, &[own.clone()]).edits, vec![]);
+        assert_eq!(
+            preference_edits(&BTreeSet::new(), &file, std::slice::from_ref(&own)).edits,
+            vec![]
+        );
     }
 }
