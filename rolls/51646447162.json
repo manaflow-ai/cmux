@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51646447162",
+  "recorded_at": "2026-12-24T19:05:35Z",
+  "reason": "cmux-tui c7afd4408701 changes the image's cmux-tui (pinned 9dac596d46be)",
+  "dry_run": false,
+  "cmux_tui": "c7afd4408701b79e155d214c694d4a5e6ecb62f5",
+  "fixes": [
+    {
+      "sha": "c7afd4408701b79e155d214c694d4a5e6ecb62f5",
+      "mergedAt": "2026-12-24T18:24:39Z",
+      "subject": "perf(acpmux): pack HistoryFold completed turns as RawValue instead of Value BTreeMaps (#88508)"
+    },
+    {
+      "sha": "0f37dd779cf863326542d47c583620b5dca7a8e3",
+      "mergedAt": "2026-12-24T18:21:56Z",
+      "subject": "perf(chatmux-relay): eliminate 5s liveness poll and 15s socket-dir scan when idle (#88517)"
+    },
+    {
+      "sha": "9d9644b4665fc77208aba725adf1a4201f1b3324",
+      "mergedAt": "2026-12-24T18:21:01Z",
+      "subject": "perf(cmux-error-journal): zero-alloc Cow pipelines, byte pre-filters, and O(N) redaction/log parsing (wave 2) (#88515)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T19:05:35Z",
+    "snapshot_id": "sh-ea89d507c0254e839ad0ca99881153ef",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51646447162): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c554512c6f5c67c1e919f7f9c8220e642b023a2d",
+    "image": "cloud-native-auto-c7afd440-51646447162-1",
+    "revision": "ci-51646447162-1",
+    "at": "2026-12-24T19:05:35Z"
+  },
+  "rolled_back": false
+}
