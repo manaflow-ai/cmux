@@ -349,10 +349,10 @@ public final class BrowserChromeView: NSView {
             contentContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         pageBars.onCloseFind = { [weak self] in self?.hideFindBar() }
-        // Re-read when an observed token changes (the flush corner's value among them).
+        // Re-read when an observed token changes (the flush corner's value among them). `render()` alone syncs the site's
+        // color: read here, the tab's state would repaint the whole toolbar on every title and history change.
         density.update { [weak self] in
             guard let self else { return }
-            syncToolbarChromeTheme(animated: false)
             updateColors()
             // A New Tab page places its hosted omnibar row from `toolbarRowHeight`, so ask it to re-lay out on density changes.
             (superview as? NewTabOmnibarRow)?.superview?.needsLayout = true
