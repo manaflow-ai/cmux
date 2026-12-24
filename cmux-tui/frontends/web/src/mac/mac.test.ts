@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { paneAddress, phaseOf } from "./chatFrame";
 import { foldChat, mergeRecords, type ChatRecord } from "./chatLog";
-import { controlByte, isTerminalReply, keyBytes } from "./keys";
+import { controlByte, macKeyBytes } from "./keys";
 import { paneTheme } from "./paneTheme";
 import type { MacRow, MacWorkspace } from "./session";
 import { goTo, locate, pickPane, pickScreen, pickTab, visibleRows, type Picks } from "./view";
@@ -16,22 +16,13 @@ const key = (name: string, extra = {}) => ({
 });
 
 describe("keys", () => {
-  it("encodes special keys and leaves text to the field", () => {
-    expect(keyBytes(key("Enter"))).toBe("\r");
-    expect(keyBytes(key("Backspace"))).toBe("\x7f");
-    expect(keyBytes(key("c", { ctrlKey: true }))).toBe("\x03");
-    expect(keyBytes(key("ArrowUp"))).toBe("\x1b[A");
-    expect(keyBytes(key("ArrowUp"), true)).toBe("\x1bOA");
-    expect(keyBytes(key("ArrowUp", { shiftKey: true }), true)).toBe("\x1b[1;2A");
-    expect(keyBytes(key("a"))).toBeNull();
-    expect(keyBytes(key("v", { metaKey: true }))).toBeNull();
+  it("keeps the keys that cmux itself encodes", () => {
+    expect(macKeyBytes(key("Enter", { shiftKey: true }))).toBe("\x1b\r");
+    expect(macKeyBytes(key("Backspace", { metaKey: true }))).toBe("\x15");
+    for (const other of [key("Enter"), key("a"), key("v", { metaKey: true }), key("c", { ctrlKey: true })])
+      expect(macKeyBytes(other)).toBeNull();
+    expect(controlByte("c")).toBe("\x03");
     expect(controlByte("hello")).toBeNull();
-  });
-  it("keeps terminal replies back but not typed keys", () => {
-    for (const reply of ["\x1b[?62;22c", "\x1b[12;4R", "\x1b[0n", "\x1b]11;rgb:27/28/22\x07"])
-      expect(isTerminalReply(reply)).toBe(true);
-    for (const typed of ["\x1b", "\x1b[A", "\x1bOA", "\x1b[Z", "a", "\x1b[1;2A", "\x1b[<64;3;4M"])
-      expect(isTerminalReply(typed)).toBe(false);
   });
 });
 
