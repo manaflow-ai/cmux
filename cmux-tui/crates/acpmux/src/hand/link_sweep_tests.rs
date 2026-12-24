@@ -68,3 +68,84 @@ fn sleep_watch_ignores_keepalive_cadence_and_detects_suspend_gap() {
     let resumed = watch.check_at(wall2.saturating_add(55_000), t3);
     assert!(resumed.is_some(), "wall-ahead-of-monotonic gap >= 10 s must trigger resume");
 }
+
+fn test_hand_config() -> Arc<HandConfig> {
+    Arc::new(HandConfig {
+        api: "https://example.invalid".into(),
+        hand: "hand_test".into(),
+        key: "secret".into(),
+        profile: super::super::config::Profile::Mac,
+        roots: Vec::new(),
+        allow: Vec::new(),
+        agent_policy: "ask".into(),
+    })
+}
+
+/// Unsent `res` and `approve` replies are stashed in `pending_out` outside the bounded channel
+/// so a full outbound event queue can never drop them across a wake/reconnect.
+#[test]
+fn stash_reply_preserves_res_and_approve_and_ignores_events() {
+    let mut pending = None;
+    stash_reply(&mut pending, json!({ "t": "event", "session": "s1", "seq": 1 }));
+    assert!(pending.is_none(), "event frames should not be stashed in pending_out");
+
+    let res = json!({ "t": "res", "id": "r1", "ok": true, "value": {} });
+    stash_reply(&mut pending, res.clone());
+    assert_eq!(pending, Some(res));
+
+    pending = None;
+    let approve = json!({ "t": "approve", "id": "a1", "req": "r2", "summary": {} });
+    stash_reply(&mut pending, approve.clone());
+    assert_eq!(pending, Some(approve));
+}
+
+/// A buffered `approval` frame read right after a suspend jump still reaches its waiter before
+/// `serve` reconnects with `Ended::Resumed`.
+#[test]
+fn incoming_approval_is_dispatched_before_resume_reconnect() {
+    let cfg = test_hand_config();
+    let agents = Agents::default();
+    let (out_tx, _out_rx) = mpsc::channel(1);
+    let approvals: Approvals = Arc::default();
+    let (tx, mut rx) = oneshot::channel();
+    approvals.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert("a1".into(), tx);
+    let mut last_pong = tokio::time::Instant::now();
+
+    let frame = Ws::Text(json!({ "t": "approval", "id": "a1", "allow": true }).to_string().into());
+    let action = handle_ws_message(
+        &cfg,
+        &agents,
+        &out_tx,
+        &approvals,
+        &mut last_pong,
+        Some(Ok(frame)),
+        true,
+    );
+    assert!(matches!(action, IncomingAction::End(Ended::Resumed)));
+    assert_eq!(rx.try_recv(), Ok(true), "buffered approval must reach waiter before reconnect");
+}
+
+/// A revoked close frame (`4401`/`4403`) read right after a suspend jump still returns
+/// `Ended::Revoked` rather than being masked as `Ended::Resumed`.
+#[test]
+fn revoked_close_is_not_masked_by_resume() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+
+    let cfg = test_hand_config();
+    let agents = Agents::default();
+    let (out_tx, _out_rx) = mpsc::channel(1);
+    let approvals: Approvals = Arc::default();
+    let mut last_pong = tokio::time::Instant::now();
+
+    let close = Ws::Close(Some(CloseFrame { code: 4401.into(), reason: "revoked".into() }));
+    let action = handle_ws_message(
+        &cfg,
+        &agents,
+        &out_tx,
+        &approvals,
+        &mut last_pong,
+        Some(Ok(close)),
+        true,
+    );
+    assert!(matches!(action, IncomingAction::End(Ended::Revoked(4401))));
+}

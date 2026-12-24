@@ -68,7 +68,8 @@ pub async fn run(cfg: HandConfig) -> Result<()> {
     let cfg = Arc::new(cfg);
     let agents = Agents::default();
     // Outbound frames survive a reconnect: events queue here while offline.
-    let (out_tx, mut out_rx) = mpsc::channel::<Value>(4096);
+    let (out_tx, out_rx) = mpsc::channel::<Value>(4096);
+    let mut outbox = Outbox { rx: out_rx, pending: None };
     // Pending owner approvals outlive a reconnect: the answer may come on the next socket.
     let approvals: Approvals = Arc::default();
     // The hand's agents run on its own keyed acpmux daemon (daemon.rs), so its
@@ -84,7 +85,7 @@ pub async fn run(cfg: HandConfig) -> Result<()> {
         let mut connected = false;
         let ended = tokio::select! {
             why = fatal.raised() => anyhow::bail!("hand: {why}; exiting so it starts again"),
-            ended = serve(&cfg, &agents, &approvals, &out_tx, &mut out_rx, &mut network, &mut connected) => ended,
+            ended = serve(&cfg, &agents, &approvals, &out_tx, &mut outbox, &mut network, &mut connected) => ended,
         };
         let retry_on_net = !matches!(ended, Err(Ended::Revoked(_)));
         // A link that came up starts the backoff again (a long-lived hand does not drift to the maximum).
@@ -226,6 +227,7 @@ fn single_instance() -> Result<std::fs::File> {
     Ok(file)
 }
 
+#[derive(Debug)]
 enum Ended {
     Revoked(u16),
     Failed(String),
@@ -240,12 +242,79 @@ fn suspend_jumped(watch: &mut crate::peer_link::SleepWatch) -> bool {
     watch.check().is_some()
 }
 
+struct Outbox {
+    rx: mpsc::Receiver<Value>,
+    /// Unsent `res`/`approve` pulled before a disconnect or suspend jump, kept outside the bounded
+    /// channel so a full event queue can never drop it across reconnects.
+    pending: Option<Value>,
+}
+
+/// Preserves an unsent `res` or `approve` frame across reconnect without depending on a free slot
+/// in the bounded outbound channel.
+fn stash_reply(pending_out: &mut Option<Value>, frame: Value) {
+    if matches!(frame.get("t").and_then(Value::as_str), Some("res" | "approve")) {
+        *pending_out = Some(frame);
+    }
+}
+
+#[derive(Debug)]
+enum IncomingAction {
+    Continue,
+    Reply(Ws),
+    End(Ended),
+}
+
+/// Processes one incoming websocket item before acting on a suspend jump so buffered approval
+/// answers still reach `on_frame` and `CLOSE_REVOKED` is never masked by `Ended::Resumed`.
+fn handle_ws_message(
+    cfg: &Arc<HandConfig>,
+    agents: &Agents,
+    out_tx: &mpsc::Sender<Value>,
+    approvals: &Approvals,
+    last_pong: &mut tokio::time::Instant,
+    msg: Option<Result<Ws, tokio_tungstenite::tungstenite::Error>>,
+    resumed: bool,
+) -> IncomingAction {
+    let fail = |why: String| {
+        IncomingAction::End(if resumed { Ended::Resumed } else { Ended::Failed(why) })
+    };
+    let finish =
+        if resumed { IncomingAction::End(Ended::Resumed) } else { IncomingAction::Continue };
+    match msg {
+        None => fail("socket closed".into()),
+        Some(Err(e)) => fail(e.to_string()),
+        Some(Ok(Ws::Close(c))) => {
+            let code = c.as_ref().map(|c| u16::from(c.code)).unwrap_or(1000);
+            if CLOSE_REVOKED.contains(&code) {
+                IncomingAction::End(Ended::Revoked(code))
+            } else {
+                fail(format!("closed {code}"))
+            }
+        }
+        Some(Ok(Ws::Ping(p))) => {
+            if resumed {
+                finish
+            } else {
+                IncomingAction::Reply(Ws::Pong(p))
+            }
+        }
+        Some(Ok(Ws::Text(t))) => {
+            *last_pong = tokio::time::Instant::now();
+            if t.as_str() != "pong" {
+                on_frame(cfg, agents, out_tx, approvals, t.as_str());
+            }
+            finish
+        }
+        Some(Ok(_)) => finish,
+    }
+}
+
 async fn serve(
     cfg: &Arc<HandConfig>,
     agents: &Agents,
     approvals: &Approvals,
     out_tx: &mpsc::Sender<Value>,
-    out_rx: &mut mpsc::Receiver<Value>,
+    outbox: &mut Outbox,
     network: &mut tokio::sync::watch::Receiver<u64>,
     connected: &mut bool,
 ) -> Result<(), Ended> {
@@ -293,6 +362,12 @@ async fn serve(
     // Keepalive: the Cloud answers "ping" with "pong" without waking its object;
     // no pong for KEEPALIVE_DEAD means the path is gone, so reconnect.
     *connected = true;
+    if let Some(frame) = outbox.pending.take()
+        && let Err(e) = sink.send(Ws::Text(frame.to_string().into())).await
+    {
+        outbox.pending = Some(frame);
+        return Err(Ended::Failed(e.to_string()));
+    }
     let mut keepalive = tokio::time::interval(KEEPALIVE);
     keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_pong = tokio::time::Instant::now();
@@ -321,38 +396,26 @@ async fn serve(
                     return Err(Ended::Failed(e.to_string()));
                 }
             }
-            frame = out_rx.recv() => {
+            frame = outbox.rx.recv() => {
                 let Some(frame) = frame else { return Ok(()) };
                 if suspend_jumped(&mut sleep_watch) {
-                    if matches!(frame.get("t").and_then(Value::as_str), Some("res" | "approve")) {
-                        let _ = out_tx.try_send(frame);
-                    }
+                    stash_reply(&mut outbox.pending, frame);
                     return Err(Ended::Resumed);
                 }
                 if let Err(e) = sink.send(Ws::Text(frame.to_string().into())).await {
                     // Keep the frame for the next connection when it is an answer.
-                    if frame["t"] == "res" || frame["t"] == "approve" { let _ = out_tx.try_send(frame); }
+                    stash_reply(&mut outbox.pending, frame);
                     return Err(Ended::Failed(e.to_string()));
                 }
             }
             msg = source.next() => {
-                if suspend_jumped(&mut sleep_watch) {
-                    return Err(Ended::Resumed);
-                }
-                match msg {
-                    None => return Err(Ended::Failed("socket closed".into())),
-                    Some(Err(e)) => return Err(Ended::Failed(e.to_string())),
-                    Some(Ok(Ws::Close(c))) => {
-                        let code = c.as_ref().map(|c| u16::from(c.code)).unwrap_or(1000);
-                        return if CLOSE_REVOKED.contains(&code) { Err(Ended::Revoked(code)) } else { Err(Ended::Failed(format!("closed {code}"))) };
+                let resumed = suspend_jumped(&mut sleep_watch);
+                match handle_ws_message(cfg, agents, out_tx, approvals, &mut last_pong, msg, resumed) {
+                    IncomingAction::Continue => {}
+                    IncomingAction::Reply(frame) => {
+                        let _ = sink.send(frame).await;
                     }
-                    Some(Ok(Ws::Ping(p))) => { let _ = sink.send(Ws::Pong(p)).await; }
-                    Some(Ok(Ws::Text(t))) if t.as_str() == "pong" => last_pong = tokio::time::Instant::now(),
-                    Some(Ok(Ws::Text(t))) => {
-                        last_pong = tokio::time::Instant::now();
-                        on_frame(cfg, agents, out_tx, approvals, t.as_str());
-                    }
-                    Some(Ok(_)) => {}
+                    IncomingAction::End(ended) => return Err(ended),
                 }
             }
         }
