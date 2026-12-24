@@ -128,6 +128,12 @@ def next_migration_dir(home: Path | None = None, bundle_id: str = STABLE_BUNDLE_
     return h / "Library" / "Application Support" / "cmux-next" / bundle_id / "classic-migration"
 
 
+def next_sidebar_snapshot_path(home: Path | None = None, bundle_id: str = STABLE_BUNDLE_ID) -> Path:
+    """cmux NEXT's saved sidebar: its presence alone marks a returning 2.0 user."""
+    h = home or Path.home()
+    return h / "Library" / "Application Support" / bundle_id / "sidebar-snapshot-v1.json"
+
+
 def next_config_path(home: Path | None = None) -> Path:
     h = home or Path.home()
     return h / ".config" / "cmux" / "cmux-next.json"
@@ -1319,20 +1325,43 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     return state
 
 
+V2_FIRST_LAUNCH_KEYS = (
+    "onboarding.v2.finished",
+    "onboarding.v2.setupModal.finished",
+    "onboarding.v2.demo.finished",
+    "onboarding.v2.classicUpgrade",
+    "onboarding.v2.classicRestored",
+    "onboarding.v2.classicWelcomePending",
+    "onboarding.v2.lastLaunchVersion",
+    "onboarding.v2.freshInstall",
+    "onboarding.immersive.demoWorkspaceIDs",
+    "cmux.next.whatsNew.lastSeenVersion",
+    "cmux.next.updates.lastSeenBuild",
+    "home.firstRun.historyImportShown",
+    "home.firstRun.agentsShown",
+    "home.firstRun.firstChatOpened",
+    "home.firstRun.setupCard",
+)
+
+
+def set_aside_next_sidebar(lab_dir: Path, home: Path | None = None) -> bool:
+    """Move cmux NEXT's saved sidebar into the backup (the first one is kept); True when there was one."""
+    snapshot = next_sidebar_snapshot_path(home)
+    if not snapshot.is_file():
+        return False
+    kept = lab_dir / "backup" / snapshot.name
+    if kept.is_file():
+        snapshot.unlink()
+    else:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(snapshot), str(kept))
+    return True
+
+
 def clear_v2_onboarding_defaults(bundle_id: str = STABLE_BUNDLE_ID) -> dict[str, bool]:
-    """Read and clear cmux 2.0 onboarding completion keys so fresh-upgrade tests show v2.0 onboarding."""
+    """Clear every default `FirstLaunchOnboarding.hasPriorInstall` reads, so the update is seen as one from Classic."""
     prior: dict[str, bool] = {}
-    for key in (
-        "onboarding.v2.finished",
-        "onboarding.v2.setupModal.finished",
-        "onboarding.v2.demo.finished",
-        "onboarding.v2.classicUpgrade",
-        "onboarding.v2.classicRestored",
-        "onboarding.v2.classicWelcomePending",
-        "onboarding.v2.lastLaunchVersion",
-        "onboarding.v2.freshInstall",
-        "onboarding.immersive.demoWorkspaceIDs",
-    ):
+    for key in V2_FIRST_LAUNCH_KEYS:
         res = subprocess.run(
             ["defaults", "read", bundle_id, key],
             capture_output=True,
@@ -1441,6 +1470,7 @@ def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True, codex_
         mig = next_migration_dir()
         if mig.exists():
             shutil.rmtree(mig)
+        set_aside_next_sidebar(lab_dir)
         clear_v2_onboarding_defaults()
 
     sha = sha256_file(sess_path)
@@ -1592,18 +1622,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     if stopped:
         print(f"Stopped existing stable cmux / cmux-app processes: {stopped}", flush=True)
     state = prepare_lab(args)
+    if not args.keep_next_state:
+        # An earlier 2.0 run on this Mac must not make this update look like 2.0 to 2.0.
+        reset_fresh_upgrade_state(lab_dir)
 
     if args.seed:
         seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
-    elif not args.keep_next_state:
-        backup_real_state(lab_dir, backup_session=True, backup_migration=True)
-        mig = next_migration_dir()
-        if mig.exists():
-            shutil.rmtree(mig)
-            print(f"Moved aside previous NEXT migration ledger (backed up under {lab_dir / 'backup'})")
-        cleared = clear_v2_onboarding_defaults()
-        if cleared.get("onboarding.v2.finished"):
-            print("Cleared onboarding.v2.finished so cmux 2.0 first-launch onboarding opens after upgrade.")
 
     cfg_path = next_config_path()
     if cfg_path.is_file():
@@ -1635,8 +1659,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         "     (or the top-right cmux menu bar icon > Check for Updates…)\n"
         "  3. Click 'Install and Relaunch' to upgrade in place to cmux NEXT "
         f"{state['next_version']} (build {state['next_build']}).\n"
-        "  4. When cmux NEXT launches, walk through the cmux 2.0 onboarding and click 'Import'\n"
-        "     on the cmux Classic card in Stage 4 (or click 'Import' on the post-onboarding prompt if skipped).\n"
+        "  4. cmux NEXT opens \"The new cmux\" with the restore's progress in it; nothing needs an Import click.\n"
         "  5. This script will detect the upgrade and run terminal + browser verification automatically.\n"
         "     (Press Ctrl+C to stop the local feed server at any time.)\n",
         flush=True,
@@ -1713,6 +1736,7 @@ def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
     for td in stable_tui_session_dirs():
         shutil.rmtree(td, ignore_errors=True)
         removed_tui_sessions.append(td.name)
+    removed_sidebar = set_aside_next_sidebar(lab_dir)
     cleared = clear_v2_onboarding_defaults()
     sess_path = classic_session_path()
     if sess_path.is_file():
@@ -1721,6 +1745,7 @@ def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
         "stopped_pids": stopped,
         "removed_migration_dir": removed_migration,
         "removed_tui_sessions": removed_tui_sessions,
+        "removed_sidebar": removed_sidebar,
         "cleared_defaults": cleared,
     }
 
@@ -2057,6 +2082,11 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 text=True,
             )
             print(f"Restored preferences domain: {STABLE_BUNDLE_ID}")
+        kept_sidebar = lab_dir / "backup" / next_sidebar_snapshot_path().name
+        if kept_sidebar.is_file():
+            next_sidebar_snapshot_path().parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(kept_sidebar, next_sidebar_snapshot_path())
+            print(f"Restored NEXT sidebar: {next_sidebar_snapshot_path()}")
         for entry in manifest.get("stable_tui_session_backups") or []:
             orig = Path(entry["original"])
             bak = Path(entry["backup"])

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 import uuid
@@ -186,14 +187,17 @@ class MigrationVerificationTests(unittest.TestCase):
                 return mod.evaluate_migration(expected_workspaces=expected, ledger_data=ledger,
                     daemon_tree=daemon, daemon_personal=daemon["personal"], installed_info=info,
                     daemon_agents={"data": {"agents": [agent]}})
-            self.assertTrue(verify()["ok"])
+            report = verify()
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["warnings"], [])
             ws["title"] = "wrong"
             daemon["personal"]["data"]["workspaces"][0]["group"] = None
             agent["surface"] = 1
             report = verify()
             self.assertFalse(report["workspaces"][0]["ok"])
             self.assertEqual({c["check"].split(":")[0] for c in report["checks"] if not c["ok"]},
-                             {"title", "group", "agent_resume"})
+                             {"title", "group"})
+            self.assertTrue(any("agent resume hook not observed" in w for w in report["warnings"]))
 
     def test_agy_fixture_preserves_its_own_local_conversation(self):
         mod = load_module()
@@ -257,10 +261,10 @@ class MigrationVerificationTests(unittest.TestCase):
             )
             self.assertFalse(report["ok"])
             failed = [c["check"] for c in report["checks"] if not c["ok"]]
-            self.assertIn("classic_session_unchanged", failed)
-            self.assertIn("migration_ledger_completed", failed)
-            self.assertEqual(len(report["warnings"]), 1)
-            self.assertIn("showProjects", report["warnings"][0])
+            self.assertEqual(failed, ["migration_ledger_completed"])
+            rewrote, hidden = report["warnings"]
+            self.assertIn("Classic rewrote its live session", rewrote)
+            self.assertIn("showProjects", hidden)
 
     def test_clear_v2_onboarding_defaults_deletes_present_keys_only(self):
         mod = load_module()
@@ -283,14 +287,40 @@ class MigrationVerificationTests(unittest.TestCase):
         finally:
             mod.subprocess.run = orig
 
-        self.assertEqual(
-            prior,
-            {"onboarding.v2.finished": True, "onboarding.immersive.demoWorkspaceIDs": False},
-        )
+        self.assertEqual(prior, {key: key == "onboarding.v2.finished" for key in mod.V2_FIRST_LAUNCH_KEYS})
         self.assertIn(["defaults", "delete", "com.example.test", "onboarding.v2.finished"], calls)
         self.assertNotIn(
             ["defaults", "delete", "com.example.test", "onboarding.immersive.demoWorkspaceIDs"], calls
         )
+
+    def test_a_saved_next_sidebar_is_set_aside_and_the_first_backup_kept(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            home, lab = Path(tmp) / "home", Path(tmp) / "lab"
+            snapshot = mod.next_sidebar_snapshot_path(home)
+            self.assertFalse(mod.set_aside_next_sidebar(lab, home))
+            snapshot.parent.mkdir(parents=True)
+            for text in ("first", "second"):
+                snapshot.write_text(text)
+                self.assertTrue(mod.set_aside_next_sidebar(lab, home))
+                self.assertFalse(snapshot.exists())
+            self.assertEqual((lab / "backup" / snapshot.name).read_text(), "first")
+
+    def test_the_reset_clears_every_key_that_marks_a_returning_user(self):
+        mod = load_module()
+        sources = Path(__file__).resolve().parents[1] / "Packages/macOS/CmuxNext/Sources"
+        found = set()
+        for name in (
+            "CmuxNextOnboarding/Model/FirstLaunchOnboarding.swift",
+            "CmuxNextOnboarding/Model/FirstRunSetup.swift",
+            "CmuxNextOnboarding/Views/OnboardingWindowPresenter.swift",
+            "CmuxNextUpdater/WhatsNew/WhatsNewTracker.swift",
+        ):
+            text = (sources / name).read_text(encoding="utf-8")
+            found |= set(re.findall(r'let \w*(?:[kK]ey) = "([^"]+)"', text))
+        read_at_launch = {k for k in found if k.startswith(("onboarding.v2.", "home.firstRun.", "cmux.next."))}
+        self.assertGreater(len(read_at_launch), 10)
+        self.assertEqual(read_at_launch - set(mod.V2_FIRST_LAUNCH_KEYS), set())
 
     def test_sanitize_next_info_plist_strips_dev_env_and_normalizes_auth_scheme(self):
         mod = load_module()
