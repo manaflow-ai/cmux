@@ -167,7 +167,7 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         // settle, the UIKit list 102 and 0).
         // The action is taken now: a list closed before the send still sends its drop (only the answer needs the list).
         let drop = actions?.drop
-        let send = { [weak self] in
+        let send: () -> Void = { [weak self] in
             drop?(item, gap) { [weak self] accepted in self?.dropAnswered(id: id, accepted: accepted) }
         }
         if UIAccessibility.isReduceMotionEnabled {
