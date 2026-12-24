@@ -35,7 +35,7 @@ public struct BrowserImportOfferReadout {
             "showing": .bool(!showing.isEmpty), "shown_on": .array(showing.map(JSONValue.string)),
             "imported": .bool(state.imported), "shown_this_launch": .bool(shownThisLaunch),
             "shown_on_profiles": .array((state.shownOn ?? []).sorted().map(JSONValue.string)),
-            "not_now_until": state.notNowUntil.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null,
+            "not_now_until": state.notNowUntil.map { .string($0.formatted(.iso8601)) } ?? .null,
             "cards": .object(cards.mapValues { card in
                 .object(["showing": .bool(card.showing), "waits_for_focus": .bool(card.waitsForFocus), "seen": .bool(card.seen)])
             }),

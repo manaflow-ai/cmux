@@ -4,38 +4,12 @@
 // motion stills.
 import "./multiplayer.css";
 import { useEffect, useState } from "react";
-import { callChipHost } from "../chips/host";
 import { useT } from "../i18n";
 import { machineColor } from "../machineColor";
 import { useAvatarPicture } from "../../../pages/home-channels/avatars";
 import { initials, isGuest, type Participant } from "./participants";
-import { PRESENCE_STACK } from "./facesModel";
+import { inlineFaceImage, peekInlinedFaceImage, PRESENCE_STACK } from "./facesModel";
 import { signed } from "../../../ui/Typography";
-
-/// An https picture the page could not load itself, as the host loaded it (`data:`), or null when the
-/// host would not: asked once per link for the page's life.
-const inlined = new Map<string, string | null>();
-const inlining = new Map<string, Promise<string | null>>();
-
-/// Asks the host for an https picture as an inline image (the chip host's `image.load`, `auto`: the
-/// host applies the person's remote-image setting and spends no click). A page without a host (the
-/// guest page) answers nothing.
-function inline(src: string): Promise<string | null> {
-  const known = inlined.get(src);
-  if (known !== undefined) return Promise.resolve(known);
-  let asked = inlining.get(src);
-  if (!asked) {
-    asked = callChipHost("image.load", { src, auto: true }).then((reply) => {
-      const data = (reply as { src?: unknown } | undefined)?.src;
-      const shown = typeof data === "string" && data.startsWith("data:image/") ? data : null;
-      inlined.set(src, shown);
-      inlining.delete(src);
-      return shown;
-    });
-    inlining.set(src, asked);
-  }
-  return asked;
-}
 
 /// A person's picture, or their initials on their own hue (the hash the pane gives machines). The
 /// picture is the record's, else the one Home's avatar service has for that id (avatars.ts; a page
@@ -51,11 +25,11 @@ export function Face({ person, size = 16 }: { person: Participant; size?: number
   const [broken, setBroken] = useState<string>();
   const [hosted, setHosted] = useState<{ src: string; data: string | null }>();
   const remote = wanted?.startsWith("https://") === true;
-  const known = remote && wanted ? inlined.get(wanted) : undefined;
+  const known = remote && wanted ? peekInlinedFaceImage(wanted) : undefined;
   useEffect(() => {
     if (!remote || !wanted || broken !== wanted || known !== undefined) return;
     let live = true;
-    void inline(wanted).then((data) => live && setHosted({ src: wanted, data }));
+    void inlineFaceImage(wanted).then((data) => live && setHosted({ src: wanted, data }));
     return () => {
       live = false;
     };

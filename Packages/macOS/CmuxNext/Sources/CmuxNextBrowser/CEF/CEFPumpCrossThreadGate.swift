@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CoreFoundation
 import CmuxNextWakeups
 #if DEBUG || CMUX_BENCH_HOOKS
 import Darwin
@@ -32,6 +33,12 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
         var armed: UInt64?
         /// The earliest deadline of the requests kept since the last ``take()``.
         var earliestKept: UInt64?
+        /// Retained opaque address of the main run loop's `CFRunLoopSource0` for immediate work
+        /// (0 when detached). Stored as `UInt` because `CFRunLoopSourceSignal` is thread-safe
+        /// across threads while `CFRunLoopSource` is not marked `Sendable` in CoreFoundation.
+        var immediateSourceAddress: UInt = 0
+        /// Immediate (`delay <= 0`) cross-thread requests signaled via `immediateSource` and not yet absorbed.
+        var pendingImmediate: Int = 0
     }
 
     // Lock carve-out (CLAUDE.md): a synchronous compare-and-record called from Chromium threads
@@ -48,6 +55,17 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
     /// - Parameter ledger: Where requests that wake the main thread are counted.
     init(ledger: WakeupLedger = .shared) {
         self.ledger = ledger
+    }
+
+    deinit {
+        let oldAddress = state.withLock { state -> UInt in
+            let address = state.immediateSourceAddress
+            state.immediateSourceAddress = 0
+            return address
+        }
+        if let pointer = UnsafeRawPointer(bitPattern: oldAddress) {
+            Unmanaged<CFRunLoopSource>.fromOpaque(pointer).release()
+        }
     }
 
     /// Main thread, before it changes the pump's schedule: stops keeping requests (none is
@@ -119,6 +137,59 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
     /// Main thread: a counted immediate request reached the pump.
     func immediateDelivered() { immediateInFlight.subtract(1, ordering: .relaxed) }
 
+    /// Main thread: attaches or detaches the pump's `CFRunLoopSource0` so Chromium threads can
+    /// signal immediate work directly without allocating a `CFRunLoopPerformBlock` closure or
+    /// arming a `CFRunLoopTimer`.
+    func attachImmediateSource(_ source: CFRunLoopSource?) {
+        let newAddress = source.map { UInt(bitPattern: Unmanaged.passRetained($0).toOpaque()) } ?? 0
+        let oldAddress: UInt = state.withLock { state in
+            let previous = state.immediateSourceAddress
+            state.immediateSourceAddress = newAddress
+            if newAddress == 0 {
+                let dropped = state.pendingImmediate
+                state.pendingImmediate = 0
+                if dropped > 0 { pendingImmediateCount.subtract(dropped, ordering: .relaxed) }
+            }
+            return previous
+        }
+        if let pointer = UnsafeRawPointer(bitPattern: oldAddress) {
+            Unmanaged<CFRunLoopSource>.fromOpaque(pointer).release()
+        }
+    }
+
+    /// Any thread: signals the main run loop's `CFRunLoopSource0` for an immediate (`delay <= 0`)
+    /// request. Returns false when no source is attached (stopped pump or unit test double).
+    func signalImmediate() -> Bool {
+        let signaled: Bool = state.withLock { state in
+            guard let pointer = UnsafeRawPointer(bitPattern: state.immediateSourceAddress) else { return false }
+            let source = Unmanaged<CFRunLoopSource>.fromOpaque(pointer).takeUnretainedValue()
+            state.armed = nil
+            state.pendingImmediate &+= 1
+            CFRunLoopSourceSignal(source)
+            return true
+        }
+        guard signaled else { return false }
+        pendingImmediateCount.add(1, ordering: .relaxed)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        return true
+    }
+
+    /// Main thread: absorbs all immediate cross-thread requests signaled since the last take.
+    func takeImmediate() -> Int {
+        let count = state.withLock { state -> Int in
+            let pending = state.pendingImmediate
+            state.pendingImmediate = 0
+            return pending
+        }
+        if count > 0 { pendingImmediateCount.subtract(count, ordering: .relaxed) }
+        return count
+    }
+
+    /// Lock-free mirror of `state.pendingImmediate` for ``immediatePending``.
+    private let pendingImmediateCount = Atomic<Int>(0)
+
     /// Whether an immediate request is on its way to the main thread's pump: CEF asked for work now.
-    var immediatePending: Bool { immediateInFlight.load(ordering: .relaxed) > 0 }
+    var immediatePending: Bool {
+        immediateInFlight.load(ordering: .relaxed) > 0 || pendingImmediateCount.load(ordering: .relaxed) > 0
+    }
 }

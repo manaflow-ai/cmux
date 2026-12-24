@@ -99,9 +99,9 @@ describe("deadline (ttlSeconds)", () => {
     const fingerprints: string[] = [];
     const layer = Layer.succeed(TenantLimits, {
       ...inner,
-      begin: (tenantId, key, fingerprint, clientFingerprint, generated) => {
+      begin: (tenantId, key, fingerprint, clientFingerprint, generated, holder) => {
         fingerprints.push(fingerprint);
-        return inner.begin(tenantId, key, fingerprint, clientFingerprint, generated);
+        return inner.begin(tenantId, key, fingerprint, clientFingerprint, generated, holder);
       },
     });
     return { layer, fingerprints };

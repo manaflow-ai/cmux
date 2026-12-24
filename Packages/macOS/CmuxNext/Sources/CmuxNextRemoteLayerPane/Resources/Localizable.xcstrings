@@ -531,127 +531,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This helper was open before cmux restarted."
+            "value": "This tab's helper is not running."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "كان هذا التطبيق المساعد مفتوحًا قبل إعادة تشغيل cmux."
+            "value": "التطبيق المساعد لعلامة التبويب هذه لا يعمل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ova pomoćna aplikacija je bila otvorena prije ponovnog pokretanja aplikacije cmux."
+            "value": "Pomoćna aplikacija ove kartice nije pokrenuta."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Denne hjælpeapp var åben, før cmux blev genstartet."
+            "value": "Hjælpeappen til denne fane kører ikke."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Diese Hilfs-App war geöffnet, bevor cmux neu gestartet wurde."
+            "value": "Die Hilfs-App dieses Tabs läuft nicht."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Esta app auxiliar estaba abierta antes de que cmux se reiniciara."
+            "value": "La app auxiliar de esta pestaña no se está ejecutando."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cette app d’assistance était ouverte avant le redémarrage de cmux."
+            "value": "L’app d’assistance de cet onglet n’est pas en cours d’exécution."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Questa app di supporto era aperta prima del riavvio di cmux."
+            "value": "L'app di supporto di questa scheda non è in esecuzione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "このヘルパーはcmuxの再起動前に開いていました。"
+            "value": "このタブのヘルパーは動作していません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "កម្មវិធីជំនួយនេះត្រូវបានបើក មុនពេល cmux ចាប់ផ្ដើមឡើងវិញ។"
+            "value": "កម្មវិធីជំនួយរបស់ផ្ទាំងនេះមិនកំពុងដំណើរការទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이 헬퍼는 cmux가 재시작되기 전에 열려 있었습니다."
+            "value": "이 탭의 헬퍼가 실행 중이 아닙니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Denne hjelpeappen var åpen før cmux startet på nytt."
+            "value": "Hjelpeappen for denne fanen kjører ikke."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ta aplikacja pomocnicza była otwarta przed ponownym uruchomieniem cmux."
+            "value": "Aplikacja pomocnicza tej karty nie jest uruchomiona."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Este app auxiliar estava aberto antes de o cmux reiniciar."
+            "value": "O app auxiliar desta aba não está em execução."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Эта вспомогательная программа была открыта до перезапуска cmux."
+            "value": "Вспомогательная программа этой вкладки не запущена."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "แอปตัวช่วยนี้เปิดอยู่ก่อนที่ cmux จะเริ่มการทำงานใหม่"
+            "value": "แอปตัวช่วยของแท็บนี้ไม่ได้ทำงานอยู่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu yardımcı uygulama, cmux yeniden başlatılmadan önce açıktı."
+            "value": "Bu sekmenin yardımcı uygulaması çalışmıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ця допоміжна програма була відкрита до перезапуску cmux."
+            "value": "Допоміжна програма цієї вкладки не запущена."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ứng dụng trợ giúp này đã mở trước khi cmux khởi động lại."
+            "value": "Ứng dụng trợ giúp của tab này không chạy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此辅助应用在 cmux 重新启动前处于打开状态。"
+            "value": "此标签页的辅助应用未在运行。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此輔助App在 cmux 重新啟動前處於開啟狀態。"
+            "value": "此標籤頁的輔助App未在執行。"
           }
         }
       }

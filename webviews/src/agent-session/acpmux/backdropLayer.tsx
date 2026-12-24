@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import { use, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { naturalHeight } from "../../ui/popupHost";
@@ -93,16 +94,16 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
       const scroller = event.target;
       if (scroller instanceof Node && scroller.contains(box) && !scroller.contains(node)) place();
     };
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
-    observer?.observe(box);
-    if (parent) observer?.observe(parent);
     // A notice over the box (New Tab's sign-in note, a start error, cloud status) moves it down and
     // resizes neither it nor the layer's parent: it grows a box between them (`.nt-composer`). So
     // each one from the box up to the layer's host is watched too, a short fixed chain.
-    for (let node = box.parentElement; node && node !== parent; node = node.parentElement) {
-      observer?.observe(node);
-      if (node === host) break;
+    const resizeTargets: Element[] = [box];
+    if (parent) resizeTargets.push(parent);
+    for (let ancestor = box.parentElement; ancestor && ancestor !== parent; ancestor = ancestor.parentElement) {
+      resizeTargets.push(ancestor);
+      if (ancestor === host) break;
     }
+    const stopResize = observeElementsResize(resizeTargets, place);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     // The list's rows change as the query narrows it: its natural height decides the side.
@@ -110,7 +111,7 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
     rows?.observe(node, { childList: true, subtree: true });
     return () => {
       rows?.disconnect();
-      observer?.disconnect();
+      stopResize();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
     };

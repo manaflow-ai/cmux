@@ -12,6 +12,7 @@
 // selection draws two rows and a scroll draws only the rows it brings in; a caller that keeps
 // unchanged lines' objects (`useTreeLineCache`) has a change to one line draw that row alone. Keys
 // find the selection, its parent and a typed name by indexes built once per `lines`, not by a scan.
+import { observeElementsResize } from "./sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -202,13 +203,13 @@ export function Tree({
   useLayoutEffect(() => {
     measureMargin();
     const scroller = findViewport();
-    if (!scroller || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureMargin);
+    if (!scroller) return;
+    const targets: Element[] = [];
     for (let node: HTMLElement | null = element.current; node; node = node.parentElement) {
-      observer.observe(node);
+      targets.push(node);
       if (node === scroller) break;
     }
-    return () => observer.disconnect();
+    return observeElementsResize(targets, measureMargin);
   }, [findViewport, measureMargin]);
 
   // One function per `lines`: TanStack measures every line again when it changes.

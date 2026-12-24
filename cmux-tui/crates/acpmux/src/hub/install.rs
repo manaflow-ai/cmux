@@ -525,11 +525,12 @@ impl Hub {
             && session.read_meta(|m| m.placed_by.is_some() && m.moved_to.is_none());
         let mut live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner());
         let mut agents = self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner());
-        if status == SessionStatus::Closed {
+        let became_live = if status == SessionStatus::Closed {
             live.remove(&session.id);
+            false
         } else {
-            live.insert(session.id.clone());
-        }
+            live.insert(session.id.clone())
+        };
         if matches!(status, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
         {
             agents.insert(session.id.clone());
@@ -541,6 +542,14 @@ impl Hub {
         if wake_owner_return {
             self.owner_return_wake.notify_one();
         }
+        if became_live {
+            self.live_session_wake.notify_waiters();
+        }
+    }
+
+    /// Whether any non-closed session is resident in memory (matching [`Self::live_session_handles`]).
+    pub(super) fn has_live_sessions(&self) -> bool {
+        !self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
     pub(crate) fn remove_live_session_index(&self, id: &str) {

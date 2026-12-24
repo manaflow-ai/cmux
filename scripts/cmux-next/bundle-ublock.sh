@@ -17,55 +17,184 @@ app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
 dest="$app/Contents/Resources/Extensions/ublock-origin"
 key_file="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-ublock.input-key"
 
-sha256_stdin() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
-  else
-    sha256sum | awk '{print $1}'
-  fi
-}
+# Single-process hashing and post-rsync processing: replaces ~35-40 warm-check
+# find/sort/xargs/shasum/awk forks (and 3 separate tree walks) plus ~65 cold
+# locale-pruning/python3/output-sig forks with one python3 -I invocation.
+ublock_cache_eval() {
+  python3 -I - "$@" <<'PY'
+import hashlib
+import json
+import os
+import shutil
+import sys
 
-sha256_file() {
-  if [[ -f "$1" ]]; then
-    sha256_stdin < "$1"
-  else
-    printf 'missing\n'
-  fi
-}
+CHUNK = 65536
+URLHAUS_REL = os.path.join("assets", "thirdparties", "urlhaus-filter", "urlhaus-filter-online.txt")
 
-ublock_input_key() {
-  local hash_cmd="sha256sum"
-  if command -v shasum >/dev/null 2>&1; then
-    hash_cmd="shasum -a 256"
-  fi
-  {
-    printf 'v=1\n'
-    printf 'src=%s\n' "$src"
-    printf 'dest=%s\n' "$dest"
-    printf 'script=%s\n' "$(sha256_file "$script_path")"
-    printf 'allowlist=%s\n' "$(sha256_file "$script_dir/cef-locale-allowlist.sh")"
-    printf 'dirs:\n'
-    (cd "$src" && find . -type d -print0 | LC_ALL=C sort -z | tr '\0' '\n')
-    printf 'links:\n'
-    (cd "$src" && find . -type l -exec sh -c 'for l do printf "%s -> %s\n" "$l" "$(readlink "$l")"; done' _ {} + 2>/dev/null | LC_ALL=C sort || true)
-    printf 'files:\n'
-    # shellcheck disable=SC2086
-    (cd "$src" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 $hash_cmd)
-  } | sha256_stdin
-}
 
-ublock_output_sig() {
-  {
-    printf 'manifest=%s\n' "$(sha256_file "$dest/manifest.json")"
-    printf 'source=%s\n' "$(sha256_file "$dest/SOURCE.txt")"
-    printf 'urlhaus=%s\n' "$(sha256_file "$dest/assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt")"
-    if [[ -d "$dest/_locales" ]]; then
-      printf 'locales:\n'
-      (cd "$dest/_locales" && ls -1 2>/dev/null | LC_ALL=C sort)
-    else
-      printf 'locales=absent\n'
-    fi
-  } | sha256_stdin
+def sha256_file(path: str) -> str:
+    if not os.path.isfile(path):
+        return "missing"
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            buf = f.read(CHUNK)
+            if not buf:
+                break
+            h.update(buf)
+    return h.hexdigest()
+
+
+def input_key(src: str, dest: str, script_path: str, allowlist_path: str) -> str:
+    dirs = ["."]
+    links = []
+    files = []
+    stack = [("", src)]
+    while stack:
+        rel_dir, abs_dir = stack.pop()
+        with os.scandir(abs_dir) as it:
+            for entry in it:
+                rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+                rel_dot = f"./{rel}"
+                if entry.is_symlink():
+                    try:
+                        target = os.readlink(entry.path)
+                    except OSError:
+                        target = ""
+                    links.append((rel_dot, target))
+                elif entry.is_dir(follow_symlinks=False):
+                    dirs.append(rel_dot)
+                    stack.append((rel, entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    files.append((rel_dot, entry.path))
+    dirs.sort()
+    links.sort()
+    files.sort()
+
+    h = hashlib.sha256()
+    h.update(
+        (
+            f"v=1\nsrc={src}\ndest={dest}\nscript={sha256_file(script_path)}\n"
+            f"allowlist={sha256_file(allowlist_path)}\ndirs:\n"
+        ).encode("utf-8", "surrogateescape")
+    )
+    for d in dirs:
+        h.update(d.encode("utf-8", "surrogateescape"))
+        h.update(b"\n")
+    h.update(b"links:\n")
+    for rel_dot, target in links:
+        h.update(f"{rel_dot} -> {target}\n".encode("utf-8", "surrogateescape"))
+    h.update(b"files:\n")
+    for rel_dot, full_path in files:
+        h.update(f"{sha256_file(full_path)}  {rel_dot}\n".encode("utf-8", "surrogateescape"))
+    return h.hexdigest()
+
+
+def output_sig(dest: str) -> str:
+    h = hashlib.sha256()
+    h.update(
+        (
+            f"manifest={sha256_file(os.path.join(dest, 'manifest.json'))}\n"
+            f"source={sha256_file(os.path.join(dest, 'SOURCE.txt'))}\n"
+            f"urlhaus={sha256_file(os.path.join(dest, URLHAUS_REL))}\n"
+        ).encode("utf-8", "surrogateescape")
+    )
+    locales_dir = os.path.join(dest, "_locales")
+    if os.path.isdir(locales_dir):
+        h.update(b"locales:\n")
+        for name in sorted(os.listdir(locales_dir)):
+            h.update(f"{name}\n".encode("utf-8", "surrogateescape"))
+    else:
+        h.update(b"locales=absent\n")
+    return h.hexdigest()
+
+
+mode = sys.argv[1]
+if mode == "check":
+    key_file, src, dest, script_path, allowlist_path = sys.argv[2:7]
+    in_key = input_key(src, dest, script_path, allowlist_path)
+    src_locales = os.path.isdir(os.path.join(src, "_locales"))
+    src_urlhaus = os.path.isfile(os.path.join(src, URLHAUS_REL))
+    ready = (
+        os.path.isfile(key_file)
+        and os.path.isfile(os.path.join(dest, "manifest.json"))
+        and os.path.isfile(os.path.join(dest, "SOURCE.txt"))
+        and (not src_locales or os.path.isdir(os.path.join(dest, "_locales")))
+        and (not src_urlhaus or os.path.isfile(os.path.join(dest, URLHAUS_REL)))
+    )
+    if ready:
+        try:
+            cached = open(key_file, "r", encoding="utf-8", errors="replace").read().strip()
+        except OSError:
+            cached = ""
+        if cached.startswith(in_key + " ") and cached == f"{in_key} {output_sig(dest)}":
+            print("MATCH")
+            raise SystemExit(0)
+    print(f"MISS {in_key}")
+elif mode == "postprocess":
+    key_file, in_key, dest, keep_raw = sys.argv[2:6]
+    keep = {line for line in keep_raw.splitlines() if line}
+    with open(os.path.join(dest, "manifest.json"), encoding="utf-8") as f:
+        default_locale = json.load(f).get("default_locale", "en")
+    keep.add(default_locale)
+
+    removed = 0
+    locales_dir = os.path.join(dest, "_locales")
+    if os.path.isdir(locales_dir):
+        for entry in sorted(os.scandir(locales_dir), key=lambda e: e.name):
+            if entry.is_dir(follow_symlinks=False) and entry.name not in keep:
+                shutil.rmtree(entry.path)
+                removed += 1
+
+    urlhaus_path = os.path.join(dest, URLHAUS_REL)
+    urlhaus_note = False
+    if os.path.isfile(urlhaus_path):
+        header = []
+        with open(urlhaus_path, encoding="utf-8") as f:
+            for line in f:
+                if not line.startswith("!"):
+                    break
+                header.append(line)
+        header.append("! cmux: the entries are removed from this bundled copy; uBlock Origin downloads the\n")
+        header.append("! current list in the update cycle it starts 2 seconds after launch (bundle-ublock.sh).\n")
+        with open(urlhaus_path, "w", encoding="utf-8") as f:
+            f.write("".join(header))
+        urlhaus_note = True
+
+    source_txt = os.path.join(dest, "SOURCE.txt")
+    change_block = (
+        'cmux changes (2026-11-12): the manifest\'s "key" field (keeps the Chrome Web Store extension id),\n'
+        f"and the _locales catalogs of the {removed} languages cmux does not ship are removed\n"
+        "(scripts/cmux-next/bundle-ublock.sh); the browser falls back to the default locale for them.\n"
+    )
+    if urlhaus_note:
+        change_block += (
+            "cmux changes (2026-11-18): assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt keeps\n"
+            "its header only (scripts/cmux-next/bundle-ublock.sh); uBlock Origin downloads the current\n"
+            "list in the update cycle it starts 2 seconds after launch.\n"
+        )
+    with open(source_txt, encoding="utf-8") as f:
+        lines = f.read().splitlines(keepends=True)
+    for idx, line in enumerate(lines):
+        if line.startswith("cmux changes"):
+            lines[idx] = change_block
+            break
+    else:
+        lines.append(change_block)
+    with open(source_txt, "w", encoding="utf-8") as f:
+        f.write("".join(lines))
+
+    parent = os.path.dirname(key_file)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{key_file}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.write(f"{in_key} {output_sig(dest)}\n")
+    os.replace(tmp_path, key_file)
+    print(f"{removed} {'1' if urlhaus_note else ''}")
+else:
+    raise SystemExit(f"unknown mode: {mode}")
+PY
 }
 
 if [[ "${CMUX_NEXT_SKIP_UBLOCK:-}" == 1 ]]; then
@@ -88,87 +217,22 @@ fi
 # Warm builds skip rsync, locale pruning, and the three python3 rewrites when
 # neither the fetched uBlock tree, this script, nor the bundled output changed.
 # The key lives outside the app bundle so code signing sees no extra files.
-input_key="$(ublock_input_key)"
-urlhaus_rel="assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt"
-if [[ -f "$key_file" && -f "$dest/manifest.json" && -f "$dest/SOURCE.txt" ]]   && { [[ ! -d "$src/_locales" ]] || [[ -d "$dest/_locales" ]]; }   && { [[ ! -f "$src/$urlhaus_rel" ]] || [[ -f "$dest/$urlhaus_rel" ]]; }; then
-  cached_pair="$(cat "$key_file" 2>/dev/null || true)"
-  if [[ "$cached_pair" == "$input_key $(ublock_output_sig)" ]]; then
-    echo "uBlock Origin: unchanged ($dest)"
-    exit 0
-  fi
+cache_status="$(ublock_cache_eval check "$key_file" "$src" "$dest" "$script_path" "$script_dir/cef-locale-allowlist.sh")"
+if [[ "$cache_status" == "MATCH" ]]; then
+  echo "uBlock Origin: unchanged ($dest)"
+  exit 0
 fi
+input_key="${cache_status#MISS }"
 rm -f "$key_file"
 
 mkdir -p "$dest"
-/usr/bin/rsync -a --delete "$src/" "$dest/"
+/usr/bin/rsync -aI --delete "$src/" "$dest/"
 # uBlock ships 72 _locales catalogs (3.8 MB); keep the ones CEF keeps for cmux's 21 languages
 # (cef-locale-allowlist.sh), so its UI speaks the language Chromium does. Chromium reads the
 # browser locale's catalog and falls back to the manifest's default_locale, which is always kept.
 # shellcheck source=scripts/cmux-next/cef-locale-allowlist.sh
 source "$script_dir/cef-locale-allowlist.sh"
 keep="$(cef_locale_allowlist)"
-default_locale="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("default_locale", "en"))' "$dest/manifest.json")"
-removed=0
-for locale_dir in "$dest/_locales"/*/; do
-  locale="$(basename "$locale_dir")"
-  case $'\n'"$keep"$'\n'"$default_locale"$'\n' in
-    *$'\n'"$locale"$'\n'*) ;;
-    *) rm -rf "$locale_dir"; removed=$((removed + 1)) ;;
-  esac
-done
-# The URLhaus malware list ("Online Malicious URL Blocklist", urlhaus-1, on by default) is a feed of
-# malware URLs online now that expires in 12 hours: 0.8 MB in uBlock 1.75.0, 12.0 MB in 1.76.4 (the
-# feed grew). uBlock reads a bundled list only while its cache has no copy (assets.js caches only
-# downloads), and the launch that reads it starts the update cycle 2 s later (start.js: a list never
-# downloaded counts as overdue), which downloads every list. So the 12 MB snapshot covers only the
-# seconds before that download, or a launch with no network, where no web page loads either. Ship the
-# list's header only: uBlock still reads it from the package, so filtering starts at once without
-# waiting on the network (a missing file would make the first launch wait for the 12 MB download),
-# and the update cycle fills it in, as it does for every bundled list.
-urlhaus="$dest/assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt"
-urlhaus_note=""
-if [[ -f "$urlhaus" ]]; then
-  /usr/bin/python3 -I - "$urlhaus" <<'PY'
-import sys
-path = sys.argv[1]
-header = []
-with open(path, encoding="utf-8") as f:
-    for line in f:
-        if not line.startswith("!"):
-            break
-        header.append(line)
-header.append("! cmux: the entries are removed from this bundled copy; uBlock Origin downloads the\n")
-header.append("! current list in the update cycle it starts 2 seconds after launch (bundle-ublock.sh).\n")
-with open(path, "w", encoding="utf-8") as f:
-    f.write("".join(header))
-PY
-  urlhaus_note=1
-fi
-# GPL-3.0 section 5(a): a modified copy says what changed and when. The bundled copy's SOURCE.txt
-# (fetch-ublock.sh writes it; the cache keeps its own) names every change; each date is the day that
-# change to the copy was made, not the build's, so builds stay reproducible.
-/usr/bin/python3 -I - "$dest/SOURCE.txt" "$removed" "$urlhaus_note" <<'PY'
-import sys
-path, removed, urlhaus = sys.argv[1], sys.argv[2], sys.argv[3]
-line = ("cmux changes (2026-11-12): the manifest's \"key\" field (keeps the Chrome Web Store extension id),\n"
-        f"and the _locales catalogs of the {removed} languages cmux does not ship are removed\n"
-        "(scripts/cmux-next/bundle-ublock.sh); the browser falls back to the default locale for them.\n")
-if urlhaus:
-    line += ("cmux changes (2026-11-18): assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt keeps\n"
-             "its header only (scripts/cmux-next/bundle-ublock.sh); uBlock Origin downloads the current\n"
-             "list in the update cycle it starts 2 seconds after launch.\n")
-text = open(path).read()
-lines = text.splitlines(keepends=True)
-for i, l in enumerate(lines):
-    if l.startswith("cmux changes"):
-        lines[i] = line
-        break
-else:
-    lines.append(line)
-open(path, "w").write("".join(lines))
-PY
-mkdir -p "$(dirname "$key_file")"
-tmp_key="$(mktemp "$(dirname "$key_file")/.bundle-ublock.key.XXXXXX")"
-printf '%s %s\n' "$input_key" "$(ublock_output_sig)" > "$tmp_key"
-mv -f "$tmp_key" "$key_file"
+post_result="$(ublock_cache_eval postprocess "$key_file" "$input_key" "$dest" "$keep")"
+read -r removed urlhaus_note < <(printf '%s\n' "$post_result")
 echo "bundled uBlock Origin from $src ($removed locale catalogs removed${urlhaus_note:+, URLhaus list entries removed})"
