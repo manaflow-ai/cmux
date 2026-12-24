@@ -1668,7 +1668,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHistory",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDesign",
         "CmuxNextDesignTokens"
       ],
       "packages": [
@@ -2345,9 +2344,7 @@
     "CmuxNextProcessEnvironment": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextProcessEnvironment",
-      "targets": [
-        "CmuxNextCompat"
-      ],
+      "targets": [],
       "packages": []
     },
     "CmuxNextRemote": {
@@ -2377,9 +2374,7 @@
     "CmuxNextRemoteFetch": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteFetch",
-      "targets": [
-        "CmuxNextCompat"
-      ],
+      "targets": [],
       "packages": [
         "CmuxEgress"
       ]
@@ -2447,7 +2442,6 @@
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextRemoteLocalhost",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": []
