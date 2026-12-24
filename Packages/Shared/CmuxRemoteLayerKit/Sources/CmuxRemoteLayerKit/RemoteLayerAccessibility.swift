@@ -80,18 +80,23 @@ final class RemoteLayerAccessibility {
     /// (VoiceOver sets it on the app it reads). Without it an `NSHostingView` has no accessibility children in its own
     /// process: the tree cmux mirrors, and `cmux helper tree` prints, was one empty group for every SwiftUI helper.
     static func enableClientAccessibility(_ app: NSApplication) {
-        // crash-allow: NSApplication implements accessibilitySetValue:forAttribute: (AppKit's NSAccessibility methods);
-        // asked through the runtime because the Swift name is deprecated. Skipped if it ever goes.
-        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        // AppKit's NSAccessibility method, by a name of ours because the Swift one is deprecated. Skipped if it ever goes.
+        let setter = #selector(RemoteLayerAccessibilityMethods.setAccessibility(_:attribute:))
         guard app.responds(to: setter) else { return }
         _ = app.perform(setter, with: NSNumber(value: true), with: "AXEnhancedUserInterface")
     }
 }
 
+/// The accessibility method ``RemoteLayerAccessibility/enableClientAccessibility(_:)`` asks for, declared so its
+/// selector is taken with `#selector`. Nothing conforms: the app is asked `responds(to:)` first.
+@objc protocol RemoteLayerAccessibilityMethods {
+    @objc(accessibilitySetValue:forAttribute:) func setAccessibility(_ value: Any?, attribute: String)
+}
+
 /// An accessibility element read by its methods. AppKit's views and cells declare `NSAccessibilityProtocol`;
 /// SwiftUI's nodes (`SwiftUI.AccessibilityNode`, every SwiftUI control but a text field) implement the same methods
-/// without declaring it, so a cast to the protocol missed them all. Those are read by key-value coding of the same
-/// methods, each only when the object implements it.
+/// without declaring it, so a cast to the protocol missed them all. Those are read by calling the same methods, each
+/// looked up on the object first, with the type AppKit declares for it.
 @MainActor
 struct RemoteLayerAXElement {
     let object: NSObject
@@ -103,16 +108,26 @@ struct RemoteLayerAXElement {
         self.object = object
     }
 
-    /// The method's result, boxed as key-value coding boxes it, or nil when the object does not implement it.
-    private func read(_ selector: Selector) -> Any? {
-        guard object.responds(to: selector) else { return nil }
-        // crash-allow: key-value coding of a getter the object implements (checked just above) does not raise
-        return object.value(forKey: NSStringFromSelector(selector))
+    /// Calls `selector`'s implementation on the object as `type` when the object has it; nil when it does not.
+    @discardableResult
+    private func call<F, R>(_ selector: Selector, as type: F.Type, _ body: (F) -> R) -> R? {
+        guard object.responds(to: selector), let implementation = object.method(for: selector) else { return nil }
+        return body(unsafeBitCast(implementation, to: type))
+    }
+
+    /// The object the getter returns, or nil when the element does not implement it.
+    private func read(_ selector: Selector) -> AnyObject? {
+        call(selector, as: (@convention(c) (NSObject, Selector) -> AnyObject?).self) { $0(object, selector) } ?? nil
+    }
+
+    /// The flag the getter returns, or nil when the element does not implement it.
+    private func flag(_ selector: Selector) -> Bool? {
+        call(selector, as: (@convention(c) (NSObject, Selector) -> ObjCBool).self) { $0(object, selector).boolValue }
     }
 
     var isElement: Bool {
         if let typed { return typed.isAccessibilityElement() }
-        return read(#selector(NSAccessibilityProtocol.isAccessibilityElement)) as? Bool ?? false
+        return flag(#selector(NSAccessibilityProtocol.isAccessibilityElement)) ?? false
     }
     var role: String? {
         if let typed { return typed.accessibilityRole()?.rawValue }
@@ -128,15 +143,16 @@ struct RemoteLayerAXElement {
     }
     var frame: NSRect {
         if let typed { return typed.accessibilityFrame() }
-        return (read(#selector(NSAccessibilityElementProtocol.accessibilityFrame)) as? NSValue)?.rectValue ?? .zero
+        let selector = #selector(NSAccessibilityElementProtocol.accessibilityFrame)
+        return call(selector, as: (@convention(c) (NSObject, Selector) -> NSRect).self) { $0(object, selector) } ?? .zero
     }
     var isEnabled: Bool {
         if let typed { return typed.isAccessibilityEnabled() }
-        return read(#selector(NSAccessibilityProtocol.isAccessibilityEnabled)) as? Bool ?? true
+        return flag(#selector(NSAccessibilityProtocol.isAccessibilityEnabled)) ?? true
     }
     var isFocused: Bool {
         if let typed { return typed.isAccessibilityFocused() }
-        return read(#selector(NSAccessibilityProtocol.isAccessibilityFocused)) as? Bool ?? false
+        return flag(#selector(NSAccessibilityProtocol.isAccessibilityFocused)) ?? false
     }
     var children: [NSObject]? {
         if let typed { return typed.accessibilityChildren() as? [NSObject] }
@@ -195,9 +211,9 @@ struct RemoteLayerAXElement {
     func focus() {
         if let typed {
             typed.setAccessibilityFocused(true)
-        } else if object.responds(to: #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))) {
-            // crash-allow: key-value coding of a setter the object implements (checked just above) does not raise
-            object.setValue(true, forKey: "accessibilityFocused")
+        } else {
+            let selector = #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))
+            call(selector, as: (@convention(c) (NSObject, Selector, ObjCBool) -> Void).self) { $0(object, selector, true) }
         }
     }
 }
