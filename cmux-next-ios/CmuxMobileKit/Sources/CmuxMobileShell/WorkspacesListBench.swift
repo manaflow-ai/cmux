@@ -152,6 +152,7 @@ final class WorkspacesListBench: NSObject {
             case "collapse": await collapse()
             case "pin": await pin()
             case "insert-remove": await insertRemove()
+            case "parts": await parts()
             case "drag":
                 // No drag to reorder on the iPhone list: rows move only as the Mac's order moves them.
                 mark("LISTBENCH-SKIP drag: the iPhone Workspaces list has no drag to reorder")
@@ -234,6 +235,34 @@ final class WorkspacesListBench: NSObject {
         end(extra: ["ticks": Double(ticks), "rowsWritten": Double(rowsWritten),
                     "storeWriteP50Ms": round2(ListBenchFrameStats.percentile(sorted, 0.5)),
                     "storeWriteMaxMs": round2(sorted.last ?? 0)])
+    }
+
+    /// A Mac's changes to one row on screen, as its publication carries them (no transaction), 1.2 s apart: Done, pinned
+    /// in its group, unpinned, idle again. The cells animate their own parts (`.animation(_:value:)`): frames of old
+    /// against Metal for each (`LISTBENCH-PARTS <change> <row> <time>`). Not in `all`: asked for by name.
+    private func parts() async {
+        guard let surface = await waitForSurface(), let scroll = surface.benchScrollView else { return fail("parts", "no scroll view") }
+        place(scroll, fraction: 0)
+        try? await Task.sleep(for: .milliseconds(800))
+        let store = shell.store
+        guard let id = surface.benchVisibleRowIDs().compactMap({ store.workspace(id: $0) })
+            .first(where: { !$0.isWorking && !$0.needsAttention && !$0.hasUnread && !$0.isPinnedAnywhere })?.id
+        else { return fail("parts", "no idle row in view") }
+        begin("parts")
+        let changes: [(String, (inout Workspace) -> Void)] = [
+            ("done", { ListBenchRows.apply(status: .done, unread: 0, to: &$0) }),
+            ("pin", { $0.isPinnedInGroup = true }),
+            ("unpin", { $0.isPinnedInGroup = false }),
+            ("idle", { ListBenchRows.apply(status: .idle, unread: 0, to: &$0) }),
+        ]
+        for (name, change) in changes {
+            guard var ws = store.workspace(id: id) else { break }
+            change(&ws)
+            mark("LISTBENCH-PARTS \(name) \(id) \(String(format: "%.3f", CACurrentMediaTime()))")
+            store.updateWorkspaces(macID: ListBenchRows.macID, rows: [ws])
+            try? await Task.sleep(for: .milliseconds(1200))
+        }
+        end()
     }
 
     /// Every group in view collapsed, one every 100 ms, then each expanded again, as a tap on its header does
