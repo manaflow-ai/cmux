@@ -15,6 +15,11 @@ extension AgentPaneView: PaneFirstPaintGated {
     public var awaitsFirstPaint: Bool { !(model.hasPainted || (model.newTab != nil && model.hasBootPainted)) || redraw.awaits(self) || movedPageWaits }
 
     public func whenFirstPainted(_ body: @escaping () -> Void) {
+        if owesThemeFrame {
+            return model.newTabOwedFrame.onThemePaid.append { [weak self] in
+                if let self { whenFirstPainted(body) } else { body() }
+            }
+        }
         guard model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return (model.newTab != nil ? model.whenBootOrPainted : model.whenPainted)(body) }
         // It may answer from this view's own layout(): the hold ends once the window's pass is done.
         whenDrawnAtItsSize { [weak self] in

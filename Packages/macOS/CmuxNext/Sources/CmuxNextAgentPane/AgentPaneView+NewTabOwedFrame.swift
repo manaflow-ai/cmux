@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 import Foundation
@@ -14,6 +15,12 @@ struct AgentPaneNewTabOwedFrame {
     var limit: Duration = .seconds(2)
     /// The page's word that its folder's trust question is in place; a test's own instead of the page's.
     var trustRead: ((@escaping () -> Void) -> Void)?
+    /// The page took another theme in a parked workspace and has not drawn in it (``AgentPaneView/oweThemeFrame()``).
+    var themeSerial: UInt64 = 0
+    var owesTheme = false
+    var onThemePaid: [@MainActor () -> Void] = []
+    /// How long a page that never draws keeps that debt: the most it can add to a Cmd-N right after a theme change.
+    var themeLimit: Duration = .milliseconds(250)
     /// Runs once the owed frame is paid so a WebKit move cover waits for the new screen before revealing.
     var onPaid: (@MainActor () -> Void)?
 
@@ -134,5 +141,45 @@ extension AgentPaneView {
             _ = try? await self?.callPageScript("await window.cmuxAcpmuxTrustRead?.();", timeout: .seconds(2)) // timeout: best-effort trust read before drawing the owed frame
             body()
         }
+    }
+}
+
+/// The reserved Cmd-N workspace is drawn ahead out of sight and shows in the key's frame. Its page hears a change of the
+/// theme there, but a painted page out of sight draws nothing until something waits for it (`PageAwayDrawing`), so it
+/// kept a frame of the old theme and the key showed that one first (Leo, 2026-12-09: "opening new workspaces it shifts
+/// the composer a little bit and flickers and there's the same unthemed flicker").
+///
+/// So a theme taken there owes a frame. It is asked for at once, where the page waits, so a later key finds it drawn; a key
+/// before that keeps the outgoing workspace on screen until it is (``WorkspaceFirstFrame``).
+extension AgentPaneView {
+    public var owesThemeFrame: Bool { model.newTabOwedFrame.owesTheme }
+
+    /// The page was given another theme. Two frames are waited for: a wait asked while another is on the way is answered
+    /// with that one's frame, which can be the old theme's.
+    func oweThemeFrame() {
+        guard model.newTab != nil, model.hasPainted, isParkedOrHasParkedAncestor else { return }
+        let serial = model.newTabOwedFrame.themeSerial &+ 1
+        (model.newTabOwedFrame.themeSerial, model.newTabOwedFrame.owesTheme) = (serial, true)
+        let limit = DemandTimer(owner: "newTab.themeFrame.limit")
+        limit.schedule(after: model.newTabOwedFrame.themeLimit) { @MainActor [weak self] in
+            withExtendedLifetime(limit) {}
+            self?.payThemeFrame(serial, by: "limit")
+        }
+        redraw.afterNextFrame { [weak self] in
+            self?.redraw.afterNextFrame { [weak self] in
+                limit.cancel()
+                self?.payThemeFrame(serial, by: "frame")
+            }
+        }
+    }
+
+    /// Nothing for a theme another one followed, or one paid already.
+    private func payThemeFrame(_ serial: UInt64, by how: String) {
+        guard model.newTabOwedFrame.themeSerial == serial, model.newTabOwedFrame.owesTheme else { return }
+        model.newTabOwedFrame.owesTheme = false
+        PagePictureJournal.note("new-tab theme-frame end by=\(how)")
+        let waiting = model.newTabOwedFrame.onThemePaid
+        model.newTabOwedFrame.onThemePaid = []
+        for body in waiting { body() }
     }
 }

@@ -11,6 +11,8 @@ public protocol PaneFirstPaintGated: AnyObject {
     var awaitsFirstPaint: Bool { get }
     /// It has drawn no frame at all yet (not one that only waits to draw again at a new size).
     var neverPainted: Bool { get }
+    /// It drew before and took another theme out of sight, and has not drawn in it yet: its frame is the old theme's.
+    var owesThemeFrame: Bool { get }
     /// Runs `body` once the content has painted (now if it has).
     func whenFirstPainted(_ body: @escaping () -> Void)
     /// Optional tighter hold deadline for this content (nil uses ``PanePaintHold/limit``).
@@ -23,6 +25,7 @@ public protocol PaneFirstPaintGated: AnyObject {
 
 extension PaneFirstPaintGated {
     public var neverPainted: Bool { awaitsFirstPaint }
+    public var owesThemeFrame: Bool { false }
     public var paintHoldLimit: Duration? { nil }
     public func standInUntilPainted() -> Bool { false }
 }

@@ -810,14 +810,14 @@ public final class AgentPaneView: NSView {
         page?.themeSurface = surface
         if let pageEvents {
             guard let event = AgentPageEvent.theme(tokens, surface: surface), force || event != deliveredThemeEvent else { return }
-            deliveredThemeEvent = event
+            deliveredThemeEvent = event; oweThemeFrame()
             if !pageEvents.publish(event), let connection = model.transport.connection {
                 model.transport.close(connection: connection)
             }
         } else {
             AgentPaneTheme.refreshLegacyDocumentStartTheme(in: webView, tokens: tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds)
             if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
-                deliveredThemeScript = script; evaluateScript(script)
+                deliveredThemeScript = script; evaluateScript(script); oweThemeFrame()
             }
             // After the theme, which sets `data-glass`; a forced push is a new document or its handshake.
             glassFeed.refresh(newDocument: force)

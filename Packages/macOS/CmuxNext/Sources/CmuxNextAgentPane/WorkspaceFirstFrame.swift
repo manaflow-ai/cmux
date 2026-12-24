@@ -15,14 +15,14 @@ public struct UnpaintedPages {
         func visit(_ view: NSView) {
             for child in view.subviews where !child.isHidden && child.alphaValue > 0 {
                 if let pending = (child as? any RevealPendingHosting)?.pendingRevealView,
-                   let page = pending as? any PaneFirstPaintGated, page.neverPainted {
+                   let page = pending as? any PaneFirstPaintGated, page.neverPainted || page.owesThemeFrame {
                     found.append(page)
                 }
                 guard let page = child as? any PaneFirstPaintGated else {
                     visit(child)
                     continue
                 }
-                if page.neverPainted, !clips || child.convert(child.bounds, to: root).intersects(root.bounds) { found.append(page) }
+                if page.neverPainted || page.owesThemeFrame, !clips || child.convert(child.bounds, to: root).intersects(root.bounds) { found.append(page) }
             }
         }
         visit(root)
@@ -106,10 +106,11 @@ public struct WorkspaceFirstFrame {
 
     /// Whether the window keeps the outgoing workspace until ``whenReady(_:)`` answers. `prerendered`: the view was laid
     /// out and drawn off screen in the window before it was asked for (Cmd-N's reserved view, its settled design); it
-    /// shows at once, in the key's frame.
+    /// shows at once, in the key's frame, unless a page in it took another theme there and has not drawn in it.
     public func awaits(resized: Bool, prerendered: Bool = false) -> Bool {
-        guard !prerendered else { return false }
-        return !UnpaintedPages(in: root).pages.isEmpty || resized && !DrawnPages(in: root).pages.isEmpty
+        let unpainted = UnpaintedPages(in: root).pages
+        guard !prerendered else { return unpainted.contains { $0.owesThemeFrame } }
+        return !unpainted.isEmpty || resized && !DrawnPages(in: root).pages.isEmpty
     }
 
     /// Runs `body` once every unpainted page painted and every drawn one drew at the size it shows at.
