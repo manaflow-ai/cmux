@@ -81,7 +81,7 @@ import UniformTypeIdentifiers
                                                       openApp: { opened.append($0) })
         let source = FakeSource()
         source.nowPlaying = Self.shown()
-        for command: AgentPaneNowPlaying.Command in [.playPause, .next, .previous, .open, .show(false), .show(true), .settings] {
+        for command: NewTabNowPlayingCommand in [.playPause, .next, .previous, .open, .show(false), .show(true), .settings] {
             NewTabNowPlaying.perform(command, on: source)
         }
         #expect(source.commands == [.playPause, .next, .previous])
