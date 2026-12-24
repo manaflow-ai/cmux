@@ -434,7 +434,7 @@ fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
 
 /// A real zsh with cmux's shell integration and `zshrc`, in a home of its own.
 #[cfg(unix)]
-fn zsh_with(name: &str, zshrc: &str) -> Option<(PathBuf, Arc<Mux>, Arc<Surface>)> {
+fn zsh_with(name: &str, zshrc: &str) -> Option<(std::path::PathBuf, Arc<Mux>, Arc<Surface>)> {
     let zsh = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| Path::new(p).is_file())?;
     let home = std::env::temp_dir().join(format!(
         "cmux-tui-{name}-{}-{}",
