@@ -249,6 +249,20 @@ fn list_response(
     })
 }
 
+pub(super) fn person_requirement(m: &str, params: &Value) -> Option<&'static str> {
+    match m {
+        method::MUX_ROUTE_ADD => Some("adding a route"),
+        method::MUX_ROUTE_EDIT => Some("editing a route"),
+        method::MUX_ROUTE_REMOVE => Some("removing a route"),
+        method::MUX_ROUTE_RESTORE => Some("restoring a route"),
+        method::MUX_ROUTE_TEST if params["listModels"] == true => {
+            Some("checking a model connection")
+        }
+        method::MUX_ROUTE_TEST => Some("testing a route"),
+        _ => None,
+    }
+}
+
 pub(super) async fn handle(
     hub: &Arc<Hub>,
     origin: Origin,
@@ -366,7 +380,9 @@ pub(super) async fn handle(
                     {
                         file.cloud_enabled = old.cloud_enabled;
                     }
-                    if file.kind == routes::RouteKind::ClaudeToken {
+                    if old.kind == routes::RouteKind::ClaudeToken
+                        || file.kind == routes::RouteKind::ClaudeToken
+                    {
                         if file.kind != old.kind || file.secret != old.secret {
                             return Err(routes::RouteError::BadParams(
                                 "sign in with Claude Code on this machine".into(),

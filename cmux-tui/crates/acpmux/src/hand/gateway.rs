@@ -187,7 +187,10 @@ pub async fn remove(client: &Client, id: &str) {
 /// [`remove`] over a new daemon connection (the session's own may be gone).
 pub async fn remove_fresh(id: &str) {
     match crate::daemon::connect(false).await {
-        Ok(client) => remove(&client, id).await,
+        Ok(client) => {
+            let _ = client.prove_person(super::daemon::key()).await;
+            remove(&client, id).await;
+        }
         Err(_) => {
             let _ = crate::home_fs::remove_file(token_path(id));
             let _ = crate::home_fs::remove_file(expiry_path(id));
