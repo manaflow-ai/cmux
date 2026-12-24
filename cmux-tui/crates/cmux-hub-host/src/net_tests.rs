@@ -131,7 +131,7 @@ fn a_signal_during_a_read_is_no_message_and_the_socket_stays_open() {
 
 #[cfg(unix)]
 #[test]
-fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() {
+fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() -> Res<()> {
     use std::io::BufRead;
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     let mut fds = [0 as libc::c_int; 2];
@@ -141,16 +141,16 @@ fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() {
     let (pipe_rd, pipe_wr) =
         unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
 
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
     let (send_now, sent) = std::sync::mpsc::channel::<()>();
-    let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut reader = io::BufReader::new(stream.try_clone().unwrap());
+    let server = std::thread::spawn(move || -> Res<()> {
+        let (stream, _) = listener.accept()?;
+        let mut reader = io::BufReader::new(stream.try_clone()?);
         let mut key = String::new();
         loop {
             let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
+            reader.read_line(&mut line)?;
             if line.trim_end().is_empty() {
                 break;
             }
@@ -163,15 +163,15 @@ fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() {
             out,
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
             accept_key(&key)
-        )
-        .unwrap();
-        sent.recv().unwrap();
-        out.write_all(&[0x81, 2, b'o', b'k']).unwrap();
+        )?;
+        sent.recv()?;
+        out.write_all(&[0x81, 2, b'o', b'k'])?;
         let _ = io::copy(&mut reader, &mut io::sink());
+        Ok(())
     });
 
-    let url = Url::parse(&format!("ws://127.0.0.1:{port}/")).unwrap();
-    let mut ws = WebSocket::connect(&url, &[]).unwrap();
+    let url = Url::parse(&format!("ws://127.0.0.1:{port}/"))?;
+    let mut ws = WebSocket::connect(&url, &[])?;
     let waker = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(25));
         let b = [1u8];
@@ -180,20 +180,23 @@ fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() {
         assert_eq!(n, 1);
     });
     let started = Instant::now();
-    let woke = ws.recv_or_wake(Duration::from_secs(30), pipe_rd.as_raw_fd()).unwrap();
+    let woke = ws.recv_or_wake(Duration::from_secs(30), pipe_rd.as_raw_fd())?;
     let elapsed = started.elapsed();
     assert!(woke.is_none(), "expected wake return Ok(None), got {woke:?}");
     assert!(elapsed < Duration::from_secs(2), "wake_fd took too long: {elapsed:?}");
-    waker.join().unwrap();
+    assert!(waker.join().is_ok());
 
-    // Drain the wake byte so the next recv_or_wake waits on the socket and delivers the frame.
     let mut drain = [0u8; 8];
     // SAFETY: `pipe_rd` is an open read end of our pipe.
     let _ = unsafe { libc::read(pipe_rd.as_raw_fd(), drain.as_mut_ptr().cast(), drain.len()) };
-    send_now.send(()).unwrap();
-    let next = ws.recv_or_wake(Duration::from_secs(30), pipe_rd.as_raw_fd()).unwrap();
+    send_now.send(())?;
+    let next = ws.recv_or_wake(Duration::from_secs(30), pipe_rd.as_raw_fd())?;
     assert!(matches!(next, Some(Message::Text(ref t)) if t == "ok"), "{next:?}");
     ws.close();
     drop(ws);
-    server.join().unwrap();
+    match server.join() {
+        Ok(res) => res?,
+        Err(_) => return Err("server thread panicked".into()),
+    }
+    Ok(())
 }

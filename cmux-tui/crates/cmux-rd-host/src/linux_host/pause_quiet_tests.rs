@@ -49,14 +49,15 @@ fn the_mark_is_read_from_its_file() {
 }
 
 #[test]
-fn host_watch_wakes_on_pausing_and_identity_and_sleeps_full_ping_when_idle() {
+fn host_watch_wakes_on_pausing_and_identity_and_sleeps_full_ping_when_idle() -> std::io::Result<()>
+{
     let base = std::env::temp_dir().join(format!("cmux-rd-host-watch-{}", std::process::id()));
     let run_dir = base.join("run");
     let cfg_dir = base.join("cfg");
     let join_dir = base.join("join");
-    std::fs::create_dir_all(&run_dir).unwrap();
-    std::fs::create_dir_all(&cfg_dir).unwrap();
-    std::fs::create_dir_all(&join_dir).unwrap();
+    std::fs::create_dir_all(&run_dir)?;
+    std::fs::create_dir_all(&cfg_dir)?;
+    std::fs::create_dir_all(&join_dir)?;
     let mark = run_dir.join("cmux-pausing");
 
     let mut watch = HostWatch::new(&mark, &cfg_dir, Some(&join_dir));
@@ -74,20 +75,21 @@ fn host_watch_wakes_on_pausing_and_identity_and_sleeps_full_ping_when_idle() {
     assert_eq!(watch.next_timeout(true, S(30), S(2), S(1)), S(1));
 
     // Unrelated file in /run must not trigger a pausing check.
-    std::fs::write(run_dir.join("unrelated"), b"x").unwrap();
+    std::fs::write(run_dir.join("unrelated"), b"x")?;
     let ev = watch.drain();
     assert!(!ev.pause && !ev.dir && !ev.join);
 
     // Writing the pausing mark sets `pause` immediately.
-    std::fs::write(&mark, b"1").unwrap();
+    std::fs::write(&mark, b"1")?;
     let ev = watch.drain();
     assert!(ev.pause && !ev.dir && !ev.join);
 
     // Updating a file in cfg_dir or join_dir sets `dir` / `join`.
-    std::fs::write(cfg_dir.join("consent.json"), b"{}").unwrap();
-    std::fs::write(join_dir.join("machine-credential.json"), b"{}").unwrap();
+    std::fs::write(cfg_dir.join("consent.json"), b"{}")?;
+    std::fs::write(join_dir.join("machine-credential.json"), b"{}")?;
     let ev = watch.drain();
     assert!(!ev.pause && ev.dir && ev.join);
 
-    std::fs::remove_dir_all(&base).unwrap();
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
 }
