@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51560844991",
+  "recorded_at": "2026-12-24T10:11:13Z",
+  "reason": "cmux-tui 5b0e24d9136a changes the image's cmux-tui (pinned ec4317e8a7e1)",
+  "dry_run": false,
+  "cmux_tui": "5b0e24d9136a1a7ae8363472baf116df0e34b221",
+  "fixes": [
+    {
+      "sha": "5b0e24d9136a1a7ae8363472baf116df0e34b221",
+      "mergedAt": "2026-12-24T09:29:11Z",
+      "subject": "fix(cmux-tui): gate unix-only tests behind cfg(unix) and declare cmux-device-kind dev-dep (#88342)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T10:11:13Z",
+    "snapshot_id": "sh-63de6ca52983429381b8d585d524199f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51560844991): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "46ef230ec26e310b95cfdf52e0bad9fa29e0a6fc",
+    "image": "cloud-native-auto-5b0e24d9-51560844991-1",
+    "revision": "ci-51560844991-1",
+    "at": "2026-12-24T10:11:13Z"
+  },
+  "rolled_back": false
+}
