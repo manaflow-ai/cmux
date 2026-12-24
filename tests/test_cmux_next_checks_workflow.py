@@ -188,9 +188,16 @@ GRANT_PICK = ("fromJSON(needs.macos-placement.outputs.grant_runner) ||",
               "fromJSON(needs.macos-placement.outputs.grant_runner)[0] ||")
 
 
+# The base tier's daemon tests ask for a machine by size on attempt 1; the copy leaves that out, so the job's steps still
+# read the shared label (tests/test_ci_owned_job_wait_rescue.py).
+BASE_TIER_GRANT = ("github.event_name == 'workflow_dispatch' && inputs.base_tier == true && github.run_attempt == 1 && "
+                   "fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-size-6c\",\"cmux-mem-20g\"]', "
+                   "github.run_id, github.run_attempt)) || ")
+
+
 def label_copy(runs_on: str) -> str:
     """runs-on as the job's own CMUX_NEXT_RUNNER copy states it."""
-    return runs_on.replace(*DAILY_PICK).replace(*GRANT_PICK)
+    return runs_on.replace(*DAILY_PICK).replace(*GRANT_PICK).replace(BASE_TIER_GRANT, "")
 
 class ChecksJobStructure(unittest.TestCase):
     def split(self) -> tuple[list[dict], list[dict], dict]:
