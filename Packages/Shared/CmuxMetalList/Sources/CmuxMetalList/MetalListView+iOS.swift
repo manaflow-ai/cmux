@@ -44,6 +44,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public var onRegion: ((_ rowID: String, _ region: String) -> Void)?
     /// The menu for a long press on a row (nil: none). The preview is the row as drawn.
     public var contextMenu: ((_ rowID: String) -> UIMenu?)?
+    /// Live views the host lays over a row's menu preview, in the row's coordinates: the parts it draws outside the list
+    /// (a spinner, a shimmer), which the drawn row lacks. A UICollectionView's preview is the live cell, parts included.
+    public var previewOverlays: ((_ row: ListVisibleRow) -> [UIView])?
     /// Rename started: overlay a native UITextField at `textFrame` (this view's coordinates), call `endRename()`.
     public var onRename: ((_ rowID: String, _ textFrame: CGRect) -> Void)?
     public var renameFrameMoved: ((_ rowID: String, _ textFrame: CGRect) -> Void)?
@@ -441,6 +444,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
               let image = surface.renderRow(id) else { return nil }
         let view = UIImageView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
         view.frame = CGRect(origin: .zero, size: row.frame.size)
+        for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
         let parameters = UIPreviewParameters()
         let highlight = row.row.flatMap { item in
             engine.presenter.highlight(.selection, for: item, size: row.frame.size, context: engine.context(for: item))

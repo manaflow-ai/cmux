@@ -139,6 +139,28 @@ final class WorkspacesMetalAnimations {
         }
     }
 
+    /// A working row's spinner and shimmer for its menu preview, in the row's own points: new views, turning on their
+    /// own, as the UIKit list's preview (the live cell) shows its row's. The drawn row lacked them (rename clip at
+    /// 08fbbd85: the UIKit preview's dots and sweep, none on the Metal one).
+    static func previewViews(for row: ListVisibleRow, lineFont: UIFont, reducedMotion: Bool) -> [UIView] {
+        var views: [UIView] = []
+        if let mark = mark(in: row.display) {
+            let view = makeSpinner()
+            view.frame = mark
+            view.alpha = row.overrides[WorkspacesMetalPresenter.spinnerTag]?.opacity ?? 1
+            views.append(view)
+        }
+        if !reducedMotion, let line = row.display.textFrames[WorkspacesMetalPresenter.shimmerName],
+           case let .row(model)? = row.row?.content(as: WorkspacesMetalContent.self)?.body, let text = model.lineRest {
+            let view = ShimmerHighlightView()
+            view.configure(text: text, font: lineFont, lines: max(1, Int((line.height / lineFont.lineHeight).rounded())))
+            view.frame = line
+            view.alpha = CGFloat(model.lineOpacity)
+            views.append(view)
+        }
+        return views
+    }
+
     /// `rect` (row points) where `row` is drawn: its origin, and its scale about its centre.
     private static func box(_ rect: CGRect, in row: ListVisibleRow) -> CGRect {
         let frame = row.frame

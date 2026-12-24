@@ -1,4 +1,5 @@
 #if os(iOS)
+@preconcurrency import CmuxMetalList
 @preconcurrency import CmuxMetalListCore
 import CmuxMobileModel
 import Foundation
@@ -79,6 +80,44 @@ import UIKit
         controller.animations.place(list.engine.frame(at: list.engine.now), lineFont: font)
         #expect(controller.animations.shownSpinners.isEmpty)
         #expect(controller.animations.shownShimmers.isEmpty)
+    }
+
+    /// A working row's menu preview carries its spinner and shimmer, as the UIKit list's live cell does (rename clip at
+    /// 08fbbd85: the drawn Metal row lifted without them); Reduce Motion drops the shimmer, as the list does.
+    @Test func aWorkingRowsMenuPreviewCarriesItsSpinnerAndShimmer() throws {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let screen = UIViewController()
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) }, menu: { _, _ in nil }, swipe: { _, _ in nil }, refresh: nil)
+        let list = try #require(controller.list)
+        controller.update(model: model(working: true, version: 1), actions: actions, animated: false, membershipKey: 0)
+        view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        let frame = list.engine.frame(at: list.engine.now)
+        let working = try #require(frame.rows.first { $0.id == WorkspacesListModel.rowID("w0") })
+        let idle = try #require(frame.rows.first { $0.id == WorkspacesListModel.rowID("w1") })
+        let overlays = try #require(list.previewOverlays)
+        let views = overlays(working)
+        let spinner = try #require(views.first { !($0 is ShimmerHighlightView) })
+        let shimmer = try #require(views.first { $0 is ShimmerHighlightView })
+        #expect(views.count == 2)
+        #expect(spinner.frame == WorkspacesMetalAnimations.mark(in: working.display), "at the row's mark, in row points")
+        #expect(shimmer.frame == working.display.textFrames[WorkspacesMetalPresenter.shimmerName])
+        #expect(overlays(idle).isEmpty, "an idle row's preview is the drawn row alone")
+        let font = controller.presenter.type(list.engine.appearance.contentSizeCategory).subheadline
+        #expect(WorkspacesMetalAnimations.previewViews(for: working, lineFont: font, reducedMotion: true).count == 1)
     }
 
     /// A lifted row covers the spinners and shimmers of the rows under it, as the UIKit list's drag preview covers its

@@ -247,6 +247,11 @@ final class WorkspacesMetalController: NSObject {
         PullDownSearchLists.register(list.scrollView) { [weak self] in self?.showsNoRows ?? true }
         list.onSelect = { [weak self] id in self?.tapped(id) }
         list.contextMenu = { [weak self] id in self?.menu(for: id) }
+        list.previewOverlays = { [weak self, weak list] row in
+            guard let self, let list else { return [] }
+            let font = self.presenter.type(list.engine.appearance.contentSizeCategory).subheadline
+            return WorkspacesMetalAnimations.previewViews(for: row, lineFont: font, reducedMotion: list.engine.motion.reduced)
+        }
         list.onAccessibilityAction = { [weak self] id, name in self?.accessibilityAction(id, name) }
         list.scrollView.keyboardDismissMode = .onDrag
         list.scrollView.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
