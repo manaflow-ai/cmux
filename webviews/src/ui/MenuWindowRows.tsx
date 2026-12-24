@@ -1,4 +1,5 @@
 // One section's rows in a windowed composer menu (menuWindow.ts holds the window state and keys).
+import { observeElementsResize } from "./sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
 import { ROW_ATTRIBUTE, type MenuWindow, SCROLLER, MIN_ROW_HEIGHT, focusRow } from "./menuWindow";
@@ -82,11 +83,7 @@ export function MenuWindowRows({
       setViewport((old) => (old === element.clientHeight ? old : element.clientHeight));
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    for (const child of element.children) observer.observe(child);
-    return () => observer.disconnect();
+    return observeElementsResize([element, ...Array.from(element.children)], measure);
   }, [scroller, start]);
   useLayoutEffect(() => {
     self.current = virtualizer;

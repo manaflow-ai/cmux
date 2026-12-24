@@ -16,6 +16,7 @@
 // in one commit, and keeps them while they hold the view; the viewports of overscan apply from its
 // first scroll. So the open's frame mounts no row only to remove it before paint, and no more rows
 // than the grow-only list it replaced.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Key, type ReactElement, type RefObject } from "react";
 import {
   FIRST_PAINT_OVERSCAN_ROWS,
@@ -374,15 +375,14 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     for (const target of scrolled) target.addEventListener("scroll", moved, { passive: true });
     window.addEventListener("resize", moved);
     // A panel that changes height without the window: one observer, on the nearest scroller.
-    const resized = scrollers[0] && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    if (scrollers[0]) resized?.observe(scrollers[0]);
+    const stopResize = scrollers[0] ? observeElementResize(scrollers[0], measure) : undefined;
     host.addEventListener("focusin", focusIn);
     host.addEventListener("focusout", focusOut);
     host.addEventListener("keydown", keyDown);
     return () => {
       for (const target of scrolled) target.removeEventListener("scroll", moved);
       window.removeEventListener("resize", moved);
-      resized?.disconnect();
+      stopResize?.();
       host.removeEventListener("focusin", focusIn);
       host.removeEventListener("focusout", focusOut);
       host.removeEventListener("keydown", keyDown);
