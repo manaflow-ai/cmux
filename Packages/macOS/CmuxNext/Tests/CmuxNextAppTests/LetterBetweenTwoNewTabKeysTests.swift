@@ -306,9 +306,9 @@ struct LetterBetweenTwoNewTabKeysTests {
                 // One frame: the second new tab has its page too. It is another page than the first new tab's, which waits
                 // for its field with the letter.
                 await Self.frame(services)
-                let second = try #require(Self.page(of: more[0], in: pane, into: other),
-                                          "setup: the second new tab has no page with a field one frame after its key")
-                try #require(second !== page && pane.existingContent(for: made[0])?.inputReadiness === page,
+                let secondPage = try #require(Self.page(of: more[0], in: pane, into: other),
+                                              "setup: the second new tab has no page with a field one frame after its key")
+                try #require(secondPage !== page && pane.existingContent(for: made[0])?.inputReadiness === page,
                              "the second new tab took the page of the first new tab, with the letter that waits for its field")
                 // The page of the first new tab reports its field ready.
                 page.receive(true)

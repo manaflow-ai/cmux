@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextFocus
@@ -9,6 +9,7 @@ import CmuxNextFocusUI
 import CmuxNextTestSupport
 import Foundation
 import Testing
+import WebKit
 
 /// More rows of the rule that a letter is typed into the tab of the New Tab key before it, and the rows of the keys
 /// with Command that act on the page (Paste, Close Tab) after a letter that waits.
