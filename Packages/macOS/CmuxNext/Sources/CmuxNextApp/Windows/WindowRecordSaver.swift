@@ -58,7 +58,7 @@ final class WindowRecordSaver {
         })
     private(set) lazy var launchImages = WindowLaunchImages(windows: { [weak self] in self?.owner?.launchImageWindows ?? [] }, // stage 0's frames
         isTerminating: { [weak self] in self?.owner?.isTerminating ?? true }, work: work,
-        image: { [weak self] window in guard let services = self?.host else { return nil }; return try? await AppWindowImage(services: services).capture(window, overlays: false) }, setRecordImage: { [weak launchRecord] id, img in launchRecord?.setImage(img.map { LaunchRecordImage(key: $0.key, pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight) }, forWindow: id) }, supportDirectory: host?.environment.launch.bundleID.map(LaunchTimesFile.supportDirectory(bundleID:)))
+        image: { [weak self] window in guard let services = self?.host else { return nil }; return try? await AppWindowImage(services: services).capture(window, overlays: false) }, setRecordImage: { [weak self] id, img in self?.launchRecord.setImage(img.map { LaunchRecordImage(key: $0.key, pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight) }, forWindow: id) }, supportDirectory: host?.environment.launch.bundleID.map(LaunchTimesFile.supportDirectory(bundleID:)))
     /// Every window's layout, for the next launch to draw already placed.
     private(set) lazy var layoutCache = LayoutCacheWriter(bundleID: host?.environment.launch.bundleID, work: work,
         restored: { [weak self] in self?.host?.windows.restored ?? false }, snapshot: { [weak self] in self?.host?.layoutCacheJSON() })
