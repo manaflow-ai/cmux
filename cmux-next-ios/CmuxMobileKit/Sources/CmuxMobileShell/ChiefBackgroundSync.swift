@@ -4,6 +4,7 @@ import CmuxMobileChief
 import CmuxMobileLive
 import CmuxMobileNotifications
 import Foundation
+import Observation
 import OSLog
 import UIKit
 
@@ -50,9 +51,7 @@ public final class ChiefBackgroundSync {
     var kept: ShownChiefMessages? = .live()
     private var running: Task<Outcome, Never>?
     /// A push came while a read ran: that read may have missed its message.
-    private var again = false
-    /// Another read follows the running one (tests).
-    var hasAnotherToRead: Bool { again }
+    private(set) var again = false
 
     var isRunning: Bool { running != nil }
 
@@ -99,12 +98,13 @@ public final class ChiefBackgroundSync {
             return await running.value
         }
         let started = ContinuousClock.now
+        // One deadline for the whole wake: a second read gets what the first one left.
+        let deadline = started + Self.budget
         let task = Task { @MainActor () -> Outcome in
             var outcome: Outcome
             repeat {
                 again = false
-                let next = await (read ?? readFromMac)()
-                outcome = next
+                if let read { outcome = await read() } else { outcome = await readFromMac(until: deadline) }
             } while again && !Task.isCancelled && ContinuousClock.now - started < Self.budget / 2
             return outcome
         }
@@ -116,36 +116,65 @@ public final class ChiefBackgroundSync {
         return outcome
     }
 
-    private func readFromMac() async -> Outcome {
-        let started = ContinuousClock.now
+    private func readFromMac(until deadline: ContinuousClock.Instant) async -> Outcome {
         // A notification shown after the read began may be about a message it missed: it stays.
         let from = Date()
         sceneCame = false
         let replies = PushReplies.shared
-        var result: LiveCoordinator.ChiefRefresh = .unreachable
-        await replies.withCoordinator { coordinator in
-            guard let coordinator else { return }
-            result = await coordinator.refreshChief(within: Self.budget)
+        var result = await Self.refresh(until: deadline, on: { await replies.withCoordinator($0) }) {
+            (coordinator: LiveCoordinator, left: Duration) in await coordinator.refreshChief(within: left)
         }
         // The system built the app's scene during a cold wake: its coordinator has the link now.
         if result == .unreachable, sceneCame {
-            result = await refreshOnScene(within: Self.budget - (ContinuousClock.now - started)) ?? result
+            result = await refreshOnScene(until: deadline) ?? result
         }
         guard case .current(let news) = result else { return .failed }
         forgetShown(through: from)
         return news ? .news : .current
     }
 
+    /// Refreshes over the coordinator `acquire` hands over. Making one in a cold launch (the
+    /// account, its teams) counts too: a wake that has none by `deadline` ends there, and one that
+    /// comes later is let go unused.
+    static func refresh<Coordinator: AnyObject & Sendable>(
+        until deadline: ContinuousClock.Instant,
+        on acquire: @escaping @MainActor (@escaping @MainActor (Coordinator?) async -> Void) async -> Void,
+        _ body: @escaping @MainActor (Coordinator, Duration) async -> LiveCoordinator.ChiefRefresh
+    ) async -> LiveCoordinator.ChiefRefresh {
+        let progress = Acquiring()
+        let work = Task { @MainActor () -> LiveCoordinator.ChiefRefresh in
+            var result = LiveCoordinator.ChiefRefresh.unreachable
+            await acquire { coordinator in
+                progress.ended = true
+                let left = deadline - ContinuousClock.now
+                guard let coordinator, left > .zero, !Task.isCancelled else { return }
+                result = await body(coordinator, left)
+            }
+            return result
+        }
+        return await withTaskCancellationHandler {
+            guard await ObservationWait({ progress.ended }, budget: max(.zero, deadline - ContinuousClock.now)).value else {
+                work.cancel()
+                return .unreachable
+            }
+            return await work.value
+        } onCancel: { work.cancel() }
+    }
+
+    @MainActor @Observable
+    private final class Acquiring { var ended = false }
+
     private var sceneCame = false
 
     /// The scene's coordinator reads instead, while the app is still away (in front it reads by itself).
-    private func refreshOnScene(within budget: Duration) async -> LiveCoordinator.ChiefRefresh? {
-        guard budget > .zero, UIApplication.shared.applicationState == .background else { return nil }
+    private func refreshOnScene(until deadline: ContinuousClock.Instant) async -> LiveCoordinator.ChiefRefresh? {
+        let left = deadline - ContinuousClock.now
+        guard left > .zero, UIApplication.shared.applicationState == .background else { return nil }
         // A task of its own: this one was cancelled to make way.
         return await Task { @MainActor in
-            guard await ObservationWait({ PushReplies.shared.attached != nil }, budget: min(budget, .seconds(5))).value,
+            guard await ObservationWait({ PushReplies.shared.attached != nil }, budget: min(left, .seconds(5))).value,
                   let live = PushReplies.shared.attached else { return nil }
-            return await live.refreshChief(within: budget)
+            return await live.refreshChief(within: max(.zero, deadline - ContinuousClock.now))
         }.value
     }
 

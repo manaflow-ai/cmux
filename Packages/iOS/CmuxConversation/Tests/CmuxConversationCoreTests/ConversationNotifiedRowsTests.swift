@@ -51,11 +51,28 @@ import Testing
                                                   text: "Done: `main` is green."), eventSeq: 1))
         try await waitUntil { store.message(id: "m11") != nil }
         store.showNotified([
-            row("same", "Done: main is green."),
+            row("same", "Done: main is green.", at: Date(timeIntervalSince1970: 5_030)),
             row("older", "Something from before", at: Date(timeIntervalSince1970: 4_000)),
         ])
         #expect(store.messages.last?.id == "m11")
         #expect(!store.messages.contains { $0.id.hasPrefix("push:") })
+    }
+
+    /// The sender said the same thing again: the second one is a message of its own.
+    @Test func theSameWordsSaidAgainShow() async throws {
+        let (store, backend) = try await offlineStore()
+        defer { store.stop() }
+        backend.emit(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.connection == .connected }
+        backend.emit(.message(ConversationMessage(id: "m11", seq: 11, clientMessageID: nil, senderID: "lc", sentAt: Date(timeIntervalSince1970: 5_000),
+                                                  text: "Done."), eventSeq: 1))
+        try await waitUntil { store.message(id: "m11") != nil }
+        store.showNotified([
+            row("first", "Done.", at: Date(timeIntervalSince1970: 5_010)),
+            row("second", "Done.", at: Date(timeIntervalSince1970: 5_060)),
+            row("third", "Done.", at: Date(timeIntervalSince1970: 9_000)),
+        ])
+        #expect(store.messages.suffix(3).map(\.id) == ["m11", "push:second", "push:third"])
     }
 
     /// The link was alive after all: each live copy takes its own row's place.

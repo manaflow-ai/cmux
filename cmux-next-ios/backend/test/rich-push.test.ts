@@ -148,12 +148,12 @@ describe("v2 APNs payload", () => {
 
   it("sends a phone that shows no notifications a background push with no text", async () => {
     const e: NotifyEvent = { ...base, kind: "chief", body: "The build passed." }
-    const wake = apnsRequest(reg({ kinds: ["chief"] }), e, "tok", Date.now())
+    const wake = apnsRequest(reg({ kinds: ["chief"], wakesOnly: true }), e, "tok", Date.now())
     expect(wake.headers.get("apns-push-type")).toBe("background")
     expect(wake.headers.get("apns-priority")).toBe("5")
     expect(await wake.json()).toEqual({ aps: { "content-available": 1 }, cmuxMobile: { v: 2, mac: e.macId, kind: "chief", eventId: e.eventId } })
-    // One that shows them keeps its alert.
-    const shown = apnsRequest(reg({ kinds: ["question", "chief"] }), e, "tok", Date.now())
+    // One that shows them keeps its alert, also when Chief is all it asks for.
+    const shown = apnsRequest(reg({ kinds: ["chief"] }), e, "tok", Date.now())
     expect(shown.headers.get("apns-push-type")).toBe("alert")
     expect(((await shown.json()) as { aps: { alert?: unknown } }).aps.alert).toBeDefined()
   })
@@ -269,6 +269,11 @@ describe("push registration settings (HTTP)", () => {
     expect((await put({ mutedMacs: ["not-a-uuid"] })).status).toBe(400)
     expect((await put({ mutedMacs: Array.from({ length: 65 }, () => crypto.randomUUID()) })).status).toBe(400)
     expect((await put({ previews: "no" })).status).toBe(400)
+    // Asking for Chief alone is a choice of alerts; only `wakesOnly` says the phone shows none.
+    expect((await put({ kinds: ["chief"] })).json.push).toMatchObject({ kinds: ["chief"], wakesOnly: false })
+    expect((await put({ kinds: ["chief"], wakesOnly: true })).json.push).toMatchObject({ kinds: ["chief"], wakesOnly: true })
+    expect((await put({ kinds: ["chief"] })).json.push).toMatchObject({ wakesOnly: false })
+    expect((await put({ wakesOnly: "yes" })).status).toBe(400)
   })
 
   it("notify answers the wanted kinds and validates the new fields", async () => {

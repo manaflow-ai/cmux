@@ -630,11 +630,11 @@ export const wantedKinds = (regs: ReadonlyArray<Pick<PushRegistration, "kinds" |
 export const pushLifetimeSeconds = (kind: PushKind): number => kind === "question" || kind === "permission" ? 86400 : 3600
 
 /**
- * A phone that asks for Chief alone shows no notifications (the person turned them off): its push only wakes the
+ * A phone registered `wakesOnly` shows no notifications (the person turned them off): a Chief push only wakes its
  * app. APNs wakes an app without an alert for a background push only (its own type, priority 5, no alert or sound).
  */
-export const onlyWakes = (target: Pick<PushRegistration, "kinds">, kind: PushKind): boolean =>
-  kind === "chief" && target.kinds.length === 1 && target.kinds[0] === "chief"
+export const onlyWakes = (target: Pick<PushRegistration, "wakesOnly">, kind: PushKind): boolean =>
+  kind === "chief" && target.wakesOnly === true
 
 /** The background push: what names the message, none of its text. */
 export const wakePayload = (e: NotifyEvent) => ({

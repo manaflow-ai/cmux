@@ -390,12 +390,21 @@ public final class ConversationStore {
         guard !notified.isEmpty, isAtNewest, messages.contains(where: { $0.seq != nil }) else { return false }
         var added = false
         let now = Date()
+        // Each message here answers for one notification: two that say the same are two messages.
+        var claimed: Set<String> = []
         for var row in notified where indexByID[row.id] == nil {
             let theirs = messages.suffix(Self.notifiedLookback).filter { $0.seq != nil && $0.senderID == row.senderID }
             // A notification is posted after its message was sent: one posted before the newest
             // message here is about that one or an earlier one.
             if let newest = theirs.last, row.sentAt <= newest.sentAt { continue }
-            if theirs.contains(where: { Self.sameText(row, $0) }) { continue }
+            // Only one sent shortly before it can be the message it is about: "Done." said again
+            // an hour later is a new message.
+            if let same = theirs.last(where: {
+                !claimed.contains($0.id) && row.sentAt.timeIntervalSince($0.sentAt) <= Self.notifiedDelay && Self.sameText(row, $0)
+            }) {
+                claimed.insert(same.id)
+                continue
+            }
             // The sender's clock may be ahead: what the person sends next still goes under it.
             row.sentAt = min(row.sentAt, now)
             upsert(row)
@@ -409,6 +418,9 @@ public final class ConversationStore {
 
     /// How many of the newest messages a notification's text is compared with.
     private static let notifiedLookback = 40
+    /// How long after its message a notification may come: the Mac holds one back up to 30 s, and
+    /// a turn may still work a little after its last message.
+    private static let notifiedDelay: TimeInterval = 5 * 60
 
     /// Every row from a notification leaves; returns them.
     private func dropNotified() -> [ConversationMessage] {

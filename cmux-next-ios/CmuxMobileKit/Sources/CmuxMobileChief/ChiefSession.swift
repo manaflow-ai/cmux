@@ -1124,8 +1124,9 @@ public final class ChiefSession {
             newestMessage = newest
             newestSeq = newest?.seq ?? 0
         }
-        // The Mac's page landed: what notifications showed is in it.
-        if !notifiedMessages.isEmpty, store.connection == .connected, store.hasLoadedNewest { notifiedMessages = [:] }
+        // The Mac's page landed: what notifications showed of its Chief is in it. Another Mac's wait for theirs.
+        if !notifiedMessages.isEmpty, store.connection == .connected, store.hasLoadedNewest,
+           let macID, chiefTarget == "mac:\(macID)" { notifiedMessages[macID.lowercased()] = nil }
         showLiveRunAsTypingSoon()
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in

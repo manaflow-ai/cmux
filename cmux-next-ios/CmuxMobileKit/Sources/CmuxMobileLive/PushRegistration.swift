@@ -66,8 +66,10 @@ public final class PushRegistration {
         let environment: String
         let topic: String
         let preferences: Preferences
+        /// iOS shows none of its notifications: a Chief push only wakes the app.
+        var wakesOnly = false
 
-        var key: String { [deviceID, token, environment, preferences.key].joined(separator: "|") }
+        var key: String { [deviceID, token, environment, preferences.key, wakesOnly ? "w" : "-"].joined(separator: "|") }
     }
 
     init(topic: String? = Bundle.main.bundleIdentifier,
@@ -75,7 +77,7 @@ public final class PushRegistration {
              try await registration.api.putPush(deviceID: registration.deviceID, token: registration.token,
                                                 environment: registration.environment, topic: registration.topic,
                                                 kinds: registration.preferences.kinds, mutedMacs: registration.preferences.mutedMacs,
-                                                previews: registration.preferences.previews)
+                                                previews: registration.preferences.previews, wakesOnly: registration.wakesOnly)
          },
          delete: @escaping @MainActor (LiveAPI, String) async throws -> Void = { api, deviceID in
              try await api.deletePush(deviceID: deviceID)
@@ -181,7 +183,7 @@ public final class PushRegistration {
         }
         if wakesOnly { preferences.kinds.removeAll { $0 != "chief" } }
         let registration = Registration(api: api, deviceID: deviceID, token: token, environment: Self.environment,
-                                        topic: topic, preferences: preferences)
+                                        topic: topic, preferences: preferences, wakesOnly: wakesOnly)
         // A write in flight may replace `sent` on the server. Keep the latest
         // desired value even when it matches the previously accepted value.
         if task != nil {

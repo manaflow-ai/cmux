@@ -1,4 +1,4 @@
-import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, type Device, type FcmRegistration, type PushKind, type PushRegistration, type Store } from "./store-types.ts"
+import { hasIcon, NO_PREFS, prefsUserKey, PUSH_KINDS, kindsColumn, wakesOnlyColumn, type Device, type FcmRegistration, type PushKind, type PushRegistration, type Store } from "./store-types.ts"
 
 /**
  * The part of a mysql2/promise connection the store uses. The caller opens it with `dateStrings: true`
@@ -68,6 +68,7 @@ const push = (r: PushRowDb): PushRegistration => ({
   kinds: r.kinds.split(",").filter((k): k is PushKind => (PUSH_KINDS as ReadonlyArray<string>).includes(k)),
   mutedMacs: (r.muted_macs ?? "").split(",").filter(Boolean),
   previews: r.previews === null ? true : Number(r.previews) !== 0,
+  wakesOnly: wakesOnlyColumn(r.kinds),
   updatedAt: iso(r.updated_at)
 })
 
@@ -270,7 +271,7 @@ export const mysqlStore = async (conn: MysqlConn, options: MysqlStoreOptions = {
     },
     async setPush(p) {
       const id = uuid(p.deviceId)
-      const kinds = p.kinds.join(",")
+      const kinds = kindsColumn(p)
       const mutedMacs = p.mutedMacs.length ? p.mutedMacs.join(",") : null
       // INSERT IGNORE then a space-guarded UPDATE: a row of another space is never overwritten.
       await conn.query(

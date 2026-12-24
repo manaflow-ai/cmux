@@ -1,5 +1,6 @@
 #if os(iOS)
-import CmuxMobileChief
+import CmuxConversationCore
+@testable import CmuxMobileChief
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -125,6 +126,22 @@ import Testing
 
         // A second wake with nothing new says so.
         #expect(await live.refreshChief(within: .seconds(20)) == .current(news: false))
+    }
+
+    /// Reading one Mac's Chief says nothing about another's: what its notifications showed waits for it.
+    @Test func readingOneMacKeepsWhatAnotherMacsNotificationsShowed() async throws {
+        let chief = MacChief(texts: ["Morning."])
+        let (live, _, _) = await away(chief)
+        defer { finish(live) }
+        func shown(_ mac: String) -> [ConversationMessage] {
+            [ConversationMessage(id: "push:\(mac)", seq: nil, clientMessageID: nil, senderID: "agent_mux", sentAt: Date(), text: "From \(mac)")]
+        }
+        ChiefSession.shared.notifiedMessages = ["mine": shown("mine"), "other": shown("other")]
+        defer { ChiefSession.shared.notifiedMessages = [:] }
+        chief.say("While away")
+        #expect(await live.refreshChief(within: .seconds(20)) == .current(news: true))
+        #expect(await live.waitUntil(within: .seconds(10), { texts.last == "While away" }))
+        #expect(ChiefSession.shared.notifiedMessages.keys.sorted() == ["other"])
     }
 
     @Test func aMacThatIsNotReachedEndsTheWakeInItsBudget() async throws {

@@ -79,8 +79,19 @@ export interface PushRegistration {
   mutedMacs: Array<string>
   /** Show previews: false hides content in the banner. */
   previews: boolean
+  /** The phone shows no notifications: a Chief message only wakes its app (a background push). */
+  wakesOnly?: boolean
   updatedAt: string
 }
+
+/**
+ * How a row says `wakesOnly`: a word of its own in the `kinds` column. A Worker from before it skips a word that is
+ * no kind, so the rows need no migration and a rollback reads them.
+ */
+const WAKES_ONLY = "wakes-only"
+export const kindsColumn = (p: Pick<PushRegistration, "kinds" | "wakesOnly">): string =>
+  [...p.kinds, ...(p.wakesOnly ? [WAKES_ONLY] : [])].join(",")
+export const wakesOnlyColumn = (kinds: string): boolean => kinds.split(",").includes(WAKES_ONLY)
 
 export interface FcmRegistration {
   deviceId: string
