@@ -16,6 +16,9 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         var bg, label, label2, label3, fillSelected, fillPressed, warning, separator, tint: ListColor
         /// CmuxSpinner's ink when its host gives none (`UIColor.secondaryLabel`): the working mark's dots.
         var spinner: ListColor
+        /// A group header's press wash: `.cmuxPressFill`'s own (`UIColor.cmuxMobileFillPressed`, black at 0.13 on the
+        /// light page), not the theme's `fillPressed`, which drew it at half the old header's (236 where it read 221).
+        var buttonPressed: ListColor
     }
 
     /// The fonts and the scaled metrics of one Dynamic Type size.
@@ -64,7 +67,8 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
                     bg: color(theme.colors.bg), label: color(theme.colors.label), label2: color(theme.colors.label2),
                     label3: color(theme.colors.label3), fillSelected: color(theme.colors.fillSelected),
                     fillPressed: color(theme.colors.fillPressed), warning: color(theme.colors.warning),
-                    separator: color(UIColor.separator), tint: color(UIColor.tintColor), spinner: color(UIColor.secondaryLabel))
+                    separator: color(UIColor.separator), tint: color(UIColor.tintColor), spinner: color(UIColor.secondaryLabel),
+                    buttonPressed: color(UIColor.cmuxMobileFillPressed))
             }
         }
         self.palettes = palettes
@@ -574,7 +578,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         let alpha: CGFloat = group.isArchived ? CGFloat(WorkspaceRow.archivedOpacity) : 1
         // The button's press fill (`cmuxPressFill`: rounded 8 under the label with its padding).
         if context.state.contains(.pressed) {
-            builder.rect(CGRect(x: 0, y: top + 4, width: trailing, height: height - 4), fill: palette.fillPressed, radius: 8,
+            builder.rect(CGRect(x: 0, y: top + 4, width: trailing, height: height - 4), fill: palette.buttonPressed, radius: 8,
                          tag: WorkspacesMetalController.pressFillTag)
         }
         if isEmphasized(id) {

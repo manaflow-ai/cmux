@@ -1,6 +1,7 @@
 #if os(iOS)
 @preconcurrency import CmuxMetalList
 @preconcurrency import CmuxMetalListCore
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 import SwiftUI
@@ -77,6 +78,23 @@ import UIKit
         #expect(!pressFill(next))
         #expect(next.fadingOut.contains { $0.display.items[$0.item].tag == WorkspacesMetalController.pressFillTag },
                 "it fades out")
+    }
+
+    /// The header's wash is `.cmuxPressFill`'s own colour: the fold clip at 08fbbd85 read 236 under the Metal header
+    /// where the UIKit list's read 221 (black at 0.13 on the 253 page), as the theme's `fillPressed` drew it.
+    @Test func theHeadersFillIsThePressFillStylesColour() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        let list = try #require(controller.list)
+        list.onSelect?("group.g")
+        #expect(list.drawWithCommit())
+        let header = try #require(list.engine.lastFrame.rows.first { $0.id == "group.g" })
+        let fill = try #require(header.display.items.first { $0.tag == WorkspacesMetalController.pressFillTag })
+        let traits = UITraitCollection(userInterfaceStyle: list.engine.appearance.isDark ? .dark : .light)
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor.cmuxMobileFillPressed.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+        #expect(abs(CGFloat(fill.color.a) - a) < 0.005 && abs(CGFloat(fill.color.r) - r) < 0.005, "\(fill.color) against \(a)")
     }
 
     /// The fill's fade and the rows' move are the UIKit list's curves (fitted to its fold and unfold).
