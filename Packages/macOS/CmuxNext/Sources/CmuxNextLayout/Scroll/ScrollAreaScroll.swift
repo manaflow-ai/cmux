@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 
 /// The horizontal scroll of one scroll area (plans/cmux-next/scroll-areas-DESIGN.md S5): the
 /// column scroll reducer behind a small adapter, as ``RowScroll`` is for rows. The area's cells

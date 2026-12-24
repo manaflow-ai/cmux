@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 
 /// `debug.hangs` (stalls, each naming the scheduled task its sample caught, and the tasks that ran
 /// past their class budget) and `debug.queue`: answered off the main actor (they read

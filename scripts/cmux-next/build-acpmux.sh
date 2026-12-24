@@ -85,20 +85,47 @@ cache_root="${CMUX_NEXT_ACPMUX_CACHE:-$repo_root/cmux-tui/target/hosted/acpmux}"
 # override both paths are exactly what they were.
 profile_spec=""
 for profile_var in $(compgen -v CARGO_PROFILE_RELEASE_ | LC_ALL=C sort); do
+  # Cargo's Release profile defaults to incremental=false; rust-cache-env.sh
+  # explicitly exports CARGO_PROFILE_RELEASE_INCREMENTAL=false under kache/sccache.
+  # Ignore that no-op default so cached lanes share the same acpmux cache and
+  # Cargo target directory as plain Nightly/RC/DEV Release builds.
+  if [[ "$profile_var" == "CARGO_PROFILE_RELEASE_INCREMENTAL" ]] && [[ "${!profile_var}" == "false" || "${!profile_var}" == "0" ]]; then
+    continue
+  fi
   profile_spec+="${profile_var#CARGO_PROFILE_RELEASE_}=${!profile_var};"
 done
+copy_cow() {
+  local src="$1" dst="$2"
+  rm -f "$dst"
+  /bin/cp -c "$src" "$dst" 2>/dev/null || cp -f "$src" "$dst"
+}
+
 profile_suffix=""
 if [[ -n "$profile_spec" ]]; then
-  profile_suffix="-profile-$(printf '%s' "$profile_spec" | shasum -a 256 | cut -c1-12)"
+  if command -v sha256sum >/dev/null 2>&1; then
+    read -r _profile_sha _ < <(printf '%s' "$profile_spec" | sha256sum)
+    profile_suffix="-profile-${_profile_sha:0:12}"
+  else
+    profile_suffix="-profile-$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "$profile_spec")"
+  fi
 fi
 cache_dir="$cache_root/in-tree-$source_commit$profile_suffix/$arch_key"
 cache_bin="$cache_dir/acpmux"
 
 sha256_of() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
+  if command -v sha256sum >/dev/null 2>&1; then
+    local sum _
+    read -r sum _ < <(sha256sum "$1")
+    printf '%s\n' "$sum"
   else
-    sha256sum "$1" | awk '{print $1}'
+    python3 -I -c '
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1048576), b""):
+        h.update(chunk)
+print(h.hexdigest())
+' "$1"
   fi
 }
 
@@ -116,17 +143,18 @@ write_acpmux_ref() {
 deliver_acpmux_output() {
   local src="$1" dst="$2"
   [[ -n "$dst" && "$dst" != "$src" ]] || return 0
-  mkdir -p "$(dirname "$dst")"
+  local dst_dir="${dst%/*}"
+  [[ "$dst_dir" != "$dst" && -n "$dst_dir" ]] && mkdir -p "$dst_dir"
   if ! { [[ -f "$dst" && ! -L "$dst" && -x "$dst" ]] && { [[ "$src" -ef "$dst" ]] || cmp -s "$src" "$dst"; }; }; then
     local tmp_bin="$dst.tmp.$$"
-    cp -f "$src" "$tmp_bin"
+    copy_cow "$src" "$tmp_bin"
     chmod 755 "$tmp_bin"
     mv -f "$tmp_bin" "$dst"
   fi
   if [[ -f "$src.ref" ]]; then
     if ! { [[ -f "$dst.ref" && ! -L "$dst.ref" ]] && { [[ "$src.ref" -ef "$dst.ref" ]] || cmp -s "$src.ref" "$dst.ref"; }; }; then
       local tmp_ref="$dst.ref.tmp.$$"
-      cp -f "$src.ref" "$tmp_ref"
+      copy_cow "$src.ref" "$tmp_ref"
       mv -f "$tmp_ref" "$dst.ref"
     fi
   fi
@@ -165,7 +193,7 @@ if [[ -n "${NX_APP:-}" && ! -x "$cache_bin" ]]; then
   fi
   if [[ -z "$why" ]]; then
     mkdir -p "$cache_dir"
-    cp -f "$app_bin" "$cache_bin.tmp.$$"
+    copy_cow "$app_bin" "$cache_bin.tmp.$$"
     chmod 755 "$cache_bin.tmp.$$"
     mv -f "$cache_bin.tmp.$$" "$cache_bin"
     write_acpmux_ref "$cache_bin" "commit=$source_commit" "source=nx-app" "archs=$app_archs"
@@ -194,13 +222,23 @@ fi
 # without `acpmux machine echo` (#67510), though the step above it asks for a Cargo build on
 # exactly that mismatch. A cache entry an earlier run seeded that way (its ref names another
 # tree's path) is dropped and built again.
-own_tree_dir=""
-if [[ -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
-  own_tree_dir="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET=aarch64-apple-darwin \
-    "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
-  own_tree_dir="${own_tree_dir%/acpmux}"
+cached_source=""
+if [[ -r "$cache_bin.ref" ]]; then
+  while IFS= read -r _ref_line; do
+    case "$_ref_line" in
+      source=*) cached_source="$_ref_line"; break ;;
+    esac
+  done < "$cache_bin.ref"
 fi
-cached_source="$(awk '/^source=/ { print; exit }' "$cache_bin.ref" 2>/dev/null || true)"
+own_tree_dir=""
+own_tree_bin_arm64=""
+if [[ ! -x "$cache_bin" || "$cached_source" == "source=same-tree "* ]]; then
+  if [[ -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+    own_tree_bin_arm64="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET=aarch64-apple-darwin \
+      "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+    own_tree_dir="${own_tree_bin_arm64%/acpmux}"
+  fi
+fi
 if [[ -x "$cache_bin" && "$cached_source" == "source=same-tree "* &&
       ( -z "$own_tree_dir" || "$cached_source" != "source=same-tree $own_tree_dir/"* ) ]]; then
   echo "acpmux: dropping $cache_bin, seeded from another commit's tree (${cached_source})" >&2
@@ -209,33 +247,53 @@ fi
 if [[ ! -x "$cache_bin" && -n "$own_tree_dir" ]]; then
   tree_bins=()
   for tree_target in aarch64-apple-darwin x86_64-apple-darwin; do
-    tree_bin="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+    if [[ "$tree_target" == "aarch64-apple-darwin" ]]; then
+      tree_bin="$own_tree_bin_arm64"
+    else
+      tree_bin="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+    fi
     [[ -n "$tree_bin" && -f "$tree_bin" && ! -L "$tree_bin" && -x "$tree_bin" ]] || continue
     [[ " ${tree_bins[*]-} " == *" $tree_bin "* ]] || tree_bins+=("$tree_bin")
   done
   if [[ ${#tree_bins[@]} -gt 0 ]]; then
-    # For each requested architecture, the first fetched binary that has it.
-    missing="" have="" picks=()
-    for arch in $archs; do
-      pick=""
-      for tree_bin in "${tree_bins[@]}"; do
-        [[ " $(binary_archs "$tree_bin") " == *" $arch "* ]] && { pick="$tree_bin"; break; }
-      done
-      if [[ -n "$pick" ]]; then picks+=("$arch=$pick"); else missing+=" $arch"; fi
+    tree_bin_archs=()
+    have=""
+    for _ti in "${!tree_bins[@]}"; do
+      tb_archs="$(binary_archs "${tree_bins[$_ti]}")"
+      tree_bin_archs+=("$tb_archs")
+      have+=" ${tree_bins[$_ti]} (${tb_archs:-unknown})"
     done
-    for tree_bin in "${tree_bins[@]}"; do tb_archs="$(binary_archs "$tree_bin")"; have+=" $tree_bin (${tb_archs:-unknown})"; done
+    # For each requested architecture, the first fetched binary that has it.
+    missing="" picks=() pick_archs=()
+    for arch in $archs; do
+      pick="" pick_tb_archs=""
+      for _ti in "${!tree_bins[@]}"; do
+        if [[ " ${tree_bin_archs[$_ti]} " == *" $arch "* ]]; then
+          pick="${tree_bins[$_ti]}"
+          pick_tb_archs="${tree_bin_archs[$_ti]}"
+          break
+        fi
+      done
+      if [[ -n "$pick" ]]; then
+        picks+=("$arch=$pick")
+        pick_archs+=("$pick_tb_archs")
+      else
+        missing+=" $arch"
+      fi
+    done
     if [[ -z "$missing" ]]; then
       mkdir -p "$cache_dir"
       staged="$cache_bin.tmp.$$"
       first="${picks[0]#*=}" one=1
       for p in "${picks[@]}"; do [[ "${p#*=}" == "$first" ]] || one=0; done
       if [[ "$one" -eq 1 ]]; then
-        cp -f "$first" "$staged"
+        copy_cow "$first" "$staged"
       else
         slices=()
-        for p in "${picks[@]}"; do
+        for _pi in "${!picks[@]}"; do
+          p="${picks[$_pi]}"
           arch="${p%%=*}" tree_bin="${p#*=}"
-          if [[ "$(binary_archs "$tree_bin")" == "$arch" ]]; then
+          if [[ "${pick_archs[$_pi]}" == "$arch" ]]; then
             slices+=("$tree_bin")
           else
             lipo "$tree_bin" -thin "$arch" -output "$staged.$arch"
@@ -449,7 +507,7 @@ fi
 staged="$cache_bin.tmp.$$"
 rm -f "$staged"
 if [[ ${#built_slices[@]} -eq 1 ]]; then
-  cp "${built_slices[0]}" "$staged"
+  copy_cow "${built_slices[0]}" "$staged"
 else
   command -v lipo >/dev/null 2>&1 || { echo "error: lipo is required for a universal acpmux" >&2; exit 1; }
   lipo -create "${built_slices[@]}" -output "$staged"

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The mock owner's demo data, for previews, renderer tests and benchmarks:
 /// one Chief pinned first, two subchiefs, three people, two groups and one

@@ -142,6 +142,7 @@ struct AgentPaneCoverHandoffTests {
         let (view, window) = try Self.makePane(newTab: screen, size: full, pageHost: false)
         defer { view.close(); window.close() }
         let parking = PageOffscreenParking()
+        parking.appearance = NSAppearance(named: .darkAqua) // out of the window, whose look the page had
         parking.fit(to: full)
         parking.addSubview(view)
         view.frame = parking.bounds
@@ -171,6 +172,14 @@ struct AgentPaneCoverHandoffTests {
         let paneSize = NSSize(width: 459.5, height: 359.5)
         let (view, window) = try Self.makePane(size: paneSize)
         defer { view.page?.close(); window.close() }
+        // A window's content is whole points: the half-point pane is a split inside it.
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 920, height: 720))
+        window.setContentSize(content.frame.size)
+        window.contentView = content
+        content.addSubview(view)
+        view.frame = NSRect(origin: .zero, size: paneSize)
+        view.layoutSubtreeIfNeeded()
+        try #require(view.bounds.size == paneSize)
         _ = await view.model.respond(to: AgentPaneRequest(body: ["method": "pane.painted"]))
         try #require(view.model.hasPainted)
 

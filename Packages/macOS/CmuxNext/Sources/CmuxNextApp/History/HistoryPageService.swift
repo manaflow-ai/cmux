@@ -6,7 +6,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextBrowserAutomation
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextHistory
 import CmuxNextMacScreen
 import CmuxNextRemoteView

@@ -444,3 +444,77 @@ async fn a_count_or_a_new_name_never_holds_the_map_while_it_waits_for_the_tier()
         }
     }
 }
+
+#[tokio::test]
+async fn evicting_a_session_forgets_bridge_delivered_ids() {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+    let id = "evict-bridge-delivered-ids";
+    let m = meta(id, "chat-evict-bridge", 10);
+    hub.store.save(&m).unwrap();
+    drop(hub.insert_test_session(m));
+    hub.warm_list_order_for_test();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    super::super::bridge::delivered_ids()
+        .entry(id.to_owned())
+        .or_default()
+        .insert("p-evict".to_owned());
+
+    assert_eq!(hub.evict_now_for_test(id), None, "evictable session leaves memory");
+    assert!(
+        !super::super::bridge::delivered_ids().contains_key(id),
+        "evicting an idle session must drop its cached bridge delivered ids"
+    );
+}
+
+#[tokio::test]
+async fn evicting_a_session_releases_store_parts_memo_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = crate::store::LocalStore::new(dir.path().to_path_buf(), 1 << 20).unwrap();
+    let hub = Hub::new(Config::default(), Box::new(local));
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+
+    let id = "evict-store-parts-handles";
+    let mut m = meta(id, "chat-evict-parts", 10);
+    m.available_commands = Some(serde_json::json!({"uniqueEvictCommands": id}).into());
+    m.tools.rows = vec![crate::store::ToolRow {
+        id: format!("tool-{id}"),
+        name: format!("tool-name-{id}"),
+        kind: "mcp".into(),
+        source: "mcp".into(),
+        enabled: true,
+        can_toggle: true,
+        status: None,
+    }]
+    .into();
+    let cmds_weak = m.available_commands.as_ref().unwrap().downgrade();
+    let rows_weak = m.tools.rows.downgrade();
+
+    hub.store.save(&m).unwrap();
+    drop(hub.insert_test_session(m));
+    hub.warm_list_order_for_test();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+
+    assert_eq!(
+        cmds_weak.strong_count(),
+        2,
+        "before eviction: 1 handle in Session + 1 handle in PartsMemo"
+    );
+    assert_eq!(
+        rows_weak.strong_count(),
+        2,
+        "before eviction: 1 handle in Session + 1 handle in PartsMemo"
+    );
+
+    assert_eq!(hub.evict_now_for_test(id), None, "evictable session leaves memory");
+    assert_eq!(
+        cmds_weak.strong_count(),
+        0,
+        "evicting a session must release its SharedValue commands handle from PartsMemo"
+    );
+    assert_eq!(
+        rows_weak.strong_count(),
+        0,
+        "evicting a session must release its SharedRows tool handle from PartsMemo"
+    );
+}

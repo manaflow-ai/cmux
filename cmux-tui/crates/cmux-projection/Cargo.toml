@@ -41,7 +41,7 @@ sha1collisiondetection = { version = "0.3", default-features = false }
 sha2.workspace = true
 zstd.workspace = true
 # The repo archive (repo_archive.rs): a `.git` folder as one tar, zstd level 3.
-tar.workspace = true
+tar = { version = "0.4", default-features = false }
 # git-mount --sparse: the non-cone patterns are gitignore patterns (sparse.rs), as ripgrep reads them.
 ignore.workspace = true
 # O_NOFOLLOW for the way back (layer.rs), on the Mac too.

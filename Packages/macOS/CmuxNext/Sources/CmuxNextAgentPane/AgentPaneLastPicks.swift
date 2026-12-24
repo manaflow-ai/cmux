@@ -5,6 +5,7 @@ import Foundation
 /// view's store is not persistent): the page sends each pick (`newTab.remember`) and the New Tab
 /// context carries them back (`lastPicks`).
 public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
+    private static let addedRepoFullNameRegex = try? NSRegularExpression(pattern: #"^[^/\s]+/[^/\s]+$"#)
     public nonisolated struct Pick: Codable, Sendable, Equatable {
         public var harness: String
         public var model: String
@@ -80,7 +81,7 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         public init?(_ value: Any?) {
             guard let object = value as? [String: Any],
                   let fullName = object["fullName"] as? String, fullName.count <= 256,
-                  fullName.range(of: #"^[^/\s]+/[^/\s]+$"#, options: .regularExpression) != nil,
+                  AgentPaneLastPicks.addedRepoFullNameRegex?.firstMatch(in: fullName, range: NSRange(fullName.startIndex..., in: fullName)) != nil,
                   let at = (object["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
             self.init(fullName: fullName, isPrivate: object["private"] as? Bool == true, at: at)
         }
@@ -238,11 +239,13 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
         }
     }
 
+    private static let cloudRepoRegex = try? NSRegularExpression(pattern: #"^github:[^/\s]+/[^/\s]+$"#)
+
     /// A folder (absolute) or a GitHub repository (`github:owner/name`), at most 4096 characters.
     public static func isCloudPick(_ value: String) -> Bool {
         guard value.count <= 4096 else { return false }
         if value.hasPrefix("/") { return true }
-        return value.range(of: #"^github:[^/\s]+/[^/\s]+$"#, options: .regularExpression) != nil
+        return cloudRepoRegex?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
     }
 
     public init(agent: String, model: String? = nil, folder: String? = nil) {

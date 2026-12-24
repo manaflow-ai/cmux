@@ -873,7 +873,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -1004,9 +1004,9 @@ class NightlyGateTest(unittest.TestCase):
                 # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) when a shell guard does.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "persisted-formats",
-                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
+                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety", "android-parity",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -1453,6 +1453,46 @@ class FakeStore:
             self.passes.pop(key, None)
 
 
+@contextlib.contextmanager
+def dropping_listener():
+    """A local port that reads each request line, notes its method and closes the connection unanswered."""
+    import socket
+    import threading
+
+    methods: list[str] = []
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(16)
+    sock.settimeout(0.2)
+    done = threading.Event()
+
+    def serve() -> None:
+        while not done.is_set():
+            try:
+                conn, _addr = sock.accept()
+            except (TimeoutError, socket.timeout):
+                continue
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(2)
+                try:
+                    line = conn.makefile("rb").readline()
+                except OSError:
+                    line = b""
+                if line:
+                    methods.append(line.split(b" ", 1)[0].decode("ascii", "replace"))
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield sock.getsockname()[1], methods
+    finally:
+        done.set()
+        thread.join(5)
+        sock.close()
+
+
 class StepResultsTest(unittest.TestCase):
     """Step results by input hash: a step whose inputs passed before is reused, not run again."""
 
@@ -1568,30 +1608,29 @@ class StepResultsTest(unittest.TestCase):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        # The log line names the phase and the status. Its wording is the transport's: urlopen's HTTPError reads
+        # "lookup HTTP 401: <reason>", the keep-alive pool (cmux-infra#10277) "lookup failed: HTTP 401".
+        refused = r"{} (?:failed: )?HTTP {}"
         store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
         code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        self.assertIn("lookup HTTP 401", out)
+        self.assertRegex(out, refused.format("lookup", 401))
         self.assertIn("nothing reused or stored", out)
         Handler.status = 404
         store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
         code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        self.assertIn("write HTTP 404", out, "a 404 lookup is a miss; the refused write still shows")
-        self.assertNotIn("lookup HTTP", out)
+        self.assertRegex(out, refused.format("write", 404), "a 404 lookup is a miss; the refused write still shows")
+        self.assertNotRegex(out, refused.format("lookup", r"\d"))
         server.shutdown()
         server.server_close()
-        store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
-        calls = []
-        real = ci_steps.urllib.request.urlopen
-
-        def counted(*args, **kwargs):
-            calls.append(args)
-            return real(*args, **kwargs)
-        with mock.patch.object(ci_steps.urllib.request, "urlopen", counted):
+        # An unreachable store: every connection is dropped once its request line is read. The calls are counted
+        # where they arrive, not by patching a client function, so the count holds whichever transport ci_steps
+        # uses (it moved from urlopen to a keep-alive pool in cmux-infra#10277 and this test stopped seeing calls).
+        with dropping_listener() as (port, methods):
+            store = ci_steps.StepResults(f"http://127.0.0.1:{port}", True, {})
             code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        methods = [getattr(a[0], "method", None) or a[0].get_method() for a in calls]
         self.assertEqual(methods.count("GET"), ci_steps.RETRY_CALLS,
                          "an unreachable store is asked once more, then left alone for lookups")
         self.assertLessEqual(methods.count("POST"), ci_steps.RETRY_CALLS, "writes try again on their own, once")
@@ -1645,15 +1684,34 @@ class StepResultsTest(unittest.TestCase):
         self.assertNotIn("nothing reused or stored", out)
 
     def test_a_gateway_5xx_is_asked_once_more(self) -> None:
-        store = ci_steps.StepResults("http://127.0.0.1:9", True, {})
-        answers = [ci_steps.urllib.error.HTTPError("u", 530, "origin unreachable", {}, None),
-                   ci_steps.urllib.error.HTTPError("u", 404, "miss", {}, None)]
+        # A real server answers, so the retry is seen whichever transport ci_steps uses: patching urlopen stopped
+        # reaching the store when cmux-infra#10277 moved its calls to a keep-alive pool.
+        import http.server
+        import threading
 
-        def gateway(*args, **kwargs):
-            raise answers.pop(0)
-        with mock.patch.object(ci_steps.urllib.request, "urlopen", gateway):
+        answers = [530, 404]
+        asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                asked.append(self.command)
+                self.send_response(answers.pop(0) if answers else 500)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
             self.assertIsNone(store.lookup("0" * 64, "a"))
+        finally:
+            server.shutdown()
+            server.server_close()
         self.assertEqual(answers, [], "the 530 was asked again")
+        self.assertEqual(asked, ["GET", "GET"])
         self.assertEqual(store.error, "", "a 404 after a retried 530 is a plain miss")
 
     def test_a_pass_is_stored_then_reused_and_the_setup_skipped(self) -> None:
@@ -2687,7 +2745,7 @@ class PipelineTest(unittest.TestCase):
         router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
         self.assertEqual(router["jobs"]["route"]["outputs"]["table"], "${{ steps.route.outputs.table }}")
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
-            "jobs": "${{ needs.route.outputs.table || '' }}",
+            "jobs": "${{ needs.route.outputs.pipeline_jobs || '' }}",
             "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
             "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}",
             "kit": "${{ needs.route.outputs.kit == 'true' }}"})
@@ -2746,6 +2804,12 @@ class PipelineTest(unittest.TestCase):
         # No gateway head start for the ios job: its request key is per runner, so it never shared a build.
         self.assertNotIn("ios-ffi-fleet", wf["jobs"])
         for name, job in wf["jobs"].items():
+            if name == "android":
+                self.assertEqual(job["if"], "${{ !inputs.web_browser_only && contains(fromJSON(inputs.jobs || '[]'), 'android') }}")
+                self.assertEqual(job["uses"], "./.github/workflows/cmux-android-parity.yml")
+                self.assertEqual(job["permissions"], {"contents": "read"})
+                self.assertNotIn("android", on["workflow_call"]["inputs"])
+                continue
             if name == "mac-fallback":
                 continue  # MacFallbackTest: it runs on a linux step's request, not on the router's
             if name in ("ios-fast-runner", "ios-fast"):
@@ -3255,7 +3319,7 @@ class PipelineTest(unittest.TestCase):
         wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-schema-gate", "cmux-vm-sdk", "iroh-v2-backend", "web-complexity",
                      "web-typecheck", "webviews-typecheck", "web-lint-hook-tests", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
                      "web-tests-4", "vm-image-pins", "web-production-build", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
-        wants_node = {"ci-artifact-worker", "cloudflare-relay", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
+        wants_node = {"ci-artifact-worker", "cloudflare-relay", "cmux-vm-check", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
                       "webviews-typecheck", "web-lint-hook-tests", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
         self.assertEqual(table.steps["remote-daemon-packaging"].needs, ("go",))
         self.assertEqual(table.steps["web-tests-affected"].needs, ())
@@ -5056,6 +5120,71 @@ class ReactAppsCheckBundleStepTest(unittest.TestCase):
         script = (ROOT / "scripts/cmux-next/build-web-bundles.sh").read_text(encoding="utf-8")
         self.assertIn('[ "${CMUX_SKIP_CLOUD_V2_BRIDGE:-0}" != 1 ]', script)
 
+
+class IOSWorkflowPathOverroutingTest(unittest.TestCase):
+    """iOS workflows must not wake up on unrelated Packages/macOS/CmuxNext or pure webviews diffs,
+    while still triggering on every iOS/shared/mobile-host path they genuinely depend on."""
+
+    @staticmethod
+    def _matches_paths(files: list[str], patterns: list[str]) -> bool:
+        for f in files:
+            matched = False
+            for pat in patterns:
+                neg = pat.startswith("!")
+                raw = pat[1:] if neg else pat
+                if ci_steps.glob_pattern(raw).match(f):
+                    matched = not neg
+            if matched:
+                return True
+        return False
+
+    def _pr_paths(self, wf_name: str) -> list[str]:
+        doc = _safe_load_yaml((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+        on = doc.get("on", doc.get(True))
+        paths = (on.get("pull_request") or {}).get("paths")
+        self.assertIsInstance(paths, list, f"{wf_name} must define on.pull_request.paths")
+        return paths
+
+    def test_macos_only_and_webviews_only_prs_do_not_wake_ios_workflows(self) -> None:
+        macos_cef = ["Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFTab.swift"]
+        webviews_only = ["webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx"]
+        for wf in ("test-ios.yml", "cmux-next-ios-verify-auto.yml", "ios-e2e.yml"):
+            paths = self._pr_paths(wf)
+            self.assertFalse(self._matches_paths(macos_cef, paths), f"{wf} must not trigger on {macos_cef}")
+            self.assertFalse(self._matches_paths(webviews_only, paths), f"{wf} must not trigger on {webviews_only}")
+
+    def test_genuine_ios_and_mobile_host_paths_still_wake_ios_workflows(self) -> None:
+        test_ios_paths = self._pr_paths("test-ios.yml")
+        for hit in (
+            "ios/CmuxiOS/Sources/App.swift",
+            "Packages/iOS/CmuxMobileSupport/Sources/A.swift",
+            "Packages/Shared/CMUXMobileCore/Sources/A.swift",
+            "Packages/macOS/CmuxPhonePush/Sources/A.swift",
+        ):
+            self.assertTrue(self._matches_paths([hit], test_ios_paths), f"test-ios.yml missed {hit}")
+
+        verify_paths = self._pr_paths("cmux-next-ios-verify-auto.yml")
+        for hit in (
+            "cmux-next-ios/App/Main.swift",
+            "Packages/iOS/CmuxTabsKit/Sources/A.swift",
+            "Packages/Shared/CmuxHomeCore/Sources/A.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostLaunch.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService.swift",
+        ):
+            self.assertTrue(self._matches_paths([hit], verify_paths), f"cmux-next-ios-verify-auto.yml missed {hit}")
+
+        e2e_paths = self._pr_paths("ios-e2e.yml")
+        for hit in (
+            "ios/CmuxiOS/Sources/App.swift",
+            "Packages/iOS/CmuxMobileSupport/Sources/A.swift",
+            "Packages/Shared/CMUXMobileCore/Sources/A.swift",
+            "Packages/macOS/CmuxPhonePush/Sources/A.swift",
+            "Packages/macOS/CmuxRemote/Sources/A.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService.swift",
+            "workers/iroh-v2/src/index.ts",
+            "scripts/e2e/ios-e2e-run.sh",
+        ):
+            self.assertTrue(self._matches_paths([hit], e2e_paths), f"ios-e2e.yml missed {hit}")
 
 if __name__ == "__main__":
     unittest.main()

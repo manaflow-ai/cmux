@@ -26,8 +26,8 @@ use cmux_config::jsonc;
 use serde_json::Value;
 
 use super::{
-    FindingKind, Fix, Found, KNOWN_TOP_FILES, Level, dir_names, display_dir, looks_like_theme,
-    secret_name,
+    FindingKind, Fix, Found, KNOWN_TOP_FILES, Level, dir_entries, dir_names, display_dir,
+    ends_with_ignore_ascii_case, looks_like_theme, secret_name,
 };
 use crate::Customize;
 
@@ -174,14 +174,12 @@ impl Customize {
         let target_name = super::file_name(&target);
         let settings_names =
             [Some(settings_name.as_str()), target_in_config.then_some(target_name.as_str())];
-        for name in dir_names(&config) {
-            let path = config.join(&name);
-            let lower = name.to_lowercase();
+        for entry in dir_entries(&config) {
+            let name = &entry.name;
             let config_like = [".json", ".jsonc", ".json5", ".toml", ".yaml", ".yml"]
                 .iter()
-                .any(|ending| lower.ends_with(ending));
+                .any(|ending| ends_with_ignore_ascii_case(name, ending));
             if !config_like
-                || !path.is_file()
                 || KNOWN_TOP_FILES.contains(&name.as_str())
                 || settings_names.iter().flatten().any(|base| {
                     name == *base
@@ -190,15 +188,18 @@ impl Customize {
                             Some(".defaults-forgotten.json" | ".defaults-restored.json")
                         )
                 })
-                || secret_name(&name)
-                || looks_like_theme(&path)
+                || secret_name(name)
             {
+                continue;
+            }
+            let path = config.join(name);
+            if !entry.is_file(&path) || looks_like_theme(&path) {
                 continue;
             }
             out.push(
                 FindingKind::Ignored,
                 Level::Info,
-                &name,
+                name,
                 format!("{name} is not a cmux file"),
                 format!(
                     "Nothing in cmux reads {name}, so it changes nothing. If it was meant as settings, they go in {}.",
@@ -330,11 +331,11 @@ fn json_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(folder) = pending.pop() {
-        for name in dir_names(&folder) {
-            let path = folder.join(&name);
-            if path.is_dir() {
+        for entry in dir_entries(&folder) {
+            let path = folder.join(&entry.name);
+            if entry.is_dir(&path) {
                 pending.push(path);
-            } else if name.ends_with(".json") {
+            } else if entry.name.ends_with(".json") {
                 out.push(path);
                 if out.len() >= limit {
                     return out;

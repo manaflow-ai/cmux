@@ -145,6 +145,14 @@ SETTLED_TEN = sample("settled-10", 10, {"app": (1, 450.0), "cef-renderer": (3, 4
                                         "tui-daemon": (1, 58.0), "terminal-host": (9, 225.0)})
 
 
+def goal_report():
+    """What bench_memory.py writes for a whole default run: both phases, and the goal's settled windows."""
+    eleven = dict(SETTLED_TEN, label="settled-11", workspaces=11)
+    return {"gpu_no_app": {"samples": 30, "device_utilization_pct": 0.4},
+            "samples": [EMPTY, windowed(SETTLED_EMPTY, {"app": 0.25}, 0.5), TEN,
+                        windowed(SETTLED_TEN, {"tui-daemon": 0.5}, 0.45), windowed(eleven, {"tui-daemon": 0.5}, 0.45)]}
+
+
 class SettledPhaseTests(unittest.TestCase):
     """The second sample, 150 s after the launch and the last open (bench_memory --settled-at): its own rows under
     memory.app_agents.settled., and the idle rows read what they read before."""
@@ -196,7 +204,7 @@ class SettledPhaseTests(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("--settled-at") + 1], "150")
                 self.assertEqual(env["CMUX_BENCH_FS_USAGE"], "1")
                 with open(raw, "w") as f:
-                    json.dump({"samples": [EMPTY, SETTLED_EMPTY, TEN, SETTLED_TEN]}, f)
+                    json.dump(goal_report(), f)
                 return mock.Mock(returncode=0)
             out_json = os.path.join(folder, "report.json")
             with mock.patch.object(cron.subprocess, "run", side_effect=bench), mock.patch("builtins.print"):
@@ -209,6 +217,24 @@ class SettledPhaseTests(unittest.TestCase):
         self.assertIn("memory.app_agents.breakdown.settled.per_chat.total_mb", names)
         self.assertNotIn("incomplete", written)
         self.assertIn("per_chat", written["settled_breakdown"])
+
+    def test_goal_windows_are_missed_only_by_a_run_that_asked_for_them(self):
+        import io
+        import json
+        import tempfile
+        for settled_at, code in (("150", 1), ("0", 0)):
+            with self.subTest(settled_at=settled_at), tempfile.TemporaryDirectory() as folder:
+                def bench(cmd, cwd, **_):
+                    with open(cmd[cmd.index("--out") + 1], "w") as f:
+                        json.dump({"samples": [EMPTY, TEN]}, f)
+                    return mock.Mock(returncode=0)
+                out_json = os.path.join(folder, "report.json")
+                with mock.patch.object(cron.subprocess, "run", side_effect=bench), mock.patch("builtins.print"), \
+                        mock.patch.object(cron.sys, "stderr", io.StringIO()):
+                    self.assertEqual(cron.main(["--app", "/x.app", "--json", out_json, "--settled-at", settled_at]), code)
+                with open(out_json) as f:
+                    missing = json.load(f).get("incomplete", [])
+            self.assertEqual(any("settled-11: missing settled sample" in item for item in missing), code == 1, missing)
 
     def test_raw_bench_output_does_not_collide_with_report(self):
         import json
@@ -224,7 +250,8 @@ class SettledPhaseTests(unittest.TestCase):
                 return mock.Mock(returncode=0)
 
             with mock.patch.object(cron.subprocess, "run", side_effect=bench), mock.patch("builtins.print"):
-                self.assertEqual(cron.main(["--app", "/x.app", "--json", report_path, "--out", folder]), 0)
+                self.assertEqual(cron.main(["--app", "/x.app", "--json", report_path, "--out", folder,
+                                            "--settled-at", "0"]), 0)
             with open(report_path) as f:
                 written = json.load(f)
             self.assertIn("memory.app_agents.ratio_vs_empty", {r["name"] for r in written["rows"]})

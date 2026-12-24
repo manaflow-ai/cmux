@@ -145,6 +145,72 @@ import Testing
         #expect(Self.argb(tab.pageGround) == Self.navy, "the pane closes on the page's dark color, not the light one")
     }
 
+    /// Aziz, 2026-12-21: a page with no background of its own turned dark after an appearance change, its black text
+    /// over the pane's dark ground, in the light theme too, until a reload. Chromium drops the page background cmux set
+    /// when the page takes a new color scheme, and cmux's memo said white was already sent. The window's appearance
+    /// changes here as cmux's Light/Dark setting changes it; once the page has the new scheme its white goes again.
+    @Test func anAppearanceChangeSendsTheBackgroundOfAPageWithNoneOfItsOwnAgain() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.window.appearance = NSAppearance(named: .aqua)
+        let tab = try await rig.settledTab(answer: "\"light\"")
+        await rig.until(seconds: 1) { ShimLog.evaluates > 1 }
+        if ShimLog.evaluates > 1 { rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#) }
+        try #require(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB, "SETUP: the settled page is on Chromium's white")
+        try #require(ShimLog.transparent.last == 0, "SETUP: the settled page is opaque")
+        let reads = ShimLog.evaluates, sent = ShimLog.backgrounds.count
+
+        rig.window.appearance = NSAppearance(named: .darkAqua)
+        await rig.until { ShimLog.evaluates > reads }
+        try #require(ShimLog.evaluates > reads, "SETUP: the appearance change sent the page a new scheme and read it")
+        rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#)
+        await rig.until { ShimLog.backgrounds.count > sent }
+        #expect(ShimLog.backgrounds.count > sent, "the page's background goes again once it has the new scheme")
+        #expect(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB, "Chromium's white, not the theme's color")
+        #expect(ShimLog.transparent.last == 0, "and the page stays opaque")
+        #expect(tab.sentBackgroundARGB == PageBackground.engineDefaultARGB)
+    }
+
+    /// The same drop on a tab pinned to Light: the app's appearance change sends its page no new scheme, yet Chromium
+    /// drops the page background with it (a tagged build went from white to the pane's dark ground), so it goes again.
+    @Test func anAppearanceChangeSendsThePinnedPageBackgroundAgain() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.window.appearance = NSAppearance(named: .aqua)
+        let tab = try await rig.settledTab(answer: "\"light\"")
+        await rig.until(seconds: 1) { ShimLog.evaluates > 1 }
+        if ShimLog.evaluates > 1 { rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#) }
+        tab.applyColorScheme(.light)
+        try #require(tab.sentColorScheme == "light", "SETUP: the page is on the light scheme")
+        let reads = ShimLog.evaluates, sent = ShimLog.backgrounds.count
+
+        rig.window.appearance = NSAppearance(named: .darkAqua)
+        await rig.until { ShimLog.evaluates > reads }
+        #expect(ShimLog.evaluates > reads, "the appearance change reads the pinned page's background")
+        #expect(tab.sentColorScheme == "light", "the pinned page keeps its scheme")
+        rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#)
+        await rig.until { ShimLog.backgrounds.count > sent }
+        #expect(ShimLog.backgrounds.count > sent, "the pinned page's background goes again")
+        #expect(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB, "Chromium's white")
+        #expect(ShimLog.transparent.last == 0, "and the page stays opaque")
+    }
+
+    /// AppKit also calls the appearance hook when nothing changed: that starts no read, so a read in flight never
+    /// gets a second one (CEFFirstPaintBaseTests' loadEndDuringTheReadOwesOneMoreRead failed at 13ac4b4e).
+    @Test func anAppearanceCallWithNoChangeReadsNothing() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.window.appearance = NSAppearance(named: .aqua)
+        let tab = try await rig.settledTab(answer: "\"light\"")
+        tab.applyColorScheme(.light)
+        try #require(tab.sentColorScheme == "light", "SETUP: the page is on the light scheme")
+        let reads = ShimLog.evaluates
+
+        tab.container.viewDidChangeEffectiveAppearance()
+        await rig.until(seconds: 1) { ShimLog.evaluates > reads }
+        #expect(ShimLog.evaluates == reads, "the same appearance reads nothing")
+    }
+
     // MARK: Rig (as CEFFirstPaintBaseTests')
 
     @MainActor final class Rig {

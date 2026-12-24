@@ -10,7 +10,7 @@ import Testing
 /// mid-composition, and installs at the first moment none holds (Leo, 2026-10-26: "if the nightly is
 /// post, I just want it. Just give it to me. Don't wait. Like, stop waiting."). Nothing else holds it:
 /// not a hidden window, and not past its bound in silence.
-@MainActor @Suite(.serialized) struct UpdateRelaunchMomentTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct UpdateRelaunchMomentTests {
     /// The moment the hold reads, set by the test.
     @MainActor private final class Moment {
         var now = UpdateRelaunchMoment()

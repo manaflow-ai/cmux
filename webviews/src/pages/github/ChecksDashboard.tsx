@@ -9,6 +9,8 @@
 // long dashboard mounts only the lines near the viewport (useDashboardWindow, over the page's own
 // scroll), each row is a memoized CiRow that draws again only when its own jobs change, and the
 // clock's tick redraws only the rows with a running job.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import {
   defaultRangeExtractor,
   measureElement,
@@ -72,10 +74,7 @@ function useClock(now: () => number, running: boolean): number {
   useEffect(() => {
     if (!running) return;
     setAt(now());
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") setAt(now());
-    }, 1000);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => setAt(now()), 1000);
   }, [now, running]);
   return at;
 }
@@ -368,9 +367,7 @@ function useColumns(list: RefObject<HTMLElement | null>, drawn: boolean): number
       setColumns(Math.max(1, tracks));
     };
     read();
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(read) : undefined;
-    resize?.observe(element);
-    return () => resize?.disconnect();
+    return observeElementResize(element, read);
   }, [list, drawn]);
   return columns;
 }
@@ -400,9 +397,7 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
     const place = () =>
       setTop(Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0)));
     place();
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
-    resize?.observe(element.closest("main") ?? element);
-    return () => resize?.disconnect();
+    return observeElementResize(element.closest("main") ?? element, place);
   }, [list, windowed]);
   // A row's parent line can change across a refresh or a column resize. Pin its current line by
   // row identity, so focus can follow the same control even when it is well outside the viewport.

@@ -3695,6 +3695,9 @@ jobs:
         name: Add the workflow commit's new step scripts to an older build tree
         if: hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == ''
         run: *copy-new-nightly-step-scripts
+      - name: Add the workflow auth verifier to an older build tree
+        if: hashFiles('scripts/ci/verify-release-auth-origins.py') == '' && !env.LEFT_SLOT
+        run: *copy-new-nightly-step-scripts
       - name: Verify release auth origins
         if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && !env.LEFT_SLOT
         run: python3 -I scripts/ci/verify-release-auth-origins.py "$CHANNEL_APP_PATH"

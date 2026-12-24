@@ -36,7 +36,7 @@ fn every_vendored_gitleaks_rule_compiles() {
         .map(|r| r.id.as_str())
         .collect();
     assert!(dropped.is_empty(), "rules the regex crate rejects: {dropped:?}");
-    let labels: LabelsConfig = toml::from_str(LABELS).expect("labels.toml parses");
+    let labels: LabelsConfig = toml::from_str(LABELS.get()).expect("labels.toml parses");
     let unlabelled: Vec<&str> = config
         .rules
         .iter()

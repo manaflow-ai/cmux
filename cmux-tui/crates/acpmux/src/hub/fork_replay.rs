@@ -28,7 +28,7 @@ pub(crate) struct ForkReplay {
     /// The `session/fork` requests sent to its agent that wait for their answer.
     asking: AtomicUsize,
     /// The agent session ids those requests made, newest last.
-    made: StdMutex<std::collections::VecDeque<String>>,
+    made: crate::fast_mutex::FastMutex<std::collections::VecDeque<String>>,
 }
 
 /// Held while one `session/fork` waits for its answer.

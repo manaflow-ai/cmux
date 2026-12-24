@@ -1,5 +1,5 @@
 package import CmuxNextHistory
-package import Foundation
+import Foundation
 
 /// One session in the vault list: an immutable snapshot (rows hold no store).
 package nonisolated struct VaultRow: Identifiable, Hashable, Sendable {

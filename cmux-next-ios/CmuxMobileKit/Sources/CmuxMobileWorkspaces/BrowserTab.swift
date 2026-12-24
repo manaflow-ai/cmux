@@ -160,6 +160,7 @@ public final class BrowserTabModel: BrowserTabState {
             let guardian = MacAddressGuard(model: self)
             self.guardian = guardian
             webView.navigationDelegate = guardian
+            webView.uiDelegate = guardian
         }
         observe()
         if let url { load(url) }
@@ -445,7 +446,7 @@ public final class BrowserTabModel: BrowserTabState {
 /// Keeps a page opened on the iPhone from loading the Mac's own addresses, and
 /// notes when the phone cannot reach a host (both shown over the page).
 @MainActor
-final class MacAddressGuard: NSObject, WKNavigationDelegate {
+final class MacAddressGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
     weak var model: BrowserTabModel?
 
     init(model: BrowserTabModel) { self.model = model }
@@ -537,6 +538,18 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
             return
         }
         decisionHandler(.allow)
+    }
+
+    /// A link that opens a new window (`target="_blank"`, a tap's `window.open`): the tab has no
+    /// other window to give it, so the page opens in the tab, as one tab of Safari's would with
+    /// its new-tab setting off. Before, no web view answered and the tap did nothing. The load
+    /// passes the policy above again (a Mac file from a Mac file, a port already open). An empty
+    /// window a script fills in (`about:blank`) is not opened over the page.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        let scheme = action.request.url?.scheme?.lowercased() ?? ""
+        if ["http", "https", MacFileScheme.scheme].contains(scheme) { webView.load(action.request) }
+        return nil
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

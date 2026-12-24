@@ -1,3 +1,4 @@
+#if os(iOS)
 import Testing
 import UIKit
 @testable import CmuxMobileAgentChat
@@ -56,3 +57,4 @@ import UIKit
         return (CGFloat(data[0]) / 255, CGFloat(data[2]) / 255)
     }
 }
+#endif

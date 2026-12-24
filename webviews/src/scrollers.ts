@@ -16,6 +16,7 @@
 //
 // Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
+import { observeRootAttributes } from "./ui/rootAttributeObserver";
 export type ScrollerStyle = "overlay" | "legacy";
 
 /** On a scrolling element until `SCROLLING_HIDE_MS` after its last scroll. */
@@ -168,11 +169,10 @@ export function followShownScrollerFade(
   };
   const marks = new view.MutationObserver(fade);
   marks.observe(element, { attributes: true, attributeFilter: [SCROLLING_ATTRIBUTE, NEAR_ATTRIBUTE] });
-  const fadeSetting = new view.MutationObserver(fade);
-  fadeSetting.observe(root, { attributes: true, attributeFilter: [SCROLLER_FADE_ATTRIBUTE] });
+  const stopFadeSetting = observeRootAttributes(element.ownerDocument, [SCROLLER_FADE_ATTRIBUTE], fade);
   return () => {
     marks.disconnect();
-    fadeSetting.disconnect();
+    stopFadeSetting();
     settle();
     if (nearMotion === "thin") element.style.removeProperty("--cmux-shown-scroller-near-border");
   };
@@ -185,15 +185,19 @@ export function scrollerStyle(root: Element | null = globalThis.document?.docume
 
 /** Calls `onChange` when the host changes the style. Returns the stop function. */
 export function onScrollerStyleChange(onChange: (style: ScrollerStyle) => void, root: Element): () => void {
-  const view = root.ownerDocument.defaultView;
-  if (!view?.MutationObserver) return () => {};
   let last = scrollerStyle(root);
-  const observer = new view.MutationObserver(() => {
+  const check = () => {
     const next = scrollerStyle(root);
     if (next === last) return;
     last = next;
     onChange(next);
-  });
+  };
+  if (root === root.ownerDocument?.documentElement) {
+    return observeRootAttributes(root.ownerDocument, ["data-scrollers"], check);
+  }
+  const view = root.ownerDocument.defaultView;
+  if (!view?.MutationObserver) return () => {};
+  const observer = new view.MutationObserver(check);
   observer.observe(root, { attributes: true, attributeFilter: ["data-scrollers"] });
   return () => observer.disconnect();
 }
@@ -208,33 +212,106 @@ const defaultTimers: ScrollTimers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
-const pending = new WeakMap<Element, unknown>();
+type PendingScrollMark =
+  | {
+      kind: "trailing";
+      handle: ReturnType<typeof setTimeout> | undefined;
+      due: number;
+      armedFor: number;
+      fire: () => void;
+    }
+  | {
+      kind: "custom";
+      handle: unknown;
+    };
+
+const pending = new WeakMap<Element, PendingScrollMark>();
 
 /** Marks `element` scrolling now; clears `SCROLLING_HIDE_MS` after the last call. */
 export function markScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
   const previous = pending.get(element);
-  if (previous !== undefined) timers.clear(previous);
   if (element.hasAttribute(HIDDEN_SCROLLER_ATTRIBUTE)) {
-    pending.delete(element);
+    if (previous !== undefined) {
+      if (previous.kind === "trailing") {
+        if (previous.handle !== undefined) clearTimeout(previous.handle);
+      } else {
+        timers.clear(previous.handle);
+      }
+      pending.delete(element);
+    }
     element.removeAttribute(SCROLLING_ATTRIBUTE);
     return;
   }
   // Set once per scroll: each set restyles the scroller and wakes every observer (Session Info's body took one per frame).
   if (!element.hasAttribute(SCROLLING_ATTRIBUTE)) element.setAttribute(SCROLLING_ATTRIBUTE, "");
-  pending.set(
-    element,
-    timers.set(() => {
+  // Default production timers use a trailing deadline: 120Hz wheel+scroll bursts only bump `due`
+  // in O(1) with zero clearTimeout/setTimeout churn, rescheduling once on early wakeup.
+  if (timers === defaultTimers) {
+    const due = Date.now() + SCROLLING_HIDE_MS;
+    if (previous?.kind === "trailing") {
+      previous.due = due;
+      if (previous.handle !== undefined && previous.armedFor <= due) return;
+      if (previous.handle !== undefined) clearTimeout(previous.handle);
+      previous.armedFor = due;
+      previous.handle = setTimeout(previous.fire, SCROLLING_HIDE_MS);
+      return;
+    }
+    if (previous !== undefined) defaultTimers.clear(previous.handle);
+    const entry: Extract<PendingScrollMark, { kind: "trailing" }> = {
+      kind: "trailing",
+      handle: undefined,
+      due,
+      armedFor: due,
+      fire: () => {
+        entry.handle = undefined;
+        entry.armedFor = Number.POSITIVE_INFINITY;
+        if (pending.get(element) !== entry) return;
+        if (element.hasAttribute(HIDDEN_SCROLLER_ATTRIBUTE)) {
+          pending.delete(element);
+          element.removeAttribute(SCROLLING_ATTRIBUTE);
+          return;
+        }
+        const left = entry.due - Date.now();
+        if (left > 0) {
+          entry.armedFor = entry.due;
+          entry.handle = setTimeout(entry.fire, left);
+          return;
+        }
+        pending.delete(element);
+        element.removeAttribute(SCROLLING_ATTRIBUTE);
+      },
+    };
+    entry.handle = setTimeout(entry.fire, SCROLLING_HIDE_MS);
+    pending.set(element, entry);
+    return;
+  }
+  if (previous !== undefined) {
+    if (previous.kind === "trailing") {
+      if (previous.handle !== undefined) clearTimeout(previous.handle);
+    } else {
+      timers.clear(previous.handle);
+    }
+  }
+  pending.set(element, {
+    kind: "custom",
+    handle: timers.set(() => {
       pending.delete(element);
       element.removeAttribute(SCROLLING_ATTRIBUTE);
     }, SCROLLING_HIDE_MS),
-  );
+  });
 }
 
 /** Drops `element`'s scrolling mark now (a scroll its own motion made, not the reader's: composer/fieldGrowth.ts). */
 export function unmarkScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
   const previous = pending.get(element);
-  if (previous !== undefined) timers.clear(previous);
-  pending.delete(element);
+  if (previous !== undefined) {
+    if (previous.kind === "trailing") {
+      if (previous.handle !== undefined) clearTimeout(previous.handle);
+    } else {
+      timers.clear(previous.handle);
+    }
+    pending.delete(element);
+  }
   if (element.hasAttribute(SCROLLING_ATTRIBUTE)) element.removeAttribute(SCROLLING_ATTRIBUTE);
 }
 

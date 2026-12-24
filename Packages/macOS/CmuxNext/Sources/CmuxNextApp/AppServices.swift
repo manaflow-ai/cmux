@@ -321,9 +321,9 @@ final class AppServices {
     private(set) lazy var computerUsePreviews: ComputerUsePreviewRouter = makeComputerUsePreviews()
 
     private func makeComputerUsePreviews() -> ComputerUsePreviewRouter {
-        let router = ComputerUsePreviewRouter(chat: { [weak self] chat in
-            guard let tabs = self?.agentTabs else { return nil }
-            return tabs.views.entries.first { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat }?.value
+        let router = ComputerUsePreviewRouter(showChat: { [weak self] chat, card, onAction in
+            guard let tabs = self?.agentTabs, let view = tabs.views.entries.first(where: { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat })?.value else { return false }
+            AppComputerUseFocus.showPreview(card, on: view, onAction: onAction); return true
         }, terminal: { [weak self] id in
             guard let self, let tab = daemon.store.tab(terminalResource: ResourceID(rawValue: id)) ?? daemon.store.tab(terminal: TerminalID(rawValue: id)),
                   let host = cache.existingTerminal(tab.id)?.session.view else { return nil }
@@ -435,7 +435,7 @@ final class AppServices {
     /// Attention rings, banners, sounds and dismissal (plans/cmux-next/notifications.md).
     let notifications = NotificationCenterService()
     /// Agents' `cmux keys request`s waiting for the person in Settings > Keys, each behind one banner (CmuxNextKeys).
-    private(set) lazy var keyRequests = KeyRequests().postBanners(on: notifications.desktop)
+    private(set) lazy var keyRequests = KeyRequests().postBanners(post: { [weak desktop = notifications.desktop] id, title, body in desktop?.post(id: id, title: title, body: body, surface: nil, workspace: nil, defaultSound: true) }, withdraw: { [weak desktop = notifications.desktop] ids in desktop?.withdraw(ids) })
     /// Email verification AutoFill (`browser.verificationAutofill.enabled` and `.accounts`, off and empty by
     /// default): a code from an opted-in mailbox (Gmail signed in to cmux's browser, Mail.app), offered at the
     /// code field of a page of the sender's own site (plans/cmux-next/email-verification-autofill/DESIGN.md).
@@ -463,7 +463,7 @@ final class AppServices {
     private(set) lazy var keyRouter: KeyRouter = KeyRouter(registry: registry, inputDispatch: inputDispatch, heldKeyReplay: heldKeyReplay)  // first read in init (no IUO)
     /// Where a creation hold's keys run again (``HeldKeyReplay``): `AppDelegate` passes `NSApp.sendEvent`.
     private let heldKeyReplay: HeldKeyReplay
-    private(set) lazy var chromiumWarmup: ChromiumWarmup = ChromiumWarmup(engine: cache.cef, memoryPressure: memoryPressure)  // first read in init (no IUO)
+    private(set) lazy var chromiumWarmup: ChromiumWarmup = ChromiumWarmup(engine: .cef(cache.cef), memoryPressure: memoryPressure)  // first read in init (no IUO)
     /// The Settings window (Settings…, Cmd-,).
     private(set) lazy var settingsWindow = SettingsWindowService(services: self)
     /// The wallpaper choices, built off main and kept current by folder events (BackdropCatalogStore).

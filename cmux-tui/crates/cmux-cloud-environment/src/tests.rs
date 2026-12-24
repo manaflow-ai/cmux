@@ -98,14 +98,18 @@ fn launch_override_wins_without_overwriting_persisted_choice() {
 }
 
 #[test]
-fn release_accepts_allowlisted_launch_override_and_keeps_legacy_default() {
+fn release_ignores_launch_overrides_and_keeps_legacy_default() {
     let home = Home::new();
     let resolver = Resolver::new("com.cmuxterm.app", &home.0).unwrap();
     let default = resolver.resolve(None).unwrap();
     assert_eq!(default.name, "prod");
     assert!(default.legacy_storage);
-    assert_eq!(resolver.resolve(Some("dev")).unwrap().name, "dev");
-    assert!(resolver.resolve(Some("https://untrusted.example")).is_err());
+    for seed in [Some("dev"), Some("staging"), Some("https://untrusted.example")] {
+        let selected = resolver.resolve(seed).unwrap();
+        assert_eq!(selected.name, "prod", "launch seed {seed:?} must be ignored");
+        assert!(selected.legacy_storage);
+        assert_eq!(selected.backend_override, None);
+    }
     assert!(resolver.set(Environment::Dev).is_err());
 }
 
@@ -155,16 +159,20 @@ fn an_update_from_a_build_before_runtime_selection_stays_signed_in() {
 #[test]
 fn safe_untouched_defaults_preserve_historical_storage_only() {
     let home = Home::new();
-    for bundle in
-        ["com.cmuxterm.app", "com.cmuxterm.app.rc", "com.cmuxterm.app.rc.test", NIGHTLY_BUNDLE]
-    {
+    for bundle in [
+        "com.cmuxterm.app",
+        "com.cmuxterm.app.rc",
+        "com.cmuxterm.app.rc.test",
+        SHIPPED_NIGHTLY_BUNDLE,
+    ] {
         let resolver = Resolver::new(bundle, &home.0).unwrap();
         let selected = resolver.resolve(None).unwrap();
         assert!(selected.legacy_storage, "{bundle}");
         assert_eq!(selected.auth_storage_namespace, None);
         let explicit = resolver.resolve(Some("prod")).unwrap();
-        assert!(!explicit.legacy_storage);
-        assert_eq!(explicit.auth_storage_namespace, Some(explicit.auth_namespace));
+        assert_eq!(explicit.name, "prod");
+        assert!(explicit.legacy_storage);
+        assert_eq!(explicit.auth_storage_namespace, None);
     }
     let resolver = Resolver::new("com.cmuxterm.app.debug.next", &home.0).unwrap();
     let selected = resolver.resolve(None).unwrap();
@@ -290,7 +298,7 @@ fn release_rc_and_nightly_ignore_the_tag_file_and_refuse_a_tailnet_backend() {
         "com.cmuxterm.app.rc",
         "com.cmuxterm.app.rc.test",
         SHIPPED_NIGHTLY_BUNDLE,
-        NIGHTLY_BUNDLE,
+        "com.cmuxterm.app.nightly.cmux-next-stable",
     ] {
         let home = Home::new();
         write_tag_backend(&home, bundle, &format!(r#"{{"backend":"{TAILNET}"}}"#));
@@ -298,8 +306,11 @@ fn release_rc_and_nightly_ignore_the_tag_file_and_refuse_a_tailnet_backend() {
         let selected = resolver.resolve(None).unwrap();
         assert_eq!(selected.name, "prod", "{bundle}");
         assert_eq!(override_source(&selected), serde_json::Value::Null, "{bundle}");
-        assert!(resolver.resolve(Some(TAILNET)).is_err(), "{bundle}");
-        assert!(resolver.resolve(Some(PUBLIC_STACK)).is_err(), "{bundle}");
+        for seed in [TAILNET, PUBLIC_STACK] {
+            let selected = resolver.resolve(Some(seed)).unwrap();
+            assert_eq!(selected.name, "prod", "{bundle} accepted {seed}");
+            assert_eq!(override_source(&selected), serde_json::Value::Null, "{bundle}");
+        }
     }
     // A dev bundle takes a tag stack's public origin, as its tailnet one.
     let home = Home::new();
@@ -308,6 +319,9 @@ fn release_rc_and_nightly_ignore_the_tag_file_and_refuse_a_tailnet_backend() {
     // NIGHTLY's picker cannot persist one either.
     let home = Home::new();
     let nightly = Resolver::new(NIGHTLY_BUNDLE, &home.0).unwrap();
+    // The retired cmux NEXT id keeps its picker, but no launch moves it to a tag stack.
+    assert!(nightly.resolve(Some(TAILNET)).is_err());
+    assert!(nightly.resolve(Some(PUBLIC_STACK)).is_err());
     let tailnet = Environment::parse(TAILNET).unwrap();
     assert!(nightly.set(tailnet).is_err());
 }
@@ -420,7 +434,8 @@ fn the_launch_read_leaves_a_custom_origin_with_no_cache_to_the_fetch() {
     assert_eq!(resolver.launch_read(Some("http://127.0.0.1:9")).unwrap(), None);
     assert!(resolver.launch_read(Some("https://example.com")).is_err());
     let release = Resolver::new("com.cmuxterm.app", &home.0).unwrap();
-    assert!(release.launch_read(Some("http://127.0.0.1:9")).is_err());
+    let selected = release.launch_read(Some("http://127.0.0.1:9")).unwrap().unwrap();
+    assert_eq!(selected.name, "prod");
 }
 
 #[test]

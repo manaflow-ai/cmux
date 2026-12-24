@@ -18,6 +18,7 @@ extension RemoteLayerPaneView {
     private func mouse(_ event: NSEvent, _ kind: RemoteLayerMessage.MouseKind, button: Int) {
         let point = panePoint(event)
         let hasClicks = kind == .down || kind == .up
+        if hasClicks { RemoteLayerLatencyTrace(pane: contextID).mark("cmux.input", seq: (session?.sentSeq ?? 0) + 1, event: event.timestamp) }
         session?.send { seq in
             .mouse(.init(seq: seq, kind: kind, x: point.x, y: point.y, button: button, buttonNumber: event.buttonNumber,
                          clicks: hasClicks ? event.clickCount : 0, modifiers: event.modifierFlags.rawValue,

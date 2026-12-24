@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// The manifest the Swift enum and records are generated from.
-const MANIFEST: &str = include_str!("../../../../../../art/manifest.json");
+static MANIFEST: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../../art/manifest.json"));
 
 /// The picker collections, in the picker's order (Swift `BackdropArtCollection.allCases`).
 pub const COLLECTIONS: [&str; 5] = ["darkArt", "museumIcons", "calm", "dore", "eastAsian"];
@@ -204,7 +205,7 @@ struct Manifest {
 pub fn works() -> &'static [Work] {
     static WORKS: OnceLock<Vec<Work>> = OnceLock::new();
     WORKS.get_or_init(|| {
-        serde_json::from_str::<Manifest>(MANIFEST).map(|m| m.works).unwrap_or_default()
+        serde_json::from_str::<Manifest>(&MANIFEST.inflate()).map(|m| m.works).unwrap_or_default()
     })
 }
 

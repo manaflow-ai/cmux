@@ -43,7 +43,9 @@ Usage: scripts/cmux-next/check-no-process-scan.py [repo-root] [--list]
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import multiprocessing
 import os
 import re
 import sys
@@ -120,9 +122,95 @@ _BYTE_NEEDLES = (
     b"/proc",
     b"runningApplications",
 )
-_STR_NEEDLES = tuple(n.decode("ascii") for n in _BYTE_NEEDLES)
-_BYTE_NEEDLE_RE = re.compile(b"|".join(re.escape(n) for n in _BYTE_NEEDLES))
-_STR_NEEDLE_RE = re.compile("|".join(re.escape(n) for n in _STR_NEEDLES))
+def _has_byte_needle(raw: bytes) -> bool:
+    """Factored C-fastsearch check covering every literal in _BYTE_NEEDLES (avoids 26-branch NFA scan)."""
+    if b"proc" in raw:
+        if (
+            b"proc_list" in raw
+            or b"proc_pid" in raw
+            or b"proc_name" in raw
+            or b"/proc" in raw
+            or b"procfs::" in raw
+            or b"libproc::" in raw
+            or b"remoteprocess::" in raw
+        ):
+            return True
+    if b"PROC" in raw:
+        if b"KERN_PROC" in raw or b"PROC_PID" in raw or b"TH32CS_SNAPPROCESS" in raw:
+            return True
+    if b"Process" in raw:
+        if b"Process32" in raw or b"EnumProcesses" in raw or b"WTSEnumerateProcesses" in raw:
+            return True
+    return (
+        b"_ppid" in raw
+        or b'"ps' in raw
+        or b'/ps"' in raw
+        or b"/bin/ps" in raw
+        or b"pgrep" in raw
+        or b"pk" b"ill" in raw
+        or b"pidof" in raw
+        or b"lsof" in raw
+        or b"NtQuerySystemInformation" in raw
+        or b"sysinfo::" in raw
+        or b"heim::" in raw
+        or b"runningApplications" in raw
+    )
+
+
+def _has_str_needle(line: str) -> bool:
+    if "proc" in line:
+        if (
+            "proc_list" in line
+            or "proc_pid" in line
+            or "proc_name" in line
+            or "/proc" in line
+            or "procfs::" in line
+            or "libproc::" in line
+            or "remoteprocess::" in line
+        ):
+            return True
+    if "PROC" in line:
+        if "KERN_PROC" in line or "PROC_PID" in line or "TH32CS_SNAPPROCESS" in line:
+            return True
+    if "Process" in line:
+        if "Process32" in line or "EnumProcesses" in line or "WTSEnumerateProcesses" in line:
+            return True
+    return (
+        "_ppid" in line
+        or '"ps' in line
+        or '/ps"' in line
+        or "/bin/ps" in line
+        or "pgrep" in line
+        or "pk" "ill" in line
+        or "pidof" in line
+        or "lsof" in line
+        or "NtQuerySystemInformation" in line
+        or "sysinfo::" in line
+        or "heim::" in line
+        or "runningApplications" in line
+    )
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
 
 
 def load_test_modules():
@@ -135,85 +223,213 @@ def load_test_modules():
     return module
 
 
-def _scan_process_chunk(items: list[tuple[str, str]]) -> list[tuple[str, list[tuple[int, str]]]]:
-    out: list[tuple[str, list[tuple[int, str]]]] = []
-    byte_search = _BYTE_NEEDLE_RE.search
-    str_search = _STR_NEEDLE_RE.search
+_PROCESS_SCAN_WORK: list[tuple[str, str, bool, bool]] | None = None
+_PROCESS_SCAN_RTM = None
+
+
+def _scan_process_slice(
+    bounds: tuple[int, int],
+) -> tuple[list[tuple[str, str, bool, list[tuple[int, str]]]], set[str], set[str]]:
+    start, end = bounds
+    work = _PROCESS_SCAN_WORK
+    assert work is not None
+    return _scan_process_chunk(work[start:end], _PROCESS_SCAN_RTM)
+
+
+def _scan_process_chunk(
+    items: list[tuple[str, str, bool, bool]],
+    rtm=None,
+) -> tuple[list[tuple[str, str, bool, list[tuple[int, str]]]], set[str], set[str]]:
+    out: list[tuple[str, str, bool, list[tuple[int, str]]]] = []
+    local_rtm = rtm.TestModules() if rtm is not None else None
     comment_match = COMMENT.match
     regex_search = REGEX.search
-    for path, rel in items:
+    for path, rel, scan_proc, check_rtm in items:
         try:
             with open(path, "rb") as f:
                 raw = f.read()
         except OSError:
             continue
-        if byte_search(raw) is None:
+        decoded: str | None = None
+        if check_rtm and local_rtm is not None and b"#[cfg(" in raw and b"mod " in raw:
+            decoded = raw.decode("utf-8", errors="replace")
+            local_rtm._add_decls(path, decoded)
+        if not scan_proc or not _has_byte_needle(raw):
             continue
-        text = raw.decode("utf-8", errors="replace")
+        text = decoded if decoded is not None else raw.decode("utf-8", errors="replace")
         if "\r" in text:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         file_hits: list[tuple[int, str]] = []
         for number, line in enumerate(text.split("\n"), 1):
-            if str_search(line) is None:
+            if not _has_str_needle(line):
                 continue
             if comment_match(line):
                 continue
             if regex_search(line):
                 file_hits.append((number, line.rstrip()))
         if file_hits:
-            out.append((rel, file_hits))
-    return out
+            out.append((rel, path, path.endswith(".rs"), file_hits))
+    if local_rtm is not None:
+        return out, local_rtm.files, local_rtm.folders
+    return out, set(), set()
 
 
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
+    global _PROCESS_SCAN_WORK, _PROCESS_SCAN_RTM
     hits: dict[str, list[tuple[int, str]]] = {}
     root_prefix = root.rstrip(os.sep) + os.sep
     prefix_len = len(root_prefix)
-    work: list[tuple[str, str]] = []
+    # Each item is (path, rel, scan_for_process_apis, collect_rust_test_mod_decls) so Rust files
+    # are walked and read once in a single fork pool instead of twice (rust_test_modules + scan).
+    work: list[tuple[str, str, bool, bool]] = []
     skip_with_tests = SKIP_DIRS | {"tests", "Tests"}
+    rtm = None
+    test_modules = None
     for scope, exts in SCOPES:
         base = os.path.join(root, scope)
         if not os.path.isdir(base):
             continue
-        test_modules = load_test_modules().scan(base) if ".rs" in exts else None
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in skip_with_tests)
-            for name in sorted(filenames):
-                if not name.endswith(exts):
+        is_rust_scope = ".rs" in exts
+        if is_rust_scope:
+            rtm = load_test_modules()
+            test_modules = rtm.TestModules()
+            rtm_skip = rtm.SKIP_DIRS
+            # Track whether current dir is inside a skipped-for-proc-scan subdir or dot-dir.
+            stack_rs: list[tuple[str, bool, bool]] = [(base, False, False)]
+            while stack_rs:
+                dirpath, in_proc_skip, in_dot = stack_rs.pop()
+                subdirs_rs: list[tuple[str, str, bool, bool]] = []
+                file_entries_rs: list[tuple[str, str]] = []
+                try:
+                    with os.scandir(dirpath) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                is_dir = entry.is_dir(follow_symlinks=True)
+                            except OSError:
+                                continue
+                            if is_dir:
+                                if entry.is_symlink() or name in rtm_skip:
+                                    continue
+                                next_proc_skip = in_proc_skip or (name in skip_with_tests)
+                                next_dot = in_dot or name.startswith(".")
+                                if next_proc_skip and next_dot:
+                                    continue
+                                subdirs_rs.append((name, entry.path, next_proc_skip, next_dot))
+                                continue
+                            if not name.endswith(".rs"):
+                                continue
+                            try:
+                                if not entry.is_file(follow_symlinks=True):
+                                    continue
+                            except OSError:
+                                continue
+                            file_entries_rs.append((name, entry.path))
+                except OSError:
                     continue
-                if name in ("tests.rs",) or name.endswith(("_tests.rs", "_test.rs", "Tests.swift")):
-                    continue
-                path = os.path.join(dirpath, name)
-                if test_modules is not None and test_modules.contains(path):  # a `#[cfg(test)] mod name;`
-                    continue
-                if path.startswith(root_prefix):
-                    rel = path[prefix_len:].replace(os.sep, "/")
-                else:
-                    rel = os.path.relpath(path, root).replace(os.sep, "/")
+                subdirs_rs.sort(reverse=True)
+                for _, p, ps, dt in subdirs_rs:
+                    stack_rs.append((p, ps, dt))
+                file_entries_rs.sort()
+                for name, path in file_entries_rs:
+                    if rtm.is_test_name(name):
+                        if not in_dot:
+                            test_modules._add_folder(rtm.module_folder(path))
+                        continue
+                    rel = (
+                        path[prefix_len:].replace(os.sep, "/")
+                        if path.startswith(root_prefix)
+                        else os.path.relpath(path, root).replace(os.sep, "/")
+                    )
+                    scan_proc = (not in_proc_skip) and ("/tests/" not in rel) and ("/Tests/" not in rel)
+                    check_rtm = not in_dot
+                    if scan_proc or check_rtm:
+                        work.append((path, rel, scan_proc, check_rtm))
+            continue
+        stack = [base]
+        while stack:
+            dirpath = stack.pop()
+            subdirs: list[tuple[str, str]] = []
+            file_entries: list[tuple[str, str]] = []
+            try:
+                with os.scandir(dirpath) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not entry.is_symlink() and name not in skip_with_tests:
+                                subdirs.append((name, entry.path))
+                            continue
+                        if not name.endswith(exts):
+                            continue
+                        if name.endswith("Tests.swift"):
+                            continue
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        file_entries.append((name, entry.path))
+            except OSError:
+                continue
+            subdirs.sort(reverse=True)
+            stack.extend(p for _, p in subdirs)
+            file_entries.sort()
+            for _, path in file_entries:
+                rel = (
+                    path[prefix_len:].replace(os.sep, "/")
+                    if path.startswith(root_prefix)
+                    else os.path.relpath(path, root).replace(os.sep, "/")
+                )
                 if "/tests/" in rel or "/Tests/" in rel:
                     continue
-                work.append((path, rel))
+                work.append((path, rel, True, False))
     workers = min(os.cpu_count() or 1, 8)
+    raw_hits: list[tuple[str, str, bool, list[tuple[int, str]]]] = []
     if (
         len(work) >= 256
         and workers >= 2
         and threading.active_count() == 1
-        and getattr(sys.modules.get(__name__), "_scan_process_chunk", None) is _scan_process_chunk
+        and getattr(sys.modules.get(__name__), "_scan_process_slice", None) is _scan_process_slice
     ):
+        chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+        bounds = [(i, min(i + chunk_size, len(work))) for i in range(0, len(work), chunk_size)]
+        prev_work = _PROCESS_SCAN_WORK
+        prev_rtm = _PROCESS_SCAN_RTM
+        _PROCESS_SCAN_WORK = work
+        _PROCESS_SCAN_RTM = rtm
         try:
-            import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
-
-            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
-            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                for batch in pool.map(_scan_process_chunk, chunks):
-                    for rel, file_hits in batch:
-                        hits.setdefault(rel, []).extend(file_hits)
-            return hits
-        except (OSError, ValueError):
-            pass
-    for rel, file_hits in _scan_process_chunk(work):
+            with _managed_fork_pool(workers) as pool:
+                if pool is not None:
+                    for batch, r_files, r_folders in pool.map(_scan_process_slice, bounds):
+                        raw_hits.extend(batch)
+                        if test_modules is not None:
+                            test_modules.files.update(r_files)
+                            for folder in r_folders:
+                                test_modules._add_folder(folder)
+                else:
+                    batch, r_files, r_folders = _scan_process_chunk(work, rtm)
+                    raw_hits.extend(batch)
+                    if test_modules is not None:
+                        test_modules.files.update(r_files)
+                        for folder in r_folders:
+                            test_modules._add_folder(folder)
+        finally:
+            _PROCESS_SCAN_WORK = prev_work
+            _PROCESS_SCAN_RTM = prev_rtm
+    else:
+        batch, r_files, r_folders = _scan_process_chunk(work, rtm)
+        raw_hits.extend(batch)
+        if test_modules is not None:
+            test_modules.files.update(r_files)
+            for folder in r_folders:
+                test_modules._add_folder(folder)
+    for rel, path, is_rust_hit, file_hits in raw_hits:
+        if is_rust_hit and test_modules is not None and test_modules.contains(path):
+            continue
         hits.setdefault(rel, []).extend(file_hits)
     return hits
 
@@ -223,13 +439,38 @@ def banned_dependencies(root: str) -> list[str]:
     base = os.path.join(root, "cmux-tui")
     if not os.path.isdir(base):
         return found
-    for dirpath, dirnames, filenames in os.walk(base):
-        dirnames[:] = sorted(d for d in dirnames if d not in {"target", ".build", "node_modules"})
-        if "Cargo.toml" in filenames:
-            path = os.path.join(dirpath, "Cargo.toml")
-            with open(path, encoding="utf-8", errors="replace") as f:
+    skip = {"target", ".build", "node_modules"}
+    stack = [base]
+    while stack:
+        dirpath = stack.pop()
+        subdirs: list[tuple[str, str]] = []
+        cargo_path: str | None = None
+        try:
+            with os.scandir(dirpath) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if not entry.is_symlink() and name not in skip:
+                            subdirs.append((name, entry.path))
+                        continue
+                    if name == "Cargo.toml":
+                        try:
+                            if entry.is_file(follow_symlinks=True):
+                                cargo_path = entry.path
+                        except OSError:
+                            pass
+        except OSError:
+            continue
+        subdirs.sort(reverse=True)
+        stack.extend(p for _, p in subdirs)
+        if cargo_path is not None:
+            with open(cargo_path, encoding="utf-8", errors="replace") as f:
                 for match in BANNED_CRATES.finditer(f.read()):
-                    found.append(f"{os.path.relpath(path, root)}: {match.group(1)}")
+                    found.append(f"{os.path.relpath(cargo_path, root)}: {match.group(1)}")
     return found
 
 

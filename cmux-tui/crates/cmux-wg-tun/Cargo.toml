@@ -21,7 +21,7 @@ boringtun.workspace = true
 # (zero wakeups on an idle tunnel); smoltcp and the rest are dead-stripped.
 cmux-wg = { path = "../cmux-wg" }
 libc.workspace = true
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["time"] }
 x25519-dalek.workspace = true
 
 [dev-dependencies]

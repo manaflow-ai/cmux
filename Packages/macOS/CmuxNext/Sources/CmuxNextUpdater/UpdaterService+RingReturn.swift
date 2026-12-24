@@ -1,5 +1,5 @@
 public import CmuxUpdater
-public import Foundation
+import Foundation
 
 /// The way back from a faster ring (``RingReturn``): read on demand when the Channels card
 /// shows a ring, and taken by the card's Go Back button through the one drop-back path

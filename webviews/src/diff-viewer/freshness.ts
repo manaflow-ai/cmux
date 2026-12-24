@@ -8,6 +8,7 @@
 // timer while that host's machine answers, and each time the reader comes back it asks one time
 // more and reloads the diff (FINGERPRINT_UNSUPPORTED).
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../ui/visibleInterval";
 import { useSyncedRef } from "./useSyncedRef";
 import type { DiffSource } from "../diff/generated/protocol";
 import { isPageError, type PageClient } from "../pages/shared/pageClient";
@@ -21,8 +22,6 @@ export const FRESHNESS_INTERVAL = 4000;
 export const UNFOCUSED_FRESHNESS_INTERVAL = 30_000;
 /** The baseline of a shown diff that was loaded from a session host without the read: no digits equal it. */
 const NO_DIGITS = "";
-/** Read at each use: the page can become hidden while a read is in flight. */
-const pageHidden = () => document.visibilityState === "hidden";
 
 /** Reads the fingerprint of the diff `shown` compares; undefined where the host can't say. */
 export function diffFingerprintReader(
@@ -129,8 +128,7 @@ export function useDiffFreshness(
   const retry = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (retryEvery === undefined || !read) return;
-    const timer = setInterval(() => retry.current?.(), retryEvery);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => retry.current?.(), retryEvery, { runOnResume: false });
   }, [retryEvery, read]);
   useEffect(() => {
     let first = precomputedKey !== undefined && consumed.current !== precomputedKey;
@@ -142,7 +140,7 @@ export function useDiffFreshness(
     let busy = false;
     let timer: ReturnType<typeof setInterval> | undefined;
     const check = async (returning: boolean) => {
-      if (busy || document.visibilityState === "hidden") return;
+      if (busy || isPageHidden()) return;
       // An older session host is asked again only when the reader comes back.
       if (unsupported.current && !returning) return;
       busy = true;
@@ -205,7 +203,7 @@ export function useDiffFreshness(
           latest.current.onUnavailable?.(error.message);
           // An older session host has no timer that asks again: one runs until its machine answers.
           // Not in a page that was hidden while this read was in flight: the return asks again.
-          if (unsupported.current && !pageHidden())
+          if (unsupported.current && !isPageHidden())
             setRetryEvery(document.hasFocus() ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
         }
         // Other repository failures retry on the next check as before.
@@ -218,7 +216,7 @@ export function useDiffFreshness(
     const schedule = (focused: boolean) => {
       clearInterval(timer);
       timer = undefined;
-      if (unsupported.current || document.visibilityState === "hidden") return;
+      if (unsupported.current || isPageHidden()) return;
       timer = setInterval(() => void check(false), focused ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
     };
     schedule(document.hasFocus());
@@ -233,8 +231,9 @@ export function useDiffFreshness(
       setRetryEvery((every) => (every === undefined ? undefined : UNFOCUSED_FRESHNESS_INTERVAL));
     };
     const visible = () => {
+      const hidden = isPageHidden();
       schedule(document.hasFocus());
-      if (document.visibilityState === "visible") void check(true);
+      if (!hidden) void check(true);
       else {
         away.current = true;
         // A hidden page wakes nothing (a late machine error starts no timer in it); the return
@@ -245,6 +244,7 @@ export function useDiffFreshness(
     window.addEventListener("focus", back);
     window.addEventListener("blur", blur);
     document.addEventListener("visibilitychange", visible);
+    const stopHiddenAttr = onPageVisibilityChange(() => visible());
     return () => {
       current = false;
       retry.current = undefined;
@@ -252,6 +252,7 @@ export function useDiffFreshness(
       window.removeEventListener("focus", back);
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visible);
+      stopHiddenAttr();
     };
   }, [read, generation, latest, precomputedFingerprint, precomputedKey, reconcileFailed]);
   return stale?.generation === generation && stale.read === read;

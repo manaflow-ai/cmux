@@ -55,7 +55,7 @@ cmux-netwatch.workspace = true
 cmux-proxy.workspace = true
 cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
 # The signed Linux release file an unbundled build's pin comes from (ssh_artifacts).
-cmux-signed-envelope = { workspace = true, optional = true }
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false, optional = true }
 # tailscaled's LocalAPI path hints for the opt-in tailnet carrier (provider/tailnet.rs).
 cmux-tailnet-local.workspace = true
 # The terminal host's wire and keepalive, and accept backoff, without cmux-tui-core: a
@@ -89,13 +89,13 @@ subtle.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 # The daemon's warn when it refuses a handshake (crypto_refusal.rs).
-tracing = "0.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tower = { workspace = true, optional = true }
 tower-http = { workspace = true, optional = true }
 url.workspace = true
 uuid.workspace = true
 x25519-dalek.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 # A Linux build's wire-only `.zst` sibling, decoded on arrival (ssh_artifacts).
 zstd = { workspace = true, optional = true }
 

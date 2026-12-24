@@ -132,9 +132,11 @@ pub fn crash_report_names(names: &[String], prefixes: &[String]) -> Vec<String> 
     names
         .iter()
         .filter(|name| {
+            if !name.ends_with(".ips") {
+                return false;
+            }
             let lowered = name.to_lowercase();
-            name.ends_with(".ips")
-                && prefixes.iter().any(|prefix| lowered.starts_with(prefix.as_str()))
+            prefixes.iter().any(|prefix| lowered.starts_with(prefix.as_str()))
         })
         .cloned()
         .collect()

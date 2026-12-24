@@ -1228,7 +1228,7 @@ impl Hub {
         v.set("usage", m.usage.clone().unwrap_or(Value::Null));
         v.set("goal", m.goal.as_ref().map(crate::goal::GoalState::to_value).unwrap_or(Value::Null));
         // What the context holds by category, as Claude Code's /context says after each turn.
-        v.set("contextBreakdown", m.context_breakdown.as_deref().cloned().unwrap_or(Value::Null));
+        v.set("contextBreakdown", crate::store::CompactJson::opt(m.context_breakdown.as_ref()));
         // The account's plan usage limits, as Claude Code's rate_limit_event last said them.
         v.set("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null));
         // The `/status` card's machine, sign-in, route and settings (`session_status.rs`): this
@@ -1471,11 +1471,11 @@ impl Hub {
             "agentLaunch": crate::launch_policy::status_word(),
             // Hidden pre-created sessions; never counted above.
             "pool": self.pool_view_json(),
-            // New agents outlive this daemon (agent hosts): a restart for an
-            // update keeps them running.
+            // New agents outlive this daemon (agent hosts): updates keep them running.
             "agentHosts": self.agent_hosts_enabled(),
             "harnesses": cfg.harnesses.keys().collect::<Vec<_>>(),
             "defaultHarness": cfg.default_harness,
+            "defaultMachine": cfg.default_machine,
             "permissionPolicy": cfg.permission_policy.to_string(),
             "peers": self.peers(),
             // This daemon's scale-up: idle, adding or cooling, and the last run's outcome

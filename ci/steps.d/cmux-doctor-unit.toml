@@ -1,0 +1,16 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 32).
+[step.cmux-doctor-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "cmux-doctor unit tests"
+about = "unit tests for scripts/cmux-doctor engine, packs, and ratchet"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-doctor-unit.toml",
+  "scripts/cmux-doctor/**",
+]
+ignore = ["**/*.md"]
+run = "python3 -m unittest discover -s scripts/cmux-doctor/tests -p 'test_*.py'"

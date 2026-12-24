@@ -5,6 +5,7 @@ import AppKit
 import CmuxNextFocus
 @testable import CmuxNextFocusUI
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Observation
 import os
@@ -14,7 +15,7 @@ import Testing
 /// phase labels (`CustomStringConvertible`), impossible-state prevention,
 /// teardown absorption, `@Observable` granularity, and `CreationInputBuffer.cancel(tab:)`
 /// atomic map hygiene.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct ExplicitStateMachinesTests {
     // MARK: - FocusCoordinator.DrainPhase
 

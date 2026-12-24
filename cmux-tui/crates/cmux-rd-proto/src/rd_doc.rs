@@ -2,14 +2,17 @@
 //! `MacScreenRdDocument`, the hub host's `rd_doc`), the fingerprint both sides sign, and a
 //! session's ICE servers as `cmux-rd serve` and `cmux rd connect` take them.
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "serde")]
 use serde_json::Value;
 
 pub const HEADER: &str = "cmux.rd/1";
 pub const KEY_PREFIX: &str = "cmux-rd-key ";
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct RdDocument {
     /// The sender's session key (64 lowercase hex).
     pub key: String,
@@ -41,7 +44,8 @@ pub struct RdDocument {
 }
 
 /// One window a viewer may pick: its id, its size in pixels and its title.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct DocWindow {
     pub id: u32,
     pub width: u32,
@@ -207,8 +211,9 @@ pub fn fingerprint_message(session: &str, role: &str, fingerprint: &str) -> Vec<
 }
 
 /// How a TURN relay is reached: `turn:` over UDP, `turn:..?transport=tcp`, or `turns:` (TLS).
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum TurnTransport {
     #[default]
     Udp,
@@ -224,12 +229,13 @@ impl TurnTransport {
 
 /// One TURN relay as `cmux-rd serve` takes it. `transport` is left out for UDP, so a
 /// UDP relay reads as it always has.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Turn {
     pub addr: String,
     pub username: String,
     pub password: String,
-    #[serde(default, skip_serializing_if = "TurnTransport::is_udp")]
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "TurnTransport::is_udp"))]
     pub transport: TurnTransport,
 }
 
@@ -237,6 +243,7 @@ pub struct Turn {
 /// TURN relays: every UDP relay first, then the TCP and TLS (`turns:`) ones, which are
 /// the only way through a network that blocks UDP. The link reaches all three
 /// (cmux-rd-link `TurnTransport`); a caller that speaks UDP TURN alone takes [`udp_only`].
+#[cfg(feature = "serde")]
 pub fn servers(ice: &Value) -> (Vec<String>, Vec<Turn>) {
     let (mut stun, mut turn) = (Vec::new(), Vec::new());
     let address = |s: &str| {
@@ -302,6 +309,6 @@ pub fn is_relayed(kind: &str) -> bool {
     matches!(kind, "turn_relay" | "do_relay" | "via_cloud_region")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "serde"))]
 #[path = "rd_doc_tests.rs"]
 mod tests;

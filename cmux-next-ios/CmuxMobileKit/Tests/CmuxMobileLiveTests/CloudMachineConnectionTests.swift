@@ -30,6 +30,16 @@ import Testing
         await ObservationWait(condition, budget: CloudChatsLiveTests.waitLimit).value
     }
 
+    /// Whether the prompt reaches the fake wire within 10 s. The wire is not observed, so it is
+    /// polled (`until` waits on observation and would not wake for it).
+    func sentLands(_ wire: CloudChatsLiveTests.Wire, _ prompt: String) async -> Bool {
+        for _ in 0 ..< 1000 {
+            if wire.sent.contains(where: { $0.0 == "vm" && $0.1 == "shared" && $0.2 == prompt }) { return true }
+            try? await Task.sleep(for: .milliseconds(10)) // test: polls the fake wire
+        }
+        return false
+    }
+
     /// The tap is made before the delayed connect succeeds; the list's `.task` is then cancelled (as
     /// SwiftUI does when the chat is pushed over it). The connect still lands, and the tapped kept
     /// chat goes from waiting to a working chat that reaches the machine.
@@ -63,7 +73,8 @@ import Testing
         }
         store.send(prompt: "hello after the wait")
         #expect(await until { !store.turns.isEmpty })
-        #expect(mac.wire.sent.contains { $0.0 == "vm" && $0.1 == "shared" && $0.2 == "hello after the wait" })
+        // The turn shows at once (the local echo); the send reaches the wire after it.
+        #expect(await sentLands(mac.wire, "hello after the wait"), "the prompt never reached the machine")
         #expect(connection.relayGeneration == openingGeneration)
         mac.relay.disconnect()
     }
@@ -97,7 +108,8 @@ import Testing
         }
         store.send(prompt: "hello after reconnect")
         #expect(await until { !store.turns.isEmpty })
-        #expect(mac.wire.sent.contains { $0.0 == "vm" && $0.1 == "shared" && $0.2 == "hello after reconnect" })
+        // The turn shows at once (the local echo); the send reaches the wire after it.
+        #expect(await sentLands(mac.wire, "hello after reconnect"), "the prompt never reached the machine")
         mac.relay.disconnect()
     }
 

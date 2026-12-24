@@ -1,6 +1,7 @@
 import Foundation
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
+public import Darwin
 
 extension RemoteLayerPaneSession {
     func resolve(_ owner: RemoteLayerPanes, source: RemoteLayerHelperSource,
@@ -30,7 +31,7 @@ extension RemoteLayerPaneSession {
             let result: Result<RemoteLayerHelperRuntime.SurfaceRegistration, any Error>
             do {
                 if request != nil, runtime.generation != run || !runtime.isRunning { throw CancellationError() }
-                result = .success(try await runtime.registerSurface(id: id, args: args, once: once,
+                result = .success(try await runtime.registerSurface(id: id, args: args, identity: self?.identity, once: once,
                                                                     onMessage: { [weak self] message in self?.handle(message) },
                                                                     onClose: { [weak self] reason in self?.channelClosed(reason) }))
             } catch { result = .failure(error) }
@@ -100,6 +101,8 @@ extension RemoteLayerPaneSession {
         hangWaitsFor = nil
         // Not ready yet: a helper still starting, or a program that never connects (``readyTimeout``), not a hang.
         guard readySeen else { return }
+        // Its pane waits for its tab: cmux has not sent the input yet.
+        if let surfaceID, runtime?.waitsForTab(surfaceID) == true { return armHangCheck() }
         if ackedSeq < waitingFor, channel != nil {
             set(.notResponding)
         } else if ackedSeq < sentSeq {
@@ -112,4 +115,21 @@ extension RemoteLayerPaneSession {
         hangTimer.cancel()
     }
 
+    /// Kills the helper (Force Quit on a hung helper, or the crash check). Its pid, or 0 when cmux does not own one.
+    @discardableResult
+    public func forceQuit() -> pid_t {
+        let killed = pid
+        if endedByCmux == nil { endedByCmux = RemoteLayerStrings.forcedToQuit }
+        if let runtime { runtime.forceQuit() }
+        else if killed > 0 { Darwin.kill(killed, SIGKILL) }
+        else { channel?.close() }
+        return killed
+    }
+
+    func readyWaitEnded() {
+        guard !readySeen, channel != nil else { return }
+        lastError = RemoteLayerStrings.didNotConnect
+        endedByCmux = lastError
+        forceQuit()
+    }
 }

@@ -14,6 +14,12 @@ use base64::Engine;
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
+mod byte_scan;
+use byte_scan::{
+    find_esc_or_high, find_first, find_scan_stop, is_ignored_body_stop, utf8_code_point_len,
+    utf8_sequence_bounds,
+};
+
 const MAX_OSC_BODY_BYTES: usize = 4096;
 pub(crate) const MAX_PROGRESS_CHARS: usize = 256;
 /// Shown text bounds for a terminal notification.
@@ -77,6 +83,15 @@ impl OscCollector {
                     self.utf8_max = 0xbf;
                     continue;
                 }
+            } else if let Some(bel) = self.ignored_body_bel()
+                && self.utf8_continuations == 0
+            {
+                // In an ignored string body (a Kitty image upload's base64)
+                // an ASCII byte other than a stop moves nothing: jump to the
+                // next stop or byte >= 0x80, which is stepped.
+                index = index.saturating_add(find_first(rest, |byte| {
+                    (byte >= 0x80) | is_ignored_body_stop(byte, bel)
+                }));
             }
             let Some(&byte) = bytes.get(index) else { break };
             index = index.saturating_add(1);
@@ -87,7 +102,7 @@ impl OscCollector {
     /// [`OscCollector::observe`] and `titles.rewrite` in one walk of `bytes`:
     /// the bytes with their title ops rewritten (borrowed when none was).
     ///
-    /// While both scanners are on the ground only a [scan stop](is_scan_stop)
+    /// While both scanners are on the ground only a [scan stop](byte_scan::is_scan_stop)
     /// moves either one, so the walk jumps to the next stop. A whole CSI that
     /// is no window op leaves both where they were, so it is jumped once for
     /// both. The UTF-8 fields are not stepped over the jumped bytes; at a stop
@@ -106,27 +121,12 @@ impl OscCollector {
         // Where the UTF-8 fields last held exactly: the bytes after it up to
         // `index` were jumped on the ground.
         let mut exact = 0usize;
-        while let Some(rest) = bytes.get(index..) {
-            if self.state == OscState::Ground && titles.on_ground() {
-                let stop = index.saturating_add(find_scan_stop(rest));
-                if stop >= bytes.len() {
-                    index = bytes.len();
-                    break;
-                }
-                let tail = bytes.get(stop..).unwrap_or_default();
-                let skip = crate::terminal_title::csi_not_window_op_len(tail);
-                if skip > 0 {
-                    // The ESC ends any UTF-8 sequence and the CSI's bytes
-                    // are ASCII: both scanners stay on the ground, and the
-                    // UTF-8 fields read as after an ASCII byte.
-                    self.reset_utf8();
-                    index = stop.saturating_add(skip);
-                    exact = index;
-                    continue;
-                }
-                self.sync_utf8(bytes, exact, stop);
-                index = stop;
-            }
+        loop {
+            let Some(next) = self.next_step(titles.on_ground(), bytes, index, &mut exact) else {
+                index = bytes.len();
+                break;
+            };
+            index = next;
             let Some(&byte) = bytes.get(index) else { break };
             index = index.saturating_add(1);
             exact = index;
@@ -154,6 +154,54 @@ impl OscCollector {
                 out.extend_from_slice(bytes.get(copied..).unwrap_or_default());
                 Cow::Owned(out)
             }
+        }
+    }
+
+    /// The shared scan's jump from `index` (`titles_on_ground`: the title
+    /// tracker's state): the index of the next byte to step, or `None` when no
+    /// byte before the end of `bytes` needs stepping. On the ground of both
+    /// scanners it jumps to the next [scan stop](byte_scan::is_scan_stop) and over whole
+    /// CSIs that are no window op; in a string body the collector ignores or
+    /// discards (a Kitty image upload's base64) only a CAN, SUB, ESC, C1 ST
+    /// or a discarding BEL moves it and only an ESC the title tracker, so it
+    /// jumps to the next of those. The UTF-8 fields are brought to the stop
+    /// ([`OscCollector::sync_utf8`]); `exact` is where they last held exactly.
+    fn next_step(
+        &mut self,
+        titles_on_ground: bool,
+        bytes: &[u8],
+        mut index: usize,
+        exact: &mut usize,
+    ) -> Option<usize> {
+        loop {
+            let rest = bytes.get(index..).unwrap_or_default();
+            let ground = self.state == OscState::Ground;
+            let stop = match self.ignored_body_bel() {
+                _ if !titles_on_ground => return Some(index),
+                None if ground => find_scan_stop(rest),
+                Some(bel) => find_first(rest, |byte| is_ignored_body_stop(byte, bel)),
+                None => return Some(index),
+            };
+            let stop = index.saturating_add(stop);
+            if stop >= bytes.len() {
+                return None;
+            }
+            let skip = if ground {
+                crate::terminal_title::csi_not_window_op_len(bytes.get(stop..).unwrap_or_default())
+            } else {
+                0
+            };
+            if skip > 0 {
+                // The ESC ends any UTF-8 sequence and the CSI's bytes are
+                // ASCII: both scanners stay on the ground, and the UTF-8
+                // fields read as after an ASCII byte.
+                self.reset_utf8();
+                index = stop.saturating_add(skip);
+                *exact = index;
+                continue;
+            }
+            self.sync_utf8(bytes, *exact, stop);
+            return Some(stop);
         }
     }
 
@@ -317,74 +365,16 @@ impl OscCollector {
         self.utf8_min = 0;
         self.utf8_max = 0;
     }
-}
 
-fn utf8_sequence_bounds(byte: u8) -> (u8, u8, u8) {
-    match byte {
-        0xc2..=0xdf => (1, 0x80, 0xbf),
-        0xe0 => (2, 0xa0, 0xbf),
-        0xe1..=0xec | 0xee..=0xef => (2, 0x80, 0xbf),
-        0xed => (2, 0x80, 0x9f),
-        0xf0 => (3, 0x90, 0xbf),
-        0xf1..=0xf3 => (3, 0x80, 0xbf),
-        0xf4 => (3, 0x80, 0x8f),
-        _ => (0, 0, 0),
-    }
-}
-
-/// Length of the complete, valid UTF-8 multibyte code point at the start of
-/// `bytes` (the bounds `utf8_sequence_bounds` gives its lead byte), or 0.
-fn utf8_code_point_len(bytes: &[u8]) -> usize {
-    let Some(&lead) = bytes.first() else { return 0 };
-    let (continuations, min, max) = utf8_sequence_bounds(lead);
-    let len = usize::from(continuations).saturating_add(1);
-    let Some(tail) = bytes.get(1..len) else { return 0 };
-    let mut tail = tail.iter();
-    match tail.next() {
-        Some(second) if (min..=max).contains(second) => {}
-        _ => return 0,
-    }
-    if tail.all(|byte| (0x80..=0xbf).contains(byte)) { len } else { 0 }
-}
-
-/// Index of the first ESC or byte >= 0x80 in `bytes`, or its length. Whole
-/// 16-byte blocks are tested with a branch-free fold the compiler vectorizes.
-fn find_esc_or_high(bytes: &[u8]) -> usize {
-    const BLOCK: usize = 16;
-    let is_stop = |byte: u8| byte == 0x1b || byte >= 0x80;
-    let mut skipped = 0usize;
-    for block in bytes.chunks_exact(BLOCK) {
-        if block.iter().fold(false, |found, &byte| found | is_stop(byte)) {
-            break;
+    /// In a string body the collector ignores (DCS, SOS, PM, APC) or
+    /// discards (an oversized OSC): `Some(true)` when BEL ends it too.
+    fn ignored_body_bel(&self) -> Option<bool> {
+        match self.state {
+            OscState::IgnoringString => Some(false),
+            OscState::Discarding => Some(true),
+            _ => None,
         }
-        skipped = skipped.saturating_add(BLOCK);
     }
-    let rest = bytes.get(skipped..).unwrap_or_default();
-    skipped.saturating_add(rest.iter().position(|&byte| is_stop(byte)).unwrap_or(rest.len()))
-}
-
-/// A byte that moves the OSC collector or the title tracker when both are on
-/// the ground: an ESC, or a C1 control that opens a string (DCS, SOS, OSC,
-/// PM, APC). A UTF-8 continuation byte with one of those values is told
-/// apart only after the scan stops on it.
-fn is_scan_stop(byte: u8) -> bool {
-    (byte == 0x1b) | (byte == 0x90) | (byte == 0x98) | (byte.wrapping_sub(0x9d) < 3)
-}
-
-/// Index of the first [scan stop](is_scan_stop) in `bytes`, or its length.
-/// Whole 16-byte blocks are tested with a branch-free fold the compiler
-/// vectorizes.
-fn find_scan_stop(bytes: &[u8]) -> usize {
-    const BLOCK: usize = 16;
-    let mut skipped = 0usize;
-    for block in bytes.chunks_exact(BLOCK) {
-        if block.iter().fold(false, |found, &byte| found | is_scan_stop(byte)) {
-            break;
-        }
-        skipped = skipped.saturating_add(BLOCK);
-    }
-    let rest = bytes.get(skipped..).unwrap_or_default();
-    skipped.saturating_add(rest.iter().position(|&byte| is_scan_stop(byte)).unwrap_or(rest.len()))
 }
 
 /// The state of an OSC 9;4 progress report (ConEmu and Windows Terminal).

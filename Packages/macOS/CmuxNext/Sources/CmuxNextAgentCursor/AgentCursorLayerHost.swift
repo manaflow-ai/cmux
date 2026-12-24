@@ -1,6 +1,5 @@
-public import CmuxAgentCursor
+import CmuxAgentCursor
 import CmuxAgentCursorKit
-public import CmuxNextDesign
 public import QuartzCore
 
 /// Draws agent cursors inside one host layer: the window's `OverlayPlane` layer (y-down,
@@ -19,14 +18,17 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
 
     private let hostLayer: CALayer
     private let label: Labeling
+    private let motion: AgentCursorMotionPolicy
     private var cursors: [String: AgentCursorLayer] = [:]
     /// A cursor came, went, showed or hid: the window's tag links may have
     /// changed (`WindowOverlayHost.agentCursorTagsDidChange`).
     public var onTagsChange: (() -> Void)?
 
-    public init(hostLayer: CALayer, label: @escaping Labeling = { AgentCursorSessionLabel(sessionID: $0).text }) {
+    public init(hostLayer: CALayer, label: @escaping Labeling = { AgentCursorSessionLabel(sessionID: $0).text },
+                motion: AgentCursorMotionPolicy = AgentCursorMotionPolicy()) {
         self.hostLayer = hostLayer
         self.label = label
+        self.motion = motion
     }
 
     /// Sessions with a cursor layer, sorted (diagnostics).
@@ -42,7 +44,7 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
     /// The speed the cursor animates at now, nil when movement does not animate (Reduce Motion,
     /// animations off, a live resize).
     private var speed: Double? {
-        Motion.cursor.agentCursorSpeed(in: Motion.window(showing: hostLayer))
+        motion.cursorSpeed(hostLayer)
     }
 
     public func apply(_ command: AgentCursorCommand) {
@@ -63,8 +65,7 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
             let end = CGPoint(x: last.x, y: last.y)
             // The tag rides with the pointer, laid out for where the glide ends.
             let realTime = plan.duration <= AgentCursorOverlayModel.maxFollowSeconds
-            let speed = Motion.cursor.agentCursorGlideSpeed(plan.duration, realTime: realTime,
-                                                            in: Motion.window(showing: hostLayer))
+            let speed = motion.glideSpeed(plan.duration, realTime, hostLayer)
             let played = cursor.kite.play(plan, from: cursor.shownTip, animated: speed != nil, speed: speed ?? 1,
                                           trail: false)
             cursor.lastGlideDuration = played
@@ -149,7 +150,7 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
         if let existing = cursors[session] {
             return existing
         }
-        let cursor = AgentCursorLayer(name: label(session), scale: max(hostLayer.contentsScale, 2))
+        let cursor = AgentCursorLayer(name: label(session), scale: max(hostLayer.contentsScale, 2), motion: motion)
         hostLayer.addSublayer(cursor.root)
         cursors[session] = cursor
         return cursor

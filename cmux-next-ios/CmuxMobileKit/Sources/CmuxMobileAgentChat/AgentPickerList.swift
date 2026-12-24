@@ -1,7 +1,9 @@
 import CmuxAgentBrands
 import CmuxMobileModel
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// The Mac's agents as the composer's picker lists them: one row per agent a person knows (Claude
 /// Code, Codex, Cursor), by its plain name with its mark, and every other launcher the Mac has (a
@@ -66,6 +68,7 @@ struct AgentPickerList: Equatable {
     /// so every logo lines up (Aziz, 2026-12-21: the check "to the left of the icon, not on the
     /// icon"). Nil for an agent with no mark.
     @MainActor static func mark(_ agent: String, dark: Bool, checked: Bool = false) -> Image? {
+        #if canImport(UIKit)
         let key = "\(agent.lowercased())|\(dark)|\(checked)"
         if let cached = markCache[key] { return cached }
         guard let spec = AgentBrandCatalog.spec(forAgent: agent, pointSize: 20),
@@ -74,8 +77,13 @@ struct AgentPickerList: Equatable {
         let mark = Image(uiImage: withCheckColumn(logo, checked: checked, dark: dark).withRenderingMode(.alwaysOriginal))
         markCache[key] = mark
         return mark
+        #else
+        // The macOS kit tests build this file without UIKit; no menu shows there.
+        return nil
+        #endif
     }
 
+    #if canImport(UIKit)
     /// `logo` after a column as wide as it, the check (in the menu's text color) drawn in the
     /// column when `checked`.
     @MainActor static func withCheckColumn(_ logo: UIImage, checked: Bool, dark: Bool) -> UIImage {
@@ -97,4 +105,5 @@ struct AgentPickerList: Equatable {
     }
 
     @MainActor private static var markCache: [String: Image] = [:]
+    #endif
 }

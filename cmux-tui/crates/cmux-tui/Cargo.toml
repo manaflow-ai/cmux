@@ -125,6 +125,7 @@ cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"
 cmux-usage-patterns.workspace = true
 # `cmux ext dev`: the manifest validator the daemon runs, and the folder watch.
 cmux-app-manifest.workspace = true
+cmux-embed.workspace = true
 notify.workspace = true
 # `cmux agent hooks` and the hook paths the Claude wrapper reads.
 cmux-tui-hooks.workspace = true
@@ -163,7 +164,7 @@ libc.workspace = true
 cmux-tui-platform.workspace = true
 fs4.workspace = true
 smallvec.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 terminput.workspace = true
 terminput-crossterm.workspace = true
 parking_lot.workspace = true

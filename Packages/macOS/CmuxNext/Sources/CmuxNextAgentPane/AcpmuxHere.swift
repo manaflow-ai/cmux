@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Wire values from acpmux's `protocol/here.rs`. Status reduction stays in Rust.
 public nonisolated struct AcpmuxHere: Decodable, Sendable, Equatable {

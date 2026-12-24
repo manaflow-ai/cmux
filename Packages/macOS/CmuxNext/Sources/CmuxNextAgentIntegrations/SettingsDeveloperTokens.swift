@@ -19,6 +19,7 @@ import CmuxNextCompat
 @MainActor
 @Observable
 public final class SettingsDeveloperTokens: PageProvider {
+    private nonisolated static let repositoryRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"#)
     public static let stateOp = "cmux.settings.tokens.state"
     public static let runOp = "cmux.settings.tokens.run"
 
@@ -167,7 +168,7 @@ public final class SettingsDeveloperTokens: PageProvider {
         case "allowRepository":
             guard list["canManageTeamTokens"]?.boolValue == true else { throw PageError.invalidParams("only a team admin allows a repository") }
             guard let repository = text(params, "repository", limit: 140),
-                  repository.range(of: #"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"#, options: .regularExpression) != nil else {
+                  Self.repositoryRegex?.firstMatch(in: repository, range: NSRange(repository.startIndex..., in: repository)) != nil else {
                 throw PageError.invalidParams("repository is owner/name")
             }
             var words = ["github", "allow", "--repository=\(repository)"]
