@@ -10,13 +10,14 @@ import Testing
 /// down the row's left edge (`leftRail`), says the color without a slot.
 ///
 /// The contract, with default settings at every density: a colored text-only workspace draws no dot before its name,
-/// its title starts where an uncolored row's title starts, and its color still shows as a bar left of that title.
+/// its title starts where an uncolored row's title starts, and its color still shows. By default that is the glass
+/// tint over the row (Lawrence 2026-12-05, #75022); the `leftRail` style's bar stays left of the title.
 @MainActor @Suite(.serialized, .closesItsWindows) struct WorkspaceColorKeepsTheTitleEdgeTests {
     static let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
     static let colored = WorkspaceID("ws-color-red"), plain = WorkspaceID("ws-color-plain")
 
     /// A red text-only workspace above an uncolored one, laid out with default sidebar settings.
-    static func list() -> (SidebarListView, NSWindow) {
+    static func list(_ style: WorkspaceColorIndicatorStyle? = nil) -> (SidebarListView, NSWindow) {
         _ = NSApplication.shared
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
             .workspace(SidebarWorkspace(id: colored, title: "Resize Chief sandboxes", icon: .swatch(.red), color: .red)),
@@ -24,6 +25,7 @@ import Testing
         ])])
         var preferences = SidebarSectionsPreferences()
         preferences.density = DesignSettings.shared.sidebarSections.density
+        if let style { preferences.workspaceColorIndicator = style }
         model.applyListPreferences(preferences)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 400), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -59,9 +61,25 @@ import Testing
     }
 
     @Test(arguments: SidebarDensity.allCases)
-    func theColorStillShowsLeftOfTheTitle(_ density: SidebarDensity) throws {
+    func theColorStillShowsByDefault(_ density: SidebarDensity) throws {
         try SidebarGroupRailAlignmentTests.with(density, .off) {
             let (list, window) = Self.list()
+            defer { window.close() }
+            let red = try Self.row(list, Self.colored), plain = try Self.row(list, Self.plain)
+            red.updateLayer()
+            plain.updateLayer()
+            let wash = try #require(red.glassLayer, "\(density): the red row shows its color nowhere")
+            #expect(!wash.isHidden && wash.superlayer === red.layer && wash.frame.width > 0, "\(density): the tint is \(wash.frame)")
+            let colors = try #require(wash.colors as? [CGColor])
+            #expect(colors.contains { $0.alpha > 0 }, "\(density): the tint is clear")
+            #expect(plain.glassLayer == nil, "\(density): an uncolored row draws a tint")
+        }
+    }
+
+    @Test(arguments: SidebarDensity.allCases)
+    func theLeftRailShowsLeftOfTheTitle(_ density: SidebarDensity) throws {
+        try SidebarGroupRailAlignmentTests.with(density, .off) {
+            let (list, window) = Self.list(.leftRail)
             defer { window.close() }
             let red = try Self.row(list, Self.colored)
             #expect(!red.colorRail.isHidden && red.colorRail.superview != nil, "\(density): the red row shows its color nowhere")
