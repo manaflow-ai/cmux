@@ -104,7 +104,12 @@ import UIKit
         #expect(host.controller.rowDrag?.gap != nil)
         #expect(host.controller.dropLineShown != nil)
         engine.endDrag(drop: true)
-        #expect(asked.drops == 1)
+        // Not in the drop's turn: the data path's work would freeze the row's settle (f12c7d8f's out-of-group clip,
+        // 165 ms without a frame). Sent once the row has settled.
+        #expect(asked.drops == 0, "not sent under the settle")
+        let deadline = Date().addingTimeInterval(2)
+        while asked.drops == 0, Date() < deadline { turn() }
+        #expect(asked.drops == 1, "sent after the settle")
     }
 }
 #endif
