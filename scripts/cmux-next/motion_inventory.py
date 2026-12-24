@@ -28,6 +28,7 @@ wait) that ends later than SLOW_MS. Off-scale means not 0 and not a step of sche
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import multiprocessing
@@ -99,7 +100,7 @@ _NOT_NL_RE = re.compile(r"[^\n]")
 _CSS_VAR_HINT = re.compile(r"--[\w-]")
 _CSS_VAR_HINT_B = re.compile(rb"--[A-Za-z0-9_\-\x80-\xff]")
 _CSS_VAR_DECL_HINT_B = re.compile(rb"--[A-Za-z0-9_\-\x80-\xff]+[ \t\r\n]*:")
-_SCRIPT_VAR_DECL_HINT_B = re.compile(rb"""--[A-Za-z0-9_\-\x80-\xff]+["']?[ \t\r\n]*[:=,]""")
+_SCRIPT_VAR_DECL_HINT_B = re.compile(rb"""--[A-Za-z0-9_\-\x80-\xff]+["'`]?[ \t\r\n]*[:=,]""")
 
 
 def _blank(match: re.Match) -> str:
@@ -596,6 +597,28 @@ def open_pool():
         return None
 
 
+@contextlib.contextmanager
+def managed_pool(existing_pool=None, *, enable: bool = True):
+    """Yield `existing_pool` if supplied, else open a bounded fork pool when `enable` is true.
+    Closes/joins on normal exit and terminates/joins on BaseException (including KeyboardInterrupt)."""
+    if existing_pool is not None or not enable:
+        yield existing_pool
+        return
+    pool = open_pool()
+    if pool is None:
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
 def _chunked(items: list, workers: int) -> list[list]:
     size = max(32, (len(items) + workers * 4 - 1) // (workers * 4))
     return [items[i : i + size] for i in range(0, len(items), size)]
@@ -624,7 +647,7 @@ def _web_phase1_one(
     if b"--" in raw:
         if script:
             has_var = _SCRIPT_VAR_DECL_HINT_B.search(raw) is not None or (
-                b"/*" in raw and _CSS_VAR_HINT_B.search(raw) is not None
+                (b"/*" in raw or b"//" in raw) and _CSS_VAR_HINT_B.search(raw) is not None
             )
         else:
             has_var = b":" in raw and (
@@ -690,13 +713,7 @@ def scan_web(
         for rel in web_files(root, trees):
             work.append((surface, rel))
 
-    own_pool = None
-    pool = _pool
-    use_pool = _raw_cache is None and (pool is not None or _can_use_fork_pool(len(work)))
-    if use_pool and pool is None:
-        own_pool = open_pool()
-        pool = own_pool
-    try:
+    with managed_pool(_pool, enable=_raw_cache is None and _can_use_fork_pool(len(work))) as pool:
         if pool is not None and len(work) >= _FORK_MIN_ITEMS and _raw_cache is None:
             workers = min(os.cpu_count() or 1, 8)
             chunks = [(root_str, c) for c in _chunked(work, workers)]
@@ -732,10 +749,6 @@ def scan_web(
         for rel, (surface, text, body) in texts.items():
             scan_web_file(surface, rel, text, defs, sites, pre_body=body)
         return sites
-    finally:
-        if own_pool is not None:
-            own_pool.close()
-            own_pool.join()
 
 
 # --- Native ------------------------------------------------------------------------------------------------------
@@ -884,13 +897,7 @@ def scan_native(root: Path, *, _raw_cache: dict[str, bytes] | None = None, _pool
     if not rels:
         return []
     root_str = str(root)
-    own_pool = None
-    pool = _pool
-    use_pool = _raw_cache is None and (pool is not None or _can_use_fork_pool(len(rels)))
-    if use_pool and pool is None:
-        own_pool = open_pool()
-        pool = own_pool
-    try:
+    with managed_pool(_pool, enable=_raw_cache is None and _can_use_fork_pool(len(rels))) as pool:
         if pool is not None and len(rels) >= _FORK_MIN_ITEMS and _raw_cache is None:
             workers = min(os.cpu_count() or 1, 8)
             chunks = [(root_str, c) for c in _chunked(rels, workers)]
@@ -905,10 +912,6 @@ def scan_native(root: Path, *, _raw_cache: dict[str, bytes] | None = None, _pool
                 continue
             sites.extend(_scan_native_bytes(rel, raw))
         return sites
-    finally:
-        if own_pool is not None:
-            own_pool.close()
-            own_pool.join()
 
 
 def spring_visible_end(response: float, damping: float) -> float:
@@ -1035,12 +1038,7 @@ def inventory(
     _pool=None,
 ) -> Inventory:
     scale = load_scale(root)
-    own_pool = None
-    pool = _pool
-    if pool is None and _raw_cache is None:
-        own_pool = open_pool()
-        pool = own_pool
-    try:
+    with managed_pool(_pool, enable=_raw_cache is None) as pool:
         sites = (
             scan_native(root, _raw_cache=_raw_cache, _pool=pool)
             + native_tokens(root, scale)
@@ -1048,10 +1046,6 @@ def inventory(
             + rust_tokens(root, scale)
         )
         return Inventory(sites)
-    finally:
-        if own_pool is not None:
-            own_pool.close()
-            own_pool.join()
 
 
 def coverage(inv: Inventory, scale_on: set | None = None) -> dict:
@@ -1260,13 +1254,9 @@ def raw_colours(
     if not rels:
         return {}
     root_str = str(root)
-    own_pool = None
-    pool = _pool
-    use_pool = _raw_cache is None and _body_cache is None and (pool is not None or _can_use_fork_pool(len(rels)))
-    if use_pool and pool is None:
-        own_pool = open_pool()
-        pool = own_pool
-    try:
+    with managed_pool(
+        _pool, enable=_raw_cache is None and _body_cache is None and _can_use_fork_pool(len(rels))
+    ) as pool:
         out: dict[str, list[tuple[int, str]]] = {}
         if pool is not None and len(rels) >= _FORK_MIN_ITEMS and _raw_cache is None and _body_cache is None:
             workers = min(os.cpu_count() or 1, 8)
@@ -1284,10 +1274,6 @@ def raw_colours(
             if hits:
                 out[rel] = hits
         return out
-    finally:
-        if own_pool is not None:
-            own_pool.close()
-            own_pool.join()
 
 
 def raw_durations(inv: Inventory) -> dict[str, list[Site]]:

@@ -110,7 +110,6 @@ def focus_compound(selector: str) -> str:
 _NOT_WHERE_RE = re.compile(r":(?:not|where)\(")
 _BRACE_RE = re.compile(r"[{}]")
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
-_CSS_COMMENT_RE_B = re.compile(rb"/\*.*?\*/", re.S)
 _HAS_FOCUS_RE = re.compile(r":has\([^)]*:focus")
 
 
@@ -151,8 +150,7 @@ def strip_not(compound: str) -> str:
 
 
 def css_hits(path: str, text: str):
-    check_text = _CSS_COMMENT_RE.sub("", text) if "/*" in text else text
-    if ":focus" not in check_text or "outline" not in check_text.lower():
+    if "/*" not in text and (":focus" not in text or "outline" not in text.lower()):
         return
     # Keep comments' positions so an allow note on the rule is found.
     for selector_raw, body, body_start in _iter_css_rules(text):
@@ -356,8 +354,9 @@ def main() -> int:
             if is_css:
                 with open(path, "rb") as handle:
                     raw = handle.read()
-                check_raw = _CSS_COMMENT_RE_B.sub(b"", raw) if b"/*" in raw else raw
-                if b":focus" not in check_raw or (b"outline" not in check_raw and b"outline" not in check_raw.lower()):
+                if b"/*" not in raw and (
+                    b":focus" not in raw or (b"outline" not in raw and b"outline" not in raw.lower())
+                ):
                     continue
                 text = raw.decode("utf-8", errors="replace")
                 if "\r" in text:
@@ -435,6 +434,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    print("check-text-focus-rings: no focus ring on a text field")
     return 0
 
 

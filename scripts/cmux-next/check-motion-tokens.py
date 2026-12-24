@@ -41,8 +41,7 @@ HEADER = "# check-motion-tokens.py baseline: kind<TAB>path<TAB>count (it only sh
 def counts(root: Path) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], list[str]]]:
     found: dict[tuple[str, str], int] = {}
     where: dict[tuple[str, str], list[str]] = {}
-    pool = mi.open_pool()
-    try:
+    with mi.managed_pool() as pool:
         if pool is not None:
             inv = mi.inventory(root, _pool=pool)
             colours = mi.raw_colours(root, _pool=pool)
@@ -51,10 +50,6 @@ def counts(root: Path) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str]
             body_cache: dict[str, str] = {}
             inv = mi.inventory(root, _raw_cache=raw_cache, _body_cache=body_cache)
             colours = mi.raw_colours(root, _raw_cache=raw_cache, _body_cache=body_cache)
-    finally:
-        if pool is not None:
-            pool.close()
-            pool.join()
     for path, sites in mi.raw_durations(inv).items():
         found[("duration", path)] = len(sites)
         where[("duration", path)] = [f"{path}:{s.line}: {s.text}" for s in sites]

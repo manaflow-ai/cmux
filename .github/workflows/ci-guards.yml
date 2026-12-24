@@ -2635,6 +2635,7 @@ jobs:
           python3 tests/test_ci_push_runs_coalesce.py || status=1
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
           python3 tests/test_ci_tui_clippy_pool_r2_save.py || status=1
+          python3 tests/test_cmux_next_scanners_wave7.py || status=1
           python3 tests/test_cmux_tui_adopt_offline_sign.py || status=1
           python3 tests/test_cmux_tui_tree_loop_completion_gate.py || status=1
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py || status=1

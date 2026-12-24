@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts/cmux-next"
@@ -61,6 +64,7 @@ class Wave7ToastTargetsEdgeCases(unittest.TestCase):
                 [sys.executable, "-I", str(SCRIPTS / "check-toast-targets.py"), "--root", str(root)],
                 capture_output=True,
                 text=True,
+                timeout=30,
             )
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             self.assertIn("Bad.swift:2:", res.stdout)
@@ -85,7 +89,7 @@ class Wave7TextFocusRingsEdgeCases(unittest.TestCase):
                 "input:fo/*x*/cus-visible { out/*y*/line: 2px solid red; }\n", encoding="utf-8"
             )
             (web / "clean.css").write_text(
-                "/* input:focus { outline: 2px solid red; } */\n.a { color: red; }\n", encoding="utf-8"
+                "input:focus { /* outline: 2px solid red; */ color: red; }\n", encoding="utf-8"
             )
             (swift / "Field.swift").write_text(
                 'struct V { var body: some View { TextField("Name", text: $n) } }\n', encoding="utf-8"
@@ -94,6 +98,7 @@ class Wave7TextFocusRingsEdgeCases(unittest.TestCase):
                 [sys.executable, "-I", str(SCRIPTS / "check-text-focus-rings.py"), "--root", str(root)],
                 capture_output=True,
                 text=True,
+                timeout=30,
             )
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             self.assertIn("split.css:1:", res.stdout)
@@ -101,11 +106,47 @@ class Wave7TextFocusRingsEdgeCases(unittest.TestCase):
             self.assertNotIn("clean.css", res.stdout)
             self.assertNotIn("Hidden.swift", res.stdout)
 
+    def test_clean_tree_prints_ok_message_and_exits_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            web = root / "webviews/src"
+            swift = root / "Packages/macOS/CmuxNext/Sources/App"
+            web.mkdir(parents=True)
+            swift.mkdir(parents=True)
+            (web / "ok.css").write_text(".btn { color: red; }\n", encoding="utf-8")
+            (swift / "Ok.swift").write_text("struct Ok {}\n", encoding="utf-8")
+            res = subprocess.run(
+                [sys.executable, "-I", str(SCRIPTS / "check-text-focus-rings.py"), "--root", str(root)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(res.stdout, "check-text-focus-rings: no focus ring on a text field\n")
+            self.assertEqual(res.stderr, "")
+
+    def test_css_string_comment_tokens_do_not_hide_focus_rule_between_them(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            web = root / "webviews/src"
+            swift = root / "Packages/macOS/CmuxNext/Sources/App"
+            web.mkdir(parents=True)
+            swift.mkdir(parents=True)
+            (web / "tricky.css").write_text(
+                '.a { content: "/*"; }\ninput:focus { outline: 2px solid red; }\n.b { content: "*/"; }\n',
+                encoding="utf-8",
+            )
+            (swift / "Ok.swift").write_text("struct Ok {}\n", encoding="utf-8")
+            res = subprocess.run(
+                [sys.executable, "-I", str(SCRIPTS / "check-text-focus-rings.py"), "--root", str(root)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("tricky.css:2:", res.stdout)
 
     def test_iter_css_rules_matches_original_regex_on_nested_and_edge_cases(self) -> None:
-        import importlib.util
-        import re
-
         spec = importlib.util.spec_from_file_location(
             "check_text_focus_rings_mod", SCRIPTS / "check-text-focus-rings.py"
         )
@@ -147,6 +188,14 @@ class Wave7MotionInventoryEdgeCases(unittest.TestCase):
                 ":root { --local-dur/*c*/: 150ms; }\n.a { transition: opacity var(--local-dur); }\n",
                 encoding="utf-8",
             )
+            (web / "tmpl_var.ts").write_text(
+                "const css = `--tmpl-dur: 150ms`;\n",
+                encoding="utf-8",
+            )
+            (web / "slash_var.ts").write_text(
+                "el.style.setProperty('--slash-dur' // note\n, '150ms');\n",
+                encoding="utf-8",
+            )
             (swift / "Col.swift").write_text(
                 "let c = NSColor(red: 1, green: 0, blue: 0, alpha: 1)\n", encoding="utf-8"
             )
@@ -164,12 +213,38 @@ class Wave7MotionInventoryEdgeCases(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                timeout=30,
             )
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             self.assertIn("webviews/src/commented.css", res.stdout)
+            self.assertIn("webviews/src/tmpl_var.ts", res.stdout)
+            self.assertIn("webviews/src/slash_var.ts", res.stdout)
             self.assertIn("Packages/macOS/CmuxNext/Sources/App/Col.swift", res.stdout)
             self.assertNotIn("Leak.css", res.stdout)
             self.assertNotIn("SymDir", res.stdout)
+
+    def test_managed_pool_closes_on_normal_exit_and_terminates_on_interrupt(self) -> None:
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import motion_inventory as mi
+
+        fake_ok = mock.MagicMock()
+        with mock.patch.object(mi, "open_pool", return_value=fake_ok):
+            with mi.managed_pool() as p:
+                self.assertIs(p, fake_ok)
+        fake_ok.close.assert_called_once()
+        fake_ok.terminate.assert_not_called()
+        fake_ok.join.assert_called_once()
+
+        fake_err = mock.MagicMock()
+        with mock.patch.object(mi, "open_pool", return_value=fake_err):
+            with self.assertRaises(KeyboardInterrupt):
+                with mi.managed_pool() as p:
+                    self.assertIs(p, fake_err)
+                    raise KeyboardInterrupt("stop")
+        fake_err.terminate.assert_called_once()
+        fake_err.close.assert_not_called()
+        fake_err.join.assert_called_once()
 
 
 if __name__ == "__main__":
