@@ -74,7 +74,9 @@ pub(super) const CONNECTIONS_NOTE: &str = "_acpmux_connections";
 /// The longest `chatgpt.wait` holds a request.
 const WAIT_LIMIT: Duration = Duration::from_secs(25);
 
-pub(super) use gate::{blocks_agent, check_access, reads_token};
+pub(super) use gate::check_access;
+#[cfg(all(test, acpmux_tests_server))]
+pub(super) use gate::{blocks_agent, reads_token};
 
 /// Route writes that change the connection list (announced after they succeed).
 pub(super) fn changes_connections(m: &str) -> bool {
