@@ -140,7 +140,7 @@ pub struct Terminal {
     modes: BTreeMap<u16, bool>,
     keypad_application: bool,
     cursor_shape: Option<Vec<u8>>,
-    kitty_flags: Vec<u32>,
+    kitty_flags: VecDeque<u32>,
     title: Option<Vec<u8>>,
     /// Sequences for the phone's terminal as they came (modes, titles, bells).
     pub passthrough: Vec<u8>,
@@ -204,7 +204,7 @@ impl Terminal {
             modes: BTreeMap::new(),
             keypad_application: false,
             cursor_shape: None,
-            kitty_flags: Vec::new(),
+            kitty_flags: VecDeque::new(),
             title: None,
             passthrough: Vec::new(),
             replies: Vec::new(),
@@ -329,8 +329,8 @@ impl Terminal {
         let primary_cursor_y = if self.alt_active { self.primary_cursor.y } else { self.cursor.y };
         // Rows above a cursor that no longer fits go to the scrollback.
         let push = (primary_cursor_y + 1).saturating_sub(rows);
-        for _ in 0..push {
-            let row = self.primary.remove(0);
+        let overflow: Vec<_> = self.primary.drain(..push).collect();
+        for row in overflow {
             self.push_history(row);
         }
         for (screen, keep) in [(&mut self.primary, true), (&mut self.alt, false)] {
@@ -374,7 +374,7 @@ impl Terminal {
         if let Some(shape) = &self.cursor_shape {
             out.extend_from_slice(shape);
         }
-        if let Some(&flags) = self.kitty_flags.last() {
+        if let Some(&flags) = self.kitty_flags.back() {
             out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
         }
         if let Some(title) = &self.title {
@@ -852,28 +852,28 @@ impl Terminal {
             // Kitty keyboard flags: push, pop, set.
             (b'>', 0, b'u') => {
                 if self.kitty_flags.len() > 64 {
-                    self.kitty_flags.remove(0);
+                    self.kitty_flags.pop_front();
                 }
-                self.kitty_flags.push(u32::from(p(0)));
+                self.kitty_flags.push_back(u32::from(p(0)));
                 self.passthrough.extend_from_slice(seq);
             }
             (b'<', 0, b'u') => {
                 for _ in 0..n(0) {
-                    self.kitty_flags.pop();
+                    self.kitty_flags.pop_back();
                 }
                 self.passthrough.extend_from_slice(seq);
             }
             (b'=', 0, b'u') => {
                 let flags = u32::from(p(0));
-                let current = self.kitty_flags.last().copied().unwrap_or(0);
+                let current = self.kitty_flags.back().copied().unwrap_or(0);
                 let next = match p(1) {
                     2 => current | flags,
                     3 => current & !flags,
                     _ => flags,
                 };
-                match self.kitty_flags.last_mut() {
+                match self.kitty_flags.back_mut() {
                     Some(top) => *top = next,
-                    None => self.kitty_flags.push(next),
+                    None => self.kitty_flags.push_back(next),
                 }
                 self.passthrough.extend_from_slice(seq);
             }

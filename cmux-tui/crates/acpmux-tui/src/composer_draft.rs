@@ -180,8 +180,11 @@ impl DraftSync {
     /// or `None` when no timer is pending.
     pub(super) fn next_deadline(&self) -> Option<Instant> {
         let mut earliest = self.retry_at;
-        let bound_read = self.bound.as_deref().is_some_and(|id| self.read.contains(id));
-        if bound_read {
+        let can_progress = self
+            .bound
+            .as_deref()
+            .is_some_and(|id| self.read.contains(id) || (!self.reading && self.retry_at.is_none()));
+        if can_progress {
             if let Some(due) = self.dirty_since.and_then(|at| at.checked_add(BOUND)) {
                 earliest = Some(earliest.map_or(due, |e| e.min(due)));
             }
@@ -221,14 +224,14 @@ impl App {
             self.bind_draft(target, now);
         }
         self.note_draft_edit(now);
+        if self.draft_sync.retry_at.is_some_and(|at| now >= at) {
+            self.draft_sync.retry_at = None;
+        }
         let s = &self.draft_sync;
         let due = s.dirty_since.is_some_and(|at| now.duration_since(at) >= BOUND)
             || s.last_edit.is_some_and(|at| now.duration_since(at) >= QUIET);
         if due {
             self.queue_bound_draft();
-        }
-        if self.draft_sync.retry_at.is_some_and(|at| now >= at) {
-            self.draft_sync.retry_at = None;
         }
         self.send_next_draft();
     }

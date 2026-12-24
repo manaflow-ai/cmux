@@ -10,7 +10,7 @@ import { flushSync } from "react-dom";
 import { HIDDEN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
 import { layoutGeometry, type AcpmuxRow, type TranscriptLayout } from "../model";
-import { writeScrollTop } from "../conversation/scrollController";
+import { writeBoxScrollTop, writeScrollTop } from "../conversation/scrollController";
 import { useCountedRender } from "../perfRender";
 import { useT } from "../i18n";
 import { layoutScrollTop, physicalScrollTop } from "../conversation/scrollCoordinates";
@@ -896,8 +896,7 @@ function ThreadMinimapView({
       event.preventDefault();
       event.stopPropagation();
       railBrowsing.current = { sessionId: live.current.sessionId };
-      // scroll-writer-ok: the prompt rail's own list, not the transcript.
-      target.scrollTop += wheelPixels(event, target.clientHeight);
+      writeBoxScrollTop(target, target.scrollTop + wheelPixels(event, target.clientHeight));
       dropListOrigin(target);
     };
     node.addEventListener("wheel", wheel, { capture: true, passive: false });
@@ -1448,8 +1447,7 @@ function ThreadMinimapView({
         const room = Math.max(0, turns.length * rowPitch - height);
         const next = Math.max(0, Math.min(room, scrolled + moved));
         if (next !== scrolled) {
-          // scroll-writer-ok: the prompt rail's own list, not the transcript.
-          node.scrollTop = next;
+          writeBoxScrollTop(node, next);
           dropListOrigin(node);
           listOffset.current = next;
           moved -= next - scrolled;
@@ -1594,8 +1592,7 @@ function ThreadMinimapView({
     if (!overflow) {
       railBrowsing.current = undefined;
       if (listOffset.current === 0) return;
-      // scroll-writer-ok: the prompt rail's own list, not the transcript.
-      node.scrollTop = 0;
+      writeBoxScrollTop(node, 0);
       dropListOrigin(node);
       listOffset.current = 0;
       setListTop(0);
@@ -1639,8 +1636,7 @@ function ThreadMinimapView({
       const current = listOffset.current;
       const next = railScrollTop(kept, turns.length, height, current, rowPitch);
       if (Math.abs(next - current) < 0.5) return;
-      // scroll-writer-ok: the prompt rail's own list, not the transcript.
-      node.scrollTop = next;
+      writeBoxScrollTop(node, next);
       dropListOrigin(node);
       // railScrollTop keeps it inside the list's room, so the list takes it as is.
       listOffset.current = next;
