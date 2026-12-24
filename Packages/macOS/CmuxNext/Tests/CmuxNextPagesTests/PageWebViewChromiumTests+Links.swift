@@ -79,4 +79,23 @@ extension PageWebViewChromiumTests {
         #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
         view.close()
     }
+
+    /// Temporary: what each pasteboard call of a link copy answers.
+    @Test func copyLinkPasteboardDiagnostic() throws {
+        let link = try #require(URL(string: "https://github.com/manaflow-ai/cmux/commit/50a4e17d"))
+        for round in 0..<40 {
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("cmux.test.copyLink.\(UUID().uuidString)"))
+            let cleared = pasteboard.clearContents()
+            let wrote = pasteboard.writeObjects([link as NSURL])
+            let set = pasteboard.setString(link.absoluteString, forType: .string)
+            let read = pasteboard.string(forType: .string)
+            if read != link.absoluteString || round == 0 {
+                let types = pasteboard.types?.map(\.rawValue).joined(separator: ",") ?? "nil"
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                print("PBDIAG round \(round) cleared \(cleared) wrote \(wrote) set \(set) read \(read ?? "nil") types \(types) count \(pasteboard.changeCount) access \(pasteboard.accessBehavior.rawValue) read again \(pasteboard.string(forType: .string) ?? "nil")")
+            }
+            pasteboard.releaseGlobally()
+        }
+        print("PBDIAG done")
+    }
 }

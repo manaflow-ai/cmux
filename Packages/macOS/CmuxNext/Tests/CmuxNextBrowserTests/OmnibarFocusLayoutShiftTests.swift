@@ -103,6 +103,32 @@ struct OmnibarFocusLayoutShiftTests {
         #expect(editing.maxY == rest.maxY, "text bottom: rest \(rest.maxY) px, editing \(editing.maxY) px")
     }
 
+    /// Temporary: which text the editing field draws after its text changes.
+    @Test func inkDiagnosticAfterATextChange() throws {
+        let (bar, window) = bar()
+        defer { window.closeAfterTest() }
+        let short = "github.com/manaflow-ai/cmuxterm-hq"
+        func pass() { window.layoutIfNeeded(); window.displayIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        bar.field.write(short, style: .plain)
+        print("TEXTDIAG rest short \(profile(bar.field, 1).prefix(40))")
+        bar.field.write(address, style: .plain)
+        print("TEXTDIAG rest full \(profile(bar.field, 1).prefix(40))")
+        bar.focus()
+        let editor = try #require(bar.field.currentEditor() as? NSTextView)
+        editor.selectedTextAttributes = [:]
+        editor.insertionPointColor = .clear
+        func say(_ name: String) { print("TEXTDIAG \(name): string \(editor.string) drawn \(profile(bar.field, 1).prefix(40))") }
+        say("focused")
+        editor.string = short
+        say("editor.string = short, at once"); pass(); say("editor.string = short, after a display pass")
+        bar.field.write(address, style: .plain); pass(); say("app write full, after a display pass")
+        bar.field.write(short, style: .plain)
+        say("app write short, at once"); pass(); say("app write short, after a display pass")
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        editor.insertText("x", replacementRange: editor.selectedRange())
+        say("typed x, at once"); pass(); say("typed x, after a display pass")
+    }
+
     /// The bar's own subviews keep their frames through focus and blur.
     @Test func focusAndBlurKeepEveryFrame() {
         let (bar, window) = bar()
