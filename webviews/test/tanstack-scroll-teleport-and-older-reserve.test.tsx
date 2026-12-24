@@ -8,6 +8,7 @@ import { olderRoom, type OlderRoomInput } from "../src/agent-session/acpmux/list
 import {
   capturePreCommitAnchor,
   computeRelativeAnchorTarget,
+  computeRoomOnlyAnchorTarget,
   resolvePreCommitCandidate,
   type CommittedRow,
 } from "../src/agent-session/acpmux/list/prependAnchor";
@@ -143,6 +144,53 @@ function makeTurns(from: number, count: number, longBody = true): AcpmuxRow[] {
 }
 
 describe("R1-A & R1-B: prependAnchor offscreen fling guard + multi-candidate fallback", () => {
+  test("room-only compensation preserves the unreported wheel step and handles a real end clamp once", () => {
+    const input = {
+      liveScrollTop: 1920,
+      previousScrollTop: 2000,
+      domMaxTop: 5000,
+      deltaOrigin: -600,
+      olderRoomPx: 1000,
+      ceiling: 5000,
+    };
+    expect(computeRoomOnlyAnchorTarget(input)).toBe(1320);
+    expect(computeRoomOnlyAnchorTarget({ ...input, deltaOrigin: 600 })).toBe(2520);
+    expect(computeRoomOnlyAnchorTarget({ ...input, liveScrollTop: 1400 })).toBe(1000);
+    expect(
+      computeRoomOnlyAnchorTarget({
+        ...input,
+        liveScrollTop: 1400,
+        previousScrollTop: 1920, // the live pre-commit offset, including the wheel step
+        domMaxTop: 1400,
+        ceiling: 1400,
+      }),
+    ).toBe(1320);
+    expect(computeRoomOnlyAnchorTarget({ ...input, deltaOrigin: 4000 })).toBe(5000);
+  });
+
+  test("a reply spanning several viewports keeps its own start as the pre-commit anchor until crossed", () => {
+    const committed: CommittedRow[] = [
+      { rowId: "older", start: 800, end: 1000 },
+      { rowId: "oversized", start: 1000, end: 4600 },
+      { rowId: "newer", start: 4600, end: 4800 },
+    ];
+    const inside = capturePreCommitAnchor("s", 2820, 0, committed, 0, 800)!;
+    expect(inside.rowId).toBe("oversized");
+    expect(
+      computeRelativeAnchorTarget({
+        snapshot: inside,
+        postCommitStart: 1000,
+        liveScrollTop: 2820,
+        olderRoomPx: 0,
+        ceiling: 5000,
+        structuralChange: false,
+      }),
+    ).toBeUndefined();
+    const crossed = capturePreCommitAnchor("s", 920, 0, committed, 0, 800)!;
+    expect(crossed.rowId).toBe("older");
+    expect(crossed.preCommitScrollTop).toBe(920);
+  });
+
   test("never picks an offscreen committedRow thousands of px below a flung viewport", () => {
     // Committed virtual window from before a fast upward fling (rows around y=5800..6500).
     const committed: CommittedRow[] = [
@@ -382,6 +430,79 @@ describe("R1-C & R1-D: listOlderRoom short-tail guard, gone anti-reseed, and Res
 });
 
 describe("Default scroller (TanStackTranscript): live DOM regression tests", () => {
+  test.each([false, true])(
+    "room-only commit preserves the unreported wheel step (flung into blank reserve: %s)",
+    async (flungIntoReserve) => {
+      const { win, flushRaf, flushRO } = setupDom();
+      const { TanStackTranscript } = await import("../src/agent-session/acpmux/list/TanStackTranscript");
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      cleanups.push(() => {
+        act(() => root.unmount());
+        host.remove();
+      });
+      const rows = makeTurns(40, 25, true);
+      const references = {
+        cache: { generation: 0, prefixLength: 0, rowTurn: new Map(), turnScope: new Map() },
+        scopeOf: () => undefined,
+      } as never;
+      const expanded = new Set<string>();
+      const render = async (canLoadOlder: boolean) => {
+        await act(async () => {
+          root.render(
+            <TanStackTranscript
+              rows={rows}
+              sessionId="sess-room-only"
+              expanded={expanded}
+              showMinimap={false}
+              canLoadOlder={canLoadOlder}
+              promptCount={65}
+              onToggleActivity={() => {}}
+              references={references}
+            />,
+          );
+        });
+        act(() => flushRaf());
+      };
+      await render(true);
+      const scroller = host.querySelector<HTMLDivElement>(".acpmux-scroll")!;
+      const spacer = () => host.querySelector<HTMLElement>(".acpmux-spacer")!;
+      Object.defineProperties(scroller, {
+        clientHeight: { configurable: true, get: () => 800 },
+        clientWidth: { configurable: true, get: () => 900 },
+        scrollHeight: { configurable: true, get: () => Number.parseFloat(spacer().style.height) || 800 },
+      });
+      await act(async () => {
+        flushRO();
+        flushRaf();
+      });
+      await render(true);
+      const room = Number(spacer().dataset.olderRoom);
+      expect(room).toBeGreaterThan(2000);
+
+      // Capture a real reader scroll well inside the loaded rows, leaving a stale reading anchor.
+      await act(async () => {
+        scroller.dispatchEvent(
+          new (win.WheelEvent as unknown as typeof WheelEvent)("wheel", { deltaY: -120, bubbles: true }),
+        );
+        scroller.scrollTop = room + 400;
+        scroller.dispatchEvent(new (win.Event as unknown as typeof Event)("scroll"));
+      });
+      await render(true);
+      expect(scroller.scrollTop).toBeCloseTo(room + 400, 0);
+
+      // Before the next scroll event, a small wheel step leaves a visible row; a longer
+      // compositor fling reaches into blank reserve with no visible pre-commit candidate.
+      // The last page-completion bit changes alone: identical row array, keys and versions.
+      const liveTop = flungIntoReserve ? room - 1000 : room + 320;
+      scroller.scrollTop = liveTop;
+      await render(false);
+      expect(Number(spacer().dataset.olderRoom ?? 0)).toBe(0);
+      expect(scroller.scrollTop).toBeCloseTo(Math.max(0, liveTop - room), 0);
+    },
+  );
+
   test("short tail (< viewHeight) with canLoadOlder holds olderRoom = 0 so no blank top gap traps viewport", async () => {
     const { flushRaf, flushRO } = setupDom();
     const { TanStackTranscript } = await import("../src/agent-session/acpmux/list/TanStackTranscript");

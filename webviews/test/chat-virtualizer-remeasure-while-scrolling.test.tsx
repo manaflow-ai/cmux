@@ -212,6 +212,68 @@ test("a growing tool row records its size without fighting an active scroll", as
   expect(api.getMeasurements()[1]!.start).toBe(420);
 });
 
+test.each(["explicit", "observer"] as const)(
+  "%s image remeasure before the wheel scroll event keeps the reader's moved offset",
+  async (path) => {
+    const { createRoot } = await import("react-dom/client");
+    const drawn = Array.from({ length: 20 }, () => 48);
+    const probe: { current: Probe | null } = { current: null };
+    const { ResizeObserver, observers } = resizeObservers();
+    act(() => root?.unmount());
+    const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+    Object.defineProperty(window, "ResizeObserver", { configurable: true, value: ResizeObserver });
+    try {
+      root = createRoot(document.getElementById("root")!);
+      act(() => root!.render(<Harness probe={probe} drawn={drawn} height={120} />));
+      const { handle, scroller, rows } = probe.current!;
+      const api = handle.api;
+      const element = scroller!;
+      Object.defineProperties(element, { clientHeight: { value: 120 }, scrollHeight: { value: 3000 } });
+      await act(async () => {
+        for (const row of rows) api.measureElement(row);
+        element.scrollTop = 120;
+        api.syncOffset(120);
+        await Promise.resolve();
+      });
+      const remeasure = () => {
+        if (path === "explicit") api.remeasureElement(rows[0]!);
+        else observers.get(rows[0]!)!([{ target: rows[0]! }]);
+      };
+      // The image becomes taller while the wheel input has moved the viewport but its scroll
+      // event has yet to run. Neither explicit nor observer-driven measurement owns the wheel.
+      await act(async () => {
+        element.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -20, bubbles: true }));
+        element.scrollTop = 100;
+        drawn[0] = 420;
+        remeasure();
+      });
+      expect(element.scrollTop).toBe(100);
+      expect(api.getMeasurements()[0]!.size).toBe(420);
+      expect(api.getMeasurements()[1]!.start).toBe(420);
+      // Even after the delayed native event, another image resize leaves the active scroll alone.
+      await act(async () => {
+        element.dispatchEvent(new window.Event("scroll"));
+        drawn[0] = 460;
+        remeasure();
+      });
+      expect(element.scrollTop).toBe(100);
+      expect(api.getMeasurements()[1]!.start).toBe(460);
+      // A decoded image can also shrink. The resized row now straddles the viewport's top.
+      await act(async () => {
+        drawn[0] = 380;
+        remeasure();
+      });
+      expect(element.scrollTop).toBe(100);
+      expect(api.getMeasurements()[1]!.start).toBe(380);
+    } finally {
+      act(() => root?.unmount());
+      root = undefined;
+      if (original) Object.defineProperty(window, "ResizeObserver", original);
+      else Reflect.deleteProperty(window, "ResizeObserver");
+    }
+  },
+);
+
 test("after scrolling settles, only a resize fully above the viewport shifts the scroll position", async () => {
   const { createRoot } = await import("react-dom/client");
   const drawn = [48, 48, 48, 48, 48, 48];

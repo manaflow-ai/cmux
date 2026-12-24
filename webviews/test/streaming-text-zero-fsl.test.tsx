@@ -259,6 +259,13 @@ describe("useChatVirtualizer streaming zero-FSL fast paths", () => {
     const mountedNode = rowEls.get(mountedIndex)!;
     expect(mountedNode?.isConnected).toBe(true);
 
+    // An unchanged explicit measurement without input must also avoid a live offset read.
+    scrollTopReads = 0;
+    await act(async () => {
+      api!.remeasureElement(mountedNode);
+    });
+    expect(scrollTopReads).toBe(0);
+
     // 1. Streaming ResizeObserver growth with NO user scroll input -> 0 scrollTop reads.
     scrollTopReads = 0;
     await act(async () => {
