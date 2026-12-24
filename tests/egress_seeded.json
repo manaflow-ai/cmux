@@ -41,6 +41,9 @@
   "cmux_cloud_api::machine_io": {
    "test": "cmux-tui/crates/cmux-cloud-api/src/machine_io/seeded_tests.rs::seeded_secrets_ride_only_in_authorization_and_bodies"
   },
+  "cmux_cloud_api::me_flags": {
+   "test": "cmux-tui/crates/cmux-cloud-api/src/me_flags_tests.rs::seeded_secrets_ride_only_in_authorization_and_team_header"
+  },
   "cmux_cloud_client": {
    "test": "cmux-tui/crates/cmux-cloud-client/tests/seeded_secret.rs::the_bearer_rides_only_in_authorization"
   },

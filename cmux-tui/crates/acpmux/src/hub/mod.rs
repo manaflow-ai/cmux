@@ -1409,8 +1409,7 @@ pub struct Hub {
     pub(super) idle_child: StdMutex<Option<std::time::Duration>>,
     /// Which policy picks each chat's idle period (`residency.rs`, `ACPMUX_IDLE_POLICY`).
     pub(super) idle_policy: std::sync::atomic::AtomicU8,
-    /// How long a start that waits on its harness lets it do no work (`start_watch.rs`
-    /// `START_HUNG`; tests shorten it).
+    /// Idle timeout for a starting harness (`start_watch.rs::START_HUNG`; tests shorten it).
     pub(super) start_hung: StdMutex<std::time::Duration>,
     /// The background-task runner's binary and spool segment a test set (`bg_tasks.rs`).
     pub(super) bg_runner: StdMutex<Option<(crate::self_command::SelfCommand, u64)>>,
@@ -1422,6 +1421,7 @@ pub struct Hub {
     pub(super) probe_only: StdMutex<Option<std::collections::BTreeSet<String>>>,
     pub(super) idle_wake: Arc<Notify>,
     pub(super) owner_return_wake: Arc<Notify>,
+    pub(super) live_session_wake: Arc<Notify>,
     /// Paces the host's background capacity continuations (`auto_resume/capacity_gate.rs`).
     pub(super) capacity_gate: auto_resume::CapacityGate,
     pub(super) idle_reaper: AtomicBool,

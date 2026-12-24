@@ -574,6 +574,7 @@ impl Hub {
 
     /// One pass of the idle reaper: every chat due leaves memory (at most [`EVICT_AT_ONCE`]).
     pub(super) fn evict_idle_chats(&self) -> usize {
+        crate::usage_stats::prune_transcript_index(crate::store::now_ms());
         let Some(after) = self.evicted.after() else { return 0 };
         let after = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
         let now = self.clock_now();
@@ -651,6 +652,7 @@ impl Hub {
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         super::bridge::forget_delivered_ids(&id);
+        self.store.forget_evicted(&id);
         self.chat_activity_cache.invalidate();
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(session = %id, "evicted: an idle chat is a row");

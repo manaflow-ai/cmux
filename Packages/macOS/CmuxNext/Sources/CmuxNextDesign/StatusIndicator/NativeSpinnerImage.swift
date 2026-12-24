@@ -8,6 +8,7 @@ import AppKit
 /// from the top spoke; tinting the mask keeps that fade in any color.
 @MainActor
 enum NativeSpinnerImage {
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
     private static var cache: [Int: CGImage] = [:]
     /// Cache key: pixel side and backing scale (AppKit draws different
     /// spokes for 16 pt at 2x than for 32 pt at 1x).
@@ -51,7 +52,7 @@ enum NativeSpinnerImage {
     private static func normalized(_ image: CGImage) -> CGImage? {
         let width = image.width, height = image.height
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue),
+                                      space: deviceGraySpace, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue),
               let data = context.data else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytes = data.bindMemory(to: UInt8.self, capacity: width * height)

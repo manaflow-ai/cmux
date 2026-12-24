@@ -1,7 +1,7 @@
-import CmuxVNC
-import CoreGraphics
-import CoreVideo
-import Foundation
+public import CmuxVNC
+public import CoreGraphics
+public import CoreVideo
+public import Foundation
 import Network
 import os
 import VideoToolbox

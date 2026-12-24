@@ -19,8 +19,12 @@ final class SidebarEmojiGlyphView: NSView {
     var leadsWithInk = false { didSet { if leadsWithInk != oldValue { needsDisplay = true } } }
 
     private struct Key: Hashable { let text: String; let size: CGFloat; let pixelScale: CGFloat }
+    private nonisolated static let deviceRGB = CGColorSpaceCreateDeviceRGB()
     /// Ink rect of an emoji at a point size and pixel scale, relative to its baseline origin.
     private static var inkCache: [Key: CGRect] = [:]
+    private static let maxCacheEntries = 512
+    /// Cached `CTLine` for this view's last drawn `(text, size)` so redraws/scrolls skip per-frame allocations.
+    private var cachedLine: (text: String, size: CGFloat, line: CTLine)?
 
     override func draw(_ dirtyRect: NSRect) {
         guard !text.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
@@ -31,8 +35,15 @@ final class SidebarEmojiGlyphView: NSView {
         context.textMatrix = .identity
         let x = leadsWithInk ? SidebarStyle.iconColumnGlyphX(leading: bounds.minX, ink: ink) : bounds.midX - ink.midX
         context.textPosition = CGPoint(x: x, y: bounds.midY - ink.midY)
-        CTLineDraw(Self.line(text, size: size), context)
+        CTLineDraw(cachedDrawLine(text, size: size), context)
         context.restoreGState()
+    }
+
+    private func cachedDrawLine(_ text: String, size: CGFloat) -> CTLine {
+        if let cached = cachedLine, cached.text == text, cached.size == size { return cached.line }
+        let created = Self.line(text, size: size)
+        cachedLine = (text, size, created)
+        return created
     }
 
     /// The point size whose ink fills `target` points, and that ink. Two steps: the
@@ -69,7 +80,7 @@ final class SidebarEmojiGlyphView: NSView {
         let side = Int(ceil(size * 3 * pixelScale)), origin = size
         guard side > 0,
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      space: deviceRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.scaleBy(x: pixelScale, y: pixelScale)
         context.textPosition = CGPoint(x: origin, y: origin)
@@ -89,6 +100,7 @@ final class SidebarEmojiGlyphView: NSView {
                            y: CGFloat(side - 1 - maxY) / pixelScale - origin,
                            width: CGFloat(maxX - minX + 1) / pixelScale,
                            height: CGFloat(maxY - minY + 1) / pixelScale)
+        if inkCache.count >= maxCacheEntries { inkCache.removeAll(keepingCapacity: true) }
         inkCache[key] = found
         return found
     }

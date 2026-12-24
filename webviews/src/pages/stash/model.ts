@@ -1,6 +1,7 @@
 // The Stashed Tabs page's pure presentation: OneTab text parsing, search over the groups, and the
 // row texts. No IO; the store (store.ts) owns state and intents. Bun tests drive it directly.
 import type { StashGroup, StashImportGroup, StashImportTab, StashMember, StashRecord } from "./types";
+import { sameJson, sameJsonObjectsWithoutKey } from "../../sameJson";
 
 /** Most tabs one imported group takes (`stash.import`); a longer group is split. */
 export const MAX_IMPORT_TABS = 1000;
@@ -278,7 +279,7 @@ export function keepUnchanged(previous: readonly StashGroup[], next: readonly St
     for (let j = 0; j < group.members.length; j += 1) {
       const member = group.members[j]!;
       const kept = oldMembers.get(member.id);
-      const chosen = kept && sameJsonValue(kept, member) ? kept : member;
+      const chosen = kept && sameJson(kept, member) ? kept : member;
       if (allSameMembers && chosen !== old.members[j]) allSameMembers = false;
       members.push(chosen);
     }
@@ -291,26 +292,11 @@ export function keepUnchanged(previous: readonly StashGroup[], next: readonly St
 /** Compares two StashGroup records ignoring `members`, matching `same({ ...a, members: [] }, { ...b, members: [] })`. */
 function sameGroupWithoutMembers(a: StashGroup, b: StashGroup): boolean {
   if (a === b) return true;
-  const objA = a as unknown as Record<string, unknown>;
-  const objB = b as unknown as Record<string, unknown>;
-  let aCount = 0;
-  for (const key in objA) {
-    if (!Object.hasOwn(objA, key) || key === "members") continue;
-    const va = normalizeJsonValue(objA[key], key);
-    if (isOmittedJsonProp(va)) continue;
-    aCount += 1;
-    if (!Object.hasOwn(objB, key)) return false;
-    const vb = normalizeJsonValue(objB[key], key);
-    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
-  }
-  let bCount = 0;
-  for (const key in objB) {
-    if (!Object.hasOwn(objB, key) || key === "members") continue;
-    const vb = normalizeJsonValue(objB[key], key);
-    if (typeof vb === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
-    if (!isOmittedJsonProp(vb)) bCount += 1;
-  }
-  return aCount === bCount;
+  return sameJsonObjectsWithoutKey(
+    a as unknown as Record<string, unknown>,
+    b as unknown as Record<string, unknown>,
+    "members",
+  );
 }
 
 /** One windowed item: a group's header, or one of its members' rows. */
@@ -352,95 +338,4 @@ export function stashList(shown: readonly StashGroup[], groups: readonly StashGr
     for (const member of group.members) add({ kind: "row", group, whole, member, row: rows++ });
   }
   return { items, rows, place, wholes };
-}
-
-function isOmittedJsonProp(value: unknown): boolean {
-  return value === undefined || typeof value === "function" || typeof value === "symbol";
-}
-
-function normalizeJsonValue(value: unknown, key: string): unknown {
-  if (value === null) return null;
-  const t = typeof value;
-  if (t !== "object" && t !== "bigint") return value;
-  let current = value;
-  const toJSON = (current as { toJSON?: unknown }).toJSON;
-  if (typeof toJSON === "function") current = toJSON.call(current, key);
-  if (typeof current === "object" && current !== null) {
-    if (current instanceof Number) return Number(current);
-    if (current instanceof String) return String(current);
-    if (current instanceof Boolean) return current.valueOf();
-  }
-  return current;
-}
-
-function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
-  if (typeof a === "bigint" || typeof b === "bigint") {
-    throw new TypeError("Do not know how to serialize a BigInt");
-  }
-  if (a === b) return true;
-  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
-    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
-  }
-  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
-  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
-  if (aNullish || bNullish) return aNullish && bNullish;
-  if (typeof a !== "object" || typeof b !== "object") return false;
-  const aIsArr = Array.isArray(a);
-  if (aIsArr !== Array.isArray(b)) return false;
-  if (aIsArr) {
-    const arrA = a as readonly unknown[];
-    const arrB = b as readonly unknown[];
-    if (arrA.length !== arrB.length) return false;
-    for (let i = 0; i < arrA.length; i += 1) {
-      const rawA = arrA[i];
-      const rawB = arrB[i];
-      if (rawA === rawB && (rawA === null || (typeof rawA !== "object" && typeof rawA !== "bigint"))) continue;
-      if (!sameNormalizedJsonValue(normalizeJsonValue(rawA, String(i)), normalizeJsonValue(rawB, String(i)), true)) {
-        return false;
-      }
-    }
-    return true;
-  }
-  const objA = a as Record<string, unknown>;
-  const objB = b as Record<string, unknown>;
-  let aCount = 0;
-  for (const key in objA) {
-    if (!Object.hasOwn(objA, key)) continue;
-    const rawA = objA[key];
-    const tA = typeof rawA;
-    if (rawA === null || tA === "string" || tA === "number" || tA === "boolean") {
-      aCount += 1;
-      if (!Object.hasOwn(objB, key)) return false;
-      const rawB = objB[key];
-      if (rawA === rawB) continue;
-      const vb = normalizeJsonValue(rawB, key);
-      if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(rawA, vb, false)) return false;
-      continue;
-    }
-    const va = normalizeJsonValue(rawA, key);
-    if (isOmittedJsonProp(va)) continue;
-    aCount += 1;
-    if (!Object.hasOwn(objB, key)) return false;
-    const vb = normalizeJsonValue(objB[key], key);
-    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
-  }
-  let bCount = 0;
-  for (const key in objB) {
-    if (!Object.hasOwn(objB, key)) continue;
-    const rawB = objB[key];
-    const tB = typeof rawB;
-    if (rawB === null || tB === "string" || tB === "number" || tB === "boolean") {
-      bCount += 1;
-    } else {
-      const vb = normalizeJsonValue(rawB, key);
-      if (typeof vb === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
-      if (!isOmittedJsonProp(vb)) bCount += 1;
-    }
-  }
-  return aCount === bCount;
-}
-
-function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
-  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
-  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

@@ -182,6 +182,7 @@ final class HomePanelShadowView: NSView {
     private let far = CALayer()
     private let near = CALayer()
     private let cutout = CAShapeLayer()
+    private var lastShadowSize: CGSize?
 
     init() {
         super.init(frame: .zero)
@@ -213,6 +214,8 @@ final class HomePanelShadowView: NSView {
 
     override func layout() {
         super.layout()
+        guard lastShadowSize != bounds.size || far.shadowPath == nil || near.shadowPath == nil else { return }
+        lastShadowSize = bounds.size
         let r = HomeSidebarView.panelCornerRadius
         func path(_ spread: CGFloat) -> CGPath {
             let rect = bounds.insetBy(dx: -spread, dy: -spread)

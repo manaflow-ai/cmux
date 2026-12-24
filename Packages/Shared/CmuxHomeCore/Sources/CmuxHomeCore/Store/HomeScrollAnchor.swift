@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Where a reader was in a conversation: the newest visible message and its
 /// offset from the bottom of the viewport, in points. A message newer than

@@ -222,7 +222,7 @@ public final class AgentsStepModel {
         guard agents.contains(where: { $0.id == id }) else {
             return installs[id] = .failed("installed, but cmux does not find it yet; reopen cmux to look again")
         }
-        installs[id] = nil
+        if installs[id] != nil { installs[id] = nil }
         signIn(id)
     }
 

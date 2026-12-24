@@ -17,6 +17,7 @@
 // ResizeObserver on the host and its items re-places the highlight when a size changes (a label, a
 // font load); it is disconnected on unmount. A size change during a slide is held until the slide
 // finishes, then re-placed with no motion, so the highlight never ends off its item.
+import { observeElementsResize } from "../sharedResizeObserver";
 import { type CSSProperties, type RefObject, useLayoutEffect, useRef } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SPRING, MOTION_SPRING_STEP } from "../../motion/scale.generated";
 import { cx } from "../cx";
@@ -128,7 +129,7 @@ export function useSlidingIndicator(
   useLayoutEffect(() => {
     const element = mark.current;
     const parent = element?.parentElement;
-    if (!parent || !element || typeof ResizeObserver === "undefined") return;
+    if (!parent || !element) return;
     const place = () => {
       const item = parent.querySelector<HTMLElement>(selector);
       if (!item) return;
@@ -141,13 +142,13 @@ export function useSlidingIndicator(
     };
     settle.current = place;
     // During a slide the box is read again when it finishes (onfinish calls settle).
-    const observer = new ResizeObserver(() => {
+    const targets: Element[] = [parent];
+    for (const child of parent.children) if (child !== element) targets.push(child);
+    const stopResize = observeElementsResize(targets, () => {
       if (!slide.current) place();
     });
-    observer.observe(parent);
-    for (const child of parent.children) if (child !== element) observer.observe(child);
     return () => {
-      observer.disconnect();
+      stopResize();
       settle.current = null;
     };
   }, [mark, selector]);

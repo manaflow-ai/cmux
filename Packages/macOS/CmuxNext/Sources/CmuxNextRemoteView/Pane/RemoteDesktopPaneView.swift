@@ -47,6 +47,7 @@ public final class RemoteDesktopPaneView: NSView {
     /// The connecting card: the Connect card's frame, spinner and Cancel (`.connecting`).
     private(set) var connectingCard: RemoteViewUnavailableView?
     private var isHovering = false
+    private var tracking: NSTrackingArea?
     /// One cursor: the overlay and the local pointer's shape (cap `cursor`).
     private(set) lazy var cursor = RemoteCursorCoordinator(video: video, capture: capture)
 
@@ -163,8 +164,7 @@ public final class RemoteDesktopPaneView: NSView {
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInActiveApp])
     }
 
     public override func mouseEntered(with event: NSEvent) {

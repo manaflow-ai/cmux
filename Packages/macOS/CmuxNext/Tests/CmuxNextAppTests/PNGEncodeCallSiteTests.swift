@@ -74,6 +74,8 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextOnboarding/Model/FirstRunChoicesSettingsSource.swift": "@concurrent previews",
         "CmuxNextPages/GlassParity/GlassParityPlayground+Measure.swift": "parity playground (debug)",
         "CmuxNextPages/PastedImagePNG.swift": "@concurrent addPNG",
+        "CmuxNextRemoteLayerPane/RemoteLayerHelperLook.swift": "nonisolated png, reached from the @concurrent read(path:)",
+        "CmuxNextRemoteLayerPane/RemoteLayerPanes+Helpers.swift": "@concurrent encoded(_:), a helper's icon as PNG",
     ]
 
     @Test func imageIOEncodesAreAudited() throws {

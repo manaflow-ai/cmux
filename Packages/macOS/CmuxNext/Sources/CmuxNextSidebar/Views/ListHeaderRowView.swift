@@ -7,7 +7,7 @@ import CmuxNextIcons
 /// Mac shares; no menu, fold, or drop target.
 final class ListHeaderRowView: SidebarRowView {
     let screenButton = SidebarIconButton(icon: .remoteDisplay, pointSize: { Metrics.smallIconSize - Metrics.space1 }, label: Strings.shareScreen)
-    var allowsShare = false { didSet { needsLayout = true } }
+    var allowsShare = false { didSet { if allowsShare != oldValue { needsLayout = true } } }
     /// This Mac shares its screen now: the button shows at rest, in the accent (the sharing badge).
     private(set) var sharing = false
     override var interactiveSubviews: [NSView] { [screenButton] }

@@ -93,7 +93,7 @@ sha2 = { workspace = true, optional = true }
 unicode-segmentation = { workspace = true, optional = true }
 # link_rules: host normalization (IDN as punycode, IPv6 hosts) as Foundation's URL.host gives them.
 url = { workspace = true, optional = true }
-uuid = { workspace = true, optional = true }
+uuid = { version = "1", default-features = false, features = ["v4"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { version = "0.10", optional = true }

@@ -195,9 +195,18 @@ fn the_engine_previews_every_recipe_and_discard_takes_it_back() {
 fn the_guide_offers_try_it_for_every_recipe() {
     for recipe in RECIPES {
         let command = format!("cmux customize use {GUIDE_DIR}/{}.json", recipe.name);
-        assert!(GUIDE.contains(&command), "the guide has no Try it for {}: {command}", recipe.name);
-        assert!(GUIDE.contains(recipe.title), "the guide does not name {}", recipe.title);
-        assert!(GUIDE.contains(recipe.ask), "the guide does not give the ask for {}", recipe.name);
+        let guide_text = GUIDE.get();
+        assert!(
+            guide_text.contains(&command),
+            "the guide has no Try it for {}: {command}",
+            recipe.name
+        );
+        assert!(guide_text.contains(recipe.title), "the guide does not name {}", recipe.title);
+        assert!(
+            guide_text.contains(recipe.ask),
+            "the guide does not give the ask for {}",
+            recipe.name
+        );
     }
 }
 

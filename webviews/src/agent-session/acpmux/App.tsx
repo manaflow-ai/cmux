@@ -1,3 +1,5 @@
+import { sameJson } from "./sameJson";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { loginTerminal } from "./loginTerminal";
 import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
@@ -10,6 +12,7 @@ import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
+import { nextOpenedState, type OpenedState } from "./transcript/openFade";
 import { transcriptLoading } from "./transcript/transcriptLoading";
 import React, {
   useCallback,
@@ -2360,8 +2363,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const client = directClient.current;
     // Equal rules (every chat switch reads them) keep the held list: a new equal list rerendered the
     // whole pane before a switch's first frame painted.
-    const show = (next: ForumRule[]) =>
-      setRules((held) => (JSON.stringify(held) === JSON.stringify(next) ? held : next));
+    const show = (next: ForumRule[]) => setRules((held) => (sameJson(held, next) ? held : next));
     if (!connected || !client || !rulesLocal) {
       show([]);
       return;
@@ -2392,7 +2394,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [notices],
   );
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
-  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
+  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null): Promise<string | void> => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
     try {
@@ -2402,7 +2404,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
       const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
       if (reason !== "route.account_home_mismatch") throw error;
-      await client.forkToAccount(sessionId, routeId);
+      const forked = await client.forkToAccount(sessionId, routeId);
+      markDocumentBecameChat();
+      await callNative("chat.persistSession", { sessionId: forked }).catch(() => undefined);
+      return forked;
     }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
@@ -3596,34 +3601,28 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // (chat.select) to a cold-read chat fades its transcript in; one drawn from a kept tail
   // (direct.ts drawKeptTail) shows on the landing frame. The page's first chat is revealed by the
   // host (pane.painted).
-  const [opened, setOpened] = useState<{
-    shown?: string;
-    open: number;
-    cold: boolean;
-  }>({
+  const forkSwitching = snapshot.forkPending?.switching === true;
+  const [opened, setOpened] = useState<OpenedState>({
     shown: shownSessionId,
     open: 0,
     cold: false,
+    forkSwitching,
   });
-  if (opened.shown !== shownSessionId)
-    setOpened({
-      shown: shownSessionId,
-      open: opened.open + 1,
-      cold: opened.shown !== undefined && shownSessionId !== undefined && snapshot.drewKeptTail !== true,
-    });
   // A chat read with nothing in it (a new chat: its first prompt enters as a live row) has nothing
-  // to fade in, and a chat whose kept tail drew after the switch's hold gave up (a slow host read
-  // under load, a reconnect) is cached all the same: it shows at once. Rows that show before the
-  // chat is read (a live event, or a prompt sent, while a slow attach is out) are on screen
-  // already: the fade never takes them back to nothing, and what the read adds under them shows
-  // as it lands.
-  else if (
-    opened.cold &&
-    ((snapshot.chatRead === true && (freshView || transcriptRows.every((row) => row.pending === true))) ||
-      snapshot.drewKeptTail === true ||
-      (snapshot.chatRead !== true && transcriptRows.length > 0))
-  )
-    setOpened({ ...opened, cold: false });
+  // to fade in, an in-place account/model-switch fork already renders the chat in place, and a chat
+  // whose kept tail drew after the switch's hold gave up (a slow host read under load, a reconnect)
+  // is cached all the same: it shows at once. Rows that show before the chat is read (a live event,
+  // or a prompt sent, while a slow attach is out) are on screen already: the fade never takes them
+  // back to nothing, and what the read adds under them shows as it lands.
+  const nextOpened = nextOpenedState(opened, {
+    shownSessionId,
+    drewKeptTail: snapshot.drewKeptTail === true,
+    chatRead: snapshot.chatRead === true,
+    freshView,
+    rows: transcriptRows,
+    forkSwitching,
+  });
+  if (nextOpened !== opened) setOpened(nextOpened);
   const coldOpenShown = useCallback(
     (open: number) => setOpened((current) => (current.open === open ? { ...current, cold: false } : current)),
     [],
@@ -10423,13 +10422,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     ask();
     // The route of a machine still starting comes a little later.
     let left = 8;
-    const timer = window.setInterval(() => {
-      if (live && left-- > 0) ask();
-      else window.clearInterval(timer);
-    }, 4000);
+    const stop = startVisibleInterval(
+      () => {
+        if (!live || left-- <= 0) return false;
+        ask();
+      },
+      4000,
+      { runOnResume: false },
+    );
     return () => {
       live = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, [v2Shown, v2Known, v2Working]);
   // Terminal and Browser change what is beside the chat: [+] follows once the split lands.
@@ -10673,9 +10676,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!steering) return;
     setSteerLog(readSteerLog());
     setSteerNow(Date.now());
-    // Ages tick while the queue is open, and only then.
-    const timer = window.setInterval(() => setSteerNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    // Ages tick while the queue is open and visible, and only then.
+    return startVisibleInterval(() => setSteerNow(Date.now()), 30_000);
   }, [steering]);
   // Kept as the list changes (sessionReaders.ts): a chat's change moves only that chat.
   const steerReader = useRef<SteerQueueReader | null>(null);

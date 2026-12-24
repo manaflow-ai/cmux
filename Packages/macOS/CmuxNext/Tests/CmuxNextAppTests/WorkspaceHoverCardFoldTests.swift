@@ -245,4 +245,185 @@ import Testing
         #expect(abs(f.surface.height - collapsed.height) < 0.5)
         #expect(abs(f.card.frame.height - f.surface.height) < 0.5)
     }
+
+    /// Builds a card with tall details (running status, multiple facts, and a 20-entry timeline)
+    /// positioned on a lower-middle row so expanding details exceeds the vertical room below it.
+    private static func tallDetailsFixture(rowTopOffsetFromBottom: CGFloat = 380) throws -> Fixture {
+        _ = NSApplication.shared
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 640), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        parent.orderFrontRegardless()
+        let facts: [WorkspaceHoverCardContent.Fact] = [
+            .init(icon: .folder, text: "~/Projects/cmux/feat-cmux-next-nightlies", kind: "folder"),
+            .init(icon: .terminal, text: "feat-cmux-next · 12 commits ahead", kind: "branch"),
+            .init(icon: .agentChat, text: "Model: claude-opus-4-6 · Context: 148k / 200k", kind: "model"),
+            .init(icon: .agentChat, text: "3 subagents running · cleanup-nightlies, verify-ci, prune-dmg", kind: "work"),
+            .init(icon: .agentChat, text: "Inspecting nightly artifacts and cleaning stale builds across the fleet", kind: "reply", isPreview: true),
+        ]
+        let timeline = (0..<20).map { i in
+            SidebarTimelineEntry(kind: i % 2 == 0 ? .prompt : .finished,
+                                 date: WorkspaceHoverCardFixture.now.addingTimeInterval(-Double(i) * 90),
+                                 text: "Turn \(i): clean up feat-cmux-next nightlies and verify release pipeline")
+        }
+        let content = WorkspaceHoverCardContent(
+            title: "Clean Up Feat-Cmux-Next Nightlies",
+            icon: .agentChat,
+            age: "4m",
+            facts: facts,
+            activity: .working,
+            activitySince: WorkspaceHoverCardFixture.ago(4),
+            timeline: timeline,
+            stats: "Prompts: 14 · Worked 28m"
+        )
+        let card = WorkspaceHoverCardView()
+        card.configure(content, now: WorkspaceHoverCardFixture.now)
+        card.configureTabs(title: "Clean Up Feat-Cmux-Next Nightlies",
+                           tabs: Array(WorkspaceHoverCardFixture.tabs.prefix(4)),
+                           now: WorkspaceHoverCardFixture.now)
+        let panel = HoverCardPanel()
+        card.onDetailsChanged = { [weak panel] in panel?.refit(animated: true) }
+        let row = CGRect(x: parent.frame.minX, y: parent.frame.minY + rowTopOffsetFromBottom - 30,
+                         width: parent.frame.width, height: 30)
+        panel.present(body: card, anchor: row, placement: .besideRow, parent: parent, themeAnchor: nil, sliding: false, applyTheme: {})
+        try #require(panel.isShowingCard, "the card did not show")
+        try #require(!card.detailsToggle.isHidden, "the tall fixture has no Show details")
+        return Fixture(parent: parent, panel: panel, card: card)
+    }
+
+    private static func toggleScreenTop(_ f: Fixture) -> CGFloat {
+        f.panel.glass.layoutSubtreeIfNeeded()
+        let toggle = f.card.detailsToggle
+        return f.panel.convertToScreen(toggle.convert(toggle.bounds, to: nil)).maxY
+    }
+
+    /// Leo 2026-12-17: "whenever i hover on the side, clicking show details does a layout shift on
+    /// the preview thing". Expanding a tall details section must keep the card's top edge and the
+    /// Show/Hide details toggle pinned (0 pt upward jump), grow downward into available space below,
+    /// scroll inside when taller than the remaining viewport, and collapse cleanly on Hide details
+    /// without shifting or leaving faded detail overflow.
+    @Test func showDetailsPinsTopAndToggleScrollsInsideAndHideCollapsesCleanly() throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let f = try Self.tallDetailsFixture(rowTopOffsetFromBottom: 380)
+        defer { f.tearDown() }
+        let collapsedFrame = f.panel.cardFrame
+        let collapsedToggleTop = Self.toggleScreenTop(f)
+
+        Self.press(f)
+        try #require(f.panel.activeMorph != nil, "Show details did not animate expansion")
+        #expect(abs(f.panel.cardFrame.maxY - collapsedFrame.maxY) <= 0.5,
+                "Show details jumped top from \(collapsedFrame.maxY) to \(f.panel.cardFrame.maxY)")
+
+        Self.settle(f.panel)
+        f.panel.glass.layoutSubtreeIfNeeded()
+        let expandedFrame = f.panel.cardFrame
+        let expandedToggleTop = Self.toggleScreenTop(f)
+        #expect(abs(expandedFrame.maxY - collapsedFrame.maxY) <= 0.5,
+                "Show details shifted card top from \(collapsedFrame.maxY) to \(expandedFrame.maxY)")
+        #expect(abs(expandedToggleTop - collapsedToggleTop) <= 0.5,
+                "Show details yanked toggle from y=\(collapsedToggleTop) to y=\(expandedToggleTop)")
+        #expect(expandedFrame.height > collapsedFrame.height + 20, "Show details did not expand downward")
+        #expect(expandedFrame.minY >= f.parent.frame.minY - 0.5,
+                "expanded card spilled below parent window: \(expandedFrame.minY) < \(f.parent.frame.minY)")
+
+        // The tall details exceed the remaining space below the pinned top, so the details scroll view overflows and scrolls.
+        let scrollView = try #require(f.card.detailsScrollView, "shipped workspace card has no details scroll view")
+        let document = try #require(scrollView.documentView)
+        #expect(document.frame.height > scrollView.contentView.bounds.height + 1,
+                "expected details to overflow and scroll (doc=\(document.frame.height), clip=\(scrollView.contentView.bounds.height))")
+        let scrollScreen = f.panel.convertToScreen(scrollView.convert(scrollView.bounds, to: nil))
+        let topPoint = CGPoint(x: scrollScreen.midX, y: scrollScreen.maxY - 8)
+        let cgEvent = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
+        let wheel = try #require(NSEvent(cgEvent: cgEvent))
+        #expect(f.panel.scrollCard(with: wheel, at: topPoint))
+        #expect(scrollView.contentView.bounds.origin.y > 0, "details scroll view did not scroll on wheel input")
+
+        // Hide details collapses back to the exact collapsed height with 0 pt vertical shift and no stale visible overflow.
+        Self.press(f)
+        try #require(f.panel.activeMorph != nil, "Hide details did not fold the card")
+        #expect(abs(f.panel.cardFrame.maxY - collapsedFrame.maxY) <= 0.5,
+                "Hide details shifted card top from \(collapsedFrame.maxY) to \(f.panel.cardFrame.maxY)")
+        Self.settle(f.panel)
+        f.panel.glass.layoutSubtreeIfNeeded()
+        #expect(abs(f.panel.cardFrame.maxY - collapsedFrame.maxY) <= 0.5,
+                "after Hide details card top shifted from \(collapsedFrame.maxY) to \(f.panel.cardFrame.maxY)")
+        #expect(abs(f.panel.cardFrame.height - collapsedFrame.height) <= 0.5,
+                "after Hide details card height is \(f.panel.cardFrame.height), expected \(collapsedFrame.height)")
+        #expect(abs(f.card.frame.height - f.surface.height) <= 0.5)
+        #expect(scrollView.isHiddenOrHasHiddenAncestor, "details container stayed visible after Hide details settled")
+        #expect(scrollView.contentView.bounds.origin.y == 0, "details scroll offset was not reset on collapse")
+    }
+
+    /// Pressing Hide details mid-expansion retargets smoothly in place because the card's top edge
+    /// stayed pinned during expansion.
+    @Test func pressingHideDetailsMidExpansionRetargetsWithoutDroppingRowsPrematurely() throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let f = try Self.tallDetailsFixture(rowTopOffsetFromBottom: 380)
+        defer { f.tearDown() }
+        let collapsedFrame = f.panel.cardFrame
+
+        Self.press(f)
+        try #require(f.panel.activeMorph != nil)
+        // Advance a couple frames so the card is mid-expansion, then press Hide details.
+        _ = f.panel.activeMorph?.motionStep(1.0 / 60.0)
+        _ = f.panel.activeMorph?.motionStep(1.0 / 60.0)
+        Self.press(f)
+        #expect(f.panel.pendingRefit == nil, "Hide details mid-expansion deferred instead of retargeting in place")
+        Self.settle(f.panel)
+        #expect(abs(f.panel.cardFrame.maxY - collapsedFrame.maxY) <= 0.5)
+        #expect(abs(f.panel.cardFrame.height - collapsedFrame.height) <= 0.5)
+    }
+
+    /// Hovering a shorter workspace card right after a taller workspace (both after Hide details
+    /// settles and mid-fold) resizes tightly to the shorter card on the first frame with zero blank
+    /// bottom tail below Show details.
+    @Test func switchingToAShorterWorkspaceCardHasZeroBlankBottomTail() throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let f = try Self.tallDetailsFixture(rowTopOffsetFromBottom: 380)
+        defer { f.tearDown() }
+        var clock: CFTimeInterval = 1_000
+        f.panel.now = { clock }
+
+        // Expand then start folding Hide details on the tall workspace (also verify mid-fold switch).
+        Self.press(f)
+        Self.settle(f.panel)
+        Self.press(f)
+        try #require(f.panel.activeMorph != nil, "expected Hide details fold to be active")
+
+        // Advance past sweepInterval so present() does not take the fast-sweep path.
+        clock += HoverCardTiming.sweepInterval.hoverCardSeconds + 1
+
+        // Reconfigure the reused body for a shorter workspace ("Permission modes and attachment search").
+        f.card.resetDetails()
+        let shortContent = WorkspaceHoverCardContent(
+            title: "Permission modes and attachment search",
+            icon: .agentChat,
+            age: "1m",
+            facts: [.init(icon: .folder, text: "~/Projects/cmux", kind: "folder")]
+        )
+        f.card.configure(shortContent, now: WorkspaceHoverCardFixture.now)
+        f.card.configureTabs(title: "Permission modes and attachment search",
+                             tabs: [SidebarTab(id: TabID("short-1"), title: "Permission modes and attachment search", kind: .agentChat)],
+                             now: WorkspaceHoverCardFixture.now)
+        f.card.configurePaneShape(nil, tabs: [])
+
+        let expectedShortHeight = try #require(f.card.reportedFittingSize).height
+        let nextRow = CGRect(x: f.parent.frame.minX, y: f.parent.frame.minY + 460, width: f.parent.frame.width, height: 30)
+        f.panel.present(body: f.card, anchor: nextRow, placement: .besideRow, parent: f.parent, themeAnchor: nil, sliding: true, applyTheme: {})
+        f.panel.glass.layoutSubtreeIfNeeded()
+
+        #expect(f.panel.activeMorph == nil, "switching to a shorter workspace kept a tall shrink morph (blank bottom tail)")
+        #expect(abs(f.surface.height - expectedShortHeight) <= 1,
+                "shorter workspace surface kept stale height \(f.surface.height), expected \(expectedShortHeight)")
+        #expect(abs(f.card.frame.height - f.surface.height) <= 1,
+                "shorter workspace body height \(f.card.frame.height) != surface height \(f.surface.height)")
+        // Verify Show details sits tightly at the bottom of the card with no blank tail beneath it.
+        let toggleInCard = f.card.convert(f.card.detailsToggle.bounds, from: f.card.detailsToggle)
+        let tailBelowToggle = f.card.isFlipped ? (f.card.bounds.maxY - toggleInCard.maxY) : toggleInCard.minY
+        #expect(tailBelowToggle <= WorkspaceHoverCardView.tokens.padding + 1,
+                "blank space of \(tailBelowToggle) pt left below Show details on shorter workspace card")
+    }
 }

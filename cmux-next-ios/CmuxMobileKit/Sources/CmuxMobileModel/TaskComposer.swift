@@ -388,8 +388,9 @@ extension WorkspaceCreator {
     }
 
     private func taskMacState(_ mac: MacDevice) -> TaskMacUnavailable {
-        guard mac.isOnline else { return .offline(mac.offlineReason) }
-        return backend.canCreate(on: mac.id) ? .noAgents : .notConnected
+        // Takes new work (also while its link redials, `availableMacs`), so only its agents are missing.
+        if availableMacs.contains(where: { $0.id == mac.id }) { return .noAgents }
+        return mac.isOnline ? .notConnected : .offline(mac.offlineReason)
     }
 
     /// The Mac picked for `draft` while it can't take the task; nil when it can, and when no Mac

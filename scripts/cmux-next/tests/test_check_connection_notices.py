@@ -1293,5 +1293,42 @@ class KeyTrieRegexTest(unittest.TestCase):
         self.assertEqual(missed, [], f"trie regex missed real repo keys: {missed}")
 
 
+    def test_input_blocks_out_of_order_two_round_derived_properties(self):
+        tree = Tree(self)
+        tree.write(
+            "Packages/macOS/CmuxNext/Sources/Feature/OutOfOrderView.swift",
+            """
+            import SwiftUI
+            struct OutOfOrderView: View {
+                var blocked: Bool { intermediate }
+                var down: Bool { !session.isLive }
+                var intermediate: Bool { down }
+                var body: some View {
+                    Button("Send") {}.disabled(blocked)
+                }
+            }
+            """,
+        )
+        found = ccn.input_blocks(ccn.Tree(tree.root))
+        self.assertEqual([f.unit for f in found], ["OutOfOrderView"])
+
+    def test_jsx_key_surrounded_by_nbsp_is_flagged(self):
+        tree = Tree(self)
+        tree.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings",
+            json.dumps({
+                "strings": {
+                    "status.wait": {"localizations": {"en": {"stringUnit": {"value": "Connecting\u2026"}}}},
+                }
+            }),
+        )
+        tree.write(
+            "webviews/src/pages/NbspKey.tsx",
+            "export function NbspKey() { return <p>\u00a0status.wait\u00a0</p>; }\n",
+        )
+        code, out = tree.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("NbspKey", out)
+
 if __name__ == "__main__":
     unittest.main()

@@ -130,6 +130,33 @@ fn request(daemon: &Daemon, value: serde_json::Value) -> serde_json::Value {
     response["data"].clone()
 }
 
+fn terminal_is_exited(list_terminals_data: &serde_json::Value, terminal_id: &str) -> bool {
+    list_terminals_data["terminals"].as_array().is_some_and(|terminals| {
+        terminals.iter().any(|terminal| {
+            terminal["terminal_id"].as_str() == Some(terminal_id)
+                && matches!(terminal["lifecycle"].as_str(), Some("exited" | "tombstoned"))
+        })
+    })
+}
+
+fn daemon_terminal_exited(daemon: &Daemon, terminal_id: &str) -> bool {
+    let data = request(daemon, serde_json::json!({"id": 3, "cmd": "list-terminals"}));
+    terminal_is_exited(&data, terminal_id)
+}
+
+#[test]
+fn cmux_next_scroll_rate_detects_kept_terminal_exit_in_registry() {
+    let live = serde_json::json!({
+        "terminals": [{"terminal_id": "term_1", "lifecycle": "live"}]
+    });
+    assert!(!terminal_is_exited(&live, "term_1"));
+    let exited = serde_json::json!({
+        "terminals": [{"terminal_id": "term_1", "lifecycle": "exited"}]
+    });
+    assert!(terminal_is_exited(&exited, "term_1"));
+    assert!(!terminal_is_exited(&exited, "term_2"));
+}
+
 #[test]
 fn cmux_next_flooding_terminal_sends_scroll_events_per_frame_not_per_chunk() {
     let daemon = start();
@@ -155,29 +182,48 @@ fn cmux_next_flooding_terminal_sends_scroll_events_per_frame_not_per_chunk() {
         }),
     );
     let surface = created["surface"].as_u64().or_else(|| created["surface_id"].as_u64());
+    let terminal_id = created["terminal_id"].as_str().map(str::to_owned);
     let started = Instant::now();
     let deadline = started + test_timeout(Duration::from_secs(120));
     events.get_mut().deadline = deadline;
     let mut scroll_events = 0u64;
     let mut last_scroll: Option<serde_json::Value> = None;
-    let exited_at = loop {
-        assert!(Instant::now() < deadline, "the flood did not end; {scroll_events} scroll events");
-        line.clear();
-        let count = events.read_line(&mut line).unwrap_or_else(|error| {
-            panic!("flood subscription read failed after {:.1}s, {scroll_events} scroll events, surface {surface:?}: {error}", started.elapsed().as_secs_f64())
-        });
-        assert!(count > 0, "subscription closed");
-        let event: serde_json::Value = serde_json::from_str(&line).unwrap();
-        if surface.is_some_and(|surface| event["surface"].as_u64() != Some(surface)) {
-            continue;
-        }
-        match event["event"].as_str() {
-            Some("scroll-changed") => {
-                scroll_events += 1;
-                last_scroll = Some(event);
+    // `new_workspace: true` with `argv` defaults to `TerminalOnExit::Keep` (#87109),
+    // which keeps the tab open and emits `terminal-registry-changed` instead of
+    // detaching with `surface-exited`. Stop on either exit signal.
+    let exited_at = if created["already_exited"].as_bool() == Some(true) {
+        started.elapsed()
+    } else {
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "the flood did not end; {scroll_events} scroll events"
+            );
+            line.clear();
+            let count = events.read_line(&mut line).unwrap_or_else(|error| {
+                panic!(
+                    "flood subscription read failed after {:.1}s, {scroll_events} scroll events, surface {surface:?}: {error}",
+                    started.elapsed().as_secs_f64()
+                )
+            });
+            assert!(count > 0, "subscription closed");
+            let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if event["event"].as_str() == Some("terminal-registry-changed")
+                && terminal_id.as_deref().is_some_and(|id| daemon_terminal_exited(&daemon, id))
+            {
+                break started.elapsed();
             }
-            Some("surface-exited") => break started.elapsed(),
-            _ => {}
+            if surface.is_some_and(|surface| event["surface"].as_u64() != Some(surface)) {
+                continue;
+            }
+            match event["event"].as_str() {
+                Some("scroll-changed") => {
+                    scroll_events += 1;
+                    last_scroll = Some(event);
+                }
+                Some("surface-exited") => break started.elapsed(),
+                _ => {}
+            }
         }
     };
     let flood = exited_at.as_secs_f64().max(0.1);

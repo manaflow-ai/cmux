@@ -1,8 +1,8 @@
 #if os(iOS)
-import CmuxScreenKit
+public import CmuxScreenKit
 import CmuxSpinner
 import PhotosUI
-import SwiftUI
+public import SwiftUI
 
 /// The parts of `ScreenSessionView` an app opts into. `.all` is the cmux
 /// VNC demo app; `.minimal` is the screen with a close button and state cards.

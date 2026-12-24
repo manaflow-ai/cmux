@@ -9,6 +9,7 @@
 // transform, and the tests and styles that read rows as the list's children keep working. Names wrap,
 // so rows differ in height: each drawn row is measured, and a row never drawn takes the smallest
 // height measured for its kind.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** One item of the column: a model row or a group heading. `key` is the row's `data-flip`. */
@@ -191,11 +192,10 @@ export function ModelRowWindow({
       ownCommit.current = true;
       setView(viewRef.current);
     };
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
-    observer?.observe(list);
+    const stopResize = observeElementResize(list, resized);
     return () => {
       list.removeEventListener("scroll", scrolled);
-      observer?.disconnect();
+      stopResize();
     };
   }, [list]);
 

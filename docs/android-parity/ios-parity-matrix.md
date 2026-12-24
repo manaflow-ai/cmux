@@ -379,6 +379,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-keybar-customize` | TE-05 | `TerminalKeysDeviceTest#customKeysCanBeAddedAndRemoved SettingsCatalogTest#keyBarRecoversFromMissingOrStalePreferencesAndPreservesOrder` |
 | `terminal-keyboard-fullscreen-app` | TE-07 | `TerminalSizeDeviceTest#keyboardFitsTheFullscreenAppAndPreservesTheShellGrid` |
 | `terminal-keyboard-toggle-composer` | TE-04 | `TerminalKeysDeviceTest#keyboardTogglePreservesField` |
+| `terminal-knob-light-theme` | TE-06 | Missing |
 | `terminal-loading-cover-above-composer` | TE-01 | `TerminalDeviceTest#loadingCoverEndsAboveComposer` |
 | `terminal-new-tab-attaches` | TE-01 | `TerminalProtocolTest#newTabBecomesAttachableOnlyWhenListed` |
 | `terminal-open-no-false-shell-ended` | TE-01 | `TerminalProtocolTest#aParkedShellCanStartWhenShown` |

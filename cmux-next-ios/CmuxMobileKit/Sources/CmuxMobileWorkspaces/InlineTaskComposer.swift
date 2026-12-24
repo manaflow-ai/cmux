@@ -389,11 +389,11 @@ struct InlineTaskComposer: View {
 
     // MARK: Where it runs
 
-    /// The device picker and the folder, above the card, read through a
+    /// The folder and the device picker, above the card, read through a
     /// `MenuSnapshot`: the Mac's recent folders reorder as its agents work, and the composer's own
     /// body never reads them, so neither an open menu nor the card is rebuilt by it.
     private var placeRow: some View {
-        InlineComposerPlaceRow(creator: creator, sameNames: sameNames, sending: sending, actions: wiredMenuActions)
+        InlineComposerPlaceRow(creator: creator, sameNames: sameNames, actions: wiredMenuActions, sending: sending)
             .equatable()
     }
 
@@ -792,9 +792,11 @@ private struct InlineComposerDemoHooks: ViewModifier {
 struct InlineComposerPlaceRow: View, Equatable {
     let creator: WorkspaceCreator
     let sameNames: MacNameDisambiguation
-    /// A start is on its way: where it runs is settled, so neither menu opens.
-    let sending: Bool
     let actions: InlineComposerMenuActions
+    /// A start is on its way: where it runs is settled, so neither menu opens. The last field: SwiftUI
+    /// can compare the fields' bytes instead of asking `==`, and a Bool between two references leaves
+    /// padding there that is never equal for sure, which ran the row again on every letter typed.
+    let sending: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.creator === rhs.creator && lhs.actions === rhs.actions && lhs.sameNames == rhs.sameNames
