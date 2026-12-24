@@ -37,6 +37,19 @@ if [ -n "$missing" ]; then
 fi
 
 prefix="cmux-vm-image/$TAG"
+
+# A stalled R2 body transfer held a self-hosted runner until the 180-minute job timeout in four consecutive exports
+# on 2026-12-23. Successful 2.7-3.3 GB transfers finish in a few minutes. Bound connection setup, low-throughput
+# stalls, each attempt, and the whole retry loop so the export gives the next rolled image a chance within 20 min.
+curl_r2() {
+  curl --connect-timeout "${QCOW2_CURL_CONNECT_TIMEOUT_S:-10}" \
+    --max-time "${QCOW2_CURL_MAX_TIME_S:-900}" \
+    --speed-limit "${QCOW2_CURL_MIN_BYTES_S:-1048576}" \
+    --speed-time "${QCOW2_CURL_SPEED_TIME_S:-60}" \
+    --retry "${QCOW2_CURL_RETRIES:-2}" --retry-delay 2 --retry-all-errors \
+    --retry-max-time "${QCOW2_CURL_RETRY_MAX_TIME_S:-1200}" "$@"
+}
+
 presign() {
   if [ -n "${R2_PRESIGNED_URLS:-}" ]; then
     jq -er --arg k "$1 $2" '.[$k] // error("no presigned URL for \($k)")' < <(printf '%s\n' "$R2_PRESIGNED_URLS")
@@ -48,7 +61,7 @@ presign() {
 # Probe the key first, from this runner: a key that cannot write this bucket fails here in seconds, with R2's reason,
 # not after the export VM has spent minutes on the tarball (roll 45690843632: 403 on the guest's PUT).
 probe="$(mktemp)"; printf probe > "$probe"
-probe_code="$(curl -sS -T "$probe" -o "$probe.out" -w '%{http_code}' "$(presign probe PUT)" || echo curl-failed)"
+probe_code="$(curl_r2 -sS -T "$probe" -o "$probe.out" -w '%{http_code}' "$(presign probe PUT)" || echo curl-failed)"
 case "$probe_code" in
   2??) ;;
   *) echo "::error title=qcow2 export::R2 probe PUT to $R2_BUCKET/$prefix/probe returned $probe_code: $(head -c 600 "$probe.out" 2>/dev/null)"; rm -f "$probe" "$probe.out"; exit 1;;
@@ -72,13 +85,13 @@ fi
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/qcow2-$TAG"
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
-curl -fsS --retry 5 --retry-all-errors -o "$work/rootfs.tar.zst" "$(presign rootfs.tar.zst GET)"
+curl_r2 -fsS -o "$work/rootfs.tar.zst" "$(presign rootfs.tar.zst GET)"
 echo "$tar_sha  $work/rootfs.tar.zst" | sha256sum -c -
 name="cmux-vm-$TAG.qcow2"
 bash "$root/scripts/ci/vm-image-qcow2.sh" --rootfs-tar "$work/rootfs.tar.zst" --out "$work/$name" | tee -a "$OUT_DIR/qcow2-export.out"
 rm -f "$work/rootfs.tar.zst"
-curl -fsS --retry 5 --retry-all-errors -T "$work/$name" "$(presign "$name" PUT)"
-curl -fsS --retry 5 --retry-all-errors -T "$work/$name.sha256" "$(presign "$name.sha256" PUT)"
+curl_r2 -fsS -T "$work/$name" "$(presign "$name" PUT)"
+curl_r2 -fsS -T "$work/$name.sha256" "$(presign "$name.sha256" PUT)"
 cp "$work/$name.sha256" "$OUT_DIR/"
 read -r _ _ digest bytes < <(grep '^QCOW2 ' "$OUT_DIR/qcow2-export.out" | tail -1)
 jq -n --arg tag "$TAG" --arg snapshot "$SNAPSHOT" --arg bucket "$R2_BUCKET" --arg key "$prefix/$name" \
