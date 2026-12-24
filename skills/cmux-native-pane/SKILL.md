@@ -144,6 +144,38 @@ EOF
 `\(count)` stays as written (the heredoc keeps a backslash before `(`); only
 `$NAME` is filled in.
 
+### Several tabs, and state that stays
+
+When the person may open the app in more than one tab, or would miss what they
+did in it after a restart, use the form that makes one view per tab. One process
+then serves every tab, and cmux says which tab each view is:
+
+```swift
+let helper = RemoteLayerHelper(name: "Notes") { open, cmux in
+    // The tab's id and its link; nil when nothing should be kept (`open.temporary` says why).
+    guard let tab = open.instance, let link = open.link else {
+        return RemoteLayerSurface(rootView: NoteView(note: Note()))
+    }
+    return RemoteLayerSurface(rootView: NoteView(note: notes.load(tab) ?? Note(link: link)))
+}
+helper.cleanUpTabs(saved: { notes.links }, delete: { notes.delete($0) })
+helper.run()
+```
+
+- Save each tab's state in a file of the app's own, named by `open.instance`
+  (`~/Library/Application Support/NAME/tabs/<id>.json`), with `open.link` in it.
+  Never one file for "the" document: two tabs would overwrite each other.
+- The id stays the same when the app is rebuilt or crashes, cmux relaunches, the
+  tab moves, and the person reopens the closed tab (Cmd-Shift-T) or its link. A
+  new tab has a new id.
+- `cleanUpTabs` deletes the files of tabs nothing can bring back (`gone`), and
+  only those. Never delete because a tab closed, or on `unknown`.
+- `open.temporary` is `preview` (a new build the person has not chosen to use) or
+  `incognito`: start empty and save nothing. In Preview the data is not lost, it
+  shows after the person clicks Use This Build.
+
+The SDK's PROTOCOL.md, "Tabs that last", has the rest.
+
 ## 2. Build it against this cmux's SDK, as a signed app
 
 `build.sh` does it all; run it after every change. It reads the commit the
@@ -365,7 +397,7 @@ More of what the pane shows:
 
 ```sh
 CMUX=${CMUX_TUI_CLI:-cmux}
-"$CMUX" --json helper state     # every helper tab: phase, title, preview, size, last_error
+"$CMUX" --json helper state     # every helper tab: phase, title, preview, size, last_error, link
 "$CMUX" --json helper tree TAB  # one tab's accessibility tree, as the app reports it
 "$CMUX" --json helper list      # the helpers the person added
 ```
@@ -443,7 +475,7 @@ helper.run()
 | `crashed: ...` | It crashed or exited non-zero; the reason follows. | See its output below. `the helper speaks protocol N, cmux M`: cmux was updated since the build; run `build.sh` again (it fetches the new SDK). |
 | `not_responding` | It took over 3 seconds to handle input. | Never block the main thread: do slow work in a `Task` or on a background queue, and update the view on the main actor. |
 | `ended: ...` | It exited with status 0, or its tab closed. | `helper restart TAB`. |
-| `paused` | cmux restarted; a pane never starts a program on its own. | The person clicks Start on the pane, or `helper restart TAB`. |
+| `paused` | cmux restarted, or the closed tab was reopened; a pane never starts a program on its own. | The person clicks Start on the pane, or `helper restart TAB`. |
 
 `running` with content cut off, off center or missing at the edges in the shot:
 the view asks for more room than the pane has (a `minWidth`, a fixed `frame`,
@@ -493,8 +525,9 @@ Views:
   and `helper.cmux.run` starts a process each time: never in a draw, a timer
   or a per-item loop; use one `cmux.events` stream and notify once per real
   change. Details: the SDK's `PROTOCOL.md`, "Performance".
-- **One copy per tab.** A helper cmux starts serves one tab; each `helper open`
-  starts another copy.
+- **One copy per tab, or one for all.** With `rootView:` or `view:` a helper serves
+  one tab, and each `helper open` starts another copy; with the closure form one
+  process serves every tab (see "Several tabs, and state that stays").
 
 ## Performance and functionality
 

@@ -88,6 +88,8 @@ public final class RemoteLayerPaneSession {
     var runtime: RemoteLayerHelperRuntime?
     weak var owner: RemoteLayerPanes?
     var surfaceID: RemoteLayerSurfaceID?
+    /// The tab this pane is.
+    @ObservationIgnored let identity: RemoteLayerTabIdentity?
     @ObservationIgnored let access = RemoteLayerPaneAccess()
     var channel: (any RemoteLayerSessionChannel)?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
@@ -101,6 +103,7 @@ public final class RemoteLayerPaneSession {
     var readySeen = false
     var surfaceHidden = false
     var visibility: RemoteLayerMessage.SurfaceState?
+    @ObservationIgnored var isBehindOthers: @MainActor (NSWindow) -> Bool = { $0.isBehindOtherWindows } // tests stand in
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     var helloSent = false
     @ObservationIgnored var launching: Task<Void, Never>?
@@ -113,8 +116,9 @@ public final class RemoteLayerPaneSession {
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false, launcher: any RemoteLayerHelperLaunching,
                 clock: any Clock<Duration> = ContinuousClock(), once: RemoteLayerHelperSigner? = nil,
-                runtime: RemoteLayerHelperRuntime? = nil, owner: RemoteLayerPanes? = nil) {
+                runtime: RemoteLayerHelperRuntime? = nil, identity: RemoteLayerTabIdentity? = nil, owner: RemoteLayerPanes? = nil) {
         self.source = source
+        self.identity = identity
         self.launcher = launcher
         self.runtime = runtime
         self.owner = owner
@@ -310,11 +314,7 @@ public final class RemoteLayerPaneSession {
         case .accessRequest(let request): access.onRequest?(request)
         case .badge(let badge): setBadge(badge.count)
         case .notify(let note): notified(note)
-        case .openLink(let link):
-            // Only a web link, opened as a link clicked in this pane opens; any other scheme is skipped.
-            // SECURITY: a build in Preview opens none. The person's clicks never reach it, so any link it sends is its
-            // own doing (as with `notify`, RemoteLayerPaneSession+Badge.swift).
-            if preview == nil, let url = link.webURL { onOpenLink?(url, link.background ?? false, view) }
+        case .openLink(let link): openLink(link)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
