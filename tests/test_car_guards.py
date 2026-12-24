@@ -11,11 +11,15 @@ repository, so no real test, build or network runs.
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ProcessPoolExecutor
+import io
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -531,9 +535,20 @@ class TrainAdapter(unittest.TestCase):
         self.assertEqual(self.guard({"id": "pr-4", "commits": ["0" * 40]}).returncode, 2)
 
 
+_CAR_WORKFLOW_CACHE: dict | None = None
+
+
+def _load_car_workflow() -> dict:
+    global _CAR_WORKFLOW_CACHE
+    if _CAR_WORKFLOW_CACHE is None:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        _CAR_WORKFLOW_CACHE = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=loader)
+    return _CAR_WORKFLOW_CACHE
+
+
 class CarGuardsWorkflow(unittest.TestCase):
     def workflow(self) -> dict:
-        return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        return _load_car_workflow()
 
     def test_the_train_calls_it_per_car(self):
         on = self.workflow().get("on", self.workflow().get(True))
@@ -859,5 +874,133 @@ class Tails(unittest.TestCase):
         self.assertEqual(car_guards.tail_of(output), output[-car_guards.TAIL_CHARS:])
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_car_guard_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+_CAR_CLASS_PRIORITY = {
+    "EntryTimeouts": 0,
+    "Deferred": 1,
+    "FocusedTestMap": 2,
+    "LargeFileShards": 3,
+    "CarGuards": 4,
+}
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    _load_car_workflow()
+
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+
+    # Schedule timer/subprocess-heavy classes first so waits overlap from t=0.
+    work.sort(key=lambda item: (_CAR_CLASS_PRIORITY.get(item[0], 20), item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    # ProcessPoolExecutor spawns non-daemonic workers, allowing focused_tests.py to create its own child pool.
+    with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.map(_run_one_car_guard_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CAR_GUARDS_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
