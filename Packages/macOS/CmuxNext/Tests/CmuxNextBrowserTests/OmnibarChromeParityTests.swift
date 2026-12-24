@@ -542,6 +542,8 @@ struct OmnibarChromeParityTests {
         #expect(effects.contains(.query(generation: emptied.generation, text: "")), "the recent pages are asked for: \(effects)")
         let (recents, _) = reduce(emptied, [.suggestions(generation: emptied.generation, rows: [recent])])
         #expect(recents.isPopupOpen && recents.popup.rows.map(\.title) == ["swift.org"])
+        #expect(recents.popup.replacesTypedRows, "the recent pages would fade in, as if no card had been up")
+        #expect(!reduce(recents, typed("s", focus: false)).0.popup.replacesTypedRows, "typing on keeps the mark")
     }
 
     // MARK: Drag the address out

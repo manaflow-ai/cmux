@@ -294,7 +294,9 @@ nonisolated struct OmnibarStep {
     /// highlight returns to the default row (the field shows the typed text); `keepSelection` keeps an arrowed row (engine switch). Typed text's
     /// rows go at once when the edit empties the field (Lawrence 2026-11-23, Option-Backspace: "we need to fix that jank frame").
     mutating func refreshSuggestions(keepSelection: Bool = false) { // perf-hot: 2ms omnibar-key (every typed key)
+        let emptied = state.isZeroPrefix && (state.popup.replacesTypedRows || !state.popup.rows.isEmpty && !state.popup.isZeroPrefix)
         if state.isZeroPrefix, !state.popup.isZeroPrefix { closePopup() }
+        state.popup.replacesTypedRows = emptied
         if !state.popup.rows.isEmpty {
             state.popup.stale = true
             if !keepSelection {

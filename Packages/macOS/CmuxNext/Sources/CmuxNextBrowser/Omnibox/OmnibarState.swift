@@ -52,6 +52,9 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
         public var stale = false
         /// The rows answer an empty field (recent pages), not typed text.
         public var isZeroPrefix = false
+        /// The edit that emptied the field took the typed text's rows off: the recent pages stand in for them, so the card
+        /// comes back with no fade.
+        public var replacesTypedRows = false
 
         /// The one row drawn highlighted.
         public var highlighted: Int? {
