@@ -36,7 +36,7 @@ impl ProcessHubLauncher {
 
 /// What the hub's owner thread is asked to do with its child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HubSignal {
+pub(super) enum HubSignal {
     /// SIGTERM: the hub removes its socket and exits.
     Term,
     /// SIGKILL, through the owned `Child`.
@@ -279,7 +279,10 @@ impl HubLauncher for ProcessHubLauncher {
         let (requests, asked) = std::sync::mpsc::channel();
         let kill_after = self.kill_after;
         let (waker, wake_rx) = cmux_process::wait_wake_pair().ok().unzip();
-        std::thread::spawn(move || own_hub_with_wake(child, asked, done, kill_after, wake_rx));
+        std::thread::Builder::new()
+            .name("carrier-hub-owner".into())
+            .spawn(move || own_hub_with_wake(child, asked, done, kill_after, wake_rx))
+            .map_err(|e| format!("spawn hub owner thread: {e}"))?;
         let hub = ProcessHub { requests, waker, ended };
         let mut input = Zeroizing::new(Vec::with_capacity(self.token.len() + 1 + config.len()));
         input.extend_from_slice(self.token.as_bytes());

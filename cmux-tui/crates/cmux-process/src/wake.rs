@@ -31,7 +31,7 @@ pub fn wait_wake_pair() -> io::Result<(WaitWaker, WaitWakeRx)> {
         }
         // SAFETY: both descriptors were just created by pipe2 and are exclusively owned here.
         let (rx, tx) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-        return Ok((WaitWaker { fd: tx }, WaitWakeRx { fd: rx }));
+        Ok((WaitWaker { fd: tx }, WaitWakeRx { fd: rx }))
     }
     #[cfg(not(target_os = "linux"))]
     {
