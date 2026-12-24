@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression coverage for owned jobs that otherwise wait without a rescue route."""
+# Throwaway red proof: the size is removed from the workflow on this branch. Never merge.
 from __future__ import annotations
 
 import re
