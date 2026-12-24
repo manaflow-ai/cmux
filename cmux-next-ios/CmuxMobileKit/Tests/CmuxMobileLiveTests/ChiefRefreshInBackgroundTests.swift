@@ -137,10 +137,13 @@ import Testing
         #expect(await live.refreshChief(within: .milliseconds(500)) == .unreachable)
         #expect(mine.link.isBackgrounded)
         let chiefSession = ChiefSession.shared
+        // An offline store reads what the phone kept from disk.
+        _ = await live.waitUntil(within: .seconds(10), { texts == ["Morning."] })
+        let onDisk = await ChiefSession.transcripts.syncedRange("mac:mine")
         #expect(texts == ["Morning."], """
         the kept conversation stays: backend \(type(of: chiefSession.backend)), mac \(chiefSession.macID ?? "none"), \
         target \(chiefSession.chiefTarget ?? "none"), kept \(chiefSession.store.isShowingKeptTranscript), loaded \(chiefSession.store.hasLoadedNewest), \
-        phase \(mine.link.phase), on disk \(String(describing: await ChiefSession.transcripts.syncedRange("mac:mine")))
+        phase \(mine.link.phase), on disk \(String(describing: onDisk))
         """)
     }
 
@@ -157,6 +160,7 @@ import Testing
         _ = await wake.value
         #expect(!live.isBackgrounded)
         #expect(live.sessions["mine"]?.link.isBackgrounded == false)
+        _ = await live.waitUntil(within: .seconds(10), { texts.last == "While away" })
         #expect(texts.last == "While away")
     }
 
