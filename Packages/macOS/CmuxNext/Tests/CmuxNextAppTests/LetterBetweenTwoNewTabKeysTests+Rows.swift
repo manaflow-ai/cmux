@@ -336,7 +336,7 @@ extension LetterBetweenTwoNewTabKeysTests {
             // this one: WebKit then tells the pages that they are hidden, and a hidden page never focuses its field.
             // So the pages of this row do not ask whether the window is covered (`seen`).
             scene.window.orderFrontRegardless()
-            func seen(_ tab: String) {
+            @MainActor func seen(_ tab: String) {
                 if let web = scene.services.agentTabs.existingView(tab)?.webKitViewIfLoaded { PageWebView.keepRenderingWhenCovered(web) }
             }
             // Print only: the app's input journal has the focus messages of the pages from here on.
