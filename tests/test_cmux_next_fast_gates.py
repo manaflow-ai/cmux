@@ -18,11 +18,13 @@ Two halves:
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
 import functools
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -30,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest import mock
@@ -1577,26 +1580,51 @@ FAKE = textwrap.dedent("""\
 """)
 
 
-class ScriptBehavior(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="fast-gates-test-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.tmp)])
-        self.remote = self.tmp / "remote.git"
-        seed = self.tmp / "seed"
+_SB_TEMPLATE: tuple[Path, Path, Path, str, str, str] | None = None
+_SB_TEMPLATE_PID: int | None = None
+
+
+def _cleanup_sb_template() -> None:
+    if _SB_TEMPLATE is not None and _SB_TEMPLATE_PID == os.getpid():
+        shutil.rmtree(_SB_TEMPLATE[0], ignore_errors=True)
+
+
+atexit.register(_cleanup_sb_template)
+
+
+def _get_sb_template() -> tuple[Path, Path, Path, str, str, str]:
+    global _SB_TEMPLATE, _SB_TEMPLATE_PID
+    if _SB_TEMPLATE is None or not _SB_TEMPLATE[1].is_dir() or not _SB_TEMPLATE[2].is_dir():
+        tpl_tmp = Path(tempfile.mkdtemp(prefix="fast-gates-tpl-"))
+        remote = tpl_tmp / "remote.git"
+        seed = tpl_tmp / "seed"
         seed.mkdir()
         git(seed, "init", "-q", "-b", "feat-cmux-next")
         files = {path: FAKE.format(name=name) for name, path in GATE_SCRIPTS.items()}
         files["scripts/cmux-next/crash_ratchet.py"] = "print('crash-ratchet: ok')\n"
         files["scripts/cmux-next/marker.txt"] = "base\n"
         files["shared.txt"] = "one\n"
-        self.root = commit(seed, files, "root")
+        root_sha = commit(seed, files, "root")
         git(seed, "checkout", "-q", "-b", "pr")
-        self.pr_head = commit(seed, {"scripts/cmux-next/marker.txt": "head\n", "pr.txt": "pr\n"}, "pr change")
+        pr_head = commit(seed, {"scripts/cmux-next/marker.txt": "head\n", "pr.txt": "pr\n"}, "pr change")
         git(seed, "checkout", "-q", "feat-cmux-next")
-        self.tip = commit(seed, {"tip.txt": "tip\n"}, "another merge on the base")
-        git_fixture_env.init_repo(self.remote, "--bare")
-        git(seed, "push", "-q", str(self.remote), "feat-cmux-next", f"pr:refs/pull/7/head")
-        self.seed = seed
+        tip_sha = commit(seed, {"tip.txt": "tip\n"}, "another merge on the base")
+        git_fixture_env.init_repo(remote, "--bare")
+        git(seed, "push", "-q", str(remote), "feat-cmux-next", "pr:refs/pull/7/head")
+        _SB_TEMPLATE = (tpl_tmp, seed, remote, root_sha, pr_head, tip_sha)
+        _SB_TEMPLATE_PID = os.getpid()
+    return _SB_TEMPLATE
+
+
+class ScriptBehavior(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="fast-gates-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        _, tpl_seed, tpl_remote, self.root, self.pr_head, self.tip = _get_sb_template()
+        self.remote = self.tmp / "remote.git"
+        self.seed = self.tmp / "seed"
+        shutil.copytree(tpl_seed, self.seed)
+        shutil.copytree(tpl_remote, self.remote)
         self.log = self.tmp / "gates.jsonl"
 
     def script(self, repo: Path, *args: str, fail: str = "", sleep: float = 0,
@@ -2683,7 +2711,7 @@ class WebviewsChecksGate(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="webviews-checks-test-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.tmp)])
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         (self.bin / "bun").write_text(FAKE_BUN)
@@ -3987,5 +4015,158 @@ class DispatchPlanUnreadIsNoFork(unittest.TestCase):
         self.assertEqual(got.get("packages"), "")
 
 
+_HEAVY_CLASS_PRIORITY = {
+    "ScriptBehavior": 1,
+    "WebviewsChecksGate": 2,
+    "GateBudget": 3,
+    "BunInstallScript": 4,
+    "BunInstallScriptWithoutGnuTimeout": 5,
+    "PortableTimeout": 6,
+    "DeepenFallbackTests": 7,
+    "CargoLocksGateTest": 8,
+}
+_TIMING_SENSITIVE_CLASSES = frozenset(("PortableTimeout", "GateBudget"))
+
+
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _run_one_test(item: tuple[str, str]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    workers = min(_available_cpus(), 8)
+    # Pre-build the read-only ScriptBehavior template repo once before fork so all workers copy from it.
+    _get_sb_template()
+
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    items: list[tuple[int, str, str]] = []
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            prio = _HEAVY_CLASS_PRIORITY.get(obj.__name__, 50)
+            for method in loader.getTestCaseNames(obj):
+                items.append((prio, obj.__name__, method))
+
+    items.sort(key=lambda t: (t[0], t[1], t[2]))
+    work = [(cls_name, method) for _, cls_name, method in items]
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    timing_retries: list[tuple[str, str]] = []
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for cls_name, method, ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_test, work, chunksize=1):
+            if (fails or errs) and cls_name in _TIMING_SENSITIVE_CLASSES:
+                timing_retries.append((cls_name, method))
+                continue
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    # Quietly re-verify any timing-sensitive test failures with zero concurrent workers.
+    for cls_name, method in sorted(timing_retries):
+        _, _, ran, fails, errs, sk, xf, xp = _run_one_test((cls_name, method))
+        total_run += ran
+        all_failures.extend(fails)
+        all_errors.extend(errs)
+        total_skipped += sk
+        total_xfail += xf
+        total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_FAST_GATES_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
