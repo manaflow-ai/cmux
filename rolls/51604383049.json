@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51604383049",
+  "recorded_at": "2026-12-24T14:36:32Z",
+  "reason": "cmux-tui d70e24c4ddc5 changes the image's cmux-tui (pinned 1cbb21d3c065)",
+  "dry_run": false,
+  "cmux_tui": "d70e24c4ddc59b2acb26764cc95033ad0c651061",
+  "fixes": [
+    {
+      "sha": "d70e24c4ddc59b2acb26764cc95033ad0c651061",
+      "mergedAt": "2026-12-24T06:05:41-08:00",
+      "subject": "fix(acpmux): prevent null _meta.acpmux.preset from masking top-level preset (#88386)"
+    },
+    {
+      "sha": "a5aa530f1ac56abc70c03f754569510fd4b1b3b1",
+      "mergedAt": "2026-12-24T05:55:44-08:00",
+      "subject": "fix(acpmux): gate Claude token capture and ChatGPT sign-in methods against local agents (#88302)"
+    },
+    {
+      "sha": "665ea8502530b5ffb835902365a04df3e0c28d9a",
+      "mergedAt": "2026-12-24T13:54:16Z",
+      "subject": "fix(acpmux): require dir=mux in hub transferred_in scans (#88400)"
+    },
+    {
+      "sha": "0ebc1c60ed5a2dce22d6c90f75b5bc649b4d28b4",
+      "mergedAt": "2026-12-24T13:54:00Z",
+      "subject": "fix(acpmux): fix daemon lock alias/TOCTOU and bound start_and_connect dials (#88348)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T14:36:32Z",
+    "snapshot_id": "sh-777422dbb35b4651a50e0aee5a7171a2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51604383049): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5e4c36be6b7b2713aaacd7d6eea3b114e31eba1f",
+    "image": "cloud-native-auto-d70e24c4-51604383049-1",
+    "revision": "ci-51604383049-1",
+    "at": "2026-12-24T14:36:32Z"
+  },
+  "rolled_back": false
+}
