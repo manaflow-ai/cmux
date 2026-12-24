@@ -1,0 +1,404 @@
+#!/usr/bin/env bun
+// Serves the Mac web client (mac.html) to this person's own tailnet devices and joins it to one
+// running cmux session over its Unix socket.
+//
+//   bun scripts/mac-bridge.mjs --socket PATH --dist DIR --login you@example.com \
+//     --origin https://NAME.ts.net:8450 [--port 8450] [--theme GHOSTTY_THEME_FILE]
+//
+// It listens on loopback only; `tailscale serve --https=8450 http://127.0.0.1:8450` puts HTTPS and
+// the caller's identity in front. Terminals are full shell access, so a request without an allowed
+// login is refused, and the page can send only the commands in macState.mjs.
+import { readFileSync } from "node:fs";
+import { connect } from "node:net";
+import { join, normalize } from "node:path";
+import { parseArgs } from "node:util";
+import { admits, allowedCommand, diffState, parseTheme, projectSidebar, projectWorkspace } from "./macState.mjs";
+
+const { values: opts } = parseArgs({
+  options: {
+    socket: { type: "string" },
+    dist: { type: "string" },
+    port: { type: "string", default: "8450" },
+    login: { type: "string", multiple: true },
+    origin: { type: "string", multiple: true },
+    theme: { type: "string" },
+  },
+});
+if (!opts.socket || !opts.dist || !opts.login?.length || !opts.origin?.length) {
+  console.error("mac-bridge: --socket, --dist, --login and --origin are required");
+  process.exit(2);
+}
+const access = { logins: opts.login.map((login) => login.toLowerCase()), origins: opts.origin };
+const CAPABILITIES = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1", "page-tab-route-v1"];
+const CHAT_KINDS = [
+  "session/prompt",
+  "agent_message_chunk",
+  "tool_call",
+  "tool_call_update",
+  "turn_started",
+  "turn_end",
+];
+const REFRESH_MS = 700;
+const theme = opts.theme ? parseTheme(readFileSync(opts.theme, "utf8")) : null;
+
+/** One JSON-lines connection to the session socket. */
+class Session {
+  #next = 1;
+  #pending = new Map();
+  constructor(onEvent, onClose) {
+    this.socket = connect(opts.socket);
+    let chunks = [];
+    this.socket.on("data", (data) => {
+      let start = 0;
+      for (let end = data.indexOf(10); end !== -1; end = data.indexOf(10, start)) {
+        chunks.push(data.subarray(start, end));
+        const line = Buffer.concat(chunks).toString("utf8");
+        chunks = [];
+        start = end + 1;
+        if (line) this.#receive(JSON.parse(line), onEvent);
+      }
+      if (start < data.length) chunks.push(data.subarray(start));
+    });
+    const ended = () => {
+      if (this.closed) return;
+      this.closed = true;
+      for (const { reject } of this.#pending.values()) reject(new Error("cmux session closed"));
+      this.#pending.clear();
+      onClose?.();
+    };
+    this.socket.on("error", ended);
+    this.socket.on("close", ended);
+  }
+  #receive(message, onEvent) {
+    const waiting = message.id === undefined ? undefined : this.#pending.get(message.id);
+    if (!waiting) return onEvent?.(message);
+    this.#pending.delete(message.id);
+    if (message.ok) waiting.resolve(message.data ?? message.result);
+    else
+      waiting.reject(
+        new Error(typeof message.error === "string" ? message.error : (message.error?.message ?? "refused")),
+      );
+  }
+  #send(message) {
+    if (this.closed) return Promise.reject(new Error("cmux session closed"));
+    return new Promise((resolve, reject) => {
+      this.#pending.set(message.id, { resolve, reject });
+      this.socket.write(`${JSON.stringify(message)}\n`);
+    });
+  }
+  request(body) {
+    return this.#send({ id: this.#next++, ...body });
+  }
+  operation(operation) {
+    return this.#send({
+      protocol: "cmux.protocol/2",
+      type: "request",
+      id: `web-${this.#next++}`,
+      operation,
+      params: { machine: "current", session: "current" },
+    });
+  }
+  hello(device) {
+    return this.request({
+      cmd: "set-client-info",
+      name: "cmux web",
+      kind: "web",
+      device_kind: device,
+      capabilities: CAPABILITIES,
+    });
+  }
+  close() {
+    this.socket.end();
+    this.socket.destroy();
+  }
+}
+
+const viewers = new Set();
+const titles = new Map();
+const asked = new Map();
+let shared = null;
+let state = null;
+let refreshTimer = null;
+let refreshing = false;
+let again = false;
+
+/** One watcher for every page; it runs only while a page is open. */
+async function watch() {
+  if (shared) return;
+  const session = new Session(
+    (event) => {
+      if (event.event && event.event !== "output") queueRefresh();
+    },
+    () => {
+      if (shared === session) shared = null;
+      for (const viewer of viewers) viewer.push({ t: "link", up: false });
+      if (viewers.size) setTimeout(() => viewers.size && void watch(), 1500);
+    },
+  );
+  shared = session;
+  try {
+    await session.hello("browser");
+    session.info = await session.request({ cmd: "identify" });
+    await session.request({ cmd: "subscribe" });
+    await refresh();
+    for (const viewer of viewers) viewer.push({ t: "link", up: true, machine: session.info.machine_name });
+  } catch (error) {
+    console.error("mac-bridge: session", error.message);
+    session.close();
+  }
+}
+
+function queueRefresh() {
+  if (refreshing) again = true;
+  else refreshTimer ??= setTimeout(refresh, REFRESH_MS);
+}
+
+async function refresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  const session = shared;
+  if (!session || refreshing) return void (again = refreshing);
+  refreshing = true;
+  try {
+    const [tree, doc] = await Promise.all([
+      session.request({ cmd: "list-workspaces" }),
+      session.operation("sidebar.get").catch(() => ({ sections: [], items: [] })),
+    ]);
+    const workspaces = tree.workspaces.map((workspace) => projectWorkspace(workspace, titles));
+    state = { workspaces, sidebar: projectSidebar(doc, workspaces, session.info.session_id) };
+    for (const viewer of viewers) viewer.sync();
+  } catch (error) {
+    if (!session.closed) console.error("mac-bridge: refresh", error.message);
+  } finally {
+    refreshing = false;
+    if (again) {
+      again = false;
+      queueRefresh();
+    }
+  }
+}
+
+/** A chat tab keeps no title in the tree; ask for it once a minute, only for the workspace on screen. */
+async function learnTitles(key) {
+  const workspace = state?.workspaces.find((candidate) => candidate.key === key);
+  const chats = (workspace?.screens ?? [])
+    .flatMap((s) => s.panes.flatMap((p) => p.tabs))
+    .filter((tab) => tab.kind === "chat" && tab.here);
+  const due = chats.filter((tab) => (asked.get(tab.surface) ?? 0) < Date.now() - 60_000);
+  if (!due.length) return;
+  const session = new Session();
+  let learned = false;
+  try {
+    await session.hello("browser");
+    for (const { surface } of due) {
+      asked.set(surface, Date.now());
+      const page = await session.request({ cmd: "agent-session-observe", surface, limit: 1 }).catch(() => null);
+      const title = page?.session?.title ?? page?.session?.name;
+      if (typeof title === "string" && title && titles.get(surface) !== title) {
+        titles.set(surface, title);
+        learned = true;
+      }
+    }
+  } catch {
+    // The tab keeps its harness name.
+  }
+  session.close();
+  if (learned) queueRefresh();
+}
+
+class Viewer {
+  sent = new Map();
+  open = new Map();
+  constructor(ws, device) {
+    this.ws = ws;
+    this.device = device;
+    this.control = new Session(null, () => ws.close(1011, "session closed"));
+    this.ready = this.control.hello(device);
+    this.ready.catch(() => undefined);
+  }
+  push(message) {
+    this.ws.send(JSON.stringify(message), true);
+  }
+  sync() {
+    if (!state) return;
+    const diff = diffState(this.sent, state);
+    if (diff) this.push(diff);
+  }
+  async receive(message) {
+    const { t, surface } = message;
+    if (t === "cmd") return this.#command(message);
+    if (t === "look") return void learnTitles(message.key);
+    if (t === "open") return this.#openTerminal(message);
+    if (t === "chat") return this.#openChat(message);
+    const session = this.open.get(surface);
+    if (!session) return;
+    const failed = (error) => this.push({ t: "fail", surface, error: error.message });
+    if (t === "in" && typeof message.data === "string")
+      session
+        .request({ cmd: "send", surface, text: message.data, ...(message.paste ? { paste: true } : {}) })
+        .catch(failed);
+    else if (t === "size" && message.cols > 0 && message.rows > 0)
+      session.request({ cmd: "resize-surface", surface, cols: message.cols, rows: message.rows }).catch(failed);
+    else if (t === "say" && typeof message.text === "string")
+      session
+        .request({ cmd: "agent-session-prompt", surface, prompt_id: crypto.randomUUID(), text: message.text })
+        .catch(failed);
+    else if (t === "stop") session.request({ cmd: "agent-session-cancel", surface }).catch(failed);
+    else if (t === "answer")
+      session
+        .request({
+          cmd: "agent-session-permission",
+          surface,
+          permission_id: message.permission,
+          option_id: message.option,
+        })
+        .catch(failed);
+    else if (t === "shut") {
+      this.open.delete(surface);
+      session.close();
+    }
+  }
+  async #command({ id, cmd, args }) {
+    try {
+      await this.ready;
+      const body = allowedCommand(cmd, args);
+      if (!body) throw new Error("this command is not available on the web");
+      const data = await this.control.request(body);
+      await refresh();
+      this.push({ t: "done", id, data: { surface: data?.surface } });
+    } catch (error) {
+      this.push({ t: "done", id, error: error.message });
+    }
+  }
+  #attach(surface, onEvent) {
+    this.open.get(surface)?.close();
+    const session = new Session(onEvent, () => {
+      if (this.open.get(surface) !== session) return;
+      this.open.delete(surface);
+      this.push({ t: "ended", surface });
+    });
+    this.open.set(surface, session);
+    return session;
+  }
+  async #openTerminal({ surface, cols, rows }) {
+    const session = this.#attach(surface, (event) => {
+      if (event.event === "vt-state" || event.event === "resized")
+        this.push({ t: "vt", surface, replay: true, cols: event.cols, rows: event.rows, data: event.data });
+      else if (event.event === "output") this.push({ t: "vt", surface, data: event.data });
+      else if (event.event === "overflow" || event.event === "detached") session.close();
+    });
+    try {
+      await session.hello(this.device);
+      const size = cols > 0 && rows > 0 ? { cols, rows } : {};
+      await session.request({ cmd: "attach-surface", surface, replay_history_rows: 2000, ...size });
+    } catch (error) {
+      this.push({ t: "fail", surface, error: error.message });
+    }
+  }
+  async #openChat({ surface, before }) {
+    try {
+      const old = before ? this.open.get(surface) : null;
+      const session =
+        old ??
+        this.#attach(surface, (event) => {
+          if (event.event === "agent-session-record") this.push({ t: "record", surface, record: event.record });
+          else if (event.event === "agent-session-permission") this.push({ t: "ask", surface, request: event.request });
+          else if (event.event === "agent-session-changed") this.push({ t: "changed", surface, change: event.change });
+          else if (event.event === "agent-session-closed") session.close();
+        });
+      if (!old) await session.hello(this.device);
+      const page = await session.request({
+        cmd: "agent-session-attach",
+        surface,
+        limit: 500,
+        kinds: CHAT_KINDS,
+        ...(before ? { before_seq: before } : {}),
+      });
+      const { title, status, pendingPermissions } = page.session ?? {};
+      this.push({
+        t: "page",
+        surface,
+        older: Boolean(before),
+        events: page.events,
+        more: page.hasMore === true,
+        session: { title, status, pendingPermissions },
+      });
+    } catch (error) {
+      this.push({ t: "fail", surface, error: error.message });
+    }
+  }
+  close() {
+    for (const session of this.open.values()) session.close();
+    this.open.clear();
+    this.control.close();
+  }
+}
+
+const HEADERS = {
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+};
+
+async function file(pathname) {
+  const relative = normalize(decodeURIComponent(pathname === "/" ? "/mac.html" : pathname));
+  if (relative.includes("..") || relative.includes("\0")) return null;
+  const found = Bun.file(join(opts.dist, relative));
+  if (!(await found.exists())) return null;
+  const immutable = relative.startsWith("/assets/");
+  return new Response(found, {
+    headers: { ...HEADERS, "Cache-Control": immutable ? "private, max-age=31536000, immutable" : "no-cache" },
+  });
+}
+
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: Number(opts.port),
+  async fetch(request, self) {
+    const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
+    const login = request.headers.get("tailscale-user-login");
+    if (!admits({ login, origin: request.headers.get("origin"), upgrade }, access))
+      return new Response("This cmux belongs to another Tailscale account.\n", { status: 403 });
+    const { pathname } = new URL(request.url);
+    if (upgrade && pathname === "/session") {
+      const device = /iPhone/.test(request.headers.get("user-agent") ?? "") ? "iphone" : "browser";
+      return self.upgrade(request, { data: { device } }) ? undefined : new Response("upgrade failed", { status: 400 });
+    }
+    if (request.method !== "GET") return new Response("not allowed", { status: 405 });
+    return (await file(pathname).catch(() => null)) ?? new Response("not found", { status: 404 });
+  },
+  websocket: {
+    perMessageDeflate: true,
+    idleTimeout: 120,
+    maxPayloadLength: 1 << 20,
+    open(ws) {
+      const viewer = new Viewer(ws, ws.data.device);
+      ws.data.viewer = viewer;
+      viewers.add(viewer);
+      if (theme) viewer.push({ t: "theme", theme });
+      if (shared?.info) viewer.push({ t: "link", up: true, machine: shared.info.machine_name });
+      viewer.sync();
+      void watch();
+      queueRefresh();
+    },
+    message(ws, raw) {
+      try {
+        void ws.data.viewer
+          .receive(JSON.parse(raw))
+          .catch((error) => console.error("mac-bridge: message", error.message));
+      } catch {
+        ws.close(1003, "bad message");
+      }
+    },
+    close(ws) {
+      viewers.delete(ws.data.viewer);
+      ws.data.viewer.close();
+      if (!viewers.size) {
+        shared?.close();
+        shared = null;
+      }
+    },
+  },
+});
+console.log(`mac-bridge: http://127.0.0.1:${server.port}`);

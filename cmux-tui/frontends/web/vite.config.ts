@@ -8,4 +8,6 @@ export default defineConfig({
   // are a backlog to fix, so they report without failing the check yet.
   ...cmuxCheckConfig({ allowWarnings: true }),
   plugins: [react()],
+  // mac.html is the Mac web client (scripts/mac-bridge.mjs serves it); index.html the TUI's.
+  build: { rollupOptions: { input: ["index.html", "mac.html"] } },
 });
