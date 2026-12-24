@@ -1,7 +1,7 @@
 // sameJson (src/sameJson.ts, re-exported at src/agent-session/acpmux/sameJson.ts): tells a summary
 // acpmux sends again unchanged from a change, and replaces JSON.stringify equality checks.
 import { describe, expect, test } from "bun:test";
-import { sameJson } from "../src/sameJson";
+import { sameJson, sameJsonObjectsWithoutKey } from "../src/sameJson";
 import { sameJson as acpmuxSameJson } from "../src/agent-session/acpmux/sameJson";
 
 test("equal JSON values are the same whatever their key order", () => {
@@ -126,5 +126,18 @@ describe("sameJson zero-allocation structural equality", () => {
 
     expect(sameJson(a, b)).toBe(JSON.stringify(a) === JSON.stringify(b));
     expect(sameJson(a, c)).toBe(JSON.stringify(a) === JSON.stringify(c));
+  });
+
+  test("sameJsonObjectsWithoutKey ignores one top-level key and preserves JSON semantics on all others", () => {
+    expect(sameJsonObjectsWithoutKey({ a: 1, updatedAt: 10 }, { a: 1, updatedAt: 99 }, "updatedAt")).toBe(true);
+    expect(sameJsonObjectsWithoutKey({ a: 1, updatedAt: 10 }, { a: 2, updatedAt: 10 }, "updatedAt")).toBe(false);
+    expect(sameJsonObjectsWithoutKey({ a: 1, members: [1, 2] }, { a: 1 }, "members")).toBe(true);
+    expect(sameJsonObjectsWithoutKey({ a: 1 }, { a: 1, extra: 2 }, "members")).toBe(false);
+    expect(sameJsonObjectsWithoutKey({ a: 1 }, { a: 1, extra: undefined }, "members")).toBe(true);
+    expect(
+      sameJsonObjectsWithoutKey({ a: 1, nested: { members: 1 } }, { a: 1, nested: { members: 2 } }, "members"),
+    ).toBe(false);
+    expect(() => sameJsonObjectsWithoutKey({ a: 1 }, { a: 1, bad: 1n }, "members")).toThrow(TypeError);
+    expect(sameJsonObjectsWithoutKey({ a: 1, members: 1n }, { a: 1, members: 2n }, "members")).toBe(true);
   });
 });
