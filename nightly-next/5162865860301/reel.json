@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "build": "5162865860301",
+  "notes": "notes/5162865860301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88428,
+      "title": "perf(swift): eliminate main-hop-per-item, observation-scope, and per-call-formatter hitches",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88447,
+      "title": "tests: compare the omnibar's same address at rest and while editing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88431,
+      "title": "perf(swift): decouple Onboarding, MacScreen, MobileHost, Home, RemoteLayerPane + prune 4 dead test deps (wave 9)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88469,
+      "title": "perf(scripts): eliminate DerivedData find walk, plutil loop, and Perl shasum in reload.sh and dev signing scripts (wave 8)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88464,
+      "title": "ci(steps): Wave 22 — close ios-matrix-protocol Cargo graph and r2-upload transitive false-hit gaps",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88417,
+      "title": "test(layout reducer): time the sidebar stress in thread CPU time (swift test base red)",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88417/hv-e974bed58d00-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88435,
+      "title": "perf(cef): skip redundant double-GC during maintenance and prefer non-hidden targets",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88433,
+      "title": "perf(cef): cap chat renderer recycle growth ceiling and track low-water baseline",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88443,
+      "title": "perf(webviews): eliminate all 13 remaining JSON.stringify equality checks with shared zero-alloc sameJson",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88443/hv-bfd2a8e25d68-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88445,
+      "title": "perf(cmux-process,cmux-tui): add event-driven Child::wait_or_wake and park carrier tunnel hub owner",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88453,
+      "title": "perf(tests): accelerate test_cmux_next_route and test_car_guards via read-only caches and fork pool",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88454,
+      "title": "perf(cmux-next): accelerate check-device-glyph-surfaces, check-exemption-ratchet, check-no-swift-closed-history, and check-theme-scope (wave 12)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88440,
+      "title": "perf(macos): downsample image decodes via ImageIO, bound image caches, and offload inline avatar decode",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88457,
+      "title": "tests: the three-image Open Graph test gets the limit of the one-image test",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88430,
+      "title": "perf(swift): eliminate all 48 main-thread quiet-write observable invalidations",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88430/hv-ba57a3377dac-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88432,
+      "title": "perf(cmux-rd-host,cmux-hub-host): replace 20Hz pause/consent polling with Linux inotify and demand-driven socket waits",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88444,
+      "title": "perf(webviews): index omnibar actions, cache tab/history URLs, and pre-fold sources",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88444/hv-b6a70ae031c0-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88449,
+      "title": "perf(acpmux): bound remaining process-lifetime static lock and cache maps",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
