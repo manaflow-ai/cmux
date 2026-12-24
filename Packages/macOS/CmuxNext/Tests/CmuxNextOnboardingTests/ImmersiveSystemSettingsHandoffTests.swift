@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBrowserImport
 import CmuxNextPages
+import CmuxNextTestSupport
 import CoreGraphics
 @testable import CmuxNextOnboarding
 import Foundation
@@ -11,7 +12,7 @@ import Testing
 /// app, panel or permission alert steps the stage aside first (`OnboardingHandoffRouter`), the stage stays aside
 /// while the person is there, and comes back when they return; the other app's window lands on onboarding's display.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(1)), .closesItsWindows)
 struct ImmersiveSystemSettingsHandoffTests {
     private final class Presenter: OnboardingHandoffPresenter {
         var events: [String] = []

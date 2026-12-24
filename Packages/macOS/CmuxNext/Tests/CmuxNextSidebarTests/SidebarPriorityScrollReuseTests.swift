@@ -1,8 +1,9 @@
 import AppKit
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
-@MainActor @Suite struct SidebarPriorityScrollReuseTests {
+@MainActor @Suite(.closesItsWindows) struct SidebarPriorityScrollReuseTests {
     private static func makeEntries(_ count: Int) -> [SidebarPriorityEntry] {
         let now = Date()
         return (0..<count).map { index in

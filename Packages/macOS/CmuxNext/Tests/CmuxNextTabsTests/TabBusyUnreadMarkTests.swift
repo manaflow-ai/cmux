@@ -9,7 +9,7 @@ import Testing
 /// to combine + the spacing is off". A busy tab with unread output draws one mark in the status slot, not the
 /// unread dot with the spinner squeezed in beside it; when the work ends the dot takes that same slot, so the
 /// title's end never moves.
-@MainActor @Suite(.serialized) struct TabBusyUnreadMarkTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct TabBusyUnreadMarkTests {
     private static let id = TabID("busy-unread")
 
     private static func item(busy: Bool, unread: Bool = true) -> TabItem {

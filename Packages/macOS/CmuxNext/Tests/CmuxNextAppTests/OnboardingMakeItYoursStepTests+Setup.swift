@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextPages
 @testable import CmuxNextSettings
 @testable import CmuxNextOnboarding
+import CmuxNextTestSupport
 import Foundation
 import Testing
 

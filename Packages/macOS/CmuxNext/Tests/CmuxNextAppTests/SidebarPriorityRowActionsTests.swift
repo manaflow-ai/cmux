@@ -7,6 +7,7 @@ import CmuxNextFocus
 import CmuxNextDesign
 import CmuxNextPalette
 import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -15,6 +16,7 @@ import Testing
 /// palette run them through the registry on the row's chat (`agent-chat:<session id>`), and each
 /// writes the same mark the hover button wrote before it was an action; the archive is Archive Chat.
 @MainActor
+@Suite(.closesItsWindows)
 struct SidebarPriorityRowActionsTests {
     enum Row: String, CaseIterable, Sendable {
         case markRead, togglePin, snooze, archive
@@ -253,6 +255,7 @@ struct SidebarPriorityRowActionsTests {
         let fixture = Fixture(bind: false)
         let center = CmuxToastCenter()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
         window.isReleasedWhenClosed = false
         let actions = SidebarPriorityRowActions(chats: fixture.chats, toastWindow: { window }, toasts: center)
         actions.bind(into: fixture.registry)

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// Both update-card popovers (`.updatedNotes` on the "cmux Updated!" card and `.ready` on the
@@ -10,7 +11,7 @@ import Testing
 /// materialized at configure/launch time, and that both materialize lazily on hover or explicit
 /// open and open as soon as their page measures.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .closesItsWindows)
 struct UpdatePopoverLazyLoadTests {
     final class SpyIsland: SidebarSurfaceIsland {
         let kind: SidebarUpdateSurfaceKind

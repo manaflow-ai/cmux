@@ -3,13 +3,14 @@ import CmuxNextAgentPane
 @testable import CmuxNextApps
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
 
 /// Session Info app sections on the agent page: `cmux.apps.panels.*` forwards to the app
 /// supervisor, and a closed page ends its mounts.
-@MainActor @Suite struct AppsPanelsPageProviderTests {
+@MainActor @Suite(.closesItsWindows) struct AppsPanelsPageProviderTests {
     private static let page = PageCallContext(page: PageDescriptor.agent.id)
     private static let click = PageCallContext(page: PageDescriptor.agent.id, userGesture: true, gestureEvent: 1)
 
