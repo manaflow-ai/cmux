@@ -312,19 +312,41 @@ def modern_bash() -> str:
 
 def check_syntax(files: list[str], bash: str, workers: int | None = None) -> list[tuple[str, str]]:
     """Run `bash -n` on FILES in parallel, returning (file, stderr) for each failing file in input order."""
+    if not files:
+        return []
+
     def parse_one(f: str) -> tuple[str, str] | None:
         r = _run_bounded([bash, "-n", f])
         if r.returncode != 0:
             return (f, r.stderr)
         return None
 
-    n = min(_worker_count(workers), max(1, len(files)))
+    def parse_batch(batch: list[str]) -> list[tuple[str, str]]:
+        if len(batch) == 1 or any(f.startswith("-") for f in batch):
+            return [item for item in (parse_one(f) for f in batch) if item is not None]
+        r = _run_bounded(
+            [
+                bash,
+                "-c",
+                'for f in "$@"; do "$0" -n "$f" || exit 1; done; printf __CMUX_BASH_BATCH_OK__',
+                bash,
+                *batch,
+            ],
+            timeout=120,
+        )
+        if r.returncode == 0 and r.stdout == "__CMUX_BASH_BATCH_OK__":
+            return []
+        return [item for item in (parse_one(f) for f in batch) if item is not None]
+
+    batch_size = 24
+    batches = [files[i : i + batch_size] for i in range(0, len(files), batch_size)]
+    n = min(_worker_count(workers), len(batches))
     if n <= 1:
-        results = [parse_one(f) for f in files]
+        nested = [parse_batch(b) for b in batches]
     else:
         with ThreadPoolExecutor(max_workers=n) as pool:
-            results = list(pool.map(parse_one, files))
-    return [item for item in results if item is not None]
+            nested = list(pool.map(parse_batch, batches))
+    return [item for part in nested for item in part]
 
 
 def _scan_bodies_chunk(files: list[str]) -> list[tuple[str, list[tuple[int, str]]]]:
@@ -353,6 +375,7 @@ def _collect_candidates(files: list[str], workers: int | None = None) -> list[tu
         and n_workers >= 2
         and sys.platform != "win32"
         and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
         and getattr(sys.modules.get(__name__), "_scan_bodies_chunk", None) is _scan_bodies_chunk
     ):
         chunk_size = max(32, (len(files) + n_workers * 4 - 1) // (n_workers * 4))
@@ -363,15 +386,24 @@ def _collect_candidates(files: list[str], workers: int | None = None) -> list[tu
             try:
                 batches = pool.map(_scan_bodies_chunk, chunks)
                 pool.close()
-                pool.join()
+                pool.join()  # bounded: pool closed after all chunks finished
             except BaseException:
                 pool.terminate()
-                pool.join()
+                pool.join()  # bounded: pool workers terminated above
                 raise
             return [item for batch in batches for item in batch]
         except (OSError, ValueError):
             return _scan_bodies_chunk(files)
     return _scan_bodies_chunk(files)
+
+
+def _same_bash_binary(bash: str, modern: str) -> bool:
+    if not modern:
+        return False
+    try:
+        return os.path.realpath(bash) == os.path.realpath(modern)
+    except OSError:
+        return False
 
 
 def check(
@@ -382,6 +414,8 @@ def check(
     *,
     _candidates: list[tuple[str, list[tuple[int, str]]]] | None = None,
 ) -> list[str]:
+    if _same_bash_binary(bash, modern):
+        return []
     candidates = _collect_candidates(files, workers=workers) if _candidates is None else _candidates
     if not candidates:
         return []
@@ -484,13 +518,17 @@ def main(argv: list[str]) -> int:
     failed = 0
     modern = modern_bash() if a.modern is None else a.modern
     if a.check_syntax:
-        # Collect $(...) candidates in a fork pool while single-threaded before launching threads.
-        candidates = _collect_candidates(files, workers=a.jobs)
-        with ThreadPoolExecutor(max_workers=2) as top_pool:
-            syn_fut = top_pool.submit(check_syntax, files, a.bash, a.jobs)
-            com_fut = top_pool.submit(check, files, a.bash, modern, a.jobs, _candidates=candidates)
-            syntax_bad = syn_fut.result()
-            found = com_fut.result()
+        if _same_bash_binary(a.bash, modern):
+            syntax_bad = check_syntax(files, a.bash, a.jobs)
+            found = []
+        else:
+            # Collect $(...) candidates in a fork pool while single-threaded before launching threads.
+            candidates = _collect_candidates(files, workers=a.jobs)
+            with ThreadPoolExecutor(max_workers=2) as top_pool:
+                syn_fut = top_pool.submit(check_syntax, files, a.bash, a.jobs)
+                com_fut = top_pool.submit(check, files, a.bash, modern, a.jobs, _candidates=candidates)
+                syntax_bad = syn_fut.result()
+                found = com_fut.result()
         for f, stderr in syntax_bad:
             if stderr:
                 sys.stderr.write(stderr)

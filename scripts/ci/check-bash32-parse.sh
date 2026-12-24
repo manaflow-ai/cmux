@@ -82,7 +82,11 @@ if [ "$every" = 0 ]; then
       else find scripts/ci -type f -name '*.sh' -print; fi
       # Scripts that scripts/ci calls by path (for example scripts/verify-app-bundle-channel-metadata.sh from
       # notarize-nightly-dmg.sh).
-      grep -rhoE 'scripts/[A-Za-z0-9_./-]+\.sh' scripts/ci || true
+      if command -v rg >/dev/null 2>&1; then
+        rg --no-config --no-ignore --hidden --no-filename -o -e 'scripts/[A-Za-z0-9_./-]+\.sh' -- scripts/ci || true
+      else
+        grep -rhoE 'scripts/[A-Za-z0-9_./-]+\.sh' scripts/ci || true
+      fi
     fi
     # scripts/measure runs on fleet Macs under /bin/bash 3.2 too (cmux-ci steps).
     if [ -d scripts/measure ]; then
@@ -102,12 +106,24 @@ fi
 
 # On disk (a workflow can name a script only another branch has, and a sparse checkout leaves some out; the step
 # that runs it fails on its own) and not marked as never run under macOS /bin/bash.
-: >"$work/present"
-: >"$work/missing"
-while IFS= read -r script; do
-  if [ -z "$script" ]; then continue; fi
-  if [ -f "$script" ]; then printf '%s\n' "$script" >>"$work/present"; else printf '%s\n' "$script" >>"$work/missing"; fi
-done <"$work/scripts"
+python3 -I -c '
+import os, sys
+src, dst_present, dst_missing = sys.argv[1], sys.argv[2], sys.argv[3]
+present, missing = [], []
+with open(src, encoding="utf-8") as fh:
+    for raw in fh:
+        s = raw.rstrip("\n")
+        if not s:
+            continue
+        if os.path.isfile(s):
+            present.append(s + "\n")
+        else:
+            missing.append(s + "\n")
+with open(dst_present, "w", encoding="utf-8") as fh:
+    fh.writelines(present)
+with open(dst_missing, "w", encoding="utf-8") as fh:
+    fh.writelines(missing)
+' "$work/scripts" "$work/present" "$work/missing"
 
 # Keep the sparse-checkout check above against the real worktree. The ci-stable artifact can overwrite a tracked
 # script after checkout (cmux#80859), so read skip markers, syntax and bash 4 features from one private index copy.

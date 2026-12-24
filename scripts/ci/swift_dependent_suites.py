@@ -38,6 +38,10 @@ MEMBER = re.compile(
 RARE_MEMBER_FILES = 12
 MIN_MEMBER_NAME = 5
 SUITE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Single-pass tokenizers equivalent to `\b(seed1|...)\b` (seeds/harness are `[A-Z][A-Za-z0-9_]*`) and
+# `\.(member1|...)\b` (members are `[A-Za-z_][A-Za-z0-9_]*`): Unicode `\w` preserves exact `\b` boundaries.
+_TYPE_TOKEN = re.compile(r"\b[A-Z]\w*")
+_DOT_TOKEN = re.compile(r"\.([A-Za-z_]\w*)")
 
 
 def top_level_types(text: str) -> tuple[set[str], set[str]]:
@@ -106,32 +110,29 @@ def dependent_suites(root: Path, graph: dict, changed: list[str], tests: set[str
     seeds |= package_declares(root, extended - seeds)
     if not seeds and not members:
         return []
-    files: list[tuple[Path, str, set[str]]] = []
+    files: list[tuple[Path, set[str], set[str], set[str]]] = []
+    callers: dict[str, int] = {}
     for target in sorted(tests):
         entry = graph["targets"].get(target, {})
         if not entry.get("path") or entry.get("kind") != "test":
             continue
         for source in sorted((root / entry["path"]).rglob("*.swift")):
             body = _swift_text(source)
-            if body is not None:
-                files.append((source, body, top_level_types(body)[0]))
+            if body is None:
+                continue
+            declared = top_level_types(body)[0]
+            type_tokens = set(_TYPE_TOKEN.findall(body)) if seeds else set()
+            called_members = (set(_DOT_TOKEN.findall(body)) & members) if members else set()
+            for member in called_members:
+                callers[member] = callers.get(member, 0) + 1
+            files.append((source, declared, type_tokens, called_members))
 
-    def words(names: set[str]) -> re.Pattern[str] | None:
-        return re.compile(r"\b(" + "|".join(sorted(names, key=len, reverse=True)) + r")\b") if names else None
-
-    type_word = words(seeds)
-    member_call = re.compile(r"\.(" + "|".join(sorted(members, key=len, reverse=True)) + r")\b") if members else None
-    calls = {source: set(member_call.findall(body)) if member_call else set() for source, body, _ in files}
-    callers: dict[str, int] = {}
-    for found in calls.values():
-        for member in found:
-            callers[member] = callers.get(member, 0) + 1
     rare = {member for member, count in callers.items() if count <= RARE_MEMBER_FILES}
     direct: list[tuple[int, Path, set[str]]] = []
     harness: set[str] = set()
-    for source, body, declared in files:
-        types = (set(type_word.findall(body)) - declared) if type_word else set()
-        called = calls[source] & rare
+    for source, declared, type_tokens, called_members in files:
+        types = ((type_tokens & seeds) - declared) if seeds else set()
+        called = called_members & rare
         if types or called:
             direct.append((3 * len(called) + len(types), source, declared))
         if types:
@@ -139,10 +140,9 @@ def dependent_suites(root: Path, graph: dict, changed: list[str], tests: set[str
     harness -= seeds
     near = {source for _, source, _ in direct}
     second: list[tuple[int, Path, set[str]]] = []
-    harness_word = words(harness)
-    if harness_word:
-        for source, body, declared in files:
-            if source not in near and (hits := set(harness_word.findall(body)) - declared):
+    if harness:
+        for source, declared, type_tokens, _ in files:
+            if source not in near and (hits := (type_tokens & harness) - declared):
                 second.append((len(hits), source, declared))
     ordered: list[str] = []
     for _, source, declared in (sorted(direct, key=lambda row: (-row[0], str(row[1])))

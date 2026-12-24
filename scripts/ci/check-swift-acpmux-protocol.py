@@ -28,7 +28,10 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -292,6 +295,76 @@ def generated_policy(root: Path) -> str:
     return module.render(json.loads(policy.read_text()))
 
 
+
+def _iter_swift_paths(top: Path) -> list[Path]:
+    """Sorted `.swift` files under `top` using symlink-safe `os.scandir`."""
+    if not top.is_dir():
+        return []
+    found: list[Path] = []
+    stack = [str(top)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if not entry.is_symlink():
+                            stack.append(entry.path)
+                    elif name.endswith(".swift"):
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
+    found.sort()
+    return found
+
+
+def _swift_candidates(top: Path, needles: tuple[str, ...], needles_b: tuple[bytes, ...]) -> list[Path]:
+    """Sorted `.swift` files under `top` containing at least one fixed literal in `needles`."""
+    if not top.is_dir():
+        return []
+    if shutil.which("rg") is not None:
+        cmd = [
+            "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
+            "-a", "-l", "-F", "-0", "-g", "*.swift",
+        ]
+        for needle in needles:
+            cmd.extend(["-e", needle])
+        cmd.extend(["--", "."])
+        try:
+            res = subprocess.run(cmd, cwd=str(top), capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            res = None
+        if res is not None and res.returncode in (0, 1):
+            found: list[Path] = []
+            for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+                if not raw_rel:
+                    continue
+                rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+                found.append(top / rel)
+            found.sort()
+            return found
+    out: list[Path] = []
+    for p in _iter_swift_paths(top):
+        try:
+            raw_b = p.read_bytes()
+        except OSError:
+            continue
+        for nb in needles_b:
+            if nb in raw_b:
+                out.append(p)
+                break
+    return out
+
 def check(root: Path) -> list[str]:
     protocol = Protocol(root / PROTOCOL)
     allowed = load_allowlist(root / ALLOWLIST)
@@ -304,7 +377,11 @@ def check(root: Path) -> list[str]:
             problems.append(f"{where}: '{name}' is not in {PROTOCOL}")
 
     # 1. Method-shaped literals anywhere in the app's sources.
-    for path in sorted((root / SOURCES).rglob("*.swift")):
+    for path in _swift_candidates(
+        root / SOURCES,
+        ('"_acpmux/', '"session/', '"acp.', '"trigger/'),
+        (b'"_acpmux/', b'"session/', b'"acp.', b'"trigger/'),
+    ):
         raw = path.read_text(errors="ignore")
         # Stripping comments only removes text, so a file with no method-shaped literal has none after it:
         # skip the character scan of strip_comments for the ~99% of files that have none.
@@ -349,7 +426,11 @@ def check(root: Path) -> list[str]:
             for key in keys:
                 if key not in meta_keys:
                     unknown(f"_meta.acpmux#{key}", f"AcpmuxPaneMethods.knownParams[{method}]")
-        for path in sorted((root / PANE).rglob("*.swift")):
+        for path in _swift_candidates(
+            root / PANE,
+            ("acpmux[", "setAcpmuxMeta(", "setDecision(", "/*"),
+            (b"acpmux[", b"setAcpmuxMeta(", b"setDecision(", b"/*"),
+        ):
             raw = path.read_text(errors="ignore")
             if (
                 "acpmux[" not in raw

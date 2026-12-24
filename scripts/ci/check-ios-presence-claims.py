@@ -20,7 +20,10 @@ screens: "despite my mac being connected". A line that truly knows (a state the 
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,6 +39,7 @@ SKIP_PARTS = (
     "/Tests/", "/UITests/", "Tests.swift", "/tests/", "_tests.rs", "/.build/", "/target/",
     "Mock", "Preview", "Gallery",
 )
+_PRUNE_DIRS = frozenset(("Tests", "UITests", "tests", ".build", "target"))
 
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 # "<Mac|Macs|\(name)> is/are asleep" (also 's / ’s). Other subjects pass.
@@ -53,6 +57,8 @@ def in_scope(path: str) -> bool:
 def findings_for(path: str, lines: list[str]) -> list[tuple[str, int, str]]:
     found = []
     for i, line in enumerate(lines):
+        if "asleep" not in line.lower():
+            continue
         if COMMENT.match(line):
             continue
         if not any(CLAIM.search(s) for s in STRING.findall(line)):
@@ -63,13 +69,94 @@ def findings_for(path: str, lines: list[str]) -> list[tuple[str, int, str]]:
     return found
 
 
+def _rg_candidates(root_path: Path) -> list[Path] | None:
+    if shutil.which("rg") is None or not root_path.is_dir():
+        return None
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "-a", "-l", "-F", "-i", "-0",
+        "-g", "*.swift", "-g", "*.xcstrings", "-g", "*.strings", "-g", "*.rs",
+        "-g", "!Tests/**", "-g", "!**/Tests/**",
+        "-g", "!UITests/**", "-g", "!**/UITests/**",
+        "-g", "!tests/**", "-g", "!**/tests/**",
+        "-g", "!.build/**", "-g", "!**/.build/**",
+        "-g", "!target/**", "-g", "!**/target/**",
+        "-e", "asleep",
+        "--", str(root_path),
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, timeout=30, env=dict(os.environ, LC_ALL="C"))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    paths: list[Path] = []
+    for raw_p in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_p:
+            continue
+        p = Path(raw_p)
+        if in_scope(p.as_posix()):
+            paths.append(p)
+    paths.sort()
+    return paths
+
+
+def _walk_candidates(root_path: Path) -> list[Path]:
+    if not root_path.is_dir():
+        return []
+    paths: list[Path] = []
+    stack = [str(root_path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if name not in _PRUNE_DIRS and not entry.is_symlink():
+                            stack.append(entry.path)
+                    elif name.endswith(SUFFIXES):
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        p = Path(entry.path)
+                        if in_scope(p.as_posix()):
+                            paths.append(p)
+        except OSError:
+            continue
+    paths.sort()
+    return paths
+
+
 def scan(roots: list[str]) -> list[tuple[str, int, str]]:
-    found = []
+    found: list[tuple[str, int, str]] = []
     for root in roots:
-        for p in sorted(q for q in Path(root).rglob("*") if q.is_file()):
+        root_path = Path(root)
+        if not root_path.exists():
+            continue
+        if root_path.is_file():
+            candidates = [root_path] if in_scope(root_path.as_posix()) else []
+        else:
+            candidates = _rg_candidates(root_path)
+            if candidates is None:
+                candidates = _walk_candidates(root_path)
+        for p in candidates:
+            try:
+                raw_b = p.read_bytes()
+            except OSError:
+                continue
+            if b"asleep" not in raw_b.lower():
+                continue
             rel = p.as_posix()
-            if in_scope(rel):
-                found += findings_for(rel, p.read_text(encoding="utf-8", errors="replace").splitlines())
+            text = raw_b.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            found += findings_for(rel, text.splitlines())
     return found
 
 

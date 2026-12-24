@@ -179,11 +179,21 @@ class Repo:
         tracked = {p for p in out.decode("utf-8", "replace").split("\0") if p}
         dirs, py_dirs = {""}, {""}
         for path in tracked:
-            parts = path.split("/")
-            for n in range(1, len(parts)):
-                dirs.add("/".join(parts[:n]))
-                if path.endswith(".py"):
-                    py_dirs.add("/".join(parts[:n]))
+            slash = path.rfind("/")
+            if slash > 0:
+                d = path[:slash]
+                if d not in dirs:
+                    cur = d
+                    while cur and cur not in dirs:
+                        dirs.add(cur)
+                        s = cur.rfind("/")
+                        cur = cur[:s] if s > 0 else ""
+                if path.endswith(".py") and d not in py_dirs:
+                    cur = d
+                    while cur and cur not in py_dirs:
+                        py_dirs.add(cur)
+                        s = cur.rfind("/")
+                        cur = cur[:s] if s > 0 else ""
         return cls(root.resolve(), tracked, dirs, py_dirs)
 
     def rel(self, absolute: str) -> str | None:
@@ -1417,11 +1427,35 @@ def go_eval(expression: str, consts: dict[str, str]) -> str | None:
 
 
 # --------------------------------------------------------------------------------------------- workflows
+_YAML_CACHE: dict[str, tuple[int, int, int, int, object]] = {}
+_YAML_CACHE_MAX = 512
+
+
 def load_yaml(path: Path):
     import yaml  # noqa: PLC0415 - the one dependency; CI installs PyYAML
 
+    key = str(path)
+    try:
+        st = os.stat(key)
+    except OSError:
+        st = None
+    if st is not None:
+        cached = _YAML_CACHE.get(key)
+        if (
+            cached is not None
+            and cached[0] == st.st_dev
+            and cached[1] == st.st_ino
+            and cached[2] == st.st_mtime_ns
+            and cached[3] == st.st_size
+        ):
+            return cached[4]
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+    doc = yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+    if st is not None:
+        if len(_YAML_CACHE) >= _YAML_CACHE_MAX:
+            _YAML_CACHE.clear()
+        _YAML_CACHE[key] = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, doc)
+    return doc
 
 
 def mapping(value) -> dict:

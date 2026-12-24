@@ -25,10 +25,13 @@ Two kinds of push filter are listed, not failed:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,44 +98,126 @@ def run_scripts(walker: "w.Walker", repo: "w.Repo", run: str, cwd: str, env: dic
     return list(dict.fromkeys(found))
 
 
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all slices finished
+
+
+_WF_REPO: "w.Repo | None" = None
+_WF_LIST: list[Path] = []
+
+
+def _scan_workflow_one(repo: "w.Repo", walker: "w.Walker", workflow: Path) -> tuple[int, list[dict], list[dict]]:
+    try:
+        raw_b = workflow.read_bytes()
+    except OSError:
+        return 0, [], []
+    if rb"\x" not in raw_b and rb"\u" not in raw_b and (b"push" not in raw_b or b"paths" not in raw_b):
+        return 0, [], []
+    name = repo.rel(str(workflow)) or workflow.name
+    try:
+        document = w.load_yaml(workflow)
+    except Exception:  # noqa: BLE001 - an unreadable workflow is the YAML lint's to report
+        return 0, [], []
+    filtered = w.filtered_events(document)
+    if "push" not in filtered:
+        return 0, [], []
+    kind, patterns = filtered["push"]
+    runs: dict[str, str] = {}
+    for run, workdir, env in w.steps_for(repo, document, "push", unknown=walker.note_unknown):
+        if "$" in workdir:
+            continue
+        cwd = repo.abs(os.path.normpath(workdir)) if workdir and workdir != "." else str(repo.root)
+        try:
+            run = gh_expressions.EXPRESSION.sub("$__EXPR", run)
+        except gh_expressions.Unterminated:
+            continue
+        for script in run_scripts(walker, repo, run, cwd, env):
+            runs.setdefault(script, "run")
+    for action in local_actions(document):
+        for leaf in ("action.yml", "action.yaml"):
+            if repo.is_file(f"{action}/{leaf}"):
+                runs.setdefault(f"{action}/{leaf}", "uses")
+    wf_gaps: list[dict] = []
+    wf_listed: list[dict] = []
+    for path, how in sorted(runs.items()):
+        if not w.admits(kind, patterns, path):
+            reason = listed_reason(name, patterns)
+            (wf_listed if reason else wf_gaps).append({"workflow": name, "path": path, "how": how,
+                                                       **({"listed": reason} if reason else {})})
+    return 1, wf_gaps, wf_listed
+
+
+def _scan_workflow_slice(bounds: tuple[int, int]) -> tuple[int, list[dict], list[dict]]:
+    start, end = bounds
+    repo = _WF_REPO
+    assert repo is not None
+    walker = w.Walker(repo)
+    workflows = _WF_LIST
+    checked = 0
+    gaps: list[dict] = []
+    listed: list[dict] = []
+    for i in range(start, end):
+        c, g, l_items = _scan_workflow_one(repo, walker, workflows[i])
+        checked += c
+        if g:
+            gaps.extend(g)
+        if l_items:
+            listed.extend(l_items)
+    return checked, gaps, listed
+
+
 def find_gaps(root: Path) -> tuple[list[dict], int, list[dict]]:
     repo = w.Repo.load(root)
-    walker = w.Walker(repo)
+    directory = repo.root / ".github/workflows"
+    workflows = sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+    if not workflows:
+        return [], 0, []
     gaps: list[dict] = []
     listed: list[dict] = []
     checked = 0
-    directory = repo.root / ".github/workflows"
-    for workflow in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")]):
-        name = repo.rel(str(workflow)) or workflow.name
-        try:
-            document = w.load_yaml(workflow)
-        except Exception:  # noqa: BLE001 - an unreadable workflow is the YAML lint's to report
-            continue
-        filtered = w.filtered_events(document)
-        if "push" not in filtered:
-            continue
-        kind, patterns = filtered["push"]
-        checked += 1
-        runs: dict[str, str] = {}
-        for run, workdir, env in w.steps_for(repo, document, "push", unknown=walker.note_unknown):
-            if "$" in workdir:
-                continue
-            cwd = repo.abs(os.path.normpath(workdir)) if workdir and workdir != "." else str(repo.root)
+    global _WF_REPO, _WF_LIST
+    prev_repo = _WF_REPO
+    prev_list = _WF_LIST
+    _WF_REPO = repo
+    _WF_LIST = workflows
+    try:
+        n_items = len(workflows)
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            n_items >= 16
+            and workers >= 2
+            and sys.platform != "win32"
+            and threading.active_count() == 1
+            and not multiprocessing.current_process().daemon
+            and getattr(sys.modules.get(__name__), "_scan_workflow_slice", None) is _scan_workflow_slice
+        ):
+            chunk_size = max(4, (n_items + workers * 2 - 1) // (workers * 2))
+            slices = [(i, min(i + chunk_size, n_items)) for i in range(0, n_items, chunk_size)]
             try:
-                run = gh_expressions.EXPRESSION.sub("$__EXPR", run)
-            except gh_expressions.Unterminated:
-                continue
-            for script in run_scripts(walker, repo, run, cwd, env):
-                runs.setdefault(script, "run")
-        for action in local_actions(document):
-            for leaf in ("action.yml", "action.yaml"):
-                if repo.is_file(f"{action}/{leaf}"):
-                    runs.setdefault(f"{action}/{leaf}", "uses")
-        for path, how in sorted(runs.items()):
-            if not w.admits(kind, patterns, path):
-                reason = listed_reason(name, patterns)
-                (listed if reason else gaps).append({"workflow": name, "path": path, "how": how,
-                                                     **({"listed": reason} if reason else {})})
+                with _managed_fork_pool(workers) as pool:
+                    for c, g, l_items in pool.map(_scan_workflow_slice, slices):
+                        checked += c
+                        if g:
+                            gaps.extend(g)
+                        if l_items:
+                            listed.extend(l_items)
+                return gaps, checked, listed
+            except (OSError, ValueError):
+                pass
+        checked, gaps, listed = _scan_workflow_slice((0, n_items))
+    finally:
+        _WF_REPO = prev_repo
+        _WF_LIST = prev_list
     return gaps, checked, listed
 
 
