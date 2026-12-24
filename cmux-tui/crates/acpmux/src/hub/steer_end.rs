@@ -129,7 +129,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         super::prompt_sender::for_chief(&mut params);
     }
     let wire = if steer {
-        session.read_meta(|m| steer_wire(m.agent_info.as_ref()))
+        session.read_meta(|m| steer_wire(m.agent_info.as_deref()))
     } else {
         SteerWire::Prompt
     };
@@ -139,7 +139,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     let extension_steer = matches!(wire, SteerWire::Extension | SteerWire::OpenCode);
     let mut ended = session.steer_end.subscribe();
     let handoff_steer = child.translator.is_none()
-        && session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref()));
+        && session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_deref()));
     let handoff_slot = HandoffSlot::new(session, turn_id);
     // Before transport handoff, an ordinary completion belongs only to prompts the old
     // turn actually received. An unsent steer must take the existing no-turn fallback.
@@ -407,7 +407,7 @@ impl Hub {
         // daemon may have different agent metadata, so retain this
         // wire's receipt requirement alongside the request.
         let requires_read =
-            session.read_meta(|m| steer_wire(m.agent_info.as_ref()) == SteerWire::OpenCode);
+            session.read_meta(|m| steer_wire(m.agent_info.as_deref()) == SteerWire::OpenCode);
         crate::no_panic::JsonExt::set(&mut msg, "requiresSteerRead", json!(requires_read));
         // Into this turn or nowhere: a restart that finds it unread does not run it next
         // (`unread_steer.rs`).
@@ -636,7 +636,7 @@ impl Hub {
         let release_on_write = delivery.is_some()
             && child.confirms_input()
             && (child.runs_claude_translator()
-                || session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref())));
+                || session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_deref())));
         let answer = agent_prompt_hook(
             session,
             &child,
@@ -776,7 +776,7 @@ impl Hub {
                         || inbox_notice
                         || session.read_meta(|m| {
                             matches!(
-                                steer_wire(m.agent_info.as_ref()),
+                                steer_wire(m.agent_info.as_deref()),
                                 SteerWire::Extension | SteerWire::OpenCode
                             )
                         })

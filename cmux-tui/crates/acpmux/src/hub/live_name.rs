@@ -23,7 +23,7 @@ impl Hub {
     pub(super) fn rename_live_claude(&self, session: &Arc<Session>) {
         let claude = {
             let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            !meta.remote_origin && crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
+            !meta.remote_origin && crate::claude_stdio::steers_by_info(meta.agent_info.as_deref())
         };
         if !claude {
             return;

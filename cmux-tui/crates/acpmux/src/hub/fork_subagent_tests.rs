@@ -232,8 +232,11 @@ fn a_mode_the_harness_does_not_list_is_refused_naming_those_it_does() {
         "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2
     }))
     .unwrap();
-    meta.modes = Some(json!({"currentModeId": "default", "availableModes": [
-        {"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]}));
+    meta.modes = Some(
+        json!({"currentModeId": "default", "availableModes": [
+        {"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]})
+        .into(),
+    );
     assert!(check_mode(&meta, "plan").is_ok());
     let e = check_mode(&meta, "yolo").unwrap_err();
     assert!(e.message.contains("default, plan"), "{}", e.message);

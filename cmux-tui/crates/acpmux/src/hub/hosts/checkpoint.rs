@@ -546,7 +546,7 @@ impl Hub {
             own: meta.agent_session_id.clone(),
             roots: meta.retired_agent_session_ids.clone(),
             remote_claude: self.remote_claude(session),
-            requires_steer_read: super::super::steer_end::steer_wire(meta.agent_info.as_ref())
+            requires_steer_read: super::super::steer_end::steer_wire(meta.agent_info.as_deref())
                 == super::super::steer_end::SteerWire::OpenCode,
             sandbox_profile: super::super::remote_sandbox::profile_id(),
             env_policy: crate::agent::REMOTE_ENV_POLICY_ID.to_owned(),

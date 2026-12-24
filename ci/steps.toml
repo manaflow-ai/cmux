@@ -6166,6 +6166,8 @@ inputs = [
   "cmux-tui/crates/cmux-cloud-wire/**",
   "cmux-tui/crates/cmux-deadline/**",
   "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-embed/**",
+  "cmux-tui/crates/cmux-embed-macros/**",
   "cmux-tui/crates/cmux-fault/**",
   "cmux-tui/crates/cmux-hop-relay/**",
   "cmux-tui/crates/cmux-json/**",

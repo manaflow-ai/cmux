@@ -152,7 +152,7 @@ fn the_model_is_the_harness_report_before_the_request() {
     assert_eq!(meta_model(&meta), None);
     meta.model_request = Some("opus".into());
     assert_eq!(meta_model(&meta), None);
-    meta.models = Some(json!({"currentModelId": "claude-opus-5-5"}));
+    meta.models = Some(json!({"currentModelId": "claude-opus-5-5"}).into());
     assert_eq!(meta_model(&meta).as_deref(), Some("claude-opus-5-5"));
     // Switched to an alias after starting: the old id is not named.
     meta.model_request = Some("claude-opus-5-5".into());

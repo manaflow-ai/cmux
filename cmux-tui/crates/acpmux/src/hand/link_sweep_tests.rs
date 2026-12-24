@@ -68,3 +68,76 @@ fn sleep_watch_ignores_keepalive_cadence_and_detects_suspend_gap() {
     let resumed = watch.check_at(wall2.saturating_add(55_000), t3);
     assert!(resumed.is_some(), "wall-ahead-of-monotonic gap >= 10 s must trigger resume");
 }
+
+fn test_hand_config() -> Arc<HandConfig> {
+    Arc::new(HandConfig {
+        api: "https://example.invalid".into(),
+        hand: "hand_test".into(),
+        key: "secret".into(),
+        profile: super::super::config::Profile::Mac,
+        roots: Vec::new(),
+        allow: Vec::new(),
+        agent_policy: "ask".into(),
+    })
+}
+
+/// Unsent `res` and `approve` replies are stashed in `pending_out` outside the bounded channel
+/// so a full outbound event queue can never drop them across a wake/reconnect.
+#[test]
+fn stash_reply_preserves_res_and_approve_and_ignores_events() {
+    let mut pending = None;
+    stash_reply(&mut pending, json!({ "t": "event", "session": "s1", "seq": 1 }));
+    assert!(pending.is_none(), "event frames should not be stashed in pending_out");
+
+    let res = json!({ "t": "res", "id": "r1", "ok": true, "value": {} });
+    stash_reply(&mut pending, res.clone());
+    assert_eq!(pending, Some(res));
+
+    pending = None;
+    let approve = json!({ "t": "approve", "id": "a1", "req": "r2", "summary": {} });
+    stash_reply(&mut pending, approve.clone());
+    assert_eq!(pending, Some(approve));
+}
+
+/// Draining ready incoming frames on wake delivers a buffered `approval` even when preceded by
+/// a `pong` (or when another `select!` branch detected the suspend jump), then returns `Resumed`.
+#[test]
+fn drain_ready_incoming_dispatches_approval_behind_pong_before_resume() {
+    let cfg = test_hand_config();
+    let agents = Agents::default();
+    let (out_tx, _out_rx) = mpsc::channel(1);
+    let approvals: Approvals = Arc::default();
+    let (tx, mut rx) = oneshot::channel();
+    approvals.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert("a1".into(), tx);
+    let mut last_pong = tokio::time::Instant::now();
+
+    let approval =
+        Ws::Text(json!({ "t": "approval", "id": "a1", "allow": true }).to_string().into());
+    let mut source = futures_util::stream::iter([Ok(Ws::Text("pong".into())), Ok(approval)])
+        .chain(futures_util::stream::pending());
+    let incoming =
+        IncomingCtx { cfg: &cfg, agents: &agents, out_tx: &out_tx, approvals: &approvals };
+    let ended = incoming.drain_ready(&mut source, &mut last_pong);
+    assert!(matches!(ended, Ended::Resumed));
+    assert_eq!(rx.try_recv(), Ok(true), "buffered approval must reach waiter before reconnect");
+}
+
+/// Draining ready incoming frames on wake preserves a buffered `CLOSE_REVOKED` (`4401`/`4403`)
+/// behind an earlier frame rather than masking it as `Ended::Resumed`.
+#[test]
+fn drain_ready_incoming_honors_revoked_close_behind_pong() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+
+    let cfg = test_hand_config();
+    let agents = Agents::default();
+    let (out_tx, _out_rx) = mpsc::channel(1);
+    let approvals: Approvals = Arc::default();
+    let mut last_pong = tokio::time::Instant::now();
+
+    let close = Ws::Close(Some(CloseFrame { code: 4401.into(), reason: "revoked".into() }));
+    let mut source = futures_util::stream::iter([Ok(Ws::Text("pong".into())), Ok(close)]);
+    let incoming =
+        IncomingCtx { cfg: &cfg, agents: &agents, out_tx: &out_tx, approvals: &approvals };
+    let ended = incoming.drain_ready(&mut source, &mut last_pong);
+    assert!(matches!(ended, Ended::Revoked(4401)));
+}

@@ -1,11 +1,12 @@
 import AppKit
 @testable import CmuxNextMacScreen
+import CmuxNextTestSupport
 import Testing
 
 /// Field hang hq#40963 (7d24674eca): 6-16 s on main in `-[NSISEngine optimize]`, entered from the window's own
 /// display-cycle `updateConstraintsIfNeeded`. This times that pass on the Screen Sharing home page for a page
 /// of many device rows: after a resize, after a rebuild of the same rows, and after a quiet pass.
-@MainActor @Suite struct MacScreenHomeConstraintPassTests {
+@MainActor @Suite(.closesItsWindows) struct MacScreenHomeConstraintPassTests {
     static func devices(_ count: Int) -> [MacScreenHomeSnapshot.Device] {
         (0..<count).map { i in
             .init(id: "dev-\(i)", name: "Mac \(i) with a name long enough to wrap in a narrow page", isPhone: false,

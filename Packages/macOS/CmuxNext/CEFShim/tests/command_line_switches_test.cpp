@@ -147,6 +147,33 @@ int main() {
     Check(Has(plan, "no-first-run"), "ordinary switches normalize to lowercase without dashes");
   }
 
+  // WithoutFeature strips RunTasksByBatches from child process disable-features
+  // lists while keeping all other disabled features intact.
+  {
+    bool removed = false;
+    Check(cmux_shim::WithoutFeature("GlicActorUi,RunTasksByBatches,SystemNotifications",
+                                    "RunTasksByBatches", &removed) == "GlicActorUi,SystemNotifications",
+          "WithoutFeature removes exact feature and keeps neighbors");
+    Check(removed, "WithoutFeature reports removal");
+
+    removed = false;
+    Check(cmux_shim::WithoutFeature("A,*RunTasksByBatches<Trial:param/val,B",
+                                    "RunTasksByBatches", &removed) == "A,B",
+          "WithoutFeature matches feature with leading star and trial/param suffix");
+    Check(removed, "WithoutFeature reports removal for starred/trial entry");
+
+    removed = true;
+    Check(cmux_shim::WithoutFeature("GlicActorUi,RunTasksByBatchesExtra",
+                                    "RunTasksByBatches", &removed) == "GlicActorUi,RunTasksByBatchesExtra",
+          "WithoutFeature does not strip prefix-matched feature names");
+    Check(!removed, "WithoutFeature leaves removed false when feature absent");
+
+    removed = false;
+    Check(cmux_shim::WithoutFeature("RunTasksByBatches", "RunTasksByBatches", &removed).empty(),
+          "WithoutFeature returns empty string when only entry is removed");
+    Check(removed, "WithoutFeature reports removal when sole entry stripped");
+  }
+
   std::printf("%d/%d command line switch cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }
