@@ -410,6 +410,8 @@ def under(path: str, prefixes: tuple[str, ...]) -> bool:
 def fold(path: str) -> str:
     """PATH as a case-insensitive, normalization-insensitive file system (macOS) sees it: two paths with one fold
     are one file there, so the trust checks compare folds."""
+    if path.isascii():
+        return path.lower()
     normal = unicodedata.normalize("NFC", path)
     # HFS+ ignores some format characters (U+200C, U+FEFF ...) in names: drop every one of that category.
     return "".join(char for char in normal if unicodedata.category(char) != "Cf").casefold()
@@ -451,7 +453,8 @@ def above_package(path: str, directories: tuple[str, ...]) -> bool:
 def in_node_modules(path: str) -> bool:
     """PATH, folded, has a node_modules folder in it: whatever it holds, tools run (a package's .bin/eslint, a module a
     bare import finds walking up), so a node_modules a push carries is check code wherever it is."""
-    return "node_modules" in fold(path).split("/")[:-1] or fold(path).split("/")[-1] == "node_modules"
+    folded_path = fold(path)
+    return "node_modules" in folded_path and "node_modules" in folded_path.split("/")
 
 
 # Config modules the build and lint tools find by name in any folder of a package, and run as code: vite-plus 1.3's
@@ -590,7 +593,64 @@ def executed_symlinks(repo: Path, sha: str, executed: tuple[str, ...], sources: 
     return sorted(found)
 
 
+@dataclass(frozen=True)
+class _TreeIndex:
+    symlinks: list[str]
+    node_modules: list[str]
+    blobs: dict[str, str]
+    regular_blobs: list[str]
+    special: list[str]
+
+
+_TREE_INDEXES: dict[tuple[str, str], _TreeIndex] = {}
 _LISTINGS: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+
+
+def _tree_index(repo: Path, sha: str) -> _TreeIndex:
+    """Single-pass index of commit SHA from one `git ls-tree -r -z` kept per commit: symlinks, node_modules paths,
+    all blob paths (including symlinks, matching CommitFiles.read()), regular non-symlink blobs, and special entries
+    (symlinks/submodules). Raises when git fails: an empty list must mean none, never that the listing failed."""
+    key = (str(repo), sha)
+    cached = _TREE_INDEXES.get(key)
+    if cached is not None:
+        return cached
+    listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", sha], capture_output=True)
+    if listed.returncode in (-9, -15, 137, 143):
+        raise SystemExit(137)
+    if listed.returncode != 0:
+        raise SystemExit(f"web-lint: git ls-tree {sha} failed: {listed.stderr.decode(errors='replace').strip()}")
+    symlinks: list[str] = []
+    node_modules: list[str] = []
+    blobs: dict[str, str] = {}
+    regular_blobs: list[str] = []
+    special: list[str] = []
+    for entry in listed.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition("\t")
+        mode, kind, oid = meta.split(" ", 2)
+        if mode == SYMLINK_MODE:
+            symlinks.append(path)
+        if in_node_modules(path):
+            node_modules.append(path)
+        if kind == "blob":
+            blobs[path] = oid
+            if mode == SYMLINK_MODE:
+                special.append(path)
+            else:
+                regular_blobs.append(path)
+        else:
+            special.append(path)
+    idx = _TreeIndex(
+        symlinks=symlinks,
+        node_modules=node_modules,
+        blobs=blobs,
+        regular_blobs=regular_blobs,
+        special=special,
+    )
+    _TREE_INDEXES[key] = idx
+    _LISTINGS[key] = (symlinks, node_modules)
+    return idx
 
 
 def tree_listing(repo: Path, sha: str) -> tuple[list[str], list[str]]:
@@ -599,12 +659,7 @@ def tree_listing(repo: Path, sha: str) -> tuple[list[str], list[str]]:
     with fold(). Raises when git fails: an empty list must mean none, never that the listing failed."""
     key = (str(repo), sha)
     if key not in _LISTINGS:
-        listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", sha], capture_output=True)
-        if listed.returncode != 0:
-            raise SystemExit(f"web-lint: git ls-tree {sha} failed: {listed.stderr.decode(errors='replace').strip()}")
-        entries = [entry for entry in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if entry]
-        _LISTINGS[key] = ([entry.partition("\t")[2] for entry in entries if entry.split(" ", 1)[0] == SYMLINK_MODE],
-                          [entry.partition("\t")[2] for entry in entries if in_node_modules(entry.partition("\t")[2])])
+        _tree_index(repo, sha)
     return _LISTINGS[key]
 
 
@@ -649,10 +704,12 @@ class CommitFiles:
                                         stdout=subprocess.PIPE)
         self.cache: dict[str, bytes | None] = {}
 
-    def read(self, path: str) -> bytes | None:
-        """PATH's content in the commit, or None when it is no file there (through a symlinked folder neither)."""
+    def read(self, path: str, oid: str | None = None) -> bytes | None:
+        """PATH's content in the commit, or None when it is no file there (through a symlinked folder neither).
+        When OID is already known from ls-tree, look up the blob directly without re-walking git trees."""
         if path not in self.cache:
-            self.process.stdin.write(f"{self.sha}:{path}\n".encode("utf-8", "surrogateescape"))
+            query = f"{oid}\n" if oid is not None else f"{self.sha}:{path}\n"
+            self.process.stdin.write(query.encode("utf-8", "surrogateescape"))
             self.process.stdin.flush()
             line = self.process.stdout.readline()
             if not line:  # git died: never read that as "no such file"
@@ -720,7 +777,8 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
         entries.update(named_scripts(package, scripts, script))
     top = git(repo, "ls-tree", "-z", "--name-only", sha, "--", f"{package.directory}/")
     entries.update(name for name in top.split("\0") if re.search(r"\.config\.[cm]?[jt]s$", name))
-    files = CommitFiles(repo, sha)
+    blobs = _tree_index(repo, sha).blobs
+    files: CommitFiles | None = None
     reached, problems, unresolved = set(), [], set()
     todo = sorted(e for e in entries if e.endswith(JS_EXTENSIONS + (".json",)))
     try:
@@ -728,7 +786,13 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
             path = todo.pop()
             if path in reached:
                 continue
-            data = files.read(path)
+            oid = blobs.get(path)
+            if oid is None:
+                unresolved.add(path)
+                continue
+            if files is None:
+                files = CommitFiles(repo, sha)
+            data = files.read(path, oid)
             if data is None:
                 unresolved.add(path)
                 continue
@@ -743,7 +807,9 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
                 # literal that looks like a comment opener can't blank code). An import() whose argument is not one
                 # literal refuses the package, unless its line is all comment.
                 specs = [match.group(2) for match in IMPORT_SPEC.finditer(text)]
-                if any(COMPUTED_IMPORT.search(line) and not COMMENT_LINE.match(line) for line in text.splitlines()):
+                if (("import" in text or "require" in text)
+                        and any(COMPUTED_IMPORT.search(line) and not COMMENT_LINE.match(line)
+                                for line in text.splitlines())):
                     problems.append(f"{path} (loads a module whose name is computed)")
             for spec in specs:
                 if spec.startswith("#"):
@@ -752,14 +818,15 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
                     # Every candidate that exists, not only the first: resolvers try them in different orders (Vite
                     # .mjs before .ts), so a file a push adds beside the one this walk would pick is reached too.
                     candidates = module_candidates(path, spec)
-                    hits = [c for c in candidates if files.read(c) is not None]
+                    hits = [c for c in candidates if c in blobs]
                     todo += hits
                     if not hits:
                         unresolved.add(candidates[0])
         if todo:
             problems.append(f"{package.directory} (its check code loads more than {MAX_CLOSURE} modules)")
     finally:
-        files.close()
+        if files is not None:
+            files.close()
     # A module that is a symlink, or a path that resolves to no file because a folder above it is one.
     wanted = {fold(p) for p in reached | unresolved}
     wanted |= {"/".join(p.split("/")[:n]) for p in wanted for n in range(1, p.count("/") + 1)}
@@ -809,6 +876,44 @@ def named_scripts(package: ScriptPackage, scripts: dict, script: str = "check") 
     return sorted(set(found))
 
 
+def _batch_read_blobs(repo: Path, sha: str, paths: list[str]) -> dict[str, bytes | None]:
+    """Read PATHS from commit SHA in one `git cat-file --batch` call (no lingering process)."""
+    if not paths:
+        return {}
+    if any("\n" in path or "\r" in path for path in paths):
+        out: dict[str, bytes | None] = {}
+        for path in paths:
+            r = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{sha}:{path}"], capture_output=True)
+            if r.returncode in (-9, -15, 137, 143):
+                raise SystemExit(137)
+            out[path] = r.stdout if r.returncode == 0 else None
+        return out
+    req = "".join(f"{sha}:{path}\n" for path in paths).encode("utf-8", "surrogateescape")
+    proc = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], input=req, capture_output=True)
+    if proc.returncode in (-9, -15, 137, 143):
+        raise SystemExit(137)
+    if proc.returncode != 0:
+        raise SystemExit(f"web-lint: git cat-file {sha} failed: {proc.stderr.decode(errors='replace').strip()}")
+    out: dict[str, bytes | None] = {}
+    buf = proc.stdout
+    pos = 0
+    for path in paths:
+        nl = buf.find(b"\n", pos)
+        if nl < 0:
+            raise SystemExit(f"web-lint: git cat-file stopped while reading {sha}; nothing was linted")
+        header = buf[pos:nl].split()
+        pos = nl + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            out[path] = buf[pos:pos + size]
+            pos += size + 1
+        else:
+            if len(header) == 3:
+                pos += int(header[2]) + 1
+            out[path] = None
+    return out
+
+
 def snapshot(repo: Path, sha: str | None):
     """(exists, read) for repository paths in commit `sha`, from git objects, so a plan needs no checkout;
     the working tree for None."""
@@ -816,7 +921,24 @@ def snapshot(repo: Path, sha: str | None):
         return (lambda rel: (repo / rel).is_file()), (lambda rel: (repo / rel).read_text(encoding="utf-8"))
     directories = [p.directory for p in SCRIPT_PACKAGES] + [p.directory for p in ESLINT_PACKAGES]
     names = set(git(repo, "ls-tree", "-r", "--name-only", sha, "--", *directories).splitlines())
-    return names.__contains__, (lambda rel: git(repo, "show", f"{sha}:{rel}"))
+    raw_cache: dict[str, bytes | None] = {}
+
+    def prefetch(rels: list[str]) -> None:
+        missing = [rel for rel in dict.fromkeys(rels) if rel not in raw_cache]
+        if missing:
+            raw_cache.update(_batch_read_blobs(repo, sha, missing))
+
+    def read(rel: str) -> str:
+        if rel not in raw_cache:
+            raw_cache.update(_batch_read_blobs(repo, sha, [rel]))
+        raw = raw_cache[rel]
+        if raw is None:
+            raise SystemExit(f"web-lint: git show {sha}:{rel} failed: missing blob")
+        text = raw.decode("utf-8")
+        return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+    read.prefetch = prefetch  # type: ignore[attr-defined]
+    return names.__contains__, read
 
 
 # The module-level name a source-check script declares the repository paths it reads under.
@@ -918,6 +1040,16 @@ def input_pieces(repo: Path, package: ScriptPackage, files: list[str], read) -> 
     if not files or not scripts:
         return []
     leaves, _ = light_leaves(package, script_chain(scripts, "check"), scripts)
+    prefetch = getattr(read, "prefetch", None)
+    if callable(prefetch):
+        to_fetch = []
+        for piece in leaves:
+            argv = light_argv(piece)
+            if argv and argv[0] == "python3" and light_script(package, argv):
+                script = next(word for word in argv[1:] if not word.startswith("-"))
+                to_fetch.append(posixpath.normpath(posixpath.join(package.directory, script)))
+        if to_fetch:
+            prefetch(to_fetch)
     chosen = []
     for piece in leaves:
         inputs = piece_inputs(package, piece, read)
@@ -927,10 +1059,11 @@ def input_pieces(repo: Path, package: ScriptPackage, files: list[str], read) -> 
 
 
 def untrusted_check_code(repo: Path, package: ScriptPackage, trusted_files: list[str], sha: str | None,
-                         read) -> list[str]:
+                         read, *, include_js_sources: bool = True) -> list[str]:
     """Why PACKAGE's check code in commit SHA is not the reviewed code ([] when it is): TRUSTED_FILES (every path
-    changed since trust_base()) change it, or SHA holds a symlink or a node_modules at it, or it loads a module the
-    change touches or that can't be told (executed_sources())."""
+    changed since trust_base()) change it, or SHA holds a symlink or a node_modules at it, or (when INCLUDE_JS_SOURCES
+    is True, i.e. the package's JS/TS check itself will run) it loads a module the change touches or that can't be
+    told (executed_sources())."""
     risky = executed_changes(package, trusted_files)
     if sha:
         sources = tuple(f"{package.directory}/{d}" for d in SOURCE_DIRS)
@@ -938,8 +1071,9 @@ def untrusted_check_code(repo: Path, package: ScriptPackage, trusted_files: list
                   executed_symlinks(repo, sha, package.executed, sources, package_directories(package))]
         risky += [f"{path} (a tracked node_modules)" for path in
                   tracked_node_modules(repo, sha, package_directories(package)) if path not in risky]
-        loaded, problems = executed_sources(repo, sha, package, package_scripts(repo, package, read))
-        risky += [f for f in trusted_files if fold(f) in loaded and f not in risky] + problems
+        if include_js_sources:
+            loaded, problems = executed_sources(repo, sha, package, package_scripts(repo, package, read))
+            risky += [f for f in trusted_files if fold(f) in loaded and f not in risky] + problems
     return risky
 
 
@@ -1125,9 +1259,20 @@ def make_plan(repo: Path, files: list[str], guard_executed: bool, exists=None, t
         pieces = [] if triggered else input_pieces(repo, package, files, read)
         if not triggered and not pieces:
             continue
+        # Lone python3 source-check pieces never invoke bun/node/vite/oxlint or JS/TS modules; they only run reviewed
+        # scripts under scripts/ (guarded by executed_changes, executed_symlinks, tracked_node_modules, and
+        # refuse_escapes). Skipping the JS/TS module-closure walk avoids scanning 1,500+ webviews modules on
+        # Swift-only pushes and avoids falsely refusing Python pieces over dynamic JS imports in webviews.
+        python_pieces_only = (
+            not triggered
+            and bool(pieces)
+            and all((light_argv(piece) or [None])[0] == "python3" for piece in pieces)
+        )
         # The same trust checks hold for both: check code changed since the reviewed base (an earlier push of the
         # branch included), reached through a symlink or a tracked node_modules, or loaded as a module.
-        risky = untrusted_check_code(repo, package, trusted_files, sha, read) if guard_executed else []
+        risky = (untrusted_check_code(repo, package, trusted_files, sha, read,
+                                      include_js_sources=not python_pieces_only)
+                 if guard_executed else [])
         if risky:
             plan.untrusted.append((package.directory, risky))
             run, skipped = trusted_pieces(repo, package, files, risky, trusted, read)
@@ -2132,24 +2277,13 @@ def piece_tree_paths(repo: Path, sha: str | None, plan: Plan, read) -> list[str]
                     return None
                 patterns += inputs
             patterns += [f"{directory}/package.json", *(path for path in package.executed if path != f"{directory}/")]
-    listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", sha], capture_output=True)
-    if listed.returncode != 0:
-        raise SystemExit(f"web-lint: git ls-tree {sha} failed: {listed.stderr.decode(errors='replace').strip()}")
+    idx = _tree_index(repo, sha)
     # Where each pattern reads: the folder a `DIR/**/GLOB` walks, or the path itself.
     roots = [pattern.split("**/", 1)[0] if "**/" in pattern else pattern.rstrip("/") + "/" for pattern in patterns]
-    paths = []
-    for entry in listed.stdout.decode("utf-8", "surrogateescape").split("\0"):
-        if not entry:
-            continue
-        meta, _, path = entry.partition("\t")
-        mode, kind = meta.split(" ")[:2]
-        if kind != "blob" or mode == SYMLINK_MODE:
-            if any(f"{path}/".startswith(root) or root.startswith(f"{path}/") for root in roots):
-                return None
-            continue
-        if any(input_matches(path, pattern) for pattern in patterns):
-            paths.append(path)
-    return paths
+    for path in idx.special:
+        if any(f"{path}/".startswith(root) or root.startswith(f"{path}/") for root in roots):
+            return None
+    return [path for path in idx.regular_blobs if any(input_matches(path, pattern) for pattern in patterns)]
 
 
 def export_files(repo: Path, sha: str, paths: list[str], tree: Path, work: Path) -> None:
