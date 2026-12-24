@@ -223,7 +223,8 @@ struct LaunchShellTests {
                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
-        let png = try #require(NSBitmapImageRep(cgImage: try #require(context.makeImage())).representation(using: .png, properties: [:]))
+        let cgImage = try #require(context.makeImage())
+        let png = try #require(NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]))
         let url = folder.appending(path: "frame.png")
         try png.write(to: url)
 
@@ -254,7 +255,8 @@ struct LaunchShellTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let context = try #require(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let png = try #require(NSBitmapImageRep(cgImage: try #require(context.makeImage())).representation(using: .png, properties: [:]))
+        let cgImage = try #require(context.makeImage())
+        let png = try #require(NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]))
         let url = folder.appending(path: "frame.png")
         try png.write(to: url)
 
