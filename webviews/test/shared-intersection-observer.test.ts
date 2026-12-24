@@ -85,23 +85,67 @@ describe("sharedIntersectionObserver", () => {
     expect(sharedIntersectionObserverTargetCount(ctor, { rootMargin: "100% 0px" })).toBe(0);
   });
 
-  test("isolates distinct root, rootMargin, and threshold configs into separate hubs", () => {
+  test("isolates distinct root, rootMargin, threshold, and constructor configs into separate hubs", () => {
     FakeIntersectionObserver.instances = [];
-    const ctor = FakeIntersectionObserver as unknown as typeof IntersectionObserver;
-    const rootA = fakeElement(ctor);
-    const rootB = fakeElement(ctor);
-    const el1 = fakeElement(ctor);
-    const el2 = fakeElement(ctor);
-    const el3 = fakeElement(ctor);
+    class OtherFakeIntersectionObserver extends FakeIntersectionObserver {
+      static otherInstances: OtherFakeIntersectionObserver[] = [];
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super(callback, options);
+        OtherFakeIntersectionObserver.otherInstances.push(this);
+      }
+    }
+    const ctorA = FakeIntersectionObserver as unknown as typeof IntersectionObserver;
+    const ctorB = OtherFakeIntersectionObserver as unknown as typeof IntersectionObserver;
+    const rootA = fakeElement(ctorA);
+    const rootB = fakeElement(ctorA);
+    const el1 = fakeElement(ctorA);
+    const el2 = fakeElement(ctorA);
+    const el3 = fakeElement(ctorA);
+    const el4 = fakeElement(ctorA);
+    const el5 = fakeElement(ctorA);
+    const elOtherWin = fakeElement(ctorB);
+
+    const seen4: boolean[] = [];
+    const seenOther: boolean[] = [];
 
     const s1 = observeElementIntersection(el1, () => {}, { root: rootA, rootMargin: "50% 0px" });
     const s2 = observeElementIntersection(el2, () => {}, { root: rootB, rootMargin: "50% 0px" });
     const s3 = observeElementIntersection(el3, () => {}, { root: rootA, rootMargin: "200px 0px" });
+    const s4 = observeElementIntersection(el4, (entry) => seen4.push(entry.isIntersecting), {
+      root: rootA,
+      rootMargin: "50% 0px",
+      threshold: [0, 0.5],
+    });
+    // Equivalent unsorted threshold array shares the same hub as s4.
+    const s5 = observeElementIntersection(el5, () => {}, {
+      root: rootA,
+      rootMargin: "50% 0px",
+      threshold: [0.5, 0],
+    });
+    // Separate window/constructor with identical options gets its own hub and independent delivery.
+    const sOther = observeElementIntersection(elOtherWin, (entry) => seenOther.push(entry.isIntersecting), {
+      root: rootA,
+      rootMargin: "50% 0px",
+      threshold: [0, 0.5],
+    });
 
-    expect(FakeIntersectionObserver.instances).toHaveLength(3);
+    expect(FakeIntersectionObserver.instances).toHaveLength(5);
+    expect(OtherFakeIntersectionObserver.otherInstances).toHaveLength(1);
+
+    OtherFakeIntersectionObserver.otherInstances[0]!.fire([{ target: elOtherWin, isIntersecting: true }]);
+    expect(seenOther).toEqual([true]);
+    expect(seen4).toEqual([]);
+
+    FakeIntersectionObserver.instances[3]!.fire([{ target: el4, isIntersecting: true }]);
+    expect(seen4).toEqual([true]);
+    expect(seenOther).toEqual([true]);
+
     s1();
     s2();
     s3();
+    s4();
+    s5();
+    sOther();
     expect(FakeIntersectionObserver.instances.every((inst) => inst.disconnected)).toBe(true);
   });
 
