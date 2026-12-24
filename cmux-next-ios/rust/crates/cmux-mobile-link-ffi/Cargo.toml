@@ -39,8 +39,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
-uniffi = "=0.31.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+uniffi = { version = "=0.31.1", default-features = false }
 url.workspace = true
 uuid.workspace = true
 
