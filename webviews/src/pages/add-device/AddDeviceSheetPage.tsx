@@ -1,6 +1,7 @@
 // Unified draggable Add a Device & Pair Another Machine React sheet (`cmux-page://cmux.add-device/`).
 // Uses real cmux UI primitives (Button, Input, Switch, Icon) inside AddDeviceSheetPanel's 20px
 // continuous glass shell, mirroring CloudPricingSheetPage.tsx.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
 import { ADD_DEVICE_ICONS } from "./addDeviceIcons";
@@ -111,11 +112,10 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       if (height > 0) void client.call(AddDeviceOps.ready, { height }).catch(() => undefined);
     };
     const frame = requestAnimationFrame(reportSize);
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(reportSize) : null;
-    if (rootRef.current) observer?.observe(rootRef.current);
+    const stopResize = rootRef.current ? observeElementResize(rootRef.current, reportSize) : undefined;
     return () => {
       cancelAnimationFrame(frame);
-      observer?.disconnect();
+      stopResize?.();
     };
   }, [client, snapshot?.screen, snapshot?.invite?.kind, showQr, installMode]);
 

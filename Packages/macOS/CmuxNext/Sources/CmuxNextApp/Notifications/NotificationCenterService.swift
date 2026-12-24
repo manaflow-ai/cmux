@@ -664,7 +664,7 @@ final class NotificationCenterService {
                 workspace: workspaceName, tab: tab.map { self.shownName(of: $0) }, host: tab?.remote?.sessionName, plain: approval == nil)
             self.desktop.post(id: id, title: content.title, subtitle: content.subtitle, body: content.body,
                               surface: notification.surface?.rawValue, workspace: workspace, defaultSound: sound == "default",
-                              attachment: program.flatMap { StatusNotificationImage.data($0.reason) },
+                              attachment: program.flatMap { StatusNotificationImage.data(key: $0.reason.rawValue, state: $0.reason.indicator, kind: $0.reason.kind.flatMap { StatusBlockedKind(rawValue: $0.rawValue) }) },
                               reply: notification.reply && owner?.kind == .pty, approval: approval != nil, alwaysAllow: approval?.alwaysOffered == true, incognito: incognito)
             if let sound, sound != "default" { self.soundGate.player.play(sound, volume: volume, banner: true) }
             if let owner {

@@ -8,6 +8,7 @@
 // person's alone): it used to open by itself over the chat as soon as acpmux kept a frame, a picture
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { startVisibleInterval } from "../../../ui/visibleInterval";
 import {
   useCallback,
@@ -78,10 +79,8 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   }, [pane, dock]);
   useEffect(() => {
     const element = layer.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => dispatch({ type: "fit", pane: bounds() }));
-    observer.observe(element);
-    return () => observer.disconnect();
+    if (!element) return;
+    return observeElementResize(element, () => dispatch({ type: "fit", pane: bounds() }));
   }, [hasFrame]);
 
   // A new chat starts from its own frames.

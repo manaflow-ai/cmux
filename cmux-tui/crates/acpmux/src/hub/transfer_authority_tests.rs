@@ -490,3 +490,70 @@ async fn a_failed_bundle_whose_abort_is_not_logged_keeps_the_chat_frozen() {
     assert_eq!(session.transfer_blocked(), Some(false));
     assert!(session.moving().is_some(), "it unfroze without a logged abort");
 }
+
+/// Only the daemon's own records (`dir: "mux"`) carry fencing epochs: an agent's update
+/// (`dir: "in"`) may carry any kind and arbitrary payload, so malformed or max epochs on
+/// agent-authored records must neither fail `restore_ownership_epoch` nor poison the epoch.
+#[test]
+fn ownership_epoch_after_ignores_agent_authored_transfer_records() {
+    let mut config = Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Hub::new(config, store);
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "agent-epoch", "name": "agent-epoch",
+        "harness": "fake", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+
+    // Poisoning attempt: u64::MAX on an agent-authored record must not advance the epoch.
+    hub.append(&session, "in", "transferred", json!({"epoch": u64::MAX}));
+    assert_eq!(
+        hub.ownership_epoch_after(&session.id, 0, 0).unwrap(),
+        0,
+        "agent-authored transferred record with u64::MAX must not poison epoch"
+    );
+
+    // DoS attempt: malformed epoch on an agent-authored record must not fail restore.
+    hub.append(&session, "in", "transferred", json!({"epoch": "bad"}));
+    assert_eq!(
+        hub.ownership_epoch_after(&session.id, 0, 0).unwrap(),
+        0,
+        "agent-authored transferred record with malformed epoch must not fail restore"
+    );
+
+    for kind in ["transfer_out", "transferred_in", "transfer_aborted"] {
+        hub.append(&session, "in", kind, json!({"epoch": "bad"}));
+        hub.append(&session, "in", kind, json!({"epoch": u64::MAX}));
+    }
+    assert_eq!(hub.ownership_epoch_after(&session.id, 0, 0).unwrap(), 0);
+    assert_eq!(hub.restore_ownership_epoch_after(&session, None).unwrap(), 0);
+
+    hub.append(&session, "mux", "transfer_out", json!({"epoch": 3}));
+    hub.append(&session, "mux", "transferred_in", json!({"epoch": 7}));
+    assert_eq!(hub.ownership_epoch_after(&session.id, 0, 0).unwrap(), 7);
+    assert_eq!(hub.restore_ownership_epoch_after(&session, None).unwrap(), 7);
+}
+
+/// Daemon-authored transfer records (`dir: "mux"`) with a malformed epoch still fail closed.
+#[test]
+fn ownership_epoch_after_fails_closed_on_malformed_mux_epoch() {
+    let mut config = Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Hub::new(config, store);
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "mux-epoch-bad", "name": "mux-epoch-bad",
+        "harness": "fake", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+
+    hub.append(&session, "mux", "transfer_out", json!({"epoch": 2}));
+    hub.append(&session, "mux", "transferred", json!({"epoch": "bad"}));
+    assert!(hub.ownership_epoch_after(&session.id, 0, 0).is_err());
+    assert!(hub.restore_ownership_epoch(&session).is_err());
+}
