@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Turns a recorded file into text. The iOS adapter uses on-device `SFSpeechRecognizer`.
 public protocol VoiceTranscribing: Sendable {

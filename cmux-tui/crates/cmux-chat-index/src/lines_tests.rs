@@ -56,3 +56,53 @@ fn contains_bench() {
     eprintln!("BENCH {} bytes x20: windows {before:?}, memmem {:?}", hay.len(), t.elapsed());
     assert_eq!(old, new);
 }
+
+#[test]
+fn opened_session_matches_standalone_readers_for_small_and_large_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, lines_count) in [("small.jsonl", 12usize), ("large.jsonl", 2600usize)] {
+        let path = dir.path().join(name);
+        let mut content = String::new();
+        for i in 0..lines_count {
+            content.push_str(&format!("{{\"type\":\"user\",\"idx\":{i},\"pad\":\"{i:060}\"}}\n"));
+        }
+        std::fs::write(&path, &content).expect("write");
+        let meta = std::fs::metadata(&path).expect("meta");
+        let stamp = FileStamp::of(&meta);
+
+        let mut sess = OpenedSession::open_head_tail(&path).expect("open_head_tail");
+        assert_eq!(sess.first_record().expect("first"), read_first_record(&path).expect("ref"));
+        let ref_window = read_head_tail(&path).expect("ref window");
+        let got_window = sess.window().expect("window");
+        assert_eq!(got_window.head, ref_window.head);
+        assert_eq!(got_window.tail, ref_window.tail);
+
+        let mut got_lines = 0usize;
+        let got_off = sess.fold_from(0, |_| got_lines += 1).expect("fold");
+        let mut ref_lines = 0usize;
+        let ref_off = fold_lines(&path, 0, |_| ref_lines += 1).expect("ref fold");
+        assert_eq!(got_lines, ref_lines);
+        assert_eq!(got_off, ref_off);
+
+        let state = sess.folded_state(stamp, got_off, Tally::default());
+        let ref_state = FileState::folded(&path, stamp, ref_off, Tally::default());
+        assert_eq!(state.head, ref_state.head);
+
+        // Append one line and verify incremental resume_point matches standalone.
+        let mut appended = content.clone();
+        appended.push_str("{\"type\":\"assistant\",\"idx\":9999}\n");
+        std::fs::write(&path, &appended).expect("append");
+        let stamp2 = FileStamp::of(&std::fs::metadata(&path).expect("meta2"));
+        let mut sess2 = OpenedSession::open_prefix(&path, true).expect("open_prefix");
+        assert_eq!(
+            sess2.resume_point(Some(&state), &stamp2),
+            FileState::resume_point(Some(&ref_state), &stamp2, &path)
+        );
+        let (from, _) = sess2.resume_point(Some(&state), &stamp2);
+        assert_eq!(from, got_off);
+        let mut added = 0usize;
+        let off2 = sess2.fold_from(from, |_| added += 1).expect("fold2");
+        assert_eq!(added, 1);
+        assert_eq!(off2, appended.len() as u64);
+    }
+}

@@ -10,6 +10,7 @@ public struct StatusNotificationImage {
     public init() {}
     public static let side: CGFloat = 64
 
+    private static let maxCacheEntries = 64
     /// PNG data per reason, icon set and theme.
     private static var cache: [String: Data] = [:]
 
@@ -20,6 +21,7 @@ public struct StatusNotificationImage {
         let key = "\(cacheKey)-\(set.rawValue)-\(ThemeScope.app.tokens.surfaceBackground)"
         if let cached = cache[key] { return cached }
         let drawn = png(state: state, kind: kind, set: set)
+        if drawn != nil, cache.count >= Self.maxCacheEntries { cache.removeAll(keepingCapacity: true) }
         cache[key] = drawn
         return drawn
     }

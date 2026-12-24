@@ -1,12 +1,13 @@
 import AppKit
 @testable import CmuxNextHome
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// The Home page's switch and sidebar slide (the person, 2026-11-23: "switching chiefs is super
 /// slow", "sidebar closing / opening transition should be much better").
 @MainActor
-@Suite struct HomeChiefSwitchingTests {
+@Suite(.closesItsWindows) struct HomeChiefSwitchingTests {
     @Test func switchingBackShowsTheKeptChat() {
         let column = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let chats = HomeChatStack<String, NSView>(column: column)

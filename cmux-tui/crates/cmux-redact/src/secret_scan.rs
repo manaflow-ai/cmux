@@ -59,7 +59,8 @@ pub struct Found {
 
 static GITLEAKS: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../../acpmux/rules/secrets/gitleaks.toml"));
-const LABELS: &str = include_str!("../../acpmux/rules/secrets/labels.toml");
+static LABELS: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../acpmux/rules/secrets/labels.toml"));
 
 // Shared by assignment scanning and structured tool-input redaction. The structured
 // form also treats header/bare key names as sensitive without requiring a token shape.
@@ -315,7 +316,7 @@ const DATA_URI_TRIGGER: &str = "data:";
 /// so a known shape names its kind where a generic match overlaps it.
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
     let config: Config = toml::from_str(&GITLEAKS.inflate()).unwrap_or_default();
-    let labels: LabelsConfig = toml::from_str(LABELS).unwrap_or_default();
+    let labels: LabelsConfig = toml::from_str(&LABELS.inflate()).unwrap_or_default();
     let mut rules: Vec<Rule> = config
         .rules
         .iter()

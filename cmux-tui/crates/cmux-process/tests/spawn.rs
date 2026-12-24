@@ -291,3 +291,38 @@ mod daemon_spawn {
         );
     }
 }
+
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[test]
+fn wait_or_wake_wakes_immediately_on_waker_and_reaps_on_exit() -> std::io::Result<()> {
+    use cmux_process::Command;
+    use std::time::Duration;
+    let (waker, rx) = cmux_process::wait_wake_pair()?;
+    let mut child = Command::new("sleep").arg("30").spawn()?;
+    let sleeper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        waker.wake();
+        waker
+    });
+    let started = std::time::Instant::now();
+    let status = child.wait_or_wake(None, Some(rx.as_raw_fd()))?;
+    let elapsed = started.elapsed();
+    assert!(status.is_none(), "expected wake before child exit, got {status:?}");
+    assert!(elapsed < Duration::from_secs(2), "wait_or_wake took too long: {elapsed:?}");
+    let waker = sleeper.join().map_err(|_| std::io::Error::other("waker panicked"))?;
+    assert!(!rx.drain(), "waker still live, must not be EOF");
+
+    // Dropping the waker signals EOF and wakes an indefinite wait immediately too.
+    let started = std::time::Instant::now();
+    drop(waker);
+    let status = child.wait_or_wake(None, Some(rx.as_raw_fd()))?;
+    assert!(status.is_none());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(rx.drain(), "dropped waker must report EOF");
+
+    // Without wake_fd, wait_or_wake blocks until the child exits and reaps it.
+    child.kill()?;
+    let exited = child.wait_or_wake(Some(Duration::from_secs(5)), None)?;
+    assert!(exited.is_some(), "killed child must be reaped");
+    Ok(())
+}

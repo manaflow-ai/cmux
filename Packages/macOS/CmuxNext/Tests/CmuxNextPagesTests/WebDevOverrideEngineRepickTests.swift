@@ -49,6 +49,21 @@ struct WebDevOverrideEngineRepickTests {
         return (view, page, window)
     }
 
+    /// Runs `change` with a watcher and returns at the reload of `page` that it starts.
+    ///
+    /// The pages' first look runs on a task that holds the watcher's reload weakly (``PageGracefulReload/reload(_:)``;
+    /// the app's watcher lives as long as the app). A watcher made in the call's arguments was gone before that look,
+    /// so no page reloaded and the test read 0.
+    private func untilReload(of page: FakeChromiumPage, _ change: (WebDevOverrideWatcher) -> Void) async {
+        let watcher = WebDevOverrideWatcher()
+        let _: Bool? = await PageTestWait.value("reload") { done in
+            page.onNavigate = { done(true) }
+            change(watcher)
+        }
+        page.onNavigate = nil
+        withExtendedLifetime(watcher) {}
+    }
+
     @Test(.timeLimit(.minutes(1))) func aChromiumPageMovesToWebKitAtItsRouteAndScrollWhenTheLoopTurnsOn() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let hosting = FakeChromiumHosting()
@@ -142,7 +157,7 @@ struct WebDevOverrideEngineRepickTests {
                 "the fragment changed: \(view.webKitView.url?.absoluteString ?? "-")")
     }
 
-    @Test func aPageChromiumCanServeLiveStaysInChromium() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPageChromiumCanServeLiveStaysInChromium() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let hosting = FakeChromiumHosting()
         hosting.servesLivePages = true
@@ -152,10 +167,10 @@ struct WebDevOverrideEngineRepickTests {
             view.close()
         }
 
-        await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(), watcher: WebDevOverrideWatcher())?.value
+        await untilReload(of: page) { watcher in
+            WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(), watcher: watcher)
+        }
 
-        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
-        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(view.chromiumPage === page)
         #expect(page.reloads == 1, "Chromium serves the loop: the page reloads in place")
     }
@@ -201,11 +216,11 @@ struct WebDevOverrideEngineRepickTests {
         let deferred = WebSwapDeferred()
         deferred.inSight = { _ in false }
 
-        await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
-                                                watcher: WebDevOverrideWatcher(), background: true, deferred: deferred)?.value
+        await untilReload(of: page) { watcher in
+            WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
+                                              watcher: watcher, background: true, deferred: deferred)
+        }
 
-        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
-        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)
     }
@@ -223,11 +238,11 @@ struct WebDevOverrideEngineRepickTests {
         let deferred = WebSwapDeferred()
         deferred.inSight = { _ in true }
 
-        await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
-                                                watcher: WebDevOverrideWatcher(), deferred: deferred)?.value
+        await untilReload(of: page) { watcher in
+            WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
+                                              watcher: watcher, deferred: deferred)
+        }
 
-        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
-        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)
     }

@@ -5,6 +5,7 @@
 // burst of 50 at 60 ms apart, runs one long command, and fails one; in `parallel` three subagents do
 // it at once, offset. Each hatStep.experiment.ts arm draws the same timeline (view Compare arms), so a
 // recording of each shows how much of the hat moves.
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { trayItems, finishedTrayItems } from "../../agent-session/acpmux/subagents/runningTray";
 import { SubagentTray } from "../../agent-session/acpmux/subagents/SubagentTray";
@@ -62,10 +63,7 @@ export function HatBurstStage({ scene = "lone", arm }: { scene?: HatBurstScene; 
   const [now, setNow] = useState(clock);
   const count = scene === "parallel" ? 3 : 1;
   const lines = useMemo(() => Array.from({ length: count }, (_, i) => timeline(i * 700)), [count]);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 40);
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(() => startVisibleInterval(() => setNow(Date.now()), 40), []);
   const t = (now - clock) % LOOP_MS;
   const agents: Subagent[] = lines.map((calls, i) => {
     const last = [...calls].reverse().find((call) => call.at <= t) ?? calls[0]!;

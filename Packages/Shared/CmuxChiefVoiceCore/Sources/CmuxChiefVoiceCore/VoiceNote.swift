@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// One recorded note as the ``VoiceNoteOutbox`` stores it next to its audio file.
 public struct VoiceNote: Sendable, Codable, Equatable, Identifiable {

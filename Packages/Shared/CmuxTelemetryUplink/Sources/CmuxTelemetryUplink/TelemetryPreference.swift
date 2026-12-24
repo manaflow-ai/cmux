@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The person's choice about sharing diagnostics (Settings → Share diagnostics).
 ///

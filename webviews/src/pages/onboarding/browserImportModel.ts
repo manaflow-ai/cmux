@@ -141,7 +141,47 @@ export function fanSlot(index: number, count: number): FanSlot {
   ][index]!;
 }
 
+export const MAX_DARK_TEMPLATE_CACHE_ENTRIES = 256;
+export const MAX_DARK_TEMPLATE_CACHE_CHARS = 256_000;
 const darkTemplateCache = new Map<string, boolean>();
+let darkTemplateCacheChars = 0;
+
+function readDarkTemplateCache(url: string): boolean | undefined {
+  const cached = darkTemplateCache.get(url);
+  if (cached === undefined) return undefined;
+  darkTemplateCache.delete(url);
+  darkTemplateCache.set(url, cached);
+  return cached;
+}
+
+export function writeDarkTemplateCache(url: string, isDark: boolean): void {
+  if (darkTemplateCache.delete(url)) darkTemplateCacheChars -= url.length;
+  if (url.length > MAX_DARK_TEMPLATE_CACHE_CHARS) return;
+  while (
+    darkTemplateCache.size >= MAX_DARK_TEMPLATE_CACHE_ENTRIES ||
+    (darkTemplateCache.size > 0 && darkTemplateCacheChars + url.length > MAX_DARK_TEMPLATE_CACHE_CHARS)
+  ) {
+    const oldest = darkTemplateCache.keys().next().value;
+    if (oldest === undefined) break;
+    darkTemplateCache.delete(oldest);
+    darkTemplateCacheChars -= oldest.length;
+  }
+  darkTemplateCache.set(url, isDark);
+  darkTemplateCacheChars += url.length;
+}
+
+export function darkTemplateCacheStatsForTest(): { entries: number; chars: number; has: (url: string) => boolean } {
+  return {
+    entries: darkTemplateCache.size,
+    chars: darkTemplateCacheChars,
+    has: (url: string) => readDarkTemplateCache(url) !== undefined,
+  };
+}
+
+export function resetDarkTemplateCacheForTest(): void {
+  darkTemplateCache.clear();
+  darkTemplateCacheChars = 0;
+}
 
 /** Detects single-color dark template icons so they can be rendered as theme-tinted CSS masks. */
 export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<string> {
@@ -161,7 +201,18 @@ export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<str
     let cancelled = false;
     const urls = Array.from(new Set(srcKey.split("\0").filter(Boolean)));
     for (const url of urls) {
-      if (darkTemplateCache.has(url)) continue;
+      const cached = readDarkTemplateCache(url);
+      if (cached !== undefined) {
+        if (cached) {
+          setDarkSrcs((prev) => {
+            if (prev.has(url)) return prev;
+            const next = new Set(prev);
+            next.add(url);
+            return next;
+          });
+        }
+        continue;
+      }
       const img = new Image();
       img.onload = () => {
         if (cancelled) return;
@@ -185,7 +236,7 @@ export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<str
             }
           }
           const isDark = opaqueCount > 0 && maxChan < 24;
-          darkTemplateCache.set(url, isDark);
+          writeDarkTemplateCache(url, isDark);
           if (isDark) {
             setDarkSrcs((prev) => {
               if (prev.has(url)) return prev;

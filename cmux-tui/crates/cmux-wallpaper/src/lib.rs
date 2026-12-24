@@ -53,8 +53,8 @@ pub use cmux_wallpaper_manifest::{
     MAX_SOURCE_BYTES, Manifest, ManifestError, ManifestErrorKind, Param, Still, Variant,
 };
 pub use first_party::{
-    FirstParty, SCENE_ENGINE_GLSL, SCENE_ENGINE_MSL, SCENE_ENGINE_SOURCE, embedded_by_id,
-    first_party, first_party_at, first_party_by_id, smoke,
+    FirstParty, embedded, embedded_by_id, first_party, first_party_at, first_party_by_id,
+    scene_engine_glsl, scene_engine_msl, scene_engine_source, smoke,
 };
 pub use frame::{
     ActivityState, FRAME_BYTES, FRAME_FLOATS, FrameInput, PointerState, pack_frame, srgb_to_linear,

@@ -297,9 +297,9 @@ public final class HomeSidebarSource {
 
     /// Lists `id` again after ``hide(_:)`` (its toast's Undo), across launches too.
     public func unhide(_ id: ConversationID) {
-        hidden = store.hidden(account: account())
-        guard hidden.removeValue(forKey: id) != nil else { return }
-        store.save(hidden: hidden, account: account())
+        var next = store.hidden(account: account())
+        guard next.removeValue(forKey: id) != nil else { if hidden != next { hidden = next }; return }
+        hidden = next; store.save(hidden: hidden, account: account())
     }
 
     /// Lists every deleted conversation again; returns how many were hidden.

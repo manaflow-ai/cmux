@@ -13,7 +13,17 @@ import Testing
                                          control: { _, _ in })
     }
 
-    @Test func interruptedDownloadKeepsItsPartialPathForChromiumRetry() async {
+    /// Waits for what the download does, not for a number of main-actor turns: its name is looked up off the main
+    /// thread, and on a busy Mac that lookup outlasts any count of yields.
+    private static func until(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            try #require(ContinuousClock.now < deadline, "\(what) never happened")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @Test func interruptedDownloadKeepsItsPartialPathForChromiumRetry() async throws {
         let shim = Shim()
         let downloads = CEFDownloads(shim: { shim.value })
         downloads.directory = { FileManager.default.temporaryDirectory.appending(path: "cef-download-retry-\(UUID().uuidString)") }
@@ -22,9 +32,9 @@ import Testing
 
         downloads.handle(.started(id: 7, browser: 3, url: "https://example.com/cmux.dmg",
                                  suggestedName: "cmux.dmg", totalBytes: 100))
-        for _ in 0..<10 { await Task.yield() }
+        try await Self.until("the download's delivery") { !delivered.isEmpty }
         #expect(delivered.count == 1)
-        guard let item = delivered.first else { return }
+        let item = try #require(delivered.first)
         let partialPath = shim.answers.last?.path
         #expect(partialPath?.isEmpty == false)
 
@@ -41,7 +51,7 @@ import Testing
         item.complete(.cancelled)
     }
 
-    @Test func terminalInterruptionFinishesTheDownload() async {
+    @Test func terminalInterruptionFinishesTheDownload() async throws {
         let shim = Shim()
         let downloads = CEFDownloads(shim: { shim.value })
         downloads.directory = { FileManager.default.temporaryDirectory.appending(path: "cef-download-terminal-\(UUID().uuidString)") }
@@ -50,8 +60,8 @@ import Testing
 
         downloads.handle(.started(id: 8, browser: 3, url: "https://example.com/cmux.dmg",
                                  suggestedName: "cmux.dmg", totalBytes: 100))
-        for _ in 0..<10 { await Task.yield() }
-        guard let item = delivered.first else { return }
+        try await Self.until("the download's delivery") { !delivered.isEmpty }
+        let item = try #require(delivered.first)
 
         // FILE_NO_SPACE is terminal. It must release the row and its partial
         // placement instead of waiting forever for a retry that cannot come.
@@ -60,7 +70,7 @@ import Testing
 
         downloads.handle(.started(id: 8, browser: 3, url: "https://example.com/cmux.dmg",
                                  suggestedName: "cmux.dmg", totalBytes: 100))
-        for _ in 0..<10 { await Task.yield() }
+        try await Self.until("the second download's delivery") { delivered.count > 1 }
         #expect(delivered.count == 2)
         delivered.last?.complete(.cancelled)
     }
