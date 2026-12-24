@@ -660,7 +660,8 @@ class EntryTimeouts(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.marker = Path(self.tmp.name) / "slow-once"
         for patcher in (mock.patch.dict(car_guards.TIMEOUT, {"guard": 1, "python": 1}),
-                        mock.patch.object(car_guards, "RETRY_TIMEOUT", {"guard": 2, "python": 2}, create=True)):
+                        mock.patch.object(car_guards, "RETRY_TIMEOUT", {"guard": 2, "python": 2}, create=True),
+                        mock.patch.object(car_guards, "_deadline_at", None)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
