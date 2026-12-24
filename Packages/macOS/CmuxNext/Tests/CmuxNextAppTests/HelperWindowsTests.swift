@@ -11,6 +11,8 @@ import Testing
 /// A helper app that fills a window (`cmux helper open --full-window`, `RemoteLayerWindows`), against a real daemon: its row,
 /// what opens beside it, closing and reopening it. The helper is an app nobody added, so it never runs here: what is
 /// asked holds while a helper is blocked, crashed or not started.
+/// `PinnedPageTests.withApp` and not `PasswordManagerRouteTests.withApp`: its connection takes session events, so the
+/// app has the daemon's closed history Reopen Closed reads, and its body starts after the launch's restore.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(4)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"), .closesItsWindows)
 struct HelperWindowsTests {
     private static let source = RemoteLayerHelperSource.launch(path: "/System/Applications/Calculator.app", arguments: [])
@@ -30,7 +32,7 @@ struct HelperWindowsTests {
 
     /// Two opens are two rows, each with a tab of its own, and neither moves the person's window.
     @Test func eachOpenIsARowOfItsOwnAndMovesNothing() async throws {
-        try await PasswordManagerRouteTests.withApp { services, _ in
+        try await PinnedPageTests.withApp { services, _ in
             let window = try #require(services.windows.active), shown = window.state.workspaceID
             let first = try await Self.open(services, focus: false), second = try await Self.open(services, focus: false)
             #expect(first.workspace.id != second.workspace.id && first.tab.id != second.tab.id)
@@ -46,7 +48,7 @@ struct HelperWindowsTests {
 
     /// The row wears the app's own icon, in its colours, whatever is focused beside it; an unknown icon is the pack's.
     @Test func theRowShowsTheAppsIcon() async throws {
-        try await PasswordManagerRouteTests.withApp { services, _ in
+        try await PinnedPageTests.withApp { services, _ in
             let made = try await Self.open(services, focus: true)
             try await PasswordManagerRouteTests.until({ services.sidebarPageFace(made.workspace, tab: made.tab, work: nil).favicon != nil },
                                                        report: { "the app's icon was never read" })
@@ -66,7 +68,7 @@ struct HelperWindowsTests {
     /// Splits and new tabs open beside it, as in Chief's window. Cmd-W with something beside it closes nothing of the
     /// helper's; alone, it closes the row as any workspace's last tab does, and Reopen Closed brings it back whole.
     @Test func panesOpenBesideItAndCmdWClosesItAlone() async throws {
-        try await PasswordManagerRouteTests.withApp { services, _ in
+        try await PinnedPageTests.withApp { services, _ in
             let window = try #require(services.windows.active)
             let made = try await Self.open(services, focus: true)
             #expect(window.state.workspaceID == made.workspace.id)
@@ -103,8 +105,11 @@ struct HelperWindowsTests {
                 try await focus(helper.pane)
                 Self.press(services, "closeTab")
                 let beside = try #require(Self.panes(made.workspace).last { $0 !== helper.pane })
-                let kept = Self.panes(made.workspace).flatMap(\.tabs).map(\.id).filter { $0 != beside.tabs.first?.id }
                 try await focus(beside)
+                // Cmd-W closes the focused pane's selected tab, which need not be its first: a split's new tab is selected.
+                let closing = try #require(window.focusedPane?.stripModel.selectedID?.rawValue, "the pane beside has no selected tab")
+                let kept = Self.panes(made.workspace).flatMap(\.tabs).map(\.id).filter { $0 != closing }
+                #expect(beside.tabs.map(\.id).contains(closing) && kept.contains(made.tab.id), "the close takes a tab beside the helper")
                 Self.press(services, "closeTab")
                 try await PasswordManagerRouteTests.until({ Self.panes(made.workspace).flatMap(\.tabs).count == left }, report: {
                     "\(left) left: \(Self.panes(made.workspace).map { $0.tabs.map(\.id) })"
