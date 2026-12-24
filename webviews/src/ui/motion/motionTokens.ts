@@ -54,22 +54,30 @@ function epochOf(doc: Document): { epoch: number } | undefined {
     if (tag === "LINK") return (el.getAttribute("rel") ?? "").toLowerCase().includes("stylesheet");
     return false;
   };
-  const onMutation = (records: MutationRecord[]) => {
+  const onMutation = (records?: MutationRecord[]) => {
+    if (!records || records.length === 0) {
+      bump();
+      return;
+    }
     for (const r of records) {
       if (r.target === doc.documentElement || isSheetNode(r.target)) {
         bump();
         return;
       }
-      for (const n of r.addedNodes) {
-        if (isSheetNode(n)) {
-          bump();
-          return;
+      if (r.addedNodes) {
+        for (const n of r.addedNodes) {
+          if (isSheetNode(n)) {
+            bump();
+            return;
+          }
         }
       }
-      for (const n of r.removedNodes) {
-        if (isSheetNode(n)) {
-          bump();
-          return;
+      if (r.removedNodes) {
+        for (const n of r.removedNodes) {
+          if (isSheetNode(n)) {
+            bump();
+            return;
+          }
         }
       }
     }
