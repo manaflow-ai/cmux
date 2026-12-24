@@ -58,7 +58,7 @@ final class WindowRecordSaver {
         })
     private(set) lazy var launchImages = WindowLaunchImages(windows: { [weak self] in self?.owner?.launchImageWindows ?? [] }, // stage 0's frames
         isTerminating: { [weak self] in self?.owner?.isTerminating ?? true }, work: work,
-        image: { [weak self] window in guard let services = self?.host else { return nil }; return try? await AppWindowImage(services: services).capture(window, overlays: false) }, record: launchRecord, bundleID: host?.environment.launch.bundleID)
+        image: { [weak self] window in guard let services = self?.host else { return nil }; return try? await AppWindowImage(services: services).capture(window, overlays: false) }, setRecordImage: { [weak launchRecord] id, img in launchRecord?.setImage(img.map { LaunchRecordImage(key: $0.key, pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight) }, forWindow: id) }, supportDirectory: host?.environment.launch.bundleID.map(LaunchTimesFile.supportDirectory(bundleID:)))
     /// Every window's layout, for the next launch to draw already placed.
     private(set) lazy var layoutCache = LayoutCacheWriter(bundleID: host?.environment.launch.bundleID, work: work,
         restored: { [weak self] in self?.host?.windows.restored ?? false }, snapshot: { [weak self] in self?.host?.layoutCacheJSON() })
@@ -293,8 +293,8 @@ extension AppServices {
             let tabs = controller.mountedContents.filter { !$0.isParked }.flatMap { content in
                 content.panes.values.filter { !$0.view.isHiddenOrHasHiddenAncestor }.compactMap { $0.stripModel.selectedID?.rawValue }
             }
-            return WindowLaunchImages.snapshot(id: controller.state.id, window: window, background: controller.themeScope.tokens.surfaceBackground,
-                image: images[controller.state.id], workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs)
+            let st = WindowLaunchImages.windowStamp(for: window, background: controller.themeScope.tokens.surfaceBackground), img = images[controller.state.id]
+            var snap = LaunchRecordWindowSnapshot(id: controller.state.id, frame: window.frame, displayID: st.displayID, backgroundRGBA: st.rgba, barRGBA: st.rgba, imageKey: img?.key ?? "", imagePixelSize: (img?.pixelWidth ?? 0, img?.pixelHeight ?? 0), workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs); snap.backingScale = st.backingScale; snap.screenFrame = st.screenFrame; snap.appearance = st.appearance; snap.appearanceFollowsSystem = st.appearanceFollowsSystem; snap.fullscreen = st.fullscreen; return snap
         }
         return LaunchRecordSnapshot(windows: windows, sessionSocketPath: socketPath)
     }

@@ -321,9 +321,9 @@ final class AppServices {
     private(set) lazy var computerUsePreviews: ComputerUsePreviewRouter = makeComputerUsePreviews()
 
     private func makeComputerUsePreviews() -> ComputerUsePreviewRouter {
-        let router = ComputerUsePreviewRouter(chat: { [weak self] chat in
-            guard let tabs = self?.agentTabs else { return nil }
-            return tabs.views.entries.first { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat }?.value
+        let router = ComputerUsePreviewRouter(showChat: { [weak self] chat, card, onAction in
+            guard let tabs = self?.agentTabs, let view = tabs.views.entries.first(where: { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat })?.value else { return false }
+            AppComputerUseFocus.showPreview(card, on: view, onAction: onAction); return true
         }, terminal: { [weak self] id in
             guard let self, let tab = daemon.store.tab(terminalResource: ResourceID(rawValue: id)) ?? daemon.store.tab(terminal: TerminalID(rawValue: id)),
                   let host = cache.existingTerminal(tab.id)?.session.view else { return nil }
