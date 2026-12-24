@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// schemas/status-glyphs/static-status.json.
-pub const SOURCE: &str = include_str!("../../../../../../schemas/status-glyphs/static-status.json");
+pub static SOURCE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
+    "../../../../../../schemas/status-glyphs/static-status.json"
+));
 
 /// The static status glyphs (Leo 2026-10-14, the Static status mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -175,7 +177,7 @@ fn table() -> &'static [Entry] {
 }
 
 fn load() -> Option<Vec<Entry>> {
-    let data: Source = serde_json::from_str(SOURCE).ok()?;
+    let data: Source = serde_json::from_str(&SOURCE.inflate()).ok()?;
     StaticStatusGlyph::ALL
         .iter()
         .map(|glyph| {

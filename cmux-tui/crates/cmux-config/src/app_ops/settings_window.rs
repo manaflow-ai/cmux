@@ -48,7 +48,9 @@ const PAGE_ANCHOR_CATEGORY: &str = "devices";
 
 /// The source of the page layout; `section_actions` is the action buttons at the end of each
 /// section (the Swift `SettingsSchema.actions(in:)` is generated from the same file).
-const PAGE_LAYOUT: &str = include_str!("../../../../../schemas/settings/source/page-layout.json");
+static PAGE_LAYOUT: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
+    "../../../../../schemas/settings/source/page-layout.json"
+));
 
 /// Runs a `settings_window.*` op; `None` when `op` is not one.
 pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {
@@ -96,7 +98,7 @@ fn actions_in(section: &str) -> Vec<&'static str> {
     static LAYOUT: OnceLock<Value> = OnceLock::new();
     let layout = LAYOUT
         // A layout that does not parse draws no section actions (the settings behavior tests parse it).
-        .get_or_init(|| serde_json::from_str(PAGE_LAYOUT).unwrap_or(Value::Null));
+        .get_or_init(|| serde_json::from_str(&PAGE_LAYOUT.inflate()).unwrap_or(Value::Null));
     layout
         .pointer(&format!("/section_actions/{section}"))
         .and_then(Value::as_array)
