@@ -43,7 +43,7 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
 
     private init(frame: NSRect, tab: WebKitTab, image: CGImage?) {
         self.tab = tab
-        page = tab.makeOverlayPage()
+        page = WebKitOverlayPage.make()
         super.init(frame: frame)
         autoresizingMask = [.width, .height]
         page.navigationDelegate = self
