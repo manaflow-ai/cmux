@@ -177,17 +177,33 @@ export function onWantAllSessions(want: () => void): () => void {
 const goneKey = (sessionId: string, peer: unknown) => `${sessionId}\u0000${typeof peer === "string" ? peer : ""}`;
 
 /** One shared copy of `modes` and `configOptions` per distinct shape. Most chats share their harness's, but each wire row
- *  is its own copy: 3,000 chats held about 0.7 MB of duplicates (bench/sim-ladder.bench.ts, chats heap). Bounded: past
- *  many shapes only the first are kept. Rows are never mutated, so sharing is safe. */
-const SHARED_SHAPES = 64;
+ *  is its own copy: 3,000 chats held about 0.7 MB of duplicates (bench/sim-ladder.bench.ts, chats heap). Bounded with O(1)
+ *  LRU eviction so recent shapes stay deduplicated without unbounded growth. Rows are never mutated, so sharing is safe. */
+export const MAX_SHARED_SHAPES = 64;
 const sharedShapes = new Map<string, unknown>();
+
+export function sharedShapesCacheSizeForTest(): number {
+  return sharedShapes.size;
+}
+
+export function resetSharedShapesCacheForTest(): void {
+  sharedShapes.clear();
+}
 
 function shared(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   const key = JSON.stringify(value);
   const held = sharedShapes.get(key);
-  if (held !== undefined) return held;
-  if (sharedShapes.size < SHARED_SHAPES) sharedShapes.set(key, value);
+  if (held !== undefined) {
+    sharedShapes.delete(key);
+    sharedShapes.set(key, held);
+    return held;
+  }
+  if (sharedShapes.size >= MAX_SHARED_SHAPES) {
+    const oldest = sharedShapes.keys().next().value;
+    if (oldest !== undefined) sharedShapes.delete(oldest);
+  }
+  sharedShapes.set(key, value);
   return value;
 }
 
