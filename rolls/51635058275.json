@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51635058275",
+  "recorded_at": "2026-12-24T17:49:48Z",
+  "reason": "cmux-tui c748bc9c87de changes the image's cmux-tui (pinned 7ecf15f5ff02)",
+  "dry_run": false,
+  "cmux_tui": "c748bc9c87de4d3946e4ed50a696803bc0125635",
+  "fixes": [
+    {
+      "sha": "c748bc9c87de4d3946e4ed50a696803bc0125635",
+      "mergedAt": "2026-12-24T12:01:12-05:00",
+      "subject": "fix(acpmux): prune stale ssh-ls-cache and bg locks, rotate dead-letters.jsonl (#88463)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T17:49:48Z",
+    "snapshot_id": "sh-8e2e6cbde1064224a82c120eff606ff6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51635058275): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8689cddd08cfef806bcfb8d54ca6dc1cfa199b8e",
+    "image": "cloud-native-auto-c748bc9c-51635058275-1",
+    "revision": "ci-51635058275-1",
+    "at": "2026-12-24T17:49:48Z"
+  },
+  "rolled_back": false
+}
