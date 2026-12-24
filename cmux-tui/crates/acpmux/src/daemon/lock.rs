@@ -228,13 +228,19 @@ fn read_lock_fd(file: &std::fs::File) -> std::io::Result<String> {
     let mut offset = 0u64;
     while buf.len() < MAX_LOCK_BYTES {
         let want = chunk.len().min(MAX_LOCK_BYTES - buf.len());
-        let n = match file.read_at(&mut chunk[..want], offset) {
+        let Some(slot) = chunk.get_mut(..want) else {
+            break;
+        };
+        let n = match file.read_at(slot, offset) {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         };
-        buf.extend_from_slice(&chunk[..n]);
+        let Some(bytes) = chunk.get(..n) else {
+            break;
+        };
+        buf.extend_from_slice(bytes);
         offset += n as u64;
     }
     Ok(String::from_utf8_lossy(&buf).into_owned())

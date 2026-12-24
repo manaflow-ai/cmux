@@ -222,7 +222,7 @@ fn handover_budget_exceeded(
     } else {
         let holder = holder_pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
         anyhow!(
-            "timed out after {waited:?} waiting for lock holder{holder} at {} to answer {};              `acpmux daemon restart` replaces it",
+            "timed out after {waited:?} waiting for lock holder{holder} at {} to answer {}; `acpmux daemon restart` replaces it",
             current_home.join("daemon.lock").display(),
             path.display()
         )
