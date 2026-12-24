@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51550103496",
+  "recorded_at": "2026-12-24T09:07:39Z",
+  "reason": "cmux-tui 275e3c9dfbbf changes the image's cmux-tui (pinned cb90b0b9be31)",
+  "dry_run": false,
+  "cmux_tui": "275e3c9dfbbf855a937d9d3801adc05c46aae3a6",
+  "fixes": [
+    {
+      "sha": "275e3c9dfbbf855a937d9d3801adc05c46aae3a6",
+      "mergedAt": "2026-12-24T08:22:47Z",
+      "subject": "perf(acpmux-tui): replace unconditional 80ms tick with demand-driven WakeSchedule (#88326)"
+    },
+    {
+      "sha": "80e12480b7242e0f6d77327c7b46c163e74e4de7",
+      "mergedAt": "2026-12-24T00:22:17-08:00",
+      "subject": "fix(acpmux): avoid blocking FIFO open in remote_guard folder_path (#88304)"
+    },
+    {
+      "sha": "298f574536dd46535cb06e04e6aec7830512ae5e",
+      "mergedAt": "2026-12-24T08:21:40Z",
+      "subject": "acpmux: a late answer survives a poisoned turn lock, and a keychain test is a test file (#88300)"
+    },
+    {
+      "sha": "99d6d51cfccde7a052dd1dd48c3c6fa6a9fc8208",
+      "mergedAt": "2026-12-24T08:21:38Z",
+      "subject": "Chief: two refusals say what happened instead of asking for a reconnect (#88299)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T09:07:39Z",
+    "snapshot_id": "sh-5cc87656c4fd46d3938a5ac8e77f3600",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51550103496): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ae4a7684994b404d213001e84a41b22454052341",
+    "image": "cloud-native-auto-275e3c9d-51550103496-1",
+    "revision": "ci-51550103496-1",
+    "at": "2026-12-24T09:07:39Z"
+  },
+  "rolled_back": false
+}
