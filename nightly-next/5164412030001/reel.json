@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "build": "5164412030001",
+  "notes": "notes/5164412030001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88508,
+      "title": "perf(acpmux): pack HistoryFold completed turns as RawValue instead of Value BTreeMaps",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88517,
+      "title": "perf(chatmux-relay): eliminate 5s liveness poll and 15s socket-dir scan when idle",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88515,
+      "title": "perf(cmux-error-journal): zero-alloc Cow pipelines, byte pre-filters, and O(N) redaction/log parsing (wave 2)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88448,
+      "title": "tests: check Copy Link without a pasteboard server",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88448/hv-c78c07284773-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88497,
+      "title": "perf(agent-lanes): park AgentTurnStateFeed on directory watch when socket is stale",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88474,
+      "title": "test(chief, setup): the paste and titlebar drag tests pass without a desktop session (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88474/hv-cbf65a5b458f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88507,
+      "title": "perf(webviews): pause remaining hidden-tab polling and animation intervals via visibleInterval",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88506,
+      "title": "perf(swift): add explicit CALayer shadowPaths and eliminate native render hitches",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88511,
+      "title": "perf(bundle): transcode onboarding SFX WAVs to 128 kbps AAC M4A and drop unused typing-splash.wav (-476 KiB)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88510,
+      "title": "perf(webviews): pre-index BrowserSidebar search and defer idle WithFacts/useHoverCard setup",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88510/hv-4faada3e9da7-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88504,
+      "title": "perf(cmux-worktree-care): zero-lstat d_type filtering, fstatat Linux walks, and 4 KiB reflog tail reads (wave 1)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88491,
+      "title": "fix(acpmux): preserve approvals, revocations, and unsent replies across hand/link wake",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88488,
+      "title": "perf(scripts): eliminate FFI export/header loops, GhosttyKit double-hash, and non-CoW copies (wave 10)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88490,
+      "title": "perf(bundle): zstd-pack 174 cold embedded text assets across 8 Rust crates (-560 KiB)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
