@@ -8,16 +8,22 @@ file and fail the step instead of hanging the job. A fake `bun` stands in for
 the real one, so no web test runs here.
 """
 
-import re
-import os
-import json
+from __future__ import annotations
+
+import atexit
 import hashlib
 import importlib.util
+import io
+import json
+import multiprocessing
+import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -133,20 +139,27 @@ esac
 """
 
 
-def path_without_timeout(temp):
+_SHARED_PATH_WITHOUT_TIMEOUT: str | None = None
+
+
+def path_without_timeout(_temp=None):
     """A PATH with the tools the runner needs and no `timeout`/`gtimeout`, as on a stock Mac.
 
     The fleet Macs (cmux-lawrence-2, nx-remote jobs) have no coreutils `timeout`, so the
     runner must keep its per-file limit without it.
     """
-    farm = temp / "system-bin"
-    farm.mkdir()
-    for name in ("bash", "git", "xargs", "tr", "wc", "sort", "cat", "mktemp", "rm", "getconf",
-                 "sleep", "perl", "dirname", "env", "grep", "mkdir", "rmdir", "basename"):
-        found = shutil.which(name)
-        if found:
-            (farm / name).symlink_to(found)
-    return str(farm)
+    global _SHARED_PATH_WITHOUT_TIMEOUT
+    if _SHARED_PATH_WITHOUT_TIMEOUT is None:
+        farm = pathlib.Path(tempfile.mkdtemp(prefix="cmux-webviews-no-timeout-"))
+        creator_pid = os.getpid()
+        atexit.register(lambda path=farm, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+        for name in ("bash", "git", "xargs", "tr", "wc", "sort", "cat", "mktemp", "rm", "getconf",
+                     "sleep", "perl", "dirname", "env", "grep", "mkdir", "rmdir", "basename"):
+            found = shutil.which(name)
+            if found:
+                (farm / name).symlink_to(found)
+        _SHARED_PATH_WITHOUT_TIMEOUT = str(farm)
+    return _SHARED_PATH_WITHOUT_TIMEOUT
 
 
 class PerFileRunner(unittest.TestCase):
@@ -1917,5 +1930,128 @@ class Workflow(unittest.TestCase):
         self.assertIn("timeout-minutes: 5", upkeep)
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_webviews_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+
+    # Schedule timer/timeout-heavy PerFileRunner cases first so stragglers start at t=0.
+    work.sort(key=lambda item: (0 if item[0] == "PerFileRunner" else 1, item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+
+    # Pre-warm shared read-only symlink farm before fork().
+    path_without_timeout()
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_webviews_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_WEBVIEWS_TESTS_PER_FILE_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

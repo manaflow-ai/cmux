@@ -7,8 +7,11 @@ compile-check reply and records each status post.
 
 from __future__ import annotations
 
+import atexit
 import http.server
+import io
 import json
+import multiprocessing
 import os
 import re
 import shlex
@@ -94,10 +97,38 @@ printf '%s\trefs/heads/feat-cmux-next\n' "$HEAD_SHA"
 '''
 
 
+_SHARED_FAKES_DIR: Path | None = None
+_SHARED_CURL_DIR: Path | None = None
+
+
 def write_fakes(bin_dir: Path) -> None:
     for name, body in (("curl", FAKE_CURL), ("git", FAKE_GIT)):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
+
+
+def _shared_fakes_dir() -> Path:
+    global _SHARED_FAKES_DIR
+    if _SHARED_FAKES_DIR is None:
+        d = Path(tempfile.mkdtemp(prefix="cmux-compile-status-fakes-"))
+        creator_pid = os.getpid()
+        atexit.register(lambda path=d, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+        write_fakes(d)
+        _SHARED_FAKES_DIR = d
+    return _SHARED_FAKES_DIR
+
+
+def _shared_curl_dir() -> Path:
+    global _SHARED_CURL_DIR
+    if _SHARED_CURL_DIR is None:
+        d = Path(tempfile.mkdtemp(prefix="cmux-compile-status-curl-"))
+        creator_pid = os.getpid()
+        atexit.register(lambda path=d, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+        curl = d / "curl"
+        curl.write_text(FAKE_CURL)
+        curl.chmod(0o755)
+        _SHARED_CURL_DIR = d
+    return _SHARED_CURL_DIR
 
 
 # Fast gaps for the fake: the step's probe, re-read and bad-answer bounds are 30 s, 30 s and 300 s.
@@ -152,9 +183,7 @@ class StatusMapping(unittest.TestCase):
             env = {"WAIT_SECONDS": "5", "READ_GAP": "1", **env}  # no terminal answer until the deadline: keep it short
         env = {**GAPS, "FALLBACK": "false", **env}
         with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = Path(tmp, "bin")
-            bin_dir.mkdir()
-            write_fakes(bin_dir)
+            bin_dir = _shared_fakes_dir()
             if reply is not None:
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
             done = subprocess.run(
@@ -409,11 +438,7 @@ class StatusMapping(unittest.TestCase):
         """compile-status-handoff's publish step, as written, against the fake curl."""
         script = main_step(handoff_job())["run"]
         with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = Path(tmp, "bin")
-            bin_dir.mkdir()
-            curl = bin_dir / "curl"
-            curl.write_text(FAKE_CURL)
-            curl.chmod(0o755)
+            bin_dir = _shared_curl_dir()
             done = subprocess.run(
                 ["bash", "-e", "-c", script], capture_output=True, text=True, timeout=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "GH_TOKEN": "t", "SHA": SHA,
@@ -601,9 +626,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
         step = next(step for step in _workflow_jobs()
                     ["release-compile-fast"]["steps"] if step.get("id") == "compile")
         with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = Path(tmp, "bin")
-            bin_dir.mkdir()
-            write_fakes(bin_dir)
+            bin_dir = _shared_fakes_dir()
             if reply is not None:
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
             output = Path(tmp, "output")
@@ -1308,5 +1331,138 @@ class MovedStepScriptsFindTheirWrapper(unittest.TestCase):
                          "workspace root (scripts/ci/...)")
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_compile_status_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+_CLASS_PRIORITY = {
+    "StatusMapping": 0,
+    "ResultsServiceDown": 1,
+    "RetryAfterBound": 2,
+    "FastCheckLinuxRoute": 3,
+}
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+
+    # Schedule wall-clock wait classes first so multi-second waits overlap from t=0.
+    work.sort(key=lambda item: (_CLASS_PRIORITY.get(item[0], 10), item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+
+    # Pre-warm parsed workflow YAML and read-only fake binaries before fork().
+    _workflow_jobs()
+    _shared_fakes_dir()
+    _shared_curl_dir()
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_compile_status_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CI_CMUX_NEXT_COMPILE_STATUS_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
