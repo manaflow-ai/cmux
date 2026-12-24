@@ -893,10 +893,7 @@ impl TerminalPredictionEngine {
             return self.withdraw_all(false, now, false);
         }
         let start = self.line.len() - count;
-        let moved: Vec<u8> = self.line.drain(start..).collect();
-        for byte in moved.into_iter().rev() {
-            self.rewound.push_front(byte);
-        }
+        self.line.drain(start..).rev().for_each(|byte| self.rewound.push_front(byte));
         self.any_on_screen()
     }
 

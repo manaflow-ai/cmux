@@ -1868,10 +1868,8 @@ impl State {
         if let Some(pos) = self.forced_order.iter().position(|h| *h == hash) {
             self.forced_order.remove(pos);
         }
-        if self.forced_order.len() == 64
-            && let Some(old) = self.forced_order.pop_front()
-        {
-            self.forced_tools.remove(&old);
+        if self.forced_order.len() == 64 {
+            let _ = self.forced_order.pop_front().and_then(|old| self.forced_tools.remove(&old));
         }
         self.forced_order.push_back(hash);
         self.forced_tools.insert(hash, row_id);

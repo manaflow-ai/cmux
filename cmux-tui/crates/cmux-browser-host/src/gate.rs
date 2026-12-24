@@ -941,13 +941,11 @@ fn push_log(log: &Mutex<std::collections::VecDeque<Value>>, mut entry: Value) {
     let dropped_row = log.front().and_then(|first| first.get("blocked")).and_then(Value::as_str)
         == Some("dropped");
     if log.len() > MAX_LOG + usize::from(dropped_row) {
-        if dropped_row {
-            if let Some(mut first) = log.pop_front() {
-                log.pop_front();
-                let count = first.get("count").and_then(Value::as_u64).unwrap_or(0) + 1;
-                first.set("count", json!(count));
-                log.push_front(first);
-            }
+        if dropped_row && let Some(mut first) = log.pop_front() {
+            log.pop_front();
+            let count = first.get("count").and_then(Value::as_u64).unwrap_or(0) + 1;
+            first.set("count", json!(count));
+            log.push_front(first);
         } else if let Some(first) = log.front_mut() {
             *first = json!({
                 "blocked": "dropped",
