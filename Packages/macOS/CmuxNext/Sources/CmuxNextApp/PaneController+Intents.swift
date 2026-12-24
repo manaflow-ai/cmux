@@ -122,6 +122,11 @@ extension PaneController {
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
                         placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
+        if let device = services.machines.studio(daemon) {
+            guard text == nil, program == nil else { return services.registry.refuse("Start commands in a cloud terminal.") }
+            device.add(.terminal, in: paneKey)
+            return
+        }
         drawIfOnScreen("new terminal tab")
         // Placement owns selection in Home: selecting its provisional or real tab here releases
         // the outbound hold and flashes Home's strip before the move callback runs.
@@ -237,19 +242,6 @@ extension PaneController {
         self.workspace?.pendingCreate = work
         // A refusal never vanishes: the stand-in rolls back and the refusal shows where refusals show (rule a).
         services.registry.trackRollingBack("newSurface", work)
-    }
-
-    /// New browser tab in this pane (`PaneBrowserTabOpener`), selected and
-    /// focused when it lands unless `background`. False when refused.
-    @discardableResult
-    func newBrowserTab(url: URL? = nil, engine requested: String? = nil, inherited: String? = nil,
-                       adopting child: (any BrowserTab)? = nil, background: Bool = false, profile: String? = nil,
-                       notice: String? = nil, opener: SurfaceID? = nil, placementOwner: Bool = false,
-                       split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
-        drawIfOnScreen("new browser tab")
-        return PaneBrowserTabOpener(controller: self).open(url: url, engine: requested, inherited: inherited, adopting: child, background: background,
-                                                           profile: profile, notice: notice, opener: opener, placementOwner: placementOwner,
-                                                           split: split, then: then)
     }
 
     /// Several tabs (close others, to the left, to the right) close in one
@@ -378,6 +370,7 @@ extension PaneController {
     }
 
     func setPinned(_ id: StripTabID, pinned: Bool) {
+        if let device = services.machines.studio(daemon) { return device.setPinned(id.rawValue, pinned: pinned) }
         guard let tab = tab(id) else { return }
         let surface = tab.surface
         // `tab.pin`/`tab.unpin` on a daemon with state resources, else `tab-metadata` (`pane_intents_pin`).
@@ -406,6 +399,7 @@ extension PaneController {
     }
 
     func commitRename(_ id: StripTabID, name: String) {
+        if let device = services.machines.studio(daemon) { return device.rename(tab: id.rawValue, to: name) }
         guard let surface = tab(id)?.surface else { return }
         Task { [daemon] in
             await daemon.intend("rename-surface", .renameTab(surface: surface, name: name)) { connection in

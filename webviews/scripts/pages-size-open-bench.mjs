@@ -44,6 +44,7 @@ const pages = [
   "chief-views",
   "cloud",
   "cloud-pricing",
+  "cloud-studio",
   "debug-settings",
   "feed",
   "files",

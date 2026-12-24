@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextCloudUI
 import CmuxNextControl
 import CmuxNextSettings
 import CmuxNextRemote
@@ -12,6 +13,24 @@ import CmuxNextSidebar
 // (CmuxNextServer MachineAutomation); `refresh` (default true) reads `cmux machine list` once first.
 extension AppControl {
     func registerRemoteMethods(_ services: AppServices) {
+        if StudioDevice.isEnabledBuild {
+            service?.router.register([
+                .mainActor("remote.thin.status") { _ in
+                    if let refusal = ControlError.policyRefusal("remote.connect", disabled: services.registry.disabledFeatures) { throw refusal }
+                    guard services.workspaceDeviceEnabled else { throw ControlError(code: "unavailable", message: "Cloud is disabled.") }
+                    return .value(services.machines.studio?.statusForCLI ?? .object(["state": .string("starting")]))
+                },
+                .mainActor("remote.thin.create") { call in
+                    if let refusal = ControlError.policyRefusal("remote.connect", disabled: services.registry.disabledFeatures) { throw refusal }
+                    guard services.workspaceDeviceEnabled, let device = services.machines.studio else {
+                        throw ControlError(code: "unavailable", message: "Cloud isn’t available in this window.")
+                    }
+                    do { return .value(try device.openFromCLI(call.params)) }
+                    catch StudioRefusal.invalidParams(let reason) { throw ControlError.invalidParams(reason) }
+                    catch StudioRefusal.unavailable(let reason) { throw ControlError(code: "unavailable", message: reason) }
+                },
+            ])
+        }
         service?.router.register([
             .mainActor("remote.machines") { _ in
                 if let refusal = ControlError.policyRefusal("remote.machines", disabled: services.registry.disabledFeatures) { throw refusal }

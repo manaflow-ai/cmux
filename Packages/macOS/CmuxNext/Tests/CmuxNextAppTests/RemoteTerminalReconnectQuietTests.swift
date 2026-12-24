@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextTerminal
 import Testing
 
 /// Leo, 2026-11-24: "all the connecting... indicators and the graying out of workspaces, nah let's not do that.
@@ -11,7 +12,7 @@ import Testing
 @MainActor
 @Suite struct RemoteTerminalReconnectQuietTests {
     @Test func aReconnectShowsTheSavedScreenAloneForGood() async throws {
-        let view = RemoteTerminalPlaceholderView(frame: .zero)
+        let view = RemoteTerminalPlaceholderView(labels: RemoteStrings.self)
         for _ in 0..<3 {
             view.show(machine: "studio", state: .reconnecting, snapshot: "$ make test")
             #expect(view.statusText.isEmpty, "a reconnect says nothing, at any age")
@@ -21,7 +22,7 @@ import Testing
     }
 
     @Test func offlineWithConnectShowsAtOnce() {
-        let view = RemoteTerminalPlaceholderView(frame: .zero)
+        let view = RemoteTerminalPlaceholderView(labels: RemoteStrings.self)
         view.show(machine: "studio", state: .reconnecting, snapshot: nil)
         view.onConnect = {}
         view.show(machine: "studio", state: .offline, snapshot: nil)

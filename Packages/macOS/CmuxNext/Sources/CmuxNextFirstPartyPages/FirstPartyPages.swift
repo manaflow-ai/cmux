@@ -18,7 +18,7 @@ public nonisolated struct FirstPartyPages {
     public static let shippedIDs: Set<String> = [
         "cmux.add-device", "cmux.apps", "cmux.artifacts", "cmux.bookmarks", "cmux.changelog",
         "cmux.chief-inspector", "cmux.chief-usage", "cmux.chief-views", "cmux.cloud",
-        "cmux.cloud-pricing", "cmux.debug-settings", "cmux.feed",
+        "cmux.cloud-pricing", "cmux.cloud-studio", "cmux.debug-settings", "cmux.feed",
         "cmux.files", "cmux.forum", "cmux.github", "cmux.glass-parity", "cmux.group-editor", "cmux.history",
         "cmux.home-channels", "cmux.icon-picker",
         "cmux.keybindings", "cmux.onboarding",
@@ -33,7 +33,7 @@ public nonisolated struct FirstPartyPages {
     /// cx-hnmbt.6).
     public static let ids: Set<String> = [
         "cmux.bookmarks",
-        "cmux.history", "cmux.apps", "cmux.settings", "cmux.cloud", "cmux.agent", "cmux.keybindings",
+        "cmux.history", "cmux.apps", "cmux.settings", "cmux.cloud", "cmux.cloud-studio", "cmux.agent", "cmux.keybindings",
         "cmux.diff", "cmux.markdown", "cmux.icon-picker", "cmux.passwords", "cmux.editor", "cmux.chief-inspector", "cmux.debug-settings",
         "cmux.home-channels", "cmux.changelog", "cmux.feed",
         "cmux.site-settings", "cmux.site-data", "cmux.certificate",

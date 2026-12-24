@@ -68,7 +68,7 @@ extension PaneController {
                 let selection = try? await page?.evaluate(AgentTabSeed.selectionScript, world: .isolated, gesture: .cmux).stringValue
                 return AgentPaneSeed(cwd: pageCwd, draft: AgentTabSeed.browserDraft(title: title, url: url, selection: selection), harness: harness)
             }
-        case .agent, .page, .placeholder, .notice, .conversation, nil:
+        case .agent, .page, .placeholder, .notice, .studio, .conversation, nil:
             guard cwd != nil || harness != nil else { return nil }
             return AgentPaneSeedSource(AgentPaneSeed(cwd: cwd, harness: harness))
         }

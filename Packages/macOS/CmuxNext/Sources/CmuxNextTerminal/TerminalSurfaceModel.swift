@@ -32,6 +32,8 @@ public final class TerminalSurfaceModel {
     public internal(set) var hasExited = false
     /// The view's link to its terminal (a daemon IO reports it).
     public internal(set) var connection: TerminalConnectionStatus = .connected
+    /// The initial link status can precede the terminal's first replay.
+    public internal(set) var hasReplay = false
     public internal(set) var isRendererHealthy = true
     public internal(set) var isReadOnly = false
     /// A multi-key Ghostty binding is waiting for its next key.

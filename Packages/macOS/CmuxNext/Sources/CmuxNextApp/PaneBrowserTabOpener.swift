@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
+import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPages
@@ -287,5 +288,24 @@ extension PaneBrowserTabOpener {
                 return "new-frontend-browser-tab: \(error)"
             }
         })
+    }
+}
+
+extension PaneController {
+    /// New browser tab in this pane (`PaneBrowserTabOpener`), selected and
+    /// focused when it lands unless `background`. False when refused.
+    @discardableResult
+    func newBrowserTab(url: URL? = nil, engine requested: String? = nil, inherited: String? = nil,
+                       adopting child: (any BrowserTab)? = nil, background: Bool = false, profile: String? = nil,
+                       notice: String? = nil, opener: SurfaceID? = nil, placementOwner: Bool = false,
+                       split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
+        if let device = services.machines.studio(daemon), url.map(StudioPage.localURL) ?? true {
+            device.add(.browser, in: paneKey, url: url?.absoluteString)
+            return true
+        }
+        drawIfOnScreen("new browser tab")
+        return PaneBrowserTabOpener(controller: self).open(url: url, engine: requested, inherited: inherited, adopting: child, background: background,
+                                                           profile: profile, notice: notice, opener: opener, placementOwner: placementOwner,
+                                                           split: split, then: then)
     }
 }

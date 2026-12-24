@@ -1,10 +1,12 @@
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextBrowser
+import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 
 /// What a pane shows for its selected tab.
 enum TabContent {
@@ -19,6 +21,7 @@ enum TabContent {
     /// An agent chat tab whose session another Mac's acpmux runs ("This chat runs on <machine>"), or a tab whose one
     /// view another window shows (`TabShownElsewhereView`).
     case notice(NSView)
+    case studio(StudioPage)
     /// A conversation tab (`conversation-tabs-v1`): the native Home view
     /// of one conversation (plans/cmux-next/home.md 7).
     case conversation(HomeHostView)
@@ -31,6 +34,7 @@ enum TabContent {
         case .page(let view): view
         case .placeholder(let view): view
         case .notice(let view): view
+        case .studio(let page): page
         case .conversation(let view): view
         }
     }
@@ -57,6 +61,7 @@ enum TabContent {
         case .page: .page
         case .placeholder: .placeholder
         case .notice: .notice
+        case .studio(let page): page.isPreview ? .webkit : .conversation
         case .conversation: .conversation
         }
     }
@@ -75,6 +80,7 @@ enum TabContent {
         case .page(let view): view.focusTarget
         case .placeholder(let view): view
         case .notice(let view): view
+        case .studio(let page): page.focusTarget
         case .conversation(let view): view.focusTarget
         }
     }
@@ -86,7 +92,7 @@ final class TerminalEntry {
     /// a mismatch means the entry is stale (daemon restarted, tab moved).
     private(set) var validity: String
     let session: TerminalSession
-    let io: DaemonTerminalIO
+    let io: any TerminalEntryIO
     /// Set while the terminal is a provisional split's (S3): the view attaches once the
     /// daemon's tab replaces the provisional one (``confirm(validity:target:store:)``).
     private(set) var gate: TerminalTargetGate?
@@ -97,7 +103,7 @@ final class TerminalEntry {
     let themeScope = ThemeScope(level: .terminal)
     let themeBinding: TerminalThemeBinding
     /// Tab `dead` and connection changes for this view.
-    private var watch: TerminalLinkWatch
+    private var watch: TerminalLinkWatch?
     /// The TextBox composer under this terminal, made the first time a TextBox action runs on it.
     var textBox: TextBoxController?
 
@@ -105,7 +111,7 @@ final class TerminalEntry {
     // action runs; a main-actor deinit's hop traps there (cx-t7hu).
     nonisolated deinit {}
 
-    init(validity: String, session: TerminalSession, io: DaemonTerminalIO, store: DaemonStore,
+    init(validity: String, session: TerminalSession, io: any TerminalEntryIO, store: DaemonStore,
          surface: SurfaceID, gate: TerminalTargetGate? = nil) {
         self.validity = validity
         self.session = session
@@ -113,16 +119,18 @@ final class TerminalEntry {
         self.gate = gate
         themeBinding = TerminalThemeBinding(scope: themeScope, session: session)
         themeScope.root(session.view)
-        watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session)
+        if let owner = io as? any TerminalOwnerIO {
+            watch = TerminalLinkWatch(store: store, surface: surface, io: owner, session: session)
+        }
     }
 
     /// The daemon's tab replaced the provisional one: the same view and session attach to it,
     /// and keys typed meanwhile reach it in order.
     func confirm(validity: String, target: TerminalAttachment.Target, store: DaemonStore) {
-        guard let gate else { return }
+        guard let gate, let io = io as? any TerminalOwnerIO else { return }
         self.validity = validity
         self.gate = nil
-        watch.stop()
+        watch?.stop()
         watch = TerminalLinkWatch(store: store, surface: target.surface, io: io, session: session)
         gate.resolve(target)
     }
@@ -131,10 +139,27 @@ final class TerminalEntry {
     @discardableResult func close(handingOffInput: Bool = false) -> [Data] {
         gate?.cancel()
         confirmation?.cancel()
-        watch.stop()
+        watch?.stop()
         session.close()
         let held = io.close(handingOffInput: handingOffInput)
         session.view.removeFromSuperview() // parked hidden in a pane until now
         return held
+    }
+}
+
+extension PaneController {
+    /// `key`'s live content, if its surface or page exists.
+    func existingContent(for key: String) -> TabContent? {
+        if let page = services.machines.studio(daemon)?.existingPage(key) { return .studio(page) }
+        if let notice = elsewhereNotice, notice.key == key { return .notice(notice.view) }
+        if let guest = guestTerminal, guest.key == key { return .terminal(guest.entry) }
+        if isGuestView, services.cache.existingTerminal(key) != nil { return nil } // the owner window's view, never this pane's
+        if let entry = services.cache.existingTerminal(key) { return .terminal(entry) }
+        if let view = services.agentTabs.existingView(key, machine: daemon.machineID) { return .agent(view) }
+        if let notice = services.agentTabs.notices[services.agentTabs.tabKey(key, machine: daemon.machineID)] { return .notice(notice) }
+        if let view = services.pages.existingView(key) { return .page(view) }
+        if let placeholder = services.remoteTerminals.existingPlaceholder(key) { return .placeholder(placeholder) }
+        if let home = services.home.existingTabView(key) { return .conversation(home) }
+        return services.cache.existingBrowser(key).map(TabContent.browser)
     }
 }

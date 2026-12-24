@@ -98,8 +98,12 @@ enum TabHandlers {
         // level, from the daemon's closed history (the only one); a window the app closed is a
         // `window` group there (`window-records-v1`). With no group to reopen (an older daemon, a
         // record write that failed) the app's registry reopens the last closed window.
-        registry.bind("reopenClosedBrowserPanel", invoke: { _ in
+        registry.bind("reopenClosedBrowserPanel", invoke: { invocation in
             let windowID = ctx.services.windows.active?.state.id
+            if invocation.origin == .user, let device = ctx.services.machines.studio {
+                let after = DaemonClosedHistory.newest(for: windowID, in: ctx.services)?.item.closedAtMs
+                if device.reopenLatest(in: windowID, after: after) { return }
+            }
             DaemonClosedHistory.reopenNext(in: ctx.services, pick: { DaemonClosedHistory.newest(for: windowID, in: ctx.services) }, onEmpty: {
                 if ctx.services.windows.reopenClosedWindow() { return nil }
                 if !DaemonClosedHistory.isServed(in: ctx.services) {
@@ -347,5 +351,28 @@ enum TabHandlers {
             if !ok { pane.resyncStrip() }
             return ok ? nil : "rename-surface failed (see the app log)"
         })
+    }
+}
+
+extension TabLifecycle {
+    /// The explicitly targeted tab when no window shows it (rename and pin
+    /// then go straight to the daemon; shown tabs use the strip's path).
+    private static func hiddenTab(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> TabModel? {
+        guard invocation.target?.kind == .tab || invocation["tab"]?.targetValue != nil,
+              let (tab, pane) = ctx.daemonTab(invocation), ctx.services.paneController(for: pane) == nil else { return nil }
+        return tab
+    }
+
+    /// Renames a hidden targeted tab. Returns false when the tab is shown
+    /// (or not targeted) and the caller should take the strip path.
+    static func renameHidden(_ ctx: AppActionContext, _ invocation: ActionInvocation, name: String?) -> Bool {
+        guard let tab = hiddenTab(ctx, invocation), let name else { return false }
+        if let owner = ctx.services.machines.studioDaemon, owner.store.tab(id: tab.id) === tab, let device = ctx.services.machines.studio(owner) {
+            device.rename(tab: tab.id, to: name)
+            return true
+        }
+        let surface = tab.surface
+        ctx.send("rename-surface") { try await $0.renameTab(surface, to: name) }
+        return true
     }
 }

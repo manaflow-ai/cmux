@@ -3,11 +3,14 @@ import CmuxNextActions
 import CmuxNextAgentLanes
 import CmuxNextApps
 import CmuxNextBridge
+import CmuxNextCloud
+import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextSidebar
+import CmuxNextSidebarActions
 import Observation
 
 // Sidebar sections (plans/cmux-next/sidebar-sections.md): every window
@@ -180,5 +183,40 @@ extension SidebarBridge {
         let stored = services.sidebarLayout.document
         let translated = op.translatingHiddenItemIndex(from: model.layout, to: stored)
         PinCommands(context: AppActionContext(services: services)).userBandEdit(translated)
+    }
+}
+
+extension SidebarBridge {
+    static func machine(for daemon: DaemonService, name: String, kind: SidebarMachine.Kind, live: Bool = true,
+                        compatibility: DaemonCompatibility? = nil) -> SidebarMachine {
+        // Connected, else connecting while live; a remote machine's cmux-tui too old to connect (or limited) says Update
+        // Required (Available) instead (`SidebarBridgeRules.machineStatus`).
+        let connection = switch daemon.store.connectionState {
+        case .connected: "connected"
+        case .connecting: "connecting"
+        case .disconnected: "disconnected"
+        case .failed: "failed"
+        }
+        let compat = compatibility ?? daemon.compatibility, header = SidebarBridgeRules().machineStatus(
+            kind: kind, connection: connection, live: live, compatibility: compat?.level.rawValue, startupUnavailable: daemon.startup.isUnavailable)
+        return SidebarMachine(id: MachineID(daemon.machineID), name: name, kind: kind, status: header?.status ?? (live ? .connecting : .offline),
+                              detail: header?.compatibilityDetail == true ? compat.map(CloudStrings.compatibility) : nil)
+    }
+}
+
+extension StudioDevice {
+    var sidebarMachine: SidebarMachine {
+        let status: SidebarMachine.Status = switch link {
+        case .online: .connected
+        case .starting: .connecting
+        case .signin: .authFailed
+        case .offline: .reconnecting
+        case .missing, .recovery, .unpaired: .offline
+        }
+        var header = SidebarMachine(id: MachineID(machineID), name: name, kind: .cloud, status: status,
+                                    detail: detail.isEmpty ? nil : detail)
+        header.showsWorkspaceShortcuts = true
+        header.holdsStatusLabel = link == .starting
+        return header
     }
 }

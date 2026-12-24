@@ -5,6 +5,7 @@ import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextSidebar
 import CmuxNextTabs
 import CmuxNextWindowRules
 import Observation
@@ -119,6 +120,9 @@ final class CloseUndoToasts {
     /// One gesture over tabs of several panes (a pane's close others): one
     /// question and one toast decision over every closing tab (cx-lb4al).
     static func close(_ parts: [(pane: PaneController, ids: [StripTabID])], selecting: (pane: PaneController, id: StripTabID)? = nil) {
+        if let pane = parts.first?.pane, let device = pane.services.machines.studio(pane.daemon),
+           parts.allSatisfy({ $0.pane.daemon === pane.daemon }),
+           device.close(tabs: parts.flatMap { $0.ids.map(\.rawValue) }) { return }
         // A tab still being created is cancelled now and leaves the gesture: no question, read or daemon close for it (CancelledCreation).
         let pending = Set(parts.flatMap { part in part.ids.filter { part.pane.daemon.store.creations.isPending(tab: $0.rawValue) } })
         let resolved: [(pane: PaneController, ids: [StripTabID])] = parts.map { part in part.pane.close(part.ids.filter(pending.contains)); return (part.pane, part.ids.map { part.pane.tab($0).map { StripTabID($0.id) } ?? $0 }) } // a stand-in the store replaced: its tab's id, so that tab's page decides its close (#31837)
@@ -292,7 +296,7 @@ final class CloseUndoToasts {
         }
     }
 
-    private func show(tabs closed: Int, title: String, window: NSWindow?, reopen: @escaping @MainActor () -> Void) {
+    fileprivate func show(tabs closed: Int, title: String, window: NSWindow?, reopen: @escaping @MainActor () -> Void) {
         guard let window = window ?? services?.windows.active?.window else { return }
         // A close made while this window's close toast shows joins it: one toast, one Undo for all.
         let previous = shown.flatMap { shown in shown.handle.map { !$0.isDismissed && shown.window === window } == true ? shown : nil }
@@ -319,5 +323,28 @@ final class CloseUndoToasts {
     /// The gestures still waiting for their history records (`debug.filepages`).
     var waiting: [(pane: String?, tabs: Int, daemonTabs: Int)] {
         undo.waiting.map { ($0.panes.sorted().joined(separator: ","), $0.tabs, $0.recorded) }
+    }
+}
+
+extension AppServices {
+    func didCloseDeviceTabs(_ tabs: Set<String>, workspace: String, window: String?, token: String, entire: Bool) {
+        guard let controller = window.flatMap(windows.controller(for:)), let owner = machines.studioDaemon else { return }
+        let records = tabs.compactMap { owner.store.tab(id: $0) }
+        for tab in tabs { keyRouter.creationInputCoordinator.drop(tab: tab, in: controller.window) }
+        guard CloseUndoToasts.isUserClose else { return }
+        if entire {
+            controller.sidebar.model.noteUserIntent()
+            _ = InstantClose.begin([workspace], in: window, windows: windows)
+        }
+        guard let undo = closedTabs?.undoToasts, undo.isCostly(records) else { return }
+        let title = records.first.map { CloseUndoToasts.title(of: $0) } ?? ""
+        undo.show(tabs: tabs.count, title: title, window: controller.window) { [weak device = machines.studio] in
+            _ = device?.reopen(token: token)
+        }
+    }
+
+    func refreshDeviceWindows(closed: Set<String>) {
+        windows.reconcileMembership()
+        for id in closed { ClosingWorkspaces.shared.end(id, refused: false, in: nil) }
     }
 }

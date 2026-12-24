@@ -6,6 +6,7 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextCloud
+import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
 public import CmuxNextHomeEngine
@@ -134,5 +135,38 @@ extension MobileSiteDataExporter {
                 agentsProfile: BrowserProfileRecord.wireID(for: page.profileID) == AgentBrowserProfile.id,
                 url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading, commits: page.state.commits) },
             readCookies: { try await $0.cookies() }, evaluate: { try await $0.evaluate($1, world: $2, gesture: $3) }).read(request)
+    }
+}
+
+extension AppServices: StudioHost {
+    var workspaceDeviceEnabled: Bool { !machines.isFeatureDisabled(.cloud) }
+    var canWarmWorkspace: Bool {
+        guard let active = windows.active, !windows.isIncognito(window: active.state.id) else { return false }
+        return active.content != nil && memoryPressure.allowsWarming()
+    }
+
+    private var devicePane: PaneController? {
+        guard let pane = windows.active?.focusedPane, machines.studio(pane.daemon) != nil else { return nil }
+        return pane
+    }
+    var focusedDevicePane: String? { devicePane?.paneKey }
+    var focusedDeviceTab: String? { devicePane?.selectedTab?.id }
+
+    func deviceWindow(_ id: String?) -> StudioWindow? {
+        guard let target = id.flatMap(windows.controller(for:)) ?? windows.active else { return nil }
+        let state = target.state
+        return StudioWindow(id: state.id, workspace: state.workspaceID, incognito: windows.isIncognito(window: state.id),
+                            local: state.machineID == daemon.machineID, cloud: state.machineID == machines.studio?.machineID)
+    }
+
+    func deviceWindowID(for workspace: String) -> String? { windows.actingWindow(for: workspace) ?? windows.active?.state.id }
+    func deviceLocalWorkspace() { windows.newWorkspace(in: windows.active?.state, on: daemon) }
+    func refuseDeviceAction(_ message: String) { registry.refuse(message) }
+    func releaseDeviceTerminal(_ key: String) { cache.release(key) }
+
+    func stopRemoteServices() {
+        machines.studio?.stop()
+        ssh.stop()
+        serverReach.stop()
     }
 }

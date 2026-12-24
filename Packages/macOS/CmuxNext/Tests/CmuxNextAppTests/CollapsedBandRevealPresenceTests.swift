@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextApp
+import CmuxNextDesign
 import Testing
 
 /// An open collapsed band that has settled is wholly present even when its full width moved after the open (its

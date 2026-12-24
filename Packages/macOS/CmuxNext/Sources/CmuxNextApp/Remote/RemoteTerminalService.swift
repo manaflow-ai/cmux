@@ -167,7 +167,7 @@ final class RemoteTerminalService {
         if let existing = placeholders[tab.id] {
             view = existing
         } else {
-            view = RemoteTerminalPlaceholderView(frame: .zero)
+            view = RemoteTerminalPlaceholderView(labels: RemoteStrings.self)
             placeholders[tab.id] = view
             loadSnapshot(into: view, surface: tab.surface, home: home)
         }

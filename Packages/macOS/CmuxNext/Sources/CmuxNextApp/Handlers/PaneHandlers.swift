@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextBridge
+import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
@@ -73,6 +74,16 @@ enum PaneHandlers {
     static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil) {
         guard let pane = ctx.daemonPane(invocation) else { return }
         let controller = ctx.services.paneController(for: pane)
+        if let controller, let device = ctx.services.machines.studio(controller.daemon) {
+            let side: StudioSplit = switch direction {
+            case .left: .left
+            case .right: .right
+            case .up: .up
+            case .down: .down
+            }
+            device.add(.terminal, in: controller.paneKey, split: side)
+            return
+        }
         // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
         // unless it asked for a terminal (the chat header's Terminal).
         // A divider's Insert New ▸ (DividerInsertion) is always a plain split between its two panes.

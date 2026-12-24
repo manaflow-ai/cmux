@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 import CmuxNextFocusUI
 
 /// The Ghostty config's keybinds as binding table entries (GHOSTTY-CONFIG,

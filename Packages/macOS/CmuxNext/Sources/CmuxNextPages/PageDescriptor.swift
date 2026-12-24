@@ -217,6 +217,13 @@ public extension PageDescriptor {
             "cmux.cloud.firewall.delete": .exposes,
         ])
 
+    /// The Cloud workspace chat surface. It deliberately has its own origin and namespace so the
+    /// fexe Studio protocol stays independent from the account and machine-management Cloud page.
+    /// The native Studio device remains the source of truth. This page only receives snapshots and
+    /// sends small presentation intents such as draft, submit and open-terminal.
+    static let cloudStudio = PageDescriptor(
+        id: "cmux.cloud-studio", resource: "cloud-studio", namespaces: ["cmux.cloudStudio."])
+
     /// The Settings page (R82: the only Settings UI). Its `cmux.settings.` ops and the native
     /// preview and sound ops share the namespace; the page may run only its own actions and the
     /// sections' buttons, and writes the pasteboard for a row's Copy Setting Key.

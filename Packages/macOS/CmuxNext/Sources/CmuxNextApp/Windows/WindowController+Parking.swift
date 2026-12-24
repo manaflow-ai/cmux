@@ -1,6 +1,9 @@
 import AppKit
+import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextHibernation
@@ -122,5 +125,73 @@ extension WindowController {
     /// The one under a top page (this window's workspace) and the ones on screen beside the shown one (multi-view, docks).
     private func keepsParked(_ id: String) -> Bool {
         (content == nil && id == state.workspaceID) || isOnScreenBeside(id)
+    }
+}
+
+extension WindowController {
+    func localReservation() -> WorkspaceSpareSlot<WorkspaceContentController> {
+    WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
+            self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty && $0.services.memoryPressure.allowsWarming() } ?? false
+        }, reserve: { [weak self] in
+            self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon)), targetSize: windowSinglePaneContentSize($0)) }
+        }, build: { [weak self] model in
+            self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true, parentThemeScope: window.themeScope) } }
+        }, mount: { [weak self] content in
+            BenchSpans.measure("cmdN.reserved.build.mount") {
+                guard let self else { return }
+                content.contentView.setParked(true)
+                self.root.contentHost.addPrewarmedSubview(content.contentView)
+            }
+        }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
+    }
+
+    func takeReservation(_ model: WorkspaceModel, on daemon: DaemonService) -> WorkspaceContentController? {
+        if services.machines.studioDaemon === daemon { return deviceContent?.take { prewarmFits($0, model, daemon) } }
+        return reservedContent.take { $0.workspace === model }
+    }
+
+    func prewarmDevice(_ model: WorkspaceModel, on daemon: DaemonService, tab: TabModel) {
+        let entry = services.cache.terminal(for: tab, daemon: daemon,
+            initialFrame: focusedPane?.view.bounds, initialScale: window?.backingScaleFactor)
+        if deviceContent == nil {
+            deviceContent = WorkspaceSpareSlot(owner: "CloudWorkspaceSpare", on: services.mainWork,
+                wanted: { [weak self] in
+                    guard let self else { return false }
+                    return services.windows.active === self && services.canWarmWorkspace
+                }, reserve: { [weak model] in model }, build: { [weak self, weak daemon] model in
+                    guard let self, let daemon else { return nil }
+                    return WorkspaceContentController(workspace: model, daemon: daemon, services: services,
+                                                      state: state, parked: true, parentThemeScope: themeScope)
+                }, mount: { [weak self, weak entry] controller in
+                    guard let self else { return }
+                    let view = controller.contentView
+                    view.setParked(true)
+                    root.contentHost.addPrewarmedSubview(view)
+                    view.prepareForReveal(targetRect: view.frame, scale: window?.backingScaleFactor ?? 2)
+                    entry?.session.preparePromptFrame()
+                }, teardown: { $0.teardown() }, workspace: { $0.workspace },
+                isReserved: { [weak self] in self?.services.machines.studio?.preparedModel === $0 })
+        }
+        deviceContent?.fill()
+    }
+}
+
+extension AppServices {
+    func prepareDeviceWorkspace(_ model: WorkspaceModel) {
+        guard let owner = machines.studioDaemon, let active = windows.active,
+              let tab = model.screens.first?.panes.first?.tabs.first else { return }
+        for other in windows.controllers where other !== active { other.dropDeviceContent() }
+        active.prewarmDevice(model, on: owner, tab: tab)
+    }
+
+    func releaseDeviceWorkspace(_ model: WorkspaceModel) {
+        for controller in windows.controllers { controller.dropDeviceContent() }
+    }
+}
+
+extension WindowController {
+    func dropDeviceContent() {
+        deviceContent?.drop()
+        deviceContent = nil
     }
 }

@@ -43,6 +43,7 @@ extension AppServices {
         windows.controllers.forEach { $0.prewarm.pressureDidChange(level) } // a warning or worse: every warm-up ahead goes
         windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() } // the next Cmd-N's (views, store, page); its refill asks `memoryPressure`
         if level != .normal { agentTabs.releaseReservedWorkspace(on: daemon.store, .pressure) }
+        machines.studio?.prepareNextShell()
         workspaceHibernation.pressureDidChange(level)
     }
 }

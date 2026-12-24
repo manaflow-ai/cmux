@@ -1,10 +1,11 @@
 import CmuxNextRemote
 import CmuxNextRemoteLocalhostService
+import CmuxNextTerminal
 import Foundation
 
 /// User-facing SSH machine text. Keys live in Resources/Remote.xcstrings. One accessor per line
 /// (the CmuxNextApp size cap, scripts/cmux-next/check-app-size.sh).
-enum RemoteStrings {
+enum RemoteStrings: RemoteTerminalLabels {
     // Remote-terminal tab placeholder (plans/cmux-next/data-model.md 1.4).
     /// The one-list sidebar's pending row of an SSH machine that is connecting (cx-gaq9).
     static func sidebarConnecting(_ machine: String) -> String { String(format: String(localized: "remote.sidebar.connecting", defaultValue: "Connecting to %@…", table: "Remote", bundle: .module.inAppLanguage), machine) }

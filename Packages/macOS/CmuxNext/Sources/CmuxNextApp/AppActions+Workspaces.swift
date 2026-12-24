@@ -21,6 +21,7 @@ extension AppActions {
                 // The daemon that owns the workspace (a remote host's row too), not the active window's. The name
                 // shows in its store now; a failure takes it back and says why, as the inline rename does (#26382).
                 let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon
+                if let device = services.machines.studio(daemon) { device.rename(workspace: workspace.id, to: name); return .done }
                 return daemon.intentEffect("rename-workspace", .renameWorkspace(key: key, name: name)) { _ = try await $0.renameWorkspace(key, to: name) }
             }
             guard let window = renameRowWindow(workspace, services) else {
@@ -143,6 +144,14 @@ extension AppActions {
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
         // `machine` (App machine id; the CLI's `--session`): born on that session's daemon (plans/cmux-next/data-model.md 1.3).
         let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
+        if let device = services.machines.studio,
+           daemon === services.machines.studioDaemon || (invocation["machine"] == nil && invocation.origin == .user &&
+               invocation["cwd"] == nil && invocation["command"] == nil && invocation["script"] == nil &&
+               device.usesCloudForNewWorkspace(in: sourceWindow?.state.id)) {
+            guard !services.machines.isFeatureDisabled(.cloud) else { return }
+            WorkspaceVerbHandlers.createOnDevice(services, device, invocation, in: sourceWindow?.state)
+            return
+        }
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
@@ -241,6 +250,7 @@ extension AppActions {
         // window's lane (later creates and closes never wait for it) until it connects or leaves the app (the row then lists
         // again); a row that cannot hide says why. CLI and socket closes still fail at once.
         let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon, offline = !daemon.isLive && invocation.origin == .user
+        if let device = services.machines.studio(daemon) { device.closeWorkspace(workspace.id); return .done }
         let id = workspace.id, owner = services.windows.actingWindow(for: id) // the window the person closes it in
         let controller = owner.flatMap(services.windows.controller(for:)), shownAtPress = controller?.state.workspaceID == id
         // The unpinned group this close may empty (cx-rcby), read before the workspace leaves; `deleteIfEmpty` rechecks.

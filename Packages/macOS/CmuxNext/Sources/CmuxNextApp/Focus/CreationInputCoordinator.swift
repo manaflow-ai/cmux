@@ -49,11 +49,11 @@ final class CreationInputCoordinator {
 
     /// Holds `controller`'s keys for the person's new workspace's terminal under a new intent, and claims its keyboard;
     /// nil when the run may not move focus. Resolve it with ``resolve(_:landed:workspace:in:)``.
-    func beginWorkspace(in controller: WindowController?) -> CreationInputBuffer.Ticket? {
+    func beginWorkspace(in controller: WindowController?, fallbackToCurrentTerminal: Bool = true) -> CreationInputBuffer.Ticket? {
         guard let controller, let window = controller.window, ActionRunScope.viewChangeAllowed() else { return nil }
         defer { router?.newTabInputCoordinator.creationTookKeys(in: window) } // the newer intent: a New Tab hold's keys come here, in order
         let generation = controller.focus.beginIntent()
-        let ticket = buffer(in: window).open(generation: generation, newWorkspace: true, pressTerminal: Self.keyboardTerminal(controller, window).map { .init(tab: $0, machine: controller.content?.daemon.machineID) }, personMoves: controller.focus.state.personMoveSeq)
+        let ticket = buffer(in: window).open(generation: generation, newWorkspace: true, pressTerminal: (fallbackToCurrentTerminal ? Self.keyboardTerminal(controller, window) : nil).map { .init(tab: $0, machine: controller.content?.daemon.machineID) }, personMoves: controller.focus.state.personMoveSeq)
         claims.claim(window, ticket: ticket, input: router?.registry.dispatchingInputEvent()?.timestamp, intents: controller.focus.personIntents.count)
         return ticket
     }

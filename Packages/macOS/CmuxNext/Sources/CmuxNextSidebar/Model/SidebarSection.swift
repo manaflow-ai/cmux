@@ -114,12 +114,16 @@ public nonisolated struct SidebarMachine: Hashable, Sendable {
     /// rows without a connection label until a state that needs the person arrives.
     public var holdsStatusLabel = false
 
+    /// A workspace provider offers terminal and chat creation in place of a shared desktop.
+    package var showsWorkspaceShortcuts = false
+
     /// The header's screen control, one rule for its hover button and its right-click rows: Share on
     /// This Mac; View screen on Cloud machines and authenticated Mac devices. SSH and server rows need
     /// the daemon's screen identity before offering View screen (a joined Linux machine's is its cmux-rd
     /// host's device, `remote_host/linux_screen.rs`).
     public var screenAction: SidebarIntent? {
-        switch kind {
+        guard !showsWorkspaceShortcuts else { return nil }
+        return switch kind {
         case .local: .shareScreen(id)
         case .cloud: .viewScreen(id)
         case .ssh, .server: screenDeviceID == nil ? nil : .viewScreen(id)

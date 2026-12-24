@@ -94,6 +94,44 @@ extension TerminalSession {
     /// (`blank_first_frame`). Two reads, no Ghostty call (``diagnostics`` makes several).
     public var showsContent: Bool { surfaceView.surface != nil && surfaceHasContent }
 
+    // A single still of the real prompt at its fitted size. Use the same
+    // occlusion path as a hover mirror. Never poll or keep an idle spare
+    // drawing indefinitely. A later reveal still checks for resize/purge.
+    func updatePixelDemand() {
+        surfaceView.mirrorDemand = mirrorDemand + (preparingPrompt ? 1 : 0)
+    }
+
+    package func preparePromptFrame() {
+        guard showsContent, surfaceView.window != nil, !surfaceView.isShown else { return }
+        preparingPrompt = true
+        updatePixelDemand()
+        promptDeadline.schedule(after: .milliseconds(120)) { @MainActor [weak self] in
+            guard let self else { return }
+            preparingPrompt = false
+            updatePixelDemand()
+        }
+    }
+
+    func markPresentation(_ token: UInt64) async {
+        guard let lane = surfaceView.lane else { return }
+        await lane.drained()
+        guard surfaceView.lane === lane, let surface = surfaceView.surface else { return }
+        presentationFence = (token, ObjectIdentifier(surfaceView), surfaceView.bridge.takeUnretainedValue().presents.count)
+        ghostty_surface_refresh(surface)
+    }
+
+    /// Check the exact stream boundary on the same surface. The display
+    /// callback cannot take the renderer lock or inspect terminal text.
+    package func hasPresented(_ token: UInt64, requireFocus: Bool) -> Bool {
+        guard let mark = presentationFence, mark.token == token,
+              mark.surface == ObjectIdentifier(surfaceView),
+              !requireFocus || surfaceView.isFirstResponder else { return false }
+        return showsContent && !isRenderingSuspended && !frameHold.isHolding &&
+            surfaceView.isShown && surfaceView.lastOcclusionVisible == true &&
+            surfaceView.bridge.takeUnretainedValue().presents.count > mark.prior &&
+            surfaceView.presentedFrame != nil
+    }
+
     public var diagnostics: TerminalSurfaceDiagnostics { TerminalSurfaceDiagnostics(of: self) }
 }
 

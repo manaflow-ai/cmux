@@ -6,6 +6,7 @@ import CmuxNextNowPlaying
 @testable import CmuxNextSidebar
 @testable import CmuxNextUpdater
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 import CmuxNextTestSupport
 import Foundation
 import Testing

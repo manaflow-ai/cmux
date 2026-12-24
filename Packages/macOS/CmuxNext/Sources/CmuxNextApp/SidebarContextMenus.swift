@@ -125,6 +125,9 @@ enum SidebarContextMenus {
     static func machineMenu(_ machine: String, header: SidebarMachine? = nil, services: AppServices) -> NSMenu {
         let registry = services.registry, machines = services.machines
         let target = ActionTargetRef(kind: .machine, id: machine)
+        if let device = machines.studio, machine == device.machineID, !machines.isFeatureDisabled(.cloud) {
+            return device.machineMenu()
+        }
         let menu = if machines.sshSession(machine) != nil {
             registry.makeContextMenu(for: .sshMachine, target: target)
         } else if machines.server(machine) != nil || machine == MachineRegistry.localID {

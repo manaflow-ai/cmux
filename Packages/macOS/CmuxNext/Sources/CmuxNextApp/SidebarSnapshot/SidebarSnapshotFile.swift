@@ -10,7 +10,7 @@ import os
 /// read and atomic write. The read runs once per launch before the first
 /// window (the file is small and capped), so the sidebar's first frame
 /// never waits for the daemon.
-nonisolated struct SidebarSnapshotFile: Sendable {
+nonisolated struct SidebarSnapshotFile: SidebarSnapshotPersistence {
     static let fileName = "sidebar-snapshot-v1.json"
     /// The file's one size limit: the writer compacts a document to fit under it
     /// (`SidebarSnapshotDocument.fitted`) and the reader refuses a larger file. Leo's

@@ -558,6 +558,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
 
     func defersPageUntilFrame(_ key: String) -> Bool { services.launchReveal.pages.defers("\(paneKey)/\(key)", priority: isFocusedInWorkspace) { [weak self] in if let self, self.currentTabKey == key { self.showSelected() } } } // `key`'s new page view waits for the first window frame (`LaunchPageDeferral`); this pane shows it again then
     func content(for key: String) -> TabContent? {
+        if let device = services.machines.studio(daemon), let page = device.content(key, in: paneKey, focused: isFocusedInWorkspace) { return .studio(page) }
         if services.launchReveal.pages.holds, key.hasPrefix(LocalPageTab.prefix) || key.hasPrefix(LocalBrowserTab.prefix) || pane.tabs.first(where: { $0.id == key }).map({ $0.kind == .browser || ($0.kind == .conversation && $0.agentSession == nil && $0.page != nil) }) == true, existingContent(for: key) == nil, defersPageUntilFrame(key) { return nil } // no new page view (local page or browser tab, store browser or page tab) before the first frame; an agent tab's waits in AgentTabContent
         if key.hasPrefix(LocalPageTab.prefix) { return services.pages.view(for: key).map(TabContent.page) }
         if let mirrored = mirroredContent(for: key) { return mirrored }
@@ -589,20 +590,6 @@ final class PaneController: SurfacePresenter, PresentablePane {
 
     /// The shown tab's live content. Never creates a surface.
     var currentContent: TabContent? { currentTabKey.flatMap(existingContent(for:)) }
-
-    /// `key`'s live content, if its surface or page exists.
-    func existingContent(for key: String) -> TabContent? {
-        if let notice = elsewhereNotice, notice.key == key { return .notice(notice.view) }
-        if let guest = guestTerminal, guest.key == key { return .terminal(guest.entry) }
-        if isGuestView, services.cache.existingTerminal(key) != nil { return nil } // the owner window's view, never this pane's
-        if let entry = services.cache.existingTerminal(key) { return .terminal(entry) }
-        if let view = services.agentTabs.existingView(key, machine: daemon.machineID) { return .agent(view) }
-        if let notice = services.agentTabs.notices[services.agentTabs.tabKey(key, machine: daemon.machineID)] { return .notice(notice) }
-        if let view = services.pages.existingView(key) { return .page(view) }
-        if let placeholder = services.remoteTerminals.existingPlaceholder(key) { return .placeholder(placeholder) }
-        if let home = services.home.existingTabView(key) { return .conversation(home) }
-        return services.cache.existingBrowser(key).map(TabContent.browser)
-    }
 
     /// True when showing the selection needs no new surface or page.
     var selectedContentIsAlive: Bool {
