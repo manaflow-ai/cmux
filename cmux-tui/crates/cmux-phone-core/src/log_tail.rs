@@ -17,7 +17,7 @@ pub const MESSAGE_LIMIT: usize = 240;
 /// Keeps the last `limit` error and fault lines; lines that are not JSON (the
 /// stream's header) are skipped.
 pub fn log_tail(ndjson: &[u8], limit: usize) -> Vec<LogLine> {
-    let mut kept: Vec<LogLine> = Vec::new();
+    let mut kept: std::collections::VecDeque<LogLine> = std::collections::VecDeque::new();
     for raw in ndjson.split(|byte| *byte == b'\n').filter(|raw| !raw.is_empty()) {
         let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(raw) else { continue };
         let Some(kind) = object.get("messageType").and_then(Value::as_str) else { continue };
@@ -32,10 +32,10 @@ pub fn log_tail(ndjson: &[u8], limit: usize) -> Vec<LogLine> {
         } else {
             message.to_owned()
         };
-        kept.push(LogLine { level: kind.to_lowercase(), process, message });
+        kept.push_back(LogLine { level: kind.to_lowercase(), process, message });
         if kept.len() > limit {
-            kept.remove(0);
+            kept.pop_front();
         }
     }
-    kept
+    kept.into()
 }

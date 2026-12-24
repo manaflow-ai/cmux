@@ -36,17 +36,19 @@ impl Reference {
             Some((rest, git_ref)) => (rest, Some(git_ref.to_owned())),
             None => (rest, None),
         };
-        let mut pieces: Vec<&str> = rest.split('/').collect();
-        if pieces.len() < 3 {
+        let mut iter = rest.split('/');
+        let (Some(host), Some(owner), Some(repo)) = (iter.next(), iter.next(), iter.next()) else {
             return Err(bad("it needs a host, an owner and a repo"));
-        }
-        let host = pieces.remove(0).to_ascii_lowercase();
-        let owner = pieces.remove(0).to_owned();
-        let repo = pieces.remove(0).trim_end_matches(".git").to_owned();
+        };
+        let host = host.to_ascii_lowercase();
+        let owner = owner.to_owned();
+        let repo = repo.trim_end_matches(".git").to_owned();
+        let tail: Vec<&str> = iter.collect();
+        let mut pieces = tail.as_slice();
         // `github.com/OWNER/REPO/tree/REF/PATH` (a browser's address).
         if pieces.first() == Some(&"tree") && pieces.len() >= 2 && git_ref.is_none() {
             git_ref = pieces.get(1).map(|piece| (*piece).to_owned());
-            pieces.drain(..2);
+            pieces = &pieces[2..];
         }
         // Every path piece names a folder inside the repo: an empty piece
         // (`a//b`, which `Path::join` reads as absolute), `.` or `..` would

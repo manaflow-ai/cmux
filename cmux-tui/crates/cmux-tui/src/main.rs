@@ -1864,8 +1864,7 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
         if let Some(action) = raw_args.get(action_index).cloned() {
             raw_args.remove(action_index);
             if let Some(command) = cli::remote_action_command(&action) {
-                raw_args.remove(0);
-                raw_args.insert(0, command.to_string());
+                raw_args[0] = command.to_string();
                 return Ok(());
             } else {
                 raw_args.insert(1, action);
@@ -1878,7 +1877,7 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
             raw_args.insert(0, "remote-stop".to_string());
         }
         Some("connect" | "ssh" | "forward" | "dial-tcp" | "rpc" | "enroll" | "known-daemons") => {
-            raw_args.remove(0);
+            raw_args.drain(..1);
         }
         Some("-h" | "--help") | None => {}
         Some(_)

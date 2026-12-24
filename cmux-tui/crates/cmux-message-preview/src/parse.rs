@@ -620,7 +620,7 @@ fn delimiter_columns(line: &str) -> Option<usize> {
 /// A table row's cells, trimmed, its outer pipes dropped; `\|` and a pipe
 /// inside a code span stay in the cell.
 fn cells(line: &str) -> Vec<String> {
-    let mut cells: Vec<String> = Vec::new();
+    let mut cells: Vec<&str> = Vec::new();
     let bytes = line.as_bytes();
     let mut code = false;
     let mut start = 0usize;
@@ -636,29 +636,24 @@ fn cells(line: &str) -> Vec<String> {
             continue;
         }
         if b == b'|' && !code {
-            cells.push(line.get(start..i).unwrap_or_default().to_owned());
+            cells.push(line.get(start..i).unwrap_or_default());
             i = i.saturating_add(1);
             start = i;
             continue;
         }
         i = i.saturating_add(1);
     }
-    cells.push(line.get(start..).unwrap_or_default().to_owned());
-    let blank = |c: &String| c.bytes().all(|x| x == b' ' || x == b'\t');
+    cells.push(line.get(start..).unwrap_or_default());
+    let blank = |c: &&str| c.bytes().all(|x| x == b' ' || x == b'\t');
     let content = line.trim();
-    if content.starts_with('|') && cells.first().is_some_and(blank) {
-        cells.remove(0);
+    let mut slice = cells.as_slice();
+    if content.starts_with('|') && slice.first().is_some_and(blank) {
+        slice = &slice[1..];
     }
-    if content.ends_with('|') && !content.ends_with("\\|") && cells.last().is_some_and(blank) {
-        cells.pop();
+    if content.ends_with('|') && !content.ends_with("\\|") && slice.last().is_some_and(blank) {
+        slice = &slice[..slice.len() - 1];
     }
-    for cell in &mut cells {
-        let trimmed = cell.trim_matches([' ', '\t']);
-        if trimmed.len() != cell.len() {
-            *cell = trimmed.to_owned();
-        }
-    }
-    cells
+    slice.iter().map(|cell| cell.trim_matches([' ', '\t']).to_owned()).collect()
 }
 
 /// A link target's source: without a title (`src "title"`) and angle brackets.

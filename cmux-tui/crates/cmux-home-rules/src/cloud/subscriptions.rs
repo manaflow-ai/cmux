@@ -5,7 +5,7 @@
 
 use super::lease::cloud_id;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 /// `CloudConversationSubscribeRequest.maxSubscriptions`.
 pub const MAX_SUBSCRIPTIONS: usize = 64;
@@ -31,7 +31,7 @@ pub struct Subs {
     pub targets: BTreeMap<String, Target>,
     /// Least recently used first.
     #[serde(default)]
-    pub recent: Vec<String>,
+    pub recent: VecDeque<String>,
 }
 
 /// `subscribe`'s first half under the lock.
@@ -45,9 +45,9 @@ pub struct Subscribe {
     pub unsubscribe: Vec<String>,
 }
 
-fn touch(recent: &mut Vec<String>, conversation: &str) {
+fn touch(recent: &mut VecDeque<String>, conversation: &str) {
     recent.retain(|c| c != conversation);
-    recent.push(conversation.to_owned());
+    recent.push_back(conversation.to_owned());
 }
 
 /// `subscribe(_:commands:generation:)` before the call: a subscribed one
@@ -61,16 +61,17 @@ pub fn subscribe(mut state: Subs, conversation: &str, generation: u64, max: usiz
         touch(&mut state.recent, conversation);
         return Subscribe { state, subscribe: false, unsubscribe };
     }
-    if state.recent.len() >= max && !state.recent.is_empty() {
-        let oldest = state.recent.remove(0);
-        state.targets.remove(&oldest);
-        unsubscribe.push(oldest);
+    if state.recent.len() >= max {
+        if let Some(oldest) = state.recent.pop_front() {
+            state.targets.remove(&oldest);
+            unsubscribe.push(oldest);
+        }
     }
     state.targets.insert(
         conversation.to_owned(),
         Target { state: "connecting".to_owned(), from_event: false },
     );
-    state.recent.push(conversation.to_owned());
+    state.recent.push_back(conversation.to_owned());
     Subscribe { state, subscribe: true, unsubscribe }
 }
 
