@@ -252,11 +252,12 @@ public final class AcpmuxPersonLine {
     nonisolated static func decode(_ data: Data) -> Reply? {
         guard let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let id = (message["id"] as? NSNumber)?.intValue else { return nil }
-        let errorObject = message["error"] as? [String: Any]
-        let error = message["error"].map { (errorObject?["message"] as? String) ?? "" }
-        let code = (errorObject?["code"] as? NSNumber)?.intValue
+        let hasError = message["error"] != nil && !(message["error"] is NSNull)
+        let errorObject = hasError ? (message["error"] as? [String: Any]) : nil
+        let error: String? = hasError ? ((errorObject?["message"] as? String) ?? "") : nil
+        let code = hasError ? (errorObject?["code"] as? NSNumber)?.intValue : nil
         let errorData = errorObject?["data"] as? [String: Any]
-        let reason = (errorData?["reason"] as? String) ?? (errorData?["code"] as? String)
+        let reason = hasError ? ((errorData?["reason"] as? String) ?? (errorData?["code"] as? String)) : nil
         return Reply(
             id: id,
             result: error == nil ? ResultBox(message["result"] as? [String: Any] ?? [:]) : nil,

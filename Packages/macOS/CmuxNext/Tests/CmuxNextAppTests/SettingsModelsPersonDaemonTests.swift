@@ -25,6 +25,6 @@ struct SettingsModelsPersonDaemonTests {
         #expect(failed.message == "bad params")
 
         let silent = SettingsModelsPersonDaemon.rpcFailure(code: nil, reason: nil, message: nil)
-        #expect(silent.code == "cmux.page.unavailable")
+        #expect(silent.code == "cmux.protocol.unavailable")
     }
 }
