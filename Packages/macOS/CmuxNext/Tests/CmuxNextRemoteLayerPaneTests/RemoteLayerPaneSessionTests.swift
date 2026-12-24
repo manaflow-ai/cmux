@@ -373,10 +373,11 @@ struct RemoteLayerPaneSessionTests {
         let nudge = session.view.frameNudge
         #expect(session.view.pictureOpacity == 1)
         let stepsBefore = nudge.steps
+        // Its tab is not selected: nobody sees the pane, so its frames commit nothing of cmux's
+        // (RemoteLayerFrameNudgeTests steps a shown pane's; RemoteLayerPaneSightTests covers the window itself).
+        session.view.isHidden = true
         for _ in 0..<3 { helper.send(.frame) }
         try await Self.until { nudge.framesSeen == 3 }
-        // This window was never put on screen: nobody sees the pane, so its frames commit nothing of cmux's
-        // (RemoteLayerFrameNudgeTests steps a shown pane's).
         #expect(nudge.steps == stepsBefore)
         #expect(nudge.unseen == 3)
         #expect(session.view.pictureOpacity == 1)

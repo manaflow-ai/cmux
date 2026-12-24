@@ -89,16 +89,48 @@ PLIST
 }
 
 # <app> -> the values write_plist takes after the path, one per line, from the app's Info.plist
-# with the build's settings as the fallback.
+# with the build's settings as the fallback. Reads all 5 Info.plist keys in one python3 -I call
+# instead of 5 sequential PlistBuddy/python3 forks on the same file.
 app_identity() {
-  local info="$1/Contents/Info.plist" id name version short minimum
-  id="$(plist_get "$info" CFBundleIdentifier)"; id="${id:-${PRODUCT_BUNDLE_IDENTIFIER:-}}"
-  name="$(plist_get "$info" CFBundleName)"; name="${name:-${PRODUCT_NAME:-$(basename "$1" .app)}}"
-  version="$(plist_get "$info" CFBundleVersion)"; version="${version:-${CURRENT_PROJECT_VERSION:-1}}"
-  short="$(plist_get "$info" CFBundleShortVersionString)"; short="${short:-${MARKETING_VERSION:-$version}}"
-  minimum="$(plist_get "$info" LSMinimumSystemVersion)"; minimum="${minimum:-${MACOSX_DEPLOYMENT_TARGET:-14.0}}"
-  [[ -n "$id" ]] || { echo "error: $info has no CFBundleIdentifier" >&2; return 1; }
-  printf '%s\n' "$id" "$name" "$version" "$short" "$minimum"
+  local info="$1/Contents/Info.plist"
+  python3 -I - "$info" "$(basename "$1" .app)" \
+    "${PRODUCT_BUNDLE_IDENTIFIER:-}" "${PRODUCT_NAME:-}" \
+    "${CURRENT_PROJECT_VERSION:-}" "${MARKETING_VERSION:-}" \
+    "${MACOSX_DEPLOYMENT_TARGET:-}" <<'PY'
+import os
+import plistlib
+import sys
+
+info_path, app_stem, env_id, env_name, env_ver, env_short, env_min = sys.argv[1:8]
+doc = {}
+if os.path.isfile(info_path):
+    try:
+        with open(info_path, "rb") as f:
+            loaded = plistlib.load(f)
+        if isinstance(loaded, dict):
+            doc = loaded
+    except Exception:
+        doc = {}
+
+
+def pick(key: str, fallback: str) -> str:
+    val = doc.get(key)
+    if val is None or val == "":
+        return fallback
+    return str(val)
+
+
+bid = pick("CFBundleIdentifier", env_id)
+if not bid:
+    sys.stderr.write(f"error: {info_path} has no CFBundleIdentifier\n")
+    raise SystemExit(1)
+name = pick("CFBundleName", env_name or app_stem)
+version = pick("CFBundleVersion", env_ver or "1")
+short = pick("CFBundleShortVersionString", env_short or version)
+minimum = pick("LSMinimumSystemVersion", env_min or "14.0")
+for item in (bid, name, version, short, minimum):
+    print(item)
+PY
 }
 
 stamp_plist() { # <app> <plist path>
@@ -135,16 +167,30 @@ minimum="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 read -r -a archs < <(printf '%s\n' "${ARCHS:-arm64}")
 mkdir -p "$work"
 
-sha256_stdin() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
-  else
-    sha256sum | awk '{print $1}'
-  fi
-}
-
+swiftc_ver="$(xcrun --sdk macosx swiftc --version 2>&1)"
+sdk_ver="$(xcrun --sdk macosx --show-sdk-version)"
 # The executable: compiled again only when the source, archs, target or toolchain change.
-key="$( { echo "${archs[*]} $minimum"; xcrun --sdk macosx swiftc --version 2>&1; xcrun --sdk macosx --show-sdk-version; sha256_stdin < "$SOURCE"; sha256_stdin < "$0"; } | sha256_stdin )"
+# Single python3 -I digest replaces 3x shasum+awk forks.
+key="$(
+  python3 -I - "${archs[*]} $minimum" "$swiftc_ver" "$sdk_ver" "$SOURCE" "$0" <<'PY'
+import hashlib
+import sys
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+arch_min, swiftc_ver, sdk_ver, source_path, script_path = sys.argv[1:6]
+h = hashlib.sha256()
+h.update(
+    f"{arch_min}\n{swiftc_ver}\n{sdk_ver}\n{sha_file(source_path)}\n{sha_file(script_path)}\n".encode()
+)
+print(h.hexdigest())
+PY
+)"
 binary="$work/$EXECUTABLE-$key"
 if [[ ! -f "$binary" ]]; then
   rm -f "$work/$EXECUTABLE"-*
@@ -172,9 +218,24 @@ id="$(stamp_plist "$app" "$tmp/Info.plist")" || exit 1
 identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
 bundle_key="$(
-  printf 'v1\nbin=%s\nplist=%s\nentitlements=%s\nidentity=%s\ntimestamp=%s\napp=%s\n' \
-    "$key" "$(sha256_stdin < "$tmp/Info.plist")" "$(sha256_stdin < "$ENTITLEMENTS")" \
-    "$identity" "${CMUX_TIMESTAMP:-}" "$app" | sha256_stdin
+  python3 -I - "$key" "$tmp/Info.plist" "$ENTITLEMENTS" "$identity" "${CMUX_TIMESTAMP:-}" "$app" <<'PY'
+import hashlib
+import sys
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+bin_key, plist_path, ent_path, identity, ts, app = sys.argv[1:7]
+h = hashlib.sha256()
+h.update(
+    f"v1\nbin={bin_key}\nplist={sha_file(plist_path)}\nentitlements={sha_file(ent_path)}\nidentity={identity}\ntimestamp={ts}\napp={app}\n".encode()
+)
+print(h.hexdigest())
+PY
 )"
 bundle_stamp="$work/bundle-appex.stamp"
 appex="$app/Contents/PlugIns/$APPEX"
@@ -188,7 +249,7 @@ fi
 rm -f "$bundle_stamp"
 staged="$tmp/$APPEX"
 mkdir -p "$staged/Contents/MacOS"
-cp "$binary" "$staged/Contents/MacOS/$EXECUTABLE"
+cp -c "$binary" "$staged/Contents/MacOS/$EXECUTABLE" 2>/dev/null || cp "$binary" "$staged/Contents/MacOS/$EXECUTABLE"
 chmod 755 "$staged/Contents/MacOS/$EXECUTABLE"
 cp "$tmp/Info.plist" "$staged/Contents/Info.plist"
 

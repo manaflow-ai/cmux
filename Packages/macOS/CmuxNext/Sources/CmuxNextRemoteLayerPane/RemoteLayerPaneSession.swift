@@ -103,6 +103,7 @@ public final class RemoteLayerPaneSession {
     var readySeen = false
     var surfaceHidden = false
     var visibility: RemoteLayerMessage.SurfaceState?
+    @ObservationIgnored var isBehindOthers: @MainActor (NSWindow) -> Bool = { $0.isBehindOtherWindows } // tests stand in
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     var helloSent = false
     @ObservationIgnored var launching: Task<Void, Never>?
