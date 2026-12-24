@@ -9,11 +9,11 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 323,
+        "commands": 324,
         "events": 103
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:b689b548cc5724fa",
+      "digest": "fnv1a64:090077fa226c0927",
       "id": "mux",
       "lists": {
         "commands": "/commands",
@@ -27,10 +27,10 @@
       "compat": null,
       "counts": {
         "errors": 29,
-        "operations": 402
+        "operations": 403
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
-      "digest": "fnv1a64:3ed011822fb7a03f",
+      "digest": "fnv1a64:8b7c944c28fdcbe1",
       "id": "resource-api-v2",
       "lists": {
         "errors": "/errors",
