@@ -35,7 +35,7 @@ public nonisolated struct TerminalSharingMap {
     /// This Mac in the terminal's shared sizing: views name it, and their attach joins
     /// `shared-sizing-v1` (size states for the chip, and the Mac's name on other devices).
     /// Read once, off the main actor (MacName).
-    public static let sizingDevice = Task { TerminalSizingDevice(kind: "mac", name: await MacName().computerName()) }
+    public static let sizingDeviceName = Task { await MacName().computerName() }
 
     /// The chip's notice: who sets the grid, its cols×rows, and the glyph the chip leads with.
     public static func sizedFor(_ notice: TerminalSharingNotice) -> TerminalSizedFor {

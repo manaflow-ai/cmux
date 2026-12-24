@@ -105,7 +105,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
                                                     size: size, claimGeometry: claimsOnAttach && size != nil,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
-                                                    device: await TerminalSharingMap.sizingDevice.value)
+                                                    device: TerminalSizingDevice(kind: "mac", name: await TerminalSharingMap.sizingDeviceName.value))
             },
             onFailure: { error in
                 logger.error("attach \(surface) failed: \(String(describing: error), privacy: .public)")
