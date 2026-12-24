@@ -20,6 +20,23 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +55,15 @@ def request(method: str, url: str, token: str, payload: dict[str, Any] | None = 
     if body is not None:
         req.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            text = response.read().decode()
-            return json.loads(text) if text else None
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(req, 30, raise_errors=True)
+            text = raw.decode()
+        else:
+            with opener(req, timeout=30) as response:
+                text = response.read().decode()
+        return json.loads(text) if text else None
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
         raise SystemExit(f"{method} {url} failed: {error.code} {detail}") from error

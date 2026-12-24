@@ -93,6 +93,23 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
@@ -139,7 +156,12 @@ def api(path: str) -> tuple[int, object]:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                resp_status, raw, _ = pool.request(request, 20, raise_errors=True)
+                return resp_status, json.loads(raw.decode() or "null")
+            with opener(request, timeout=20) as response:
                 return response.status, json.loads(response.read().decode() or "null")
         except urllib.error.HTTPError as error:
             status = error.code

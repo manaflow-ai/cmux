@@ -43,32 +43,7 @@ import deadline_http  # noqa: E402
 
 # The one module allowed to open HTTP connections itself (it never calls urlopen either).
 TRANSPORT = "deadline_http.py"
-LEGACY = {
-    "actions_artifact_prune.py": 1,
-    "auto_triage.py": 1,
-    "base_red_excuse.py": 1,
-    "ci_timing_readout.py": 1,
-    "cmux-repo-sync.py": 1,
-    "cmux_tui_channel_keeper.py": 1,
-    "cmux_tui_superseded_push.py": 1,
-    "finalize-release.py": 1,
-    "guard_attribution.py": 1,
-    "hosted_queue_wait.py": 1,
-    "ios_internal_builder.py": 1,
-    "job_reuse.py": 2,
-    "next_macos_cascade.py": 1,
-    "nightly_builder.py": 1,
-    "nightly_next_canary_mode.py": 2,
-    "nightly_next_feed_watch.py": 2,
-    "nightly_next_launch_smoke.py": 1,
-    "pr_status.py": 1,
-    "simple_pool_picker.py": 1,
-    "stop_if_publish_doomed.py": 1,
-    "submodule_forward_only.py": 1,
-    "sync_labels.py": 1,
-    "triage-radar.py": 1,
-    "update-release-tag.py": 1,
-}
+LEGACY = {}
 
 # Scripts whose GitHub reads go through gh_http.request: a refusal that can change is asked again.
 GH_HTTP_READERS = (
@@ -88,6 +63,7 @@ GH_HTTP_READERS = (
     "pr_red_checks_comment.py",
     "proof_record.py",
     "required_status_checks.py",
+    "stop_if_publish_doomed.py",
     "tooling_reuse.py",
     "warm_model_refit.py",
 )

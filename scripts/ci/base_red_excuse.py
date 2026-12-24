@@ -115,6 +115,15 @@ from typing import Callable, NamedTuple
 _http_spec = importlib.util.spec_from_file_location("deadline_http", Path(__file__).with_name("deadline_http.py"))
 deadline_http = importlib.util.module_from_spec(_http_spec)
 _http_spec.loader.exec_module(deadline_http)
+_STDLIB_URLOPEN = urllib.request.urlopen
+_RECEIPT_POOL = None
+
+
+def _receipt_http_pool():
+    global _RECEIPT_POOL
+    if _RECEIPT_POOL is None:
+        _RECEIPT_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _RECEIPT_POOL
 
 try:  # a failed job's log as this host's glaeda-gh kept it (no API call); absent, every log is read from GitHub
     _glaeda_spec = importlib.util.spec_from_file_location("glaeda_log", Path(__file__).with_name("glaeda_log.py"))
@@ -5187,8 +5196,14 @@ def compile_receipt(repo: str, sha: str) -> dict | None:
     url = f"{COMPILE_RECEIPTS}/{sha}?repo={urllib.parse.quote(repo, safe='')}&wait=0"
     try:
         request = urllib.request.Request(url, headers={"User-Agent": COMPILE_RECEIPT_USER_AGENT})
-        with urllib.request.urlopen(request, timeout=COMPILE_RECEIPT_SECONDS) as answer:
-            receipt = json.loads(answer.read(1 << 16))
+        opener = urllib.request.urlopen
+        if opener is _STDLIB_URLOPEN:
+            _, raw, _ = _receipt_http_pool().request(
+                request, COMPILE_RECEIPT_SECONDS, max_bytes=1 << 16, raise_errors=True)
+            receipt = json.loads(raw)
+        else:
+            with opener(request, timeout=COMPILE_RECEIPT_SECONDS) as answer:
+                receipt = json.loads(answer.read(1 << 16))
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None

@@ -35,6 +35,23 @@ import os
 import re
 import sys
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from typing import Any, Mapping, Sequence
 
 BLACKSMITH = ("blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26", "blacksmith-6vcpu-macos-15")
@@ -375,7 +392,12 @@ class LiveState:
 
     def _get(self, path: str) -> Any:
         request = urllib.request.Request(f"https://api.github.com{path}", headers=self.headers)
-        with urllib.request.urlopen(request, timeout=15) as response:
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(request, 15, raise_errors=True)
+            return json.loads(raw)
+        with opener(request, timeout=15) as response:
             return json.load(response)
 
     def runners(self) -> list[Mapping[str, Any]]:

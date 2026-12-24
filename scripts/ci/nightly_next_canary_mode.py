@@ -81,6 +81,23 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from typing import Any, Callable, Iterable, Mapping
 
 # One week after the canary went live in report mode on main (#21900,
@@ -211,7 +228,12 @@ def github_entries(repo: str, token: str, issue_title: str = ISSUE_TITLE, author
             "User-Agent": "cmux-nightly-next-canary-mode/1",
             "X-GitHub-Api-Version": "2022-11-28",
         })
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(req, 20, raise_errors=True)
+            return json.loads(raw)
+        with opener(req, timeout=20) as resp:
             return json.load(resp)
 
     def stamp(text: str) -> dt.datetime:
@@ -372,7 +394,12 @@ def github_jobs(repo: str, token: str, run_id: str, attempt: str,
             "User-Agent": "cmux-nightly-next-canary-mode/1",
             "X-GitHub-Api-Version": "2022-11-28",
         })
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(req, 20, raise_errors=True)
+            return json.loads(raw)
+        with opener(req, timeout=20) as resp:
             return json.load(resp)
 
     def jobs() -> list[Mapping[str, Any]]:

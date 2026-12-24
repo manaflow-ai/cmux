@@ -47,6 +47,23 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
+
 API = "https://api.github.com"
 TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "aarch64-apple-darwin")
 BUILD_DAYS = 3
@@ -97,9 +114,15 @@ class GitHub:
             "X-GitHub-Api-Version": "2022-11-28"})
         self.calls += 1
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                body = response.read()
-                remaining = response.headers.get("X-RateLimit-Remaining")
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                _, body, headers = pool.request(request, 60, raise_errors=True)
+                remaining = headers.get("X-RateLimit-Remaining")
+            else:
+                with opener(request, timeout=60) as response:
+                    body = response.read()
+                    remaining = response.headers.get("X-RateLimit-Remaining")
         except urllib.error.HTTPError as error:
             if error.code == 429 or (error.code == 403 and (
                     error.headers.get("Retry-After") or error.headers.get("X-RateLimit-Remaining") == "0")):

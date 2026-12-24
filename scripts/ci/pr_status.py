@@ -67,6 +67,23 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from pathlib import Path
 from typing import Callable, Mapping
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
@@ -414,7 +431,12 @@ def app_token(app_id: str, key_path: str, repo: str, api: str = "https://api.git
                                          data=None if payload is None else json.dumps(payload).encode(),
                                          headers={"Authorization": "Bearer " + jwt,
                                                   "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(request, timeout=20) as response:
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(request, 20, raise_errors=True)
+            return json.loads(raw)
+        with opener(request, timeout=20) as response:
             return json.loads(response.read())
     installation = call(f"/repos/{repo}/installation")["id"]
     return call(f"/app/installations/{installation}/access_tokens",

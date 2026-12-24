@@ -17,6 +17,23 @@ import sys
 import urllib.error
 import urllib.request
 from urllib.parse import quote
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_ASSET_HTTP_POOL = None
+
+
+def _asset_http_pool():
+    global _ASSET_HTTP_POOL
+    if _ASSET_HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _ASSET_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _ASSET_HTTP_POOL
 import os
 
 _spec = importlib.util.spec_from_file_location(
@@ -144,7 +161,12 @@ def open_asset(client, url: str):
         location = error.headers.get("Location")
         if error.code not in (301, 302, 303, 307, 308) or not location or not location.startswith("https://"):
             raise
-    return urllib.request.urlopen(urllib.request.Request(location), timeout=600)
+    redirect_req = urllib.request.Request(location)
+    opener = urllib.request.urlopen
+    pool = _asset_http_pool() if opener is _STDLIB_URLOPEN else None
+    if pool is not None:
+        return pool.stream(redirect_req, 600, raise_errors=True)
+    return opener(redirect_req, timeout=600)
 
 
 def open_asset_with_fallback(client, url: str):

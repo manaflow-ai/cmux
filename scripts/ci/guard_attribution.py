@@ -63,6 +63,23 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
@@ -543,8 +560,13 @@ class GitHub:
                 req.add_header("Content-Type", "application/json")
             self.calls += 1
             try:
-                with urllib.request.urlopen(req, timeout=60) as response:
-                    raw = response.read()
+                opener = urllib.request.urlopen
+                pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+                if pool is not None:
+                    _, raw, _ = pool.request(req, 60, raise_errors=True)
+                else:
+                    with opener(req, timeout=60) as response:
+                        raw = response.read()
             except urllib.error.HTTPError as error:
                 # Only a read is retried: a POST that answered 502 may have landed.
                 if error.code >= 500 and attempt == 0 and method == "GET":

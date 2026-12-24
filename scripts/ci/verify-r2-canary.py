@@ -132,12 +132,21 @@ def verify(origin, phase, receipt, work):
         raise RuntimeError("broker request failed; stop, retain default GitHub fallback")
     blob = work / "artifact.zip"
     start = time.monotonic()
-    digest = hashlib.sha256()
     with blob.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    row.update(hash_seconds=round(time.monotonic() - start, 3), size=blob.stat().st_size,
-               sha256=digest.hexdigest())
+        size = os.fstat(source.fileno()).st_size
+        if hasattr(hashlib, "file_digest"):
+            digest_hex = hashlib.file_digest(source, "sha256").hexdigest()
+        else:
+            digest = hashlib.sha256()
+            buf = bytearray(256 * 1024)
+            view = memoryview(buf)
+            while True:
+                n = source.readinto(buf)
+                if not n:
+                    break
+                digest.update(view[:n])
+            digest_hex = digest.hexdigest()
+    row.update(hash_seconds=round(time.monotonic() - start, 3), size=size, sha256=digest_hex)
     if row["size"] != SIZE or row["sha256"] != DIGEST:
         raise ValueError("downloaded bytes do not match independent GitHub identity")
     expected = "fill" if phase == "cold" else "hit"

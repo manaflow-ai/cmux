@@ -140,6 +140,24 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            import os as _os  # noqa: PLC0415
+            ci_dir = _os.path.dirname(_os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from typing import Any, Callable, Mapping, Sequence
 
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
@@ -1176,7 +1194,13 @@ class Api:
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {self.route_token}",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-next-macos-cascade"})
         try:
-            with urllib.request.urlopen(request, timeout=15) as response:
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                status, raw, headers = pool.request(request, 15, raise_errors=True)
+                github_spend.record(request.get_header("Authorization") or "", headers, status)
+                return json.loads(raw)
+            with opener(request, timeout=15) as response:
                 github_spend.record(request.get_header("Authorization") or "", getattr(response, "headers", None), getattr(response, "status", 200))
                 return json.load(response)
         except urllib.error.HTTPError as error:

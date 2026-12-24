@@ -10,8 +10,27 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import urllib.request
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+urlopen = _STDLIB_URLOPEN
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 
 # Run as a script, this directory is already first on sys.path; under `python3 -I` or imported, it is not.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -214,8 +233,14 @@ def github_relation(url: str, new: str, base: str) -> str | None:
         request.add_header("Authorization", f"Bearer {token}")
     try:
         import json
-        with urlopen(request, timeout=15) as response:
-            data = json.load(response)
+        opener = urlopen if urlopen is not _STDLIB_URLOPEN else urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(request, 15, raise_errors=True)
+            data = json.loads(raw)
+        else:
+            with opener(request, timeout=15) as response:
+                data = json.load(response)
     except (HTTPError, URLError, OSError, ValueError):
         return None
     status = data.get("status")

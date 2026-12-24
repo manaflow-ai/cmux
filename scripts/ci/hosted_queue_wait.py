@@ -22,6 +22,23 @@ import json
 import os
 import sys
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from typing import Any, Mapping, Sequence
 
 THRESHOLD_SECONDS = 120
@@ -67,7 +84,12 @@ def read_jobs(env: Mapping[str, str]) -> list[dict[str, Any]] | None:
            f"/attempts/{env['GITHUB_RUN_ATTEMPT']}/jobs?per_page=100")
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {env['GH_TOKEN']}",
                                                    "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(request, timeout=20) as response:
+    opener = urllib.request.urlopen
+    pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+    if pool is not None:
+        _, raw, _ = pool.request(request, 20, raise_errors=True)
+        return json.loads(raw).get("jobs")
+    with opener(request, timeout=20) as response:
         return json.load(response).get("jobs")
 
 

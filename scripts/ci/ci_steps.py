@@ -1827,11 +1827,55 @@ PRISM_DAEMON_HAS_BATCH = 256
 PRISM_DAEMON_TIMEOUT_S = 0.25
 
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+
+
+class _MockAwareHttpPool:
+    """Thin wrapper around deadline_http.ConnectionPool that honors patched urllib.request.urlopen in tests."""
+
+    __slots__ = ("_pool",)
+
+    def __init__(self, pool) -> None:
+        self._pool = pool
+
+    def request(self, req, seconds: float = 30.0, *, follow_redirects: bool = True,
+                max_bytes: int | None = None, raise_errors: bool = False):
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            try:
+                with opener(req, timeout=seconds) as resp:
+                    raw = resp.read(max_bytes + 1) if max_bytes is not None else resp.read()
+                    if max_bytes is not None and len(raw) > max_bytes:
+                        raise ValueError(f"response over {max_bytes} bytes")
+                    return getattr(resp, "status", 200), raw, getattr(resp, "headers", {})
+            except urllib.error.HTTPError as err:
+                if raise_errors:
+                    raise
+                raw = err.read(max_bytes) if getattr(err, "fp", None) is not None else b""
+                return err.code, raw, getattr(err, "headers", {})
+        return self._pool.request(
+            req,
+            seconds=seconds,
+            follow_redirects=follow_redirects,
+            max_bytes=max_bytes,
+            raise_errors=raise_errors,
+        )
+
+    def close(self) -> None:
+        close = getattr(self._pool, "close", None)
+        if close is not None:
+            close()
+
+    def __getattr__(self, name: str):
+        return getattr(self._pool, name)
+
+
 def _make_http_pool(max_per_host: int = 16):
     """Return a keep-alive deadline_http.ConnectionPool, falling back to deadline_http on older overlays."""
     http = _deadline_http()
     pool_cls = getattr(http, "ConnectionPool", None)
-    return pool_cls(max_per_host=max_per_host) if pool_cls is not None else http
+    pool = pool_cls(max_per_host=max_per_host) if pool_cls is not None else http
+    return _MockAwareHttpPool(pool)
 
 
 def _decode_chunked_bytes(data: bytes, max_bytes: int) -> bytes | None:

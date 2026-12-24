@@ -31,6 +31,23 @@ import urllib.parse
 import urllib.error
 import urllib.request
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
+
 KEY = re.compile(r"^job-pass-[a-z0-9-]+-[0-9a-f]{40}$")
 
 
@@ -125,9 +142,16 @@ def listing(key: str, path: str | None) -> list[dict]:
                                                        "Accept": "application/vnd.github+json",
                                                        "X-GitHub-Api-Version": "2022-11-28"})
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                note_call(response.headers, "GET", f"/repos/{repo}/actions/artifacts")
-                text = response.read().decode()
+            opener = urllib.request.urlopen
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                _, raw, headers = pool.request(request, 20, raise_errors=True)
+                note_call(headers, "GET", f"/repos/{repo}/actions/artifacts")
+                text = raw.decode()
+            else:
+                with opener(request, timeout=20) as response:
+                    note_call(response.headers, "GET", f"/repos/{repo}/actions/artifacts")
+                    text = response.read().decode()
         except OSError as error:
             if isinstance(error, urllib.error.HTTPError):
                 note_call(error.headers, "GET", f"/repos/{repo}/actions/artifacts")
@@ -176,9 +200,16 @@ def producer_run(run_id: object, fixture: dict[int, dict] | None) -> dict | None
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28"})
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            note_call(response.headers, "GET", path)
-            value = json.loads(response.read().decode())
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, headers = pool.request(request, 20, raise_errors=True)
+            note_call(headers, "GET", path)
+            value = json.loads(raw.decode())
+        else:
+            with opener(request, timeout=20) as response:
+                note_call(response.headers, "GET", path)
+                value = json.loads(response.read().decode())
     except OSError as error:
         if isinstance(error, urllib.error.HTTPError):
             note_call(error.headers, "GET", path)

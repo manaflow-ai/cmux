@@ -37,6 +37,23 @@ import sys
 import time
 import urllib.error
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,7 +73,12 @@ def fetch(url: str) -> tuple[int, bytes]:
     sep = "&" if "?" in url else "?"
     request = urllib.request.Request(f"{url}{sep}keeper={int(time.time())}", headers={"User-Agent": "cmux-ci"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            status, body, _ = pool.request(request, 30, raise_errors=True)
+            return status, body
+        with opener(request, timeout=30) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, b""

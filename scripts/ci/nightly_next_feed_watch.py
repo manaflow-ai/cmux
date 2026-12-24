@@ -31,6 +31,23 @@ import sys
 import urllib.parse
 import urllib.request
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
+
 FEED_URL = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"  # the one feed, cmux NIGHTLY (hq#7156)
 CLASSIC_FEED_URL = "https://files.cmux.com/nightly/appcast-arm64.xml"
 # The compatibility appcast is the feed installed cmux NIGHTLY clients poll.
@@ -141,8 +158,13 @@ class GitHub:
             headers={"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
                      "X-GitHub-Api-Version": "2022-11-28"})
         # user-agent: GitHub's API, no CDN
-        with urllib.request.urlopen(request, timeout=30) as response:
-            data = response.read()
+        opener = urllib.request.urlopen
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, data, _ = pool.request(request, 30, raise_errors=True)
+        else:
+            with opener(request, timeout=30) as response:
+                data = response.read()
         return json.loads(data) if data else None
 
     def runs_page(self, workflow: str, branch: str, created: str | None = None, per_page: int = 100, page: int = 1, **extra) -> dict:
@@ -283,7 +305,12 @@ def oldest_waiting_push(gh: GitHub, published_sha: str, newest: dt.datetime) -> 
 def fetch_feed(url: str) -> str:
     # The CDN answers Python's default user agent with 403.
     request = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "cmux-nightly-next-feed-watch"})
-    with urllib.request.urlopen(request, timeout=30) as response:
+    opener = urllib.request.urlopen
+    pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+    if pool is not None:
+        _, data, _ = pool.request(request, 30, raise_errors=True)
+        return data.decode("utf-8", "replace")
+    with opener(request, timeout=30) as response:
         return response.read().decode("utf-8", "replace")
 
 

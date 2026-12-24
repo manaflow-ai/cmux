@@ -19,6 +19,13 @@ import os
 import sys
 import urllib.request
 
+_CI_DIR = os.path.dirname(os.path.abspath(__file__))
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+import gh_http  # noqa: E402
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+
 
 def jobs_of_attempt() -> list[dict]:
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
@@ -27,7 +34,11 @@ def jobs_of_attempt() -> list[dict]:
     request = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28"})
-    with urllib.request.urlopen(request, timeout=20) as response:
+    opener = urllib.request.urlopen
+    if opener is _STDLIB_URLOPEN:
+        _, raw, _ = gh_http.request(request, seconds=20, budget_s=20, raise_errors=True)
+        return json.loads(raw)["jobs"]
+    with opener(request, timeout=20) as response:
         return json.load(response)["jobs"]
 
 

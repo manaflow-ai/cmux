@@ -216,15 +216,24 @@ class Asset:
 
     @classmethod
     def read(cls, path: Path, *, replace: bool = False) -> Asset:
-        digest = hashlib.sha256()
-        size = 0
-        with path.open("rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                size += len(chunk)
-                digest.update(chunk)
+        resolved = path.resolve()
+        with resolved.open("rb") as source:
+            size = os.fstat(source.fileno()).st_size
+            if hasattr(hashlib, "file_digest"):
+                digest_hex = hashlib.file_digest(source, "sha256").hexdigest()
+            else:
+                digest = hashlib.sha256()
+                buf = bytearray(256 * 1024)
+                view = memoryview(buf)
+                while True:
+                    n = source.readinto(buf)
+                    if not n:
+                        break
+                    digest.update(view[:n])
+                digest_hex = digest.hexdigest()
         if not size:
             raise ValueError(f"Empty release asset: {path}")
-        return cls(path.resolve(), size, "sha256:" + digest.hexdigest(), replace)
+        return cls(resolved, size, "sha256:" + digest_hex, replace)
 
     def matches(self, remote: dict) -> bool:
         return (remote.get("name") == self.path.name and remote.get("state") == "uploaded"

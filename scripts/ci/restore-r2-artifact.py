@@ -111,11 +111,20 @@ def download(url: str, target: Path, size: int, identity: str, work: Path) -> di
 def unpack(archive: Path, destination: Path, digest: str, size: int) -> None:
     if archive.stat().st_size != size or size > MAX_BYTES:
         raise ValueError("artifact size mismatch")
-    h = hashlib.sha256()
     with archive.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            h.update(chunk)
-    if h.hexdigest() != digest:
+        if hasattr(hashlib, "file_digest"):
+            digest_hex = hashlib.file_digest(source, "sha256").hexdigest()
+        else:
+            h = hashlib.sha256()
+            buf = bytearray(256 * 1024)
+            view = memoryview(buf)
+            while True:
+                n = source.readinto(buf)
+                if not n:
+                    break
+                h.update(view[:n])
+            digest_hex = h.hexdigest()
+    if digest_hex != digest:
         raise ValueError("artifact digest mismatch")
     with zipfile.ZipFile(archive) as zipped:
         entries = zipped.infolist()

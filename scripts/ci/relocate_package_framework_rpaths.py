@@ -61,15 +61,17 @@ def rpaths(path: Path) -> list[str]:
     """LC_RPATH entries of a Mach-O (every slice of a fat one), else []."""
     try:
         with path.open("rb") as handle:
-            head = handle.read(4096)
+            head = handle.read(8192)
             if len(head) < 32:
                 return []
             magic_le, = struct.unpack_from("<I", head, 0)
-            magic_be, = struct.unpack_from(">I", head, 0)
             if magic_le == MH_MAGIC_64:
                 sizeofcmds, = struct.unpack_from("<I", head, 20)
-                handle.seek(0)
-                return _thin_rpaths(handle.read(32 + sizeofcmds), 0)
+                need = 32 + sizeofcmds
+                if need <= len(head):
+                    return _thin_rpaths(head, 0)
+                return _thin_rpaths(head + handle.read(need - len(head)), 0)
+            magic_be, = struct.unpack_from(">I", head, 0)
             if magic_be in (FAT_MAGIC, FAT_MAGIC_64):
                 found: list[str] = []
                 nfat, = struct.unpack_from(">I", head, 4)
@@ -79,13 +81,22 @@ def rpaths(path: Path) -> list[str]:
                         _, _, slice_offset, _, _, _ = struct.unpack_from(">iiQQII", head, 8 + index * 32)
                     else:
                         _, _, slice_offset, _, _ = struct.unpack_from(">iiIII", head, 8 + index * 20)
+                    if slice_offset + 32 <= len(head):
+                        if struct.unpack_from("<I", head, slice_offset)[0] != MH_MAGIC_64:
+                            continue
+                        sizeofcmds, = struct.unpack_from("<I", head, slice_offset + 20)
+                        if slice_offset + 32 + sizeofcmds <= len(head):
+                            found += _thin_rpaths(head, slice_offset)
+                            continue
                     handle.seek(slice_offset)
-                    slice_head = handle.read(32)
+                    slice_head = handle.read(4096)
                     if len(slice_head) < 32 or struct.unpack_from("<I", slice_head, 0)[0] != MH_MAGIC_64:
                         continue
                     sizeofcmds, = struct.unpack_from("<I", slice_head, 20)
-                    handle.seek(slice_offset)
-                    found += _thin_rpaths(handle.read(32 + sizeofcmds), 0)
+                    need = 32 + sizeofcmds
+                    if need > len(slice_head):
+                        slice_head += handle.read(need - len(slice_head))
+                    found += _thin_rpaths(slice_head, 0)
                 return found
     except (OSError, struct.error):
         return []
@@ -94,10 +105,10 @@ def rpaths(path: Path) -> list[str]:
 
 def stale_rpaths(entries: list[str], own: str) -> list[str]:
     """The producer package-framework rpaths that are not this product's own."""
-    own = own.rstrip("/")
+    own_real = os.path.realpath(own.rstrip("/"))
     return sorted({entry for entry in entries
                    if PRODUCER_PACKAGE_FRAMEWORKS.match(entry)
-                   and os.path.realpath(entry.rstrip("/")) != os.path.realpath(own)})
+                   and os.path.realpath(entry.rstrip("/")) != own_real})
 
 
 def loadable(path: Path) -> bool:
@@ -177,22 +188,38 @@ def main(argv: list[str]) -> int:
     products = Path(argv[1])
     own = str(products / "PackageFrameworks")
     rewritten: list[Path] = []
-    for directory, subdirectories, files in os.walk(products):
-        subdirectories[:] = [name for name in subdirectories if not name.endswith(SKIPPED_SUFFIXES)]
-        for name in files:
-            path = Path(directory) / name
-            if path.is_symlink() or not path.is_file() or not loadable(path):
-                continue
-            stale = stale_rpaths(rpaths(path), own)
-            if not stale:
-                continue
-            # One replacement; a second producer spelling (/tmp and /private/tmp)
-            # would otherwise become a duplicate rpath, which install_name_tool refuses.
-            command = ["install_name_tool", "-rpath", stale[0], loader_relative(own, path)]
-            for entry in stale[1:]:
-                command += ["-delete_rpath", entry]
-            run(command + [str(path)])
-            rewritten.append(path)
+    stack = [os.fspath(products)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if not entry.name.endswith(SKIPPED_SUFFIXES):
+                                stack.append(entry.path)
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    path = Path(entry.path)
+                    if not loadable(path):
+                        continue
+                    stale = stale_rpaths(rpaths(path), own)
+                    if not stale:
+                        continue
+                    # One replacement; a second producer spelling (/tmp and /private/tmp)
+                    # would otherwise become a duplicate rpath, which install_name_tool refuses.
+                    command = ["install_name_tool", "-rpath", stale[0], loader_relative(own, path)]
+                    for stale_entry in stale[1:]:
+                        command += ["-delete_rpath", stale_entry]
+                    run(command + [str(path)])
+                    rewritten.append(path)
+        except OSError:
+            continue
     if not rewritten:
         print("relocate-package-rpaths: nothing to rewrite")
         return 0

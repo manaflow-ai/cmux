@@ -26,6 +26,23 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        try:
+            ci_dir = os.path.dirname(os.path.abspath(__file__))
+            if ci_dir not in sys.path:
+                sys.path.insert(0, ci_dir)
+            import deadline_http  # noqa: PLC0415
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _HTTP_POOL
+
 # Jobs that wait for everything else; the readout is about what they wait on.
 EXCLUDED_JOBS = {"ci-status", "CI timing"}
 # A job whose start is before its creation was copied from an earlier
@@ -366,7 +383,13 @@ def get_json(url: str, token: str | None = None, timeout: float = 15) -> dict:
     if token:
         headers["Authorization"] = f"Bearer {token}"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
+    req = urllib.request.Request(url, headers=headers)
+    opener = urllib.request.urlopen
+    pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+    if pool is not None:
+        _, raw, _ = pool.request(req, timeout, raise_errors=True)
+        return json.loads(raw)
+    with opener(req, timeout=timeout) as response:
         return json.load(response)
 
 

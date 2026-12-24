@@ -53,22 +53,27 @@ def locked(root: Path):
 
 def inventory(root: Path):
     entries = []
-    for path in root.iterdir():
-        name = ENTRY.fullmatch(path.name)
-        if not name:
-            continue
-        try:
-            receipt = path / "kept.txt"
-            if not owned(path, stat.S_ISDIR) or not owned(receipt, stat.S_ISREG):
-                continue
-            with receipt.open(encoding="ascii") as stream:
-                record = RECEIPT.fullmatch(stream.read(512))
-            if not record or record.groups()[:3] != name.groups():
-                continue
-            kept = datetime.strptime(record[4], STAMP).replace(tzinfo=timezone.utc)
-            entries.append((kept.timestamp(), path, name[3] in DEV_JOBS))
-        except (ValueError, OSError):
-            continue  # incomplete, unsafe or unrecognized
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                name = ENTRY.fullmatch(entry.name)
+                if not name:
+                    continue
+                path = Path(entry.path)
+                try:
+                    receipt = path / "kept.txt"
+                    if not owned(path, stat.S_ISDIR) or not owned(receipt, stat.S_ISREG):
+                        continue
+                    with receipt.open(encoding="ascii") as stream:
+                        record = RECEIPT.fullmatch(stream.read(512))
+                    if not record or record.groups()[:3] != name.groups():
+                        continue
+                    kept = datetime.strptime(record[4], STAMP).replace(tzinfo=timezone.utc)
+                    entries.append((kept.timestamp(), path, name[3] in DEV_JOBS))
+                except (ValueError, OSError):
+                    continue  # incomplete, unsafe or unrecognized
+    except OSError:
+        return []
     return sorted(entries)
 
 
@@ -92,10 +97,16 @@ def reap(root: Path, pressure=None, protect: Path | None = None) -> bool:
             continue
         try:
             # Keep modes on shared file inodes intact. Never follow product symlinks.
-            for directory, _, _ in os.walk(path, followlinks=False):
+            stack = [os.fspath(path)]
+            while stack:
+                directory = stack.pop()
                 mode = os.lstat(directory).st_mode
                 if stat.S_ISDIR(mode) and not mode & stat.S_IWUSR:
                     os.chmod(directory, mode | stat.S_IWUSR)
+                with os.scandir(directory) as it:
+                    for child in it:
+                        if child.is_dir(follow_symlinks=False):
+                            stack.append(child.path)
             shutil.rmtree(path)
             print(f"reclaimed expired builder products in {path}")
         except OSError as error:
