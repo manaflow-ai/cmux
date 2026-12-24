@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51641598762",
+  "recorded_at": "2026-12-24T18:26:18Z",
+  "reason": "cmux-tui 4471f160c3f3 changes the image's cmux-tui (pinned c7840e4245ae)",
+  "dry_run": false,
+  "cmux_tui": "4471f160c3f352c7e3f2b154b31ff0d6d7b1851a",
+  "fixes": [
+    {
+      "sha": "bffd320ad32d9d28e0aea5008307e5e12884b308",
+      "mergedAt": "2026-12-24T17:43:15Z",
+      "subject": "perf(acpmux): strip heavy payloads from closed settled outbox deliveries (#88486)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T18:26:18Z",
+    "snapshot_id": "sh-e40c789cf3564df6a4a4a8895ca21e93",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51641598762): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0b6cc888b1f97ecbe82403f91974e3aad47d92a1",
+    "image": "cloud-native-auto-4471f160-51641598762-1",
+    "revision": "ci-51641598762-1",
+    "at": "2026-12-24T18:26:18Z"
+  },
+  "rolled_back": false
+}
