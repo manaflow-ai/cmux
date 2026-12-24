@@ -29,7 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 url.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 cmux-remote = { path = "../cmux-remote", default-features = false, features = ["direct-ws-server", "iroh-transport"] }

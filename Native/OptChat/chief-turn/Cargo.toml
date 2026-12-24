@@ -29,5 +29,5 @@ runner = ["dep:ureq", "dep:libc"]
 
 [dependencies]
 serde_json = "1"
-ureq = { version = "2", features = ["json"], optional = true }
+ureq = { version = "2", default-features = false, features = ["tls", "json"], optional = true }
 libc = { version = "0.2", optional = true }

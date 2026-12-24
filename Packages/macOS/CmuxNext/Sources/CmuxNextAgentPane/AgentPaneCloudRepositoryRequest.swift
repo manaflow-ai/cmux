@@ -68,8 +68,11 @@ public nonisolated struct AgentPaneCloudRepositoryRequest: Equatable, Sendable {
         }
     }
 
+    private static let sessionRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_.:-]{1,128}$"#)
+
     private static func session(_ value: JSONValue?) -> String? {
-        guard let value, let string = value.stringValue, string.range(of: #"^[A-Za-z0-9_.:-]{1,128}$"#, options: .regularExpression) != nil else { return nil }
+        guard let value, let string = value.stringValue,
+              sessionRegex?.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil else { return nil }
         return string
     }
 

@@ -37,7 +37,9 @@ import {
   loadsMediaWithoutClick,
   mediaOpenRequest,
   formatDuration,
+  forgetWebGranted,
   loadPlayableMediaOutcome,
+  touchWebGranted,
   webGranted,
   watchPlaybackStall,
 } from "./replyMediaModel";
@@ -65,11 +67,12 @@ function useMediaLoad(source: string, auto: boolean) {
     [source],
   );
   useEffect(() => {
-    if (auto && !src && state === "idle") ask(false);
-  }, [auto, src, state, ask]);
+    if (src) touchWebGranted(source);
+    else if (auto && state === "idle") ask(false);
+  }, [auto, source, src, state, ask]);
   const load = useCallback(() => ask(true), [ask]);
   const fail = useCallback(() => {
-    webGranted.delete(source);
+    forgetWebGranted(source);
     setSrc(undefined);
     setState("failed");
   }, [source]);

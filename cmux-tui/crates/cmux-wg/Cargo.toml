@@ -38,7 +38,7 @@ libc.workspace = true
 [dev-dependencies]
 # MAC1 of a handshake initiation the tests forge.
 blake2 = "0.10"
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 # `remote_stream_bench --path rd-link`: Cloud desktop media on the datagram path.
 cmux-rd-core = { path = "../cmux-rd-core" }
 cmux-rd-engine = { path = "../cmux-rd-engine" }

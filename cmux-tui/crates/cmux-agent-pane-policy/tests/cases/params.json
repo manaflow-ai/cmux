@@ -886,7 +886,24 @@
     "live": true,
     "cancelToken": "t-1",
     "harness": "codex",
-    "model": "gpt-5"
+    "model": "gpt-5",
+    "routeId": "antigravity-2"
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "acp.session.fork explicit null routeId switches back to built-in login",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "acp.session.fork",
+   "params": {
+    "sessionId": "chat-1",
+    "live": true,
+    "routeId": null,
+    "cancelToken": "t-2"
    }
   },
   "mode_fields": null,

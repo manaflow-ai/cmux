@@ -10,9 +10,19 @@ description = "RFB (VNC) client for cmux: handshake and authentication (none, VN
 [lints]
 workspace = true
 
+[features]
+# Default enables the full RFB client, transport, handshake, framebuffer, and compressed
+# pixel decoders (`decode`, `framebuffer`, `handshake`, `message`, `paste`, `session`,
+# `transport`, `wire`, via `flate2`). Callers that only need the `vnc_*` JSON rules,
+# Apple DH/DES auth, keysym mapping, or loopback demo state (`json`, `rules`, `demo`,
+# `auth`, `keysym`, `pixel`, `endpoint`, `reconnect`) can opt out of `client` to skip
+# `flate2` and the RFB client stack.
+default = ["client"]
+client = ["dep:flate2"]
+
 [dependencies]
 # Zlib, ZRLE and Tight streams. Already in the graph.
-flate2.workspace = true
+flate2 = { workspace = true, optional = true }
 # Apple DH (security type 30): AES-128-ECB of the credential block and the
 # modular exponentiation. Both already in the graph at these versions.
 aes = "0.8"
@@ -22,3 +32,11 @@ getrandom.workspace = true
 base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "session"
+required-features = ["client"]
+
+[[example]]
+name = "probe"
+required-features = ["client"]
