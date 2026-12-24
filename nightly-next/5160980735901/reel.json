@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "build": "5160980735901",
+  "notes": "notes/5160980735901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88286,
+      "title": "perf(design): release LaunchShell decoded full-window CGImage once stage 0 closes or is skipped",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88286/hv-f42704e73f63-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88255,
+      "title": "perf(browser): index BrowserPageFrames metadata at launch instead of retaining 80 MB of JPEGs in RAM",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88255/hv-e16ef1a38736-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88309,
+      "title": "perf(swift): enable InternalImportsByDefault across 15 shared packages",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88309/hv-0b337e6c6e2e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88283,
+      "title": "perf(swift): decouple WebUpdates, DaemonService, KeepAwake, Palette, CookieImport (wave 7)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88283/hv-616f3f7de51b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88409,
+      "title": "tests: a New Tab key shows its page in its own call",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
