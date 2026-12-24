@@ -82,13 +82,19 @@ public final class AcpmuxPersonLine {
     /// app's own daemon did not take the proof (this launch never keyed that instance: it restarted
     /// while the app ran, or no pane enrolled it yet), it enrolls it the way Home does
     /// (``AcpmuxApprovalAnswerer/prepareForHome()``: never a hand-off) and connects once more.
-    public static func connectEnrolling(_ environment: AcpmuxEnvironment) async -> Result<AcpmuxPersonLine, OpenFailure> {
-        await connectEnrolling(environment, enrollRetryDelays: AcpmuxPersonKey.enrollRetryDelays)
+    public static func connectEnrolling(_ environment: AcpmuxEnvironment,
+                                        deadline: Duration? = nil) async -> Result<AcpmuxPersonLine, OpenFailure> {
+        await connectEnrolling(environment, enrollRetryDelays: AcpmuxPersonKey.enrollRetryDelays, deadline: deadline)
     }
 
     static func connectEnrolling(_ environment: AcpmuxEnvironment,
-                                 enrollRetryDelays: [Duration]) async -> Result<AcpmuxPersonLine, OpenFailure> {
-        let first = await connect(environment, allowForeign: true)
+                                 enrollRetryDelays: [Duration],
+                                 deadline: Duration? = nil) async -> Result<AcpmuxPersonLine, OpenFailure> {
+        let first = if let deadline {
+            await connect(environment, allowForeign: true, deadline: deadline)
+        } else {
+            await connect(environment, allowForeign: true)
+        }
         guard case .success(let line) = first, !line.isPerson, line.foreignPeerPath == nil, !environment.isAttached
         else { return first }
         switch line.notPersonReason {
@@ -108,6 +114,9 @@ public final class AcpmuxPersonLine {
         // back, so a later read enrolls that instance once more; a refusal for good keeps it.
         if outcome == .unsent || Task.isCancelled {
             AcpmuxPersonKey.releaseReenroll(for: environment.socketPath, pid: pid)
+        }
+        if let deadline {
+            return await connect(environment, allowForeign: true, deadline: deadline)
         }
         return await connect(environment, allowForeign: true)
     }

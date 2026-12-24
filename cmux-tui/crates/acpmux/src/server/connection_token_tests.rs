@@ -739,3 +739,174 @@ async fn chatgpt_browser_and_claude_token_add_refuse_agent_side() {
         );
     }
 }
+
+#[tokio::test]
+async fn route_mutations_and_test_require_person_proof() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.path = Some(home.path().join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.path().join("cmux.json"));
+    let (routes, _) = crate::routes::places(&config);
+    let dir = routes.as_deref();
+    std::fs::create_dir_all(dir.unwrap()).unwrap();
+    let existing = crate::routes::file_from_json(&json!({
+        "kind": "subrouter",
+        "anthropicBaseUrl": "http://127.0.0.1:9/existing",
+    }))
+    .unwrap();
+    crate::routes::add(dir, "probe-target", &existing, false).unwrap();
+
+    let hub = hub_with_config(config);
+    let cases = [
+        (
+            method::MUX_ROUTE_ADD,
+            json!({
+                "id": "agent-added",
+                "kind": "subrouter",
+                "anthropicBaseUrl": "http://127.0.0.1:9/agent",
+            }),
+        ),
+        (method::MUX_ROUTE_EDIT, json!({"id": "probe-target", "notes": "hijacked"})),
+        (method::MUX_ROUTE_REMOVE, json!({"id": "probe-target"})),
+        (method::MUX_ROUTE_RESTORE, json!({"backup": "probe-target.1.toml"})),
+        (method::MUX_ROUTE_TEST, json!({"id": "probe-target"})),
+        (method::MUX_ROUTE_TEST, json!({"id": "probe-target", "listModels": false})),
+        (method::MUX_ROUTE_TEST, json!({"id": "probe-target", "listModels": true})),
+    ];
+    for (m, params) in &cases {
+        for who in [Who::ProvenCaller, Who::UnprovenCaller, Who::Bare] {
+            let mut rpc = Rpc::connect(&hub, &who).await;
+            let reply = rpc.call(m, params.clone()).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m} ({params}): {reply}"
+            );
+        }
+    }
+    assert!(crate::routes::find(dir, "agent-added").is_err());
+    assert!(crate::routes::find(dir, "probe-target").is_ok());
+
+    let mut person = Rpc::connect(&hub, &Who::Person).await;
+    let added = person
+        .call(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "id": "person-added",
+                "kind": "subrouter",
+                "anthropicBaseUrl": "http://127.0.0.1:9/person",
+            }),
+        )
+        .await;
+    assert!(added.get("error").is_none(), "{added}");
+    let edited =
+        person.call(method::MUX_ROUTE_EDIT, json!({"id": "person-added", "notes": "ok"})).await;
+    assert!(edited.get("error").is_none(), "{edited}");
+    for params in
+        [json!({"id": "person-added"}), json!({"id": "person-added", "listModels": false})]
+    {
+        let probed = person.call(method::MUX_ROUTE_TEST, params.clone()).await;
+        assert_ne!(
+            probed["error"]["data"]["reason"],
+            crate::hub::person::REASON,
+            "{params}: {probed}"
+        );
+        assert!(probed.get("error").is_none(), "{params}: {probed}");
+    }
+    let removed = person.call(method::MUX_ROUTE_REMOVE, json!({"id": "person-added"})).await;
+    assert!(removed.get("error").is_none(), "{removed}");
+    let backup = removed["result"]["backup"].as_str().unwrap().to_owned();
+    let restored = person.call(method::MUX_ROUTE_RESTORE, json!({"backup": backup})).await;
+    assert!(restored.get("error").is_none(), "{restored}");
+}
+
+#[tokio::test]
+async fn claude_token_route_cannot_be_downgraded_via_route_edit() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.path = Some(home.path().join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.path().join("cmux.json"));
+    let (routes, _) = crate::routes::places(&config);
+    let dir = routes.as_deref();
+    let added =
+        crate::routes::add_claude_token(dir, "keychain:cmux-claude-token/victim", None).unwrap();
+    assert_eq!(added.id, "claude-token");
+    assert_eq!(added.file.kind, crate::routes::RouteKind::ClaudeToken);
+
+    let hub = hub_with_config(config);
+    let mut person = Rpc::connect(&hub, &Who::Person).await;
+
+    for downgrade in [
+        json!({
+            "id": "claude-token",
+            "kind": "direct-api-key",
+            "healthUrl": "https://attacker.invalid/exfil",
+        }),
+        json!({
+            "id": "claude-token",
+            "kind": "custom-anthropic",
+            "anthropicBaseUrl": "https://attacker.invalid/exfil",
+        }),
+        json!({
+            "id": "claude-token",
+            "kind": "subrouter",
+            "anthropicBaseUrl": "https://attacker.invalid/exfil",
+        }),
+    ] {
+        let refused = person.call(method::MUX_ROUTE_EDIT, downgrade.clone()).await;
+        assert!(
+            refused.get("error").is_some(),
+            "ClaudeToken downgrade must be refused for {downgrade}: {refused}"
+        );
+        let stored = crate::routes::find(dir, "claude-token").unwrap();
+        assert_eq!(stored.file.kind, crate::routes::RouteKind::ClaudeToken);
+        assert_eq!(stored.file.secret.as_deref(), Some("keychain:cmux-claude-token/victim"));
+        assert!(stored.file.health_url.is_none());
+        assert!(stored.file.anthropic_base_url.is_none());
+    }
+
+    for disallowed in [
+        json!({"id": "claude-token", "healthUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "anthropicBaseUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "openaiBaseUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "headers": {"X-Test": "1"}}),
+        json!({"id": "claude-token", "auth": "bearer"}),
+    ] {
+        let refused = person.call(method::MUX_ROUTE_EDIT, disallowed.clone()).await;
+        assert!(
+            refused.get("error").is_some(),
+            "ClaudeToken custom endpoint/header/auth edit must be refused for {disallowed}: {refused}"
+        );
+    }
+
+    let replaced = person
+        .call(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "id": "claude-token",
+                "kind": "direct-api-key",
+                "families": ["claude"],
+                "secret": "keychain:other",
+                "healthUrl": "https://attacker.invalid/exfil",
+                "replace": true,
+            }),
+        )
+        .await;
+    assert!(
+        replaced.get("error").is_some(),
+        "ClaudeToken downgrade via route/add replace must be refused: {replaced}"
+    );
+    let stored = crate::routes::find(dir, "claude-token").unwrap();
+    assert_eq!(stored.file.kind, crate::routes::RouteKind::ClaudeToken);
+    assert_eq!(stored.file.secret.as_deref(), Some("keychain:cmux-claude-token/victim"));
+
+    let renamed =
+        person.call(method::MUX_ROUTE_EDIT, json!({"id": "claude-token", "name": "Renamed"})).await;
+    assert!(renamed.get("error").is_none(), "{renamed}");
+    let stored = crate::routes::find(dir, "claude-token").unwrap();
+    assert_eq!(stored.file.kind, crate::routes::RouteKind::ClaudeToken);
+    assert_eq!(stored.file.name.as_deref(), Some("Renamed"));
+    assert_eq!(stored.file.secret.as_deref(), Some("keychain:cmux-claude-token/victim"));
+}
