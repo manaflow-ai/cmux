@@ -18,7 +18,7 @@ nonisolated enum RemoteLayerStrings {
     static var emptyDetail: String { t("remoteLayer.empty.detail", "Choose a helper app to show its window in this pane.") }
     static var chooseHelper: String { t("remoteLayer.empty.choose", "Choose Helper…") }
     static var chooseMessage: String { t("remoteLayer.choose.message", "Choose a helper app built with the cmux pane SDK.") }
-    static var pausedDetail: String { t("remoteLayer.paused.detail", "This helper was open before cmux restarted.") }
+    static var pausedDetail: String { t("remoteLayer.paused.detail", "This tab's helper is not running.") }
     static func start(_ name: String) -> String { String(format: t("remoteLayer.paused.start", "Start %@"), name) }
     static func starting(_ name: String) -> String { String(format: t("remoteLayer.starting", "Starting %@…"), name) }
     static func notResponding(_ name: String) -> String { String(format: t("remoteLayer.hang.title", "%@ is not responding"), name) }

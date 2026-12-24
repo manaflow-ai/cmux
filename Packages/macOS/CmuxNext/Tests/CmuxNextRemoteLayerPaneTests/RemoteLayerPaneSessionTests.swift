@@ -59,17 +59,24 @@ struct RemoteLayerPaneSessionTests {
         let previewNotSealed: Bool
         /// What a refused start throws (``refuseStarts()``).
         private let refusal = Mutex<(any Error)?>(nil)
+        private let kept = Mutex<(any Sendable)?>(nil)
 
         /// The app each start reports its code is (nil: a bare executable).
         let app: String?
+        /// Which helper each start reports it is, and what it may use of cmux.
+        let standing: RemoteLayerHelperStanding
 
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
-        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, previewNotSealed: Bool = false, app: String? = nil) {
+        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, previewNotSealed: Bool = false, app: String? = nil, standing: RemoteLayerHelperStanding = .init()) {
             self.pid = pid
+            self.standing = standing
             self.preview = preview
             self.previewNotSealed = previewNotSealed
             self.app = app
         }
+
+        /// Keeps `object` as long as this launcher, so as long as its runtime: a runtime holds its panes weakly.
+        func keep(_ object: any Sendable) { kept.withLock { $0 = object } }
 
         /// Every start from now on throws `error`, as the real launcher refuses code the person has not added.
         func refuse(with error: any Error) { refusal.withLock { $0 = error } }
@@ -91,7 +98,7 @@ struct RemoteLayerPaneSessionTests {
             let helper = StandInHelper(fd: pair[1])
             helper.open()
             state.withLock { $0.helpers.append(helper) }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, previewNotSealed: previewNotSealed, app: app)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, previewNotSealed: previewNotSealed, app: app, standing: standing)
         }
 
         func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {
@@ -477,11 +484,23 @@ struct RemoteLayerPaneSessionTests {
         window.close()
     }
 
+    /// The daemon refuses a tab's route with a control character (`conversation_tabs_store.rs`), and the tab was then the
+    /// app's alone: a helper opened with arguments had no id and no link.
+    @Test func aRouteWithArgumentsIsOneTheDaemonKeeps() {
+        for arguments in [["--glass"], ["", "a b", "50%&more", "tab\there", "line\nbreak", "é日本"]] {
+            let source = RemoteLayerHelperSource.launch(path: "/Applications/A & B.app", arguments: arguments)
+            #expect(source.route.rangeOfCharacter(from: .controlCharacters) == nil, "\(source.route)")
+            #expect(RemoteLayerHelperSource(route: source.route) == source)
+        }
+    }
+
     @Test func routesRoundTrip() {
         let sources: [RemoteLayerHelperSource] = [Self.source, .launch(path: "/usr/local/bin/tool", arguments: []),
                                                   .attach(socket: "/tmp/helper.sock")]
         for source in sources { #expect(RemoteLayerHelperSource(route: source.route) == source) }
         #expect(RemoteLayerHelperSource(route: "launch:") == nil)
+        #expect(RemoteLayerHelperSource(route: "launch-args:&--glass") == nil)
+        #expect(RemoteLayerHelperSource(route: "launch-args:%ZZ&/bin/sh") == nil, "a path that does not decode is never the next part")
         #expect(RemoteLayerHelperSource(route: "exec:/bin/sh") == nil)
         #expect(Self.source.displayName == "Stand In")
         #expect(RemoteLayerHelperSource.attach(socket: "/tmp/helper.sock").displayName == "helper.sock")
