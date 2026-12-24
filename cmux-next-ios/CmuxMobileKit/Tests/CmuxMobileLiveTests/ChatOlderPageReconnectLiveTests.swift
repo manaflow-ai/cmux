@@ -78,7 +78,7 @@ import Testing
         let ms = try await pageAfterLinkBack(downFor: .seconds(2), grace: .seconds(10))
         Middle.timing("LONGTURN_TIMING reconnect within grace: page above \(ms ?? -1) ms after the link is back")
         let landed = try #require(ms, "the page above never landed after the link came back")
-        #expect(landed < 3_000)
+        #expect(!Middle.holdsTimes || landed < 3_000, "the page above came \(landed) ms after the link was back")
     }
 
     /// The bug: a link down longer than the grace failed the read, and nothing read it again when
@@ -87,6 +87,6 @@ import Testing
         let ms = try await pageAfterLinkBack(downFor: .seconds(2), grace: .milliseconds(500))
         Middle.timing("LONGTURN_TIMING reconnect past grace: page above \(ms ?? -1) ms after the link is back")
         let landed = try #require(ms, "the page above never landed after the link came back")
-        #expect(landed < 3_000)
+        #expect(!Middle.holdsTimes || landed < 3_000, "the page above came \(landed) ms after the link was back")
     }
 }

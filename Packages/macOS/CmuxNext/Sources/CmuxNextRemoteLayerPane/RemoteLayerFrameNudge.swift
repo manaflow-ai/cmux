@@ -66,10 +66,12 @@ final class RemoteLayerFrameNudge {
         self.trace = trace
     }
 
-    /// `view` is in a window that is on screen, and neither it nor a view around it is hidden.
+    /// `view` is in a window, neither it nor a view around it is hidden, and its helper was told it shows
+    /// (``RemoteLayerPaneSession/reportVisibility(focused:)``): one answer for both, so a helper that draws is also put on
+    /// screen, and no `frame` asks the window server.
     static func isShown(_ view: NSView) -> Bool {
-        guard let window = view.window, window.occlusionState.contains(.visible) else { return false }
-        return !view.isHiddenOrHasHiddenAncestor
+        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return false }
+        return (view as? RemoteLayerPaneView)?.session?.surfaceHidden != true
     }
 
     /// The layer showing the helper's context (nil: none). A new one starts opaque, with nothing due.

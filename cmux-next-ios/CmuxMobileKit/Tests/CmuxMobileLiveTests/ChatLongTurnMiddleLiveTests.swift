@@ -179,6 +179,16 @@ import Testing
         return shape
     }
 
+    /// Whether a run holds these tests to their times. Beside the kit's other suites they share one
+    /// main actor with some 1,500 tests, and a time measured there is mostly the neighbours' (the
+    /// 3 s next screen took 2.4 s on one Mac and 3.4 s on another at the same code). So the times are
+    /// printed in every run and held in the kit's serial pass (`CMUX_KIT_MEASURED_ALONE=1`,
+    /// ci/steps.toml and cmux-next-ios-kit.yml), or when the run asks for a link of its own.
+    /// What the tests do (reads, order, probes, rebinds) is held in every run.
+    static var holdsTimes: Bool {
+        ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1" || askedWire != nil
+    }
+
     static var wireLabel: String {
         guard let asked = askedWire else { return "test's own" }
         return "asked: \(Self.ms(asked.roundTrip)) ms round trip, \(Int(asked.bytesPerSecond)) B/s"
@@ -308,7 +318,7 @@ import Testing
         #expect(Self.turn(store, "t1")?.missingSteps == nil, "the turn ended whole after the lost read")
         #expect(Self.calls(Self.turn(store, "t1")) == steps)
         #expect(wire.middleReads.isEmpty == false)
-        #expect(screen < .seconds(3), "the fold's next screen came \(Self.ms(screen)) ms after a lost read")
+        #expect(!Self.holdsTimes || screen < .seconds(3), "the fold's next screen came \(Self.ms(screen)) ms after a lost read")
         #expect(hub.stallProbes >= 1 && rebinds.count == 1, "the lost read was probed and recovered once (\(hub.stallProbes) probes, \(rebinds.count) rebinds)")
     }
 
@@ -388,8 +398,8 @@ import Testing
             Self.timing("LONGTURN_TIMING relay cold: older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle (\(Self.middleBytes(log, first)) bytes, \(wire.middleReads.count) reads) \(Self.ms(whole)) ms; stall probes \(hub.stallProbes), rebinds \(rebinds.count)")
             // The app's 1 s stall watch on a healthy, pipelined path: never a probe, never a rebind.
             #expect(hub.stallProbes == 0 && rebinds.count == 0, "\(hub.stallProbes) probes, \(rebinds.count) rebinds on a healthy link")
-            #expect(older < .seconds(3), "the older page above came in \(Self.ms(older)) ms")
-            #expect(screen < .seconds(3), "the fold's next screen came in \(Self.ms(screen)) ms")
+            #expect(!Self.holdsTimes || older < .seconds(3), "the older page above came in \(Self.ms(older)) ms")
+            #expect(!Self.holdsTimes || screen < .seconds(3), "the fold's next screen came in \(Self.ms(screen)) ms")
             #expect(Self.turn(store, "t1")?.missingSteps == nil)
         }
 
@@ -425,8 +435,8 @@ import Testing
             Self.timing("LONGTURN_TIMING relay warm: read-ahead whole in \(aheadMs) ms; older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle \(Self.ms(whole)) ms; Mac asked \(wire.otherReads + wire.middleReads.count - asked) times; stall probes \(hub.stallProbes), rebinds \(rebinds.count)")
             // The read-ahead's pages and the fold's reads pipelined on one channel: still no probe.
             #expect(hub.stallProbes == 0 && rebinds.count == 0, "\(hub.stallProbes) probes, \(rebinds.count) rebinds during the read-ahead")
-            #expect(older < .seconds(1), "the older page came off disk in \(Self.ms(older)) ms")
-            #expect(screen < .seconds(1), "the fold's next screen came off disk in \(Self.ms(screen)) ms")
+            #expect(!Self.holdsTimes || older < .seconds(1), "the older page came off disk in \(Self.ms(older)) ms")
+            #expect(!Self.holdsTimes || screen < .seconds(1), "the fold's next screen came off disk in \(Self.ms(screen)) ms")
             #expect(Self.calls(Self.turn(store, "t1")) == steps)
             #expect(wire.otherReads + wire.middleReads.count == asked, "everything came off disk")
         }

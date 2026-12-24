@@ -130,7 +130,7 @@ extension UpdaterService {
         }
         var state = ["enabled": tipsEnabled.map(String.init) ?? "unknown"]
         state["tip"] = tip?.id
-        state["mutedUntil"] = tipState.mutedUntil.map { ISO8601DateFormatter().string(from: $0) }
+        state["mutedUntil"] = tipState.mutedUntil.map { $0.formatted(.iso8601) }
         state["seen"] = tipState.seen.sorted().joined(separator: ",")
         return state
     }

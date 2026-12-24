@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../icons/Icon";
@@ -857,15 +858,11 @@ function OtherRow({
     };
     resize();
     let width = node.clientWidth;
-    const observer = view?.ResizeObserver
-      ? new view.ResizeObserver(() => {
-          if (node.clientWidth === width) return;
-          width = node.clientWidth;
-          resize();
-        })
-      : undefined;
-    observer?.observe(node);
-    return () => observer?.disconnect();
+    return observeElementResize(node, () => {
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      resize();
+    });
   }, [draft, editing]);
 
   const key = row < 9 ? String(row + 1) : undefined;
