@@ -73,7 +73,7 @@ public final class AccountAvatarImages {
         if let encoded { dataURLs[url] = encoded }
     }
 
-    private nonisolated static func fetch(_ remote: URL) async -> Data? {
+    @concurrent private nonisolated static func fetch(_ remote: URL) async -> Data? {
         guard let (bytes, response) = try? await CmuxEgress.shared(site: "CmuxNextAccounts.AccountAvatarImages").data(from: remote),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return isPicture(bytes) ? bytes : nil
