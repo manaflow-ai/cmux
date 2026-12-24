@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "build": "5163280830001",
+  "notes": "notes/5163280830001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88479,
+      "title": "perf(webviews): bound remaining 14 module-level caches with O(1) LRU and readonly tables",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88479/hv-91ccfe0c21b2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88462,
+      "title": "perf(acpmux): park idle hand sweeper and drop 2s suspend polling in hand/link",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88462/hv-f6673e3397f4-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88478,
+      "title": "perf(scripts): unify strip-release-bundle.sh discovery, 4-byte Mach-O magic, parallel strip and .strings conversion (wave 9)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88461,
+      "title": "perf(cmux-tui): replace 5 machine worker 50ms/250ms polling loops with event-driven recv and select_biased",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88461/hv-7b9c0543c91f-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
