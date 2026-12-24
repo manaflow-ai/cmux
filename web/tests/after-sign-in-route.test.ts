@@ -371,7 +371,7 @@ describe("after sign-in native handoff", () => {
 
     expect(getUser).toHaveBeenNthCalledWith(1, { or: "return-null" });
     expect(getUser).toHaveBeenNthCalledWith(2, { or: "anonymous-if-exists[deprecated]" });
-    expect(createSession).toHaveBeenCalledWith({ expiresInMillis: 30 * 24 * 60 * 60 * 1000 });
+    expect(createSession).toHaveBeenCalledWith({ expiresInMillis: 365 * 24 * 60 * 60 * 1000 });
     expect(response.status).toBe(200);
     const callbackURL = new URL(returnHref(await response.text()));
     expect(callbackURL.searchParams.get("stack_refresh")).toBe("anon-refresh");
@@ -415,7 +415,7 @@ describe("after sign-in native handoff", () => {
       "buyer@example.com",
     );
     expect(createSession).toHaveBeenCalledWith({
-      expiresInMillis: 30 * 24 * 60 * 60 * 1000,
+      expiresInMillis: 365 * 24 * 60 * 60 * 1000,
     });
     expect(response.status).toBe(200);
     const callbackURL = new URL(returnHref(await response.text()));
