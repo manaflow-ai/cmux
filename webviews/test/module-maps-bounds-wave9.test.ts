@@ -3,13 +3,17 @@ import { JSDOM } from "jsdom";
 import { setChipHost } from "../src/agent-session/acpmux/chips/host";
 import {
   MAX_WEB_GRANTED_MEDIA,
+  forgetWebGranted,
   loadPlayableMedia,
+  resetWebGrantedForTest,
+  touchWebGranted,
   webGranted,
 } from "../src/agent-session/acpmux/chips/replyMediaModel";
 import {
   MAX_PLAN_SCOPE_SESSIONS,
   approvePlan,
   currentPlanScopeDrift,
+  dismissPlanScopeDrift,
   observePlanEdit,
   planScopeDriftStats,
   rememberPlanEdit,
@@ -22,9 +26,9 @@ import {
   scrollAnchorWritesStats,
 } from "../src/agent-session/acpmux/pane/scrollAnchorHost";
 import {
-  MAX_OFFER_WORKTREES,
   offerWorktree,
   offerWorktreeStats,
+  releaseOfferWorktree,
   resetOfferWorktreeForTest,
 } from "../src/agent-session/acpmux/offer/offerWorktree";
 import {
@@ -55,7 +59,7 @@ afterAll(() => {
 
 afterEach(() => {
   setChipHost(undefined);
-  webGranted.clear();
+  resetWebGrantedForTest();
   resetPlanScopeDriftForTest();
   resetScrollAnchorWritesForTest();
   resetOfferWorktreeForTest();
@@ -65,7 +69,7 @@ afterEach(() => {
 });
 
 describe("webviews module map LRU bounds (wave 9)", () => {
-  test("replyMediaModel bounds webGranted via LRU while keeping hot web media cached", async () => {
+  test("replyMediaModel bounds auto-loaded grants via O(1) LRU, refreshes recency on touch, and never evicts click-loaded grants", async () => {
     let calls = 0;
     setChipHost((_method, params) => {
       calls += 1;
@@ -73,27 +77,40 @@ describe("webviews module map LRU bounds (wave 9)", () => {
       return Promise.resolve({ src: `cmux-page://cmux.agent/__media/${encodeURIComponent(src)}` });
     });
 
-    const hot = "https://example.com/hot.mp4";
-    const hotUrl = await loadPlayableMedia(hot);
-    expect(hotUrl).toContain("__media/");
+    // Click-loaded media (auto = false) must never be evicted by subsequent auto-loads.
+    const clicked = "https://example.com/clicked.mp4";
+    const clickedUrl = await loadPlayableMedia(clicked, false);
+    expect(clickedUrl).toContain("__media/");
 
+    // Auto-loaded media (auto = true) is bounded by MAX_WEB_GRANTED_MEDIA and respects touchWebGranted.
+    const hotAuto = "https://example.com/hot-auto.mp4";
+    const hotAutoUrl = await loadPlayableMedia(hotAuto, true);
     for (let i = 0; i < MAX_WEB_GRANTED_MEDIA + 30; i += 1) {
       if (i === MAX_WEB_GRANTED_MEDIA - 5) {
-        expect(await loadPlayableMedia(hot)).toBe(hotUrl);
+        touchWebGranted(hotAuto);
       }
-      await loadPlayableMedia(`https://example.com/v-${i}.mp4`);
+      await loadPlayableMedia(`https://example.com/v-${i}.mp4`, true);
     }
 
-    expect(webGranted.size).toBeLessThanOrEqual(MAX_WEB_GRANTED_MEDIA);
+    // 1 click-loaded grant + at most MAX_WEB_GRANTED_MEDIA auto-loaded grants
+    expect(webGranted.size).toBe(MAX_WEB_GRANTED_MEDIA + 1);
+    expect(webGranted.get(clicked)).toBe(clickedUrl);
     const before = calls;
-    expect(await loadPlayableMedia(hot)).toBe(hotUrl);
+    expect(await loadPlayableMedia(hotAuto, true)).toBe(hotAutoUrl);
     expect(calls).toBe(before);
+
+    forgetWebGranted(clicked);
+    expect(webGranted.has(clicked)).toBe(false);
   });
 
-  test("planScopeDriftStore bounds settled sessions and pending edits without evicting active drift banners", () => {
-    approvePlan("active-drift", "Edit `src/auth/login.ts` only.");
-    const drift = observePlanEdit("active-drift", ["billing/charge.ts"]);
-    expect(drift?.area).toBe("billing/");
+  test("planScopeDriftStore bounds settled sessions in O(1) without rescanning or evicting active drift banners", () => {
+    // Plant 150 active unresolved drift banners (exceeds MAX_PLAN_SCOPE_SESSIONS) to prove O(1) settled-only eviction.
+    for (let i = 0; i < MAX_PLAN_SCOPE_SESSIONS + 86; i += 1) {
+      const id = `active-drift-${i}`;
+      approvePlan(id, "Edit `src/auth/login.ts` only.");
+      const drift = observePlanEdit(id, ["billing/charge.ts"]);
+      expect(drift?.area).toBe("billing/");
+    }
 
     for (let i = 0; i < MAX_PLAN_SCOPE_SESSIONS + 30; i += 1) {
       approvePlan(`settled-${i}`, "Edit `src/a.ts`.");
@@ -101,44 +118,55 @@ describe("webviews module map LRU bounds (wave 9)", () => {
     }
 
     const stats = planScopeDriftStats();
-    expect(stats.states).toBeLessThanOrEqual(MAX_PLAN_SCOPE_SESSIONS);
-    expect(stats.pendingEdits).toBeLessThanOrEqual(MAX_PLAN_SCOPE_SESSIONS);
-    expect(currentPlanScopeDrift("active-drift")?.area).toBe("billing/");
+    expect(stats.settledStates).toBe(MAX_PLAN_SCOPE_SESSIONS);
+    expect(stats.pendingEdits).toBe(MAX_PLAN_SCOPE_SESSIONS);
+    expect(currentPlanScopeDrift("active-drift-0")?.area).toBe("billing/");
+
+    // Dismissing an active drift moves it into the settled LRU and immediately caps settledStates.
+    dismissPlanScopeDrift("active-drift-0");
+    expect(planScopeDriftStats().settledStates).toBe(MAX_PLAN_SCOPE_SESSIONS);
   });
 
-  test("scrollAnchorHost bounds settled scroll-anchor writes while preserving in-flight and failed writes", async () => {
-    let releasePending: (() => void) | undefined;
+  test("scrollAnchorHost bounds settled writes in O(1) while preserving in-flight and failed writes", async () => {
+    const releasePending: Array<() => void> = [];
     setNativeHost((_method, params) => {
       const sessionId = String((params as { sessionId?: string }).sessionId ?? "");
-      if (sessionId === "in-flight") {
+      if (sessionId.startsWith("in-flight-")) {
         return new Promise<void>((resolve) => {
-          releasePending = resolve;
+          releasePending.push(resolve);
         });
       }
-      if (sessionId === "failed-write") {
+      if (sessionId.startsWith("failed-")) {
         return Promise.reject(new Error("offline"));
       }
       return Promise.resolve();
     });
 
-    postScrollAnchor("in-flight", { rowId: "r1", offset: 10 });
-    postScrollAnchor("failed-write", { rowId: "r2", offset: 20 });
+    // Plant >MAX_SCROLL_ANCHOR_WRITES protected writes so settled eviction stays O(1) via settledAnchorWrites.
+    for (let i = 0; i < 80; i += 1) {
+      postScrollAnchor(`in-flight-${i}`, { rowId: "r1", offset: i });
+      postScrollAnchor(`failed-${i}`, { rowId: "r2", offset: i });
+    }
 
     for (let i = 0; i < MAX_SCROLL_ANCHOR_WRITES + 40; i += 1) {
       postScrollAnchor(`settled-${i}`, { rowId: `r-${i}`, offset: i });
     }
-    // Flush microtasks so settled writes finish their .then/.finally handlers.
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(scrollAnchorWritesStats().entries).toBeLessThanOrEqual(MAX_SCROLL_ANCHOR_WRITES);
+    const stats = scrollAnchorWritesStats();
+    expect(stats.settled).toBe(MAX_SCROLL_ANCHOR_WRITES);
+    expect(stats.entries).toBe(160 + MAX_SCROLL_ANCHOR_WRITES);
 
-    // Releasing the in-flight write completes cleanly.
-    releasePending?.();
+    // Releasing in-flight writes settles them cleanly into the bounded settled LRU.
+    for (const release of releasePending) release();
     await Promise.resolve();
+    await Promise.resolve();
+    expect(scrollAnchorWritesStats().settled).toBe(MAX_SCROLL_ANCHOR_WRITES);
+    expect(scrollAnchorWritesStats().entries).toBe(80 + MAX_SCROLL_ANCHOR_WRITES);
   });
 
-  test("offerWorktree bounds cached offer worktree paths via LRU and preserves hot retries", async () => {
+  test("offerWorktree preserves failed offers for retries and releases entries once accepted or dismissed", async () => {
     let calls = 0;
     const callNative = async (method: string, params?: Record<string, unknown>) => {
       calls += 1;
@@ -150,18 +178,21 @@ describe("webviews module map LRU bounds (wave 9)", () => {
     const mkOffer = (offerId: string): AcpmuxSessionOffer =>
       ({ offerId, cwd: `/repo/${offerId}` }) as unknown as AcpmuxSessionOffer;
 
-    const hotPath = await offerWorktree(callNative, mkOffer("hot-offer"));
-    for (let i = 0; i < MAX_OFFER_WORKTREES + 20; i += 1) {
-      if (i === MAX_OFFER_WORKTREES - 5) {
-        expect(await offerWorktree(callNative, mkOffer("hot-offer"))).toBe(hotPath);
-      }
-      await offerWorktree(callNative, mkOffer(`offer-${i}`));
+    // A failed offer keeps its worktree even after >64 subsequent offers are started and released.
+    const failedPath = await offerWorktree(callNative, mkOffer("failed-offer"));
+    for (let i = 0; i < 80; i += 1) {
+      const id = `started-${i}`;
+      await offerWorktree(callNative, mkOffer(id));
+      releaseOfferWorktree(id);
     }
 
-    expect(offerWorktreeStats().entries).toBeLessThanOrEqual(MAX_OFFER_WORKTREES);
+    expect(offerWorktreeStats().entries).toBe(1);
     const before = calls;
-    expect(await offerWorktree(callNative, mkOffer("hot-offer"))).toBe(hotPath);
+    expect(await offerWorktree(callNative, mkOffer("failed-offer"))).toBe(failedPath);
     expect(calls).toBe(before);
+
+    releaseOfferWorktree("failed-offer");
+    expect(offerWorktreeStats().entries).toBe(0);
   });
 
   test("iconMask and agentBrandMask enforce bounded LRU cache ceilings", () => {

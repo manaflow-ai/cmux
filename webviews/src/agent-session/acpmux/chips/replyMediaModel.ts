@@ -89,8 +89,8 @@ export async function loadPlayableMediaOutcome(
   const web = webURL(source) !== undefined;
   const known = web ? webGranted.get(source) : undefined;
   if (known) {
-    webGranted.delete(source);
-    webGranted.set(source, known);
+    if (!auto) autoWebGranted.delete(source);
+    else touchWebGranted(source);
     return { src: known };
   }
   const asked = web && auto;
@@ -103,25 +103,54 @@ export async function loadPlayableMediaOutcome(
   // pane's own host or the shared page host (`cmux-page://cmux.agent/__media/`).
   if (typeof url !== "string" || !GRANTED_MEDIA.test(url))
     return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
-  if (web) rememberWebGranted(source, url);
+  if (web) rememberWebGranted(source, url, auto);
   return { src: url };
 }
 
 /// A URL the host grants: a `__media/` path on one of the agent page's two origins, or the gallery's data URL.
 const GRANTED_MEDIA = /^(cmux-agent:\/\/pane\/__media\/|cmux-page:\/\/cmux\.agent\/__media\/|data:(video|audio)\/)/;
 
-/// Most granted web media URLs kept across remounts in LRU order; evicted entries re-fetch on demand.
+/// Most auto-loaded (click-free) web media URLs kept across remounts in O(1) LRU order.
+/// Click-loaded grants are kept so a user never has to click Load a second time on remount.
 export const MAX_WEB_GRANTED_MEDIA = 128;
 
 /// The host's copy of each web link already fetched, so a remount plays it without Load again.
 export const webGranted = new Map<string, string>();
+/// Auto-loaded (click-free, re-fetchable) entries in LRU order (oldest first).
+const autoWebGranted = new Set<string>();
 
-function rememberWebGranted(source: string, url: string): void {
-  webGranted.delete(source);
+function rememberWebGranted(source: string, url: string, auto: boolean): void {
   webGranted.set(source, url);
-  while (webGranted.size > MAX_WEB_GRANTED_MEDIA) {
-    webGranted.delete(webGranted.keys().next().value!);
+  autoWebGranted.delete(source);
+  if (!auto) return;
+  autoWebGranted.add(source);
+  while (autoWebGranted.size > MAX_WEB_GRANTED_MEDIA) {
+    const oldest = autoWebGranted.values().next().value!;
+    autoWebGranted.delete(oldest);
+    webGranted.delete(oldest);
   }
+}
+
+/// Refreshes LRU recency when a mounted media tile reuses a cached auto-loaded grant.
+export function touchWebGranted(source: string): void {
+  if (!autoWebGranted.has(source)) return;
+  if (!webGranted.has(source)) {
+    autoWebGranted.delete(source);
+    return;
+  }
+  autoWebGranted.delete(source);
+  autoWebGranted.add(source);
+}
+
+/// Drops a granted web media entry when playback fails or is invalidated.
+export function forgetWebGranted(source: string): void {
+  autoWebGranted.delete(source);
+  webGranted.delete(source);
+}
+
+export function resetWebGrantedForTest(): void {
+  autoWebGranted.clear();
+  webGranted.clear();
 }
 
 /// How long a player may wait for data with nothing to show before it counts as failed: the native

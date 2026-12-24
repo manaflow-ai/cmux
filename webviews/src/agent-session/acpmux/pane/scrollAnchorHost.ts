@@ -21,9 +21,7 @@ export const postScrollAnchor = (sessionId: string, anchor: ScrollAnchor | null)
     place,
   };
   write.place = place;
-  anchorWrites.delete(sessionId);
   anchorWrites.set(sessionId, write);
-  pruneAnchorWrites(sessionId);
   sendScrollAnchor(write);
 };
 type AnchorWrite = {
@@ -35,32 +33,36 @@ type AnchorWrite = {
   failed: boolean;
   place: { sessionId: string; rowId: string | null; offset: number; seq?: number };
 };
-/** Most settled scroll-anchor write records retained in LRU order; unsaved or in-flight writes are never evicted. */
+/** Most settled scroll-anchor write records retained in O(1) LRU order; unsaved or in-flight writes are never evicted or rescanned. */
 export const MAX_SCROLL_ANCHOR_WRITES = 128;
 
 /// Per chat, so one chat's write never stands in for another's.
 const anchorWrites = new Map<string, AnchorWrite>();
+/// Only settled (acknowledged, non-in-flight) session ids in LRU order (oldest first) so pruning is O(1).
+const settledAnchorWrites = new Set<string>();
 
-function pruneAnchorWrites(keepSessionId?: string): void {
-  if (anchorWrites.size <= MAX_SCROLL_ANCHOR_WRITES) return;
-  for (const [candidate, candidateWrite] of anchorWrites) {
-    if (anchorWrites.size <= MAX_SCROLL_ANCHOR_WRITES) break;
-    if (candidate === keepSessionId || candidateWrite.inFlight > 0 || candidateWrite.kept < candidateWrite.sent) {
-      continue;
-    }
-    anchorWrites.delete(candidate);
+function markAnchorSettled(sessionId: string): void {
+  settledAnchorWrites.delete(sessionId);
+  settledAnchorWrites.add(sessionId);
+  while (settledAnchorWrites.size > MAX_SCROLL_ANCHOR_WRITES) {
+    const oldest = settledAnchorWrites.values().next().value!;
+    settledAnchorWrites.delete(oldest);
+    anchorWrites.delete(oldest);
   }
 }
 
-export function scrollAnchorWritesStats(): { entries: number } {
-  return { entries: anchorWrites.size };
+export function scrollAnchorWritesStats(): { entries: number; settled: number } {
+  return { entries: anchorWrites.size, settled: settledAnchorWrites.size };
 }
 
 export function resetScrollAnchorWritesForTest(): void {
   anchorWrites.clear();
+  settledAnchorWrites.clear();
 }
 
 const sendScrollAnchor = (write: AnchorWrite) => {
+  const sessionId = write.place.sessionId;
+  settledAnchorWrites.delete(sessionId);
   const n = ++write.sent;
   write.failed = false;
   write.inFlight += 1;
@@ -75,7 +77,9 @@ const sendScrollAnchor = (write: AnchorWrite) => {
     )
     .finally(() => {
       write.inFlight -= 1;
-      pruneAnchorWrites(write.place.sessionId);
+      if (write.inFlight === 0 && write.kept >= write.sent && anchorWrites.get(sessionId) === write) {
+        markAnchorSettled(sessionId);
+      }
     });
 };
 // WEB-SWAP: a web update's reload reopens the chat at the kept place, so it waits for the newest
