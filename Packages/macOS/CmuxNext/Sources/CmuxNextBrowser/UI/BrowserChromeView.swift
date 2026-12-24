@@ -423,7 +423,7 @@ public final class BrowserChromeView: NSView {
         // A page that comes in while the chrome follows its pane through a key hold keeps the pane's page size too.
         if let paneMotionHold { (tab.contentView as? any BrowserPagePaneMotionHolding)?.holdPage(for: paneMotionHold) }
         pageBars.findBarIfMade?.tab = tab
-        addressBar.allowsChromiumSchemes = tab.engineKind == .cef
+        addressBar.allowsChromiumSchemes = tab.opensChromiumPages
         extensionToolbar.bind(tab)
         toolbarButtons.bind(tab)
         addressBar.bindKeywords(of: tab)

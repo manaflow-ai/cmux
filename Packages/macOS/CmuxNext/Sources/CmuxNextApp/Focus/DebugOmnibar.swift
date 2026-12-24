@@ -87,7 +87,7 @@ enum DebugOmnibar {
     }
 
     /// `debug.omnibar_type`. Params: `text`, `commit` (default true),
-    /// `pane`, `window`. Focuses the omnibar, types `text` through its field
+    /// `pane`, `window`, `any_bar` (also a New Tab page's own bar). Focuses the omnibar, types `text` through its field
     /// editor and presses Return there (`AddressBarView.debugTypeAndCommit`):
     /// the path typed keys take once they reach the field, without
     /// activating the app or making the window key. Reports the omnibar
@@ -103,15 +103,17 @@ enum DebugOmnibar {
     #endif
 
     static func addressBar(_ params: [String: JSONValue], services: AppServices) -> AddressBarView? {
-        entry(params, services: services)?.chrome?.addressBar
+        params["any_bar"]?.boolValue == true ? NewTabPage.activeOmnibar(in: paneController(params, services: services)) : entry(params, services: services)?.chrome?.addressBar // `any_bar`: else the New Tab page's or a page's own bar
     }
 
     private static func entry(_ params: [String: JSONValue], services: AppServices) -> BrowserEntry? {
+        if case .browser(let entry)? = paneController(params, services: services)?.currentContent { entry } else { nil }
+    }
+
+    private static func paneController(_ params: [String: JSONValue], services: AppServices) -> PaneController? {
         let windowID = params["window"]?.stringValue
         guard let controller = services.windows.controllers.first(where: { windowID == nil || $0.state.id == windowID }),
-              let pane = params["pane"]?.stringValue ?? controller.focus.state.pane,
-              let paneController = controller.content?.paneController(key: pane),
-              case .browser(let entry)? = paneController.currentContent else { return nil }
-        return entry
+              let pane = params["pane"]?.stringValue ?? controller.focus.state.pane else { return nil }
+        return controller.content?.paneController(key: pane)
     }
 }

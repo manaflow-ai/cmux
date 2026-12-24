@@ -73,6 +73,21 @@ extension BrowserTab {
     }
 }
 
+/// Pages that are no engine's page but whose address bar still opens Chromium's own pages
+/// (`chrome://version`, `chrome://downloads`, `view-source:`): the New Tab page. Its commit
+/// opens a new tab on the engine the address needs (`BrowserEngine.engine(for:)`: Chromium for
+/// these), so the bar must not search the address instead.
+public protocol BrowserChromiumPageOpening: AnyObject {}
+
+extension BrowserTab {
+    /// Whether the tab's address bar loads `chrome://` WebUI and `chrome-extension://` pages
+    /// (`AddressBarView.allowsChromiumSchemes`): a Chromium tab, or a page that opens them in one
+    /// (``BrowserChromiumPageOpening``). Elsewhere they search, as WebKit cannot show them.
+    public var opensChromiumPages: Bool {
+        engineKind == .cef || self is any BrowserChromiumPageOpening
+    }
+}
+
 /// Tabs whose engine reports a hung page and lets the user choose ("Page
 /// unresponsive": Wait or Exit page).
 public protocol BrowserHangAnswering: AnyObject {

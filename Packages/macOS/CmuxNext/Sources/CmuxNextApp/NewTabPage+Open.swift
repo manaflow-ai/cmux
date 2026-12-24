@@ -257,7 +257,7 @@ extension NewTabPage {
         let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return request.search
             ? resolver.searchEngine.searchURL(for: text)
-            : ChromiumInternalURL(typed: text)?.url ?? resolver.commitTypoFix(for: text) ?? resolver.destination(for: request.text)?.url
+            : ChromiumInternalURL(typed: text)?.url ?? (BrowserURLResolver.isChromiumOnlyTyped(text) ? BrowserURLResolver(allowsChromiumSchemes: true).url(for: text) : nil) ?? resolver.commitTypoFix(for: text) ?? resolver.destination(for: request.text)?.url  // `view-source:` too: its tab is Chromium's
     }
 
     /// Closes New Tab page `key` one frame after what it opened shows (``opensBeside(_:in:)`` keeps
