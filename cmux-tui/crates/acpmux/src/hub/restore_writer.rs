@@ -534,12 +534,9 @@ impl Hub {
     /// after it. Answers whether none is left. The caller holds `append_lock`.
     fn store_unparked(&self, session: &Session) -> bool {
         loop {
-            let next = {
-                let mut kept = session.unparked.lock().unwrap_or_else(|e| e.into_inner());
-                if kept.is_empty() {
-                    return true;
-                }
-                kept.remove(0)
+            let Some(next) = session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
+            else {
+                return true;
             };
             let kept = match &next.kept {
                 log_deferral::Kept::Sent => log_deferral::Kept::Sent,
@@ -557,7 +554,7 @@ impl Hub {
             );
             if !stored {
                 tracing::warn!(session = %session.id, kind = %next.kind, "a record kept while a restore owned this chat was not stored; it goes in at the next append");
-                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).insert(0, next);
+                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push_front(next);
                 return false;
             }
             let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
@@ -636,7 +633,7 @@ impl Hub {
         if let Some(queue) = parked.as_deref_mut().and_then(Option::as_mut) {
             queue.push(next);
         } else {
-            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push(next);
+            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push_back(next);
         }
         drop(parked);
         if !self.keep_durably(session) && answered(kind) {
@@ -647,7 +644,7 @@ impl Hub {
                     queue.pop();
                 }
             } else {
-                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop();
+                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop_back();
             }
             UNKEPT.with(|u| u.set(true));
         }
