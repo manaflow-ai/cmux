@@ -304,7 +304,7 @@ extension MacScreenHomeView {
     private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenLazyRows.Item] {
         let order: [RowState] = [.usable, .sharingOff, .blocked, .notViewable]
         let row = { [weak self] (d: MacScreenHomeSnapshot.Device, state: RowState) in
-            MacScreenLazyRows.Item(kind: "\(state)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
+            MacScreenLazyRows.Item(kind: "\(state)\(d.setup.showsStart)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
         }
         var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { row($0, state) } }
         let offline = list.filter { Self.rowState($0) == .offline }
@@ -361,7 +361,9 @@ extension MacScreenHomeView {
         case .notViewable:
             (subtitle, subtitleInk, subtitleId, trailing) = (nil, \.tertiary, nil, notViewableWord(device))
         case .offline:
-            (subtitle, subtitleInk, subtitleId, trailing) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil, nil)
+            // Start cmux on NAME is an offline row's one button: the only thing that row can do now.
+            (subtitle, subtitleInk, subtitleId) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil)
+            trailing = setup.showsStart ? startButton(device, compact: true) : nil
         }
         return MacScreenHomeParts.deviceRow(
             glyph: device.glyph, name: device.name, subtitle: subtitle, subtitleInk: subtitleInk, subtitleId: subtitleId,
