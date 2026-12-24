@@ -23,223 +23,13 @@ public struct MacScreenHomeDevices {
     }
 }
 
-/// What the home page shows, as values: the page builds its rows from this
-/// and again only when it changes (the snapshot boundary: rows never hold
-/// the hub or the host).
-struct MacScreenHomeSnapshot: Equatable {
-    /// One of the user's devices that shares Mac Screen.
-    struct Device: Equatable {
-        var id: String
-        var name: String
-        var isPhone: Bool
-        var online: Bool
-        var macScreenShared: Bool
-        /// This Mac's access to it.
-        var access: MacScreenAccess
-        /// The SF Symbol of the kind of device it is (a MacBook, a Mac mini), from its hub record;
-        /// nil when it never said, and the row draws the iPhone or desktop icon it drew before.
-        var symbol: String?
-
-        /// The hub's online word is current (this Mac's own hub link is up); false: `online` may be stale.
-        var onlineKnown = true
-        /// Set up cmux, Start cmux and the run's steps (a Mac only, when the daemon knows `device-setup`).
-        var setup = MacScreenDeviceSetupRow.none
-        /// The hub's platform (nil: a record from before platforms; `glyph`, `viewable` read it).
-        var platform: DevicePlatform?
-
-        /// The row of `device`, one of the user's devices, with this Mac's access to it.
-        init(_ device: HubDevice, access: MacScreenAccess, hubConnected: Bool = true, setup: MacScreenDeviceSetupRow = .none) {
-            self.init(id: device.id, name: device.name, isPhone: device.platform == .ios, online: device.online,
-                      macScreenShared: device.macScreenShared, access: access,
-                      symbol: DeviceGlyphKind(name: device.kind)?.symbol, onlineKnown: hubConnected, setup: setup, platform: device.platform)
-        }
-
-        init(id: String, name: String, isPhone: Bool, online: Bool, macScreenShared: Bool = true,
-             access: MacScreenAccess, symbol: String? = nil, onlineKnown: Bool = true, setup: MacScreenDeviceSetupRow = .none, platform: DevicePlatform? = nil) {
-            self.id = id; self.name = name; self.isPhone = isPhone; self.online = online
-            self.macScreenShared = macScreenShared; self.access = access; self.symbol = symbol
-            self.onlineKnown = onlineKnown; self.setup = setup; self.platform = platform
-        }
-    }
-
-    /// Your Devices: a note (signed out, loading, none shared) or the list.
-    enum Devices: Equatable {
-        case note(String)
-        /// Signed out of cmux: the note, then the shared Sign In button (``SignInButton``).
-        case signedOut(String)
-        case list([Device])
-
-        /// The note text this state shows (signed out or a note), or nil for the list.
-        var note: String? {
-            switch self {
-            case let .note(text), let .signedOut(text): text
-            case .list: nil
-            }
-        }
-    }
-
-    /// Allow Mac Screen on This Mac.
-    struct Sharing: Equatable {
-        var isSharing: Bool
-        var busy: Bool
-        var screenRecordingGranted: Bool
-        var accessibilityGranted: Bool
-        var session: MacScreenHubHost.Session?
-        var lastError: String?
-        var showFirstUse: Bool
-        /// Why the switch waits: this Mac is not on the device hub yet (connecting, or why it could not). nil once
-        /// it is. This Mac is drawn either way, so a person (or a probe) sees the section and the permissions while
-        /// the hub reconnects, not a page with only Your Devices (chevron run 45954248647).
-        var hubNote: String?
-
-        init(isSharing: Bool, busy: Bool, screenRecordingGranted: Bool, accessibilityGranted: Bool,
-             session: MacScreenHubHost.Session? = nil, lastError: String? = nil, showFirstUse: Bool = false,
-             hubNote: String? = nil) {
-            self.isSharing = isSharing
-            self.busy = busy
-            self.screenRecordingGranted = screenRecordingGranted
-            self.accessibilityGranted = accessibilityGranted
-            self.session = session
-            self.lastError = lastError
-            self.showFirstUse = showFirstUse
-            self.hubNote = hubNote
-        }
-    }
-
-    struct Keyboard: Equatable {
-        var enabled: Bool
-        var needsAccessibility: Bool
-    }
-
-    var devices: Devices?
-    var sharing: Sharing?
-    var keyboard: Keyboard?
-    /// The type scale the rows were built at (`MacScreenType.sizes`).
-    var typeSizes = MacScreenType.sizes
-    /// The look of Allow Mac Screen on This Mac (Debug Settings `macScreen.sharingLook`).
-    var sharingLook = MacScreenTunables.sharingLook.value
-    /// The look of Your Devices (Debug Settings `macScreen.devicesLook`).
-    var devicesLook = MacScreenTunables.devicesLook.value
-    /// Where a classic row puts Set up cmux and Start cmux (the gallery draws each; the page draws the default).
-    var setupPlacement = MacScreenSetupPlacement.standard
-
-    /// The hosts listed, whose permission lists the page reads.
-    var deviceIDs: [String] {
-        guard case let .list(devices) = devices else { return [] }
-        return devices.map(\.id)
-    }
-
-    /// A snapshot of given values (tests and galleries draw the page from it with `MacScreenHomeView.build`).
-    init(devices: Devices? = nil, sharing: Sharing? = nil, keyboard: Keyboard? = nil, sharingLook: MacScreenSharingLook,
-         devicesLook: MacScreenDevicesLook = .quiet) {
-        self.devices = devices
-        self.sharing = sharing
-        self.keyboard = keyboard
-        self.sharingLook = sharingLook
-        self.devicesLook = devicesLook
-    }
-
-    /// Reads `home`'s models (under Observation, so a change of any value read here redraws the page).
-    @MainActor
-    init(home: MacScreenHomeView) {
-        if let source = home.devices {
-            if let hub = source.box.hub {
-                let listed = Self.listed(hub.otherDevices)
-                if listed.isEmpty {
-                    devices = .note(Self.emptyNote(DeviceDiscovery.of(hub, shown: 0)))
-                } else {
-                    devices = .list(listed.map { device in
-                        Self.device(device, access: MacScreenAccess(hub.scope(host: device.id, viewer: hub.identity.id)),
-                                    hubConnected: hub.connection == .connected,
-                                    setup: source.setup.row(id: device.id, isMac: device.platform != .ios, online: device.online))
-                    })
-                }
-                // This Mac is drawn whenever signed in: before this device is registered, the switch waits and
-                // says why. Gating the section on registration hid it (and its permissions) for as long as the
-                // hub was unreachable (run 45954248647: socket connect timeouts, no This Mac section).
-                let registered = hub.thisDevice != nil || hub.status == .ready
-                let hubHost = source.hubHost
-                sharing = Sharing(isSharing: hubHost.isSharing, busy: hubHost.busy || !registered,
-                                  screenRecordingGranted: home.host.screenRecordingGranted,
-                                  accessibilityGranted: home.host.accessibilityGranted,
-                                  session: hubHost.session, lastError: hubHost.lastError,
-                                  showFirstUse: Self.showsFirstUse(store: source.store, isSharing: hubHost.isSharing),
-                                  hubNote: home.hubNoteShows(registered: registered, status: hub.status)
-                                      ? Self.hubNote(hub.status) : nil)
-            } else {
-                devices = source.box.startupMessage.map(Devices.note) ?? Self.setupDevices(configured: source.box.configured,
-                                                                                               restoring: source.box.restoring || source.box.connecting)
-            }
-        }
-        if let shortcuts = home.systemShortcuts {
-            keyboard = Keyboard(enabled: shortcuts.enabled, needsAccessibility: shortcuts.needsAccessibility)
-        }
-    }
-
-    /// What Your Devices says with no row to list (`DeviceDiscovery`, Rust's rule): "none" only after a
-    /// device-list read succeeded; before it, loading; a failure says why, never "none" (ask-6a79af928f).
-    static func emptyNote(_ discovery: DeviceDiscovery) -> String {
-        switch discovery {
-        case .noDevices:
-            return L.t("macScreen.home.noSharedDevices", "Turn on Allow Mac Screen on another Mac to connect to it here.")
-        case .list, .finding:
-            return L.t("macScreen.home.devicesLoading", "Loading your devices…")
-        case let .failed(reason, detail):
-            return reason.words(detail: detail)
-        }
-    }
-
-    /// The hold on "Connecting this Mac to the device hub…": a join that lands under ``NoticeTiming/connectionQuiet``
-    /// says nothing; a failure (its own words, `thisMacHubFailed`) shows at once.
-    @MainActor
-    static func hubJoiningHold() -> QuietHold {
-        QuietHold(owner: "macScreen.home.hubJoining", delay: NoticeTiming.connectionQuiet)
-    }
-
-    /// What This Mac says while this device is not on the hub yet: connecting, or why it could not register.
-    static func hubNote(_ status: DeviceHub.Status) -> String {
-        if case let .failed(reason) = status {
-            return L.t("macScreen.home.thisMacHubFailed", "This Mac could not reach the device hub: \(reason). cmux keeps trying.")
-        }
-        return L.t("macScreen.home.thisMacJoining", "Connecting this Mac to the device hub…")
-    }
-
-    /// One hub device as the page shows it.
-    static func device(_ device: HubDevice, access: MacScreenAccess, hubConnected: Bool,
-                       setup: MacScreenDeviceSetupRow = .none) -> Device {
-        Device(device, access: access, hubConnected: hubConnected, setup: setup)
-    }
-
-    /// Whether the page opens with the first-use steps: until this Mac has shared or viewed once.
-    @MainActor
-    static func showsFirstUse(store: MacScreenStore, isSharing: Bool) -> Bool {
-        !store.hasUsedBefore && !isSharing
-    }
-
-    /// The devices the page lists: every other Mac, online or not, sharing or not, so the page can say how to
-    /// reach it; a phone only when it shares, since its row could only say to turn on what a phone cannot.
-    static func listed(_ devices: [HubDevice]) -> [HubDevice] {
-        devices.filter { $0.platform != .ios || $0.macScreenShared }
-    }
-
-    /// What the home page says while Mac Screen cannot work: it needs a
-    /// signed-in cmux account, and a DEV build's Device Hub Address override
-    /// (Settings › Development) must be valid when set. While the saved
-    /// sign-in restores, it is loading: neither signed out nor a bad address.
-    static func setupDevices(configured: Bool, restoring: Bool = false) -> Devices {
-        guard configured else {
-            return .note(L.t("macScreen.home.invalidHubAddress", "Mac Screen works through the device hub. The Device Hub Address in Settings › Development is not a valid web address; fix it, or clear it to use the built-in hub."))
-        }
-        if restoring { return .note(L.t("macScreen.home.devicesLoading", "Loading your devices…")) }
-        return .signedOut(L.t("macScreen.home.devicesSignIn", "Sign in to cmux to see your other Macs here."))
-    }
-}
-
 /// The home page's Your Devices section: the user's other devices that
 /// share Mac Screen, online state and this Mac's access to each, Connect
 /// with View Only or Full Control, Change Access. Allow Mac Screen on This
 /// Mac is in `MacScreenHomeView+Sharing.swift`.
 extension MacScreenHomeView {
+    private var setupControls: MacScreenSetupControls { MacScreenSetupControls(setup: devices?.setup) }
+
     // MARK: Your Devices
 
     func yourDevices(_ devices: MacScreenHomeSnapshot.Devices, look: MacScreenDevicesLook = .quiet,
@@ -363,12 +153,12 @@ extension MacScreenHomeView {
         case .offline:
             // Start cmux on NAME is an offline row's one button: the only thing that row can do now.
             (subtitle, subtitleInk, subtitleId) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil)
-            trailing = setup.showsStart ? startButton(device, compact: true) : nil
+            trailing = setup.showsStart ? setupControls.startButton(device, compact: true) : nil
         }
         return MacScreenHomeParts.deviceRow(
             glyph: device.glyph, name: device.name, subtitle: subtitle, subtitleInk: subtitleInk, subtitleId: subtitleId,
             offline: state == .offline, trailing: trailing,
-            checklist: setup.run.map { setupChecklist($0, device: device) },
+            checklist: setup.run.map { setupControls.checklist($0, device: device) },
             onDoubleClick: state == .usable ? { [weak self] in self?.actions.openDevice(id, nil) } : nil
         )
     }
@@ -409,8 +199,8 @@ extension MacScreenHomeView {
         let startShows = setup.showsStart && placement != .below
         if placement == .below, setup.showsStart || setup.showsSetup {
             var line: [NSView] = []
-            if setup.showsStart { line.append(startButton(device, compact: true)) }
-            if setup.showsSetup { line.append(setupButton(device, compact: true)) }
+            if setup.showsStart { line.append(setupControls.startButton(device, compact: true)) }
+            if setup.showsSetup { line.append(setupControls.setupButton(device, compact: true)) }
             labels.setCustomSpacing(8, after: labelViews[labelViews.count - 1])
             labels.addArrangedSubview(MacScreenStack.make(.horizontal, spacing: 8, alignment: .centerY, line))
         }
@@ -418,7 +208,7 @@ extension MacScreenHomeView {
         // with only that item.
         let menuSetup = placement == .standard && setup.showsSetup
         var views: [NSView] = [glyph, labels, MacScreenSpacer()]
-        if placement == .buttons, setup.showsSetup { views.append(setupButton(device, compact: false)) }
+        if placement == .buttons, setup.showsSetup { views.append(setupControls.setupButton(device, compact: false)) }
         // Offline counts only while this Mac's hub link is up; until then the hub's word may be stale and the
         // row stays openable (the pane's Connect card says what it finds).
         let reachable = device.online || !device.onlineKnown
@@ -435,7 +225,7 @@ extension MacScreenHomeView {
         } else {
             nil
         }
-        if startShows, !device.access.allowsRequests { views.append(startButton(device, compact: false)) }
+        if startShows, !device.access.allowsRequests { views.append(setupControls.startButton(device, compact: false)) }
         if let unavailable {
             let reason = MacScreenText(unavailable.text, font: MacScreenType.caption, ink: \.secondary, wraps: true, alignment: .right, width: 260)
             reason.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
@@ -451,7 +241,7 @@ extension MacScreenHomeView {
                                          id: "macScreen.home.control.\(device.name)") { [weak self] in
                 self?.actions.openDevice(id, .full)
             })
-            if startShows { views.append(startButton(device, compact: false)) }
+            if startShows { views.append(setupControls.startButton(device, compact: false)) }
             let more = MacScreenMenuButton(symbol: "ellipsis.circle", accessibilityTitle: nil, id: "macScreen.home.more.\(device.name)")
             more.makeMenu = { [weak self] in self?.moreMenu(id, setup: menuSetup ? device : nil) ?? NSMenu() }
             views.append(more)
@@ -464,11 +254,11 @@ extension MacScreenHomeView {
                 control.isEnabled = false
                 views.append(view)
                 views.append(control)
-                if startShows { views.append(startButton(device, compact: false)) }
+                if startShows { views.append(setupControls.startButton(device, compact: false)) }
             }
             if menuSetup {
                 let more = MacScreenMenuButton(symbol: "ellipsis.circle", accessibilityTitle: nil, id: "macScreen.home.more.\(device.name)")
-                more.makeMenu = { [weak self] in self?.setupMenu(device) ?? NSMenu() }
+                more.makeMenu = { [weak self] in self?.setupControls.menu(device) ?? NSMenu() }
                 views.append(more)
             }
         }
@@ -478,7 +268,7 @@ extension MacScreenHomeView {
         let body = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)
         MacScreenStack.addFullWidth(stack, to: body)
         if let run = setup.run {
-            let list = setupChecklist(run, device: device)
+            let list = setupControls.checklist(run, device: device)
             let inset = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading, [list],
                                             insets: NSEdgeInsets(top: 0, left: 50, bottom: 12, right: 14))
             list.widthAnchor.constraint(equalTo: inset.widthAnchor, constant: -64).isActive = true
@@ -510,7 +300,7 @@ extension MacScreenHomeView {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if let device {
-            menu.addItem(setupMenuItem(device))
+            menu.addItem(setupControls.menuItem(device))
             menu.addItem(.separator())
         }
         menu.addItem(NSMenuItem.macScreen(L.t("macScreen.home.openViewNewTab", "View Only in New Tab")) { [weak self] in
@@ -530,77 +320,5 @@ extension MacScreenHomeView {
         request.submenu = ask
         menu.addItem(request)
         return menu
-    }
-
-    /// The More menu of a row that can't connect: Set Up cmux only.
-    private func setupMenu(_ device: MacScreenHomeSnapshot.Device) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addItem(setupMenuItem(device))
-        return menu
-    }
-
-    private func setupMenuItem(_ device: MacScreenHomeSnapshot.Device) -> NSMenuItem {
-        let item = NSMenuItem.macScreen(L.t("macScreen.setup.setUp", "Set Up cmux")) { [weak self] in
-            self?.devices?.setup.run(.setup, id: device.id, name: device.name)
-        }
-        item.isEnabled = device.setup.canRun(.setup)
-        return item
-    }
-
-    // MARK: Set up cmux, Start cmux
-
-    /// Start cmux on NAME: the row's default button while the Mac is offline (and while it starts).
-    private func startButton(_ device: MacScreenHomeSnapshot.Device, compact: Bool) -> MacScreenButton {
-        let button = MacScreenButton(MacScreenSetupChecklist.startTitle(device.name), role: .primary, compact: compact,
-                                     id: "macScreen.home.start.\(device.name)") { [weak self] in
-            self?.devices?.setup.run(.start, id: device.id, name: device.name)
-        }
-        button.isEnabled = device.setup.canRun(.start)
-        return button
-    }
-
-    /// Set Up cmux as a button (the placements that do not keep it in the More menu).
-    private func setupButton(_ device: MacScreenHomeSnapshot.Device, compact: Bool) -> MacScreenButton {
-        let button = MacScreenButton(L.t("macScreen.setup.setUp", "Set Up cmux"), compact: compact,
-                                     id: "macScreen.home.setUp.\(device.name)") { [weak self] in
-            self?.devices?.setup.run(.setup, id: device.id, name: device.name)
-        }
-        button.isEnabled = device.setup.canRun(.setup)
-        return button
-    }
-
-    private func setupChecklist(_ run: MacScreenDeviceRun, device: MacScreenHomeSnapshot.Device) -> NSView {
-        MacScreenSetupChecklist.make(run, name: device.name, id: "macScreen.home.setupSteps.\(device.name)") { [weak self] in
-            self?.devices?.setup.dismiss(id: device.id)
-        }
-    }
-}
-
-/// Where a Mac's row puts Set Up cmux and Start cmux on NAME. The page draws ``standard``; the
-/// Screen Sharing gallery draws every one (`AAMacScreenSharingGalleryTests`).
-enum MacScreenSetupPlacement: String, CaseIterable {
-    /// Start in the row's buttons, as its default button while the Mac is offline; Set Up cmux in
-    /// the More menu.
-    case standard
-    /// Both as small buttons on a line under the name and status, the row's buttons as they were.
-    case below
-    /// Both in the row's buttons: Set Up cmux plain, Start the default button while offline.
-    case buttons
-}
-
-/// Why Your Devices (and Settings › Devices) cannot list, in words: the reason, then the hub's own words.
-extension DeviceDiscovery.Reason {
-    func words(detail: String?) -> String {
-        let text = switch self {
-        case .hub, .connection, .replaced:
-            L.t("macScreen.home.listFailed.hub", "Can’t reach the device hub, so your other Macs can’t be listed yet. cmux keeps trying.")
-        case .list:
-            L.t("macScreen.home.listFailed.list", "Couldn’t load your devices. cmux tries again when the hub reconnects.")
-        case .removed, .signedOut:
-            L.t("devices.status.removed", "This Mac left your devices.")
-        }
-        guard let detail, !detail.isEmpty else { return text }
-        return text + " (" + detail + ")"
     }
 }
