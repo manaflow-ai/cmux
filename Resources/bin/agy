@@ -70,9 +70,10 @@ encode_launch_argv() {
 
 agy_option_consumes_value() {
     case "$1" in
-        --add-dir|--agent|--conversation|--effort|--input-format|--json-schema|\
-        --log-file|--mode|--model|--output-format|--print|--print-timeout|\
-        --prompt|--prompt-interactive|--project|--sandbox|-i|-p)
+        --add-dir|--agent|--conversation|--effort|--hub-port|--input-format|\
+        --json-schema|--log-file|--mode|--model|--output-format|--print|\
+        --print-timeout|--project|--prompt|--prompt-interactive|--resume|-r|\
+        --sandbox|--settings|-i|-p)
             return 0
             ;;
     esac
