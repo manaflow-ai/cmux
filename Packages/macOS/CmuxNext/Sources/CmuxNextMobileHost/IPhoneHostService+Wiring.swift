@@ -127,7 +127,13 @@ extension IPhoneHostService {
                 if force { return try await auth.coordinator.forceRefreshAccessToken() }
                 return try await auth.tokens().access
             },
-            daemonSocket: daemon.socketPath,
+            daemonSocket: {
+                do {
+                    return try await daemon.socketPath()
+                } catch DaemonError.endpointBlocked(let reason) {
+                    throw DaemonSocketBlocked(reason: reason)
+                }
+            },
             daemonColdStart: daemon.coldStart,
             acpmux: {
                 guard let host = await acpmuxHost(),

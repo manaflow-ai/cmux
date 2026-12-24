@@ -160,7 +160,7 @@ final class AppOnboardingServices: OnboardingServices {
 
 extension OnboardingService: ImmersiveOnboardingAppAdapter {
     var daemonStore: DaemonStore { services.daemon.store }; var daemonConnection: DaemonConnection? { services.daemon.connection }; var settings: SettingsController? { services.settings }
-    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (DaemonConnection) async throws -> Void) { services.daemon.send(label, work) }; func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async { _ = await WorkspaceLanes.shared.run(in: onboardingWindowID) { await work(); return nil }.value }
+    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (isolated DaemonConnection) async throws -> Void) { services.daemon.send(label, work) }; func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async { _ = await WorkspaceLanes.shared.run(in: onboardingWindowID) { await work(); return nil }.value }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { services.cache.existingBrowser(tabID) }
     func localBrowserTabIDs() -> [String] {
         // The live homepage stays in the background showcase. Only the current

@@ -9,7 +9,7 @@ import Foundation
 final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     let daemonStore = DaemonStore()
     var daemonConnection: DaemonConnection? { nil }
-    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (DaemonConnection) async throws -> Void) {}
+    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (isolated DaemonConnection) async throws -> Void) {}
     func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async { await work() }
     var settings: SettingsController? { nil }
     var workspaces: [ImmersiveWorkspaceSummary] = []

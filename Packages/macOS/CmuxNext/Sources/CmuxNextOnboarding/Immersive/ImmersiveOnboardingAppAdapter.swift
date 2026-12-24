@@ -42,7 +42,7 @@ public struct ImmersiveBrowserLoadState: Sendable {
 public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImportCapable, ImmersiveDemoWorkspaceAdapter {
     var daemonStore: DaemonStore { get }
     var daemonConnection: DaemonConnection? { get }
-    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (DaemonConnection) async throws -> Void)
+    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (isolated DaemonConnection) async throws -> Void)
     func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async
     var settings: SettingsController? { get }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
