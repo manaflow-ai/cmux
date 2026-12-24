@@ -97,6 +97,50 @@ async fn symlinked_socket_dir_is_rejected_by_tighten_and_bind() {
 }
 
 #[tokio::test]
+async fn trailing_slash_dot_and_parent_traversal_socket_paths_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let target = tmp.path().join("target");
+    std::fs::create_dir(&target).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    set_mode(&target, 0o775);
+    let link = tmp.path().join("acpmux-test");
+    std::os::unix::fs::symlink(&target, &link).unwrap_or_else(|e| panic!("symlink: {e}"));
+
+    let trailing_slash = std::path::PathBuf::from(format!("{}/", link.display()));
+    let err = tighten_socket_dir(&trailing_slash)
+        .expect_err("trailing slash on symlinked acpmux dir must fail closed");
+    assert!(
+        format!("{err:#}").contains("not a symlink or non-directory"),
+        "unexpected error: {err:#}"
+    );
+
+    let trailing_dot = link.join(".");
+    let err = tighten_socket_dir(&trailing_dot)
+        .expect_err("trailing dot on symlinked acpmux dir must fail closed");
+    assert!(
+        format!("{err:#}").contains("not a symlink or non-directory"),
+        "unexpected error: {err:#}"
+    );
+
+    let parent_dir = link.join("sub/..");
+    let err = tighten_socket_dir(&parent_dir)
+        .expect_err("parent traversal in socket dir must fail closed");
+    assert!(format!("{err:#}").contains("parent directory traversal"), "unexpected error: {err:#}");
+
+    let err = bind_unix(&link.join("sub/../a.sock"))
+        .await
+        .expect_err("bind_unix must reject parent directory traversal before create_dir_all");
+    assert!(format!("{err:#}").contains("parent directory traversal"), "unexpected error: {err:#}");
+
+    assert_eq!(mode(&target), 0o775, "symlink target mode must remain untouched");
+    let entries: Vec<_> =
+        std::fs::read_dir(&target).unwrap_or_else(|e| panic!("read_dir: {e}")).collect();
+    assert!(
+        entries.is_empty(),
+        "nothing may be created inside symlink target when traversal is rejected: {entries:?}"
+    );
+}
+
+#[tokio::test]
 async fn symlink_ancestor_with_real_leaf_socket_dir_succeeds() {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
     let real_parent = tmp.path().join("private-tmp");
