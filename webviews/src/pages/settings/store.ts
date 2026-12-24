@@ -282,11 +282,16 @@ export type NativeTarget = "cmuxJSON";
 const BACKGROUND = "appearance.background";
 
 const emptyDomains: Domains = { themes: [], font_families: [], ui_font_families: [], sounds: [], recent_fonts: [] };
+const emptyRows: ReadonlyMap<string, ListRow> = new Map();
+const emptyDiagnostics: ReadonlyMap<string, string[]> = new Map();
+const emptyNotes: ReadonlyMap<string, RowNoteData[]> = new Map();
+const emptyProblems: ReadonlyArray<{ path: string; message: string }> = [];
+const emptyManaged: ReadonlyMap<string, ManagedInfo> = new Map();
 
 /** The page state from cache and UI state (shared by hooks and getSnapshot). */
 export function composeState(ui: UiState, cache: CacheView): SettingsState {
   const scope = cache.scope;
-  let rows = scope?.rows ?? new Map<string, ListRow>();
+  let rows = scope?.rows ?? emptyRows;
   const placement = rows.get(HARNESS_PLACEMENT_KEY);
   if (placement) {
     const legacy = cache.host?.harness_placement;
@@ -304,10 +309,10 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
     connected: ui.connected || ui.settling === true,
     revision: scope?.revision ?? 0,
     rows,
-    diagnostics: scope?.diagnostics ?? new Map(),
-    notes: scope?.notes ?? new Map(),
-    problems: scope?.problems ?? [],
-    managed: scope?.managed ?? new Map(),
+    diagnostics: scope?.diagnostics ?? emptyDiagnostics,
+    notes: scope?.notes ?? emptyNotes,
+    problems: scope?.problems ?? emptyProblems,
+    managed: scope?.managed ?? emptyManaged,
     errors: ui.errors,
     domains: scope?.domains ?? emptyDomains,
     host: cache.host ?? null,
