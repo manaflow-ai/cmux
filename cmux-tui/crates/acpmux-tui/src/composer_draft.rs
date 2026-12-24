@@ -176,6 +176,22 @@ impl DraftSync {
         self.retry_at.is_some()
     }
 
+    /// Earliest instant `draft_tick` needs to run again (debounce, max bound, or failed-op retry),
+    /// or `None` when no timer is pending.
+    pub(super) fn next_deadline(&self) -> Option<Instant> {
+        let mut earliest = self.retry_at;
+        let bound_read = self.bound.as_deref().is_some_and(|id| self.read.contains(id));
+        if bound_read {
+            if let Some(due) = self.dirty_since.and_then(|at| at.checked_add(BOUND)) {
+                earliest = Some(earliest.map_or(due, |e| e.min(due)));
+            }
+            if let Some(due) = self.last_edit.and_then(|at| at.checked_add(QUIET)) {
+                earliest = Some(earliest.map_or(due, |e| e.min(due)));
+            }
+        }
+        earliest
+    }
+
     /// Whether this TUI read `id`'s draft (tests).
     #[cfg(test)]
     pub(super) fn was_read(&self, id: &str) -> bool {
