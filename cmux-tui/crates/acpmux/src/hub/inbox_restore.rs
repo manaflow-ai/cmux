@@ -17,6 +17,30 @@ impl Hub {
         "inbox_removed",
     ];
 
+    /// Warms an open, non-cold chat's inbox in the background after log load; re-checks cold
+    /// and closed state inside the blocking task so a chat archived meanwhile is never unpacked.
+    pub(in crate::hub) fn warm_inbox_in_background(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.hub_ref.get().is_none()
+            || session.read_meta(|m| m.status == SessionStatus::Closed || m.cold.is_some())
+            || session.inbox_loaded.load(Ordering::Acquire)
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let hub = self.clone();
+        let session = session.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::qos::background(|| {
+                if !hub.shutting_down()
+                    && session.read_meta(|m| m.status != SessionStatus::Closed && m.cold.is_none())
+                    && !hub.store.is_cold(&session.id)
+                {
+                    drop(session.inbox());
+                }
+            });
+        });
+    }
+
     /// The inbox from the session's log (`restore_queue`): every message, read and noticed as
     /// the log says. Run again, it adds only what it does not hold.
     ///
