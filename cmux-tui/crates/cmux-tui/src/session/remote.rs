@@ -1588,6 +1588,15 @@ enum DisconnectState {
     Remote(String),
 }
 
+// A focus change invalidates both queued text and writes being decoded, even
+// when a pooled session returns to the same surface before decoding finishes.
+#[derive(Default)]
+struct ClipboardState {
+    surface: Option<SurfaceId>,
+    generation: u64,
+    pending: Option<String>,
+}
+
 pub struct RemoteSession {
     interactive_writer: InteractiveWriter,
     /// The first terminal state wins. Local shutdown is kept separate from a
@@ -1610,9 +1619,7 @@ pub struct RemoteSession {
     tree_stale: AtomicBool,
     subscription_started: AtomicBool,
     event_surface_filter: AtomicU64,
-    allow_clipboard_write: AtomicBool,
-    // Keep at most one pending write. Never put clipboard contents on the event bus.
-    clipboard: Mutex<Option<(SurfaceId, String)>>,
+    clipboard: Mutex<ClipboardState>,
     subscription_recovery: Mutex<SubscriptionRecoveryState>,
     subscribers: MuxEventBroadcaster,
     primed_subscription: Mutex<Option<MuxEventReceiver>>,
@@ -1983,8 +1990,7 @@ impl RemoteSession {
             tree_stale: AtomicBool::new(true),
             subscription_started: AtomicBool::new(false),
             event_surface_filter: AtomicU64::new(0),
-            allow_clipboard_write: AtomicBool::new(false),
-            clipboard: Mutex::new(None),
+            clipboard: Mutex::default(),
             subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
             subscribers: MuxEventBroadcaster::default(),
             primed_subscription: Mutex::new(None),
@@ -2288,15 +2294,35 @@ impl RemoteSession {
         }
     }
 
-    pub(crate) fn set_clipboard_write_enabled(&self, enabled: bool) {
-        self.allow_clipboard_write.store(enabled, Ordering::Relaxed);
-        if !enabled {
-            self.clipboard.lock().unwrap().take();
+    pub(crate) fn set_clipboard_surface(&self, surface: Option<SurfaceId>) {
+        let mut state = self.clipboard.lock().unwrap();
+        if state.surface != surface {
+            state.generation = state.generation.wrapping_add(1);
+            state.surface = surface;
+            state.pending = None;
         }
     }
 
+    fn clipboard_generation(&self, id: SurfaceId) -> Option<u64> {
+        let state = self.clipboard.lock().unwrap();
+        (state.surface == Some(id)).then_some(state.generation)
+    }
+
+    fn queue_clipboard_write(&self, generation: u64, text: String) -> bool {
+        let mut state = self.clipboard.lock().unwrap();
+        if state.generation != generation {
+            return false;
+        }
+        state.pending = Some(text);
+        true
+    }
+
     pub(crate) fn take_clipboard_write(&self, id: SurfaceId) -> Option<String> {
-        self.clipboard.lock().unwrap().take_if(|(source, _)| *source == id).map(|(_, text)| text)
+        let mut state = self.clipboard.lock().unwrap();
+        if state.surface != Some(id) {
+            return None;
+        }
+        state.pending.take()
     }
 
     #[cfg(test)]
@@ -2404,11 +2430,12 @@ impl RemoteSession {
                 };
                 let colors = value.get("colors").and_then(parse_terminal_colors);
                 self.log_frame(id, format_args!("output bytes={}", bytes.len()));
+                let generation = self.clipboard_generation(id);
                 if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
                     surface.scan_cursor_provenance(&bytes);
                     let mut term = surface.term.lock().unwrap();
-                    let clipboard = if self.allow_clipboard_write.load(Ordering::Relaxed) {
-                        term.write_live_output(&bytes)
+                    let clipboard = if let Some(generation) = generation {
+                        term.write_live_output(&bytes).map(|text| (generation, text))
                     } else {
                         term.vt_write(&bytes);
                         None
@@ -2419,15 +2446,10 @@ impl RemoteSession {
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
-                    let mut wake = !surface.dirty.swap(true, Ordering::AcqRel);
-                    if let Some(text) = clipboard {
-                        let mut pending = self.clipboard.lock().unwrap();
-                        if self.allow_clipboard_write.load(Ordering::Relaxed) {
-                            *pending = Some((id, text));
-                            wake = true;
-                        }
-                    }
-                    if wake {
+                    let copied = clipboard.is_some_and(|(generation, text)| {
+                        self.queue_clipboard_write(generation, text)
+                    });
+                    if !surface.dirty.swap(true, Ordering::AcqRel) || copied {
                         self.emit(MuxEvent::SurfaceOutput(id));
                     }
                 }
@@ -4144,8 +4166,7 @@ fn test_session_with_writer(
         tree_stale: AtomicBool::new(true),
         subscription_started: AtomicBool::new(false),
         event_surface_filter: AtomicU64::new(0),
-        allow_clipboard_write: AtomicBool::new(false),
-        clipboard: Mutex::new(None),
+        clipboard: Mutex::default(),
         subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
         subscribers: MuxEventBroadcaster::default(),
         primed_subscription: Mutex::new(None),
@@ -4906,10 +4927,25 @@ mod tests {
         let (session, _) = test_unleased_view_surface(7);
         let (_, other) = test_unleased_view_surface(8);
         session.surfaces.lock().unwrap().insert(8, other);
-        session.set_clipboard_write_enabled(true);
+        session.set_clipboard_surface(Some(7));
         session.test_clipboard_output(7, "focused");
         session.test_clipboard_output(8, "background");
         assert_eq!(session.take_clipboard_write(7).as_deref(), Some("focused"));
+        session.set_clipboard_surface(Some(8));
+        assert_eq!(session.take_clipboard_write(8), None);
+        session.test_clipboard_output(8, "now focused");
+        assert_eq!(session.take_clipboard_write(8).as_deref(), Some("now focused"));
+    }
+
+    #[test]
+    fn clipboard_write_in_flight_cannot_cross_presentations_of_the_same_surface() {
+        let (session, _) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        let generation = session.clipboard_generation(7).unwrap();
+        session.set_clipboard_surface(None);
+        session.set_clipboard_surface(Some(7));
+        assert!(!session.queue_clipboard_write(generation, "stale".into()));
+        assert_eq!(session.take_clipboard_write(7), None);
     }
 
     #[test]
@@ -4924,7 +4960,7 @@ mod tests {
         };
         output();
         assert_eq!(session.take_clipboard_write(7), None);
-        session.set_clipboard_write_enabled(true);
+        session.set_clipboard_surface(Some(7));
         surface.apply_stream_resize(80, 24, Some(copy), &[]).unwrap();
         assert_eq!(session.take_clipboard_write(7), None);
         output();
@@ -4932,8 +4968,8 @@ mod tests {
         assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
         assert_eq!(session.take_clipboard_write(7), None);
         output();
-        session.set_clipboard_write_enabled(false);
-        session.set_clipboard_write_enabled(true);
+        session.set_clipboard_surface(None);
+        session.set_clipboard_surface(Some(7));
         assert_eq!(session.take_clipboard_write(7), None);
     }
 
@@ -5561,8 +5597,7 @@ mod tests {
             tree_stale: AtomicBool::new(true),
             subscription_started: AtomicBool::new(false),
             event_surface_filter: AtomicU64::new(0),
-            allow_clipboard_write: AtomicBool::new(false),
-            clipboard: Mutex::new(None),
+            clipboard: Mutex::default(),
             subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
             subscribers: MuxEventBroadcaster::default(),
             primed_subscription: Mutex::new(None),

@@ -984,11 +984,8 @@ impl Session {
     }
 
     pub fn apply_config(&self, config: &crate::config::Config) {
-        match self {
-            Session::Local(mux) => apply_config_to_local_owner(mux, config),
-            Session::Remote(remote) => {
-                remote.set_clipboard_write_enabled(config.pane.allow_clipboard_write)
-            }
+        if let Session::Local(mux) = self {
+            apply_config_to_local_owner(mux, config);
         }
     }
 
