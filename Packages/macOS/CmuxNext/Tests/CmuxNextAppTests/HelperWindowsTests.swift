@@ -3,6 +3,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextRemoteLayerPane
 import CmuxNextDaemon
+import CmuxNextFocus
 import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
@@ -121,6 +122,11 @@ struct HelperWindowsTests {
 
             // Alone again, it closes the row.
             try await PasswordManagerRouteTests.until({ helper.isLoneWindowHelper && window.focusedPane === helper }, report: { "the helper is not alone and focused" })
+            // The last Cmd-W emptied the pane beside it, and a press made before the frame showing the focus back on the
+            // helper is presented aims at that closed pane and closes nothing (PaneCloseAim): a person sees the move first.
+            try await PasswordManagerRouteTests.until({
+                window.content.map { !$0.focus.aimsAtEmptiedPane(.init(time: ProcessInfo.processInfo.systemUptime, isKey: false, isRepeat: false)) } == true
+            }, report: { "the frame showing the helper focused was never presented" })
             Self.press(services, "closeTab")
             try await PasswordManagerRouteTests.until({ services.daemon.store.workspace(id: made.workspace.id) == nil }, report: {
                 "Cmd-W left the row: \(Self.panes(made.workspace).map { $0.tabs.map(\.id) }), lone \(helper.isLoneWindowHelper), focused \(window.focusedPane === helper)"
