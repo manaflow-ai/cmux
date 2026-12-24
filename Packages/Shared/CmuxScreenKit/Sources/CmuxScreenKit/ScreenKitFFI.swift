@@ -1,5 +1,5 @@
-import CCmuxScreenKit
-import CoreGraphics
+package import CCmuxScreenKit
+package import CoreGraphics
 
 // The screen viewer's rules are Rust (cmux-rd-core `screen_kit`, the C ABI in
 // CCmuxScreenKit); the app links them: the Mac through CCmuxAppFFI, iOS

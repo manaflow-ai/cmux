@@ -149,10 +149,8 @@ pub fn link_argv(program: &str) -> Option<(String, Vec<String>)> {
     Some((me.exe.to_string_lossy().into_owned(), argv))
 }
 
-/// Whether `program` (found on `path`, the launch's PATH, when it names no folder) serves app-server
-/// connections on a Unix socket: its `app-server --help` names `unix://` (Codex 0.174 and later).
-/// Asked once per binary and modification time; a Codex that cannot, or does not answer within
-/// 3 s, keeps an app-server per chat.
+/// Whether `program` serves app-server over Unix sockets (Codex >= 0.174, cached per binary/mtime;
+/// non-matching or slow binaries fall back to one app-server per chat).
 pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<HashMap<(PathBuf, Option<std::time::SystemTime>), bool>>> =
@@ -164,19 +162,20 @@ pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     if let Some(known) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return *known;
     }
-    // The version first: an older `app-server` (before 0.131) has no `--help` and serves stdio
-    // until the deadline.
+    // Check version first: pre-0.131 `app-server` has no `--help` and serves stdio until timeout.
     let answer = quick_output(&found, &["--version"]).is_some_and(|v| version_pools(&v))
         && quick_output(&found, &["app-server", "--help"]).is_some_and(|h| h.contains("unix://"));
-    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, answer);
+    let mut map = seen.lock().unwrap_or_else(|e| e.into_inner());
+    if !map.contains_key(&key) && map.len() >= 64 {
+        map.clear();
+    }
+    map.insert(key, answer);
     answer
 }
 
-/// The first Codex release whose shared app-server the pool can use: it serves `--listen
-/// unix://` (0.131) and unloads a thread no connection subscribes to after
-/// `thread_unload_delay_secs` (0.154). Before 0.154 an unsubscribed thread stays loaded until the
-/// server ends, so idle chats would never give their memory back and a chat could not move to
-/// another server (an upgrade's): such a Codex keeps an app-server per chat, as before.
+/// First Codex release usable by the shared app-server pool: serves `--listen unix://` (0.131)
+/// and unloads unsubscribed threads via `thread_unload_delay_secs` (0.154), so idle chats release
+/// memory and can migrate across upgrades.
 pub const MIN_VERSION: (u64, u64, u64) = (0, 154, 0);
 
 /// Whether `codex --version` output (`codex-cli 0.174.0`) names [`MIN_VERSION`] or later. A

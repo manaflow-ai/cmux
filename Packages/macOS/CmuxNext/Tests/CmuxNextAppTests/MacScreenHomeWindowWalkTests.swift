@@ -42,6 +42,7 @@ struct MacScreenHomeWindowWalkTests {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.windows.ordersWindowsIn = false
+        services.pages.register(services.macScreenTabs) // the app does at launch (AppActions.bind); without it a pane has no view for the tab
         services.daemon.store.apply(snapshot: homeTree())
         _ = services.windows.registry.apply { $0.openWindow(id: "screen-walk-window", workspaceIDs: ["screen-walk"]) }
         let controller = services.windows.makeController(for: try #require(services.windows.registry.value.window("screen-walk-window")))

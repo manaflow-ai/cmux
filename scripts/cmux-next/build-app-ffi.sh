@@ -81,9 +81,19 @@ headers_in=("$crates/acpmux-client/include/acpmux_client.h:CAcpmuxClientFFI"
 
 # Also available on Linux so the header/export contract needs no macOS build.
 list_exports() {
-  for entry in "${headers_in[@]}"; do
-    grep -oE '\b(cmux_|acpmux_client_|acpmux_page_driver_)[a-z0-9_]+\(' "${entry%%:*}" | tr -d '(' | sort -u | sed 's/^/_/'
-  done | sort -u
+  python3 -I - "${headers_in[@]}" <<'PY'
+import re, sys
+
+pat = re.compile(r"\b(?:cmux_|acpmux_client_|acpmux_page_driver_)[a-z0-9_]+(?=\()")
+exports = set()
+for entry in sys.argv[1:]:
+    header_path = entry.split(":", 1)[0]
+    with open(header_path, "r", encoding="utf-8", errors="replace") as f:
+        for m in pat.finditer(f.read()):
+            exports.add("_" + m.group(0))
+for name in sorted(exports):
+    print(name)
+PY
 }
 if [[ "${1:-}" == --list-exports ]]; then
   list_exports
@@ -163,14 +173,19 @@ list_exports > "$exports"
 
 headers="$out_root/headers"
 rm -rf "$headers"
-for entry in "${headers_in[@]}"; do
-  header="${entry%%:*}"; module="${entry##*:}"
-  # One folder per module: SwiftPM merges every binary target's Headers into
-  # one include directory, and GhosttyKit owns the top-level module.modulemap.
-  mkdir -p "$headers/$module"
-  cp "$header" "$headers/$module/"
-  printf 'module %s {\n    header "%s"\n    export *\n}\n' "$module" "$(basename "$header")" > "$headers/$module/module.modulemap"
-done
+python3 -I - "$headers" "${headers_in[@]}" <<'PY'
+import os, shutil, sys
+
+headers_root = sys.argv[1]
+for entry in sys.argv[2:]:
+    header, module = entry.split(":", 1)
+    mod_dir = os.path.join(headers_root, module)
+    os.makedirs(mod_dir, exist_ok=True)
+    header_base = os.path.basename(header)
+    shutil.copy2(header, os.path.join(mod_dir, header_base))
+    with open(os.path.join(mod_dir, "module.modulemap"), "w", encoding="utf-8") as mf:
+        mf.write(f'module {module} {{\n    header "{header_base}"\n    export *\n}}\n')
+PY
 
 mkdir -p "$out_root/macos"
 built_static_libs=() built_natives=()

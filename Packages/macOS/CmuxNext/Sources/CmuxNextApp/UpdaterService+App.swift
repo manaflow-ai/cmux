@@ -6,7 +6,7 @@ import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextDesign
 import CmuxNextSettings
-import CmuxNextUpdater
+import CmuxNextAgentLanes; import CmuxNextAgentPane; import CmuxNextUpdater
 import CmuxNextWebUpdates
 import Observation
 
@@ -20,7 +20,7 @@ extension UpdaterService {
         presentUpdateUI = { [weak services] in sheet.present(in: services?.windows.active?.window) }
         useReopenHelpers(app: Bundle.main.bundleURL, bundleIdentifier: Bundle.main.bundleIdentifier ?? "") { [weak services] stop in services?.quit.onQuitRefused = { stop() } }
         onNextQuitRefused = { [weak services] action in services?.quit.onQuitRefused = action }
-        let activity = UpdateAgentActivity(environment: QuitAgents.environment(services))
+        let activity = UpdateAgentActivity(environment: QuitAgents.environment(services), liveCensus: { AgentTurnStateFeed.shared?.liveCensus(for: $0) })
         relaunchBlockers = { [weak self, weak services, activity] in services.map { activity.applying(to: $0.machines.local.currentRelaunchBlockers(quietInput: self?.idleInstallQuiet, tabActivity: StatusMapping.shared.relaunchTabActivity)) } ?? .daemonUnavailable }
         // Before the settings apply (`apply(_:)`): Update When Idle installs nothing without its gate (UpdateIdleGate).
         let idle = UpdateIdleGate(activity: activity, daemon: services.machines.local, tabActivity: StatusMapping.shared.relaunchTabActivity) { [weak services] in services?.agentTabs.unsentDrafts.count }
@@ -55,7 +55,7 @@ extension UpdaterService {
         }
         attachTips(registry: services.registry)
         UpdateSimulation(updater: self).follow(simulating)
-        attachInstallCheck(host: services.agentTabs.host) { [weak services] title, body in services?.daemon.send("install check notice") { try await $0.notify(title: title, body: body, level: .error, source: NotificationSource.cli.rawValue) } }
+        attachInstallCheck(canary: { [host = services.agentTabs.host as? AcpmuxHost] in switch await host?.installCanary() { case nil: nil; case .passed: .passed; case .refused(let r, let retry): .refused(r, retryable: retry); case .inconclusive(let r): .inconclusive(r) } }) { [weak services] title, body in services?.daemon.send("install check notice") { try await $0.notify(title: title, body: body, level: .error, source: NotificationSource.cli.rawValue) } }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarnessProbe.install(updater: self)
         #endif

@@ -5,14 +5,15 @@
 //! translation as the `compile` feature). A first-party program that the
 //! sandbox or naga refuses fails the build, so shipped binaries carry Metal
 //! source and no shader compiler. `EMBEDDED` has every folder, `SHIPPED`
-//! every folder but `smoke` (the test sample).
+//! every folder but `smoke` and `scene-sample` (the test samples).
 //!
-//! The scene engine (`wallpapers/scene-engine/engine.wgsl`, no `wallpaper.json`,
-//! so not a wallpaper by itself) is translated once, with the scene prelude
-//! (plans/cmux-next/motion-scenes.md), into `SCENE_ENGINE_MSL` and
-//! `SCENE_ENGINE_GLSL`. A folder whose manifest names a `scene` (or `lottie`)
-//! file embeds that file's bytes and the engine's program instead of a
-//! `wallpaper.wgsl` of its own.
+//! All embedded shader and manifest text is zstd-19 compressed at build time
+//! into `cmux_embed::PackedStr` pools: `SHIPPED_POOL` packs the shipped
+//! wallpapers + scene engine together so zstd deduplicates the shared Metal
+//! `Frame`/prelude boilerplate across all shaders (~82% smaller in
+//! `libcmux_app_ffi.dylib`), while `SAMPLES_POOL` and `SCENE_ENGINE_GLSL_PACKED`
+//! stay separate so `-dead_strip` drops test samples and gallery GLSL from
+//! shipped binaries.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -23,6 +24,8 @@ mod program;
 
 /// The engine, relative to `wallpapers/`.
 const SCENE_ENGINE: &str = "scene-engine/engine.wgsl";
+/// zstd level matching `cmux-embed-macros`.
+const ZSTD_LEVEL: i32 = 19;
 
 fn fail(message: &str) -> ! {
     println!("cargo::error={message}");
@@ -83,15 +86,89 @@ fn scene_file(manifest: &Path) -> Option<String> {
     ["scene", "lottie"].iter().find_map(|k| v.get(*k)?.as_str().map(str::to_string))
 }
 
-/// `path`'s text as a Rust string literal. The generated `first_party.rs` carries the text itself, not
-/// `include_str!("<absolute path>")`: an absolute path put the checkout's location in this crate's
-/// source, so the compile cache keyed it (and every crate built on it, acpmux among them) per checkout,
-/// and a new worktree rebuilt them. `cargo:rerun-if-changed` already tracks each file.
-fn text_lit(path: &Path) -> String {
+fn read_text(path: &Path) -> String {
     match std::fs::read_to_string(path) {
-        Ok(text) => format!("{text:?}"),
+        Ok(text) => text,
         Err(e) => fail(&format!("cannot read {}: {e}", path.display())),
     }
+}
+
+/// Concatenated UTF-8 string pool with `(start, end)` spans.
+struct StringPool {
+    buf: String,
+}
+
+impl StringPool {
+    fn new() -> Self {
+        Self { buf: String::new() }
+    }
+
+    fn push(&mut self, text: &str) -> (usize, usize) {
+        let start = self.buf.len();
+        self.buf.push_str(text);
+        (start, self.buf.len())
+    }
+
+    /// Emits a `static <name>: cmux_embed::PackedStr = ...;` holding the zstd-19 compressed pool.
+    /// Encoded inline as a byte-string literal (no absolute `$OUT_DIR` path) so warm compile
+    /// caches stay identical across worktrees.
+    fn emit_static(&self, out: &mut String, vis: &str, name: &str) {
+        let raw = self.buf.as_bytes();
+        let packed = match zstd::bulk::compress(raw, ZSTD_LEVEL) {
+            Ok(bytes) => bytes,
+            Err(e) => fail(&format!("cannot compress {name}: {e}")),
+        };
+        let check = match zstd::bulk::decompress(&packed, raw.len()) {
+            Ok(bytes) => bytes,
+            Err(e) => fail(&format!("cannot verify {name}: {e}")),
+        };
+        if check != raw {
+            fail(&format!("{name}: decompressed bytes differ from input"));
+        }
+        let mut lit = String::with_capacity(packed.len() * 4 + 4);
+        lit.push_str("b\"");
+        for &b in &packed {
+            match b {
+                b'\\' => lit.push_str("\\\\"),
+                b'"' => lit.push_str("\\\""),
+                0x20..=0x7E => lit.push(b as char),
+                _ => {
+                    let _ = write!(lit, "\\x{b:02x}");
+                }
+            }
+        }
+        lit.push('"');
+        let _ = writeln!(
+            out,
+            "{vis}static {name}: cmux_embed::PackedStr = cmux_embed::PackedStr::__new({lit}, {});",
+            raw.len()
+        );
+    }
+}
+
+fn fmt_opt_span(span: Option<(usize, usize)>) -> String {
+    match span {
+        Some((a, b)) => format!("Some(({a}, {b}))"),
+        None => "None".to_owned(),
+    }
+}
+
+fn emit_spec(
+    out: &mut String,
+    folder: &str,
+    from_samples: bool,
+    manifest: (usize, usize),
+    source: Option<(usize, usize)>,
+    msl: Option<(usize, usize)>,
+    scene: Option<(usize, usize)>,
+) {
+    let source_str = fmt_opt_span(source);
+    let msl_str = fmt_opt_span(msl);
+    let scene_str = fmt_opt_span(scene);
+    let _ = writeln!(
+        out,
+        "    FirstPartySpec {{ folder: {folder:?}, from_samples: {from_samples}, manifest: {manifest:?}, source: {source_str}, msl: {msl_str}, scene: {scene_str} }},"
+    );
 }
 
 fn main() {
@@ -122,10 +199,14 @@ fn main() {
         Ok(c) => c,
         Err(e) => fail(&format!("wallpapers/{SCENE_ENGINE}:{e}")),
     };
-    let engine_msl = out_dir.join("scene-engine.metal");
-    let engine_glsl = out_dir.join("scene-engine.frag");
-    write_if_changed(&engine_msl, &engine.msl);
-    write_if_changed(&engine_glsl, &engine.glsl);
+
+    let mut shipped_pool = StringPool::new();
+    let mut samples_pool = StringPool::new();
+    let mut glsl_pool = StringPool::new();
+
+    let engine_source_span = shipped_pool.push(&engine_source);
+    let engine_msl_span = shipped_pool.push(&engine.msl);
+    let _ = glsl_pool.push(&engine.glsl);
 
     let mut folders: Vec<_> = std::fs::read_dir(&root)
         .map(|entries| {
@@ -137,25 +218,29 @@ fn main() {
         })
         .unwrap_or_default();
     folders.sort();
-    let mut embedded = String::new();
-    let mut shipped = String::new();
+    let mut embedded_specs = String::new();
+    let mut shipped_specs = String::new();
     for dir in folders {
         let Some(folder) = dir.file_name().and_then(|n| n.to_str()) else { continue };
         let manifest = dir.join("wallpaper.json");
         println!("cargo:rerun-if-changed=wallpapers/{folder}");
         println!("cargo:rerun-if-changed=wallpapers/{folder}/wallpaper.json");
-        let manifest_lit = text_lit(&manifest);
-        let entry = if let Some(file) = scene_file(&manifest) {
+        let is_sample = folder == "smoke" || folder == "scene-sample";
+        let manifest_text = read_text(&manifest);
+        let pool = if is_sample { &mut samples_pool } else { &mut shipped_pool };
+        let manifest_span = pool.push(&manifest_text);
+
+        let (source_span, msl_span, scene_span) = if let Some(file) = scene_file(&manifest) {
             // A scene: its file's bytes, drawn by the engine.
             let scene_path = dir.join(&file);
             println!("cargo:rerun-if-changed=wallpapers/{folder}/{file}");
             if !scene_path.is_file() {
                 fail(&format!("wallpapers/{folder}: no {file}"));
             }
-            format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: {manifest_lit}, source: SCENE_ENGINE_SOURCE, msl: SCENE_ENGINE_MSL, scene_json: Some({}) }},\n",
-                text_lit(&scene_path),
-            )
+            let scene_text = read_text(&scene_path);
+            let scene_span = pool.push(&scene_text);
+            // Scene wallpapers reuse the shared engine WGSL/MSL from `SHIPPED_POOL` (`None` spans).
+            (None, None, Some(scene_span))
         } else {
             let program_path = dir.join("wallpaper.wgsl");
             println!("cargo:rerun-if-changed=wallpapers/{folder}/wallpaper.wgsl");
@@ -166,41 +251,40 @@ fn main() {
                 Ok(c) => c,
                 Err(e) => fail(&format!("wallpapers/{folder}/wallpaper.wgsl:{e}")),
             };
-            let msl = out_dir.join(format!("{folder}.metal"));
-            write_if_changed(&msl, &compiled.msl);
-            format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: {manifest_lit}, source: {}, msl: {}, scene_json: None }},\n",
-                text_lit(&program_path),
-                text_lit(&msl),
-            )
+            let source_span = pool.push(&source);
+            let msl_span = pool.push(&compiled.msl);
+            (Some(source_span), Some(msl_span), None)
         };
-        embedded.push_str(&entry);
-        if folder != "smoke" && folder != "scene-sample" {
-            shipped.push_str(&entry);
+        emit_spec(
+            &mut embedded_specs,
+            folder,
+            is_sample,
+            manifest_span,
+            source_span,
+            msl_span,
+            scene_span,
+        );
+        if !is_sample {
+            emit_spec(
+                &mut shipped_specs,
+                folder,
+                false,
+                manifest_span,
+                source_span,
+                msl_span,
+                scene_span,
+            );
         }
     }
+
     let mut out = String::new();
-    let _ = writeln!(out, "/// `wallpapers/{SCENE_ENGINE}`: the scene engine's WGSL.");
-    let _ = writeln!(out, "pub const SCENE_ENGINE_SOURCE: &str = {};", text_lit(&engine_path));
-    let _ = writeln!(
-        out,
-        "/// The scene engine in Metal Shading Language 2.1: `vertex vs_main`, `fragment fs_main`; `frame` at buffer 0, `scene` at buffer 1, `scene_image` at texture 0, `scene_sampler` at sampler 0."
-    );
-    let _ = writeln!(out, "pub const SCENE_ENGINE_MSL: &str = {};", text_lit(&engine_msl));
-    let _ = writeln!(
-        out,
-        "/// The scene engine as a GLSL ES 3.00 fragment shader (the gallery): the `Frame` and `Scene` uniform blocks and one `sampler2D`."
-    );
-    let _ = writeln!(out, "pub const SCENE_ENGINE_GLSL: &str = {};", text_lit(&engine_glsl));
-    let _ = writeln!(
-        out,
-        "/// Every folder under `wallpapers/` with a `wallpaper.json`, sorted by name."
-    );
-    let _ = writeln!(out, "pub const EMBEDDED: &[FirstParty] = &[\n{embedded}];");
-    let _ = writeln!(
-        out,
-        "/// The shipped set: [`EMBEDDED`] without the samples (`smoke`, `scene-sample`)."
-    );
-    let _ = writeln!(out, "pub const SHIPPED: &[FirstParty] = &[\n{shipped}];");
+    shipped_pool.emit_static(&mut out, "", "SHIPPED_POOL");
+    samples_pool.emit_static(&mut out, "", "SAMPLES_POOL");
+    glsl_pool.emit_static(&mut out, "", "SCENE_ENGINE_GLSL_PACKED");
+    let _ =
+        writeln!(out, "const SCENE_ENGINE_SOURCE_SPAN: (usize, usize) = {engine_source_span:?};");
+    let _ = writeln!(out, "const SCENE_ENGINE_MSL_SPAN: (usize, usize) = {engine_msl_span:?};");
+    let _ = writeln!(out, "const EMBEDDED_SPECS: &[FirstPartySpec] = &[\n{embedded_specs}];");
+    let _ = writeln!(out, "const SHIPPED_SPECS: &[FirstPartySpec] = &[\n{shipped_specs}];");
     write_if_changed(&out_dir.join("first_party.rs"), &out);
 }

@@ -494,7 +494,7 @@ public final class MacScreenDevicesSettings {
             case "deleteRelay":
                 guard let id = run.id else { return RunResult(error: "id") }
                 try await hub.deleteRelay(id)
-                checks[id] = nil
+                if checks[id] != nil { checks[id] = nil }
             default:
                 return RunResult(error: "unknown action")
             }
@@ -539,7 +539,7 @@ public final class MacScreenDevicesSettings {
         let checked = Self.relay("rd_devices_relay_validate", draft, existing: draft.id.flatMap(hub.relaySecret), as: Wire.Checked.self)
         guard let save = checked?.ok else { return RunResult(error: checked?.error?.string ?? "relay") }
         let relay = try await hub.saveRelay(id: draft.id, name: save.name, urls: save.urls, secret: save.secret, enabled: draft.enabled, priority: draft.priority)
-        checks[relay.id] = nil
+        if checks[relay.id] != nil { checks[relay.id] = nil }
         return RunResult(ok: true)
     }
 

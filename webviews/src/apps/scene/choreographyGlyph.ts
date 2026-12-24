@@ -4,6 +4,8 @@
 // only while some glyph is on screen, the page is visible and motion is full; Reduce Motion, calm motion
 // and `ui.animationSpeed: off` hold the glyph on its still (the first frame of what would play).
 // The scene's `Particles` node (SceneChoreography.tsx) and any other web surface mount it the same way.
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import "./choreographyGlyph.css";
 import { sceneMotionEnv, type SceneMotionEnv } from "./motionProps";
 import { ChoreographyPlayer, type ChoreoDot, type ChoreoRequest, type Choreography } from "./choreography";
@@ -93,18 +95,14 @@ function watchSwitches(doc: Document): void {
   const view = doc.defaultView;
   if (!view) return;
   const again = () => recheck(doc);
-  const switches = typeof view.MutationObserver === "function" ? new view.MutationObserver(again) : undefined;
-  switches?.observe(doc.documentElement, {
-    attributes: true,
-    attributeFilter: ["data-cmux-motion", "data-agent-motion", "style"],
-  });
+  const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion", "style"], again);
   const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
   reduced?.addEventListener?.("change", again);
   doc.addEventListener("visibilitychange", again);
   watching = {
     doc,
     stop: () => {
-      switches?.disconnect();
+      stopSwitches();
       reduced?.removeEventListener?.("change", again);
       doc.removeEventListener("visibilitychange", again);
     },
@@ -148,19 +146,15 @@ export function mountChoreographyGlyph(
   place(glyph, glyph.player.still());
   watchSwitches(owner);
   // No observer: a host that cannot say the glyph is on screen keeps it on its still.
-  const visibility =
-    view && typeof view.IntersectionObserver === "function"
-      ? new view.IntersectionObserver((entries) => {
-          glyph.onScreen = entries.some((entry) => entry.isIntersecting);
-          recheck(owner);
-        })
-      : undefined;
-  visibility?.observe(host);
+  const stopVisibility = observeElementIntersection(host, (entry) => {
+    glyph.onScreen = entry.isIntersecting;
+    recheck(owner);
+  });
   return {
     player: glyph.player,
     setRequest: (next) => glyph.player.setRequest(next),
     unmount: () => {
-      visibility?.disconnect();
+      stopVisibility();
       glyphs.delete(glyph);
       host.replaceChildren();
       if (!glyphs.size) {

@@ -138,6 +138,7 @@ test("offscreen clips have no source until intersection, and observers disconnec
   const observers: Observer[] = [];
   class Observer {
     observe = mock((_element: Element) => undefined);
+    unobserve = mock((_element: Element) => undefined);
     disconnect = mock(() => undefined);
     constructor(
       readonly callback: IntersectionObserverCallback,
@@ -145,8 +146,8 @@ test("offscreen clips have no source until intersection, and observers disconnec
     ) {
       observers.push(this);
     }
-    intersect(isIntersecting: boolean) {
-      this.callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    intersect(target: Element, isIntersecting: boolean) {
+      this.callback([{ target, isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
     }
   }
   const previous = scope.IntersectionObserver;
@@ -166,20 +167,23 @@ test("offscreen clips have no source until intersection, and observers disconnec
     );
     const players = container.querySelectorAll("video");
     expect(players).toHaveLength(2);
-    expect(observers).toHaveLength(2);
+    expect(observers).toHaveLength(1);
     expect(observers[0]!.observe).toHaveBeenCalledWith(players[0]);
+    expect(observers[0]!.observe).toHaveBeenCalledWith(players[1]);
     expect(observers[0]!.options.rootMargin).toBe("200px 0px");
     for (const player of players) {
       expect(player.hasAttribute("src")).toBe(false);
       expect(player.autoplay).toBe(false);
     }
-    await act(async () => observers[0]!.intersect(false));
+    await act(async () => observers[0]!.intersect(players[0]!, false));
     expect(players[0]!.hasAttribute("src")).toBe(false);
+    expect(observers[0]!.unobserve).not.toHaveBeenCalled();
     expect(observers[0]!.disconnect).not.toHaveBeenCalled();
-    await act(async () => observers[0]!.intersect(true));
+    await act(async () => observers[0]!.intersect(players[0]!, true));
     expect(players[0]!.getAttribute("src")).toBe(video);
     expect(players[0]!.autoplay).toBe(true);
-    expect(observers[0]!.disconnect).toHaveBeenCalledTimes(1);
+    expect(observers[0]!.unobserve).toHaveBeenCalledWith(players[0]);
+    expect(observers[0]!.disconnect).not.toHaveBeenCalled();
     expect(players[1]!.hasAttribute("src")).toBe(false);
     expect(players[1]!.autoplay).toBe(false);
   } finally {

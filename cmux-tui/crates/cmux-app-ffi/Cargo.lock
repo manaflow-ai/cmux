@@ -312,6 +312,7 @@ dependencies = [
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "cmux-unix-socket",
  "regex",
  "serde",
@@ -510,6 +511,7 @@ dependencies = [
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "hex",
  "serde",
  "serde_json",
@@ -1040,10 +1042,12 @@ dependencies = [
 name = "cmux-wallpaper"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "cmux-wallpaper-manifest",
  "cmux-wallpaper-signature",
  "naga",
  "serde_json",
+ "zstd",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// A list's row offsets and the rows to draw, with no UI framework: each row's top as a prefix sum of the row heights
 /// (`tops`), each id's place (`places`), and binary searches over `tops` for the rows in a viewport and the slot a held

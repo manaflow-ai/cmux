@@ -129,14 +129,40 @@ export class PageSpace {
   }
 }
 
+export const MAX_PAGE_SPACES = 64;
 /// The page-lifetime spaces, by name.
 const spaces = new Map<string, PageSpace>();
 
 /// The page space `name` (created on first use).
 export function pageSpace(name: string, rowOf?: (key: string) => string | undefined): PageSpace {
-  let space = spaces.get(name);
-  if (!space) spaces.set(name, (space = new PageSpace(name, rowOf)));
+  const existing = spaces.get(name);
+  if (existing) {
+    spaces.delete(name);
+    spaces.set(name, existing);
+    return existing;
+  }
+  if (spaces.size >= MAX_PAGE_SPACES) {
+    const oldest = spaces.keys().next().value;
+    if (oldest !== undefined) spaces.delete(oldest);
+  }
+  const space = new PageSpace(name, rowOf);
+  spaces.set(name, space);
   return space;
+}
+
+export function pageSpacesCountForTest(): number {
+  return spaces.size;
+}
+
+export function withIsolatedPageSpacesForTest<T>(run: () => T): T {
+  const saved = Array.from(spaces.entries());
+  spaces.clear();
+  try {
+    return run();
+  } finally {
+    spaces.clear();
+    for (const [key, value] of saved) spaces.set(key, value);
+  }
 }
 
 /** Test/gallery reset of every page space and the row record. */

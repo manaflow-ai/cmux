@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextTestSupport
 import CmuxTheme
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
@@ -10,7 +11,7 @@ import Testing
 /// inks hold over the worst desktop behind it (`ThemeTokens.inks`), and in a dark theme that pulls the tertiary step
 /// all the way back to the title's ink: the archived name drew exactly like a live one. `SidebarArchivedAtGroupEndTests`
 /// only checked the archived flag, never the ink, and only in the default opaque theme.
-@MainActor @Suite(.serialized) struct SidebarArchivedInkTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarArchivedInkTests {
     static let dark = ThemeInput(background: ThemeRGB(hex: 0x1E1E1E), foreground: ThemeRGB(hex: 0xFFFFFF))
     static let light = ThemeInput(background: ThemeRGB(hex: 0xFFFFFF), foreground: ThemeRGB(hex: 0x1D1D1F))
 

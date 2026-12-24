@@ -159,6 +159,21 @@ extension AgentTabMap where Value == String {
     }
 }
 
+extension AgentTabMap where Value: AnyObject {
+    /// Candidate tab ids (direct key and any aliases in either direction) whose entry holds `value` by identity.
+    public func candidateIDs(for value: Value, aliases: AgentTabMap<String>) -> [String] {
+        var ids: [String] = []
+        for (key, candidate) in storage where candidate === value {
+            ids.append(key.key)
+            if let mapped = aliases[key] { ids.append(mapped) }
+            for (aliasKey, target) in aliases.storage where target == key.key {
+                ids.append(aliasKey.key)
+            }
+        }
+        return ids
+    }
+}
+
 private extension Collection where Element: Hashable {
     func unique() -> [Element] {
         var seen = Set<Element>()

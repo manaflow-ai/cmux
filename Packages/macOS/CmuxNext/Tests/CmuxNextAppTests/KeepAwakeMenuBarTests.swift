@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextDaemon
 @testable import CmuxNextKeepAwake
 @testable import CmuxNextSettings
 import Foundation
@@ -34,5 +35,35 @@ struct KeepAwakeMenuBarTests {
 
         keepAwake.start(settings: settings, store: services.daemon.store, menuBar: menuBar)
         #expect(menuBar.keepingAwake != nil, "the hold taken before start is not on the menu bar after it")
+    }
+}
+
+extension KeepAwakeService {
+    func start(settings: SettingsController, store: DaemonStore, menuBar: MenuBarExtra? = nil,
+               hasWorkingChat: @escaping @MainActor () -> Bool = { false },
+               tabsWorking: @escaping @MainActor @Sendable ([TabModel]) -> Bool = { _ in false }) {
+        start(waitForSettings: { await settings.waitForLoad(atLeast: 1) },
+              readSettings: {
+                  let s = settings.snapshot.sessions
+                  return KeepAwakeSettings(
+                      agents: KeepAwakePowerMode(rawValue: s.keepAwake.rawValue) ?? .pluggedIn,
+                      commands: s.keepAwakeForCommands,
+                      phone: KeepAwakePowerMode(rawValue: s.phoneKeepAwake.rawValue) ?? .pluggedIn,
+                      phoneWhileConnected: s.phoneKeepsAwakeWhileConnected)
+              },
+              workspaces: { [weak store] in store?.workspaces },
+              readWorkspace: { ws, readCmds in
+                  let tabs = ws.screens.flatMap(\.panes).flatMap(\.tabs)
+                  let cmds: [KeepAwakeCommandEntry] = readCmds ? tabs.compactMap {
+                      guard let since = $0.commandSinceMs else { return nil }
+                      return KeepAwakeCommandEntry.from(KeepAwakeTabCommandSnapshot(
+                          commandSinceMs: since, commandSeenAt: $0.commandSeenAt,
+                          lastOutputMs: $0.lastOutputMs, lastOutputSeenAt: $0.lastOutputSeenAt,
+                          hasAgent: $0.agent != nil || $0.agentSession != nil, isTerminal: $0.kind == .pty))
+                  } : []
+                  return KeepAwakeWorkspaceWork(agentsWorking: tabsWorking(tabs), commands: cmds)
+              },
+              onKeepingAwake: { [weak menuBar] in menuBar?.keepingAwake = $0 },
+              hasWorkingChat: hasWorkingChat)
     }
 }

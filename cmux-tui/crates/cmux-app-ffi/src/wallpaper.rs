@@ -1059,7 +1059,7 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_has_image(scene: *const CmuxWallpa
 /// `len` is null or points to a writable `size_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_engine_msl(len: *mut usize) -> *const u8 {
-    static_text(Some(cmux_wallpaper::first_party::SCENE_ENGINE_MSL), len)
+    static_text(Some(cmux_wallpaper::scene_engine_msl()), len)
 }
 
 #[cfg(test)]

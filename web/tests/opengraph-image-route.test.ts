@@ -126,7 +126,7 @@ describe("Open Graph image discovery", () => {
         "public, max-age=0, s-maxage=31536000, immutable",
       );
     }
-  });
+  }, 10_000); // It draws the file's first three images, so it gets the limit of the one-image test below.
 
   test("serves a platform-neutral browser social card", async () => {
     const advertisedUrl = browserOpenGraphImage("cmux Browser").url;

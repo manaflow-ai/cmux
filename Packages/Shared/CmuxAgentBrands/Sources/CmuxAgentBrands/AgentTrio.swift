@@ -1,5 +1,5 @@
 #if canImport(CoreGraphics)
-import CoreGraphics
+public import CoreGraphics
 import CoreText
 import Foundation
 
@@ -342,7 +342,7 @@ public struct AgentTrio: Equatable, Sendable {
 }
 
 #if canImport(SwiftUI)
-import SwiftUI
+public import SwiftUI
 
 /// The New Agent Chat mark (``AgentTrio``) as a view: `agents` most used first, each tile
 /// `size` across. Its frame is ``AgentTrio/boxSize(size:)``.
@@ -372,7 +372,7 @@ public struct AgentTrioMark: View {
 #endif
 
 #if canImport(UIKit)
-import UIKit
+public import UIKit
 
 public extension AgentTrio {
     /// The trio for a UIKit view, with light and dark variants in one image asset, so it follows
