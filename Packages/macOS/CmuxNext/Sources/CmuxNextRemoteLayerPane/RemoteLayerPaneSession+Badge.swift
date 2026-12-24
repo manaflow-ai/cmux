@@ -19,10 +19,12 @@ extension RemoteLayerPaneSession {
         onNotify?(note.title, note.body)
     }
 
-    /// Only a web link, opened as a link clicked in this pane opens; any other scheme is skipped.
-    /// SECURITY: a build in Preview opens none. The person's clicks never reach it, so any link it sends is its own
-    /// doing (as with ``notified(_:)``).
-    func opened(_ link: RemoteLayerMessage.OpenLink) {
-        if preview == nil, let url = link.webURL { onOpenLink?(url, link.background ?? false, view) }
+    /// The helper asked to open a link (``RemoteLayerMessage/openLink(_:)``). Only a web link, opened as a link clicked in
+    /// this pane opens; any other scheme is skipped.
+    func openLink(_ link: RemoteLayerMessage.OpenLink) {
+        // SECURITY: a build in Preview opens none, as with ``notified(_:)``. The person's clicks never reach it, so any
+        // link it sends is its own doing.
+        guard preview == nil, let url = link.webURL else { return }
+        onOpenLink?(url, link.background ?? false, view)
     }
 }

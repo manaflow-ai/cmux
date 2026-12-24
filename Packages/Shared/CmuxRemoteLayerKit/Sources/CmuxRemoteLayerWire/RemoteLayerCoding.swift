@@ -55,6 +55,8 @@ extension RemoteLayerMessage: Codable {
             let envelope = try SurfaceEnvelope(from: decoder)
             self = .surface(id: envelope.id, message: envelope.message)
         case "lifecycle": self = .lifecycle(try Lifecycle(from: decoder))
+        case "tabs.check": self = .tabsCheck(try TabsCheck(from: decoder))
+        case "tabs.status": self = .tabsStatus(try TabsStatus(from: decoder))
         default: self = .unknown(type)
         }
     }
@@ -111,6 +113,8 @@ extension RemoteLayerMessage: Codable {
         case .surfaceState(let p): try p.encode(to: encoder)
         case .surfaceRequest(let p): try p.encode(to: encoder)
         case .lifecycle(let p): try p.encode(to: encoder)
+        case .tabsCheck(let p): try p.encode(to: encoder)
+        case .tabsStatus(let p): try p.encode(to: encoder)
         case .quit, .frame, .accessibilityFocus, .unknown: break
         }
     }
