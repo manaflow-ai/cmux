@@ -1,6 +1,7 @@
 import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextDevices
+import CmuxNextWakeups
 import Foundation
 
 /// What the home page shows, as values: the page builds its rows from this

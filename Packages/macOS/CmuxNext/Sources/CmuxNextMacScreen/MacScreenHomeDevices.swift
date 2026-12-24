@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextDevices
-import CmuxNextWakeups
 import Foundation
 
 /// What the home page reads of the device hub: the hub (while signed in),
