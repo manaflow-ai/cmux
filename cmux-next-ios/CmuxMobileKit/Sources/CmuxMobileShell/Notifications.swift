@@ -162,10 +162,17 @@ public final class NotificationRouter {
 
 /// Whether an iPhone installation can register with APNs. A permission
 /// changed in the iOS Settings app is just as valid as an in-app grant.
+///
+/// With notifications turned off for cmux the phone registers too, for Chief's messages only
+/// (``wakesOnly(_:)``): iOS shows nothing, and the push still wakes the app to read them. Before
+/// the person was asked (setup) nothing registers.
 enum APNsRegistrationDecision {
     static func shouldRegister(push: Bool, authorization: UNAuthorizationStatus) -> Bool {
-        push && [.authorized, .provisional, .ephemeral].contains(authorization)
+        push && [.authorized, .provisional, .ephemeral, .denied].contains(authorization)
     }
+
+    /// The pushes can only wake the app: no other kind is worth sending.
+    static func wakesOnly(_ authorization: UNAuthorizationStatus) -> Bool { authorization == .denied }
 }
 
 /// The scene-based app delegate does not get applicationDidBecomeActive.
@@ -210,7 +217,10 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         PushAppGroup.prime()
         PushReplies.shared.registerCategories()
         // One notification per Chief reply: the Mac's push when this phone gets them, else the app's own alert.
-        ChiefAlerts.shared.macPushesReplies = { PushRegistration.shared.receivesChiefPushes }
+        // A background wake reads messages the Mac's push announced (a cold one knows no registration).
+        ChiefAlerts.shared.macPushesReplies = { PushRegistration.shared.receivesChiefPushes || ChiefBackgroundSync.shared.isRunning }
+        // Before launch ends, or the system refuses the handler.
+        ChiefBackgroundSync.shared.register()
         // A cmux link tapped in a chat, the Feed or Chief opens here, not in Safari.
         CmuxLinkOpener.shared.handler = { NotificationRouter.shared.open(link: $0) }
         // Mute Chat Notifications: the chats muted on this phone, in the store the notification
@@ -242,6 +252,7 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
             let registers = APNsRegistrationDecision.shouldRegister(push: true, authorization: status)
             log.info("APNs: authorization \(status.rawValue, privacy: .public), asks for a token: \(registers, privacy: .public)")
+            PushRegistration.shared.setWakesOnly(APNsRegistrationDecision.wakesOnly(status))
             if registers {
                 UIApplication.shared.registerForRemoteNotifications()
             }
@@ -260,6 +271,17 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
 
     public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
         log.error("APNs registration failed: \(String(describing: error), privacy: .public)")
+    }
+
+    /// A Chief push carries `content-available` beside its alert: iOS wakes the app, and Chief's
+    /// messages are read before the person opens it. The handler runs once they are here, or the
+    /// wake's time is up.
+    public func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                            fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard ChiefBackgroundSync.isChiefMessage(userInfo), application.applicationState == .background else {
+            return completionHandler(.noData)
+        }
+        Task { @MainActor in completionHandler(await ChiefBackgroundSync.shared.run(.push).fetchResult) }
     }
 
     /// A push while the app is in front. The completion handler form, called on
@@ -381,7 +403,8 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
             let sameName = phones.filter { $0.name == phone.name && $0.teamId == phone.teamId }.count
             let ids = [phone.deviceId] + (partners.count == 1 && (mine || sameName == 1) ? [partners[0].deviceId] : [])
             out.append(SettingsDevice(ids: ids, kind: .phone, name: phone.name, online: nil, lastSeenAt: phone.lastSeenDate,
-                                      addedAt: phone.createdDate, isThisDevice: mine, receivesNotifications: phone.push ?? false))
+                                      addedAt: phone.createdDate, isThisDevice: mine,
+                                      receivesNotifications: (phone.push ?? false) && (!mine || PushRegistration.shared.showsNotifications)))
         }
         // The id last: Macs that share a name keep one order across loads.
         return out.sorted { ($0.kind == .mac ? 0 : 1, $0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.kind == .mac ? 0 : 1, $1.isThisDevice ? 0 : 1, $1.name, $1.id) }

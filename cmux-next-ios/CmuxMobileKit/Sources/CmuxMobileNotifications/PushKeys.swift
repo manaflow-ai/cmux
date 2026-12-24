@@ -19,10 +19,13 @@ public protocol PushSecretStore: Sendable {
     func delete(_ account: String)
     /// Deletes every item this store holds (sign-out). A store that cannot list its items keeps them.
     func deleteAll()
+    /// Every item this store holds, in no order. A store that cannot list its items has none.
+    func readAll() -> [Data]
 }
 
 public extension PushSecretStore {
     func deleteAll() {}
+    func readAll() -> [Data] { [] }
 }
 
 /// The shared keychain group. Without the Security framework (a Linux build of the kit's tests) there is
@@ -91,6 +94,16 @@ public struct PushKeychainStore: PushSecretStore {
                                   kSecAttrAccessGroup as String: group, kSecUseDataProtectionKeychain as String: true]
         SecItemDelete(all as CFDictionary)
     }
+
+    /// Every item of this service in this group.
+    public func readAll() -> [Data] {
+        let all: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                  kSecAttrAccessGroup as String: group, kSecUseDataProtectionKeychain as String: true,
+                                  kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(all as CFDictionary, &out) == errSecSuccess else { return [] }
+        return out as? [Data] ?? []
+    }
     #else
     public func read(_ account: String) throws -> Data? { nil }
     public func write(_ data: Data, account: String) throws { throw Failure(status: -1) }
@@ -110,6 +123,7 @@ public final class PushMemoryStore: PushSecretStore, @unchecked Sendable { // cr
     public func write(_ data: Data, account: String) throws { lock.withLock { items[account] = data } }
     public func delete(_ account: String) { _ = lock.withLock { items.removeValue(forKey: account) } }
     public func deleteAll() { lock.withLock { items.removeAll() } }
+    public func readAll() -> [Data] { lock.withLock { Array(items.values) } }
 }
 
 /// What the service extension needs to open a sealed push: whose phone this

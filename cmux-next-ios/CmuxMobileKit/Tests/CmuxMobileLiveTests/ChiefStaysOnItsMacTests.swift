@@ -41,6 +41,10 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
     private let lock = NSLock()
     private var down: Set<String> = []
     private var chief: [String: Int] = [:]
+    /// The replies of a Mac's Chief to a request on its `chief` service (nil: none).
+    private let answersChief: (@Sendable (String, Data) -> [Data])?
+
+    init(answersChief: (@Sendable (String, Data) -> [Data])? = nil) { self.answersChief = answersChief }
 
     func setDown(_ macID: String, _ isDown: Bool) {
         lock.withLock { if isDown { down.insert(macID) } else { down.remove(macID) } }
@@ -57,8 +61,8 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
         return MockMacLink(transport: transport) { [weak self] service, data in
             if service == "chief" {
                 self?.lock.withLock { self?.chief[mac, default: 0] += 1 }
-                // Chief never answers here: the phone keeps waiting for it on this Mac.
-                return []
+                // Without an answerer Chief never answers: the phone keeps waiting for it on this Mac.
+                return self?.answersChief?(mac, data) ?? []
             }
             guard service == "daemon" else { return [] }
             return data.split(separator: 0x0A).compactMap { request -> Data? in

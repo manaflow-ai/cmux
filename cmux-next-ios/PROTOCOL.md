@@ -3109,6 +3109,12 @@ APNs.
                 "tail": ["…"], "state": "waiting", "previews": true}}
 ```
 
+- `content-available: 1` in `aps`, kind `chief` only (sealed pushes too): the
+  same push also wakes the app in the background to read Chief's new messages
+  from the Mac over its link. The push still carries nothing more than the
+  banner does, and iOS may skip the wake (never for an app the person
+  force-quit). The app sends `kinds: ["chief"]` when the person turned
+  notifications off: iOS then shows nothing and still wakes it.
 - `thread-id`: `<mac>:<sessionId>`, else `<mac>:<tabId>` (terminal), else
   `<mac>:chief:<conversationId>`, else `<mac>`. Collapse ids are unchanged
   (#23803); a terminal notification collapses per Mac and `notificationId`

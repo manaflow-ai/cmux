@@ -68,6 +68,14 @@ describe("sealed notify", () => {
     for (const secret of ["sk-123", "private output", "secret-session"]) expect(text).not.toContain(secret)
   })
 
+  it("wakes the app for a sealed Chief message, with its alert", () => {
+    const e: NotifyEvent = { eventId: "p-2", kind: "chief", macId: MAC, macName: "Mac mini", conversationId: "c1", body: "secret" }
+    const aps = sealedPayload(e, { box: BOX, sig: SIG }).aps
+    expect(aps["content-available"]).toBe(1)
+    expect(aps.alert).toEqual({ title: "cmux", body: "New notification from Mac mini" })
+    expect(sealedPayload({ ...e, kind: "completed" }, { box: BOX, sig: SIG }).aps["content-available"]).toBeUndefined()
+  })
+
   it("seals per target: a phone with a box gets v3, one without gets v2", async () => {
     const e: NotifyEvent = { eventId: "t-1", kind: "completed", macId: MAC, macName: "Mac", sessionId: "s1", sealed: { [PHONE]: { box: BOX, sig: SIG } } }
     const sealedBody = JSON.parse(await apnsRequest(reg(), e, "tok", 0).text())

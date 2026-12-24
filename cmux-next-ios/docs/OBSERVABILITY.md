@@ -28,7 +28,7 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 2. **Denominators.** Healthy time is recorded, so "flaky" is a rate.
 3. **Histograms, not averages.** `LogHistogram` (Packages/Shared/CmuxTelemetryUplink) merges across windows and devices.
 4. **Fixed vocabulary.** Codes (one snake_case word, at most 40 characters), numbers, flags, histograms. No free text.
-5. **Quiet.** No timers in the background, no new background modes, nothing sent on Low Data Mode or Low Power Mode
+5. **Quiet.** No timers in the background, no background mode of its own, nothing sent on Low Data Mode or Low Power Mode
    unless the outbox is large, low priority, a few KB an hour.
 6. **App channel is not backend environment.** Datasets follow the backend (`cmux-ios-telemetry-prod`,
    `cmux-ios-telemetry-preview`); `client_channel` and `build` are fields. The dev Worker serves production builds
@@ -80,7 +80,7 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 - **Outbox:** `telemetry-outbox.json` in Application Support, at most 1 MB (oldest dropped first), nothing older than 7
   days, kept across kills. Written a few seconds after records arrive and when the app leaves the front.
 - **Sends:** batches of at most 100 records and 64 KB. When the app comes to the front, 3 s after records arrive while it
-  is in front, when it enters the background (one short background task, no new background mode), and at once when the
+  is in front, when it enters the background (one short background task, no background mode of its own), and at once when the
   outbox passes 32 KB or 100 records. The backoff wait and the 3 s wait are timers only in the foreground. Low Data Mode
   and Low Power Mode defer a send (never collection) until the outbox passes 256 KB.
 - **Who:** `TelemetryEnablement`: TestFlight always; App Store and Production builds for the cmux team or when

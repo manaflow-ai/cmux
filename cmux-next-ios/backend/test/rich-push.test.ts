@@ -141,6 +141,11 @@ describe("v2 APNs payload", () => {
     expect(p.cmuxMobile.questions).toEqual(e.questions)
   })
 
+  it("wakes the app for a Chief message and for nothing else", () => {
+    for (const kind of ["question", "permission", "completed", "failed", "terminal", "chief"] as const)
+      expect(apnsPayload({ ...base, kind }).aps["content-available"], kind).toBe(kind === "chief" ? 1 : undefined)
+  })
+
   it("writes each kind's banner", () => {
     const alert = (e: Partial<NotifyEvent>) => apnsPayload({ ...base, ...e } as NotifyEvent).aps.alert
     // A permission reads as the Mac's approval prompt for a streaming device: the Mac in the title, the workspace under it.

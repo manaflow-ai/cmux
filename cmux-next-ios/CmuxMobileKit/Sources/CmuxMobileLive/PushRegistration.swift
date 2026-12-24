@@ -36,6 +36,9 @@ public final class PushRegistration {
     /// A cold background reply has no shell, and must never overwrite the
     /// Worker's saved muted-Mac or previews-off choices with defaults.
     private var preferences: Preferences?
+    /// iOS shows none of this phone's notifications (turned off in iOS Settings): only Chief's
+    /// messages are asked for, whose pushes wake the app to read them.
+    private var wakesOnly = false
     /// What the service last accepted, so a repeat sends nothing.
     private var sent: String?
     private var serverStateUncertain = false
@@ -101,6 +104,15 @@ public final class PushRegistration {
         sync()
     }
 
+    /// Whether iOS shows what this phone is pushed (Settings → Devices).
+    public var showsNotifications: Bool { !wakesOnly }
+
+    public func setWakesOnly(_ on: Bool) {
+        guard wakesOnly != on else { return }
+        wakesOnly = on
+        sync()
+    }
+
     /// Sign-out: the service stops pushing to this phone. Runs while the
     /// session is still valid.
     public func unregister() async {
@@ -160,13 +172,14 @@ public final class PushRegistration {
         // The token and API can arrive during a notification's headless
         // background launch. Its server row already has the user's saved
         // preferences; wait for the foreground Settings owner before PUT.
-        guard let api, let deviceID, let token, let topic, let preferences else {
+        guard let api, let deviceID, let token, let topic, var preferences else {
             // Which part the PUT still waits for: the next failure says it (never the token itself).
             let missing = [api == nil ? "service" : nil, deviceID == nil ? "device id" : nil, token == nil ? "APNs token" : nil,
                            topic == nil ? "topic" : nil, preferences == nil ? "preferences" : nil].compactMap { $0 }
             log.info("push registration waits for: \(missing.joined(separator: ", "), privacy: .public)")
             return
         }
+        if wakesOnly { preferences.kinds.removeAll { $0 != "chief" } }
         let registration = Registration(api: api, deviceID: deviceID, token: token, environment: Self.environment,
                                         topic: topic, preferences: preferences)
         // A write in flight may replace `sent` on the server. Keep the latest

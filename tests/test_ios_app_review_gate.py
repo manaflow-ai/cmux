@@ -987,6 +987,11 @@ class AppReviewGateTests(unittest.TestCase):
               "try session.setCategory(.playAndRecord, mode: .voiceChat)\n")
         self.assertNotIn("background.unused-mode", self.lint_rules({"UIBackgroundModes": ["audio"]}))
         self.assertIn("background.unused-mode", self.lint_rules({"UIBackgroundModes": ["audio", "location"]}))
+        # Chief's messages are read while the app is away (ChiefBackgroundSync): both modes need their code.
+        self.assertIn("background.unused-mode", self.lint_rules({"UIBackgroundModes": ["fetch", "remote-notification"]}))
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Sync.swift",
+              "let r = BGAppRefreshTaskRequest(identifier: id)\napp.registerForRemoteNotifications()\n")
+        self.assertNotIn("background.unused-mode", self.lint_rules({"UIBackgroundModes": ["fetch", "remote-notification"]}))
 
     @_fork_case("AppReviewGateTests")
     def test_uiwebview_in_source_or_binary_blocks(self) -> None:

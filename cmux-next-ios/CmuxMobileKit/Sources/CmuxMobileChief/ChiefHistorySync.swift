@@ -1,5 +1,6 @@
 import CmuxConversationCore
 import Foundation
+import Observation
 
 /// Keeps every Chief conversation of the signed-in account on this phone (CMUX-24): the Mac's
 /// Chief and each Cloud Chief, its whole history read into the device's SQLite store
@@ -11,17 +12,20 @@ import Foundation
 /// sync retries with backoff, then waits for the next request (the next foreground, network
 /// change or backend swap). ``cancelAll()`` (sign-out) stops every sync, and
 /// the cache itself refuses a write for an account that is no longer active.
+///
+/// ``isSyncing(_:)`` is observable: a background wake waits on it (`LiveCoordinator.refreshChief`).
 @MainActor
+@Observable
 public final class ChiefHistorySync {
     /// Retries after a failed sync before it waits for the next request.
     static let maxAttempts = 5
 
-    let clock: any Clock<Duration>
+    @ObservationIgnored let clock: any Clock<Duration>
     private var running: [String: Task<Void, Never>] = [:]
     /// The last sync's result per conversation (tests, diagnostics).
-    public private(set) var reports: [String: ConversationHistorySyncReport] = [:]
+    @ObservationIgnored public private(set) var reports: [String: ConversationHistorySyncReport] = [:]
     /// Every sync finished or given up, in order (tests).
-    var onFinish: (@MainActor (String, ConversationHistorySyncReport?) -> Void)?
+    @ObservationIgnored var onFinish: (@MainActor (String, ConversationHistorySyncReport?) -> Void)?
 
     struct Request {
         var cache: ConversationTranscriptCache
@@ -45,7 +49,8 @@ public final class ChiefHistorySync {
         let request = Request(cache: cache, pageSize: pageSize, fetch: fetch, finished: finished)
         // The newer request wins at once: its backend is the live one, and the old one may be
         // closed and sitting in a retry's backoff.
-        running.removeValue(forKey: key)?.cancel()
+        running[key]?.cancel()
+        reports[key] = nil
         start(key, request)
     }
 

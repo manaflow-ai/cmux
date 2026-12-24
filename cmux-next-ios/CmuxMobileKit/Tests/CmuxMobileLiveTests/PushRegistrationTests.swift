@@ -73,6 +73,24 @@ struct PushRegistrationTests {
         #expect(!registration.receivesChiefPushes)
     }
 
+    /// Notifications turned off for cmux in iOS Settings: only Chief's pushes are asked for (they
+    /// wake the app), and the person's own choices come back with the permission.
+    @Test func aPhoneThatShowsNothingAsksForChiefOnly() async {
+        let server = RegistrationServer()
+        let registration = makeRegistration(server)
+        registration.setWakesOnly(true)
+        registration.setPreferences(.init(kinds: ["question", "completed", "chief"]))
+        registration.didRegister(deviceToken: Data([1, 2]))
+        await registration.task?.value
+        #expect(server.preferences?.kinds == ["chief"])
+        #expect(!registration.showsNotifications)
+
+        registration.setWakesOnly(false)
+        await registration.task?.value
+        #expect(server.preferences?.kinds == ["question", "completed", "chief"])
+        #expect(registration.showsNotifications)
+    }
+
     @Test func restoringAcceptedPreferencesWhileWriteIsPendingRestoresServer() async {
         let server = RegistrationServer()
         let registration = makeRegistration(server)

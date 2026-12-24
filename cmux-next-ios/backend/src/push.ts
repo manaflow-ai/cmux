@@ -501,6 +501,12 @@ export type MobilePayload = { v: 2; mac: string; macName: string; kind: PushKind
   >
 >
 
+/**
+ * A Chief message wakes the app beside showing its alert: the phone reads the messages before it is opened.
+ * Only Chief's: each wake costs the phone a link, and iOS holds an app that wakes often back.
+ */
+const wakesApp = (e: NotifyEvent): { "content-available"?: 1 } => (e.kind === "chief" ? { "content-available": 1 } : {})
+
 const build = (e: NotifyEvent, previews: boolean): { aps: Record<string, unknown> & { alert: { title: string; subtitle?: string; body: string }; "thread-id": string; category: string }; cmuxMobile: MobilePayload } => {
   const ask = e.kind === "question" || e.kind === "permission"
   const thread = threadId(e)
@@ -510,6 +516,7 @@ const build = (e: NotifyEvent, previews: boolean): { aps: Record<string, unknown
       alert: alert(e, previews),
       sound: "default",
       "mutable-content": 1,
+      ...wakesApp(e),
       "thread-id": thread,
       category: category(e),
       "target-content-id": thread,
@@ -657,6 +664,7 @@ export const sealedPayload = (e: NotifyEvent, sealed: SealedBox, opts: { preview
       alert: { title: "cmux", body: `New notification from ${e.macName}` },
       sound: "default",
       "mutable-content": 1 as const,
+      ...wakesApp(e),
       "thread-id": thread,
       // No buttons until the extension opened it and set the real category (security review H1).
       category: "CMUX_MOBILE_SEALED",

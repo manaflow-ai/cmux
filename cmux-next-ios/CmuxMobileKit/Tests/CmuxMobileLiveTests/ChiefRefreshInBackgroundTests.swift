@@ -1,0 +1,159 @@
+#if os(iOS)
+import CmuxMobileChief
+import CmuxMobileFeed
+import CmuxMobileModel
+import CmuxMobileTransport
+import Foundation
+import Testing
+@testable import CmuxMobileLive
+
+/// Lawrence, 2026-12: Chief's messages came in only once the app was in front, because a parked link
+/// was brought back by the app becoming active and by nothing else. A background wake
+/// (``LiveCoordinator/refreshChief(within:)``) now reads them: before `foreground()` the message is in
+/// the open conversation and on disk, and the link rests again.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(2))) struct ChiefRefreshInBackgroundTests {
+    /// The Mac's Chief: its conversation, and the events that reach the phone with its next reply.
+    final class MacChief: @unchecked Sendable {
+        private let lock = NSLock()
+        private var messages: [[String: Any]] = []
+        private var events: [Data] = []
+        private var asked: [String] = []
+        var commands: [String] { lock.withLock { asked } }
+
+        init(texts: [String]) { for text in texts { say(text, announced: false) } }
+
+        func say(_ text: String, announced: Bool = true) {
+            lock.withLock {
+                let seq = messages.count + 1
+                let message: [String: Any] = [
+                    "id": "msg_\(seq)", "conversation": "conv_chief", "seq": seq, "client_msg_id": "c\(seq)", "author": "agent_mux",
+                    "parts": [["type": "text", "text": text]], "created_at": "2026-12-20T09:41:07.000Z", "reactions": [],
+                ]
+                messages.append(message)
+                if announced {
+                    events.append(line(["event": "conversation-changed", "conversation": "conv_chief", "rev": seq,
+                                        "transaction": NSNull(), "change": ["kind": "message", "message": message]]))
+                }
+            }
+        }
+
+        func answer(_ data: Data) -> [Data] {
+            data.split(separator: 0x0A).flatMap { request -> [Data] in
+                guard let object = try? JSONSerialization.jsonObject(with: Data(request)) as? [String: Any],
+                      let id = object["id"] as? String, let cmd = object["cmd"] as? String else { return [] }
+                return lock.withLock {
+                    asked.append(cmd)
+                    let summary: [String: Any] = [
+                        "id": "conv_chief", "owner": "local", "title": "Chief", "rev": messages.count, "last_seq": messages.count,
+                        "participants": [["id": "user_local", "kind": "human", "display_name": "You"],
+                                         ["id": "agent_mux", "kind": "agent", "display_name": "Chief", "agent_class": "mux"]],
+                        "read_cursors": [:], "created_at": "2026-12-20T09:00:00.000Z", "updated_at": "2026-12-20T09:00:00.000Z",
+                    ]
+                    let reply: [String: Any] = switch cmd {
+                    case "conversation-list": ["conversations": [summary]]
+                    case "conversation-snapshot": ["conversation": summary, "messages": Array(messages.suffix(object["tail"] as? Int ?? 50))]
+                    case "conversation-history":
+                        ["messages": messages.filter { ($0["seq"] as? Int ?? 0) < (object["before_seq"] as? Int ?? .max) }]
+                    default: [:]
+                    }
+                    defer { events = [] }
+                    return [line(["id": id, "ok": true, "data": reply])] + events
+                }
+            }
+        }
+
+        private func line(_ object: [String: Any]) -> Data {
+            ((try? JSONSerialization.data(withJSONObject: object)) ?? Data()) + Data([0x0A])
+        }
+    }
+
+    private let stays = ChiefStaysOnItsMacTests()
+
+    /// A linked phone with Chief open on `mine`, then in the background.
+    private func away(_ chief: MacChief) async -> (LiveCoordinator, AppStore, ChiefCountingDialer) {
+        UserDefaults.standard.set("mine", forKey: stays.key)
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+        let dialer = ChiefCountingDialer { mac, data in mac == "mine" ? chief.answer(data) : [] }
+        let live = stays.coordinator(store: store, dialer: dialer)
+        live.showing(macIDs: nil)
+        await stays.settle { ChiefSession.shared.isConnected && ChiefSession.shared.store.hasLoadedNewest && live.chiefHomeID == "mine" }
+        live.background()
+        return (live, store, dialer)
+    }
+
+    private func finish(_ live: LiveCoordinator) {
+        live.stop()
+        UserDefaults.standard.removeObject(forKey: stays.key)
+    }
+
+    private var texts: [String] { ChiefSession.shared.store.messages.map(\.text) }
+
+    /// `away`: a short time keeps the link and probes it, a long one dials beside it.
+    @Test(arguments: [Duration.seconds(5), .seconds(600)])
+    func aWakeReadsWhatChiefSaidAndParksTheLink(after away: Duration) async throws {
+        let chief = MacChief(texts: ["Morning."])
+        let (live, _, _) = await self.away(chief)
+        defer { finish(live) }
+        #expect(texts == ["Morning."])
+        live.parkedAt["mine"] = live.instants.now() - away
+        for index in 1...30 { chief.say("Update \(index)") }
+
+        let result = await live.refreshChief(within: .seconds(20))
+        #expect(result == .current(news: true))
+        // Before the app is opened:
+        #expect(live.isBackgrounded)
+        #expect(texts.last == "Update 30")
+        #expect(texts.count == 31)
+        #expect(await ChiefSession.transcripts.syncedRange("mac:mine")?.newestSeq == 31, "a launch after a kill reads it from disk")
+        #expect(live.sessions["mine"]?.link.isBackgrounded == true, "its link rests again")
+        #expect(live.sessions["other"]?.link.isBackgrounded == true, "the other Mac's never moved")
+        #expect(live.parkedAt["mine"] != nil)
+        #expect(!chief.commands.contains("conversation-op"), "reading in the background marks nothing read")
+
+        // A second wake with nothing new says so.
+        #expect(await live.refreshChief(within: .seconds(20)) == .current(news: false))
+    }
+
+    @Test func aMacThatIsNotReachedEndsTheWakeInItsBudget() async throws {
+        let chief = MacChief(texts: ["Morning."])
+        let (live, _, dialer) = await away(chief)
+        defer { finish(live) }
+        dialer.setDown("mine", true)
+        let mine = try #require(live.sessions["mine"])
+        mine.link.send(.linkDropped(generation: mine.link.dialGeneration, reason: "dropped"))
+        #expect(await live.refreshChief(within: .milliseconds(500)) == .unreachable)
+        #expect(mine.link.isBackgrounded)
+        #expect(texts == ["Morning."], "the kept conversation stays")
+    }
+
+    /// The person opens the app during the wake: the link it brought back is theirs, not parked.
+    @Test func openingTheAppDuringTheWakeKeepsTheLink() async throws {
+        let chief = MacChief(texts: ["Morning."])
+        let (live, _, _) = await away(chief)
+        defer { finish(live) }
+        live.parkedAt["mine"] = live.instants.now() - .seconds(600)
+        chief.say("While away")
+        let wake = Task { await live.refreshChief(within: .seconds(20)) }
+        await Task.yield()
+        live.willEnterForeground()
+        _ = await wake.value
+        #expect(!live.isBackgrounded)
+        #expect(live.sessions["mine"]?.link.isBackgrounded == false)
+        #expect(texts.last == "While away")
+    }
+
+    /// The links come back as the app returns, once: `.active` right after it starts nothing again.
+    @Test func theReturnStartsBeforeTheAppIsActiveAndOnlyOnce() async throws {
+        let chief = MacChief(texts: ["Morning."])
+        let (live, _, _) = await away(chief)
+        defer { finish(live) }
+        live.willEnterForeground()
+        #expect(!live.isBackgrounded)
+        #expect(live.sessions["mine"]?.link.isBackgrounded == false)
+        let generation = live.sessions["mine"]?.link.dialGeneration
+        live.foreground()
+        #expect(live.sessions["mine"]?.link.dialGeneration == generation)
+    }
+}
+#endif

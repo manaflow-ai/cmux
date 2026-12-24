@@ -1,0 +1,20 @@
+{
+  "id": "chief-arrives-in-background",
+  "title": "What Chief said while the app was away is in the conversation the moment the app opens, before the link to the Mac is back",
+  "source": ["lawrence:2026-12-23"],
+  "kit": ["CmuxMobileLiveTests/ChiefRefreshInBackgroundTests", "CmuxMobileShellTests/ChiefBackgroundSyncTests", "CmuxMobileShellTests/APNsRegistrationTests", "CmuxMobileNotificationsTests/ShownChiefMessagesTests"],
+  "ui": ["ChiefArrivesInBackgroundUITests"],
+  "swift": [{"package": "Packages/iOS/CmuxConversation", "filter": "ConversationNotifiedRowsTests"}],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHistorySync.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSession+Background.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+ChiefRefresh.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileNotifications/ShownChiefMessages.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ChiefBackgroundSync.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ChiefAwayDemo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/PushReplies.swift",
+    "cmux-next-ios/NotificationService/NotificationService.swift",
+    "cmux-next-ios/UITests/ChiefArrivesInBackgroundUITests.swift"
+  ]
+}

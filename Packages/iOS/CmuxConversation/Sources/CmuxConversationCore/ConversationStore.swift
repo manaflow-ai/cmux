@@ -312,6 +312,7 @@ public final class ConversationStore {
         for message in local { upsert(message) }
         sortAndReindex()
         isShowingKeptTranscript = true
+        appendNotified()
         notify(.reset)
     }
 
@@ -331,7 +332,9 @@ public final class ConversationStore {
         olderTask?.cancel()
         olderTask = nil
         if !hasLoadedNewest { older = .idle }
-        messages.removeAll { $0.seq != nil }
+        messages.removeAll { $0.seq != nil || notifiedRowIDs.contains($0.id) }
+        notified = []
+        notifiedRowIDs = []
         sortAndReindex()
         notify(.reset)
     }
@@ -363,6 +366,76 @@ public final class ConversationStore {
         transcriptCache.save(transcriptCacheKey, info: info, meID: meID, messages: messages,
                              newest: isAtNewest ? [] : newestKept, deleted: deletedMessageIDs,
                              reachedStart: older == .exhausted, unchangedPrefix: unchanged, unchangedSuffix: unchangedEnd)
+    }
+
+    // MARK: Rows from notifications
+
+    /// Messages a notification showed, waiting for a transcript to go under (``showNotified(_:)``).
+    private var notified: [ConversationMessage] = []
+    /// The rows of ``notified`` in the transcript now.
+    private var notifiedRowIDs: Set<String> = []
+
+    /// Shows messages this device got only as notifications (the service was not reached since)
+    /// under the messages it has, until the service's own copies arrive. They carry no seq, so
+    /// they are never saved, counted as read or paged from; the newest page replaces them, and a
+    /// live copy replaces its own. One the transcript already holds is not shown again.
+    public func showNotified(_ messages: [ConversationMessage]) {
+        notified = messages.filter { $0.seq == nil && $0.clientMessageID == nil }
+        if appendNotified() { notify(.reset) }
+    }
+
+    @discardableResult
+    private func appendNotified() -> Bool {
+        // Under a transcript only: alone, one line would read as the whole conversation.
+        guard !notified.isEmpty, isAtNewest, messages.contains(where: { $0.seq != nil }) else { return false }
+        var added = false
+        for row in notified where indexByID[row.id] == nil {
+            let theirs = messages.suffix(Self.notifiedLookback).filter { $0.seq != nil && $0.senderID == row.senderID }
+            // A notification is posted after its message was sent: one posted before the newest
+            // message here is about that one or an earlier one.
+            if let newest = theirs.last, row.sentAt <= newest.sentAt { continue }
+            if theirs.contains(where: { Self.sameText(row, $0) }) { continue }
+            upsert(row)
+            notifiedRowIDs.insert(row.id)
+            added = true
+        }
+        notified = []
+        if added { sortAndReindex() }
+        return added
+    }
+
+    /// How many of the newest messages a notification's text is compared with.
+    private static let notifiedLookback = 40
+
+    /// Every row from a notification leaves; returns them.
+    private func dropNotified() -> [ConversationMessage] {
+        notified = []
+        guard !notifiedRowIDs.isEmpty else { return [] }
+        let rows = messages.filter { notifiedRowIDs.contains($0.id) }
+        messages.removeAll { notifiedRowIDs.contains($0.id) }
+        notifiedRowIDs = []
+        sortAndReindex()
+        return rows
+    }
+
+    /// `incoming` arrived live: the row a notification showed for it leaves (the oldest one of its
+    /// sender when the notification's shortened text does not match).
+    private func dropNotified(for incoming: ConversationMessage) {
+        guard incoming.seq != nil, indexByID[incoming.id] == nil else { return }
+        let rows = messages.filter { notifiedRowIDs.contains($0.id) && $0.senderID == incoming.senderID }
+        guard let row = rows.first(where: { Self.sameText($0, incoming) }) ?? rows.first else { return }
+        messages.removeAll { $0.id == row.id }
+        notifiedRowIDs.remove(row.id)
+        sortAndReindex()
+    }
+
+    /// Whether a notification's row says what `message` says. The notification has the start of
+    /// the text (400 characters), flattened and without Markdown, so the first letters and digits
+    /// are compared.
+    static func sameText(_ row: ConversationMessage, _ message: ConversationMessage) -> Bool {
+        func words(_ text: String) -> [Character] { Array(text.lazy.filter { $0.isLetter || $0.isNumber }.prefix(80)) }
+        let shown = words(row.text)
+        return !shown.isEmpty && words(message.text) == shown
     }
 
     /// The transcript revision the last save wrote (nil: nothing saved under this key yet).
@@ -686,7 +759,9 @@ public final class ConversationStore {
         olderTask = nil
         older = .idle
         draft = ""
-        messages.removeAll { $0.seq != nil }
+        messages.removeAll { $0.seq != nil || notifiedRowIDs.contains($0.id) }
+        notified = []
+        notifiedRowIDs = []
         sortAndReindex()
         notify(.reset)
         notify(.draft)
@@ -831,6 +906,7 @@ public final class ConversationStore {
         if recoveryBaseline?[incoming.id] == nil, recoveryBaseline != nil {
             liveDuringRecovery.insert(incoming.id)
         }
+        if !notifiedRowIDs.isEmpty { dropNotified(for: incoming) }
         let isNew = upsert(incoming)
         if isNew {
             sortAndReindexAfterAppend()
@@ -1176,6 +1252,8 @@ public final class ConversationStore {
 
     private func applyNewest(_ pages: [ConversationHistoryPage], retained: [String: ConversationMessage]?) {
         guard let newest = pages.first else { return }
+        // The page has what the notifications showed: its rows take their places.
+        let notifiedTexts = dropNotified()
         var inserted: [String] = []
         let reset = retained.map { Self.historyWasReset(pages, retained: $0) } ?? false
         if reset {
@@ -1256,7 +1334,9 @@ public final class ConversationStore {
                         }
                         if current != kept { continue }
                     }
-                    if upsert(incoming) { inserted.append(incoming.rowID) }
+                    if upsert(incoming), !notifiedTexts.contains(where: { Self.sameText($0, incoming) }) {
+                        inserted.append(incoming.rowID)
+                    }
                 }
             }
             sortAndReindex()
@@ -1974,6 +2054,8 @@ public final class ConversationStore {
         effect: ConversationMessageEffect? = nil,
         files: [ConversationPendingFile] = []
     ) -> String? {
+        // A row from a notification has no id the service knows: nothing can quote it.
+        let replyToID = replyToID.flatMap { notifiedRowIDs.contains($0) ? nil : $0 }
         let (trimmed, runs) = ConversationRichText.trimmed(text, runs: textRuns)
         guard (!trimmed.isEmpty || !images.isEmpty || !files.isEmpty), let meID else { return nil }
         // No room in the outbox: nothing is sent or shown, and the caller keeps the message.
