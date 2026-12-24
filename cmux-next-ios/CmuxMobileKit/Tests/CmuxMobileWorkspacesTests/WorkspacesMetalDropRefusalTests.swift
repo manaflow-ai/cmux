@@ -110,6 +110,33 @@ import UIKit
         let deadline = Date().addingTimeInterval(2)
         while asked.drops == 0, Date() < deadline { turn() }
         #expect(asked.drops == 1, "sent after the settle")
+        withExtendedLifetime(host) {}
+    }
+
+    /// The list closed (its controller gone) between the drop and the send: the drop is still sent.
+    @Test func aDropIsSentWhenTheListClosesBeforeTheSend() throws {
+        let asked = Asked()
+        var held: Host? = try host(refuses: false, asked: asked)
+        weak var controller = held?.controller
+        do {
+            let host = try #require(held)
+            let engine = host.list.engine
+            let w0 = try #require(host.controller.cellFrame(of: id(0)))
+            let w3 = try #require(host.controller.cellFrame(of: id(3)))
+            let w4 = try #require(host.controller.cellFrame(of: id(4)))
+            #expect(engine.beginDrag(rowID: id(0), at: CGPoint(x: w0.midX, y: w0.midY)))
+            _ = engine.moveDrag(to: CGPoint(x: w0.midX, y: (w3.midY + w4.midY) / 2))
+            turn()
+            engine.endDrag(drop: true)
+            #expect(asked.drops == 0)
+            host.window.isHidden = true
+            host.window.rootViewController = nil
+        }
+        held = nil
+        let deadline = Date().addingTimeInterval(2)
+        while asked.drops == 0, Date() < deadline { turn() }
+        #expect(asked.drops == 1, "the closed list's drop was sent")
+        _ = controller
     }
 }
 #endif
