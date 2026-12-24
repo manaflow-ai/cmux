@@ -30,7 +30,11 @@ pub struct Text {
 #[inline]
 fn push_lowercase_bytes(out: &mut Vec<u8>, text: &str) {
     if text.is_ascii() {
-        out.extend(text.bytes().map(|byte| byte.to_ascii_lowercase()));
+        let start = out.len();
+        out.extend_from_slice(text.as_bytes());
+        if let Some(slice) = out.get_mut(start..) {
+            slice.make_ascii_lowercase();
+        }
     } else {
         out.extend_from_slice(text.to_lowercase().as_bytes());
     }
@@ -67,14 +71,28 @@ impl Text {
     }
 
     /// The lines holding every finder in `finders`, oldest first: drives the SIMD pass with the
-    /// longest needle (fewest false hits), resumes after each matched line, and jumps over wide
-    /// gaps in `ends` via `partition_point`.
+    /// longest needle (fewest false hits, preserving left-to-right order on ties), resumes after
+    /// each matched line, and jumps over wide gaps in `ends` via `partition_point`.
     fn lines_with_finders(&self, finders: &[&memmem::Finder<'_>]) -> Vec<usize> {
-        let Some((best_pos, &first)) =
-            finders.iter().enumerate().max_by_key(|(_, finder)| finder.needle().len())
-        else {
+        let Some(&first_candidate) = finders.first() else {
             return Vec::new();
         };
+        let mut best_pos = 0usize;
+        let mut first = first_candidate;
+        for (pos, &finder) in finders.iter().enumerate().skip(1) {
+            if finder.needle().len() > first.needle().len() {
+                best_pos = pos;
+                first = finder;
+            }
+        }
+        let mut rest_buf: smallvec::SmallVec<[&memmem::Finder<'_>; 8]> =
+            smallvec::SmallVec::with_capacity(finders.len().saturating_sub(1));
+        for (pos, &finder) in finders.iter().enumerate() {
+            if pos != best_pos {
+                rest_buf.push(finder);
+            }
+        }
+        let rest = rest_buf.as_slice();
         let mut found: Vec<usize> = Vec::new();
         let mut from = 0usize;
         let mut index = 0usize;
@@ -93,12 +111,10 @@ impl Text {
                     index = index.saturating_add(1);
                 }
             }
-            let line = self.line(index);
-            if finders
-                .iter()
-                .enumerate()
-                .all(|(pos, word)| pos == best_pos || word.find(line).is_some())
-            {
+            if rest.is_empty() || {
+                let line = self.line(index);
+                rest.iter().all(|word| word.find(line).is_some())
+            } {
                 found.push(index);
             }
             let Some(&end) = self.ends.get(index) else { break };
