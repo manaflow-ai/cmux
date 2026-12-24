@@ -162,6 +162,8 @@ SIGNATURES = (
         r"|The hosted runner encountered an error",
         "the runner went away mid-job"),
     sig("disk-full", MACHINE, r"No space left on device", "the runner's disk is full"),
+    # scripts/ci/overmac-shell.py's last line when the Mac did not answer it for its whole retry (run 51594221511).
+    sig("machine-stalled", MACHINE, r"^overmac-shell: machine stalled: ", "the Mac was too overloaded to run the step"),
     # scripts/select-ci-xcode.sh on a Mac without the Xcode the job pins. The
     # marker is today's text; the anchored messages are what a pull request
     # branched before it prints (the classifier runs main's copy on any head).

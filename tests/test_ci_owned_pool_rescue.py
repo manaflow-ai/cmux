@@ -10871,6 +10871,40 @@ class DiskFull(unittest.TestCase):
         self.assertIn("ran out of disk", log)
 
 
+STALLED_LOG = (
+    "##[group]Run python3 scripts/cmux-next/swift-test-shards.py\n##[endgroup]\nstarted shard 1\n"
+    "overmac-shell: overmacd GET /leases/om1/exec/ex1?offset=0: timed out; asking again\n"
+    "overmac-shell: machine stalled: no answer in 120s: overmacd GET /leases/om1/exec/ex1?offset=0: timed out\n"
+    "##[error]Process completed with exit code 75.\n")
+
+
+class MachineStalled(unittest.TestCase):
+    """A job whose Mac stopped answering the step wrapper is the runner's, by the same mark as a full disk."""
+
+    def base_suite(self, log, *others):
+        run = dict(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH, status="completed",
+                              conclusion="failure")["workflow_run"], event="workflow_dispatch", pull_requests=[],
+                   head_branch="feat-cmux-next", display_title=f"{rescue.TIP_SWIFT_SUITE_TITLE} \u00b7 abc")
+        clock, lines = Clock(), []
+        api = LogReadingAPI(clock, lambda seconds: [disk_full_fast_tier(), *others], logs={777: log},
+                            finished=lambda seconds: True, conclusion="failure", rerun_jobs=lambda seconds: [])
+        outcome = rescue.follow(api, rescue.sweep_target(run, "manaflow-ai/cmux", late=False), seconds=90,
+                                queue_rounds="0", now=clock.now, sleep=clock.sleep, log=lines.append)
+        return api, outcome + "\n" + "\n".join(lines)
+
+    def test_a_base_suite_whose_mac_stalled_is_run_again(self):
+        api, log = self.base_suite(STALLED_LOG)
+        self.assertEqual(sum(str(call).startswith("rerun") for call in api.calls), 1, log)
+        self.assertIn("stopped answering on " + SIDE, log)
+
+    def test_a_real_logout_or_a_retry_that_was_answered_is_not_a_stall(self):
+        for line in ("overmac-shell: overmacd POST /leases: HTTP 503: no console user is logged in",
+                     "overmac-shell: overmacd GET /leases/om1: timed out; asking again"):
+            api, log = self.base_suite(f"##[group]Run x\n##[endgroup]\n{line}\n"
+                                       "##[error]Process completed with exit code 1.\n")
+            self.assertFalse([call for call in api.calls if str(call).startswith("rerun")], log)
+
+
 def gates_snapshot(seconds, labels, *, gates_age=0):
     """The janitor's snapshot with the fleet gates' reading (queue_janitor.fleet_gates()): `labels` maps a label to
     (listening, queued, oldest queued seconds)."""
