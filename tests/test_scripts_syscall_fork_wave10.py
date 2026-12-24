@@ -47,7 +47,7 @@ class ScriptsSyscallForkWave10Tests(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
         # Compare against legacy shell grep|tr|sort|sed
-        legacy_cmd = r"""for h in "$@"; do grep -oE '\b(cmux_|acpmux_client_|acpmux_page_driver_)[a-z0-9_]+\(' "$h" || true; done | tr -d '(' | sort -u | sed 's/^/_/'"""
+        legacy_cmd = r"""for h in "$@"; do grep -oE '\b(cmux_|acpmux_client_|acpmux_page_driver_)[a-z0-9_]+\(' "$h" || true; done | tr -d '(' | LC_ALL=C sort -u | sed 's/^/_/'"""
         r_old = subprocess.run(
             ["bash", "-c", legacy_cmd, "_", *headers],
             capture_output=True, text=True, check=True,
