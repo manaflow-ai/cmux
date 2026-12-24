@@ -46450,6 +46450,24 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_write_cannot_survive_a_cached_machine_switch() {
+        let (session, _) = crate::session::test_remote_session_with_unleased_view_surface(7);
+        let Session::Remote(remote) = session.clone() else { unreachable!() };
+        let mut app = test_app(session);
+        app.config.pane.allow_clipboard_write = true;
+        app.tree = notify_tree(7, false);
+        app.session.inner.apply_config(&app.config);
+        app.claim_active_terminal_geometry(false);
+        remote.test_clipboard_output(7, "before switch");
+        assert_eq!(remote.take_clipboard_write(7).as_deref(), Some("before switch"));
+        remote.test_clipboard_output(7, "queued");
+        let next = pending_machine_replacement(&app, 1, "second");
+        app.install_prepared_machine_session(next.action.session, false);
+        assert_eq!(remote.take_clipboard_write(7), None);
+        remote.test_clipboard_output(7, "while cached");
+        assert_eq!(remote.take_clipboard_write(7), None);
+    }
+    #[test]
     fn stale_session_events_are_ignored_after_an_in_place_switch() {
         let first = Mux::new("machine-stale-first", SurfaceOptions::default());
         first.new_workspace(None, None).unwrap();

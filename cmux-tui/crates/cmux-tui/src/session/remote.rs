@@ -2299,6 +2299,16 @@ impl RemoteSession {
         self.clipboard.lock().unwrap().take_if(|(source, _)| *source == id).map(|(_, text)| text)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_clipboard_output(self: &Arc<Self>, id: SurfaceId, text: &str) {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+        let bytes = format!("\x1b]52;c;{encoded}\x07");
+        self.handle_line(json!({
+            "event": "output", "surface": id,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+        }));
+    }
+
     fn handle_line(self: &Arc<Self>, value: Value) {
         let surface_id = || value.get("surface").and_then(|v| v.as_u64());
         let event = value.get("event").and_then(Value::as_str);
@@ -4889,6 +4899,17 @@ mod tests {
         .unwrap()
         .frame;
         assert_eq!((legacy.image_width, legacy.image_height), (320, 200));
+    }
+
+    #[test]
+    fn clipboard_write_from_a_second_pane_cannot_displace_the_first() {
+        let (session, _) = test_unleased_view_surface(7);
+        let (_, other) = test_unleased_view_surface(8);
+        session.surfaces.lock().unwrap().insert(8, other);
+        session.set_clipboard_write_enabled(true);
+        session.test_clipboard_output(7, "focused");
+        session.test_clipboard_output(8, "background");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("focused"));
     }
 
     #[test]
