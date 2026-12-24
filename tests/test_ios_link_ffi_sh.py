@@ -486,11 +486,22 @@ class BuildScriptSlicesTest(unittest.TestCase):
     def test_the_default_builds_the_whole_framework_as_before(self):
         r = self.build()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.cargo_builds(), ["aarch64-apple-ios", "aarch64-apple-ios-sim", "host"])
-        self.assertTrue(self.bindgen_library().endswith("/target/release/libcmux_mobile_link_ffi.dylib"))
+        # No redundant separate host library build: uniffi-bindgen reads byte-identical metadata
+        # from the simulator static library that both modes already build.
+        self.assertEqual(self.cargo_builds(), ["aarch64-apple-ios", "aarch64-apple-ios-sim"])
+        self.assertTrue(self.bindgen_library().endswith("/target/aarch64-apple-ios-sim/release/libcmux_mobile_link_ffi.a"))
         self.assertEqual(self.libraries(), ["ios-arm64", "ios-arm64-simulator"])
         self.assertFalse((self.xcf / "simulator-only").exists())
         self.assertIn("verified: bindings typecheck and link for the iOS simulator", r.stdout)
+
+    def test_unchanged_bindings_preserve_swift_mtime(self):
+        self.assertEqual(self.build("--simulator-only").returncode, 0)
+        swift_file = self.dir / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
+        old_ns = swift_file.stat().st_mtime_ns - 60_000_000_000
+        os.utime(swift_file, ns=(old_ns, old_ns))
+        r = self.build("--simulator-only")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(swift_file.stat().st_mtime_ns, old_ns)
 
     def test_simulator_only_builds_the_simulator_slice_alone(self):
         r = self.build("--simulator-only", installed="")

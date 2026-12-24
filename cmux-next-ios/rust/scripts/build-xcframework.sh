@@ -100,7 +100,7 @@ fi
 cd "$rust_dir"
 installed="$(rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -qx "$target" <<<"$installed" || rustup target add "$target"
+  grep -qx "$target" < <(printf '%s\n' "$installed") || rustup target add "$target"
 done
 
 # webrtc-util depends on nix 0.26, whose Apple system-control socket code
@@ -118,8 +118,8 @@ cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 # runner's home or work folder. Encoded flags keep a path with spaces whole.
 repo_root="$(cd "$cmux_mobile_dir/.." && pwd)"
 rustflags=()
-[[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" ]] || IFS=$'\x1f' read -ra rustflags <<<"$CARGO_ENCODED_RUSTFLAGS"
-[[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" || -z "${RUSTFLAGS:-}" ]] || read -ra rustflags <<<"$RUSTFLAGS"
+[[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" ]] || IFS=$'\x1f' read -ra rustflags < <(printf '%s\n' "$CARGO_ENCODED_RUSTFLAGS")
+[[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" || -z "${RUSTFLAGS:-}" ]] || read -ra rustflags < <(printf '%s\n' "$RUSTFLAGS")
 rustflags+=("--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$repo_root=/cmux")
 CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; printf '%s' "${rustflags[*]}")"
 export CARGO_ENCODED_RUSTFLAGS
@@ -215,14 +215,11 @@ done
 restore_lock
 trap - EXIT HUP INT TERM
 
-# Bindings come from the host library (uniffi library mode). A simulator-only build reads the
-# simulator slice's static library instead (see --simulator-only above): no host library build.
-if [[ "$simulator_only" == 1 ]]; then
-  bindgen_library="$target_dir/aarch64-apple-ios-sim/release/$lib"
-else
-  SDKROOT="$(sdk_for host)" cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib
-  bindgen_library="$target_dir/release/libcmux_mobile_link_ffi.dylib"
-fi
+# Bindings come from the simulator slice's static library (uniffi library mode reads
+# byte-identical metadata from it as from the host dylib, and both full and --simulator-only
+# builds already produce the simulator slice right above), avoiding a redundant ~5 min host
+# library build before uniffi-bindgen compiles with --features bindgen.
+bindgen_library="$target_dir/aarch64-apple-ios-sim/release/$lib"
 gen="$(mktemp -d)"
 trap 'rm -rf "$gen"' EXIT
 SDKROOT="$(sdk_for host)" cargo run --release -j "$jobs" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
@@ -230,7 +227,11 @@ SDKROOT="$(sdk_for host)" cargo run --release -j "$jobs" -p cmux-mobile-link-ffi
 
 sources="$cmux_mobile_dir/CmuxMobileKit/Sources/CmuxMobileLinkFFI"
 mkdir -p "$sources"
-cp "$gen/CmuxMobileLinkFFI.swift" "$sources/CmuxMobileLinkFFI.swift"
+if [[ ! -f "$sources/CmuxMobileLinkFFI.swift" || -L "$sources/CmuxMobileLinkFFI.swift" ]] \
+  || ! cmp -s "$gen/CmuxMobileLinkFFI.swift" "$sources/CmuxMobileLinkFFI.swift"; then
+  cp "$gen/CmuxMobileLinkFFI.swift" "$sources/CmuxMobileLinkFFI.swift.tmp.$$"
+  mv -f "$sources/CmuxMobileLinkFFI.swift.tmp.$$" "$sources/CmuxMobileLinkFFI.swift"
+fi
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/cmux-mobile-link-ffi/Cargo.toml | head -1)"
 frameworks="$cmux_mobile_dir/CmuxMobileKit/Frameworks"
