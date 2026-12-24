@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "cmux-next-ios/scripts/list_bench_animation_check.py"
 
 
-def run(old: dict[str, float | None], metal: dict[str, float | None]) -> subprocess.CompletedProcess[str]:
+def run(old: dict[str, float | None], metal: dict[str, float | None],
+        host: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as tmp:
         paths = []
         for name, phases in (("old", old), ("metal", metal)):
@@ -27,7 +28,10 @@ def run(old: dict[str, float | None], metal: dict[str, float | None]) -> subproc
             lines = [json.dumps({"phase": "open", "counters": {}})]
             for phase, frames in phases.items():
                 counters = {} if frames is None else {"n.animatingFrames": frames}
-                lines.append(json.dumps({"phase": phase, "counters": counters}))
+                record: dict[str, object] = {"phase": phase, "counters": counters}
+                if host is not None:
+                    record["host"] = host
+                lines.append(json.dumps(record))
             path.write_text("\n".join(lines) + "\n")
             paths.append(str(path))
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *paths], capture_output=True, text=True, timeout=30)
@@ -58,6 +62,17 @@ class ListBenchAnimationCheckTests(unittest.TestCase):
 
     def test_a_run_without_the_counter_is_missing(self) -> None:
         self.assertEqual(run({"collapse": None}, {"collapse": 50}).returncode, 2)
+
+    def test_a_counting_build_that_never_animated_reads_zero(self) -> None:
+        # The app writes the counter at its first animating tick; a build that counts records host.reduceMotion.
+        # Reduce Motion on, neither list animated: at c761c8b7 every pair read MISSING (exit 2).
+        host = {"reduceMotion": "on"}
+        result = run({"collapse": None, "pin": None}, {"collapse": None, "pin": None}, host=host)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("collapse old 0 metal 0 ratio - ok", result.stdout)
+        # And one list still while the other animated is refused, not missing.
+        refused = run({"collapse": 60}, {"collapse": None}, host={"reduceMotion": "off"})
+        self.assertEqual(refused.returncode, 1, refused.stdout)
 
 
 if __name__ == "__main__":

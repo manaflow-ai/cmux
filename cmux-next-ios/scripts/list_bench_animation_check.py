@@ -11,6 +11,11 @@ animating list, and the bench compared the two as if alike.
 
 Prints one line a phase (`phase old N metal N ratio R ok|REFUSED`) and exits 1 when any phase is refused, 2 when a
 phase lacks the counter (a build without it).
+
+The app writes the counter at its first animating tick, so a build that counts leaves it out of a phase that never
+animated. Such a build also records `host.reduceMotion` (both came in f612ce69): a record with that and no counter
+counted 0 ticks. Read as missing, a Reduce Motion pass where neither list animated (the r9 pass at c761c8b7) gave
+exit 2 for every pair.
 """
 from __future__ import annotations
 
@@ -33,7 +38,8 @@ def animating(path: Path) -> dict[str, float | None]:
             continue
         phase = record.get("phase")
         if phase in ANIMATED:
-            out[phase] = record.get("counters", {}).get("n.animatingFrames")
+            counted = "reduceMotion" in (record.get("host") or {})
+            out[phase] = record.get("counters", {}).get("n.animatingFrames", 0 if counted else None)
     return out
 
 
