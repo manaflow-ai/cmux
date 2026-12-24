@@ -1,6 +1,10 @@
 #if os(iOS)
 import CmuxAgentBrands
 import CmuxMobileAgentChat
+#if DEBUG
+import CmuxMobileChief
+import CmuxMobileModel
+#endif
 import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileNotifications
@@ -22,6 +26,24 @@ struct CloudChatsScreen: View {
     /// No Mac to read Cloud chats through: the state offers Connect a Mac, not Retry.
     @State private var needsMac = false
     @State private var refresh = 0
+
+    #if DEBUG
+    private struct Lookup: Hashable {
+        let account: String
+        let team: String
+        let refresh: Int
+    }
+
+    private var lookup: Lookup? {
+        guard CloudGate.enabled, attention == nil,
+              shell.auth.isSignedIn, let account = shell.auth.user?.id,
+              account == ChiefSources.shared.activeUserID,
+              let team = shell.store.activeTeam, !team.isPersonalSpace else { return nil }
+        return Lookup(account: account, team: team.id, refresh: refresh)
+    }
+
+    @State private var discovered: Lookup?
+    #endif
 
     private var macID: String {
         selectedMac.isEmpty ? shell.live?.focusedMacID ?? shell.store.activeTeam?.macs.first?.id ?? "" : selectedMac
@@ -48,6 +70,12 @@ struct CloudChatsScreen: View {
                         ForEach(macs) { mac in Text(mac.name).tag(mac.id) }
                     }
                 }
+                #if DEBUG
+                if let lookup, discovered == lookup {
+                    Label(ChiefSources.developmentHomeStatus, systemImage: "house")
+                        .accessibilityIdentifier("cloud.home.commandOnly")
+                }
+                #endif
                 if loading {
                     CmuxSpinner(label: Text("Loading Cloud chats…"))
                 } else if needsMac {
@@ -71,6 +99,15 @@ struct CloudChatsScreen: View {
                     }
                 }
             }
+            #if DEBUG
+            .task(id: lookup) {
+                discovered = nil
+                guard let request = lookup else { return }
+                let home = try? await ChiefSources.shared.discoverDevelopmentHome(stackTeamID: request.team)
+                guard !Task.isCancelled, request == lookup, home != nil else { return }
+                discovered = request
+            }
+            #endif
             .navigationTitle("Cloud chats")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

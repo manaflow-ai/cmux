@@ -533,6 +533,11 @@ public final class ChiefSources {
     }
 
     #if DEBUG
+    package static var developmentHomeStatus: String {
+        String(localized: "mobile.chief.developmentHome.status",
+               defaultValue: "Development Home found. Only commands are supported.", bundle: .module)
+    }
+
     /// A signed-in device can read this identity without a paired Mac.
     /// It confers no terminal, machine or conversation attachment.
     package struct DevelopmentHome: Equatable, Sendable {
@@ -543,7 +548,41 @@ public final class ChiefSources {
     /// An explicit lookup for the selected shared team. Do not acquire consent,
     /// start a machine, or fall through to another account when it fails.
     package func discoverDevelopmentHome(stackTeamID: String) async throws -> DevelopmentHome? {
-        nil
+        guard CloudGate.enabled, let http, let space = http.buildSpace.space,
+              CloudBackendOverride.allowed(http.base.absoluteString) != nil,
+              !stackTeamID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let team = cloudTeamID(stackTeamID: stackTeamID), let user = cloudUserID else { return nil }
+        let current = generation
+        try Task.checkCancellation()
+        let reply = try await http.send("GET", "/v1/cloud/v2/v1/cloud-v3/home", team: team)
+        try Task.checkCancellation()
+        guard current == generation, user == cloudUserID, team == cloudTeamID(stackTeamID: stackTeamID),
+              self.http?.buildSpace == http.buildSpace, self.http?.base == http.base else { throw CancellationError() }
+        if reply.status == 404 { return nil }
+        guard reply.status == 200 else {
+            throw AccountCloud.Failure.refused(status: reply.status, code: "http_\(reply.status)", message: "")
+        }
+        struct Discovery: Decodable {
+            struct Home: Decodable {
+                let homeId: String
+                let homeEpoch: Int
+            }
+            struct Access: Decodable {
+                let kind: String
+                let mode: String
+                let team: String
+                let user: String
+                let space: String
+            }
+            let home: Home
+            let homeAccess: Access?
+        }
+        let data = try JSONDecoder().decode(Discovery.self, from: reply.body)
+        guard let access = data.homeAccess else { return nil }
+        guard access.kind == "dedicated-development-home-v1", access.mode == "command_only",
+              access.team == team, access.user == user, access.space == space.headerValue,
+              !data.home.homeId.isEmpty, data.home.homeEpoch > 0 else { throw AccountCloud.Failure.badReply }
+        return DevelopmentHome(homeID: data.home.homeId, epoch: data.home.homeEpoch)
     }
     #endif
 
