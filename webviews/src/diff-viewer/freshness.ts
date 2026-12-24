@@ -8,6 +8,7 @@
 // timer while that host's machine answers, and each time the reader comes back it asks one time
 // more and reloads the diff (FINGERPRINT_UNSUPPORTED).
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../ui/visibleInterval";
 import { useSyncedRef } from "./useSyncedRef";
 import type { DiffSource } from "../diff/generated/protocol";
 import { isPageError, type PageClient } from "../pages/shared/pageClient";
@@ -129,8 +130,7 @@ export function useDiffFreshness(
   const retry = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (retryEvery === undefined || !read) return;
-    const timer = setInterval(() => retry.current?.(), retryEvery);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => retry.current?.(), retryEvery, { runOnResume: false });
   }, [retryEvery, read]);
   useEffect(() => {
     let first = precomputedKey !== undefined && consumed.current !== precomputedKey;
@@ -142,7 +142,7 @@ export function useDiffFreshness(
     let busy = false;
     let timer: ReturnType<typeof setInterval> | undefined;
     const check = async (returning: boolean) => {
-      if (busy || document.visibilityState === "hidden") return;
+      if (busy || isPageHidden()) return;
       // An older session host is asked again only when the reader comes back.
       if (unsupported.current && !returning) return;
       busy = true;
@@ -218,7 +218,7 @@ export function useDiffFreshness(
     const schedule = (focused: boolean) => {
       clearInterval(timer);
       timer = undefined;
-      if (unsupported.current || document.visibilityState === "hidden") return;
+      if (unsupported.current || isPageHidden()) return;
       timer = setInterval(() => void check(false), focused ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
     };
     schedule(document.hasFocus());
@@ -233,8 +233,9 @@ export function useDiffFreshness(
       setRetryEvery((every) => (every === undefined ? undefined : UNFOCUSED_FRESHNESS_INTERVAL));
     };
     const visible = () => {
+      const hidden = isPageHidden();
       schedule(document.hasFocus());
-      if (document.visibilityState === "visible") void check(true);
+      if (!hidden) void check(true);
       else {
         away.current = true;
         // A hidden page wakes nothing (a late machine error starts no timer in it); the return
@@ -245,6 +246,7 @@ export function useDiffFreshness(
     window.addEventListener("focus", back);
     window.addEventListener("blur", blur);
     document.addEventListener("visibilitychange", visible);
+    const stopHiddenAttr = onPageVisibilityChange(() => visible());
     return () => {
       current = false;
       retry.current = undefined;
@@ -252,6 +254,7 @@ export function useDiffFreshness(
       window.removeEventListener("focus", back);
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visible);
+      stopHiddenAttr();
     };
   }, [read, generation, latest, precomputedFingerprint, precomputedKey, reconcileFailed]);
   return stale?.generation === generation && stale.read === read;

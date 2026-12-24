@@ -193,32 +193,53 @@ hash_file_or_absent() {
   fi
 }
 
+# Single-process key digest: replaces env|awk|sort + 6x shasum+awk forks per target
+# with one python3 -I call (byte-identical SHA-256 key so warm caches stay valid).
 native_static_libs_key() {
-  local target="$1" static_lib="$2"
-  local rustc_ver profile_env lock_sha toml_sha build_rs_sha toolchain_sha lib_sha
+  local target="$1" static_lib="$2" rustc_ver
   rustc_ver="$(cd "$crate_dir" && rustc --version --verbose 2>/dev/null || rustc --version 2>/dev/null || printf 'unknown\n')"
-  profile_env="$(env | LC_ALL=C awk '/^CARGO_PROFILE_RELEASE_/' | LC_ALL=C sort)"
-  lock_sha="$(hash_file_or_absent "$crate_dir/Cargo.lock")"
-  toml_sha="$(hash_file_or_absent "$crate_dir/Cargo.toml")"
-  build_rs_sha="$(hash_file_or_absent "$crate_dir/build.rs")"
-  toolchain_sha="$(hash_file_or_absent "$repo_root/cmux-tui/rust-toolchain.toml")"
-  lib_sha="$(hash_file_or_absent "$static_lib")"
-  printf 'v1\ntarget=%s\nprofile=release\nlto=%s\nprofile_env=%s\nfeatures=%s\ndeployment_target=%s\nrustflags=%s\nencoded_rustflags=%s\ncargo_build_rustflags=%s\nlibsqlite3_flags=%s\nrustc=%s\ntoolchain=%s\ncargo_lock=%s\ncargo_toml=%s\nbuild_rs=%s\nstatic_lib=%s\n' \
-    "$target" \
-    "$lto" \
-    "$profile_env" \
-    "${CMUX_APP_FFI_FEATURES:-}" \
-    "${MACOSX_DEPLOYMENT_TARGET:-}" \
-    "${RUSTFLAGS:-}" \
-    "${CARGO_ENCODED_RUSTFLAGS:-}" \
-    "${CARGO_BUILD_RUSTFLAGS:-}" \
-    "${LIBSQLITE3_FLAGS:-}" \
-    "$rustc_ver" \
-    "$toolchain_sha" \
-    "$lock_sha" \
-    "$toml_sha" \
-    "$build_rs_sha" \
-    "$lib_sha" | sha256_stdin
+  python3 -I - "$target" "$lto" "$rustc_ver" "$crate_dir" "$repo_root/cmux-tui/rust-toolchain.toml" "$static_lib" <<'PY'
+import hashlib
+import os
+import sys
+
+target, lto, rustc_ver, crate_dir, toolchain_path, static_lib = sys.argv[1:7]
+
+
+def sha_or_absent(path: str) -> str:
+    if not os.path.isfile(path):
+        return "absent"
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+profile_env = "\n".join(
+    f"{k}={v}" for k, v in sorted(os.environ.items()) if k.startswith("CARGO_PROFILE_RELEASE_")
+)
+payload = (
+    f"v1\n"
+    f"target={target}\n"
+    f"profile=release\n"
+    f"lto={lto}\n"
+    f"profile_env={profile_env}\n"
+    f"features={os.environ.get('CMUX_APP_FFI_FEATURES', '')}\n"
+    f"deployment_target={os.environ.get('MACOSX_DEPLOYMENT_TARGET', '')}\n"
+    f"rustflags={os.environ.get('RUSTFLAGS', '')}\n"
+    f"encoded_rustflags={os.environ.get('CARGO_ENCODED_RUSTFLAGS', '')}\n"
+    f"cargo_build_rustflags={os.environ.get('CARGO_BUILD_RUSTFLAGS', '')}\n"
+    f"libsqlite3_flags={os.environ.get('LIBSQLITE3_FLAGS', '')}\n"
+    f"rustc={rustc_ver}\n"
+    f"toolchain={sha_or_absent(toolchain_path)}\n"
+    f"cargo_lock={sha_or_absent(os.path.join(crate_dir, 'Cargo.lock'))}\n"
+    f"cargo_toml={sha_or_absent(os.path.join(crate_dir, 'Cargo.toml'))}\n"
+    f"build_rs={sha_or_absent(os.path.join(crate_dir, 'build.rs'))}\n"
+    f"static_lib={sha_or_absent(static_lib)}\n"
+)
+print(hashlib.sha256(payload.encode("utf-8", "surrogateescape")).hexdigest())
+PY
 }
 
 read_native_static_libs_cache() {
@@ -380,8 +401,9 @@ for target in "${targets[@]}"; do
   dylibs+=("$out_root/slices/$target.dylib")
 done
 if ((${#dylibs[@]} == 1)); then
-  cp -f "${dylibs[0]}" "$lib"
-  cp -f "${libs[0]}" "$out_root/macos/$lib_name"
+  rm -f "$lib" "$out_root/macos/$lib_name"
+  cp -c "${dylibs[0]}" "$lib" 2>/dev/null || cp -f "${dylibs[0]}" "$lib"
+  cp -c "${libs[0]}" "$out_root/macos/$lib_name" 2>/dev/null || cp -f "${libs[0]}" "$out_root/macos/$lib_name"
 else
   lipo -create "${dylibs[@]}" -output "$lib"
   lipo -create "${libs[@]}" -output "$out_root/macos/$lib_name"

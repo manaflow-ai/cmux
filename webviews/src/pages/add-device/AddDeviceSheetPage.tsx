@@ -8,6 +8,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
 
@@ -125,13 +126,11 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
   useEffect(() => {
     if (showingExpiry === null) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
+    return startVisibleInterval(() => {
       const now = Date.now();
       setNowMs(now);
       if (now >= showingExpiry) void refresh();
     }, 1000);
-    return () => window.clearInterval(id);
   }, [showingExpiry, refresh]);
 
   // Focus pairing code input when navigating to Enter a pairing code.

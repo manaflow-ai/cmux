@@ -453,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.terminalTheme.follow(settings)
         services.themes.start()
         services.themes.followChromeTheme(settings)
-        services.remoteLocalhost.follow(settings)
+        services.remoteLocalhost.follow { let s = settings.snapshot.remoteLocalhost; return .init(enabled: s.enabled, workspaceOverrides: s.workspaceOverrides) }
         services.bookmarks.follow(settings)
         services.apps.start()
         Task {
