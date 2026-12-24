@@ -17,7 +17,7 @@ use super::config::HandConfig;
 use super::requests::{Ctx, handle};
 use super::{HandError, pair};
 use anyhow::Result;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -264,48 +264,58 @@ enum IncomingAction {
     End(Ended),
 }
 
-/// Processes one incoming websocket item before acting on a suspend jump so buffered approval
-/// answers still reach `on_frame` and `CLOSE_REVOKED` is never masked by `Ended::Resumed`.
-fn handle_ws_message(
-    cfg: &Arc<HandConfig>,
-    agents: &Agents,
-    out_tx: &mpsc::Sender<Value>,
-    approvals: &Approvals,
-    last_pong: &mut tokio::time::Instant,
-    msg: Option<Result<Ws, tokio_tungstenite::tungstenite::Error>>,
-    resumed: bool,
-) -> IncomingAction {
-    let fail = |why: String| {
-        IncomingAction::End(if resumed { Ended::Resumed } else { Ended::Failed(why) })
-    };
-    let finish =
-        if resumed { IncomingAction::End(Ended::Resumed) } else { IncomingAction::Continue };
-    match msg {
-        None => fail("socket closed".into()),
-        Some(Err(e)) => fail(e.to_string()),
-        Some(Ok(Ws::Close(c))) => {
-            let code = c.as_ref().map(|c| u16::from(c.code)).unwrap_or(1000);
-            if CLOSE_REVOKED.contains(&code) {
-                IncomingAction::End(Ended::Revoked(code))
-            } else {
-                fail(format!("closed {code}"))
+struct IncomingCtx<'a> {
+    cfg: &'a Arc<HandConfig>,
+    agents: &'a Agents,
+    out_tx: &'a mpsc::Sender<Value>,
+    approvals: &'a Approvals,
+}
+
+impl IncomingCtx<'_> {
+    fn handle(
+        &self,
+        last_pong: &mut tokio::time::Instant,
+        msg: Option<Result<Ws, tokio_tungstenite::tungstenite::Error>>,
+    ) -> IncomingAction {
+        match msg {
+            None => IncomingAction::End(Ended::Failed("socket closed".into())),
+            Some(Err(e)) => IncomingAction::End(Ended::Failed(e.to_string())),
+            Some(Ok(Ws::Close(c))) => {
+                let code = c.as_ref().map(|c| u16::from(c.code)).unwrap_or(1000);
+                if CLOSE_REVOKED.contains(&code) {
+                    IncomingAction::End(Ended::Revoked(code))
+                } else {
+                    IncomingAction::End(Ended::Failed(format!("closed {code}")))
+                }
+            }
+            Some(Ok(Ws::Ping(p))) => IncomingAction::Reply(Ws::Pong(p)),
+            Some(Ok(Ws::Text(t))) => {
+                *last_pong = tokio::time::Instant::now();
+                if t.as_str() != "pong" {
+                    on_frame(self.cfg, self.agents, self.out_tx, self.approvals, t.as_str());
+                }
+                IncomingAction::Continue
+            }
+            Some(Ok(_)) => IncomingAction::Continue,
+        }
+    }
+
+    /// Drains already-ready incoming frames before reconnecting on wake so buffered approvals
+    /// behind another frame (or when another `select!` branch won) still reach `on_frame` and
+    /// `CLOSE_REVOKED` is never masked as `Ended::Resumed`.
+    fn drain_ready<S>(&self, source: &mut S, last_pong: &mut tokio::time::Instant) -> Ended
+    where
+        S: futures_util::Stream<Item = Result<Ws, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
+        for _ in 0..256 {
+            let Some(msg) = source.next().now_or_never() else { break };
+            match self.handle(last_pong, msg) {
+                IncomingAction::Continue | IncomingAction::Reply(_) => {}
+                IncomingAction::End(Ended::Revoked(code)) => return Ended::Revoked(code),
+                IncomingAction::End(_) => break,
             }
         }
-        Some(Ok(Ws::Ping(p))) => {
-            if resumed {
-                finish
-            } else {
-                IncomingAction::Reply(Ws::Pong(p))
-            }
-        }
-        Some(Ok(Ws::Text(t))) => {
-            *last_pong = tokio::time::Instant::now();
-            if t.as_str() != "pong" {
-                on_frame(cfg, agents, out_tx, approvals, t.as_str());
-            }
-            finish
-        }
-        Some(Ok(_)) => finish,
+        Ended::Resumed
     }
 }
 
@@ -374,11 +384,12 @@ async fn serve(
     // Monotonic-vs-wall-clock sleep detection checked on keepalive, I/O, and kernel network
     // change events (`cmux-netwatch`), eliminating the unconditional 2 s suspend-polling timer.
     let mut sleep_watch = crate::peer_link::SleepWatch::now();
+    let incoming = IncomingCtx { cfg, agents, out_tx, approvals };
     loop {
         tokio::select! {
             () = crate::peer::network::changed(network) => {
                 if suspend_jumped(&mut sleep_watch) {
-                    return Err(Ended::Resumed);
+                    return Err(incoming.drain_ready(&mut source, &mut last_pong));
                 }
                 keepalive.reset();
                 if let Err(e) = sink.send(Ws::Text("ping".into())).await {
@@ -387,7 +398,7 @@ async fn serve(
             }
             _ = keepalive.tick() => {
                 if suspend_jumped(&mut sleep_watch) {
-                    return Err(Ended::Resumed);
+                    return Err(incoming.drain_ready(&mut source, &mut last_pong));
                 }
                 if last_pong.elapsed() > KEEPALIVE_DEAD {
                     return Err(Ended::Failed("no keepalive answer".into()));
@@ -400,7 +411,7 @@ async fn serve(
                 let Some(frame) = frame else { return Ok(()) };
                 if suspend_jumped(&mut sleep_watch) {
                     stash_reply(&mut outbox.pending, frame);
-                    return Err(Ended::Resumed);
+                    return Err(incoming.drain_ready(&mut source, &mut last_pong));
                 }
                 if let Err(e) = sink.send(Ws::Text(frame.to_string().into())).await {
                     // Keep the frame for the next connection when it is an answer.
@@ -410,12 +421,17 @@ async fn serve(
             }
             msg = source.next() => {
                 let resumed = suspend_jumped(&mut sleep_watch);
-                match handle_ws_message(cfg, agents, out_tx, approvals, &mut last_pong, msg, resumed) {
+                match incoming.handle(&mut last_pong, msg) {
+                    IncomingAction::End(Ended::Revoked(code)) => return Err(Ended::Revoked(code)),
+                    IncomingAction::End(_) if resumed => return Err(Ended::Resumed),
+                    IncomingAction::End(ended) => return Err(ended),
+                    IncomingAction::Continue | IncomingAction::Reply(_) if resumed => {
+                        return Err(incoming.drain_ready(&mut source, &mut last_pong));
+                    }
                     IncomingAction::Continue => {}
                     IncomingAction::Reply(frame) => {
                         let _ = sink.send(frame).await;
                     }
-                    IncomingAction::End(ended) => return Err(ended),
                 }
             }
         }

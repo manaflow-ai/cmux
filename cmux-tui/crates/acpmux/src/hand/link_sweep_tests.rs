@@ -99,10 +99,10 @@ fn stash_reply_preserves_res_and_approve_and_ignores_events() {
     assert_eq!(pending, Some(approve));
 }
 
-/// A buffered `approval` frame read right after a suspend jump still reaches its waiter before
-/// `serve` reconnects with `Ended::Resumed`.
+/// Draining ready incoming frames on wake delivers a buffered `approval` even when preceded by
+/// a `pong` (or when another `select!` branch detected the suspend jump), then returns `Resumed`.
 #[test]
-fn incoming_approval_is_dispatched_before_resume_reconnect() {
+fn drain_ready_incoming_dispatches_approval_behind_pong_before_resume() {
     let cfg = test_hand_config();
     let agents = Agents::default();
     let (out_tx, _out_rx) = mpsc::channel(1);
@@ -111,24 +111,21 @@ fn incoming_approval_is_dispatched_before_resume_reconnect() {
     approvals.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert("a1".into(), tx);
     let mut last_pong = tokio::time::Instant::now();
 
-    let frame = Ws::Text(json!({ "t": "approval", "id": "a1", "allow": true }).to_string().into());
-    let action = handle_ws_message(
-        &cfg,
-        &agents,
-        &out_tx,
-        &approvals,
-        &mut last_pong,
-        Some(Ok(frame)),
-        true,
-    );
-    assert!(matches!(action, IncomingAction::End(Ended::Resumed)));
+    let approval =
+        Ws::Text(json!({ "t": "approval", "id": "a1", "allow": true }).to_string().into());
+    let mut source = futures_util::stream::iter([Ok(Ws::Text("pong".into())), Ok(approval)])
+        .chain(futures_util::stream::pending());
+    let incoming =
+        IncomingCtx { cfg: &cfg, agents: &agents, out_tx: &out_tx, approvals: &approvals };
+    let ended = incoming.drain_ready(&mut source, &mut last_pong);
+    assert!(matches!(ended, Ended::Resumed));
     assert_eq!(rx.try_recv(), Ok(true), "buffered approval must reach waiter before reconnect");
 }
 
-/// A revoked close frame (`4401`/`4403`) read right after a suspend jump still returns
-/// `Ended::Revoked` rather than being masked as `Ended::Resumed`.
+/// Draining ready incoming frames on wake preserves a buffered `CLOSE_REVOKED` (`4401`/`4403`)
+/// behind an earlier frame rather than masking it as `Ended::Resumed`.
 #[test]
-fn revoked_close_is_not_masked_by_resume() {
+fn drain_ready_incoming_honors_revoked_close_behind_pong() {
     use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
     let cfg = test_hand_config();
@@ -138,14 +135,9 @@ fn revoked_close_is_not_masked_by_resume() {
     let mut last_pong = tokio::time::Instant::now();
 
     let close = Ws::Close(Some(CloseFrame { code: 4401.into(), reason: "revoked".into() }));
-    let action = handle_ws_message(
-        &cfg,
-        &agents,
-        &out_tx,
-        &approvals,
-        &mut last_pong,
-        Some(Ok(close)),
-        true,
-    );
-    assert!(matches!(action, IncomingAction::End(Ended::Revoked(4401))));
+    let mut source = futures_util::stream::iter([Ok(Ws::Text("pong".into())), Ok(close)]);
+    let incoming =
+        IncomingCtx { cfg: &cfg, agents: &agents, out_tx: &out_tx, approvals: &approvals };
+    let ended = incoming.drain_ready(&mut source, &mut last_pong);
+    assert!(matches!(ended, Ended::Revoked(4401)));
 }
