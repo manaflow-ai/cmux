@@ -33,6 +33,7 @@ enum Who {
     ProvenCaller,
     UnprovenCaller,
     DeclaredAgent,
+    OwnerTerminal,
     Bare,
     Person,
 }
@@ -66,6 +67,11 @@ impl Rpc {
                 crate::cli_caller::declare(&mut mux, |k| {
                     (k == "ACPMUX_SESSION_ID").then(|| SESSION.to_owned())
                 });
+                hello["_meta"] = json!({"acpmux": mux});
+            }
+            Who::OwnerTerminal => {
+                let mut mux = serde_json::Map::new();
+                crate::cli_caller::declare(&mut mux, |_| None);
                 hello["_meta"] = json!({"acpmux": mux});
             }
             Who::Bare | Who::Person => {}
@@ -696,17 +702,19 @@ async fn chatgpt_browser_and_claude_token_add_refuse_agent_side() {
                 "{m}: {reply}"
             );
         }
-        let mut unproved_app = Rpc::connect_origin(&hub, Origin::LocalApp, &Who::Bare).await;
-        let reply = unproved_app.call(m, json!({})).await;
-        assert_eq!(
-            reply["error"]["data"]["reason"],
-            crate::hub::person::REASON,
-            "{m} on unproved LocalApp: {reply}"
-        );
+        for origin in [Origin::LocalApp, Origin::Web, Origin::Peer] {
+            let mut remote = Rpc::connect_origin(&hub, origin, &Who::Bare).await;
+            let reply = remote.call(m, json!({})).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m} on {origin:?}: {reply}"
+            );
+        }
     }
 
-    // Both the proved person and a bare local owner-terminal CLI pass the gate.
-    for who in [Who::Person, Who::Bare] {
+    // The proved person, a declared owner-terminal CLI, and a bare local client pass the gate.
+    for who in [Who::Person, Who::OwnerTerminal, Who::Bare] {
         let mut rpc = Rpc::connect(&hub, &who).await;
         let begin =
             rpc.call(method::MUX_CONNECTIONS_CHATGPT_BEGIN, json!({"id": "no-such-route"})).await;
