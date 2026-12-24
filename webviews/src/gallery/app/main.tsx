@@ -5,8 +5,8 @@
 // I open it'". So this page loads one gallery entry (the app.window scenes) and one stage frame
 // (frame.html, `source` pinned to that file), never the shell's registry of every entry; the chrome
 // around the pane is static DOM. The choices live in the query, so a link reopens the same window.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import metrics from "virtual:cmux-gallery/metrics";
 import themes from "virtual:cmux-gallery/themes";

@@ -1,6 +1,6 @@
 // l10n-allow-file: development workbench labels, not shipped UI.
-import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { SCENARIOS, scenarioFrame, type Scenario } from "./scenarios";
 import "./overview.css";
 

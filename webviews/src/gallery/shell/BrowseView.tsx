@@ -2,8 +2,8 @@
 // used by the entry view and matrix runner. It is intentionally a view of the registry rather
 // than a second set of synthetic thumbnails, so a card is useful for both visual scanning and
 // opening the exact entry/variant that produced it.
-import { useEffect, useMemo, useState } from "react";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { useEffect, useMemo, useState } from "react";
 import type { GalleryEnv } from "../env";
 import type { GalleryEntry } from "../format";
 import {

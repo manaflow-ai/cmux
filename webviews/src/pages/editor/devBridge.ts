@@ -37,6 +37,7 @@ type Envelope = {
 
 // The file the page shows: the `?file=` it opened with, then each file it opens.
 let file = new URLSearchParams(location.search).get("file") ?? "";
+const MAX_DEV_STREAMS = 256;
 const streams = new Map<string, number>();
 const seqs = new Map<number, number>();
 const handlers = new Map<number, (value: unknown) => void>();
@@ -61,6 +62,10 @@ function emit(stream: string, data: unknown): boolean {
   const sub = streams.get(stream);
   if (sub === undefined) return false;
   const seq = (seqs.get(sub) ?? 0) + 1;
+  if (!seqs.has(sub) && seqs.size >= MAX_DEV_STREAMS) {
+    const oldestSub = seqs.keys().next().value;
+    if (oldestSub !== undefined) seqs.delete(oldestSub);
+  }
   seqs.set(sub, seq);
   receive({ t: "ev", sub, seq, data });
   return true;
@@ -92,11 +97,33 @@ async function postMessage(message: Envelope): Promise<unknown> {
     return null;
   }
   if (message.t === "sub" && message.stream) {
+    const prevSub = streams.get(message.stream);
+    if (prevSub !== undefined) {
+      streams.delete(message.stream);
+      seqs.delete(prevSub);
+    } else if (streams.size >= MAX_DEV_STREAMS) {
+      const oldest = streams.entries().next().value;
+      if (oldest !== undefined) {
+        streams.delete(oldest[0]);
+        seqs.delete(oldest[1]);
+      }
+    }
     const sub = nextSub++;
     streams.set(message.stream, sub);
     return { t: "ok", id: message.id, value: { sub } };
   }
-  if (message.t === "unsub") return null;
+  if (message.t === "unsub") {
+    if (typeof message.sub === "number") {
+      seqs.delete(message.sub);
+      for (const [name, id] of streams) {
+        if (id === message.sub) {
+          streams.delete(name);
+          break;
+        }
+      }
+    }
+    return null;
+  }
   if (message.t !== "call" || !message.op) return null;
   if (message.op === EDITOR_CHOOSE_FILE_OP) {
     const start = (message.params as { start?: unknown } | undefined)?.start;

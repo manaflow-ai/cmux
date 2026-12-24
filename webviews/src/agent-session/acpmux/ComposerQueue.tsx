@@ -45,6 +45,7 @@
 // (composerStates.css), so the chat above moves one row at most, and scrolls freely: a scroll rests
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
+import { createSharedResizeObserver, observeElementResize } from "../../ui/sharedResizeObserver";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
@@ -58,12 +59,6 @@ import { withoutAttachedFileNotes, type ComposerAttachment } from "./attachments
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
-import {
-  createSharedResizeObserver,
-  hasResizeObserver,
-  observeElementResize,
-  type SharedResizeObserverHandle,
-} from "../../ui/sharedResizeObserver";
 import { playSendMorph } from "./conversation/sendMorph";
 
 import { lacksImageBytes, ownQueue, queuedPromptRestore } from "./conversation/queuedMessages";
@@ -723,7 +718,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   }, [queue, editing, onLost]);
   // Whole rows only: fit the list height after every draw, on width change, and on row height change
   // (prompt opened fully, images read).
-  const watched = useRef<{ list: HTMLElement; stopList: () => void; rows: SharedResizeObserverHandle }>(undefined);
+  const watched = useRef<{
+    list: HTMLElement;
+    stopList: () => void;
+    onRowResize: () => void;
+    rows: Map<Element, () => void>;
+  }>(undefined);
   const fitReadyFrame = useRef<number | undefined>(undefined);
   const wasOpen = useRef(unfolded);
   // Prompts drawn last: one arriving or leaving (send behind the turn, acpmux taking the next)
@@ -768,24 +768,32 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     wasOpen.current = unfolded;
     if (watched.current?.list !== current) {
       watched.current?.stopList();
-      watched.current?.rows.disconnect();
+      if (watched.current) for (const stop of watched.current.rows.values()) stop();
       watched.current = undefined;
-      if (current && hasResizeObserver(current)) {
+      if (current) {
         let width = current.clientWidth;
         const stopList = observeElementResize(current, () => {
           if (current.clientWidth === width) return;
           width = current.clientWidth;
           fit(current);
         });
-        const rows = createSharedResizeObserver(() => fit(current));
-        watched.current = { list: current, stopList, rows };
+        const onRowResize = () => fit(current);
+        watched.current = { list: current, stopList, onRowResize, rows: new Map() };
       }
     }
     // Rows drawn now; a gone row stops being watched with its element.
-    const rows = watched.current?.rows;
-    if (rows && current) {
-      rows.disconnect();
-      for (const row of current.querySelectorAll(":scope > .acpmux-queued")) rows.observe(row);
+    const watch = watched.current;
+    if (watch && current) {
+      const nextRows = new Set<Element>(current.querySelectorAll(":scope > .acpmux-queued"));
+      for (const [row, stop] of watch.rows) {
+        if (!nextRows.has(row)) {
+          stop();
+          watch.rows.delete(row);
+        }
+      }
+      for (const row of nextRows) {
+        if (!watch.rows.has(row)) watch.rows.set(row, observeElementResize(row, watch.onRowResize));
+      }
     }
   }, [
     queue,
@@ -809,7 +817,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (fitReadyFrame.current !== undefined && document) cancelFitFrame(document, fitReadyFrame.current);
       fitReadyFrame.current = undefined;
       watched.current?.stopList();
-      watched.current?.rows.disconnect();
+      if (watched.current) {
+        for (const stop of watched.current.rows.values()) stop();
+        watched.current.rows.clear();
+      }
     },
     [],
   );

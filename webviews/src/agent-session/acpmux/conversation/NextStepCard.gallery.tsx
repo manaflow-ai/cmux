@@ -8,8 +8,8 @@
 // The customize variants are RFD 0150's live-customize card (a wrap-up's typed `{label, run}` answer,
 // customizeRun.ts): Try it on, then Keep, Revert and Share, and each thing Share can say. They drive the
 // real card through its clicks against a stand-in daemon (`setCustomizeRunner`) and clipboard.
-import React, { useLayoutEffect, useRef } from "react";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import React, { useLayoutEffect, useRef } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { nextStepCardHeight } from "../permissions/cardHeight";

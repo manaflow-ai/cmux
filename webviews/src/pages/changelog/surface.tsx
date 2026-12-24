@@ -5,10 +5,10 @@
 // `cmux.changelog.surface.changes` (UpdateHighlights, or null while there is nothing to show). The
 // Updated card also reads the notes of every build the update spans (`cmux.changelog.list` and
 // `get`, the page's own ChangelogStore), so it sums up skipped nightlies too.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
-import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { routeChipHost } from "./ChangePullRequest";
 import { CARD_SCROLL_ATTRIBUTE, SCROLLER_FADE_ATTRIBUTE } from "../../scrollers";
 import { NATIVE_GLASS_ATTRIBUTE } from "../../ui/glass/glassState";
@@ -244,12 +244,23 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     reported = key;
     call(SurfaceOps.size, { height, width });
   };
-  const sizer = createSharedResizeObserver(report);
-  sizer.observe(root);
+  const observed = new Map<Element, () => void>();
+  const observeEl = (el: Element) => {
+    if (!observed.has(el)) observed.set(el, observeElementResize(el, report));
+  };
+  observeEl(root);
   const observeCard = () => {
+    const next = new Set<Element>([root]);
     const card = kind === "updated" ? null : root.querySelector<HTMLElement>(`[${CARD_SCROLL_ATTRIBUTE}]`);
-    if (card) sizer.observe(card);
-    for (const child of card?.children ?? []) sizer.observe(child);
+    if (card) next.add(card);
+    for (const child of card?.children ?? []) next.add(child);
+    for (const [el, stop] of observed) {
+      if (!next.has(el)) {
+        stop();
+        observed.delete(el);
+      }
+    }
+    for (const el of next) observeEl(el);
   };
   if (!client) return;
   void client.call<UpdateHighlights | null>(SurfaceOps.get, {}).then(render, () => render(null));

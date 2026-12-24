@@ -1,10 +1,10 @@
-import type { PromptHeads } from "./promptHeads";
 import {
   createSharedResizeBatchObserver,
   hasResizeObserver,
   observeElementResize,
   observeElementsResize,
 } from "../../ui/sharedResizeObserver";
+import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
 import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
 import React, {
@@ -2278,7 +2278,7 @@ function TranscriptView({
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
-    const stopDockObserver = observeElementResize(dock, resized);
+    const stopDockResize = observeElementResize(dock, resized);
     noteQueue();
     const space = over();
     const fullHeight = height();
@@ -2290,7 +2290,7 @@ function TranscriptView({
     dockNoticeRef.current = notice(space);
     setDockNotice(dockNoticeRef.current);
     return () => {
-      stopDockObserver();
+      stopDockResize();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       deferred = undefined;
@@ -3434,7 +3434,7 @@ function TranscriptView({
       if (node.clientWidth > 0) lastTranscriptBox.width = node.clientWidth + nextLane;
     };
     // Before paint: a resized pane (tab strip showing or hiding) otherwise drew the transcript at its old offset and caught up a frame later.
-    const stopBoxObserver = observeElementResize(node, () => {
+    const stopBoxResize = observeElementResize(node, () => {
       noteQueue();
       let stepped = false;
       const viewWas = box.height;
@@ -3472,7 +3472,7 @@ function TranscriptView({
     };
     doc.addEventListener("visibilitychange", shown);
     return () => {
-      stopBoxObserver();
+      stopBoxResize();
       doc.removeEventListener("visibilitychange", shown);
       // The timer is this run's; a next run (new inputs in a live resize) restarts it.
       live.rearm = timer !== undefined;
@@ -3631,9 +3631,9 @@ function TranscriptView({
       const line = Math.max(scroller.offsetTop + topInset, below);
       setClearTop((now) => (now === line ? now : line));
     };
-    const stop = observeElementsResize([scroller, header], () => flushSync(measure));
+    const stopResize = observeElementsResize([scroller, header], () => flushSync(measure));
     measure();
-    return stop;
+    return stopResize;
   }, [overTop, topInset]);
   /// Footer of the turn the pointer is over (a turnSummary row's id).
   const pointedTurn = useRef<string | undefined>(undefined);

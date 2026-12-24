@@ -1,8 +1,8 @@
 // The gallery's stage and controls: a stage is an iframe of frame.html under the controls (in
 // window mode the real-size window, scaled down by one transform); the controls edit the URL
 // contract (env.ts). A developer tool: its own labels are English, like the native gallery's.
-import { useCallback, useEffect, useRef, useState } from "react";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BACKGROUNDS,
   DEFAULT_ENV,
