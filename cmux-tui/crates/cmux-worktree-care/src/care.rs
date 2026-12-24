@@ -106,6 +106,29 @@ pub struct Report {
     pub never_delete_problems: Vec<String>,
     /// What the pass's walks and reads cost.
     pub cost: crate::walk_memo::Cost,
+    /// The registered capped store, when it was mounted for this pass.
+    pub volume: Option<VolumeSummary>,
+    /// Worktrees that fell back to the home volume after admission refused them.
+    pub refused_worktrees: Vec<RefusedWorktree>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeSummary {
+    pub mounted: bool,
+    pub mountpoint: Option<PathBuf>,
+    pub cap_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedWorktree {
+    pub path: PathBuf,
+    pub budget_bytes: u64,
+    pub available_bytes: u64,
+    pub reason: String,
 }
 
 /// The cheap half of a tick: look at the volume, record the sample, and
@@ -442,6 +465,16 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
     let families = summarize(&worktrees, &cache_report, &cache_options, config);
     let freed = worktrees.freed + cache_report.freed;
     let reclaimable = worktrees.reclaimable + cache_report.reclaimable;
+    let volume = crate::volume::mounted(&config.home).map(|mounted| {
+        let usage = disk::usage(&mounted.mountpoint).unwrap_or(Usage { total: 0, available: 0 });
+        VolumeSummary {
+            mounted: true,
+            mountpoint: Some(mounted.mountpoint),
+            cap_bytes: mounted.cap_bytes,
+            used_bytes: usage.total.saturating_sub(usage.available),
+            available_bytes: usage.available,
+        }
+    });
     Ok(Report {
         disk: look.usage.into(),
         budget: plan,
@@ -457,6 +490,8 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
         errors,
         never_delete_problems: never_problems,
         cost: crate::walk_memo::Cost::default(),
+        volume,
+        refused_worktrees: Vec::new(),
     })
 }
 

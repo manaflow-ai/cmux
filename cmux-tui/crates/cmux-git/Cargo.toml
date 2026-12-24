@@ -15,6 +15,7 @@ workspace = true
 reference = []
 
 [dependencies]
+cmux-home-rules.workspace = true
 wait-timeout.workspace = true
 sha2.workspace = true
 serde_json.workspace = true

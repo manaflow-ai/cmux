@@ -19,6 +19,7 @@ cold = ["dep:cmux-cas"]
 cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"], optional = true }
 cmux-file-lock.workspace = true
 cmux-git.workspace = true
+cmux-process = { path = "../cmux-process" }
 flate2.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
