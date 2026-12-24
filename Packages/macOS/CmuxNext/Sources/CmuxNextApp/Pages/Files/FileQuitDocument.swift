@@ -124,7 +124,7 @@ final class FileQuitDocument: QuitUnsavedParticipant {
             // task-owner: runs every page's flush concurrently; a dead page's call ends when the page closes
             Task {
                 await withTaskGroup(of: Void.self) { group in
-                    for flush in flushes { group.addTask { @MainActor in _ = await flush(); answers.answered() } }
+                    for flush in flushes { group.addTask { _ = await flush(); await answers.answered() } }
                 }
             }
         }
