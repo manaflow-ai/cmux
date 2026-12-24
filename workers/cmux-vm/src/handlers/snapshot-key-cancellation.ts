@@ -4,7 +4,7 @@ import { scopedSnapshotKey } from "../auth/idempotency-key.ts";
 import { Clock, Effect, Option } from "effect";
 import { SnapshotKeyCancellation } from "../api/snapshots.ts";
 import { SnapshotStore } from "../db/snapshots.ts";
-import { actorRef } from "../domain/principal.ts";
+import { actorRef, isCloudCreatorRuleEnabled } from "../domain/principal.ts";
 import { Conflict, Forbidden, PaymentRequired, snapshotNotFound, unavailable } from "../errors.ts";
 import { parseSnapshotId, type SnapshotId } from "../lib/ids.ts";
 import { TenantLimits } from "../limits/service.ts";
@@ -35,7 +35,7 @@ export const cancelSnapshotCaptureKey = (rawKey: string, expectedId: SnapshotId 
     } else if (expectedId !== null) return yield* Effect.fail(changed());
     if (found.state === "fenced" && !snapshotFenceAllowed(principal, found.fence)) return yield* Effect.fail(snapshotNotFound());
     const fenced = yield* limits.snapshotCapture(principal.tenantId, { op: "fence", key, expectedId,
-      createdBy: actorRef(principal.actor), labels: principal.requiredLabels ?? {} }).pipe(Effect.mapError(unavailable));
+      createdBy: actorRef(principal.actor), labels: principal.requiredLabels ?? {}, cloudCreatorRule: isCloudCreatorRuleEnabled() }).pipe(Effect.mapError(unavailable));
     if (fenced.state === "fenced" && fenced.granted) {
       if (!snapshotFenceAllowed(principal, fenced.fence)) return yield* Effect.fail(snapshotNotFound());
       return new SnapshotKeyCancellation({ state: "fenced", id: null });
