@@ -834,6 +834,7 @@ async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission
     hub.peer_by_name("home-vm").unwrap().stop();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn default_machine_is_exposed_in_status_and_peers_over_rpc() {
     let mut cfg = crate::config::Config::default();

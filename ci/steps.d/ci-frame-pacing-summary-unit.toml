@@ -1,0 +1,17 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 30).
+[step.ci-frame-pacing-summary-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "CI frame-pacing summary unit tests"
+about = "unit tests for scripts/ci/frame-pacing/summarize.py"
+needs = []
+inputs = [
+  "ci/steps.d/ci-frame-pacing-summary-unit.toml",
+  "tests/test_ci_frame_pacing_summary.py",
+  "scripts/ci/frame-pacing/summarize.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ci_frame_pacing_summary.py"

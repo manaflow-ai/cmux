@@ -1,8 +1,8 @@
 #if canImport(Darwin)
 import Darwin
 #endif
-import CmuxVNC
-import Foundation
+public import CmuxVNC
+public import Foundation
 
 /// ``ScreenRules`` (and the RFB client's ``VNCRules``) from libcmux_rd_screen.dylib (cmux-tui/crates/cmux-rd-screen-ffi, its header
 /// include/cmux_rd_screen.h), for a process that runs a host outside the app: cmux Remote's Screen

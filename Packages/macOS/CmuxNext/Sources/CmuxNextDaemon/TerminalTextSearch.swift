@@ -1,4 +1,3 @@
-package import CmuxNextDaemon
 import Foundation
 
 /// Reads terminal text for Search All Windows: a terminal's retained

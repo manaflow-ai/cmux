@@ -73,14 +73,32 @@ const TIMING_KEYS = new Set(["offset", "computedOffset", "easing", "composite"])
 /// for each motion of each changed row every frame: a streamed reply taller than the view is never wholly in it, so
 /// each token paid it for every word's fade (0.39 ms a token at 2,775 rows, bench/transcript-replay.bench.ts PROFILE=1,
 /// `getKeyframes <- paintsOnly <- finishable <- judge`).
+export const MAX_PAINTS_BY_NAME = 256;
 const paintsByName = new Map<string, boolean>();
+
+export function paintsByNameCacheSizeForTest(): number {
+  return paintsByName.size;
+}
+
+export function resetPaintsByNameCacheForTest(): void {
+  paintsByName.clear();
+}
+
+export function paintsOnlyForTest(animation: Animation): boolean {
+  return paintsOnly(animation);
+}
+
 function paintsOnly(animation: Animation): boolean {
   const transition = (animation as Animation & { transitionProperty?: string }).transitionProperty;
   if (typeof transition === "string") return PAINT.has(transition);
   const name = (animation as Animation & { animationName?: string }).animationName;
   if (typeof name === "string") {
     const known = paintsByName.get(name);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      paintsByName.delete(name);
+      paintsByName.set(name, known);
+      return known;
+    }
   }
   const effect = animation.effect as KeyframeEffect | null;
   const frames = effect?.getKeyframes?.() ?? [];
@@ -92,7 +110,15 @@ function paintsOnly(animation: Animation): boolean {
         break outer;
       }
   // A CSS animation whose keyframes are not resolved yet (no frames) is not cached: its rule may still be loading.
-  if (typeof name === "string" && frames.length > 0) paintsByName.set(name, paints);
+  if (typeof name === "string" && frames.length > 0) {
+    if (paintsByName.has(name)) {
+      paintsByName.delete(name);
+    } else if (paintsByName.size >= MAX_PAINTS_BY_NAME) {
+      const oldest = paintsByName.keys().next().value;
+      if (oldest !== undefined) paintsByName.delete(oldest);
+    }
+    paintsByName.set(name, paints);
+  }
   return paints;
 }
 

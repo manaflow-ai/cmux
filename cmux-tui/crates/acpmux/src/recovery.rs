@@ -253,6 +253,7 @@ pub fn probe_needs_person(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     auth_kind(message).is_some()
         || lower.contains("authentication required")
+        || lower.contains("not signed in")
         || lower.contains("api key missing")
         || lower.contains("api key is missing")
         // Muse 1.4.28 signed out: "log in to Muse before opening a session" (2026-12-14).
@@ -260,6 +261,25 @@ pub fn probe_needs_person(message: &str) -> bool {
         // Gemini Code Assist individual deprecation: retrying a background probe cannot clear it.
         || lower.contains("no longer supported for gemini code assist")
         || (lower.starts_with("connect ") && lower.ends_with(" in models"))
+}
+
+/// Whether a model probe's failure `message` says the harness executable is missing or not
+/// installed (`executable not found`, `command not found`, `not installed or not on the daemon's
+/// PATH`, `no such file or directory`, `ENOENT`). Kept distinct from [`probe_needs_person`] so
+/// the picker does not offer Sign In for an uninstalled CLI, while `hub/probe_retry.rs` lets it
+/// stand immediately and back off instead of retrying every 10 s / 30 s forever.
+pub fn probe_missing_executable(message: &str) -> bool {
+    if crate::turn_errors::says_unreachable(message) {
+        return false;
+    }
+    let lower = message.to_ascii_lowercase();
+    lower.contains("executable not found")
+        || lower.contains("command not found")
+        || lower.contains("not installed or not on the daemon's path")
+        || lower.contains("is not installed")
+        || lower.contains("was not found")
+        || lower.contains("no such file or directory")
+        || lower.contains("enoent")
 }
 
 /// Whether a model probe's refusal `message` is the agent's own sign-in, which its login command

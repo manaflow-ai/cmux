@@ -278,14 +278,13 @@ impl LocalStore {
         Ok(count)
     }
 
-    /// Adds `by` to chat `id`'s count, under the writers' lock. Not synced ([module docs](self)).
+    /// Adds `by` to chat `id`'s count, under the writers' lock. Synced atomically so
+    /// `log-stamp` stays durable across system reboots and checkpoints keyed on it do not
+    /// invalidate on every boot.
     pub(super) fn bump_stamp_locked(&self, id: &str, writers: &mut Writers, by: u64) -> Result<()> {
         let count = self.stamp_locked(id, writers)?.saturating_add(by);
         crate::config::private_state_dir(&self.dir(id))?;
-        crate::config::write_atomic_unsynced(
-            &self.dir(id).join(STAMP),
-            count.to_string().as_bytes(),
-        )?;
+        crate::config::write_atomic(&self.dir(id).join(STAMP), count.to_string().as_bytes())?;
         cache_stamp(writers, id, count);
         Ok(())
     }

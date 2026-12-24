@@ -83,13 +83,26 @@ const US_UNSHIFTED: Record<string, string> = {
 };
 
 type Stroke = { mods: number; key: string };
+export const MAX_CACHED_STROKES = 512;
 const strokes = new Map<string, Stroke | null>();
+
+export function cachedStrokeCountForTest(): number {
+  return strokes.size;
+}
+
+export function resetStrokeCacheForTest(): void {
+  strokes.clear();
+}
 
 /// A keybindings.json stroke ("cmd+shift+]", "shift+g", "escape", "cmd++"); null for one this
 /// layer does not know (an unknown modifier, no key).
 function parseStroke(text: string): Stroke | null {
   const cached = strokes.get(text);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    strokes.delete(text);
+    strokes.set(text, cached);
+    return cached;
+  }
   let key: string;
   let rest: string;
   if (text === "+") [key, rest] = ["+", ""];
@@ -112,6 +125,10 @@ function parseStroke(text: string): Stroke | null {
     }
     if (parsed) parsed.mods = mods;
     if (parsed && parsed.key.length > 1 && !NAMED.has(parsed.key)) parsed = null;
+  }
+  if (strokes.size >= MAX_CACHED_STROKES) {
+    const oldest = strokes.keys().next().value;
+    if (oldest !== undefined) strokes.delete(oldest);
   }
   strokes.set(text, parsed);
   return parsed;
