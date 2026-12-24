@@ -179,8 +179,13 @@ import UIKit
         // nested run loop inside this main-actor test never runs (the main queue does not drain inside its own job):
         // the test lets the main actor go.
         #expect(fill.layer.animationKeys()?.isEmpty == false)
-        try await Task.sleep(for: .milliseconds(1800))
-        #expect(fill.superview == nil)
+        // Not before the fade ends, and gone soon after: a single look at 1.8 s missed it on a loaded simulator host
+        // (the full kit run at f12c7d8f, 3638 s), 200 ms after the fade's end.
+        let start = Date()
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(fill.superview != nil, "still fading at 1.5 s")
+        while fill.superview != nil, Date().timeIntervalSince(start) < 4 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(fill.superview == nil, "gone after the fade (\(Date().timeIntervalSince(start)) s)")
     }
 }
 #endif
