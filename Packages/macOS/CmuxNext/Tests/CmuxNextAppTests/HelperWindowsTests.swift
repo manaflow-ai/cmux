@@ -107,7 +107,9 @@ struct HelperWindowsTests {
                 let beside = try #require(Self.panes(made.workspace).last { $0 !== helper.pane })
                 try await focus(beside)
                 // Cmd-W closes the focused pane's selected tab, which need not be its first: a split's new tab is selected.
-                let closing = try #require(window.focusedPane?.stripModel.selectedID?.rawValue, "the pane beside has no selected tab")
+                // The strip may still name it by its stand-in's key; the pane says which tab that is, as a close reads it.
+                let closing = try #require(window.focusedPane.flatMap { pane in pane.stripModel.selectedID.flatMap(pane.tab)?.id },
+                                           "the pane beside has no selected tab")
                 let kept = Self.panes(made.workspace).flatMap(\.tabs).map(\.id).filter { $0 != closing }
                 #expect(beside.tabs.map(\.id).contains(closing) && kept.contains(made.tab.id), "the close takes a tab beside the helper")
                 Self.press(services, "closeTab")
