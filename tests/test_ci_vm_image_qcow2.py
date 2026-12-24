@@ -152,6 +152,15 @@ class RootfsExportTest(unittest.TestCase):
         self.assertLess(skip, text.index("vm-image-qcow2.sh\" --rootfs-tar"))
         self.assertGreaterEqual(self.job["timeout-minutes"], 120)
 
+    def test_publish_r2_transfers_have_a_bounded_retry_window(self) -> None:
+        text = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
+        helper = text[text.index("curl_r2() {"):text.index("\n}\n\npresign()", text.index("curl_r2() {"))]
+        for option in ("--connect-timeout", "--max-time", "--speed-limit", "--speed-time", "--retry-max-time"):
+            self.assertIn(option, helper)
+        self.assertIn('QCOW2_CURL_RETRY_MAX_TIME_S:-1200', helper)
+        self.assertEqual(text.count("curl_r2 "), 4)
+        self.assertNotIn("curl -fsS --retry 5", text)
+
 
 class RollWiringTest(unittest.TestCase):
     """Every promoted rolled image goes out as a qcow2 (cloud-vm-image-qcow2.yml), never turning the roll red."""
