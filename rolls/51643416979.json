@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51643416979",
+  "recorded_at": "2026-12-24T18:37:43Z",
+  "reason": "cmux-tui 0c0496090a05 changes the image's cmux-tui (pinned 4471f160c3f3)",
+  "dry_run": false,
+  "cmux_tui": "0c0496090a05a94c6883fd1357eed4b8f96b7dc5",
+  "fixes": [
+    {
+      "sha": "0c0496090a05a94c6883fd1357eed4b8f96b7dc5",
+      "mergedAt": "2026-12-24T18:04:13Z",
+      "subject": "perf(cmux-worktree-care): zero-lstat d_type filtering, fstatat Linux walks, and 4 KiB reflog tail reads (wave 1) (#88504)"
+    },
+    {
+      "sha": "1817e32dcddb30b19d46803e08322c9d6ef95e75",
+      "mergedAt": "2026-12-24T10:03:59-08:00",
+      "subject": "fix(acpmux): preserve approvals, revocations, and unsent replies across hand/link wake (#88491)"
+    },
+    {
+      "sha": "6bb2f4c90098181620d295e41aff4cb8d2c5de05",
+      "mergedAt": "2026-12-24T09:45:12-08:00",
+      "subject": "perf(bundle): zstd-pack 174 cold embedded text assets across 8 Rust crates (-560 KiB) (#88490)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T18:37:43Z",
+    "snapshot_id": "sh-3d8e7a5b26ea451badbaf013fbbb6ea2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51643416979): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2c87b29811efe1b10407c4be9c7282de87532125",
+    "image": "cloud-native-auto-0c049609-51643416979-1",
+    "revision": "ci-51643416979-1",
+    "at": "2026-12-24T18:37:43Z"
+  },
+  "rolled_back": false
+}
