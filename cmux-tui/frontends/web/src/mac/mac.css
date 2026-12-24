@@ -375,6 +375,12 @@ main {
 .tabs::-webkit-scrollbar {
   display: none;
 }
+/* New Terminal stays in reach however many tabs there are. */
+.tabs > .tool {
+  position: sticky;
+  right: 0;
+  background: var(--ground);
+}
 .tabs [role="tab"] {
   height: 28px;
   min-width: 90px;

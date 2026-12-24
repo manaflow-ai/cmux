@@ -353,7 +353,11 @@ class Viewer {
       await this.ready;
       const body = allowedCommand(cmd, args, newChatHost);
       if (!body) throw new Error("this command is not available on the web");
+      // cmux takes a prompt only from a connection attached to the chat.
+      const chat = body.cmd === "agent-session-prompt" ? { surface: body.surface } : null;
+      if (chat) await this.control.request({ cmd: "agent-session-attach", ...chat, limit: 1, kinds: CHAT_KINDS });
       const data = await this.control.request(body);
+      if (chat) await this.control.request({ cmd: "agent-session-detach", ...chat }).catch(() => undefined);
       await refresh();
       this.push({ t: "done", id, data: { surface: data?.surface } });
     } catch (error) {
