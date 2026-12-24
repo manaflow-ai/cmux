@@ -142,6 +142,8 @@ struct AgentPaneCoverHandoffTests {
         let (view, window) = try Self.makePane(newTab: screen, size: full, pageHost: false)
         defer { view.close(); window.close() }
         let parking = PageOffscreenParking()
+        // Outside a window a view has the Mac's appearance: on a Mac set to light the prefetch refused its dark picture.
+        parking.appearance = NSAppearance(named: .darkAqua)
         parking.fit(to: full)
         parking.addSubview(view)
         view.frame = parking.bounds
