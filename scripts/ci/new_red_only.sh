@@ -276,6 +276,17 @@ print(laid)
   fi
 }
 
+# Parallel checkout across CPU cores (git 2.32+; default is 1 worker over ~91k tracked files).
+# Pass checkout.workers=0 via GIT_CONFIG_COUNT/KEY/VALUE so `git worktree add` keeps its argv shape.
+git_worktree_add_base() {
+  local n="${GIT_CONFIG_COUNT:-0}"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  env "GIT_CONFIG_COUNT=$((n + 1))" \
+      "GIT_CONFIG_KEY_${n}=checkout.workers" \
+      "GIT_CONFIG_VALUE_${n}=0" \
+      git worktree add --detach "$1" "$2" >/dev/null 2>&1
+}
+
 shared_tree_used=false
 held_shared_lock=""
 held_shared_tree=""
@@ -423,7 +434,7 @@ else
           break
         fi
         rm -rf "$shared_tree" 2>/dev/null || true
-        if ! git worktree add --detach "$shared_tree" "$base" >/dev/null 2>&1; then
+        if ! git_worktree_add_base "$shared_tree" "$base"; then
           rmdir "$shared_lock" 2>/dev/null || true
           held_shared_lock=""
           held_shared_tree=""
@@ -448,7 +459,7 @@ else
     done
   else
     tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
-    if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
+    if ! git_worktree_add_base "$tree" "$base"; then
       echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
       exit "$rc"
     fi

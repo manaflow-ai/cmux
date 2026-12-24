@@ -64,6 +64,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,9 @@ from pathlib import Path
 from urllib.parse import unquote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+_ORIG_RUN_BOUNDED = run_bounded
 
 SWIFTPM_VERBS = ("build", "test")
 SWIFTPM_TOOLS = ("swift-build", "swift-test")
@@ -284,6 +288,32 @@ def pin_manifest_blobs(git: list[str], ref: str, env: dict[str, str], *, local_t
     manifests = [name for name in names if MANIFEST.fullmatch(name)]
     if "Package.swift" not in manifests:
         raise ValueError(f"{ref} has no Package.swift")
+    if len(manifests) > 1 and run_bounded is _ORIG_RUN_BOUNDED:
+        specs = [f"{ref}:{name}" for name in manifests]
+        payload = ("\n".join(specs) + "\n").encode("utf-8")
+        res = run_bounded(
+            git + ["cat-file", "--batch"],
+            input=payload,
+            check=True,
+            env=env,
+            timeout=local_timeout or 300,
+            capture_output=True,
+        )
+        raw = res.stdout
+        out: dict[str, bytes] = {}
+        pos = 0
+        for name in manifests:
+            nl = raw.find(b"\n", pos)
+            if nl < 0:
+                raise ValueError(f"truncated git cat-file --batch output for {ref}:{name}")
+            header = raw[pos:nl].split()
+            pos = nl + 1
+            if len(header) != 3 or header[1] != b"blob":
+                raise ValueError(f"unexpected git cat-file --batch header for {ref}:{name}: {header!r}")
+            size = int(header[2])
+            out[name] = raw[pos:pos + size]
+            pos += size + 1
+        return out
     return {name: run_bounded(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
                                  capture_output=True).stdout for name in manifests}
 
@@ -402,11 +432,18 @@ def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
     names: set[str] = set()
     for package in packages:
         digest.update(f"\0package {package}".encode())
-        files = sorted(path for path in package.iterdir() if path.is_file())
-        for path in files:
-            body = path.read_bytes()
-            digest.update(f"\0{path.name} {len(body)}\0".encode() + body)
-            if MANIFEST.fullmatch(path.name):
+        files: list[tuple[str, str]] = []
+        with os.scandir(package) as it:
+            for entry in it:
+                if entry.is_file(follow_symlinks=True):
+                    files.append((entry.name, entry.path))
+        files.sort(key=lambda item: item[0])
+        for fname, fpath in files:
+            with open(fpath, "rb") as fh:
+                body = fh.read()
+            digest.update(f"\0{fname} {len(body)}\0".encode())
+            digest.update(body)
+            if MANIFEST.fullmatch(fname):
                 text = body.decode("utf-8", "replace")
                 literal = [a or b for a, b in ENV_READ.findall(text)]
                 if len(literal) != len(ENV_ANY.findall(text)):
@@ -496,10 +533,18 @@ def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dic
 
 
 def sha256(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
     digest = hashlib.sha256()
+    buf = bytearray(256 << 10)
+    view = memoryview(buf)
     with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
     return digest.hexdigest()
 
 
@@ -774,9 +819,17 @@ def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     """Put `blob` at SwiftPM's cache name for `url` (a hard link when the store shares its file system)."""
     cache.mkdir(parents=True, exist_ok=True)
     entry = cache / swiftpm_cache_key(url)
-    if entry.is_file() and not entry.is_symlink() and entry.stat().st_size == blob.stat().st_size \
-            and (os.path.samefile(entry, blob) or sha256(entry) == blob.stem):
-        return entry  # already the right file (SwiftPM's own download of it, too): never swapped under a reader
+    try:
+        st_entry = os.lstat(entry)
+    except OSError:
+        st_entry = None
+    if st_entry is not None and stat.S_ISREG(st_entry.st_mode):
+        st_blob = os.stat(blob)
+        if st_entry.st_size == st_blob.st_size and (
+            (st_entry.st_dev == st_blob.st_dev and st_entry.st_ino == st_blob.st_ino)
+            or sha256(entry) == blob.stem
+        ):
+            return entry  # already the right file (SwiftPM's own download of it, too): never swapped under a reader
     tmp = entry.with_name(f".{entry.name}.{os.getpid()}.tmp")
     tmp.unlink(missing_ok=True)
     try:

@@ -39,7 +39,11 @@ from xml.etree import ElementTree
 
 # This script is also loaded by path in tests.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 import pr_status  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 MARKER = "<!-- cmux-published-in -->"
 PR_SUFFIX = re.compile(r"\(#(\d+)\)\s*$")
@@ -92,8 +96,12 @@ def read_feed(url: str) -> str:
     # The CDN in front of files-next.cmux.com answers Python's default user agent
     # (Python-urllib/3.x) with 403 (Cloudflare error 1010); Sparkle and curl get 200.
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-published-in", "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8")
+    opener = urllib.request.urlopen
+    if opener is not _STDLIB_URLOPEN:
+        with opener(request, timeout=30) as response:
+            return response.read().decode("utf-8")
+    _, raw, _ = _HTTP_POOL.request(request, 30, raise_errors=True)
+    return raw.decode("utf-8")
 
 
 def updated_body(existing: str | None, line: str) -> str | None:

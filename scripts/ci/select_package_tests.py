@@ -72,6 +72,7 @@ GLOBAL_INPUTS = (
     "cmux-next-ios/rust/scripts/build-xcframework.sh",
     "ghostty",
 )
+_GLOBAL_INPUTS_SET = frozenset(GLOBAL_INPUTS)
 
 # Paths that cannot reach a package test. Anything not listed here, not under
 # Packages/, and not a path dependency selects every package.
@@ -106,11 +107,13 @@ def package_dirs(root: Path) -> dict[str, str]:
 def path_dependencies(root: Path, directory: str) -> set[str]:
     """Repository-relative directories the package at `directory` depends on by path."""
     manifest = root / directory / "Package.swift"
+    resolved_root = root.resolve()
+    base_dir = root / directory
     found = set()
     for relative in PATH_DEPENDENCY.findall(manifest.read_text(encoding="utf-8")):
-        resolved = (root / directory / relative).resolve()
+        resolved = (base_dir / relative).resolve()
         try:
-            found.add(resolved.relative_to(root.resolve()).as_posix())
+            found.add(resolved.relative_to(resolved_root).as_posix())
         except ValueError:
             continue
     return found
@@ -161,7 +164,7 @@ def select(root: Path, packages: list[str], changed: list[str] | None) -> list[s
     inputs = {name: input_prefixes(root, name, dirs, dependencies=dependencies) for name in packages}
     known = set().union(*inputs.values()) if inputs else set()
     for path in changed:
-        if path in GLOBAL_INPUTS:
+        if path in _GLOBAL_INPUTS_SET:
             print(f"{path} is an input of the package test job; selecting every package", file=sys.stderr)
             return packages
         if path.startswith("Packages/") or any(under(path, prefix) for prefix in known):

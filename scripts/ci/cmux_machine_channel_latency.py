@@ -25,6 +25,7 @@ import urllib.request
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+import gh_http  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -50,8 +51,8 @@ def api(path: str) -> object:
             time.sleep(wait)
     req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/{path}",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    _, body, _ = gh_http.request(req, 30, raise_errors=True)
+    return json.loads(body)
 
 
 def ts(s: str) -> datetime:

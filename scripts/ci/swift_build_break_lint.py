@@ -30,9 +30,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 
 FEATURE = "InternalImportsByDefault"
@@ -542,46 +544,71 @@ def _has_public_or_open_type_prefix(text: str, s: int) -> bool:
         return False
 
 
+def _extract_file_index(
+    path: str, module: str | None, text: str
+) -> tuple[
+    str | None,
+    list[str],
+    list[str],
+    list[str],
+    list[tuple[str, str, str, bool, bool, int]],
+]:
+    types: list[str] = []
+    pub_types: list[str] = []
+    reexp: list[str] = []
+    if module:
+        has_pub = "public" in text or "open" in text
+        for m in _TYPE_KW_RE.finditer(text):
+            s_pos = m.start()
+            if s_pos > 0 and (text[s_pos - 1].isalnum() or text[s_pos - 1] == "_"):
+                continue
+            name = m.group(2)
+            types.append(name)
+            if has_pub and _has_public_or_open_type_prefix(text, s_pos):
+                pub_types.append(name)
+        if "@_exported" in text:
+            for m in _EXPORTED_IMPORT_RE.finditer(text):
+                reexp.append(m.group(1))
+    file_classes: list[tuple[str, str, str, bool, bool, int]] = []
+    if "class" in text and ":" in text:
+        has_ma = "@MainActor" in text
+        may_have_nd = "nonisolated" in text and "deinit" in text
+        for m in _CLASS_KW_RE.finditer(text):
+            name, sup = m.group(1), m.group(2).split(".")[-1]
+            is_ma = _class_prefix_has_main_actor(text, m.start()) if has_ma else False
+            has_nonisolated_deinit = False
+            if may_have_nd:
+                body_start = text.find("{", m.end())
+                body = _brace_body(text, body_start) if body_start >= 0 else ""
+                if "nonisolated" in body and "deinit" in body:
+                    has_nonisolated_deinit = bool(_NONISOLATED_DEINIT_RE.search(_top_level(body)))
+            file_classes.append((
+                name,
+                path,
+                sup,
+                is_ma,
+                has_nonisolated_deinit,
+                line_of(text, m.start(1)),
+            ))
+    return module, types, pub_types, reexp, file_classes
+
+
 def build_index(files: list[SwiftFile]):
     module_types: dict[str, set[str]] = {}
     public_types: dict[str, set[str]] = {}
     reexports: dict[str, set[str]] = {}
     classes: dict[str, tuple[str, str | None, bool, bool, int]] = {}  # name -> (path, super, mainactor, nonisolated deinit, line)
     for sf in files:
-        text = sf.text
-        if sf.module:
-            mt = module_types.setdefault(sf.module, set())
-            pt = public_types.setdefault(sf.module, set())
-            has_pub = "public" in text or "open" in text
-            for m in _TYPE_KW_RE.finditer(text):
-                s = m.start()
-                if s > 0 and (text[s - 1].isalnum() or text[s - 1] == "_"):
-                    continue
-                name = m.group(2)
-                mt.add(name)
-                if has_pub and _has_public_or_open_type_prefix(text, s):
-                    pt.add(name)
-            if "@_exported" in text:
-                for m in _EXPORTED_IMPORT_RE.finditer(text):
-                    reexports.setdefault(sf.module, set()).add(m.group(1))
-        if "class" in text and ":" in text:
-            has_ma = "@MainActor" in text
-            for m in _CLASS_KW_RE.finditer(text):
-                name, sup = m.group(1), m.group(2).split(".")[-1]
-                is_ma = _class_prefix_has_main_actor(text, m.start()) if has_ma else False
-                body_start = text.find("{", m.end())
-                body = _brace_body(text, body_start) if body_start >= 0 else ""
-                has_nonisolated_deinit = (
-                    "nonisolated" in body and "deinit" in body
-                    and bool(_NONISOLATED_DEINIT_RE.search(_top_level(body)))
-                )
-                classes[name] = (
-                    sf.path,
-                    sup,
-                    is_ma,
-                    has_nonisolated_deinit,
-                    line_of(text, m.start(1)),
-                )
+        mod, types, pub_types, reexp, file_classes = _extract_file_index(sf.path, sf.module, sf.text)
+        if mod:
+            mt = module_types.setdefault(mod, set())
+            pt = public_types.setdefault(mod, set())
+            mt.update(types)
+            pt.update(pub_types)
+            if reexp:
+                reexports.setdefault(mod, set()).update(reexp)
+        for name, cpath, sup, is_ma, has_nd, lineno in file_classes:
+            classes[name] = (cpath, sup, is_ma, has_nd, lineno)
     return module_types, public_types, reexports, classes
 
 
@@ -877,58 +904,227 @@ def _call_args(seg: str) -> str:
     return seg[i:]
 
 
+_SKIP_DIRS = frozenset((".git", ".build", "node_modules", "DerivedData", "Tests", "build"))
+
+
 def swift_files(root: str) -> list[str]:
-    out = []
-    for dp, dn, fn in os.walk(root):
-        dn[:] = [d for d in dn if d not in (".git", ".build", "node_modules", "DerivedData", "Tests", "build")]
-        for f in fn:
-            if f.endswith(".swift") and f != "Package.swift":
-                out.append(os.path.join(dp, f))
+    out: list[str] = []
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            continue
+        subdirs: list[str] = []
+        for entry in entries:
+            name = entry.name
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                if name not in _SKIP_DIRS and not entry.is_symlink():
+                    subdirs.append(entry.path)
+            elif name.endswith(".swift") and name != "Package.swift":
+                out.append(entry.path)
+        if subdirs:
+            subdirs.reverse()
+            stack.extend(subdirs)
     return out
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+# Fork-pool shared read-only state (set right before fork, cleared in finally).
+_POOL_INDEX_ROOT: str = ""
+_POOL_MODULE_TYPES: dict[str, set[str]] = {}
+_POOL_PUBLIC_TYPES: dict[str, set[str]] = {}
+_POOL_REEXPORTS: dict[str, set[str]] = {}
+_POOL_TYPE_PROVIDERS: dict[str, set[str]] = {}
+
+
+def _index_chunk(items: list[tuple[str, bool]]):
+    res = []
+    index_root = _POOL_INDEX_ROOT
+    async_keys = tuple(ASYNC_OVERLOAD_CALLS.keys())
+    for path, full in items:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+        text = strip_comments_and_strings(raw) if full else (LINE_COMMENT_RE.sub("", raw) if "//" in raw else raw)
+        mod = module_of(path)
+        idx = _extract_file_index(path, mod, text)
+        needs_rules = False
+        if full:
+            if any(k in text for k in async_keys):
+                needs_rules = True
+            elif mod and ("public" in text or "open" in text) and "import" in text:
+                if package_has_feature(package_root(path, index_root)):
+                    needs_rules = True
+        res.append((path, idx, needs_rules))
+    return res
+
+
+def _lint_chunk_per_file(paths: list[str]) -> list[list[Finding]]:
+    out: list[list[Finding]] = []
+    index_root = _POOL_INDEX_ROOT
+    mt = _POOL_MODULE_TYPES
+    pt = _POOL_PUBLIC_TYPES
+    reexp = _POOL_REEXPORTS
+    tp = _POOL_TYPE_PROVIDERS
+    closure_cache: dict[str, set[str]] = {}
+    for path in paths:
+        sf = load(path, index_root, full=True)
+        ff = rule_public_uses_internal_import(
+            sf, mt, pt, reexp,
+            type_providers=tp, closure_cache=closure_cache,
+        )
+        ff += rule_async_overload(sf)
+        out.append(ff)
+    return out
+
+
+def _run_pool_map(fn, chunks: list, workers: int) -> list:
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        batches = pool.map(fn, chunks)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    return batches
 
 
 def run(root: str, changed: list[str] | None, index_root: str | None = None) -> list[Finding]:
     """Lint `changed` (default: every Swift file under root) against an index of index_root."""
+    global _POOL_INDEX_ROOT, _POOL_MODULE_TYPES, _POOL_PUBLIC_TYPES, _POOL_REEXPORTS, _POOL_TYPE_PROVIDERS
     index_root = index_root or root
     abs_root_prefix = os.path.abspath(root) + os.sep
     abs_index_root = os.path.abspath(index_root)
     want = None if changed is None else {os.path.abspath(p) for p in changed if p.endswith(".swift")}
-    files: list[SwiftFile] = []
-    targets: list[SwiftFile] = []
-    files_by_path: dict[str, SwiftFile] = {}
-    for p in swift_files(index_root):
+    all_paths = swift_files(index_root)
+
+    items: list[tuple[str, bool]] = []
+    abs_to_path: dict[str, str] = {}
+    for p in all_paths:
         abs_p = os.path.abspath(p)
+        abs_to_path[abs_p] = p
         in_targets = abs_p.startswith(abs_root_prefix) if want is None else (abs_p in want)
-        sf = load(p, abs_index_root, in_targets)
-        files.append(sf)
-        if want is None:
-            if in_targets:
-                targets.append(sf)
+        items.append((p, in_targets))
+
+    workers = min(_usable_cpus(), 8)
+    can_fork = (
+        len(items) >= 256
+        and workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_index_chunk", None) is _index_chunk
+    )
+
+    _POOL_INDEX_ROOT = abs_index_root
+    try:
+        if can_fork:
+            chunks = [items[i::workers] for i in range(workers)]
+            try:
+                batches = _run_pool_map(_index_chunk, chunks, workers)
+                indexed = [None] * len(items)
+                for wi, batch in enumerate(batches):
+                    for bi, entry in enumerate(batch):
+                        indexed[wi + bi * workers] = entry
+            except (OSError, ValueError):
+                indexed = _index_chunk(items)
         else:
-            files_by_path[abs_p] = sf
-    module_types, public_types, reexports, classes = build_index(files)
-    if want is not None:
-        targets = [files_by_path[p] for p in sorted(want) if p in files_by_path]
-    type_providers = build_type_providers(public_types)
-    closure_cache: dict[str, set[str]] = {}
-    findings: list[Finding] = []
-    for sf in targets:
-        findings += rule_public_uses_internal_import(
-            sf, module_types, public_types, reexports,
-            type_providers=type_providers, closure_cache=closure_cache,
-        )
-        findings += rule_async_overload(sf)
-    # deinit isolation reads only the class index, and a change to a base class (dropping its
-    # `nonisolated deinit`) breaks unchanged subclasses: check every indexed class in file order.
-    deinit_by_path: dict[str, list[tuple[str, str | None, int]]] = {}
-    for name, (path, sup, _ma, nonisolated_deinit, line) in classes.items():
-        if nonisolated_deinit and sup:
-            deinit_by_path.setdefault(path, []).append((name, sup, line))
-    for sf in files:
-        cands = deinit_by_path.get(sf.path)
-        if cands:
-            findings += rule_deinit_isolation(sf, classes, candidates=cands)
-    return findings
+            indexed = _index_chunk(items)
+
+        module_types: dict[str, set[str]] = {}
+        public_types: dict[str, set[str]] = {}
+        reexports: dict[str, set[str]] = {}
+        classes: dict[str, tuple[str, str | None, bool, bool, int]] = {}
+        candidate_targets: list[str] = []
+        ordered_paths: list[str] = []
+
+        for path, (mod, types, pub_types, reexp, file_classes), needs_rules in indexed:
+            ordered_paths.append(path)
+            if mod:
+                mt = module_types.setdefault(mod, set())
+                pt = public_types.setdefault(mod, set())
+                mt.update(types)
+                pt.update(pub_types)
+                if reexp:
+                    reexports.setdefault(mod, set()).update(reexp)
+            for name, cpath, sup, is_ma, has_nd, lineno in file_classes:
+                classes[name] = (cpath, sup, is_ma, has_nd, lineno)
+            if needs_rules:
+                candidate_targets.append(path)
+
+        if want is not None:
+            cand_set = set(candidate_targets)
+            target_paths = [abs_to_path[p] for p in sorted(want) if p in abs_to_path and abs_to_path[p] in cand_set]
+        else:
+            target_paths = candidate_targets
+
+        type_providers = build_type_providers(public_types)
+        findings: list[Finding] = []
+        if target_paths:
+            if (
+                len(target_paths) >= 128
+                and workers >= 2
+                and sys.platform != "win32"
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_lint_chunk_per_file", None) is _lint_chunk_per_file
+            ):
+                _POOL_MODULE_TYPES = module_types
+                _POOL_PUBLIC_TYPES = public_types
+                _POOL_REEXPORTS = reexports
+                _POOL_TYPE_PROVIDERS = type_providers
+                tchunks = [target_paths[i::workers] for i in range(workers)]
+                try:
+                    tbatches = _run_pool_map(_lint_chunk_per_file, tchunks, workers)
+                    ordered_batches: list[list[Finding]] = [[] for _ in range(len(target_paths))]
+                    for wi, batch in enumerate(tbatches):
+                        for bi, file_findings in enumerate(batch):
+                            ordered_batches[wi + bi * workers] = file_findings
+                    for file_findings in ordered_batches:
+                        findings.extend(file_findings)
+                except (OSError, ValueError):
+                    for file_findings in _lint_chunk_per_file(target_paths):
+                        findings.extend(file_findings)
+            else:
+                closure_cache: dict[str, set[str]] = {}
+                for path in target_paths:
+                    sf = load(path, abs_index_root, full=True)
+                    findings += rule_public_uses_internal_import(
+                        sf, module_types, public_types, reexports,
+                        type_providers=type_providers, closure_cache=closure_cache,
+                    )
+                    findings += rule_async_overload(sf)
+
+        # deinit isolation reads only the class index, and a change to a base class (dropping its
+        # `nonisolated deinit`) breaks unchanged subclasses: check every indexed class in file order.
+        deinit_by_path: dict[str, list[tuple[str, str | None, int]]] = {}
+        for name, (path, sup, _ma, nonisolated_deinit, line) in classes.items():
+            if nonisolated_deinit and sup:
+                deinit_by_path.setdefault(path, []).append((name, sup, line))
+        if deinit_by_path:
+            for path in ordered_paths:
+                cands = deinit_by_path.get(path)
+                if cands:
+                    findings += rule_deinit_isolation(SwiftFile(path=path, module=None, text=""), classes, candidates=cands)
+        return findings
+    finally:
+        _POOL_INDEX_ROOT = ""
+        _POOL_MODULE_TYPES = {}
+        _POOL_PUBLIC_TYPES = {}
+        _POOL_REEXPORTS = {}
+        _POOL_TYPE_PROVIDERS = {}
 
 
 def main(argv: list[str] | None = None) -> int:

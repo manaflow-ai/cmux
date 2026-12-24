@@ -140,10 +140,29 @@ def load_members(meta: dict, ws: str) -> list[Crate]:
     return crates
 
 
+_EXTERNAL_SKIP_DIRS = frozenset(("target", "node_modules", ".git", ".build"))
+
+
 def external_crates(root: Path, ws: str, member_dirs: set[str]) -> dict[str, set[str]]:
     """Cargo packages under the workspace directory that are not members: dir -> path deps (repo-relative)."""
     out: dict[str, set[str]] = {}
-    for manifest in sorted((root / ws).rglob("Cargo.toml")):
+    ws_root = root / ws
+    manifests: list[Path] = []
+    if ws_root.is_dir():
+        stack = [os.fspath(ws_root)]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        if entry.name == "Cargo.toml":
+                            if not entry.is_dir(follow_symlinks=False):
+                                manifests.append(Path(entry.path))
+                        elif entry.name not in _EXTERNAL_SKIP_DIRS and entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+            except OSError:
+                continue
+    for manifest in sorted(manifests):
         rel_dir = manifest.parent.relative_to(root).as_posix()
         if rel_dir in member_dirs or {"target", "node_modules"} & set(rel_dir.split("/")):
             continue
@@ -174,33 +193,48 @@ def patched_dirs(root: Path, ws: str) -> set[str]:
     return out
 
 
+_REF_SKIP_DIRS = frozenset(("target", "node_modules", ".git"))
+
+
 def crate_references(root: Path, crates: list[Crate]) -> dict[str, set[str]]:
     """Existing repo paths outside a crate that its sources name with a "../" literal: path -> crate names."""
     refs: dict[str, set[str]] = collections.defaultdict(set)
     top = os.path.abspath(root)
     for crate in crates:
+        crate_anchor = os.path.join(top, crate.dir)
         # A directory inside another of the crate's owned directories is walked with it.
         walk = [d for d in crate.owned if not any(o != d and _under(d, o) for o in crate.owned)]
         for owned in walk:
             base = os.path.join(top, owned)
-            for cur, dirs, files in os.walk(base):
-                dirs[:] = [d for d in dirs if d not in ("target", "node_modules", ".git")]
-                for name in files:
-                    if not name.endswith(".rs"):
-                        continue
-                    with open(os.path.join(cur, name), encoding="utf-8", errors="replace") as handle:
-                        text = handle.read()
-                    if "../" not in text:
-                        continue
-                    for literal in RELATIVE_REF.findall(text):
-                        rel = literal.lstrip("/")
-                        for anchor in (cur, os.path.join(top, crate.dir)):
-                            target = os.path.normpath(os.path.join(anchor, rel))
-                            repo_rel = PurePosixPath(os.path.relpath(target, top)).as_posix()
-                            if repo_rel.startswith("..") or _under(repo_rel, crate.dir) or not os.path.exists(target):
+            stack = [base]
+            while stack:
+                cur = stack.pop()
+                try:
+                    with os.scandir(cur) as entries:
+                        for entry in entries:
+                            name = entry.name
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in _REF_SKIP_DIRS:
+                                    stack.append(entry.path)
                                 continue
-                            for ref in root_reads(top, text) if repo_rel == "." else [repo_rel]:
-                                refs[ref].add(crate.name)
+                            if not name.endswith(".rs"):
+                                continue
+                            with open(entry.path, "rb") as handle:
+                                raw = handle.read()
+                            if b"../" not in raw:
+                                continue
+                            text = raw.decode("utf-8", errors="replace")
+                            for literal in RELATIVE_REF.findall(text):
+                                rel = literal.lstrip("/")
+                                for anchor in (cur, crate_anchor):
+                                    target = os.path.normpath(os.path.join(anchor, rel))
+                                    repo_rel = PurePosixPath(os.path.relpath(target, top)).as_posix()
+                                    if repo_rel.startswith("..") or _under(repo_rel, crate.dir) or not os.path.exists(target):
+                                        continue
+                                    for ref in root_reads(top, text) if repo_rel == "." else [repo_rel]:
+                                        refs[ref].add(crate.name)
+                except OSError:
+                    continue
     return refs
 
 

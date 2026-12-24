@@ -73,7 +73,10 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 from cmux_tui_tree_handoff import compile_error_failure  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 WORKFLOW = "cmux-tui-artifacts.yml"
 
@@ -277,8 +280,8 @@ def gh(method: str, path: str, body: dict | None = None) -> dict:
 def channel_commit(url: str) -> str:
     # files.cmux.com (Cloudflare) answers urllib's default User-Agent with 403, error code 1010.
     req = urllib.request.Request(f"{url}?heal={int(time.time())}", headers={"User-Agent": "cmux-ci/cmux-tui-channel-heal"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        doc = json.load(resp)
+    _, raw, _ = _HTTP_POOL.request(req, 20, raise_errors=True)
+    doc = json.loads(raw)
     # cloud-machine.json is signed: {"payload": base64 of the JSON that names the commit, "signature": ...}.
     if isinstance(doc.get("payload"), str) and "commit" not in doc:
         doc = json.loads(base64.b64decode(doc["payload"]))

@@ -23,6 +23,25 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from build_metrics import command_output  # noqa: E402
 
+_ORIG_COMMAND_OUTPUT = command_output
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
+def _sha256_file(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+    h = hashlib.sha256()
+    buf = bytearray(256 << 10)
+    view = memoryview(buf)
+    with path.open("rb") as fh:
+        while True:
+            n = fh.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+    return h.hexdigest()
+
 
 SCHEMA = "cmux-next-swiftpm-build/v1"
 EXCLUDED = {".git", ".build", "node_modules", ".DS_Store"}
@@ -79,27 +98,40 @@ def source_identity(root: Path) -> dict:
             gitlinks[relative] = object_id
         else:
             paths[relative] = (mode, object_id if name not in dirty else None)
-    for base, directories, files in os.walk(root / "Packages"):
-        directories[:] = sorted(name for name in directories if name not in EXCLUDED)
-        # Compute the package prefix once per directory. Most files already
-        # have an index entry and need no Path allocation or filesystem probe.
-        prefix = Path(base).relative_to(root).as_posix() + "/"
-        for name in files:
-            if name not in EXCLUDED:
-                paths.setdefault(prefix + name, ("working-file", None))
+    pkgs_dir = root / "Packages"
+    if pkgs_dir.is_dir():
+        stack = [(os.fspath(pkgs_dir), "Packages/")]
+        while stack:
+            cur_abs, prefix = stack.pop()
+            try:
+                with os.scandir(cur_abs) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name in EXCLUDED:
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, prefix + name + "/"))
+                        else:
+                            paths.setdefault(prefix + name, ("working-file", None))
+            except OSError:
+                continue
     inputs = []
     for relative, (mode, object_id) in sorted(paths.items()):
         if object_id:
             inputs.append([relative, mode, "git-object", object_id])
             continue
         path = root / relative
-        if path.is_symlink():
-            content = os.fsencode(os.readlink(path))
-        elif path.exists():
-            content = path.read_bytes()
+        try:
+            st = os.lstat(path)
+        except OSError:
+            st = None
+        if st is not None and os.path.islink(path):
+            file_digest = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        elif st is not None and os.path.isfile(path):
+            file_digest = _sha256_file(path)
         else:
-            content = b"cmux-missing-working-file"
-        inputs.append([relative, mode, "working-bytes", hashlib.sha256(content).hexdigest()])
+            file_digest = hashlib.sha256(b"cmux-missing-working-file").hexdigest()
+        inputs.append([relative, mode, "working-bytes", file_digest])
     # A dirty submodule's commit alone does not identify its working bytes.
     dirty_gitlinks = []
     for relative, object_id in sorted(gitlinks.items()):
@@ -111,9 +143,17 @@ def source_identity(root: Path) -> dict:
                 dirty_gitlinks.append(relative)
             object_id = actual
         inputs.append([relative, "gitlink", object_id])
+    if command_output is _ORIG_COMMAND_OUTPUT:
+        revs = command_output("git", "-C", str(root), "rev-parse", "HEAD", "HEAD^{tree}")
+        rev_lines = revs.splitlines() if revs else []
+        revision = rev_lines[0] if len(rev_lines) >= 1 else None
+        tree = rev_lines[1] if len(rev_lines) >= 2 else None
+    else:
+        revision = command_output("git", "-C", str(root), "rev-parse", "HEAD")
+        tree = command_output("git", "-C", str(root), "rev-parse", "HEAD^{tree}")
     return {
-        "revision": command_output("git", "-C", str(root), "rev-parse", "HEAD"),
-        "tree": command_output("git", "-C", str(root), "rev-parse", "HEAD^{tree}"),
+        "revision": revision,
+        "tree": tree,
         "working_inputs_sha256": digest(inputs),
         "input_count": len(inputs),
         "dirty_submodules": dirty_gitlinks,
@@ -243,16 +283,51 @@ def declared_owner(root: Path, lines: list[str]) -> bool:
                 owners.add(owner[1])
     if not owners:
         return False
-    for base, directories, files in os.walk(root / "Packages"):
-        directories[:] = [name for name in directories if name not in (".build", "node_modules", ".git")]
-        if "Package.swift" in files:
-            try:
-                text = (Path(base) / "Package.swift").read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if any(f'name: "{owner}"' in text for owner in owners):
-                return True
+    pkgs_dir = root / "Packages"
+    if not pkgs_dir.is_dir():
+        return False
+    skip = frozenset((".build", "node_modules", ".git"))
+    stack = [os.fspath(pkgs_dir)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in skip:
+                            stack.append(entry.path)
+                    elif entry.name == "Package.swift":
+                        try:
+                            with open(entry.path, encoding="utf-8", errors="replace") as fh:
+                                text = fh.read()
+                        except OSError:
+                            continue
+                        if any(f'name: "{owner}"' in text for owner in owners):
+                            return True
+        except OSError:
+            continue
     return False
+
+
+def _unlink_cleared_suffixes(directory: Path) -> bool:
+    removed = False
+    stack = [os.fspath(directory)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    elif entry.name.endswith(CLEARED_SUFFIXES) and entry.is_file(follow_symlinks=False):
+                        try:
+                            os.unlink(entry.path)
+                            removed = True
+                        except OSError as error:
+                            print(f"::warning::could not clear {entry.path}: {error}", file=sys.stderr)
+        except OSError:
+            continue
+    return removed
 
 
 def clear_whole_build(package: Path) -> list[str]:
@@ -263,15 +338,7 @@ def clear_whole_build(package: Path) -> list[str]:
         return []
     cleared = []
     for directory in sorted(path for path in build.glob("*/*/*.build") if path.is_dir()):
-        removed = False
-        for path in sorted(directory.rglob("*")):
-            if path.name.endswith(CLEARED_SUFFIXES) and path.is_file() and not path.is_symlink():
-                try:
-                    path.unlink()
-                    removed = True
-                except OSError as error:
-                    print(f"::warning::could not clear {path}: {error}", file=sys.stderr)
-        if removed:
+        if _unlink_cleared_suffixes(directory):
             cleared.append(directory.relative_to(build).as_posix())
     for name in ("build.db", "build.db-wal", "build.db-shm"):
         path = build / name
@@ -294,15 +361,7 @@ def clear_stale_link(package: Path, lines: list[str]) -> list[str]:
         return []
     cleared = []
     for directory in stale_link_modules(build, lines):
-        removed = False
-        for path in sorted(directory.rglob("*")):
-            if path.name.endswith(CLEARED_SUFFIXES) and path.is_file() and not path.is_symlink():
-                try:
-                    path.unlink()
-                    removed = True
-                except OSError as error:
-                    print(f"::warning::could not clear {path}: {error}", file=sys.stderr)
-        if removed:
+        if _unlink_cleared_suffixes(directory):
             cleared.append(directory.relative_to(build).as_posix())
     return cleared
 

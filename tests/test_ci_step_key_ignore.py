@@ -484,7 +484,7 @@ class PrismActionCacheTest(unittest.TestCase):
                 self.end_headers()
 
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         t.start()
         self.addCleanup(srv.shutdown)
         self.addCleanup(srv.server_close)
@@ -1070,6 +1070,271 @@ class BatchedStepPrefetchTest(unittest.TestCase):
             os.environ.pop("CI_STEP_RESULTS_BATCH", None)
             direct = ci_steps.StepResults("http://127.0.0.1:1", True, {})
             self.assertFalse(direct._batch_supported)
+
+
+
+class KeepAliveAndPrismDaemonL1Test(unittest.TestCase):
+    def test_step_results_reuses_http11_keepalive_connections_across_lookups_and_posts(self) -> None:
+        import http.server
+        import json as _json
+        import threading as _threading
+
+        state = {"accepts": 0, "gets": 0, "posts": 0, "lock": _threading.Lock()}
+
+        class KeepAliveServer(http.server.ThreadingHTTPServer):
+            def get_request(self):
+                conn, addr = super().get_request()
+                with state["lock"]:
+                    state["accepts"] += 1
+                return conn, addr
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                with state["lock"]:
+                    state["gets"] += 1
+                body = b'{"error":"miss"}'
+                self.send_response(404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                clen = int(self.headers.get("Content-Length", "0"))
+                if clen:
+                    self.rfile.read(clen)
+                with state["lock"]:
+                    state["posts"] += 1
+                body = b'{"ok":true}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = KeepAliveServer(("127.0.0.1", 0), Handler)
+        thr = _threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thr.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+
+        store = ci_steps.StepResults(base, True, {"repo": "o/r"}, batch=False)
+        self.addCleanup(store._pool.close)
+        for i in range(6):
+            self.assertIsNone(store.lookup(f"k{i}", f"step-{i}"))
+        for i in range(6):
+            store.post(f"k{i}", f"step-{i}", "pass", 1.0)
+        self.assertEqual(state["gets"], 6)
+        self.assertEqual(state["posts"], 6)
+        self.assertEqual(state["accepts"], 1, "12 sequential StepResults calls must reuse 1 TCP socket")
+        self.assertEqual(store._pool.stats(), {"opened": 1, "reused": 11})
+
+    def test_prism_action_cache_l1_prismd_batch_has_get_put_delete_and_timeout_fail_open(self) -> None:
+        import http.server
+        import json as _json
+        import socket as _socket
+        import threading as _threading
+        import time as _time
+
+        # 1. Mock local prismd AF_UNIX server.
+        with tempfile.TemporaryDirectory(prefix="ci-prismd-", dir="/tmp") as td:
+            sock_path = Path(td) / "prismd.sock"
+            l1_store: dict[str, bytes] = {}
+            l1_reqs: list[tuple[str, str, dict[str, str]]] = []
+            delay = [0.0]
+            stop = _threading.Event()
+            srv_sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            srv_sock.bind(str(sock_path))
+            srv_sock.listen(16)
+            srv_sock.settimeout(0.1)
+
+            def handle_uds(conn: _socket.socket) -> None:
+                try:
+                    conn.settimeout(2.0)
+                    raw = b""
+                    while b"\r\n\r\n" not in raw and len(raw) < 262144:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        raw += chunk
+                    head, sep, body = raw.partition(b"\r\n\r\n")
+                    if not sep:
+                        return
+                    lines = head.split(b"\r\n")
+                    method, path = lines[0].decode("latin1").split(" ", 2)[:2]
+                    hdrs = {}
+                    for ln in lines[1:]:
+                        if b":" in ln:
+                            k, v = ln.split(b":", 1)
+                            hdrs[k.decode("latin1").strip().lower()] = v.decode("latin1").strip()
+                    clen = int(hdrs.get("content-length", "0"))
+                    while len(body) < clen:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        body += chunk
+                    body = body[:clen]
+                    l1_reqs.append((method, path, hdrs))
+                    if delay[0] > 0:
+                        _time.sleep(delay[0])
+                    if method == "POST" and path == "/v1/ac/has":
+                        req_keys = _json.loads(body.decode("utf-8"))["keys"]
+                        present = [k for k in req_keys if f"/v1/ac/{k}" in l1_store]
+                        resp_body = _json.dumps({"present": present}).encode("utf-8")
+                        resp = (
+                            f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                            f"Content-Length: {len(resp_body)}\r\nConnection: close\r\n\r\n"
+                        ).encode("ascii") + resp_body
+                    elif method == "GET":
+                        if path in l1_store:
+                            resp_body = l1_store[path]
+                            resp = (
+                                f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                f"Content-Length: {len(resp_body)}\r\nConnection: close\r\n\r\n"
+                            ).encode("ascii") + resp_body
+                        else:
+                            resp = b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                    elif method == "PUT":
+                        l1_store[path] = body
+                        resp = b"HTTP/1.1 201 Created\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}"
+                    elif method == "DELETE":
+                        l1_store.pop(path, None)
+                        resp = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    else:
+                        resp = b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    conn.sendall(resp)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+            def uds_loop() -> None:
+                while not stop.is_set():
+                    try:
+                        c, _ = srv_sock.accept()
+                    except _socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    _threading.Thread(target=handle_uds, args=(c,), daemon=True).start()
+
+            uds_thr = _threading.Thread(target=uds_loop, daemon=True)
+            uds_thr.start()
+
+            # 2. Mock remote prism-blobs HTTP/1.1 server.
+            remote_store: dict[str, bytes] = {}
+            remote_reqs: list[tuple[str, str]] = []
+
+            class RemoteHandler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+                def log_message(self, fmt, *args):
+                    return
+                def do_POST(self):
+                    clen = int(self.headers.get("Content-Length", "0"))
+                    body = self.rfile.read(clen).decode("utf-8")
+                    remote_reqs.append(("POST", self.path))
+                    present = [ln for ln in body.splitlines() if f"/ac/{ln}" in remote_store]
+                    out = ("\n".join(present) + ("\n" if present else "")).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                def do_GET(self):
+                    remote_reqs.append(("GET", self.path))
+                    if self.path in remote_store:
+                        out = remote_store[self.path]
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(out)))
+                        self.end_headers()
+                        self.wfile.write(out)
+                    else:
+                        self.send_response(404)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                def do_PUT(self):
+                    clen = int(self.headers.get("Content-Length", "0"))
+                    remote_store[self.path] = self.rfile.read(clen)
+                    remote_reqs.append(("PUT", self.path))
+                    self.send_response(201)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                def do_DELETE(self):
+                    remote_store.pop(self.path, None)
+                    remote_reqs.append(("DELETE", self.path))
+                    self.send_response(204)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+            rserver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RemoteHandler)
+            rthr = _threading.Thread(target=rserver.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            rthr.start()
+            try:
+                rurl = f"http://127.0.0.1:{rserver.server_address[1]}"
+                ac = ci_steps.PrismActionCache.from_env(
+                    {
+                        "CI_PRISM_AC_URL": rurl,
+                        "CI_PRISM_AC_TOKEN": "tok",
+                        "PRISM_DAEMON_SOCKET": str(sock_path),
+                    },
+                    meta={"run_url": "https://run/1", "runner": "r1"},
+                )
+                self.assertIsNotNone(ac)
+                assert ac is not None
+                self.addCleanup(ac._pool.close)
+
+                k1, k2 = "a" * 64, "b" * 64
+                # Write k1 -> populates BOTH local prismd L1 (with X-Prism-TTL-Seconds) AND remote!
+                ac.post(k1, "step-one", "pass", 2.0)
+                self.assertTrue(any(m == "PUT" and h.get("x-prism-ttl-seconds") == str(ci_steps.PRISM_AC_TTL_S) for m, _, h in l1_reqs))
+                self.assertEqual(len(l1_store), 1)
+
+                # lookup_many for k1 alone hits local prismd L1 with ZERO remote HTTP calls!
+                remote_reqs.clear()
+                hits = ac.lookup_many([("step-one", k1, False)])
+                self.assertIsNotNone(hits["step-one"])
+                self.assertEqual(remote_reqs, [], "L1 prismd hit must avoid remote HTTPS completely")
+
+                # Remote-only entry k2 misses L1, hits remote, and backfills L1!
+                s2 = ci_steps.prism_ac_scope("step-two")
+                remote_store[f"/ac/{s2}/{k2}"] = _json.dumps({
+                    "v": 1, "key": k2, "step": "step-two", "outcome": "pass", "seconds": 1.0, "recorded_at": _time.time(),
+                }).encode("utf-8")
+                hits2 = ac.lookup_many([("step-two", k2, False)])
+                self.assertIsNotNone(hits2["step-two"])
+                self.assertIn(f"/v1/ac/{s2}/{k2}", l1_store, "remote hit should backfill L1 prismd")
+
+                # Audited mismatch fail evicts BOTH local L1 and remote!
+                ac.post(k1, "step-one", "fail", 2.0, audit=True)
+                s1 = ci_steps.prism_ac_scope("step-one")
+                self.assertNotIn(f"/v1/ac/{s1}/{k1}", l1_store)
+                self.assertNotIn(f"/ac/{s1}/{k1}", remote_store)
+
+                # Slow/hung prismd fails open within timeout and still succeeds via remote HTTPS!
+                delay[0] = 0.6
+                ac.daemon_timeout = 0.1
+                t0 = _time.monotonic()
+                hit_slow = ac.lookup(k2, "step-two")
+                elapsed = _time.monotonic() - t0
+                self.assertIsNotNone(hit_slow)
+                self.assertLess(elapsed, 0.5)
+                self.assertFalse(ac.down)
+            finally:
+                stop.set()
+                try:
+                    srv_sock.close()
+                except OSError:
+                    pass
+                uds_thr.join(timeout=2.0)
+                rserver.shutdown()
+                rserver.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

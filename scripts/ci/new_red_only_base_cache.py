@@ -174,75 +174,59 @@ def extract_base_timings(text: str) -> dict[str, float]:
 
 
 def _hash_tree(root: Path, subdirs: Sequence[str] | None = None) -> str | None:
-    """Deterministic content sha256 over regular files under ROOT (or SUBDIRS of ROOT)."""
+    """Fingerprint the actual overlay source, including copied modes and directories.
+
+    The native copy consumes working-tree bytes, including ignored files. Git
+    HEAD/status is insufficient (e.g. core.filemode=false, ignored generated
+    inputs, or an exclusion list outside the status pathspec). A nonregular
+    entry or redirected source forces native replay.
+    """
     try:
-        if not root.is_dir():
+        if root.is_symlink() or not root.is_dir():
             return None
+        real_root = root.resolve(strict=True)
         hasher = hashlib.sha256()
-        targets = [root] if subdirs is None else [root / s for s in subdirs if (root / s).exists()]
-        rel_files: list[tuple[str, Path]] = []
+        targets = [root] if subdirs is None else [root / rel for rel in subdirs]
+        # The land overlay copies the entire source (cp -pR). Never digest a
+        # nested Git object database; fall back rather than omitting copied data.
         for target in targets:
-            if target.is_file() and not target.is_symlink():
-                rel_files.append((target.relative_to(root).as_posix(), target))
-                continue
-            if not target.is_dir():
-                continue
-            for dirpath, dirnames, filenames in os.walk(target):
-                dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", ".git"))
-                for fname in sorted(filenames):
-                    if fname.endswith((".pyc", ".pyo")):
-                        continue
-                    fpath = Path(dirpath) / fname
-                    if fpath.is_symlink() or not fpath.is_file():
-                        continue
-                    rel_files.append((fpath.relative_to(root).as_posix(), fpath))
-        rel_files.sort(key=lambda item: item[0])
-        for rel, fpath in rel_files:
-            hasher.update(rel.encode("utf-8"))
-            hasher.update(b"\x00")
-            with fpath.open("rb") as fh:
-                while True:
-                    chunk = fh.read(65536)
-                    if not chunk:
-                        break
-                    hasher.update(chunk)
-            hasher.update(b"\x00")
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                # Optional ci-stable staged/ and infra-only.txt inputs.
+                if subdirs is not None and not target.is_symlink():
+                    continue
+                return None
+            if target.resolve(strict=True) != real_root / target.relative_to(root):
+                return None
+            stack = [target]
+            while stack:
+                path = stack.pop()
+                rel = path.relative_to(root)
+                if ".git" in rel.parts:
+                    return None
+                mode = path.lstat().st_mode
+                if stat.S_ISDIR(mode):
+                    kind = b"d"
+                    with os.scandir(path) as children:
+                        stack.extend(sorted((Path(e.path) for e in children),
+                                            key=lambda p: os.fsencode(p.name), reverse=True))
+                elif stat.S_ISREG(mode):
+                    kind = b"f"
+                else:
+                    return None
+                hasher.update(os.fsencode(rel.as_posix()))
+                hasher.update(b"\x00")
+                hasher.update(kind)
+                hasher.update(stat.S_IMODE(mode).to_bytes(2, "big"))
+                if kind == b"f":
+                    content = hashlib.sha256()
+                    with path.open("rb") as fh:
+                        for chunk in iter(lambda: fh.read(65536), b""):
+                            content.update(chunk)
+                    hasher.update(content.digest())
         return hasher.hexdigest()
-    except OSError:
-        return None
-
-
-def _clean_git_tree_digest(root: Path, paths: Sequence[str] | None = None) -> str | None:
-    """Fast path: if ROOT is a clean git checkout for PATHS, return its HEAD commit sha."""
-    if not (root / ".git").exists():
-        return None
-    try:
-        head_proc = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "-q", "--verify", "HEAD^{commit}"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if head_proc.returncode != 0:
-            return None
-        head_sha = head_proc.stdout.strip()
-        if not _SHA40_RE.fullmatch(head_sha):
-            return None
-        status_cmd = ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal"]
-        if paths:
-            status_cmd.extend(["--", *paths])
-        status_proc = subprocess.run(
-            status_cmd,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if status_proc.returncode != 0 or status_proc.stdout.strip():
-            return None
-        return f"git:{head_sha}"
-    except (subprocess.SubprocessError, OSError):
+    except (OSError, RuntimeError):
         return None
 
 
@@ -257,18 +241,15 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
 
     if ci_stable and land_wt and land_wt == cwd_real:
         stable_path = Path(ci_stable)
-        fast = _clean_git_tree_digest(stable_path, ("scripts/ci", "tests", "staged"))
-        if fast is not None:
-            return ("ci_stable", fast)
-        digest = _hash_tree(stable_path, ("scripts/ci", "tests", "staged"))
+        if not all((stable_path / rel).is_dir() for rel in ("scripts/ci", "tests")):
+            return None
+        # staged_tests.overlay also reads infra-only.txt to exclude paths.
+        digest = _hash_tree(stable_path, ("scripts/ci", "tests", "staged", "infra-only.txt"))
         return ("ci_stable", digest) if digest is not None else None
 
     land_overlay = (env.get("CMUX_LAND_GATE_CI_OVERLAY") or "").strip()
     if land_overlay:
         overlay_path = Path(land_overlay)
-        fast = _clean_git_tree_digest(overlay_path)
-        if fast is not None:
-            return ("land_gate_overlay", fast)
         digest = _hash_tree(overlay_path)
         return ("land_gate_overlay", digest) if digest is not None else None
 
@@ -288,14 +269,28 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
             hasher = hashlib.sha256()
             for rel in sorted(paths):
                 fpath = cwd / rel
-                if fpath.is_symlink() or not fpath.is_file():
+                # lay_base_overlay uses shutil.copy2 (including the source mode,
+                # and following symlinks). Never key a copied symlink as absent;
+                # its target may be outside the known overlay, even through a parent.
+                if fpath.is_symlink() or fpath.resolve(strict=True) != Path(cwd_real) / rel:
+                    return None
+                mode = fpath.lstat().st_mode
+                if stat.S_ISDIR(mode):
                     continue
-                hasher.update(rel.encode("utf-8"))
+                if not stat.S_ISREG(mode):
+                    return None
+                # A path ends at NUL; fixed-width mode and content digest delimit
+                # each record even when the original file contains binary NULs.
+                hasher.update(os.fsencode(rel))
                 hasher.update(b"\x00")
-                hasher.update(fpath.read_bytes())
-                hasher.update(b"\x00")
+                hasher.update(stat.S_IMODE(mode).to_bytes(2, "big"))
+                content = hashlib.sha256()
+                with fpath.open("rb") as fh:
+                    for chunk in iter(lambda: fh.read(65536), b""):
+                        content.update(chunk)
+                hasher.update(content.digest())
             return ("gha_overlay", hasher.hexdigest())
-        except (subprocess.SubprocessError, OSError):
+        except (subprocess.SubprocessError, OSError, RuntimeError):
             return None
 
     return ("none", "")
@@ -1048,6 +1043,7 @@ def _cmd_lookup(args: argparse.Namespace) -> int:
         backends.append("disk")
     if not backends:
         _write_meta(meta_path, {"status": "UNCONFIGURED"})
+        print(f"[new-red-only] base-cache SKIP (reason=unconfigured base={args.base_sha[:12]})")
         return 0
 
     cwd = Path(args.cwd)

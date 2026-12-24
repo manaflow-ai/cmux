@@ -50,7 +50,10 @@ import urllib.parse
 import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+import deadline_http  # noqa: E402
 import resident_release_helpers as resident  # noqa: E402
+
+_LOG_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 spec = importlib.util.spec_from_file_location("artifact_download", Path(__file__).with_name("download-run-artifact.py"))
 download = importlib.util.module_from_spec(spec)
@@ -211,8 +214,8 @@ def job_log(repo: str, job_id: int, token: str) -> str:
         except urllib.error.HTTPError as error:
             if error.code in (301, 302, 303, 307, 308) and error.headers.get("Location"):
                 try:
-                    with urllib.request.urlopen(error.headers["Location"], timeout=60) as resp:
-                        return resp.read().decode("utf-8", "replace")
+                    _, raw, _ = _LOG_POOL.request(error.headers["Location"], 60, raise_errors=True)
+                    return raw.decode("utf-8", "replace")
                 except urllib.error.HTTPError as missing:
                     if missing.code == 404:  # a live job's log is not a blob yet
                         return ""

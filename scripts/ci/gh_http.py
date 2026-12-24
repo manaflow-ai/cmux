@@ -49,6 +49,9 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+
 try:
     import job_deadline  # noqa: E402
 except ImportError:
@@ -203,8 +206,14 @@ def request(req: urllib.request.Request | str, seconds: float = CALL_S, *, raise
         call_s = max(1.0, min(seconds, left)) if attempt else seconds
         error: BaseException | None = None
         try:
-            status, body, headers = deadline_http.request(req, call_s, follow_redirects=follow_redirects,
-                                                          max_bytes=max_bytes)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                status, body, headers = _HTTP_POOL.request(
+                    req, call_s, follow_redirects=follow_redirects, max_bytes=max_bytes
+                )
+            else:
+                status, body, headers = deadline_http.request(
+                    req, call_s, follow_redirects=follow_redirects, max_bytes=max_bytes
+                )
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as caught:
             if isinstance(caught, urllib.error.HTTPError):
                 raise

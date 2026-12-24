@@ -336,25 +336,41 @@ def compute_key(root):
 
 
 def sha256(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = f.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+        return h.hexdigest()
 
 
 def listing(base):
     """Every regular file under base (relative path -> (sha256, size)); a link is refused."""
     files = {}
-    for dirpath, dirnames, filenames in os.walk(base):
-        for name in dirnames + filenames:
-            p = os.path.join(dirpath, name)
-            if os.path.islink(p):
-                raise ValueError("link in cache entry: %s" % p)
-        for name in filenames:
-            p = os.path.join(dirpath, name)
-            rel = os.path.relpath(p, base)
-            files[pathlib.PurePath(rel).as_posix()] = [sha256(p), os.path.getsize(p)]
+    base_str = os.fspath(base)
+    stack = [(base_str, "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        raise ValueError("link in cache entry: %s" % entry.path)
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                    elif entry.is_file(follow_symlinks=False):
+                        files[f"{rel_prefix}{entry.name}"] = [
+                            sha256(entry.path),
+                            entry.stat(follow_symlinks=False).st_size,
+                        ]
+        except OSError:
+            continue
     return files
 
 
@@ -1074,12 +1090,21 @@ def store_build(root, cache, key, want, recorded, tip_file):
 
 def tree_bytes(base):
     total = 0
-    for dirpath, dirnames, filenames in os.walk(base):
-        for name in filenames:
-            try:
-                total += os.lstat(os.path.join(dirpath, name)).st_size
-            except OSError:
-                pass
+    stack = [os.fspath(base)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 
@@ -1120,28 +1145,40 @@ def trim_target(slot, root, started):
     TARGET_CAP_BYTES. Returns (files removed, slot bytes after)."""
     names = local_crates(root)
     removed = 0
-    for dirpath, dirnames, _ in os.walk(slot):
-        if os.path.basename(dirpath) not in TARGET_ARTIFACT_DIRS:
+    stack = [os.fspath(slot)]
+    while stack:
+        dirpath = stack.pop()
+        if os.path.basename(dirpath) in TARGET_ARTIFACT_DIRS:
+            entries = []
+            try:
+                with os.scandir(dirpath) as scan:
+                    for entry in scan:
+                        crate = crate_of(entry.name)
+                        if crate in names:
+                            try:
+                                entries.append((crate, entry.path, entry.stat(follow_symlinks=False).st_mtime,
+                                                entry.is_dir(follow_symlinks=False)))
+                            except OSError:
+                                pass
+            except OSError:
+                continue
+            fresh = {crate for crate, _, mtime, _ in entries if mtime >= started}
+            for crate, p, mtime, is_dir in entries:
+                if crate in fresh and mtime < started:
+                    if is_dir:
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        with contextlib.suppress(OSError):
+                            os.unlink(p)
+                    removed += 1
             continue
-        dirnames[:] = []  # an artifact dir's entries are artifacts, not more profile dirs
-        entries = []
-        for name in os.listdir(dirpath):
-            crate = crate_of(name)
-            if crate in names:
-                try:
-                    entries.append((crate, name, os.lstat(os.path.join(dirpath, name)).st_mtime))
-                except OSError:
-                    pass
-        fresh = {crate for crate, _, mtime in entries if mtime >= started}
-        for crate, name, mtime in entries:
-            if crate in fresh and mtime < started:
-                p = os.path.join(dirpath, name)
-                if os.path.isdir(p) and not os.path.islink(p):
-                    shutil.rmtree(p, ignore_errors=True)
-                else:
-                    with contextlib.suppress(OSError):
-                        os.unlink(p)
-                removed += 1
+        try:
+            with os.scandir(dirpath) as scan:
+                for entry in scan:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+        except OSError:
+            continue
     size = tree_bytes(slot)
     if size > TARGET_CAP_BYTES:
         for child in list(slot.iterdir()):

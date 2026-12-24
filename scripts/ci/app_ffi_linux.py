@@ -82,7 +82,11 @@ def bootstrap_rustup(env: dict[str, str]) -> str:
     and no curl); cargo then installs the toolchain cmux-tui/rust-toolchain.toml pins on its first run."""
     import hashlib
     import platform
-    import urllib.request
+
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import deadline_http
 
     home = Path(env["CMUX_APP_FFI_RUST_HOME"])
     env["RUSTUP_HOME"] = str(home / "rustup")
@@ -95,8 +99,13 @@ def bootstrap_rustup(env: dict[str, str]) -> str:
         raise SystemExit(f"app_ffi_linux.py build: no cargo, and no rustup-init for {platform.machine()}")
     url = RUSTUP_INIT.format(triple=triple)
     print(f"app_ffi_linux.py build: no cargo; installing rustup from {url}", file=sys.stderr)
-    data = urllib.request.urlopen(url, timeout=120).read()
-    want = urllib.request.urlopen(url + ".sha256", timeout=60).read().decode().split()[0]
+    pool = deadline_http.ConnectionPool(max_per_host=2)
+    try:
+        _, data, _ = pool.request(url, 120.0, follow_redirects=True, raise_errors=True)
+        _, want_raw, _ = pool.request(url + ".sha256", 60.0, follow_redirects=True, raise_errors=True)
+    finally:
+        pool.close()
+    want = want_raw.decode("utf-8").split()[0]
     if hashlib.sha256(data).hexdigest() != want:
         raise SystemExit(f"app_ffi_linux.py build: rustup-init sha256 differs from {url}.sha256")
     home.mkdir(parents=True, exist_ok=True)

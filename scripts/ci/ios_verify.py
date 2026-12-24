@@ -168,6 +168,28 @@ def git(*args: str, check: bool = True) -> str:
     return sh("git", "-C", str(REPO_ROOT), *args, check=check).strip()
 
 
+_ORIG_GIT = git
+
+
+def _batch_object_ids(specs: list[str]) -> list[str] | None:
+    """Resolve many `rev:path` specs in one `git cat-file --batch-check` call instead of N `git rev-parse` forks."""
+    if not specs:
+        return []
+    proc = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "--batch-check=\t%(objectname)"],
+        input="\n".join(specs) + "\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    lines = proc.stdout.splitlines()
+    if len(lines) != len(specs):
+        return None
+    return [line[1:] if line.startswith("\t") else "" for line in lines]
+
+
 def gh_json(*args: str):
     return json.loads(sh("gh", *args) or "null")
 
@@ -313,6 +335,12 @@ def stale_tooling(head: str, base_ref: str, files: tuple[str, ...] = SIM_TOOLING
     if not fork:
         return []
     changed = git("diff", "--name-only", fork, base_ref, "--", *files, check=False).split()
+    if len(changed) > 1 and git is _ORIG_GIT:
+        specs = [f"{head}:{f}" for f in changed] + [f"{base_ref}:{f}" for f in changed]
+        ids = _batch_object_ids(specs)
+        if ids is not None:
+            half = len(changed)
+            return [f for i, f in enumerate(changed) if ids[i] != ids[half + i]]
     return [f for f in changed
             if git("rev-parse", "-q", "--verify", f"{head}:{f}", check=False)
             != git("rev-parse", "-q", "--verify", f"{base_ref}:{f}", check=False)]
@@ -324,6 +352,12 @@ def head_edited(head: str, base_ref: str, files: list[str]) -> list[str]:
     fork = git("merge-base", base_ref, head, check=False)
     if not fork:
         return list(files)
+    if len(files) > 1 and git is _ORIG_GIT:
+        specs = [f"{head}:{f}" for f in files] + [f"{fork}:{f}" for f in files]
+        ids = _batch_object_ids(specs)
+        if ids is not None:
+            half = len(files)
+            return [f for i, f in enumerate(files) if ids[i] != ids[half + i]]
     return [f for f in files
             if git("rev-parse", "-q", "--verify", f"{head}:{f}", check=False)
             != git("rev-parse", "-q", "--verify", f"{fork}:{f}", check=False)]

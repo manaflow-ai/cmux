@@ -48,11 +48,26 @@ Reasons go to stderr. Usage:
 """
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 RESULTS = "https://gh-events.cmux.com/compile-checks/v1"
 RECIPE = 2
@@ -126,16 +141,30 @@ def fetch(url, timeout):
     try:
         # The CDN refuses urllib's default user agent with 403 (handbook cdn-refuses-the-default-client).
         req = urllib.request.Request(url, headers={"User-Agent": "cmux-ci-fleet-compile-result/1"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = r.read()
-            code = r.status
-            after = retry_after(r.headers)
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            with opener(req, timeout=timeout) as r:
+                body = r.read()
+                code = r.status
+                after = retry_after(r.headers)
+        else:
+            try:
+                pool = _http_pool()
+            except ImportError:
+                with opener(req, timeout=timeout) as r:
+                    body = r.read()
+                    code = r.status
+                    after = retry_after(r.headers)
+            else:
+                code, body, headers = pool.request(req, timeout, raise_errors=True)
+                after = retry_after(headers)
     except urllib.error.HTTPError as e:
         return e.code, None, retry_after(e.headers)
     except TimeoutError:
         return NO_ANSWER, None, None
     except urllib.error.URLError as e:
-        return (NO_ANSWER if isinstance(e.reason, TimeoutError) else 0), None, None
+        is_to = isinstance(e.reason, TimeoutError) or type(e).__name__ == "RequestTimeout"
+        return (NO_ANSWER if is_to else 0), None, None
     except (OSError, ValueError):
         return 0, None, None
     try:

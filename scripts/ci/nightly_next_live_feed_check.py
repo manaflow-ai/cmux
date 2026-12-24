@@ -28,6 +28,12 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 # UpdateRing.acceptedSparkleChannels for .nightly (the default `updates.channel`): its own tag and
@@ -35,6 +41,8 @@ SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 NIGHTLY_ACCEPTED = ("cmux-next-stable", "cmux-next")
 DEV = "cmux-next-dev"
 USER_AGENT = "cmux-nightly-next-live-check/1"
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 
 class Item:
@@ -72,35 +80,60 @@ def fetch(url: str) -> str:
     separator = "&" if "?" in url else "?"
     request = urllib.request.Request(f"{url}{separator}check={random.getrandbits(48):x}",
                                      headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8")
+    opener = urllib.request.urlopen
+    if opener is not _STDLIB_URLOPEN:
+        with opener(request, timeout=30) as response:
+            return response.read().decode("utf-8")
+    _, body, _ = _HTTP_POOL.request(request, 30.0, follow_redirects=True, raise_errors=True)
+    return body.decode("utf-8")
 
 
 def probe_once(url: str) -> tuple[int, int | None]:
     """(status, length) of one try: HEAD, then a plain GET (headers only) when HEAD fails or names no length."""
+    opener = urllib.request.urlopen
+    if opener is not _STDLIB_URLOPEN:
+        head_status = None
+        try:
+            request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
+            with opener(request, timeout=30) as response:
+                length = response.headers.get("Content-Length")
+                if response.status == 200 and (length or "").isdigit():
+                    return 200, int(length)
+                head_status = response.status
+        except urllib.error.HTTPError as error:
+            head_status = error.code
+        except OSError:
+            head_status = 0
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with opener(request, timeout=30) as response:
+                length = response.headers.get("Content-Length")
+                if response.status == 200 and (length or "").isdigit():
+                    return 200, int(length)
+                return response.status, None
+        except urllib.error.HTTPError as error:
+            return error.code, None
+        except OSError:
+            return head_status or 0, None
     head_status = None
     try:
         request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            length = response.headers.get("Content-Length")
-            if response.status == 200 and (length or "").isdigit():
-                return 200, int(length)
-            head_status = response.status
-    except urllib.error.HTTPError as error:
-        head_status = error.code
+        status, _, headers = _HTTP_POOL.request(request, 30.0, follow_redirects=True)
+        length = headers.get("Content-Length")
+        if status == 200 and (length or "").isdigit():
+            return 200, int(length)
+        head_status = status
     except OSError:
         head_status = 0
     # The request Sparkle makes: a plain GET. Only its status line and headers are read; closing
-    # the response drops the body unread.
+    # the stream drops the body unread.
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with _HTTP_POOL.stream(request, 30.0, follow_redirects=True) as response:
             length = response.headers.get("Content-Length")
             if response.status == 200 and (length or "").isdigit():
                 return 200, int(length)
             return response.status, None
-    except urllib.error.HTTPError as error:
-        return error.code, None
     except OSError:
         return head_status or 0, None
 

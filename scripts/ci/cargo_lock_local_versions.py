@@ -16,10 +16,13 @@ Test: tests/test_cargo_lock_local_versions.py
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+_FALLBACK_SKIP_DIRS = frozenset(("target", ".git", "node_modules"))
 
 
 def tracked(root: Path, name: str) -> list[Path]:
@@ -29,7 +32,20 @@ def tracked(root: Path, name: str) -> list[Path]:
                              check=True, capture_output=True, text=True).stdout
         return sorted({root / p for p in out.split("\0") if p and Path(p).name == name})
     except (OSError, subprocess.CalledProcessError):
-        return sorted(p for p in root.rglob(name) if "target" not in p.relative_to(root).parts)
+        found: list[Path] = []
+        stack = [os.fspath(root)]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        if entry.name == name and not entry.is_dir(follow_symlinks=False):
+                            found.append(Path(entry.path))
+                        elif entry.name not in _FALLBACK_SKIP_DIRS and entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+            except OSError:
+                continue
+        return sorted(found)
 
 
 def _load(path: Path) -> dict:

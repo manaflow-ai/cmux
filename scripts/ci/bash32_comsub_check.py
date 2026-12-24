@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
 import os
 import re
 import shutil
@@ -253,17 +254,24 @@ def _run_bounded(cmd: list[str], *, cwd: str | None = None, env: dict[str, str] 
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 4
+
+
 def _worker_count(workers: int | None = None) -> int:
     if workers is not None and workers > 0:
         return workers
     raw = os.environ.get("CMUX_PARSE_JOBS", "").strip()
     if raw.isdigit() and int(raw) > 0:
         return min(32, int(raw))
-    return min(16, max(1, os.cpu_count() or 4))
+    return min(16, max(1, _usable_cpus()))
 
 
-def refused(bash: str, script: str, cwd: str) -> str:
-    """The parse errors BASH prints for SCRIPT run with nothing on PATH in CWD ('' when it has none)."""
+def _refused_status(bash: str, script: str, cwd: str, *, warn_timeout: bool = True) -> tuple[str, bool]:
+    """Return (parse_errors, timed_out) for SCRIPT run with nothing on PATH in CWD."""
     path = Path(cwd) / "wrapped.sh"
     path.write_text(script, encoding="utf-8")
     # Only a parse error is this check's red. A parse that outlives its limit (a busy or cold runner) gets one
@@ -277,10 +285,16 @@ def refused(bash: str, script: str, cwd: str) -> str:
         except subprocess.TimeoutExpired:
             continue
     if r is None:
-        sys.stderr.write(f"::warning::{bash} did not finish parsing a wrapped body within 120 s; not judged\n")
-        return ""
+        if warn_timeout:
+            sys.stderr.write(f"::warning::{bash} did not finish parsing a wrapped body within 120 s; not judged\n")
+        return "", True
     lines = [l for l in r.stderr.splitlines() if "syntax error" in l or "unexpected EOF" in l or "unexpected end" in l]
-    return "\n".join(lines)
+    return "\n".join(lines), False
+
+
+def refused(bash: str, script: str, cwd: str) -> str:
+    """The parse errors BASH prints for SCRIPT run with nothing on PATH in CWD ('' when it has none)."""
+    return _refused_status(bash, script, cwd)[0]
 
 
 def modern_bash() -> str:
@@ -313,18 +327,62 @@ def check_syntax(files: list[str], bash: str, workers: int | None = None) -> lis
     return [item for item in results if item is not None]
 
 
-def check(files: list[str], bash: str, modern: str, workers: int | None = None) -> list[str]:
-    candidates: list[tuple[str, list[tuple[int, str]]]] = []
+def _scan_bodies_chunk(files: list[str]) -> list[tuple[str, list[tuple[int, str]]]]:
+    out: list[tuple[str, list[tuple[int, str]]]] = []
     for f in files:
         try:
-            text = Path(f).read_text(encoding="utf-8", errors="replace")
+            with open(f, "rb") as handle:
+                raw = handle.read()
         except OSError:
             continue
-        if "$(" not in text:
+        if b"$(" not in raw:
             continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         bs = bodies(text)
         if bs:
-            candidates.append((f, bs))
+            out.append((f, bs))
+    return out
+
+
+def _collect_candidates(files: list[str], workers: int | None = None) -> list[tuple[str, list[tuple[int, str]]]]:
+    n_workers = min(_worker_count(workers), 8)
+    if (
+        len(files) >= 128
+        and n_workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_bodies_chunk", None) is _scan_bodies_chunk
+    ):
+        chunk_size = max(32, (len(files) + n_workers * 4 - 1) // (n_workers * 4))
+        chunks = [files[i : i + chunk_size] for i in range(0, len(files), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=n_workers)
+            try:
+                batches = pool.map(_scan_bodies_chunk, chunks)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            return [item for batch in batches for item in batch]
+        except (OSError, ValueError):
+            return _scan_bodies_chunk(files)
+    return _scan_bodies_chunk(files)
+
+
+def check(
+    files: list[str],
+    bash: str,
+    modern: str,
+    workers: int | None = None,
+    *,
+    _candidates: list[tuple[str, list[tuple[int, str]]]] | None = None,
+) -> list[str]:
+    candidates = _collect_candidates(files, workers=workers) if _candidates is None else _candidates
     if not candidates:
         return []
     found: list[str] = []
@@ -384,7 +442,8 @@ def check(files: list[str], bash: str, modern: str, workers: int | None = None) 
                 return check_one(unit[0])
             cwd = worker_cwd()
             combined = "".join(wrap(b) for _, bs in unit for _, b in bs)
-            if not refused(bash, combined, cwd):
+            errs, timed_out = _refused_status(bash, combined, cwd, warn_timeout=False)
+            if not errs and not timed_out:
                 return []
             hits: list[str] = []
             for item in unit:
@@ -425,9 +484,11 @@ def main(argv: list[str]) -> int:
     failed = 0
     modern = modern_bash() if a.modern is None else a.modern
     if a.check_syntax:
+        # Collect $(...) candidates in a fork pool while single-threaded before launching threads.
+        candidates = _collect_candidates(files, workers=a.jobs)
         with ThreadPoolExecutor(max_workers=2) as top_pool:
             syn_fut = top_pool.submit(check_syntax, files, a.bash, a.jobs)
-            com_fut = top_pool.submit(check, files, a.bash, modern, a.jobs)
+            com_fut = top_pool.submit(check, files, a.bash, modern, a.jobs, _candidates=candidates)
             syntax_bad = syn_fut.result()
             found = com_fut.result()
         for f, stderr in syntax_bad:

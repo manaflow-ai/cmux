@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Unit and bit-exactness tests for Syscall & Byte-Level Performance Wave 4."""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import http.server
+import importlib.util
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+
+ROOT = Path(__file__).resolve().parents[1]
+CI = ROOT / "scripts" / "ci"
+if str(CI) not in sys.path:
+    sys.path.insert(0, str(CI))
+
+import asc_developer_id_app  # noqa: E402
+import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
+import git_bundle_list  # noqa: E402
+import nightly_next_retry_guard  # noqa: E402
+import nightly_version  # noqa: E402
+import owned_spm_scratch  # noqa: E402
+import screen_sharing_helper_release  # noqa: E402
+import swiftpm_build_metrics  # noqa: E402
+import workflow_liveness_audit  # noqa: E402
+
+
+def _load_file(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+linux_archive = _load_file("linux_archive_wave4", CI / "linux-archive.py")
+notify_indexnow = _load_file("notify_indexnow_wave4", CI / "notify-indexnow.py")
+swift_suite_outcomes = _load_file("swift_suite_outcomes_wave4", CI / "package-test-lane" / "swift_suite_outcomes.py")
+
+
+class _KeepAliveServer:
+    def __init__(self, handler_fn):
+        self.stats = {"accepts": 0, "requests": 0, "lock": threading.Lock()}
+        stats = self.stats
+
+        class Server(http.server.ThreadingHTTPServer):
+            def get_request(self):
+                conn, addr = super().get_request()
+                try:
+                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
+                with stats["lock"]:
+                    stats["accepts"] += 1
+                return conn, addr
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def _handle(self):
+                with stats["lock"]:
+                    stats["requests"] += 1
+                clen = int(self.headers.get("Content-Length", "0") or 0)
+                req_body = self.rfile.read(clen) if clen > 0 else b""
+                status, headers, body = handler_fn(self.command, self.path, dict(self.headers), req_body)
+                self.send_response(status)
+                has_cl = any(k.lower() == "content-length" for k in headers)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                if not has_cl:
+                    self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if self.command != "HEAD" and body:
+                    self.wfile.write(body)
+
+            do_GET = _handle
+            do_HEAD = _handle
+            do_POST = _handle
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class KeepAliveMigrationTests(unittest.TestCase):
+    def test_gh_http_reuses_single_keepalive_socket_and_honors_patch(self):
+        def handler(method, path, headers, body):
+            return 200, {"Content-Type": "application/json"}, b'{"ok":true}'
+
+        srv = _KeepAliveServer(handler)
+        self.addCleanup(srv.stop)
+        gh_http._HTTP_POOL.close()
+        self.addCleanup(gh_http._HTTP_POOL.close)
+
+        for i in range(6):
+            status, body, _ = gh_http.request(f"{srv.url}/repos/o/r/pulls/{i}")
+            self.assertEqual((status, body), (200, b'{"ok":true}'))
+        self.assertEqual(srv.stats["requests"], 6)
+        self.assertEqual(srv.stats["accepts"], 1)
+
+        with mock.patch.object(deadline_http, "request", return_value=(200, b"patched", deadline_http.Headers({}))):
+            status, body, _ = gh_http.request(f"{srv.url}/patched")
+            self.assertEqual((status, body), (200, b"patched"))
+
+    def test_git_bundle_list_and_migrated_readers_reuse_keepalive_socket(self):
+        gz_payload = gzip.compress(json.dumps({"records": [], "more": False}).encode("utf-8"))
+
+        def handler(method, path, headers, body):
+            if path == "/list":
+                return 200, {}, b"bundle-list"
+            if path == "/base":
+                return 200, {}, b"0123456789abcdef"
+            if path == "/missing":
+                return 404, {}, b"not found"
+            if path == "/feed.xml":
+                return 200, {}, b"<rss></rss>"
+            if path.startswith("/v1/github/timing/records"):
+                return 200, {"Content-Encoding": "gzip"}, gz_payload
+            if path.startswith("/v1/jobs/history"):
+                return 200, {"Content-Type": "application/json"}, b'{"jobs":[],"has_more":false}'
+            return 200, {}, b"ok"
+
+        srv = _KeepAliveServer(handler)
+        self.addCleanup(srv.stop)
+        for mod in (git_bundle_list, asc_developer_id_app, nightly_next_retry_guard,
+                    workflow_liveness_audit, notify_indexnow, swift_suite_outcomes):
+            mod._HTTP_POOL.close()
+            self.addCleanup(mod._HTTP_POOL.close)
+        nightly_version._http_pool().close()
+        self.addCleanup(lambda: nightly_version._http_pool().close())
+        screen_sharing_helper_release._http_pool().close()
+        self.addCleanup(lambda: screen_sharing_helper_release._http_pool().close())
+
+        self.assertEqual(git_bundle_list.http_get(f"{srv.url}/list"), b"bundle-list")
+        self.assertEqual(git_bundle_list.http_get(f"{srv.url}/base", byte_range=8), b"01234567")
+        self.assertIsNone(git_bundle_list.http_get(f"{srv.url}/missing"))
+
+        self.assertEqual(nightly_version.fetch(f"{srv.url}/feed.xml"), b"<rss></rss>")
+        self.assertEqual(nightly_version.fetch(f"{srv.url}/feed.xml"), b"<rss></rss>")
+        self.assertEqual(notify_indexnow.request(f"{srv.url}/list"), (200, b"bundle-list"))
+        self.assertIsNone(swift_suite_outcomes.prior_failure(srv.url, {"ref": "a" * 40, "context": "b" * 64, "key": "c" * 64}, 1000.0))
+
+        # file:// URLs with raise_errors=True (e.g. protocol_skew_check tests) return 200 cleanly.
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "sample.xml"
+            f.write_text("<rss/>", encoding="utf-8")
+            pool = deadline_http.ConnectionPool(max_per_host=2)
+            self.addCleanup(pool.close)
+            status, body, _ = pool.request(f.as_uri(), 5.0, follow_redirects=True, raise_errors=True)
+            self.assertEqual((status, body), (200, b"<rss/>"))
+
+        # Fresh-socket RemoteDisconnected raises immediately (1 request, not 2) so callers own retry count.
+        drops = {"n": 0}
+        done = threading.Event()
+        sock_srv = socket.socket()
+        sock_srv.bind(("127.0.0.1", 0))
+        sock_srv.listen()
+        sock_srv.settimeout(0.05)
+        port = sock_srv.getsockname()[1]
+
+        def drop_immediately():
+            while not done.is_set():
+                try:
+                    c, _ = sock_srv.accept()
+                except OSError:
+                    continue
+                with c:
+                    c.recv(4096)
+                    drops["n"] += 1
+
+        t = threading.Thread(target=drop_immediately, daemon=True)
+        t.start()
+        self.addCleanup(lambda: (done.set(), t.join(2), sock_srv.close()))
+        fresh_pool = deadline_http.ConnectionPool(max_per_host=2)
+        self.addCleanup(fresh_pool.close)
+        with self.assertRaises(OSError):
+            fresh_pool.request(f"http://127.0.0.1:{port}/drop", 5.0, follow_redirects=True, raise_errors=True)
+        self.assertEqual(drops["n"], 1)
+
+        with mock.patch.object(asc_developer_id_app, "API_BASE", srv.url):
+            asc = asc_developer_id_app.http_client("tok")
+            self.assertEqual(asc("GET", "/v1/jobs/history")[0], 200)
+            self.assertEqual(asc("GET", "/v1/jobs/history")[0], 200)
+        with mock.patch.dict(os.environ, {"CMUX_NIGHTLY_NEXT_PRECHECK_RESULTS": srv.url}):
+            self.assertFalse(nightly_next_retry_guard.compile_check_failed("o/r", "a" * 40))
+
+        with mock.patch.object(workflow_liveness_audit, "CONTROLLER", srv.url):
+            self.assertEqual(dict(workflow_liveness_audit.fetch_titles(100, 200)), {})
+
+
+class SyscallAndScandirWave4Tests(unittest.TestCase):
+    def test_owned_spm_scratch_scandir_tree_bytes_job_worker_pid_and_mirror(self):
+        # job_worker_pid: real call succeeds cleanly and monkeypatched run_bounded fallback still works
+        got = owned_spm_scratch.job_worker_pid(os.getpid())
+        self.assertIsInstance(got, int)
+        table = {"100": "50 python3", "50": "10 /opt/runner/Runner.Worker"}
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=table[cmd[-1]] + "\n", stderr="")
+        with mock.patch.object(owned_spm_scratch, "run_bounded", fake_run):
+            self.assertEqual(owned_spm_scratch.job_worker_pid(100), 50)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # tree_bytes + entries + sweep_trash
+            scratch = root / "scratch"
+            (scratch / "keep1" / "sub").mkdir(parents=True)
+            (scratch / "keep1" / "sub" / "a.bin").write_bytes(b"x" * 100)
+            (scratch / "keep1" / "b.bin").write_bytes(b"y" * 250)
+            (scratch / ".trash-old").mkdir()
+            (scratch / ".trash-old" / "junk").write_bytes(b"z")
+            self.assertEqual(owned_spm_scratch.tree_bytes(scratch / "keep1"), 350)
+            self.assertEqual(owned_spm_scratch.entries(scratch), [scratch / "keep1"])
+            owned_spm_scratch.sweep_trash(scratch)
+            self.assertFalse((scratch / ".trash-old").exists())
+
+            # mirror: copy, keep unchanged, remove stale, preserve Package .build
+            ws = root / "ws"
+            ws.mkdir()
+            def git(*args):
+                return subprocess.run(["git", "-C", str(ws), *args], check=True, text=True, capture_output=True)
+            git("init", "-q")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "T")
+            (ws / "Pkg").mkdir()
+            (ws / "Pkg" / "Package.swift").write_text("// pkg\n", encoding="utf-8")
+            (ws / "Pkg" / "main.swift").write_text("print(1)\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-q", "-m", "init")
+
+            src = root / "src"
+            res1 = owned_spm_scratch.mirror(ws, src)
+            self.assertGreater(res1["copied"], 0)
+            (src / "Pkg" / ".build").mkdir()
+            (src / "Pkg" / ".build" / "build.db").write_bytes(b"keep-me")
+            (src / "stale.txt").write_text("bye\n", encoding="utf-8")
+            res2 = owned_spm_scratch.mirror(ws, src)
+            self.assertEqual(res2["copied"], 0)
+            self.assertGreater(res2["kept"], 0)
+            self.assertEqual(res2["removed"], 1)
+            self.assertTrue((src / "Pkg" / ".build" / "build.db").is_file())
+            self.assertFalse((src / "stale.txt").exists())
+
+    def test_swiftpm_build_metrics_scandir_and_batched_rev_parse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            def git(*args):
+                return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True)
+            git("init", "-q")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "T")
+            pkg = repo / "Packages" / "Demo"
+            pkg.mkdir(parents=True)
+            (pkg / "Package.swift").write_text('let p = Package(name: "DemoMod")\n', encoding="utf-8")
+            (pkg / "A.swift").write_text("let a = 1\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-q", "-m", "init")
+            # Modify one file to exercise working-bytes _sha256_file path
+            (pkg / "A.swift").write_text("let a = 2\n", encoding="utf-8")
+
+            ident = swiftpm_build_metrics.source_identity(repo)
+            self.assertEqual(ident["revision"], git("rev-parse", "HEAD").stdout.strip())
+            self.assertEqual(ident["tree"], git("rev-parse", "HEAD^{tree}").stdout.strip())
+            self.assertEqual(ident["input_count"], 2)
+            self.assertTrue(swiftpm_build_metrics.declared_owner(repo, ['"DemoMod.Foo.bar", referenced from:']))
+            self.assertFalse(swiftpm_build_metrics.declared_owner(repo, ['"OtherMod.Foo.bar", referenced from:']))
+
+            # clear_whole_build
+            mod_build = pkg / ".build" / "arm64-apple-macosx" / "debug" / "DemoMod.build"
+            mod_build.mkdir(parents=True)
+            (mod_build / "A.swift.o").write_bytes(b"obj")
+            (mod_build / "A.swiftdeps").write_bytes(b"deps")
+            (mod_build / "output-file-map.json").write_text("{}", encoding="utf-8")
+            (pkg / ".build" / "build.db").write_bytes(b"db")
+            cleared = swiftpm_build_metrics.clear_whole_build(pkg)
+            self.assertEqual(cleared, ["arm64-apple-macosx/debug/DemoMod.build", "build.db"])
+            self.assertFalse((mod_build / "A.swift.o").exists())
+            self.assertTrue((mod_build / "output-file-map.json").exists())
+
+    def test_git_bundle_list_present_batch_check_and_linux_archive_sha256_mtimes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            def git(*args):
+                return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True)
+            git("init", "-q")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "T")
+            shas = []
+            for i in range(4):
+                (repo / f"f{i}.txt").write_text(f"{i}\n", encoding="utf-8")
+                git("add", ".")
+                git("commit", "-q", "-m", f"c{i}")
+                shas.append(git("rev-parse", "HEAD").stdout.strip())
+            missing = "0" * 40
+            self.assertEqual(git_bundle_list.present(repo, [shas[0], missing, shas[2], shas[3]]), [shas[0], shas[2], shas[3]])
+
+            # linux-archive sha256 + set_mtimes
+            blob = root / "bin.dat"
+            data = os.urandom(512 * 1024 + 7)
+            blob.write_bytes(data)
+            self.assertEqual(linux_archive.sha256(blob), hashlib.sha256(data).hexdigest())
+
+            appdir = root / "AppDir"
+            (appdir / "usr" / "bin").mkdir(parents=True)
+            (appdir / "usr" / "bin" / "cmux").write_bytes(b"elf")
+            linux_archive.set_mtimes(str(appdir), 1700000000)
+            self.assertEqual(int((appdir / "usr" / "bin" / "cmux").stat().st_mtime), 1700000000)
+
+
+if __name__ == "__main__":
+    unittest.main()

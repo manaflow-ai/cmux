@@ -61,83 +61,137 @@ PATTERNS = {
            r"|generateKeyPair(?:Sync)?\(\s*[\"']rsa[\"']|ssh-keygen\b[^#\n]*-t\s+rsa\b|openssl\s+genrsa\b",
 }
 COMPILED = re.compile("|".join(f"(?P<{name.replace('-', '_')}>{p})" for name, p in PATTERNS.items()))
-# Exact literal superset of every branch in PATTERNS: C-level substring check skips non-matching files fast.
+# Exact literal superset of every branch in PATTERNS (avoiding short substrings like "rsa" that match
+# unrelated words such as "conversation"): used for git-grep prefiltering and fast fallback filtering.
 FAST_TOKENS = (
-    "25519", "ED25519", "EdDSA", "P256", "P384", "P521", "ECDSA", "ecdsa", "::ec",
-    "ES256", "ES384", "ES512", "P-256", "P-384", "P-521", "SecKey", "SecAttrKeyType",
-    "SECP", "secp", "prime256v1", "elliptic.P", "KeyAgreement", "ECDH", "ecdh",
-    "ring::agreement", "-algorithm", "snow::", "hpke::", "boringtun", "RSA", "rsa",
-    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "RsaPrivateKey",
-    "generateKeyPair", "ssh-keygen", "openssl",
+    "25519", "ED25519", "EdDSA",
+    "P256.", "P384.", "P521.", "ECDSA_P", "::ecdsa", "::ecdh",
+    "ES256", "ES384", "ES512", "P-256", "P-384", "P-521",
+    "SecKeyCreateSignature", "SecKeyVerifySignature", "SecAttrKeyType",
+    "SECP", "secp", "prime256v1", "ecdsa.Sign", "elliptic.P",
+    "ecdsaSignatureMessageX962", "crypto/ecdsa", "crypto/ecdh",
+    "ECDH", "ring::agreement", "ecdhKeyExchange", "-algorithm",
+    "snow::", "hpke::", "boringtun",
+    "RSASSA-PKCS1", "RSA-PSS", "RSA-OAEP",
+    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512",
+    "rsa::", "RsaPrivateKey", "ring::signature::RSA_",
+    "rsaSignatureMessage", "crypto/rsa",
+    "generateKeyPair", "ssh-keygen", "ecparam", "genrsa",
 )
-
-
 _SOURCE_EXTS = frozenset((
     "rs", "swift", "ts", "tsx", "js", "mjs", "cjs", "py", "go", "sh",
     "kt", "java", "c", "cc", "cpp", "m", "mm", "h",
 ))
-_FAST_TOKENS_B = tuple(tok.encode("ascii") for tok in FAST_TOKENS)
+_SOURCE_PATHSPECS = tuple(f"*.{ext}" for ext in sorted(_SOURCE_EXTS))
+_FAST_TOKENS_BYTES_RE = re.compile(b"|".join(re.escape(tok.encode("ascii")) for tok in FAST_TOKENS))
+_POOL_ROOT = ""
+_POOL_PREFILTERED = True
 
 
-def _scan_crypto_file(item: tuple[str, str]) -> tuple[str, int] | None:
-    root_str, rel = item
-    full = os.path.join(root_str, rel)
+def _usable_cpus() -> int:
     try:
-        st = os.lstat(full)
-    except OSError:
-        return None
-    if not stat.S_ISREG(st.st_mode):
-        return None
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _candidate_files(root_str: str) -> tuple[list[str], bool]:
+    """Return tracked candidate paths and whether git-grep already prefiltered them by FAST_TOKENS."""
+    cmd = ["git", "-C", root_str, "grep", "-a", "-l", "-z", "-F", "--no-textconv"]
+    for tok in FAST_TOKENS:
+        cmd.extend(["-e", tok])
+    cmd.append("--")
+    cmd.extend(_SOURCE_PATHSPECS)
     try:
-        with open(full, "rb") as handle:
-            raw = handle.read()
-    except OSError:
-        return None
-    if not any(tok in raw for tok in _FAST_TOKENS_B):
-        return None
-    text = raw.decode("utf-8", errors="replace")
-    if "\r" in text:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-    n = sum(1 for _ in COMPILED.finditer(text))
-    return (rel, n) if n else None
+        res = subprocess.run(cmd, check=False, capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        res = None
+    if res is not None and res.returncode in (0, 1):
+        return [rel for rel in res.stdout.decode("utf-8", errors="replace").split("\0") if rel], True
+    out = subprocess.run(["git", "-C", root_str, "ls-files", "-z"], check=True, capture_output=True, timeout=120).stdout
+    return [rel for rel in out.decode("utf-8", errors="replace").split("\0") if rel], False
+
+
+def _count_chunk(rels: list[str]) -> list[tuple[str, int]]:
+    root_str = _POOL_ROOT
+    prefiltered = _POOL_PREFILTERED
+    join = os.path.join
+    lstat = os.lstat
+    isreg = stat.S_ISREG
+    fast_re = _FAST_TOKENS_BYTES_RE
+    compiled = COMPILED
+    out: list[tuple[str, int]] = []
+    for rel in rels:
+        full = join(root_str, rel)
+        try:
+            st = lstat(full)
+        except OSError:
+            continue
+        if not isreg(st.st_mode):
+            continue
+        try:
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        if not prefiltered and fast_re.search(raw) is None:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        n = sum(1 for _ in compiled.finditer(text))
+        if n:
+            out.append((rel, n))
+    return out
 
 
 def counts(root: Path = ROOT) -> dict[str, int]:
+    global _POOL_ROOT, _POOL_PREFILTERED
     root_str = str(root)
-    out = subprocess.run(["git", "-C", root_str, "ls-files", "-z"], check=True, capture_output=True).stdout
-    work: list[tuple[str, str]] = []
-    for rel in out.decode("utf-8", errors="replace").split("\0"):
-        if not rel:
-            continue
+    rels, prefiltered = _candidate_files(root_str)
+    filtered: list[str] = []
+    for rel in rels:
         dot = rel.rfind(".")
         if dot == -1 or rel[dot + 1:] not in _SOURCE_EXTS:
             continue
         if EXEMPT.search(rel):
             continue
-        work.append((root_str, rel))
-    found: dict[str, int] = {}
-    if (
-        len(work) >= 128
-        and sys.modules.get(__name__) is not None
-        and len(threading.enumerate()) == 1
-    ):
-        workers = min(os.cpu_count() or 1, 8)
-        if workers > 1:
+        filtered.append(rel)
+    if not filtered:
+        return {}
+    workers = min(_usable_cpus(), 8)
+    _POOL_ROOT = root_str
+    _POOL_PREFILTERED = prefiltered
+    try:
+        if (
+            len(filtered) >= 64
+            and workers >= 2
+            and sys.platform != "win32"
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_count_chunk", None) is _count_chunk
+        ):
+            # Round-robin striping balances large generated files evenly across workers.
+            chunks = [filtered[i::workers] for i in range(workers)]
             try:
                 ctx = multiprocessing.get_context("fork")
-                chunk = max(32, min(256, len(work) // (workers * 8)))
-                with ctx.Pool(processes=workers) as pool:
-                    for res in pool.map(_scan_crypto_file, work, chunksize=chunk):
-                        if res is not None:
-                            found[res[0]] = res[1]
-                return found
-            except Exception:
-                pass
-    for item in work:
-        res = _scan_crypto_file(item)
-        if res is not None:
-            found[res[0]] = res[1]
-    return found
+                pool = ctx.Pool(processes=workers)
+                try:
+                    batches = pool.map(_count_chunk, chunks)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                pairs = [pair for batch in batches for pair in batch]
+            except (OSError, ValueError):
+                pairs = _count_chunk(filtered)
+        else:
+            pairs = _count_chunk(filtered)
+    finally:
+        _POOL_ROOT = ""
+        _POOL_PREFILTERED = True
+    return dict(pairs)
 
 
 def load(path: Path = ALLOWLIST) -> dict[str, dict]:

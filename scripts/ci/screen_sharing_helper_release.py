@@ -49,6 +49,19 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        script_dir = str(Path(__file__).resolve().parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import deadline_http  # noqa: PLC0415 - lazy so minimal checkouts importing helper constants do not need deadline_http
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
+
 BASE = os.environ.get("CMUX_SCREEN_HELPER_FILES_BASE") or "https://files.cmux.com"
 PREFIX = "cmux-tui/screen-sharing-helper"
 ZIP = "cmux-screen-sharing-helper-aarch64-apple-darwin.zip"
@@ -108,8 +121,8 @@ def key_plan(args) -> int:
     try:
         # files.cmux.com answers urllib's default User-Agent with 403, which read as "needed" on every run.
         request = urllib.request.Request(f"{url}?plan=1", headers={"User-Agent": "cmux-ci screen_sharing_helper_release"})
-        with urllib.request.urlopen(request, timeout=30):
-            needed = False
+        _http_pool().request(request, 30.0, follow_redirects=True, raise_errors=True)
+        needed = False
     except urllib.error.HTTPError as error:
         if error.code not in (403, 404):
             raise

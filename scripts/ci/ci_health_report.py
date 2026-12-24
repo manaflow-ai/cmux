@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 from pr_runner_pool import persistent as owned_pool  # noqa: E402
 from pr_runner_pool import sim_first  # noqa: E402
 from runner_label_policy import (  # noqa: E402
@@ -1262,11 +1263,10 @@ class GitHub:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(API + path, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                raw = response.read()
-                if response.headers.get("Content-Encoding") == "gzip":
-                    raw = gzip.decompress(raw)
-                return json.loads(raw) if raw else {}
+            _, raw, resp_headers = gh_http.request(request, 60, raise_errors=True)
+            if (resp_headers.get("Content-Encoding") or resp_headers.get("content-encoding")) == "gzip":
+                raw = gzip.decompress(raw)
+            return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as error:
             endpoint = path.split("?")[0]
             remaining = error.headers.get("x-ratelimit-remaining") if error.headers else None

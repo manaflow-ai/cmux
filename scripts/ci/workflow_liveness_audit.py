@@ -43,7 +43,10 @@ from typing import Iterable
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deadline_http  # noqa: E402
 import fleet_config  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 CONTROLLER = (os.environ.get("PAID_HOSTS_CONTROLLER") or fleet_config.controller()).rstrip("/")  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 REPO = "manaflow-ai/cmux"
 WORKFLOW_DIR = ".github/workflows"
@@ -219,10 +222,9 @@ def fetch_titles(since: int, until: int) -> collections.Counter:
     while True:
         url = f"{CONTROLLER}/v1/github/timing/records?repo={REPO}&limit={PAGE}&since={cursor}"
         req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            raw = resp.read()
-            if resp.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
+        _, raw, headers = _HTTP_POOL.request(req, 180.0, follow_redirects=True, raise_errors=True)
+        if headers.get("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
         page = json.loads(raw)
         last = None
         for rec in page["records"]:

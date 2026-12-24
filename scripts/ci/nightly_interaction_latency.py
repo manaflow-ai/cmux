@@ -248,29 +248,32 @@ def summary(state: dict) -> str:
 
 # --- GitHub reads (fetch-state): the newest trusted artifact of this workflow on nightly-next ---
 
+import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
+
+_DOWNLOAD_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
+
 def _request(url: str, token: str, accept="application/vnd.github+json"):
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": accept,
                                                "X-GitHub-Api-Version": "2022-11-28"})
-    return urllib.request.urlopen(req, timeout=60)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+    _, body, _ = gh_http.request(req, 60, raise_errors=True)
+    return io.BytesIO(body)
 
 
 def _download(url: str, token: str) -> bytes:
     """The artifact zip: GitHub answers 302 to a signed URL that must be fetched without our token."""
-    opener = urllib.request.build_opener(_NoRedirect)
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    try:
-        with opener.open(req, timeout=60) as r:
-            return r.read()
-    except urllib.error.HTTPError as e:
-        if e.code not in (301, 302, 303, 307, 308):
-            raise
-        with urllib.request.urlopen(e.headers["Location"], timeout=120) as r:
-            return r.read()
+    status, body, headers = gh_http.request(req, 60, follow_redirects=False, raise_errors=False)
+    if status in (301, 302, 303, 307, 308):
+        location = headers.get("location") or headers.get("Location")
+        if not location:
+            raise urllib.error.HTTPError(url, status, "redirect without Location", headers, io.BytesIO(body))
+        _, data, _ = _DOWNLOAD_POOL.request(location, 120, raise_errors=True)
+        return data
+    if status >= 400:
+        raise urllib.error.HTTPError(url, status, f"HTTP {status}", headers, io.BytesIO(body))
+    return body
 
 
 def trusted(artifact: dict, repo_id: int | None) -> bool:

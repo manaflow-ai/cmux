@@ -49,7 +49,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import deadline_http  # noqa: E402
 from guard_attribution import ANSI, TIMESTAMP, GitHub  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 REPO = "manaflow-ai/cmux"
 WORKFLOW = "ci.yml"
@@ -348,8 +351,8 @@ def fetch_bytes(gh: GitHub, path: str) -> bytes:
     req.add_header("Accept", "application/vnd.github+json")
     gh.calls += 1
     try:
-        with urllib.request.urlopen(req, timeout=120) as response:
-            return response.read()
+        _, raw, _ = _HTTP_POOL.request(req, 120, raise_errors=True)
+        return raw
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"GET {path}: HTTP {error.code}") from error
 

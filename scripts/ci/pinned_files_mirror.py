@@ -84,6 +84,19 @@ def object_path(bucket: str, namespace: str, sha: str) -> str:
 
 
 EDGE_TRIES = 4
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 
 def edge_has(url: str, size: int | None, *, tries: int = EDGE_TRIES, sleep=time.sleep) -> bool:
@@ -93,9 +106,22 @@ def edge_has(url: str, size: int | None, *, tries: int = EDGE_TRIES, sleep=time.
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     for attempt in range(tries):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                length = response.headers.get("content-length")
-                return response.status == 200 and (size is None or length is None or int(length) == size)
+            opener = urllib.request.urlopen
+            if opener is not _STDLIB_URLOPEN:
+                with opener(request, timeout=30) as response:
+                    status = response.status
+                    length = response.headers.get("content-length")
+            else:
+                try:
+                    pool = _http_pool()
+                except ImportError:
+                    with opener(request, timeout=30) as response:
+                        status = response.status
+                        length = response.headers.get("content-length")
+                else:
+                    status, _, headers = pool.request(request, 30, raise_errors=True)
+                    length = headers.get("content-length") or headers.get("Content-Length")
+            return status == 200 and (size is None or length is None or int(length) == size)
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return False
@@ -115,12 +141,21 @@ def download(entry: dict, dest: Path) -> None:
     )
     if entry["size"] is not None and dest.stat().st_size != entry["size"]:
         raise ValueError(f"{entry['url']}: size {dest.stat().st_size}, lock says {entry['size']}")
-    digest = hashlib.sha256()
     with dest.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    if digest.hexdigest() != entry["sha256"]:
-        raise ValueError(f"{entry['url']}: sha256 {digest.hexdigest()}, lock says {entry['sha256']}")
+        if hasattr(hashlib, "file_digest"):
+            actual = hashlib.file_digest(handle, "sha256").hexdigest()
+        else:
+            digest = hashlib.sha256()
+            buf = bytearray(262144)
+            view = memoryview(buf)
+            while True:
+                n = handle.readinto(buf)
+                if not n:
+                    break
+                digest.update(view[:n])
+            actual = digest.hexdigest()
+    if actual != entry["sha256"]:
+        raise ValueError(f"{entry['url']}: sha256 {actual}, lock says {entry['sha256']}")
 
 
 def upload(path: Path, sha: str) -> None:

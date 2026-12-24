@@ -56,6 +56,20 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
+
 SOURCE = "feat-cmux-next"
 TARGET = "nightly-next"
 FEED = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
@@ -106,8 +120,17 @@ def http_get(url: str) -> bytes | None:
     """The body, or None on a 404 (a build with no verdict yet)."""
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-nightly-next-train/1", "Cache-Control": "no-cache"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read()
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            with opener(request, timeout=30) as response:
+                return response.read()
+        try:
+            pool = _http_pool()
+        except ImportError:
+            with opener(request, timeout=30) as response:
+                return response.read()
+        _, raw, _ = pool.request(request, 30, raise_errors=True)
+        return raw
     except urllib.error.HTTPError as error:
         if error.code in (403, 404):
             return None

@@ -482,18 +482,18 @@ def source_literals(directory: Path) -> frozenset[str] | None:
     try:
         if not directory.is_dir():
             return None
-        found: set[str] = set()
-        any_swift = False
-        for dirpath, _d, fnames in os.walk(directory, onerror=lambda err: (_ for _ in ()).throw(err)):
-            for fn in fnames:
-                if not fn.endswith(".swift"):
-                    continue
-                any_swift = True
-                text = Path(dirpath, fn).read_text(encoding="utf-8")
-                if '"' in text:
-                    for line in text.splitlines():
-                        if '"' in line and not line.lstrip().startswith(("//", "/*", "*")):
-                            found.update(STRING_LITERAL.findall(line))
+        found, any_swift, stack = set(), False, [os.fspath(directory)]
+        while stack:
+            with os.scandir(stack.pop()) as entries:
+                for e in entries:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif e.name.endswith(".swift"):
+                        any_swift, raw = True, Path(e.path).read_bytes()
+                        if b'"' in raw:
+                            found.update(m for ln in raw.decode("utf-8").splitlines() if '"' in ln and not ln.lstrip().startswith(("//", "/*", "*")) for m in STRING_LITERAL.findall(ln))
+                        elif not raw.isascii():
+                            raw.decode("utf-8")
         return frozenset(found) if any_swift else None
     except (OSError, UnicodeDecodeError):
         return None

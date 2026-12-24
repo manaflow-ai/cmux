@@ -333,14 +333,20 @@ def too_new_imports(slice_info: dict, floor_exports: set[bytes]) -> list[tuple[s
     return sorted(found)
 
 
+_MACHO_MAGIC_BYTES = frozenset((
+    struct.pack(">I", FAT_MAGIC),
+    struct.pack(">I", FAT_MAGIC_64),
+    struct.pack("<I", MH_MAGIC_64),
+    struct.pack("<I", MH_MAGIC),
+))
+
+
 def inspect(path: Path) -> list[dict] | None:
     """Parsed slices, or None when the file is not a Mach-O."""
     try:
         with path.open("rb") as handle:
             head = handle.read(8)
-            magics = (FAT_MAGIC, FAT_MAGIC_64, MH_MAGIC_64, MH_MAGIC)
-            if len(head) < 8 or (struct.unpack(">I", head[:4])[0] not in magics[:2]
-                                 and struct.unpack("<I", head[:4])[0] not in magics[2:]):
+            if len(head) < 8 or head[:4] not in _MACHO_MAGIC_BYTES:
                 return None
             handle.seek(0)
             data = handle.read()
@@ -367,13 +373,26 @@ def scan(app: Path, floor: str, floor_exports: set[bytes] | None = None) -> dict
     declared = bundle_floor(app)
     if declared and parse_version(declared) > want:
         offenders.append({"file": "Contents/Info.plist", "problem": f"LSMinimumSystemVersion {declared} > {floor}"})
-    for root, dirs, names in os.walk(app):
-        dirs.sort()
-        for name in sorted(names):
-            path = Path(root) / name
-            if path.is_symlink():
-                continue
-            rel = str(path.relative_to(app))
+    stack = [(os.fspath(app), "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        subdirs: list[tuple[str, str]] = []
+        file_entries: list[tuple[str, str]] = []
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                    else:
+                        file_entries.append((entry.name, entry.path))
+        except OSError:
+            continue
+        file_entries.sort(key=lambda item: item[0])
+        for name, entry_path in file_entries:
+            path = Path(entry_path)
+            rel = f"{rel_prefix}{name}"
             if name == "Info.plist" and rel.endswith("Contents/Info.plist") and rel != "Contents/Info.plist":
                 nested = bundle_floor(path.parent.parent)
                 if nested and parse_version(nested) > want:
@@ -404,6 +423,8 @@ def scan(app: Path, floor: str, floor_exports: set[bytes] | None = None) -> dict
                                                      "with if #available or use an older API"})
             for s in slices:
                 s.pop("imports", None)
+        subdirs.sort(key=lambda item: item[1], reverse=True)
+        stack.extend(subdirs)
     return {"app": str(app), "floor": floor, "macho_count": len(files), "offenders": offenders, "files": files}
 
 

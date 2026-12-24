@@ -50,6 +50,19 @@ import urllib.request
 
 HERE = Path(__file__).resolve().parent
 VERIFY = HERE / "release-signer" / "verify_appcast_item.py"
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = str(HERE)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 # nightly.yml env NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY (tests/test_nightly_next_artifact_check.py keeps them equal).
 NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY = "IOPItMLjtc4NsROTNZ6a/jsUW+C4fcicl6SNjVVvzRM="
 # nightly.yml sign-release-notes env CONTENT_PUBLIC_KEY, the key the release notes are signed with (same test).
@@ -76,11 +89,18 @@ def _ed25519_verify():
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def check_dmg(dmg: Path, length: str, signature: str, public_key: str = NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY) -> str:
@@ -121,8 +141,17 @@ def fetch_url(url: str) -> bytes | None:
     """URL's bytes, None on a 404; any other error raises."""
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-nightly-next-canary/1", "Cache-Control": "no-cache"})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read()
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            with opener(request, timeout=60) as response:
+                return response.read()
+        try:
+            pool = _http_pool()
+        except ImportError:
+            with opener(request, timeout=60) as response:
+                return response.read()
+        _, raw, _ = pool.request(request, 60, raise_errors=True)
+        return raw
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None

@@ -90,6 +90,8 @@ retry_deadline: float | None = None
 RANGE_STALL_SECONDS = float(os.environ.get("CMUX_ARTIFACT_RANGE_STALL_SECONDS") or "30")
 RANGE_DEADLINE_SECONDS = 30 * 60
 PARENT_PID: int | None = None
+_RANGE_POOL = deadline_http.ConnectionPool(max_per_host=32)
+_ORIG_DEADLINE_STREAM = deadline_http.stream
 
 
 def _parent_gone(parent_pid: int | None = None) -> bool:
@@ -356,8 +358,13 @@ def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
     _abort_if_orphaned(f"before range {lo}-{hi}")
     req = urllib.request.Request(url, headers={"Range": f"bytes={lo}-{hi}"})
     offset = lo
+    stream_fn = (
+        _RANGE_POOL.stream
+        if deadline_http.stream is _ORIG_DEADLINE_STREAM
+        else deadline_http.stream
+    )
     try:
-        with deadline_http.stream(req, RANGE_DEADLINE_SECONDS, stall=RANGE_STALL_SECONDS, raise_errors=True) as resp:
+        with stream_fn(req, RANGE_DEADLINE_SECONDS, stall=RANGE_STALL_SECONDS, raise_errors=True) as resp:
             if resp.status != 206:
                 raise OSError(f"range {lo}-{hi}: HTTP {resp.status}, expected 206")
             # A renewed signed URL must describe the same recorded archive and
@@ -435,10 +442,15 @@ def verify(path: str, artifact: dict) -> None:
     if not digest.startswith("sha256:"):
         raise SystemExit("artifact has no recorded sha256 digest; refusing unverified input")
     sha = hashlib.sha256()
+    buf = bytearray(1 << 20)
+    view = memoryview(buf)
     with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
             _abort_if_orphaned("while verifying archive")
-            sha.update(chunk)
+            sha.update(view[:n])
     if sha.hexdigest() != digest.removeprefix("sha256:"):
         raise SystemExit(f"sha256 {sha.hexdigest()} != recorded {digest}")
     print(f"verified {digest}")

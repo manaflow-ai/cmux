@@ -788,6 +788,16 @@ if [[ "$mode" == clips ]]; then
   fi
 fi
 if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 && ${#kit_only[@]} -eq 0 ]]; then run_kit=0; fi
+# Pure kit-only filtered run (`test only=TARGET/SUITE` with no UI/duress/net/profile/video/parity):
+# CmuxMobileKit is a standalone Swift package tested in dd-test on test_udid. Skipping xcodegen,
+# the Demo app build (160-280 s) and the separate launch simulator (~55 s) cuts wall time roughly
+# in half and halves concurrent simulator usage (2 -> 1).
+kit_only_run=0
+if [[ "$mode" == test && ${#kit_only[@]} -gt 0 && $((${#ui_suites[@]} + ${#ui_cold[@]})) -eq 0 && \
+  ${#duress_specs[@]} -eq 0 && ${#net_profiles[@]} -eq 0 && $ui_profile -eq 0 && $ui_video -eq 0 && \
+  -z "$parity_base" && -z "$ui_products_job" ]]; then
+  kit_only_run=1
+fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
@@ -1234,7 +1244,10 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
   if [[ "$mode" == screen-proof ]]; then
     sim_name="screen-proof-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
   fi
-  udid="$(sim_create "$sim_name" "$device_type" "$runtime" "$sims")"
+  udid=""
+  if [[ $kit_only_run -eq 0 ]]; then
+    udid="$(sim_create "$sim_name" "$device_type" "$runtime" "$sims")"
+  fi
   # A bound on the processes the step's simulators run (CMUX_SIM_PROC_CAP, default 400; a healthy app runs under
   # 60): on 2026-12-01 one UI-test simulator held about 6,600 WebContent processes and used up its macOS user's
   # process limit, so every other job of that user on the Mac failed to fork. Past the bound the device is shut
@@ -1287,7 +1300,9 @@ note "- commit: $(git rev-parse HEAD)"
 note "- host: $(hostname -s), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores, macOS $(sw_vers -productVersion)"
 xcode_identity="$(xcodebuild -version | tr '\n' ' ')"
 note "- Xcode: $xcode_identity"
-if [[ -z "$ui_products_job" ]]; then
+if [[ $kit_only_run -eq 1 ]]; then
+  note "- xcodegen: skipped (kit-only run)"
+elif [[ -z "$ui_products_job" ]]; then
   note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
 else
   note "- xcodegen: skipped (prebuilt UI products)"
@@ -1407,8 +1422,6 @@ fi
 grep -h '^ios-ffi cache:' "$ffi_log" || true
 grep -h '^ios-ffi target:' "$work/ffi.log" 2>/dev/null | sed 's/^/- /' | tee -a "$summary" || true
 note "- FFI: $((SECONDS - t0)) s ($ffi_how)"
-(cd cmux-next-ios && "$xcodegen" generate -q) >"$work/xcodegen.log" 2>&1 || {
-  cat "$work/xcodegen.log"; echo "error: xcodegen failed" >&2; exit 1; }
 # A runner with the glaeda disk registry exports CMUX_DERIVED_DATA_SLOT: its per-stream DerivedData root.
 dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
 dd="$dd_root/dd"
@@ -1498,6 +1511,12 @@ ios_sim_built() { git rev-parse HEAD >"$root/.build/.cmux-ci-built-ref" 2>/dev/n
 if [[ -f "$root/.build/.cmux-ci-built-ref" ]]; then
   note "- DerivedData last built at $(cut -c1-12 "$root/.build/.cmux-ci-built-ref")"
 fi
+ui_prebuild_pid="" ui_prebuild_t0=0 ui_one_build=0
+if [[ $kit_only_run -eq 1 ]]; then
+  note "- kit-only: skipped xcodegen, Demo app build and launch simulator (CmuxMobileKit tests only)"
+else
+(cd cmux-next-ios && "$xcodegen" generate -q) >"$work/xcodegen.log" 2>&1 || {
+  cat "$work/xcodegen.log"; echo "error: xcodegen failed" >&2; exit 1; }
 if [[ "$mode" == ui-build ]]; then
   # The same build-for-testing as test ui='s prebuild below, alone, and its products as the artifact.
   ui_build_args=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
@@ -1849,6 +1868,8 @@ elif [[ -n "$parity_base" ]]; then
   compile_close
 fi
 
+fi  # end kit_only_run app build skip
+
 # --- Simulator --------------------------------------------------------------
 # The UI tests' build (started beside the Demo build above) ends before anything is timed on a simulator.
 # As the step's one build (ui_one_build) it already ended above with status 0: keep it.
@@ -1864,6 +1885,21 @@ if [[ -n "$ui_prebuild_pid" ]]; then
 fi
 compile_close
 fi  # end local build; the launch check below is shared with restored products
+if [[ $kit_only_run -eq 1 ]]; then
+  if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
+    note "- simulators: stock (slimming fell back: $(head -c 300 "$CMUX_CI_SIM_STATE/fallback"))"
+  elif [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 ]]; then
+    note "- simulators: slim (features: ${CMUX_CI_SIM_FEATURES:-none})"
+  else
+    note "- simulators: stock"
+  fi
+  note "- simulator: ${device_type##*.} on ${runtime##*.}"
+  if [[ -n "$sim_device" ]]; then
+    note "- device: $device_name ($device_type), from device=$sim_device"
+  else
+    note "- device: $device_name ($device_type), the default"
+  fi
+else
 sim_boot_and_wait --set "$sims" "$udid"
 if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
   note "- simulators: stock (slimming fell back: $(head -c 300 "$CMUX_CI_SIM_STATE/fallback"))"
@@ -1920,6 +1956,7 @@ if [[ -n "${CMUX_CI_SIMSLIM:-}" && -x "${CMUX_CI_SIMSLIM}" ]] &&
   note "- simulator memory at launch: $(tr -d '\n' <"$out/simulator-memory.json" | head -c 300)"
 else
   rm -f "$out/simulator-memory.json"
+fi
 fi
 
 
@@ -2120,6 +2157,7 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   kit_build_s=$((SECONDS - kit_build_t0))
   kit_test_s=0
   if [[ $test_status -eq 0 ]]; then
+    [[ ${kit_only_run:-0} -eq 0 ]] || ios_sim_built
     kit_test_t0=$SECONDS
     kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
     rm -rf "$work/kit.xcresult"
@@ -3354,11 +3392,13 @@ if [[ -n "${CMUX_IOS_CLOUD_PROOF_FILE:-}" || "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}"
   [[ "${pair_status:-0}" -eq 0 ]] || pair_status=1
 else
   # The app log goes through the pairing redactor: a pairing link or token it logged never reaches the artifact.
-  simctl spawn "$udid" log show --last 10m --style compact --predicate 'process == "CmuxMobileApp"' 2>/dev/null |
-    python3 -I scripts/ci/cmux_next_pair_e2e.py --redact > "$out/app-log.txt" || true
-  cp "$work/build.log" "$out/build.log" 2>/dev/null || true
-  # The app (so the same build runs on another Mac's simulator) and the recordings.
-  [[ -n "$ui_products_job" ]] || ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
+  if [[ $kit_only_run -eq 0 ]]; then
+    simctl spawn "$udid" log show --last 10m --style compact --predicate 'process == "CmuxMobileApp"' 2>/dev/null |
+      python3 -I scripts/ci/cmux_next_pair_e2e.py --redact > "$out/app-log.txt" || true
+    cp "$work/build.log" "$out/build.log" 2>/dev/null || true
+    # The app (so the same build runs on another Mac's simulator) and the recordings.
+    [[ -n "$ui_products_job" ]] || ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
+  fi
   if [[ "$mode" == handoff ]]; then
     ditto -c -k --keepParent "$device_app" "$out/CmuxMobileApp-Demo-device-unsigned.app.zip"
     python3 -I cmux-next-ios/scripts/handoff_receipt.py manifest "$out/handoff.json" --tag "$handoff_tag" \

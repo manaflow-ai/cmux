@@ -30,6 +30,9 @@ from pathlib import Path
 from typing import Callable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+import gh_http  # noqa: E402
+
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
@@ -60,8 +63,12 @@ def github_api(repo: str, token: str, fallback: str = "") -> Api:
             headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r)
+            opener = urllib.request.urlopen
+            if opener is not _STDLIB_URLOPEN:
+                with opener(req, timeout=30) as r:
+                    return json.load(r)
+            _, body, _ = gh_http.request(req, 30, raise_errors=True)
+            return json.loads(body)
         except urllib.error.HTTPError as exc:
             # The refusal's own words: a spent quota and a missing permission are both a 403.
             body = exc.read(300).decode("utf-8", "replace").replace("\n", " ")

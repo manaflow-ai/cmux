@@ -132,8 +132,23 @@ import math
 import os
 import signal
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_FLEET_HTTP_POOL = None
+
+
+def _fleet_http_pool():
+    global _FLEET_HTTP_POOL
+    if _FLEET_HTTP_POOL is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _FLEET_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _FLEET_HTTP_POOL
 
 
 def _picker():
@@ -1095,12 +1110,15 @@ def fleet_queue_p90(env: Mapping[str, str], read: Any = None) -> float | None:
     Why: docs/ci/cmux-next-workflow-notes.md note-558. None fails open: placement lists the job as before.
     """
     import json
-    import urllib.request
     try:
         base = (env.get("CMUX_FLEET_CONTROLLER") or _fleet_controller(env)).rstrip("/")
         if read is None:
-            with urllib.request.urlopen(f"{base}/v1/status", timeout=5) as response:
-                body = response.read()
+            opener = urllib.request.urlopen
+            if opener is not _STDLIB_URLOPEN:
+                with opener(f"{base}/v1/status", timeout=5) as response:
+                    body = response.read()
+            else:
+                _, body, _ = _fleet_http_pool().request(f"{base}/v1/status", 5, raise_errors=True)
         else:
             body = read(f"{base}/v1/status")
         value = json.loads(body).get("step_queue_wait_p90_seconds", {}).get("light")

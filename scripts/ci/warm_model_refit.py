@@ -57,6 +57,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 import warm_distance as wd  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
@@ -103,8 +104,7 @@ def call(token: str, method: str, path: str, body: Mapping[str, Any] | None = No
                                      headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                                               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-warm-model-refit"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            text = response.read()
+        _, text, _ = gh_http.request(request, 30, raise_errors=True)
     except urllib.error.HTTPError as error:
         if error.code == 404 and method == "GET":
             return None

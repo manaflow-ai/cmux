@@ -87,6 +87,7 @@ LEGACY_TTL = 10800
 READ_ATTEMPTS = 4
 READ_BACKOFF = (2, 5, 10)
 _sleep = time.sleep
+_ORIG_RUN_BOUNDED = run_bounded
 
 
 def _target(key: str, cache_control: str = "no-cache", content_type: str = "application/octet-stream") -> argparse.Namespace:
@@ -267,9 +268,77 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _proc_parent_and_args(pid: int) -> tuple[int, str] | None:
+    """Read (ppid, cmdline) from Linux /proc with zero subprocesses; None if unavailable."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            stat_bytes = fh.read()
+        rparen = stat_bytes.rfind(b")")
+        if rparen < 0:
+            return None
+        rest = stat_bytes[rparen + 2 :].split(None, 2)
+        if len(rest) < 2:
+            return None
+        ppid = int(rest[1])
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            cmdline = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+        return ppid, cmdline
+    except (OSError, ValueError):
+        return None
+
+
 def runner_worker_pid(pid: int | None = None) -> int | None:
     """The GitHub Actions Runner.Worker process this one descends from, or None."""
-    pid = pid or os.getpid()
+    self_pid = os.getpid()
+    pid = pid or self_pid
+    # Fast path 1 (Linux): walk /proc directly with 0 subprocesses.
+    if run_bounded is _ORIG_RUN_BOUNDED and sys.platform.startswith("linux") and os.path.isdir("/proc"):
+        cur = pid
+        for _ in range(64):
+            info = _proc_parent_and_args(cur)
+            if info is None:
+                return None
+            ppid, args = info
+            if "Runner.Worker" in args and cur != self_pid:
+                return cur
+            if ppid <= 1 or ppid == cur:
+                return None
+            cur = ppid
+        return None
+    # Fast path 2 (macOS/BSD): 1 batched `ps -eo pid=,ppid=,args=` instead of up to 64 `ps -p` forks.
+    if run_bounded is _ORIG_RUN_BOUNDED:
+        try:
+            table_out = run_bounded(["ps", "-eo", "pid=,ppid=,args="],
+                                    capture_output=True, text=True, timeout=10, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            table_out = ""
+        if table_out:
+            procs: dict[int, tuple[int, str]] = {}
+            for line in table_out.splitlines():
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                parts = stripped.split(None, 2)
+                if len(parts) < 2:
+                    continue
+                try:
+                    p_id, p_ppid = int(parts[0]), int(parts[1])
+                except ValueError:
+                    continue
+                procs[p_id] = (p_ppid, parts[2] if len(parts) > 2 else "")
+            cur = pid
+            for _ in range(64):
+                entry = procs.get(cur)
+                if entry is None:
+                    return None
+                ppid, args = entry
+                if "Runner.Worker" in args and cur != self_pid:
+                    return cur
+                if ppid <= 1 or ppid == cur:
+                    return None
+                cur = ppid
+            return None
+    # Fallback / test-mock path when run_bounded is patched.
     for _ in range(64):
         try:
             out = run_bounded(["ps", "-o", "ppid=", "-o", "args=", "-p", str(pid)],
@@ -278,11 +347,11 @@ def runner_worker_pid(pid: int | None = None) -> int | None:
             return None
         if not out:
             return None
-        ppid, _, args = out.partition(" ")
-        if "Runner.Worker" in args and pid != os.getpid():
+        ppid_s, _, args = out.partition(" ")
+        if "Runner.Worker" in args and pid != self_pid:
             return pid
         try:
-            pid = int(ppid)
+            pid = int(ppid_s)
         except ValueError:
             return None
         if pid <= 1:

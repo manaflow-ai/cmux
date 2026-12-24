@@ -8,6 +8,7 @@ mkdir -p "$repo/scripts/ci" "$repo/cmux-tui" "$TMP/bin"
 cp "$ROOT/scripts/ci/cmux-tui-test-target.sh" "$repo/scripts/ci/"
 touch "$repo/cmux-tui/rust-toolchain.toml" "$repo/scripts/ci/zig-tarballs.sha256"
 export CALLS="$TMP/calls" TARGET="$repo/cmux-tui/target"
+unset CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR
 cat > "$TMP/bin/curl" <<'SH'
 #!/bin/bash
 exit "${STUB_KEY_EXISTS:-1}"
@@ -94,4 +95,17 @@ if run 28 fail 1; then
   echo "post-prewarm size failure must fail the save" >&2; exit 1
 fi
 [[ "$(cat "$CALLS")" == prewarm ]]
+# Explicit alternative Cargo directories must leave the ordinary checkout/cache owner alone.
+for override_name in CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; do
+  for override_value in "$TMP/external" "" target '{workspace-root}/target'; do
+    export "$override_name=$override_value"
+    run 26 28 1
+    [[ ! -s "$CALLS" && -d "$TARGET/debug/incremental" ]]
+    grep -q "$override_name does not name cmux-tui/target" "$TMP/out"
+  done
+  export "$override_name=$TARGET"
+  run 26 28 1
+  [[ "$(cat "$CALLS")" == "$(printf 'prewarm\nmanifest\nsave')" ]]
+  unset "$override_name"
+done
 echo "cmux-tui-test-target: ok"

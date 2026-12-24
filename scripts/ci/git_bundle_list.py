@@ -36,6 +36,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 LIST = "cmux-blobless-rolling.list"
 BASE = "cmux-blobless-base.bundle"
 DELTA = "cmux-blobless-delta.bundle"
@@ -93,8 +100,11 @@ def http_get(url: str, byte_range: int | None = None, timeout: float = 30) -> by
     headers = {"User-Agent": USER_AGENT, **({"Range": f"bytes=0-{byte_range - 1}"} if byte_range else {})}
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read(byte_range) if byte_range else resp.read()
+        if byte_range:
+            with _HTTP_POOL.stream(req, timeout, follow_redirects=True, raise_errors=True) as resp:
+                return resp.read(byte_range)
+        _, body, _ = _HTTP_POOL.request(req, timeout, follow_redirects=True, raise_errors=True)
+        return body
     except urllib.error.HTTPError as err:
         if err.code == 404:
             return None
@@ -102,8 +112,24 @@ def http_get(url: str, byte_range: int | None = None, timeout: float = 30) -> by
 
 
 def present(repo: Path, shas: list[str]) -> list[str]:
-    return [s for s in shas if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{s}^{{commit}}"],
-                                              capture_output=True, check=False).returncode == 0]
+    if not shas:
+        return []
+    if len(shas) == 1:
+        r = subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "-e", f"{shas[0]}^{{commit}}"],
+            capture_output=True, check=False,
+        )
+        return list(shas) if r.returncode == 0 else []
+    payload = "".join(f"{s}^{{commit}}\n" for s in shas).encode("ascii", "replace")
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch-check=%(objecttype)"],
+        input=payload, capture_output=True, check=False,
+    )
+    if proc.returncode != 0:
+        return [s for s in shas if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{s}^{{commit}}"],
+                                                  capture_output=True, check=False).returncode == 0]
+    lines = proc.stdout.decode("ascii", "replace").splitlines()
+    return [s for s, kind in zip(shas, lines) if kind == "commit"]
 
 
 def plan(repo: Path, built: Path, out: Path, public: str, now: int, fetch=http_get) -> dict:

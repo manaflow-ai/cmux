@@ -64,6 +64,29 @@ class Scanner(unittest.TestCase):
         (_, body), = comsub.bodies(text)
         self.assertTrue(body.endswith("esac"))
 
+    def test_parallel_collect_candidates_matches_serial(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for i in range(140):
+                p = Path(d) / f"s{i:03d}.sh"
+                if i % 3 == 0:
+                    p.write_text(f"#!/usr/bin/env bash\nx=$(echo {i})\n")
+                else:
+                    p.write_text(f"#!/usr/bin/env bash\necho {i}\n")
+                paths.append(str(p))
+            prev = sys.modules.get(comsub.__name__)
+            sys.modules[comsub.__name__] = comsub
+            try:
+                par = comsub._collect_candidates(paths, workers=4)
+                ser = comsub._scan_bodies_chunk(paths)
+            finally:
+                if prev is None:
+                    sys.modules.pop(comsub.__name__, None)
+                else:
+                    sys.modules[comsub.__name__] = prev
+            self.assertEqual(par, ser)
+            self.assertEqual(len(par), 47)
+
 
 class IndexedScripts(unittest.TestCase):
     """cmux#80859: an artifact laid over scripts/ci replaced a tracked script before --every ran."""

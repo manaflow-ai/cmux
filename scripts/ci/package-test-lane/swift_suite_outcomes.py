@@ -12,7 +12,13 @@ import subprocess
 import sys
 import time
 from urllib.parse import urlencode
-from urllib.request import urlopen
+
+_CI_DIR = str(Path(__file__).resolve().parents[1])
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+import deadline_http  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 
 SCRIPT = 'scripts/ci/package-test-lane.sh'
@@ -93,8 +99,13 @@ def prior_failure(base, state, now):
                      fields='id,kind,script,ref,state,exit_code,updated_at,suite_request_context,suite_result')
         if cursor:
             query['cursor'] = cursor
-        with urlopen(base.rstrip('/') + '/v1/jobs/history?' + urlencode(query), timeout=min(3, remaining)) as response:
-            page = json.load(response)
+        _, raw, _ = _HTTP_POOL.request(
+            base.rstrip('/') + '/v1/jobs/history?' + urlencode(query),
+            min(3.0, remaining),
+            follow_redirects=True,
+            raise_errors=True,
+        )
+        page = json.loads(raw)
         if not isinstance(page.get('jobs'), list) or not isinstance(page.get('has_more'), bool):
             return None
         for job in page['jobs']:

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Narrow account preflight and secret cleanup for the main-only canary job."""
+from __future__ import annotations
+
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,14 @@ import re
 import sys
 import urllib.error
 import urllib.request
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 
 def resource_name():
     run = os.environ.get("GITHUB_RUN_ID", "")
@@ -37,9 +47,9 @@ def api(path, method="GET", value=None):
         headers={"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}",
                  "Content-Type": "application/json"}, method=method)
     try:
-        # user-agent: the account API, no CDN-fronted read
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = json.load(response)
+        # Reuse a persistent TLS keep-alive socket across the 10+ sequential Cloudflare API calls.
+        _, raw, _ = _HTTP_POOL.request(request, 30.0, follow_redirects=True, raise_errors=True)
+        body = json.loads(raw)
     except urllib.error.HTTPError as error:
         # Report precise capability/status, never the credential or response body.
         raise CloudflareError(method, path, error.code) from None

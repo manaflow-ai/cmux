@@ -356,6 +356,142 @@ class CacheKeyIsolationTest(unittest.TestCase):
         )
         self.assertNotEqual(res_ov1[0], res_ov2[0])  # type: ignore[index]
 
+    def test_gha_overlay_keys_preserve_copied_modes(self) -> None:
+        repo, _, _ = self._make_repo()
+        path = repo / "tests/overlay.sh"
+        path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        env = {"GITHUB_ACTIONS": "true"}
+        path.chmod(0o644)
+        original = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(original)
+        self.assertEqual(original, base_cache.compute_overlay_digest(repo, env))
+        path.chmod(0o755)
+        self.assertNotEqual(original, base_cache.compute_overlay_digest(repo, env))
+
+    def test_gha_overlay_symlink_forces_native_replay(self) -> None:
+        repo, _, _ = self._make_repo()
+        target = repo / "payload.sh"
+        target.write_text("exit 0\n", encoding="utf-8")
+        (repo / "tests/overlay.sh").symlink_to(target)
+        # lay_base_overlay's shutil.copy2 follows the source symlink. A
+        # cache entry cannot ignore its bytes or read an unscoped target.
+        self.assertIsNone(base_cache.compute_overlay_digest(repo, {"GITHUB_ACTIONS": "true"}))
+
+    def test_gha_overlay_path_content_boundaries(self) -> None:
+        repo, _, _ = self._make_repo()
+        env = {"GITHUB_ACTIONS": "true"}
+        first, second = repo / "tests/a.bin", repo / "tests/b.bin"
+        first.write_bytes(b"first")
+        second.write_bytes(b"second")
+        original = base_cache.compute_overlay_digest(repo, env)
+        second.unlink()
+        first.write_bytes(b"first\x00tests/b.bin\x00second")
+        self.assertIsNotNone(original)
+        self.assertNotEqual(original, base_cache.compute_overlay_digest(repo, env))
+
+    def test_land_overlay_hashes_ignored_bytes_modes_and_directories(self) -> None:
+        repo, _, _ = self._make_repo()
+        overlay = repo / "land-overlay"
+        overlay.mkdir()
+        _git(overlay, "init", "-q")
+        _git(overlay, "config", "core.filemode", "false")
+        (overlay / ".gitignore").write_text("*.local\n")
+        tracked = overlay / "guard.sh"
+        tracked.write_text("#!/bin/sh\nexit 0\n")
+        tracked.chmod(0o644)
+        _git(overlay, "add", ".")
+        _git(overlay, "commit", "-qm", "overlay")
+        env = {"CMUX_LAND_GATE_CI_OVERLAY": str(overlay)}
+        # The actual land-gate overlay is a copy, including dotfiles and
+        # git-ignored files. A Git checkout itself is an unsupported source.
+        self.assertIsNone(base_cache.compute_overlay_digest(repo, env))
+        shutil.rmtree(overlay / ".git")
+        before = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(before)
+        self.assertEqual(before, base_cache.compute_overlay_digest(repo, env))
+        tracked.chmod(0o755)
+        after_mode = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(after_mode)
+        self.assertNotEqual(before, after_mode)
+        (overlay / "debug.local").write_bytes(b"ignored but copied")
+        after_file = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(after_file)
+        self.assertNotEqual(after_mode, after_file)
+        (overlay / "empty").mkdir()
+        after_dir = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(after_dir)
+        self.assertNotEqual(after_file, after_dir)
+        (overlay / "link").symlink_to(tracked)
+        self.assertIsNone(base_cache.compute_overlay_digest(repo, env))
+
+    def test_land_overlay_binary_records_are_delimited(self) -> None:
+        repo, _, _ = self._make_repo()
+        overlay = repo / "overlay"
+        overlay.mkdir()
+        env = {"CMUX_LAND_GATE_CI_OVERLAY": str(overlay)}
+        first, second = overlay / "a", overlay / "b"
+        first.write_bytes(b"first")
+        second.write_bytes(b"second")
+        before = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(before)
+        second.unlink()
+        first.write_bytes(b"first\x00b\x00second")
+        self.assertNotEqual(before, base_cache.compute_overlay_digest(repo, env))
+
+    def test_ci_stable_keys_include_exclusions_ignored_files_and_modes(self) -> None:
+        repo, _, _ = self._make_repo()
+        stable = repo / "stable"
+        (stable / "scripts/ci").mkdir(parents=True)
+        (stable / "tests").mkdir()
+        _git(stable, "init", "-q")
+        _git(stable, "config", "core.filemode", "false")
+        (stable / ".gitignore").write_text("*.local\n")
+        script = stable / "scripts/ci/guard.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o644)
+        excluded = stable / "infra-only.txt"
+        excluded.write_text("# empty\n")
+        _git(stable, "add", ".")
+        _git(stable, "commit", "-qm", "stable")
+        env = {"CMUX_CI_STABLE_ROOT": str(stable),
+               "CMUX_LAND_GATE_WORKTREE": str(repo.resolve())}
+        before = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(before)
+        self.assertEqual(before, base_cache.compute_overlay_digest(repo, env))
+        excluded.write_text("scripts/ci/guard.sh\n")
+        after_exclude = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(after_exclude)
+        self.assertNotEqual(before, after_exclude)
+        excluded.write_text("# empty\n")
+        script.chmod(0o755)
+        after_mode = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(after_mode)
+        self.assertNotEqual(before, after_mode)
+        (stable / "tests/generated.local").write_text("copied despite gitignore")
+        after_ignored = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(after_ignored)
+        self.assertNotEqual(after_mode, after_ignored)
+        (stable / "staged/tests").mkdir(parents=True)
+        (stable / "staged/tests/test_a.py").write_text("reviewed bytes")
+        after_staged = base_cache.compute_overlay_digest(repo, env)
+        self.assertIsNotNone(after_staged)
+        self.assertNotEqual(after_ignored, after_staged)
+
+    def test_unconfigured_lookup_emits_explicit_skip(self) -> None:
+        repo, base_sha, head_sha = self._make_repo()
+        args = [sys.executable, "-I", str(CI_DIR / "new_red_only_base_cache.py"),
+                "lookup", "--base-sha", base_sha, "--head-sha", head_sha,
+                "--step-name", "Checks", "--wrapper", str(WRAPPER),
+                "--cwd", str(repo), "--meta-file", str(repo / "meta"),
+                "--out-red-lines", str(repo / "reds"),
+                "--out-timings", str(repo / "timings"), "--", "true"]
+        env = _clean_env()
+        env.pop("CMUX_NEW_RED_ONLY_BASE_CACHE_DIR", None)
+        proc = subprocess.run(args, env=env, capture_output=True, text=True, check=True)
+        self.assertEqual((repo / "meta").read_text(), "status=UNCONFIGURED\n")
+        self.assertIn("base-cache SKIP (reason=unconfigured", proc.stdout)
+        self.assertFalse((repo / "reds").exists())
+
     def test_diff_sensitive_tests_isolate_by_changed_paths_while_bool_head_sha_shares(self) -> None:
         repo, base_sha, head_sha = self._make_repo()
         paths1 = repo / "paths1.txt"
@@ -767,6 +903,51 @@ class EndToEndWrapperCacheTest(unittest.TestCase):
             self.assertNotIn("base-cache HIT", out4)
             self.assertEqual(len(wt_log.read_text().splitlines()), 3, "kill switch must run base checkout")
             self.assertEqual(len(run_log.read_text().splitlines()), 8)
+
+    def test_land_overlay_mode_change_replays_before_excusing_a_red(self) -> None:
+        red = "FAIL: test_red (m.C)\n"
+        pr1, pr2, _ = self._make_two_pr_repos(red, red, red)
+        with tempfile.TemporaryDirectory(prefix="nro-land.") as td:
+            root = Path(td)
+            shared, spy, overlay = (root / name for name in ("shared", "spy", "overlay"))
+            for path in (shared, spy, overlay):
+                path.mkdir()
+            guard = overlay / "guard.local"
+            guard.write_text(red)
+            guard.chmod(0o755)
+            wt_log = root / "wt.log"
+            env = _clean_env({
+                "CMUX_CI_SHARED_CACHE_DIR": str(shared),
+                "CMUX_LAND_GATE_CI_OVERLAY": str(overlay),
+                "PATH": self._make_git_spy(spy, wt_log),
+                "WORKTREE_LOG": str(wt_log),
+            })
+            # Head still reports the red. Native base replay copies the
+            # overlay; the check is green if the copied file is not executable.
+            command = ["bash", str(WRAPPER), "guard-check", "--", "bash", "-c",
+                       "if [ -f scripts/ci/guard.local ]; then "
+                       "[ -x scripts/ci/guard.local ] || exit 0; "
+                       "cat scripts/ci/guard.local; else cat out; fi; exit 1"]
+
+            def run(repo: Path, settings: dict[str, str]) -> subprocess.CompletedProcess:
+                return subprocess.run(command, cwd=repo, env=settings, text=True,
+                                      capture_output=True, stdin=subprocess.DEVNULL)
+
+            first = run(pr1, env)
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            self.assertIn("base-cache PUT", first.stdout + first.stderr)
+            second = run(pr2, env)
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            self.assertIn("base-cache HIT", second.stdout + second.stderr)
+            self.assertEqual(len(wt_log.read_text().splitlines()), 1)
+
+            guard.chmod(0o644)
+            changed = run(pr2, env)
+            fresh = run(pr2, {**env, "CMUX_NEW_RED_ONLY_BASE_CACHE": "0"})
+            self.assertNotEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+            self.assertEqual(changed.returncode, fresh.returncode, changed.stdout + changed.stderr)
+            self.assertIn("base-cache MISS", changed.stdout + changed.stderr)
+            self.assertEqual(len(wt_log.read_text().splitlines()), 3)
 
     def test_prismd_l1_hit_skips_checkout_without_disk_cache(self) -> None:
         base_red = "FAIL: test_prism_e2e (m.C)\n"

@@ -625,6 +625,48 @@ class BaseRerunBoundTest(unittest.TestCase):
         self.assertIn("  tests/test_a.py\n", p.stdout)
         self.assertNotIn("ci-step: no verdict", p.stdout)
 
+    def test_base_worktree_add_sets_parallel_checkout_workers_and_preserves_git_config(self):
+        d = self.repo("#!/usr/bin/env bash\necho 'FAIL: test_a (m.C)'\nexit 1\n",
+                      "#!/usr/bin/env bash\necho 'FAIL: test_a (m.C)'\nexit 1\n")
+        with tempfile.TemporaryDirectory(prefix="nro-workers.") as temp:
+            tools = Path(temp)
+            log = tools / "git-env.txt"
+            real_git = shutil.which("git")
+            self.assertIsNotNone(real_git)
+            spy = tools / "git"
+            spy.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \"$1\" == worktree && \"$2\" == add ]]; then\n"
+                "  printf 'args=%s %s\ncount=%s\nk0=%s\nv0=%s\nk1=%s\nv1=%s\n' "
+                "\"$1\" \"$2\" \"${GIT_CONFIG_COUNT:-}\" \"${GIT_CONFIG_KEY_0:-}\" \"${GIT_CONFIG_VALUE_0:-}\" "
+                "\"${GIT_CONFIG_KEY_1:-}\" \"${GIT_CONFIG_VALUE_1:-}\" > \"$WORKTREE_ENV_LOG\"\n"
+                "fi\n"
+                "exec \"$REAL_GIT\" \"$@\"\n",
+                encoding="utf-8",
+            )
+            spy.chmod(0o755)
+            p = self.run_wrapper(
+                d,
+                120,
+                {
+                    "PATH": str(tools) + os.pathsep + ENV["PATH"],
+                    "WORKTREE_ENV_LOG": str(log),
+                    "REAL_GIT": real_git,
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "gc.auto",
+                    "GIT_CONFIG_VALUE_0": "0",
+                    "CMUX_NEW_RED_ONLY_BASE_CACHE": "0",
+                },
+            )
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            recorded = log.read_text(encoding="utf-8")
+            self.assertIn("args=worktree add\n", recorded)
+            self.assertIn("count=2\n", recorded)
+            self.assertIn("k0=gc.auto\n", recorded)
+            self.assertIn("v0=0\n", recorded)
+            self.assertIn("k1=checkout.workers\n", recorded)
+            self.assertIn("v1=0\n", recorded)
+
     def test_no_time_left_skips_the_base_rerun(self):
         d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)
         with tempfile.TemporaryDirectory(prefix="nro-git-spy.") as temp:

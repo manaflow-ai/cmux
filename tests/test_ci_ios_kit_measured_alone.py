@@ -141,10 +141,10 @@ def tree(result: str) -> dict:
 
 class RunTest(unittest.TestCase):
     def run_helper(self, result: str, *filters: str, xcodebuild_exit: int = 0) -> tuple[int, str, dict]:
-        # The fake result tree holds the scroll-in test alone: a run with no -only-testing of its own picks it, not
-        # every measured test the real tree has (each would read as not run).
+        # The fake result tree holds the scroll-in test alone: a run with no -only-testing of its own picks that test,
+        # not every measured test the real tree has, nor its suite's others (each would read as not run).
         if not any(f.startswith(mod.ONLY) for f in filters):
-            filters = (mod.ONLY + "CmuxMobileLiveTests/FeedWebEngineBoundTests", *filters)
+            filters = (mod.ONLY + SCROLL_IN, *filters)
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()
@@ -206,6 +206,18 @@ class RunnersTest(unittest.TestCase):
             text = (ROOT / name).read_text()
             self.assertIn("ios_kit_measured_alone.py", text, f"{name} runs the kit's simulator tests without the "
                           "measured tests' own pass (scripts/ci/ios_kit_measured_alone.py run)")
+
+    def test_the_macos_serial_pass_runs_every_suite_that_holds_its_times_there(self) -> None:
+        # A suite whose times are held only when it runs alone (`holdsTimes`) is held nowhere if no serial pass
+        # names it. A tree from before cmux#87936 has no such suite. Beside the other suites its 3 s bound read its neighbours' work (cmux#87912's four reds).
+        suites = [path.stem for path in sorted(mod.TESTS.glob("*/**/*.swift"))
+                  if "holdsTimes ||" in path.read_text(encoding="utf-8", errors="replace")]
+        for name in ("ci/steps.toml", ".github/workflows/cmux-next-ios-kit.yml"):
+            passes = [part for part in (ROOT / name).read_text().replace("\\\n", " ").splitlines()
+                      if "swift test" in part and "--no-parallel" in part]
+            self.assertEqual(len(passes), 1, name)
+            for suite in suites:
+                self.assertIn(f"--filter {suite}", passes[0], f"{name}: the serial pass never runs {suite}")
 
     def test_the_ios_kit_step_routes_on_the_helper(self) -> None:
         text = (ROOT / "ci/steps.toml").read_text()

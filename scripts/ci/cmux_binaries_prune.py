@@ -76,8 +76,11 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 import r2_cache_census as census  # noqa: E402
 import r2_cache_prune  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 import r2_storage_census  # noqa: E402
 
 BUCKET = "cmux-binaries"
@@ -413,9 +416,8 @@ class Bucket(r2_cache_prune.Bucket):
 def presign_works(signer) -> bool:
     """The host can only delete with these URLs if R2 accepts the signature: try one GET."""
     try:
-        # user-agent: presigned R2, no CDN
-        with urllib.request.urlopen(signer("GET", LATEST[0]), timeout=60) as response:
-            return json.loads(response.read()).get("commit") is not None
+        _, raw, _ = _HTTP_POOL.request(signer("GET", LATEST[0]), 60.0, follow_redirects=True, raise_errors=True)
+        return json.loads(raw).get("commit") is not None
     except (OSError, ValueError):
         return False
 

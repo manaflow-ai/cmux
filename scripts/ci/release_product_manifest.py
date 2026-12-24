@@ -34,13 +34,21 @@ LIST_LIMIT = 40
 
 
 def _digest(path: Path) -> tuple[str, bool]:
-    h = hashlib.sha256()
     with path.open("rb") as f:
         head = f.read(4)
-        h.update(head)
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest(), head in MACHO_MAGICS
+        macho = head in MACHO_MAGICS
+        if hasattr(hashlib, "file_digest"):
+            f.seek(0)
+            return hashlib.file_digest(f, "sha256").hexdigest(), macho
+        h = hashlib.sha256(head)
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = f.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+    return h.hexdigest(), macho
 
 
 def _toolchain() -> dict:
@@ -55,19 +63,35 @@ def _toolchain() -> dict:
 
 def manifest(app: Path) -> dict:
     files = {}
-    for root, dirs, names in os.walk(app):
-        dirs.sort()
-        for name in sorted(names + [d for d in dirs if (Path(root) / d).is_symlink()]):
-            p = Path(root) / name
-            rel = p.relative_to(app).as_posix()
-            if p.is_symlink():
-                files[rel] = {"link": os.readlink(p)}
-            elif p.is_file():
-                digest, macho = _digest(p)
-                entry = {"sha256": digest, "size": p.stat().st_size}
+    stack = [(os.fspath(app), "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        subdirs: list[tuple[str, str]] = []
+        items: list[tuple[str, os.DirEntry]] = []
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        items.append((entry.name, entry))
+                    elif entry.is_dir(follow_symlinks=False):
+                        subdirs.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                    elif entry.is_file(follow_symlinks=False):
+                        items.append((entry.name, entry))
+        except OSError:
+            continue
+        items.sort(key=lambda pair: pair[0])
+        for name, entry in items:
+            rel = f"{rel_prefix}{name}"
+            if entry.is_symlink():
+                files[rel] = {"link": os.readlink(entry.path)}
+            else:
+                digest, macho = _digest(Path(entry.path))
+                entry_doc = {"sha256": digest, "size": entry.stat(follow_symlinks=False).st_size}
                 if macho:
-                    entry["macho"] = True
-                files[rel] = entry
+                    entry_doc["macho"] = True
+                files[rel] = entry_doc
+        subdirs.sort(key=lambda pair: pair[1], reverse=True)
+        stack.extend(subdirs)
     return files
 
 

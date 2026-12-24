@@ -57,7 +57,10 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deadline_http  # noqa: E402
 import protocol_skew_check as skew  # noqa: E402  (the shipped window and the channel's commit, one reader)
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 FILES = "https://files.cmux.com/cmux-tui"
 CHANNEL = "https://files.cmux.com/cmux-tui/channels/cloud-machine.json"
@@ -106,8 +109,8 @@ class Cell:
 def fetch_bytes(url: str) -> bytes | None:
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "mac-cloud-pairs/1"})
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 (fixed https URLs)
-            return response.read()
+        _, body, _ = _HTTP_POOL.request(request, 30.0, follow_redirects=True, raise_errors=True)
+        return body
     except (OSError, ValueError):
         return None
 

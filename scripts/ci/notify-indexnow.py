@@ -22,8 +22,14 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
+
 ORIGIN = "https://cmux.com"
 NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 
 def request(url: str, *, data: bytes | None = None) -> tuple[int, bytes]:
@@ -31,14 +37,14 @@ def request(url: str, *, data: bytes | None = None) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=data, headers=headers)
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=30) as response:
-                return response.status, response.read()
+            status, body, _ = _HTTP_POOL.request(req, 30.0, follow_redirects=True, raise_errors=True)
+            return status, body
         except urllib.error.HTTPError as error:
             if error.code not in (408, 429) and error.code < 500:
                 raise
             if attempt == 2:
                 raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
             if attempt == 2:
                 raise
         time.sleep(2 ** attempt)

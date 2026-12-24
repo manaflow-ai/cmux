@@ -13,7 +13,10 @@ import urllib.parse
 import urllib.request
 import sys  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import deadline_http  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 
 NOTARY = "Notarize app ticket through final DMG"
@@ -89,10 +92,10 @@ def compile_check_failed(repo, sha):
     url = f"{base}/{sha}?repo={urllib.parse.quote(repo, safe='')}"
     req = urllib.request.Request(url, headers={"User-Agent": "cmux-ci-fleet-compile-result/1"})
     try:
-        with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
-            if resp.status != 200:
-                return False
-            payload = json.loads(resp.read().decode("utf-8"))
+        status, raw, _ = _HTTP_POOL.request(req, API_TIMEOUT_SECONDS, follow_redirects=True)
+        if status != 200:
+            return False
+        payload = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, urllib.error.URLError):
         return False
     return (

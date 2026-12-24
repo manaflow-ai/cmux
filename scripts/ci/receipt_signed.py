@@ -23,23 +23,28 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
 import receipt_input_key as rik  # noqa: E402
 
 ENDPOINT = "https://gh-events.cmux.com/github/input-receipt"
 AUDIENCE = "cmux-ci-input-receipt"
 TIMEOUT = 20
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 
 def oidc_token(env=os.environ) -> str:
     url = env["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&" + urllib.parse.urlencode({"audience": AUDIENCE})
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # user-agent: GitHub's OIDC token URL, no CDN of ours
-        return json.load(response)["value"]
+    _, raw, _ = _HTTP_POOL.request(request, TIMEOUT, follow_redirects=True, raise_errors=True)
+    return json.loads(raw)["value"]
 
 
 def ask(op: str, check: str, token: str, endpoint: str = ENDPOINT) -> dict:
@@ -49,11 +54,11 @@ def ask(op: str, check: str, token: str, endpoint: str = ENDPOINT) -> dict:
         # gh-events.cmux.com (Cloudflare) answers urllib's default User-Agent with 403 (error 1010): every ask missed.
         "User-Agent": "cmux-ci receipt_signed"})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            return json.load(response)
+        _, raw, _ = _HTTP_POOL.request(request, TIMEOUT, follow_redirects=True, raise_errors=True)
+        return json.loads(raw)
     except urllib.error.HTTPError as err:
         try:
-            answer = json.load(err)
+            answer = json.loads(err.read())
         except ValueError:
             answer = {}
         answer.setdefault("reason", f"HTTP {err.code}")

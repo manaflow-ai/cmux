@@ -104,11 +104,22 @@ def fail(message):
     sys.exit(1)
 
 
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+
+
 def sha256(path):
+    if _HAS_FILE_DIGEST:
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
     digest = hashlib.sha256()
+    buf = bytearray(256 << 10)
+    view = memoryview(buf)
     with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            digest.update(block)
+        while True:
+            n = f.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
     return digest.hexdigest()
 
 
@@ -484,9 +495,14 @@ UPDATE_INFO = re.compile(r"zsync\|https://files\.cmux\.com/[A-Za-z0-9._/-]+\.zsy
 
 
 def set_mtimes(root, when):
-    for top, dirs, files in os.walk(root):
-        for name in dirs + files:
-            os.utime(os.path.join(top, name), (when, when), follow_symlinks=False)
+    stack = [os.fspath(root)]
+    while stack:
+        top = stack.pop()
+        with os.scandir(top) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                os.utime(entry.path, (when, when), follow_symlinks=False)
     os.utime(root, (when, when))
 
 

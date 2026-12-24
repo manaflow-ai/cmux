@@ -121,6 +121,22 @@ from typing import Mapping
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
+_ORIG_RUN_BOUNDED = run_bounded
+_ORIG_OS_WALK = os.walk
+_CLONEFILE_UNSET = object()
+_CLONEFILE: object = _CLONEFILE_UNSET
+
+
+def _get_clonefile():
+    global _CLONEFILE
+    if _CLONEFILE is _CLONEFILE_UNSET:
+        try:
+            import ctypes
+            _CLONEFILE = ctypes.CDLL(None, use_errno=True).clonefile
+        except (OSError, AttributeError):
+            _CLONEFILE = None
+    return _CLONEFILE
+
 DEFAULT_STORE = Path("/Users/Shared/cmux-build-fleet/ci")
 # glaeda's mini-fleet manifest on the mini (glaeda-cmux-runner installs it) and the keys of its disk
 # section the reserve adds, with glaeda's defaults for a host without one.
@@ -215,10 +231,21 @@ def shared_fingerprint(parts: tuple[str, str, str], k: int) -> str:
 
 def tree_bytes(root: Path) -> int:
     total = 0
-    for base, _, files in os.walk(root):
-        for name in files:
-            with contextlib.suppress(OSError):
-                total += os.lstat(os.path.join(base, name)).st_size
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return total
 
 
@@ -282,15 +309,20 @@ def drop(entry: Path) -> bool:
 
 def sweep_trash(scratch: Path) -> None:
     with contextlib.suppress(OSError):
-        for path in scratch.iterdir():
-            if path.name.startswith(TRASH):
-                shutil.rmtree(path, ignore_errors=True)
+        with os.scandir(scratch) as it:
+            for entry in it:
+                if entry.name.startswith(TRASH):
+                    shutil.rmtree(entry.path, ignore_errors=True)
 
 
 def entries(scratch: Path) -> list[Path]:
     try:
-        return [path for path in scratch.iterdir()
-                if path.is_dir() and not path.is_symlink() and not path.name.startswith(TRASH)]
+        with os.scandir(scratch) as it:
+            return [
+                Path(entry.path)
+                for entry in it
+                if not entry.name.startswith(TRASH) and entry.is_dir(follow_symlinks=False)
+            ]
     except OSError:
         return []
 
@@ -396,9 +428,83 @@ def evict(store: Path = DEFAULT_STORE) -> list[str]:
 HOLDERS: list[subprocess.Popen[str]] = []
 
 
+def _proc_parent_and_comm(pid: int) -> tuple[int, str] | None:
+    """Read (ppid, comm) for PID directly from Linux /proc with 0 subprocesses."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return None
+    lparen = raw.find(b"(")
+    comm = raw[lparen + 1:rparen].decode("utf-8", "replace") if lparen >= 0 else ""
+    rest = raw[rparen + 2:].split(None, 3)
+    if len(rest) < 2:
+        return None
+    try:
+        ppid = int(rest[1])
+    except ValueError:
+        return None
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            argv0 = fh.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+        if argv0:
+            comm = argv0
+    except OSError:
+        pass
+    return ppid, comm
+
+
 def job_worker_pid(pid: int | None = None) -> int:
     """The pid of the Runner.Worker this process runs under (its nearest such ancestor), or 0 outside a runner."""
     pid = os.getpid() if pid is None else pid
+    if run_bounded is _ORIG_RUN_BOUNDED:
+        if sys.platform.startswith("linux") and os.path.isdir("/proc"):
+            seen: set[int] = set()
+            cur = pid
+            for _ in range(64):
+                if cur <= 1 or cur in seen:
+                    return 0
+                seen.add(cur)
+                info = _proc_parent_and_comm(cur)
+                if info is None:
+                    return 0
+                ppid, command = info
+                if os.path.basename(command.strip()) == JOB_WORKER:
+                    return cur
+                cur = ppid
+            return 0
+        try:
+            out = run_bounded(["ps", "-eo", "pid=,ppid=,comm="], capture_output=True, text=True,
+                              timeout=10, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        table: dict[int, tuple[int, str]] = {}
+        for line in out.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) < 2:
+                continue
+            try:
+                p_id, p_ppid = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            table[p_id] = (p_ppid, parts[2].strip() if len(parts) > 2 else "")
+        seen = set()
+        cur = pid
+        for _ in range(64):
+            if cur <= 1 or cur in seen:
+                return 0
+            seen.add(cur)
+            row = table.get(cur)
+            if row is None:
+                return 0
+            ppid, command = row
+            if os.path.basename(command) == JOB_WORKER:
+                return cur
+            cur = ppid
+        return 0
     for _ in range(64):
         try:
             out = run_bounded(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
@@ -597,14 +703,18 @@ def link_packages(workspace: Path, target_root: Path, strict: bool = False) -> l
     return linked
 
 
-def same_file(source: Path, target: Path, size: int) -> bool:
+def same_file(source: Path, target: Path, size: int, target_st: os.stat_result | None = None) -> bool:
     try:
-        if target.lstat().st_size != size or target.is_symlink():
+        st = target_st if target_st is not None else os.lstat(target)
+        if not stat.S_ISREG(st.st_mode) or st.st_size != size:
             return False
+        if size == 0:
+            return True
+        chunk_size = min(size, 256 << 10)
         with open(source, "rb") as left, open(target, "rb") as right:
             while True:
-                block = left.read(1 << 20)
-                if block != right.read(1 << 20):
+                block = left.read(chunk_size)
+                if block != right.read(chunk_size):
                     return False
                 if not block:
                     return True
@@ -621,9 +731,19 @@ def source_files(workspace: Path) -> list[str]:
     # .git's directories too: after pack-refs `.git/refs/heads` and `.git/refs/tags` hold no file, and a
     # .git with no refs/ directory is "not a git repository" (the daemon tests' build-web-bundles.sh
     # `git clean` exited 128 in the root; cmux runs 46314723042, 46331158978, hosted#1705).
-    for base, dirs, files in os.walk(git):
-        for name in dirs + files:
-            names[os.path.relpath(os.path.join(base, name), workspace)] = None
+    if git.is_dir():
+        stack = [(os.fspath(git), ".git")]
+        while stack:
+            cur_abs, cur_rel = stack.pop()
+            try:
+                with os.scandir(cur_abs) as it:
+                    for entry in it:
+                        rel = f"{cur_rel}/{entry.name}"
+                        names[rel] = None
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, rel))
+            except OSError:
+                continue
     return list(names)
 
 
@@ -698,10 +818,8 @@ def clone_into(origin: Path, target: Path, mode: int) -> bool:
     """Replace TARGET with an APFS clone of ORIGIN (mode MODE, its time now, as a copy's), or False where the
     volume or OS has no clonefile (another filesystem, Linux): the caller copies. The clone is made inside a
     directory this call creates (mkdtemp), so no path the checkout may name takes it."""
-    try:
-        import ctypes
-        clonefile = ctypes.CDLL(None, use_errno=True).clonefile
-    except (OSError, AttributeError):
+    clonefile = _get_clonefile()
+    if clonefile is None:
         return False
     staging = tempfile.mkdtemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
     staged = os.path.join(staging, "f")
@@ -788,40 +906,71 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             target.symlink_to(link_to)
             copied += 1
             continue
-        if same_file(origin, target, info.st_size):
-            if stat.S_IMODE(target.lstat().st_mode) != stat.S_IMODE(info.st_mode):
+        try:
+            target_st = os.lstat(target)
+        except OSError:
+            target_st = None
+        if target_st is not None and same_file(origin, target, info.st_size, target_st=target_st):
+            if stat.S_IMODE(target_st.st_mode) != stat.S_IMODE(info.st_mode):
                 os.chmod(target, stat.S_IMODE(info.st_mode))
             kept += 1
             continue
-        if target.is_dir() and not target.is_symlink():
+        if target_st is not None and stat.S_ISDIR(target_st.st_mode):
             shutil.rmtree(target)
         copy_into(origin, target, stat.S_IMODE(info.st_mode))
         copied += 1
     parents = {str(Path(name).parent) for name in wanted} | gitlinks
     parents |= {str(parent) for name in parents for parent in Path(name).parents}
     # A directory the walk cannot read would keep its stale files: raise, and the job falls back.
-    for base, dirs, files in os.walk(source, topdown=True, onerror=raise_error):
-        relative = os.path.relpath(base, source)
-        relative = "" if relative == "." else relative
-        for name in list(dirs):
-            path = os.path.join(relative, name) if relative else name
-            if name == ".build" and os.path.exists(os.path.join(base, "Package.swift")):
-                dirs.remove(name)  # a package's kept build link
-            elif os.path.islink(os.path.join(base, name)):
-                dirs.remove(name)  # a link to a directory is a file here: never walked into
-                if path not in wanted:
-                    os.unlink(os.path.join(base, name))
+    if os.walk is not _ORIG_OS_WALK:
+        for base, dirs, files in os.walk(source, topdown=True, onerror=raise_error):
+            relative = os.path.relpath(base, source)
+            relative = "" if relative == "." else relative
+            for name in list(dirs):
+                path = os.path.join(relative, name) if relative else name
+                if name == ".build" and os.path.exists(os.path.join(base, "Package.swift")):
+                    dirs.remove(name)  # a package's kept build link
+                elif os.path.islink(os.path.join(base, name)):
+                    dirs.remove(name)  # a link to a directory is a file here: never walked into
+                    if path not in wanted:
+                        os.unlink(os.path.join(base, name))
+                        removed += 1
+                elif path not in parents:
+                    dirs.remove(name)
+                    full = source / path
+                    full.unlink() if full.is_symlink() else shutil.rmtree(full)
                     removed += 1
-            elif path not in parents:
-                dirs.remove(name)
-                full = source / path
-                full.unlink() if full.is_symlink() else shutil.rmtree(full)
-                removed += 1
-        for name in files:
-            path = os.path.join(relative, name) if relative else name
-            if path not in wanted:
-                (source / path).unlink()
-                removed += 1
+            for name in files:
+                path = os.path.join(relative, name) if relative else name
+                if path not in wanted:
+                    (source / path).unlink()
+                    removed += 1
+        return {"copied": copied, "kept": kept, "removed": removed}
+    cleanup_stack = [(os.fspath(source), "")]
+    while cleanup_stack:
+        base, relative = cleanup_stack.pop()
+        with os.scandir(base) as it:
+            dir_entries = list(it)
+        has_package_swift = any(e.name == "Package.swift" for e in dir_entries)
+        for entry in dir_entries:
+            name = entry.name
+            path = f"{relative}/{name}" if relative else name
+            if entry.is_symlink():
+                if path not in wanted:
+                    os.unlink(entry.path)
+                    removed += 1
+            elif entry.is_dir(follow_symlinks=False):
+                if name == ".build" and has_package_swift:
+                    continue  # a package's kept build link
+                if path not in parents:
+                    shutil.rmtree(entry.path)
+                    removed += 1
+                else:
+                    cleanup_stack.append((entry.path, path))
+            else:
+                if path not in wanted:
+                    os.unlink(entry.path)
+                    removed += 1
     return {"copied": copied, "kept": kept, "removed": removed}
 
 

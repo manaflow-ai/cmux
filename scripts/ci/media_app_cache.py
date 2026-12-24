@@ -47,6 +47,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gh_http  # noqa: E402
+
 MANIFEST = "media-app.json"
 API = "https://api.github.com"
 WORKFLOW = ".github/workflows/cmux-next-media.yml"
@@ -113,8 +116,8 @@ class GitHubApi:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         })
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.read()
+        _, body, _ = gh_http.request(req, 30, raise_errors=True)
+        return body
 
     def list_artifacts(self, repo: str, name: str) -> list[dict]:
         query = urllib.parse.urlencode({"name": name, "per_page": 10})

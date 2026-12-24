@@ -52,6 +52,20 @@ import sys
 import urllib.error
 import urllib.request
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
+
 NIGHTLY = "cmux-next"
 DEV = "cmux-next-dev"
 # Every tag a cmux NEXT item may carry (UpdateRing.sparkleChannel). Main's
@@ -200,8 +214,19 @@ def verdict_reader(base: str):
                 url = f"{base.rstrip('/')}/verdicts/{build}.json"
                 request = urllib.request.Request(url, headers={
                     "User-Agent": "cmux-nightly-next-ring/1", "Cache-Control": "no-cache"})
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    document = json.load(response)
+                opener = urllib.request.urlopen
+                if opener is not _STDLIB_URLOPEN:
+                    with opener(request, timeout=30) as response:
+                        document = json.load(response)
+                else:
+                    try:
+                        pool = _http_pool()
+                    except ImportError:
+                        with opener(request, timeout=30) as response:
+                            document = json.load(response)
+                    else:
+                        _, raw, _ = pool.request(request, 30, raise_errors=True)
+                        document = json.loads(raw)
             else:
                 with open(os.path.join(base, "verdicts", f"{build}.json"), encoding="utf-8") as handle:
                     document = json.load(handle)

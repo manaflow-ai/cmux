@@ -100,10 +100,21 @@ def changed_files(root: Path, base: str, head: str) -> list[str]:
 
 def registry_texts(root: Path) -> list[str]:
     """The registry's files in reading order: the old single file, then each area fragment by name."""
-    paths = [root / REGISTRY] if (root / REGISTRY).is_file() else []
-    if (root / REGISTRY_FRAGMENTS).is_dir():
-        paths += sorted((root / REGISTRY_FRAGMENTS).glob("*.toml"), key=lambda path: path.name)
-    return [path.read_text(encoding="utf-8") for path in paths]
+    paths = [str(root / REGISTRY)] if (root / REGISTRY).is_file() else []
+    frag_dir = root / REGISTRY_FRAGMENTS
+    if frag_dir.is_dir():
+        frags: list[tuple[str, str]] = []
+        with os.scandir(frag_dir) as it:
+            for entry in it:
+                if entry.name.endswith(".toml"):
+                    frags.append((entry.name, entry.path))
+        frags.sort(key=lambda item: item[0])
+        paths.extend(fpath for _name, fpath in frags)
+    out: list[str] = []
+    for fpath in paths:
+        with open(fpath, encoding="utf-8") as fh:
+            out.append(fh.read())
+    return out
 
 
 def lanes(root: Path) -> dict[str, str]:
@@ -155,11 +166,34 @@ class SwiftTests:
         if package not in self._imports:
             found: dict[str, set[str]] = {}
             tests = self.root / package / "Tests"
-            for target in sorted(p for p in tests.iterdir() if p.is_dir()) if tests.is_dir() else []:
-                names = set()
-                for source in target.rglob("*.swift"):
-                    names |= set(IMPORT.findall(source.read_text(encoding="utf-8", errors="replace")))
-                found[target.name] = names
+            if tests.is_dir():
+                targets: list[tuple[str, str]] = []
+                with os.scandir(tests) as it:
+                    for entry in it:
+                        if entry.is_dir(follow_symlinks=True):
+                            targets.append((entry.name, entry.path))
+                targets.sort(key=lambda item: item[0])
+                for tname, tpath in targets:
+                    names: set[str] = set()
+                    stack = [tpath]
+                    while stack:
+                        cur = stack.pop()
+                        try:
+                            with os.scandir(cur) as sub_it:
+                                for entry in sub_it:
+                                    if entry.is_dir(follow_symlinks=False):
+                                        stack.append(entry.path)
+                                    elif entry.name.endswith(".swift") and entry.is_file(follow_symlinks=True):
+                                        try:
+                                            with open(entry.path, "rb") as fh:
+                                                raw = fh.read()
+                                        except OSError:
+                                            continue
+                                        if b"import" in raw:
+                                            names.update(IMPORT.findall(raw.decode("utf-8", errors="replace")))
+                        except OSError:
+                            continue
+                    found[tname] = names
             self._imports[package] = found
         return self._imports[package]
 
@@ -321,16 +355,26 @@ class WebTests:
         self.known = set(files)
         self.importers: dict[str, set[str]] = {}
         self.tests: set[str] = set()
+        self._browser: dict[str, bool] = {}
+        root_str = str(root)
         for source in files:
             if not source.endswith(EXTENSIONS):
                 continue
-            if WEB_TEST.search(source):
+            is_test = bool(WEB_TEST.search(source))
+            if is_test:
                 self.tests.add(source)
-            text = (root / source).read_text(encoding="utf-8", errors="replace")
-            for spec in SPECIFIER.findall(text):
-                target = self.resolve(source, spec)
-                if target:
-                    self.importers.setdefault(target, set()).add(source)
+            try:
+                with open(os.path.join(root_str, source), encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+            except OSError:
+                text = ""
+            if is_test:
+                self._browser[source] = ("requireBrowserLane" in text or "playwright" in text)
+            if "import" in text or "from" in text or "require(" in text:
+                for spec in SPECIFIER.findall(text):
+                    target = self.resolve(source, spec)
+                    if target:
+                        self.importers.setdefault(target, set()).add(source)
 
     def resolve(self, source: str, spec: str) -> str | None:
         base = os.path.normpath(os.path.join(os.path.dirname(source), spec))
@@ -342,8 +386,13 @@ class WebTests:
     def browser(self, test: str) -> bool:
         """A file that launches a browser engine (requireBrowserLane, playwright) needs the
         webviews job's bundles and engines; the car defers it to the candidate's web tier."""
+        cached = self._browser.get(test)
+        if cached is not None:
+            return cached
         text = (self.root / test).read_text(encoding="utf-8", errors="replace")
-        return "requireBrowserLane" in text or "playwright" in text
+        result = "requireBrowserLane" in text or "playwright" in text
+        self._browser[test] = result
+        return result
 
     def for_file(self, path: str) -> list[tuple[int, str]]:
         """(import distance, test) for every test that reaches `path`, nearest first."""
@@ -393,16 +442,30 @@ def cmux_next_tests(root: Path, files: list[str]) -> tuple[list[str] | None, set
 
 
 def python_tests(root: Path) -> dict[str, str]:
-    entries = [
-        (str(p.relative_to(root)), p)
-        for directory in PYTHON_TEST_DIRS
-        for p in sorted((root / directory).glob("test_*.py"))
-    ]
+    entries: list[tuple[str, str]] = []
+    for directory in PYTHON_TEST_DIRS:
+        base = root / directory
+        try:
+            with os.scandir(base) as it:
+                names = [
+                    (f"{directory}/{entry.name}", entry.path)
+                    for entry in it
+                    if entry.name.startswith("test_") and entry.name.endswith(".py")
+                ]
+        except OSError:
+            continue
+        names.sort(key=lambda item: item[0])
+        entries.extend(names)
+
+    def _read(path_str: str) -> str:
+        with open(path_str, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+
     if len(entries) > 32:
         with ThreadPoolExecutor(max_workers=8) as pool:
-            texts = list(pool.map(lambda item: item[1].read_text(encoding="utf-8", errors="replace"), entries))
+            texts = list(pool.map(lambda item: _read(item[1]), entries))
         return {rel: txt for (rel, _p), txt in zip(entries, texts)}
-    return {rel: p.read_text(encoding="utf-8", errors="replace") for rel, p in entries}
+    return {rel: _read(p) for rel, p in entries}
 
 
 # A folder a test enumerates counts only when it is small: one that lists cmux-tui/crates to find the crates reads

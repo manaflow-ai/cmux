@@ -48,8 +48,11 @@ import urllib.request
 from typing import Callable, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deadline_http  # noqa: E402
 import gh_pages  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # check-nightly-webviews's name: in nightly.yml and in the jobs a recovered build's run lists.
@@ -229,8 +232,8 @@ def build_commit(repo: str, build: str) -> str:
     base = os.environ.get("NOTES_BASE", "")
     if base:
         try:
-            with urllib.request.urlopen(f"{base}/{build}.json", timeout=30) as response:  # noqa: S310  (our feed)
-                notes = json.loads(response.read())
+            _, raw, _ = _HTTP_POOL.request(f"{base}/{build}.json", 30.0, follow_redirects=True, raise_errors=True)
+            notes = json.loads(raw)
             if str(notes.get("build")) == build and SHA.match(str(notes.get("head", ""))):
                 return notes["head"]
         except Exception:  # noqa: BLE001  (falls back to the run)

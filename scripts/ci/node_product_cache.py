@@ -180,11 +180,18 @@ def _canonical_contract_key(contract: dict) -> str:
 
 
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(source, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = source.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def _fsync_file(path: Path) -> None:
@@ -1289,20 +1296,33 @@ def _reclaim_abandoned_staging(store: Store) -> tuple[int, int]:
                 if not path.exists():
                     continue
                 size = 0
-                for child in path.rglob("*"):
-                    try:
-                        if not child.is_symlink() and child.is_file():
-                            size += child.stat().st_size
-                    except OSError:
-                        pass
                 try:
                     path.chmod(0o770)
                 except OSError:
                     pass
-                for child in path.rglob("*"):
+                stack = [os.fspath(path)]
+                while stack:
+                    cur = stack.pop()
                     try:
-                        if not child.is_symlink():
-                            child.chmod(0o660 if child.is_file() else 0o770)
+                        with os.scandir(cur) as entries:
+                            for entry in entries:
+                                try:
+                                    if entry.is_symlink():
+                                        continue
+                                    if entry.is_dir(follow_symlinks=False):
+                                        try:
+                                            os.chmod(entry.path, 0o770)
+                                        except OSError:
+                                            pass
+                                        stack.append(entry.path)
+                                    elif entry.is_file(follow_symlinks=False):
+                                        size += entry.stat(follow_symlinks=False).st_size
+                                        try:
+                                            os.chmod(entry.path, 0o660)
+                                        except OSError:
+                                            pass
+                                except OSError:
+                                    pass
                     except OSError:
                         pass
                 shutil.rmtree(path, ignore_errors=True)
@@ -1318,14 +1338,34 @@ def _staging_snapshot(store: Store) -> tuple[int, int]:
     """Measure abandoned staging without creating locks or following symlinks."""
     count = 0
     total = 0
-    for path in (store.root / "staging").iterdir():
-        if path.is_symlink() or not path.is_dir() or not _HEX64.fullmatch(path.name.split(".", 1)[0]):
-            continue
+    try:
+        with os.scandir(store.root / "staging") as top_entries:
+            staging_dirs = [
+                entry.path
+                for entry in top_entries
+                if not entry.is_symlink()
+                and entry.is_dir(follow_symlinks=False)
+                and _HEX64.fullmatch(entry.name.split(".", 1)[0])
+            ]
+    except OSError:
+        return 0, 0
+    for root_dir in staging_dirs:
         count += 1
-        for child in path.rglob("*"):
+        stack = [root_dir]
+        while stack:
+            cur = stack.pop()
             try:
-                if child.is_file():
-                    total += child.stat().st_size
+                with os.scandir(cur) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                total += entry.stat(follow_symlinks=False).st_size
+                            elif entry.is_symlink() and entry.is_file(follow_symlinks=True):
+                                total += entry.stat(follow_symlinks=True).st_size
+                        except OSError:
+                            continue
             except OSError:
                 continue
     return count, total

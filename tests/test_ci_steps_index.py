@@ -326,5 +326,217 @@ class SinglePassTreeSnapshotAndDeferredCacheTest(unittest.TestCase):
             self.assertIn("deferred", store.lookups)
 
 
+
+class ParallelBaseWorktreeRemovalTest(unittest.TestCase):
+    """_remove_base_worktrees deletes shared base worktrees in parallel and prunes git metadata."""
+
+    def test_removes_nested_files_symlinks_and_prunes_git_worktree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            cache = Path(tmp) / "cache"
+            root.mkdir()
+            cache.mkdir()
+            env = {
+                "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            }
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / "a" / "b").mkdir(parents=True)
+            (root / "a" / "b" / "file.txt").write_text("hello\n", encoding="utf-8")
+            (root / "top.txt").write_text("top\n", encoding="utf-8")
+            (root / "link.txt").symlink_to("top.txt")
+            subprocess.run(["git", "add", "-A"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, env=env, check=True)
+            base_sha = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, check=True, capture_output=True, text=True
+            ).stdout.strip()
+            wt_dir = cache / f"{base_sha}.tree"
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", str(wt_dir), base_sha],
+                cwd=root, env=env, check=True, capture_output=True,
+            )
+            self.assertTrue((wt_dir / "a" / "b" / "file.txt").is_file())
+            self.assertTrue((wt_dir / "link.txt").is_symlink())
+
+            ci_steps._remove_base_worktrees(root, cache)
+
+            self.assertFalse(wt_dir.exists())
+            listed = subprocess.run(
+                ["git", "worktree", "list", "--porcelain"],
+                cwd=root, env=env, check=True, capture_output=True, text=True,
+            ).stdout
+            self.assertNotIn(str(wt_dir), listed)
+            self.assertEqual(list((root / ".git" / "worktrees").glob("*")) if (root / ".git" / "worktrees").exists() else [], [])
+
+
+
+class SyscallAndByteLevelOptimizationTest(unittest.TestCase):
+    def test_parse_ls_tree_z_fast_path_matches_generic_split_for_all_git_modes(self) -> None:
+        raw = "\0".join([
+            "100644 blob " + "a" * 40 + "\tsrc/main.py",
+            "100755 blob " + "b" * 40 + "\tscripts/ci/run.sh",
+            "120000 blob " + "c" * 40 + "\tlinks/latest",
+            "160000 commit " + "d" * 40 + "\tsubmodules/ghostty",
+            "100644 blob " + "e" * 40 + "\tcaf\u00e9/\udc80.txt",
+            "",
+        ])
+        got = ci_steps._parse_ls_tree_z(raw)
+        expected = []
+        for entry in raw.split("\0"):
+            if not entry:
+                continue
+            meta, _, p = entry.partition("\t")
+            mode, _kind, oid = meta.split(" ", 2)
+            expected.append((p, mode, oid))
+        self.assertEqual(got, expected)
+
+    def test_match_json_bytes_bit_exact_with_quotes_backslashes_unicode_and_scale_benchmark(self) -> None:
+        import json as _json
+        import time as _time
+
+        tricky = [
+            ('dir/quote"file.txt', "100644", "1" * 40),
+            ("dir/back\\slash.txt", "100644", "2" * 40),
+            ("dir/tab\tctrl\x01.txt", "100644", "3" * 40),
+            ("caf\u00e9/notes.md", "100644", "4" * 40),
+            ("surr/\udc80.txt", "100644", "5" * 40),
+            ("plain/file.py", "100755", "6" * 40),
+        ]
+        idx_tricky = ci_steps.build_files_index(tricky)
+        expected_bytes = _json.dumps([[p, m, o] for p, m, o in tricky], separators=(",", ":")).encode(
+            "utf-8", "surrogateescape"
+        )
+        self.assertEqual(idx_tricky.match_json_bytes(("**",)), expected_bytes)
+
+        # Deterministic 5,000-file benchmark: verify bit-exact keys AND per-entry JSON reuse across 20 steps.
+        big_files = [(f"pkg_{i % 25}/src/mod_{i:05d}.py", "100644", f"{i:040x}") for i in range(5000)]
+        steps = [
+            ci_steps.Step(
+                name=f"step-{k}",
+                job="linux",
+                run=f"echo {k}",
+                inputs=(f"pkg_{k}/**", f"pkg_{(k + 1) % 25}/**"),
+                reads_diff=False,
+            )
+            for k in range(20)
+        ]
+        table = ci_steps.Table(jobs={"linux": "Linux"}, steps={s.name: s for s in steps}, setup={})
+        env = {"RUNNER_OS": "Linux", "RUNNER_ARCH": "X64"}
+
+        t_slow0 = _time.monotonic()
+        slow_keys = [ci_steps.step_key(s, table, big_files, "tree0", None, env) for s in steps]
+        t_slow = _time.monotonic() - t_slow0
+
+        t_fast0 = _time.monotonic()
+        index = ci_steps.build_files_index(big_files)
+        fast_keys = [ci_steps.step_key(s, table, big_files, "tree0", None, env, _index=index) for s in steps]
+        t_fast = _time.monotonic() - t_fast0
+
+        self.assertEqual(fast_keys, slow_keys, "indexed step_key must be 100% bit-exact with linear scan")
+        self.assertLess(t_fast, t_slow, f"indexed keying ({t_fast:.3f}s) must beat linear scan ({t_slow:.3f}s)")
+
+    def test_built_inputs_streaming_digest_cache_hashes_shared_file_once_and_invalidates_on_edit(self) -> None:
+        import hashlib as _hashlib
+
+        with tempfile.TemporaryDirectory(prefix="cmux-bhash-") as td:
+            root = Path(td)
+            shared_art = root / "dist" / "bundle.bin"
+            shared_art.parent.mkdir(parents=True)
+            data_v1 = b"x" * 200_000
+            shared_art.write_bytes(data_v1)
+
+            s1 = ci_steps.Step(name="s1", job="linux", run="echo 1")
+            s2 = ci_steps.Step(name="s2", job="linux", run="echo 2")
+            object.__setattr__(s1, "built_inputs", ("dist/bundle.bin",))
+            object.__setattr__(s2, "built_inputs", ("dist/bundle.bin",))
+            cache: dict[tuple[str, int, int, int], str] = {}
+
+            with mock.patch.object(ci_steps, "_sha256_file", wraps=ci_steps._sha256_file) as spy:
+                d1 = ci_steps._built_inputs_digest(s1, root, _digest_cache=cache)
+                d2 = ci_steps._built_inputs_digest(s2, root, _digest_cache=cache)
+                self.assertEqual(spy.call_count, 1, "shared built_input must be hashed only once across steps")
+                self.assertEqual(d1, [["dist/bundle.bin", _hashlib.sha256(data_v1).hexdigest()]])
+                self.assertEqual(d2, d1)
+
+                # Mutating the file (new size/mtime) MUST invalidate the stat-keyed cache entry!
+                data_v2 = b"y" * 200_123
+                shared_art.write_bytes(data_v2)
+                d3 = ci_steps._built_inputs_digest(s2, root, _digest_cache=cache)
+                self.assertEqual(spy.call_count, 2, "modified built_input must re-hash")
+                self.assertEqual(d3, [["dist/bundle.bin", _hashlib.sha256(data_v2).hexdigest()]])
+
+    def test_covered_python_tests_reads_slow_checks_once_and_run_job_reuses_cached_result(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cmux-cov-") as td:
+            root = Path(td)
+            (root / "scripts" / "ci").mkdir(parents=True)
+            slow = root / "scripts" / "ci" / "cmux-next-slow-checks.txt"
+            slow.write_text(
+                "[grp-a]\npython3 tests/test_alpha.py\n[grp-b]\npython3 tests/test_beta.py\n",
+                encoding="utf-8",
+            )
+            steps = [
+                ci_steps.Step(name="a", job="linux", run="g=grp-a scripts/ci/cmux-next-slow-checks.txt"),
+                ci_steps.Step(name="b", job="linux", run="g=grp-b scripts/ci/cmux-next-slow-checks.txt"),
+                ci_steps.Step(name="python-tests-reading-changes-1", job="linux", run="true"),
+            ]
+            orig_read = Path.read_text
+            reads = [0]
+
+            def counting_read(self_path: Path, *args, **kwargs):
+                if self_path.name == "cmux-next-slow-checks.txt":
+                    reads[0] += 1
+                return orig_read(self_path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", counting_read):
+                got = ci_steps.covered_python_tests(steps, root)
+            self.assertEqual(got, {"tests/test_alpha.py", "tests/test_beta.py"})
+            self.assertEqual(reads[0], 1, "cmux-next-slow-checks.txt must be opened once per covered_python_tests call")
+
+            # Verify run_job() does not call covered_python_tests twice when reuse_passes already computed it.
+            class MissStore:
+                write = False
+                shadow = False
+                nodiff_reuse = False
+                clean_reuse = False
+                error = ""
+                stored = 0
+                down = False
+                write_down = False
+                def lookup_many(self, items):
+                    return {name: None for name, _k, _a in items}
+
+            table = ci_steps.Table(jobs={"linux": "Linux"}, steps={s.name: s for s in steps}, setup={})
+            with mock.patch.object(ci_steps, "covered_python_tests", wraps=ci_steps.covered_python_tests) as cov_spy, \
+                 mock.patch.object(ci_steps, "tracked_files", return_value=[("a.txt", "100644", "abc")]), \
+                 mock.patch.object(ci_steps, "head_tree", return_value="tree0"), \
+                 mock.patch.object(ci_steps, "run_step", side_effect=lambda st, *a, **kw: ci_steps.Result(st, 0, 0.0, "")):
+                rc = ci_steps.run_job(table, "linux", ["a.txt"], store=MissStore(), root=root, out=io.StringIO())
+            self.assertEqual(rc, 0)
+            self.assertEqual(cov_spy.call_count, 1, "run_job must reuse covered_python_tests from reuse_passes")
+
+    def test_tree_key_streaming_matches_reference_formula(self) -> None:
+        import hashlib as _hashlib
+
+        with tempfile.TemporaryDirectory(prefix="cmux-tkey-") as td:
+            root = Path(td)
+            (root / "tests").mkdir()
+            (root / "tests/test_dirty.py").write_bytes(b"def test_ok(): pass\n" * 5000)
+            index_entries = [
+                (b"100644 " + b"a" * 40 + b" 0", b"tests/test_dirty.py", "tests/test_dirty.py"),
+                (b"100644 " + b"b" * 40 + b" 0", b"README.md", "README.md"),
+            ]
+            dirty_paths = [(b"tests/test_dirty.py", "tests/test_dirty.py")]
+            got = ci_steps._tree_key(root, "ci/test-reads.txt", _snapshot=(index_entries, dirty_paths))
+
+            ref = _hashlib.sha256(b"v2\0ci/test-reads.txt\0")
+            ref.update(b"M\0" + index_entries[0][0] + b"\t" + index_entries[0][1] + b"\0")
+            ref.update(b"P\0" + index_entries[1][1] + b"\0")
+            ref.update(b"\0D\0" + dirty_paths[0][0] + b"\0" + (root / "tests/test_dirty.py").read_bytes())
+            self.assertEqual(got, ref.hexdigest())
+
+
 if __name__ == "__main__":
     unittest.main()

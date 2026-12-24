@@ -87,6 +87,18 @@ if [[ -n "${CARGO_TARGET_DIR:-}" && "$(realpath_m "$CARGO_TARGET_DIR")" != "$tar
   exit 0
 fi
 
+# Cargo can independently locate intermediate artifacts and also accepts a target-dir config env alias.
+# Only accept explicit overrides that name our exact private directory. Relative/template paths may resolve
+# differently in Cargo's workspace; do not prune, restore or publish a target we cannot account for.
+if [[ "${CARGO_BUILD_TARGET_DIR+x}" == x && "${CARGO_BUILD_TARGET_DIR-}" != "$target" ]]; then
+  say "CARGO_BUILD_TARGET_DIR does not name cmux-tui/target; nothing to $command"
+  exit 0
+fi
+if [[ "${CARGO_BUILD_BUILD_DIR+x}" == x && "${CARGO_BUILD_BUILD_DIR-}" != "$target" ]]; then
+  say "CARGO_BUILD_BUILD_DIR does not name cmux-tui/target; nothing to $command"
+  exit 0
+fi
+
 environment="$( {
   cat "$repo/cmux-tui/rust-toolchain.toml"
   uname -m

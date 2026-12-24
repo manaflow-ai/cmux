@@ -23,11 +23,26 @@ import argparse
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
 import urllib.error
 import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 PUBLIC_URL = "https://ci-cache-next.cmux.com"
 # The namespace r2-cache.sh saves both legs under: both cross-build on x86_64 Linux pool runners.
@@ -44,8 +59,19 @@ def pointer(leg: str) -> str:
 def read_pointer_time(path: str, timeout: int = 15) -> datetime | None:
     request = urllib.request.Request(f"{PUBLIC_URL}/{path}", method="HEAD")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            value = response.headers.get("Last-Modified")
+        opener = urllib.request.urlopen
+        if opener is not _STDLIB_URLOPEN:
+            with opener(request, timeout=timeout) as response:
+                value = response.headers.get("Last-Modified")
+        else:
+            try:
+                pool = _http_pool()
+            except ImportError:
+                with opener(request, timeout=timeout) as response:
+                    value = response.headers.get("Last-Modified")
+            else:
+                _, _, headers = pool.request(request, timeout, raise_errors=True)
+                value = headers.get("Last-Modified") or headers.get("last-modified")
     except (urllib.error.URLError, TimeoutError, OSError):
         return None
     return parsedate_to_datetime(value).astimezone(timezone.utc) if value else None

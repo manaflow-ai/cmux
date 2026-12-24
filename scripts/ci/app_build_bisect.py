@@ -54,8 +54,11 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 import nightly_next_fix_forward as fix_forward  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 REPO = "manaflow-ai/cmux"
 BASE = "feat-cmux-next"
@@ -94,8 +97,8 @@ def read_feeds(feeds) -> list[dict]:
         try:
             if url.startswith(("http://", "https://")):
                 req = urllib.request.Request(url, headers={"User-Agent": "app-build-bisect"})
-                with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - our own feed
-                    text = resp.read().decode("utf-8", "replace")
+                _, raw, _ = _HTTP_POOL.request(req, 30.0, follow_redirects=True, raise_errors=True)
+                text = raw.decode("utf-8", "replace")
             else:
                 text = Path(url).read_text()
         except (OSError, ValueError) as err:

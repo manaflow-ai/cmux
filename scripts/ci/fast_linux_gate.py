@@ -23,6 +23,14 @@ import os
 import re
 import sys
 import urllib.request
+from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 MESSAGES = {
     "compile": (
@@ -55,10 +63,10 @@ def _read_jobs(request: urllib.request.Request) -> list[dict]:
     """Read all pages so a late-created gate job cannot be mistaken as absent."""
     jobs: list[dict] = []
     while request is not None:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.load(response)
-            jobs.extend(payload.get("jobs", []))
-            next_url = _next_page(response.headers.get("Link"))
+        _, raw, headers = _HTTP_POOL.request(request, 30.0, follow_redirects=True, raise_errors=True)
+        payload = json.loads(raw)
+        jobs.extend(payload.get("jobs", []))
+        next_url = _next_page(headers.get("Link"))
         request = urllib.request.Request(next_url, headers=dict(request.header_items())) if next_url else None
     return jobs
 

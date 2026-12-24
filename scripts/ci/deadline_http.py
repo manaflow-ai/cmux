@@ -45,6 +45,7 @@ import ssl
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Callable, Iterator
 
@@ -159,6 +160,12 @@ def _connect(address: tuple[str, int], deadline: Deadline, source_address=None,
             wait, stalled = _wait(deadline, stall, f"connecting to {host}")
             sock.settimeout(wait)
             sock.connect(sockaddr)
+            if family in (socket.AF_INET, socket.AF_INET6):
+                try:
+                    # Disable Nagle to avoid 40 ms TCP Delayed-ACK stalls on HTTP/1.1 keep-alive reuse.
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
             return sock
         except RequestTimeout:
             sock.close()
@@ -378,7 +385,7 @@ def _request_once(req: urllib.request.Request, deadline: Deadline, follow_redire
             remaining = getattr(response, "length", None)
             if isinstance(remaining, int) and remaining > 0:
                 raise http.client.IncompleteRead(body, remaining)
-        status = response.status
+        status = response.status if response.status is not None else 200
         raw = response.headers
     # The answer may have finished from bytes already buffered, with no receive left to check the time.
     deadline.left("reading the answer")
@@ -415,6 +422,24 @@ class Stream:
             raise BrokenAnswer(f"stream body broke off: {type(error).__name__}") from error
         return data
 
+    def read1(self, size: int = -1) -> bytes:
+        try:
+            reader = getattr(self._response, "read1", None)
+            if reader is not None:
+                data = reader() if size < 0 else reader(size)
+            else:
+                data = self._response.read() if size < 0 else self._response.read(size)
+            self._deadline.left("reading the answer")
+            if size > 0 and not data:
+                remaining = getattr(self._response, "length", None)
+                if isinstance(remaining, int) and remaining > 0:
+                    raise http.client.IncompleteRead(data, remaining)
+        except http.client.HTTPException as error:
+            if isinstance(error, OSError):
+                raise
+            raise BrokenAnswer(f"stream body broke off: {type(error).__name__}") from error
+        return data
+
 
 @contextlib.contextmanager
 def stream(req: urllib.request.Request | str, seconds: float | None = None, *, deadline: Deadline | None = None,
@@ -428,10 +453,443 @@ def stream(req: urllib.request.Request | str, seconds: float | None = None, *, d
     read, as request() does; otherwise it is an answer like any other."""
     req, deadline = _start(req, seconds, deadline)
     with _open(req, deadline, follow_redirects, stall) as response:
-        if raise_errors and response.status >= 400:
+        status = response.status if response.status is not None else 200
+        if raise_errors and status >= 400:
             body = response.read()
             deadline.left("reading the answer")
-            raise _http_error(req, response.status, response, response.headers, body)
+            raise _http_error(req, status, response, response.headers, body)
         # The status and headers may have come from bytes already buffered, as in request().
         deadline.left("reading the answer")
         yield Stream(response, deadline)
+
+_STALE_CONN_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.BadStatusLine,
+    BrokenPipeError,
+    ConnectionResetError,
+    EOFError,
+)
+
+
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+_MAX_REDIRECTS = 10
+_SAFE_READ_METHODS = ("GET", "HEAD")
+
+
+def _can_follow_redirect(method: str, status: int) -> bool:
+    """Only auto-follow redirects for safe read methods (GET/HEAD); never replay or rewrite writes."""
+    return method in _SAFE_READ_METHODS and status in _REDIRECT_STATUSES
+
+
+def _redirect_request(
+    req: urllib.request.Request,
+    status: int,
+    location: str,
+) -> urllib.request.Request:
+    """Build the next Request for a 3xx redirect, dropping unredirected and cross-origin auth headers."""
+    next_url = urllib.parse.urljoin(req.full_url, location)
+    old_parsed = urllib.parse.urlsplit(req.full_url)
+    new_parsed = urllib.parse.urlsplit(next_url)
+    same_origin = (
+        old_parsed.scheme.lower() == new_parsed.scheme.lower()
+        and (old_parsed.hostname or "").lower() == (new_parsed.hostname or "").lower()
+        and (old_parsed.port or (443 if old_parsed.scheme.lower() == "https" else 80))
+        == (new_parsed.port or (443 if new_parsed.scheme.lower() == "https" else 80))
+    )
+    method = req.get_method()
+    body = req.data
+    drop_body_hdrs = False
+    if status == 303 and method != "HEAD":
+        method = "GET"
+        body = None
+        drop_body_hdrs = True
+    # Only carry req.headers (never req.unredirected_hdrs); also strip Authorization across origins.
+    hdrs: dict[str, str] = {}
+    for k, v in req.headers.items():
+        lk = k.lower()
+        if lk == "host":
+            continue
+        if drop_body_hdrs and lk in ("content-length", "content-type"):
+            continue
+        if not same_origin and lk == "authorization":
+            continue
+        hdrs[k] = v
+    next_req = urllib.request.Request(next_url, data=body, headers=hdrs, method=method)
+    if not next_req.has_header("User-agent"):
+        next_req.add_header("User-Agent", USER_AGENT)
+    return next_req
+
+
+class ConnectionPool:
+    """Thread-safe HTTP/1.1 keep-alive pool over DeadlineHTTPConnection / DeadlineHTTPSConnection.
+
+    Reuses live TCP + TLS connections and a single shared ssl.SSLContext across calls to the same
+    (scheme, host, port), eliminating per-request DNS thread spawns, CA-bundle reads, and TCP/TLS
+    handshakes while keeping strict whole-call monotonic deadline enforcement.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_per_host: int = 16,
+        idle_ttl: float = 30.0,
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
+        self.max_per_host = max(1, int(max_per_host))
+        self.idle_ttl = max(0.0, float(idle_ttl))
+        self._ssl_context = ssl_context
+        self._lock = threading.Lock()
+        self._idle: dict[tuple[str, str, int], list[tuple[http.client.HTTPConnection, float]]] = {}
+        self._opened = 0
+        self._reused = 0
+
+    def _get_ssl_context(self) -> ssl.SSLContext:
+        ctx = self._ssl_context
+        if ctx is None:
+            with self._lock:
+                ctx = self._ssl_context
+                if ctx is None:
+                    ctx = ssl.create_default_context()
+                    self._ssl_context = ctx
+        return ctx
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"opened": self._opened, "reused": self._reused}
+
+    def close(self) -> None:
+        with self._lock:
+            buckets = list(self._idle.values())
+            self._idle.clear()
+        for entries in buckets:
+            for conn, _ in entries:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def _checkout(
+        self,
+        key: tuple[str, str, int],
+        deadline: Deadline,
+        stall: float | None = None,
+    ) -> tuple[http.client.HTTPConnection, bool]:
+        now = time.monotonic()
+        stale: list[http.client.HTTPConnection] = []
+        picked: http.client.HTTPConnection | None = None
+        with self._lock:
+            bucket = self._idle.get(key)
+            while bucket:
+                conn, ts = bucket.pop()
+                if conn.sock is not None and (now - ts) <= self.idle_ttl:
+                    picked = conn
+                    self._reused += 1
+                    break
+                stale.append(conn)
+            if picked is None:
+                self._opened += 1
+        for conn in stale:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        if picked is not None:
+            picked._bind_deadline(deadline, stall)  # type: ignore[attr-defined]
+            return picked, True
+        scheme, host, port = key
+        if scheme == "https":
+            return (
+                DeadlineHTTPSConnection(
+                    host, port=port, deadline=deadline, stall=stall, context=self._get_ssl_context()
+                ),
+                False,
+            )
+        return DeadlineHTTPConnection(host, port=port, deadline=deadline, stall=stall), False
+
+    def _checkin(self, key: tuple[str, str, int], conn: http.client.HTTPConnection) -> None:
+        if conn.sock is None:
+            return
+        now = time.monotonic()
+        drop = False
+        with self._lock:
+            bucket = self._idle.setdefault(key, [])
+            if len(bucket) < self.max_per_host:
+                bucket.append((conn, now))
+            else:
+                drop = True
+        if drop:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _prepare(
+        req: urllib.request.Request,
+    ) -> tuple[tuple[str, str, int], str, str, object, dict[str, str]] | None:
+        parsed = urllib.parse.urlsplit(req.full_url)
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname or ""
+        if scheme not in ("http", "https") or not host:
+            return None
+        proxies = urllib.request.getproxies()
+        if proxies.get(scheme) and not urllib.request.proxy_bypass(host):
+            return None
+        port = parsed.port or (443 if scheme == "https" else 80)
+        key = (scheme, host, port)
+        target = parsed.path or "/"
+        if parsed.query:
+            target = f"{target}?{parsed.query}"
+        method = req.get_method()
+        body = req.data
+        hdrs: dict[str, str] = {}
+        has_conn_hdr = False
+        has_host_hdr = False
+        for k, v in req.header_items():
+            lk = k.lower()
+            if lk == "connection":
+                has_conn_hdr = True
+            elif lk == "host":
+                has_host_hdr = True
+            hdrs[k] = v
+        if not has_conn_hdr:
+            hdrs["Connection"] = "keep-alive"
+        if not has_host_hdr and parsed.netloc:
+            hdrs["Host"] = parsed.netloc
+        if body is None and method in ("POST", "PUT"):
+            body = b""
+        return key, target, method, body, hdrs
+
+    def _request_hop(
+        self,
+        req: urllib.request.Request,
+        deadline: Deadline,
+        max_bytes: int | None,
+    ) -> tuple[int, bytes, object, object]:
+        prepared = self._prepare(req)
+        if prepared is None:
+            raise _FallbackToUrlopen()
+        key, target, method, body, hdrs = prepared
+        replayable_body = body is None or isinstance(body, (bytes, bytearray, memoryview))
+        safe_read = method in _SAFE_READ_METHODS
+
+        max_attempts = 2 if safe_read else 1
+        attempt = 0
+        while True:
+            conn, reused = self._checkout(key, deadline)
+            try:
+                conn.request(method, target, body=body, headers=hdrs)
+                response = conn.getresponse()
+                if max_bytes is None:
+                    resp_body = response.read()
+                else:
+                    resp_body = response.read(max_bytes + 1)
+                    if len(resp_body) > max_bytes:
+                        conn.close()
+                        raise AnswerTooLarge(
+                            f"{method} {req.full_url}: answered over {max_bytes} bytes"
+                        )
+                    remaining = getattr(response, "length", None)
+                    if isinstance(remaining, int) and remaining > 0:
+                        raise http.client.IncompleteRead(resp_body, remaining)
+                status = response.status
+                raw_hdrs = response.headers
+                reusable_conn = (not response.will_close) and response.isclosed() and conn.sock is not None
+                if reusable_conn:
+                    self._checkin(key, conn)
+                else:
+                    conn.close()
+                deadline.left("reading the answer")
+                return status, resp_body, raw_hdrs, response
+            except _STALE_CONN_ERRORS as error:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                # Only retry safe reads (GET/HEAD) on a closed reused socket; never replay writes
+                # whose request bytes may already have reached the server. On a fresh socket,
+                # match deadline_http.request(): raise OSError (e.g. RemoteDisconnected) directly
+                # to the caller's retry loop instead of silently doubling attempts.
+                if reused and safe_read and replayable_body and deadline.at - deadline.clock() > 0:
+                    continue
+                if isinstance(error, OSError):
+                    raise
+                attempt += 1
+                if attempt < max_attempts and safe_read and replayable_body and deadline.at - deadline.clock() > 0:
+                    continue
+                raise BrokenAnswer(f"{method} {req.full_url}: the answer broke off: {error!r}") from error
+            except http.client.HTTPException as error:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                if isinstance(error, OSError):
+                    raise
+                attempt += 1
+                if attempt < max_attempts and safe_read and replayable_body and deadline.at - deadline.clock() > 0:
+                    continue
+                raise BrokenAnswer(f"{method} {req.full_url}: the answer broke off: {error!r}") from error
+            except BaseException:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                raise
+
+    def request(
+        self,
+        req: urllib.request.Request | str,
+        seconds: float | None = None,
+        *,
+        deadline: Deadline | None = None,
+        follow_redirects: bool = False,
+        max_bytes: int | None = None,
+        raise_errors: bool = False,
+    ) -> tuple[int, bytes, Headers]:
+        req, deadline = _start(req, seconds, deadline)
+        cur_req = req
+        for hop in range(_MAX_REDIRECTS + 1):
+            try:
+                status, resp_body, raw_hdrs, response = self._request_hop(cur_req, deadline, max_bytes)
+            except _FallbackToUrlopen:
+                return request(
+                    cur_req,
+                    deadline=deadline,
+                    follow_redirects=follow_redirects,
+                    max_bytes=max_bytes,
+                    raise_errors=raise_errors,
+                )
+            headers = _headers(raw_hdrs)
+            if follow_redirects and status in _REDIRECT_STATUSES and headers.get("location"):
+                if not _can_follow_redirect(cur_req.get_method(), status) or hop >= _MAX_REDIRECTS:
+                    if raise_errors:
+                        raise _http_error(cur_req, status, response, raw_hdrs, resp_body)
+                    return status, resp_body, headers
+                cur_req = _redirect_request(cur_req, status, headers["location"])
+                continue
+            if raise_errors and status >= 400:
+                raise _http_error(cur_req, status, response, raw_hdrs, resp_body)
+            return status, resp_body, headers
+        raise AssertionError("unreachable")
+
+    @contextlib.contextmanager
+    def stream(
+        self,
+        req: urllib.request.Request | str,
+        seconds: float | None = None,
+        *,
+        deadline: Deadline | None = None,
+        stall: float | None = None,
+        follow_redirects: bool = False,
+        raise_errors: bool = False,
+    ) -> Iterator[Stream]:
+        """Streaming HTTP/1.1 keep-alive counterpart to stream(): reuses live sockets when the body is drained."""
+        req, deadline = _start(req, seconds, deadline)
+        cur_req = req
+        hop = 0
+        unfollowed_redirect = False
+        while True:
+            prepared = self._prepare(cur_req)
+            if prepared is None:
+                with stream(
+                    cur_req,
+                    deadline=deadline,
+                    stall=stall,
+                    follow_redirects=follow_redirects,
+                    raise_errors=raise_errors,
+                ) as answer:
+                    yield answer
+                return
+            key, target, method, body, hdrs = prepared
+            replayable_body = body is None or isinstance(body, (bytes, bytearray, memoryview))
+            safe_read = method in _SAFE_READ_METHODS
+
+            while True:
+                conn, reused = self._checkout(key, deadline, stall)
+                try:
+                    conn.request(method, target, body=body, headers=hdrs)
+                    response = conn.getresponse()
+                    break
+                except _STALE_CONN_ERRORS as error:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                    if reused and safe_read and replayable_body and deadline.at - deadline.clock() > 0:
+                        continue
+                    if isinstance(error, OSError):
+                        raise
+                    raise BrokenAnswer(f"{method} {cur_req.full_url}: the answer broke off: {error!r}") from error
+                except http.client.HTTPException as error:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                    if isinstance(error, OSError):
+                        raise
+                    raise BrokenAnswer(f"{method} {cur_req.full_url}: the answer broke off: {error!r}") from error
+                except BaseException:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                    raise
+
+            location = response.headers.get("Location") if response.headers is not None else None
+            if follow_redirects and response.status in _REDIRECT_STATUSES and location:
+                if not _can_follow_redirect(method, response.status) or hop >= _MAX_REDIRECTS:
+                    unfollowed_redirect = True
+                    break
+                try:
+                    # Drain short redirect body if bounded and small so socket stays reusable; else close.
+                    clen = response.headers.get("Content-Length")
+                    if clen is not None and clen.isdigit() and int(clen) <= 65536:
+                        response.read()
+                        if (not response.will_close) and response.isclosed() and conn.sock is not None:
+                            self._checkin(key, conn)
+                        else:
+                            conn.close()
+                    else:
+                        conn.close()
+                except BaseException:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                    raise
+                deadline.left("reading the answer")
+                cur_req = _redirect_request(cur_req, response.status, location)
+                hop += 1
+                continue
+            break
+
+        checked_in = False
+        try:
+            if raise_errors and (response.status >= 400 or unfollowed_redirect):
+                err_body = response.read()
+                raw_hdrs = response.headers
+                status = response.status
+                reusable = (not response.will_close) and response.isclosed() and conn.sock is not None
+                if reusable:
+                    self._checkin(key, conn)
+                    checked_in = True
+                else:
+                    conn.close()
+                deadline.left("reading the answer")
+                raise _http_error(cur_req, status, response, raw_hdrs, err_body)
+            deadline.left("reading the answer")
+            yield Stream(response, deadline)
+            if (not response.will_close) and response.isclosed() and conn.sock is not None:
+                self._checkin(key, conn)
+                checked_in = True
+        finally:
+            if not checked_in:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+
+class _FallbackToUrlopen(Exception):
+    pass
+

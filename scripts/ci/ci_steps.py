@@ -136,7 +136,10 @@ import json
 import os
 import platform
 import re
+import shutil
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -326,6 +329,23 @@ def glob_pattern(glob: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z")
 
 
+@lru_cache(maxsize=1024)
+def _compile_input_matcher(globs: tuple[str, ...]) -> Callable[[str], bool]:
+    literals: set[str] = set()
+    wildcards: list[str] = []
+    for glob in globs:
+        if "*" in glob or "?" in glob:
+            wildcards.append(glob_pattern(glob).pattern)
+        else:
+            literals.add(glob)
+    if not wildcards:
+        return literals.__contains__
+    match_fn = re.compile("|".join(f"(?:{p})" for p in wildcards)).match
+    if not literals:
+        return lambda path: match_fn(path) is not None
+    return lambda path: path in literals or match_fn(path) is not None
+
+
 def input_matcher(globs: Iterable[str]) -> Callable[[str], bool]:
     """Match exact paths by membership; compile only patterns containing * or ?.
 
@@ -333,15 +353,7 @@ def input_matcher(globs: Iterable[str]) -> Callable[[str], bool]:
     These have the same semantics as glob_pattern(g).match(path), including
     regex punctuation and the exact end-of-string boundary.
     """
-    literals = set()
-    wildcards = []
-    for glob in globs:
-        if "*" in glob or "?" in glob:
-            wildcards.append(glob_pattern(glob).pattern)
-        else:
-            literals.add(glob)
-    pattern = re.compile("|".join(f"(?:{p})" for p in wildcards)) if wildcards else None
-    return lambda path: path in literals or (pattern is not None and pattern.match(path) is not None)
+    return _compile_input_matcher(globs if isinstance(globs, tuple) else tuple(globs))
 
 
 # An `inputs_from` built where it is used, not committed (Leo, 2026-10-21: "don't commit generatable files";
@@ -452,19 +464,35 @@ def _tree_key(root: Path, name: str,
     index_entries, dirty_paths = snap
     content_matches = _built_inputs_content_matcher(name)
     digest = hashlib.sha256(f"v2\0{name}\0".encode())
+    upd = digest.update
     for meta, path_bytes, path in index_entries:
         if content_matches(path):
-            digest.update(b"M\0" + meta + b"\t" + path_bytes + b"\0")
+            upd(b"M\0")
+            upd(meta)
+            upd(b"\t")
+            upd(path_bytes)
+            upd(b"\0")
         else:
-            digest.update(b"P\0" + path_bytes + b"\0")
+            upd(b"P\0")
+            upd(path_bytes)
+            upd(b"\0")
+    buf = bytearray(65536) if dirty_paths else None
+    mv = memoryview(buf) if buf is not None else None
     for path_bytes, path in dirty_paths:
         if not content_matches(path):
             continue
-        digest.update(b"\0D\0" + path_bytes + b"\0")
+        upd(b"\0D\0")
+        upd(path_bytes)
+        upd(b"\0")
         try:
-            digest.update((root / path).read_bytes())
+            with (root / path).open("rb") as fh:
+                while True:
+                    n = fh.readinto(mv)  # type: ignore[arg-type]
+                    if not n:
+                        break
+                    upd(mv[:n])  # type: ignore[index]
         except OSError:
-            digest.update(b"-")
+            upd(b"-")
     return digest.hexdigest()
 
 
@@ -969,6 +997,32 @@ def reusable(step: Step) -> bool:
     return not any(re.search(r"\$\{?" + var + r"\b", step.run) for var in EVENT_VARS)
 
 
+_MODE_INTERN = {"100644": "100644", "100755": "100755", "120000": "120000", "160000": "160000"}
+
+
+def _parse_ls_tree_z(out: str) -> list[tuple[str, str, str]]:
+    """Parse `git ls-tree -r -z` output into [(path, mode, oid), ...] with minimal string/tuple allocations."""
+    files: list[tuple[str, str, str]] = []
+    append = files.append
+    intern_mode = _MODE_INTERN.get
+    for entry in out.split("\0"):
+        if not entry:
+            continue
+        tab = entry.find("\t")
+        if tab > 12 and entry[6] == " " and entry[11] == " ":
+            # Fast path for the 99.99% standard `100644 blob <oid>\t<path>` entry (6-char mode, 4-char kind).
+            raw_mode = entry[:6]
+            mode = intern_mode(raw_mode, raw_mode)
+            append((entry[tab + 1:], mode, entry[12:tab]))
+        elif tab != -1:
+            mode, _kind, oid = entry[:tab].split(" ", 2)
+            append((entry[tab + 1:], intern_mode(mode, mode), oid))
+        else:
+            mode, _kind, oid = entry.split(" ", 2)
+            append(("", intern_mode(mode, mode), oid))
+    return files
+
+
 def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
     """(path, mode, object id) of every tracked path of the checkout's HEAD; None when git cannot say."""
     try:
@@ -976,14 +1030,7 @@ def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
                              timeout=60, check=True).stdout.decode("utf-8", "surrogateescape")
     except (OSError, subprocess.SubprocessError):
         return None
-    files = []
-    for entry in out.split("\0"):
-        if not entry:
-            continue
-        meta, _, path = entry.partition("\t")
-        mode, _kind, oid = meta.split(" ", 2)
-        files.append((path, mode, oid))
-    return files
+    return _parse_ls_tree_z(out)
 
 
 def head_tree(root: Path) -> str | None:
@@ -1133,6 +1180,21 @@ def _digest_with_files_json(doc_without_files: dict, files_json_bytes: bytes) ->
     return h.hexdigest()
 
 
+# Printable ASCII (0x20..0x7e) excluding `"` (0x22) and `\` (0x5c): safe for direct JSON string bytes
+# without escaping, 100% bit-identical to `json.dumps([path, mode, oid], separators=(",", ":"))`.
+_SAFE_JSON_ASCII_RE = re.compile(r"^[\x20\x21\x23-\x5b\x5d-\x7e]+$")
+
+
+def _encode_file_entry_json(path: str, mode: str, oid: str) -> bytes:
+    if (
+        _SAFE_JSON_ASCII_RE.match(path) is not None
+        and _SAFE_JSON_ASCII_RE.match(mode) is not None
+        and _SAFE_JSON_ASCII_RE.match(oid) is not None
+    ):
+        return f'["{path}","{mode}","{oid}"]'.encode("ascii")
+    return json.dumps([path, mode, oid], separators=(",", ":")).encode("utf-8", "surrogateescape")
+
+
 class TrackedFilesIndex:
     """Single-pass in-memory index over `tracked_files(root)` for O(1) literal/basename/ext/pipeline
     lookups, O(log N + K) prefix-bisect glob matching, and memoized `(inputs, ignore)` JSON payloads
@@ -1148,6 +1210,7 @@ class TrackedFilesIndex:
         "_pipeline_oids",
         "_by_basename",
         "_by_ext",
+        "_entry_json",
         "_match_cache",
         "_match_json_cache",
         "_lock",
@@ -1160,6 +1223,9 @@ class TrackedFilesIndex:
         has_duplicates = False
         pipeline_oids: dict[str, str] = {}
         wanted = _PIPELINE_KEY_PATH_SET
+        paths_in_order: list[str] = []
+        is_sorted = True
+        prev_path = ""
 
         for idx, (path, mode, oid) in enumerate(files):
             if "\n" in path:
@@ -1169,16 +1235,26 @@ class TrackedFilesIndex:
             by_path[path] = (idx, mode, oid)
             if path in wanted:
                 pipeline_oids[path] = oid
+            if is_sorted and idx > 0 and path < prev_path:
+                is_sorted = False
+            prev_path = path
+            paths_in_order.append(path)
 
-        order = sorted(range(len(files)), key=lambda i: files[i][0])
+        if is_sorted:
+            self.sorted_paths = paths_in_order
+            self.sorted_indices = list(range(len(files)))
+        else:
+            # C-level tuple Timsort: zero Python key-lambda callbacks across 90k+ paths.
+            pairs = sorted((path, idx) for idx, path in enumerate(paths_in_order))
+            self.sorted_paths = [p for p, _ in pairs]
+            self.sorted_indices = [i for _, i in pairs]
         self.by_path = by_path
-        self.sorted_indices = order
-        self.sorted_paths = [files[i][0] for i in order]
         self.has_newline = has_newline
         self.has_duplicates = has_duplicates
         self._pipeline_oids = pipeline_oids
         self._by_basename: dict[str, list[int]] | None = None
         self._by_ext: dict[str, list[int]] | None = None
+        self._entry_json: list[bytes | None] = [None] * len(files)
         self._match_cache: dict[tuple[tuple[str, ...], tuple[str, ...]], list[list[str]]] = {}
         self._match_json_cache: dict[tuple[tuple[str, ...], tuple[str, ...]], bytes] = {}
         self._lock = threading.Lock()
@@ -1213,6 +1289,158 @@ class TrackedFilesIndex:
         entry = self.by_path.get(path)
         return f"{entry[1]} {entry[2]}" if entry is not None else ""
 
+    def _match_indices(self, inputs: tuple[str, ...], ignore: tuple[str, ...]) -> list[int]:
+        files = self.files
+        if not inputs:
+            return []
+        literals: list[str] = []
+        pure_prefixes: list[str] = []
+        prefix_suffixes: dict[str, list[str]] = {}
+        prefix_wildcards: dict[str, list[str]] = {}
+        basename_globs: list[str] = []
+        ext_globs: list[str] = []
+        unanchored_wildcards: list[str] = []
+        match_all = False
+
+        for glob in inputs:
+            if "*" not in glob and "?" not in glob:
+                literals.append(glob)
+            elif glob == "**" and not self.has_newline:
+                match_all = True
+                break
+            else:
+                prefix = _glob_literal_prefix(glob)
+                if (
+                    not self.has_newline
+                    and prefix
+                    and glob == prefix + "**"
+                    and _prefix_upper_bound(prefix) is not None
+                ):
+                    pure_prefixes.append(prefix)
+                elif (
+                    not self.has_newline
+                    and prefix
+                    and prefix.endswith("/")
+                    and glob.startswith(prefix + "**/*.")
+                    and "*" not in glob[len(prefix) + 4:]
+                    and "?" not in glob[len(prefix) + 4:]
+                    and "/" not in glob[len(prefix) + 4:]
+                    and _prefix_upper_bound(prefix) is not None
+                ):
+                    prefix_suffixes.setdefault(prefix, []).append(glob[len(prefix) + 4:])
+                elif prefix and _prefix_upper_bound(prefix) is not None:
+                    prefix_wildcards.setdefault(prefix, []).append(glob_pattern(glob).pattern)
+                else:
+                    classified = None if self.has_newline else _classify_unanchored_glob(glob)
+                    if classified is not None:
+                        kind, val = classified
+                        if kind == "basename":
+                            basename_globs.append(val)
+                        else:
+                            ext_globs.append(val)
+                    else:
+                        unanchored_wildcards.append(glob_pattern(glob).pattern)
+
+        if match_all:
+            if ignore:
+                ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+                return [
+                    idx
+                    for idx, (path, _mode, _oid) in enumerate(files)
+                    if next((back for back, pat in ignored if pat.match(path)), True)
+                ]
+            return list(range(len(files)))
+        if unanchored_wildcards or self.has_duplicates:
+            matches = input_matcher(inputs)
+            if ignore:
+                ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+                return [
+                    idx
+                    for idx, (path, _mode, _oid) in enumerate(files)
+                    if matches(path) and next((back for back, pat in ignored if pat.match(path)), True)
+                ]
+            return [idx for idx, (path, _mode, _oid) in enumerate(files) if matches(path)]
+
+        matched_indices: set[int] = set()
+        by_path = self.by_path
+        for lit in literals:
+            hit = by_path.get(lit)
+            if hit is not None:
+                matched_indices.add(hit[0])
+
+        if basename_globs or ext_globs:
+            by_base, by_ext = self._ensure_tail_indexes()
+            for name in basename_globs:
+                hits = by_base.get(name)
+                if hits:
+                    matched_indices.update(hits)
+            for ext in ext_globs:
+                if ext.count(".") == 1:
+                    hits = by_ext.get(ext)
+                    if hits:
+                        matched_indices.update(hits)
+                else:
+                    last_ext = ext[ext.rfind("."):]
+                    hits = by_ext.get(last_ext)
+                    if hits:
+                        for idx in hits:
+                            path = files[idx][0]
+                            slash = path.rfind("/")
+                            base = path if slash == -1 else path[slash + 1:]
+                            if base.endswith(ext):
+                                matched_indices.add(idx)
+
+        sorted_paths = self.sorted_paths
+        sorted_indices = self.sorted_indices
+
+        # Prune redundant pure prefixes (e.g. "a/b/" when "a/" is already present).
+        if len(pure_prefixes) > 1:
+            pure_prefixes.sort()
+            pruned: list[str] = []
+            for pref in pure_prefixes:
+                if not pruned or not pref.startswith(pruned[-1]):
+                    pruned.append(pref)
+            pure_prefixes = pruned
+
+        for pref in pure_prefixes:
+            lo = bisect.bisect_left(sorted_paths, pref)
+            hi_key = _prefix_upper_bound(pref)
+            hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+            if lo < hi:
+                matched_indices.update(sorted_indices[lo:hi])
+
+        for pref, suffixes in prefix_suffixes.items():
+            lo = bisect.bisect_left(sorted_paths, pref)
+            hi_key = _prefix_upper_bound(pref)
+            hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+            if lo >= hi:
+                continue
+            suf_tuple = tuple(suffixes)
+            for pos in range(lo, hi):
+                if sorted_paths[pos].endswith(suf_tuple):
+                    matched_indices.add(sorted_indices[pos])
+
+        for pref, pats in prefix_wildcards.items():
+            lo = bisect.bisect_left(sorted_paths, pref)
+            hi_key = _prefix_upper_bound(pref)
+            hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+            if lo >= hi:
+                continue
+            rx = re.compile("|".join(f"(?:{pat})" for pat in pats)).match
+            for pos in range(lo, hi):
+                if rx(sorted_paths[pos]) is not None:
+                    matched_indices.add(sorted_indices[pos])
+
+        ordered = sorted(matched_indices)
+        if not ignore:
+            return ordered
+        ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+        return [
+            idx
+            for idx in ordered
+            if next((back for back, pat in ignored if pat.match(files[idx][0])), True)
+        ]
+
     def match(self, inputs: Iterable[str], ignore: Iterable[str] = ()) -> list[list[str]]:
         inputs = tuple(inputs)
         ignore = tuple(ignore)
@@ -1221,168 +1449,19 @@ class TrackedFilesIndex:
             cached = self._match_cache.get(cache_key)
         if cached is not None:
             return cached
-
         files = self.files
-        if not inputs:
-            result: list[list[str]] = []
-        else:
-            literals: list[str] = []
-            pure_prefixes: list[str] = []
-            prefix_suffixes: dict[str, list[str]] = {}
-            prefix_wildcards: dict[str, list[str]] = {}
-            basename_globs: list[str] = []
-            ext_globs: list[str] = []
-            unanchored_wildcards: list[str] = []
-            match_all = False
-
-            for glob in inputs:
-                if "*" not in glob and "?" not in glob:
-                    literals.append(glob)
-                elif glob == "**" and not self.has_newline:
-                    match_all = True
-                    break
-                else:
-                    prefix = _glob_literal_prefix(glob)
-                    if (
-                        not self.has_newline
-                        and prefix
-                        and glob == prefix + "**"
-                        and _prefix_upper_bound(prefix) is not None
-                    ):
-                        pure_prefixes.append(prefix)
-                    elif (
-                        not self.has_newline
-                        and prefix
-                        and prefix.endswith("/")
-                        and glob.startswith(prefix + "**/*.")
-                        and "*" not in glob[len(prefix) + 4:]
-                        and "?" not in glob[len(prefix) + 4:]
-                        and "/" not in glob[len(prefix) + 4:]
-                        and _prefix_upper_bound(prefix) is not None
-                    ):
-                        prefix_suffixes.setdefault(prefix, []).append(glob[len(prefix) + 4:])
-                    elif prefix and _prefix_upper_bound(prefix) is not None:
-                        prefix_wildcards.setdefault(prefix, []).append(glob_pattern(glob).pattern)
-                    else:
-                        classified = None if self.has_newline else _classify_unanchored_glob(glob)
-                        if classified is not None:
-                            kind, val = classified
-                            if kind == "basename":
-                                basename_globs.append(val)
-                            else:
-                                ext_globs.append(val)
-                        else:
-                            unanchored_wildcards.append(glob_pattern(glob).pattern)
-
-            if match_all:
-                if ignore:
-                    ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
-                    result = [
-                        [path, mode, oid]
-                        for path, mode, oid in files
-                        if next((back for back, pat in ignored if pat.match(path)), True)
-                    ]
-                else:
-                    result = [[path, mode, oid] for path, mode, oid in files]
-            elif unanchored_wildcards or self.has_duplicates:
-                matches = input_matcher(inputs)
-                if ignore:
-                    ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
-                    result = [
-                        [path, mode, oid]
-                        for path, mode, oid in files
-                        if matches(path) and next((back for back, pat in ignored if pat.match(path)), True)
-                    ]
-                else:
-                    result = [[path, mode, oid] for path, mode, oid in files if matches(path)]
-            else:
-                matched_indices: set[int] = set()
-                by_path = self.by_path
-                for lit in literals:
-                    hit = by_path.get(lit)
-                    if hit is not None:
-                        matched_indices.add(hit[0])
-
-                if basename_globs or ext_globs:
-                    by_base, by_ext = self._ensure_tail_indexes()
-                    for name in basename_globs:
-                        hits = by_base.get(name)
-                        if hits:
-                            matched_indices.update(hits)
-                    for ext in ext_globs:
-                        if ext.count(".") == 1:
-                            hits = by_ext.get(ext)
-                            if hits:
-                                matched_indices.update(hits)
-                        else:
-                            last_ext = ext[ext.rfind("."):]
-                            hits = by_ext.get(last_ext)
-                            if hits:
-                                for idx in hits:
-                                    path = files[idx][0]
-                                    slash = path.rfind("/")
-                                    base = path if slash == -1 else path[slash + 1:]
-                                    if base.endswith(ext):
-                                        matched_indices.add(idx)
-
-                sorted_paths = self.sorted_paths
-                sorted_indices = self.sorted_indices
-
-                # Prune redundant pure prefixes (e.g. "a/b/" when "a/" is already present).
-                if len(pure_prefixes) > 1:
-                    pure_prefixes.sort()
-                    pruned: list[str] = []
-                    for pref in pure_prefixes:
-                        if not pruned or not pref.startswith(pruned[-1]):
-                            pruned.append(pref)
-                    pure_prefixes = pruned
-
-                for pref in pure_prefixes:
-                    lo = bisect.bisect_left(sorted_paths, pref)
-                    hi_key = _prefix_upper_bound(pref)
-                    hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
-                    if lo < hi:
-                        matched_indices.update(sorted_indices[lo:hi])
-
-                for pref, suffixes in prefix_suffixes.items():
-                    lo = bisect.bisect_left(sorted_paths, pref)
-                    hi_key = _prefix_upper_bound(pref)
-                    hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
-                    if lo >= hi:
-                        continue
-                    suf_tuple = tuple(suffixes)
-                    for pos in range(lo, hi):
-                        if sorted_paths[pos].endswith(suf_tuple):
-                            matched_indices.add(sorted_indices[pos])
-
-                for pref, pats in prefix_wildcards.items():
-                    lo = bisect.bisect_left(sorted_paths, pref)
-                    hi_key = _prefix_upper_bound(pref)
-                    hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
-                    if lo >= hi:
-                        continue
-                    rx = re.compile("|".join(f"(?:{pat})" for pat in pats)).match
-                    for pos in range(lo, hi):
-                        if rx(sorted_paths[pos]) is not None:
-                            matched_indices.add(sorted_indices[pos])
-
-                ordered = sorted(matched_indices)
-                if ignore:
-                    ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
-                    result = []
-                    for idx in ordered:
-                        path, mode, oid = files[idx]
-                        if next((back for back, pat in ignored if pat.match(path)), True):
-                            result.append([path, mode, oid])
-                else:
-                    result = [[files[idx][0], files[idx][1], files[idx][2]] for idx in ordered]
-
+        ordered = self._match_indices(inputs, ignore)
+        result = [[files[idx][0], files[idx][1], files[idx][2]] for idx in ordered]
         with self._lock:
             self._match_cache[cache_key] = result
         return result
 
     def match_json_bytes(self, inputs: Iterable[str], ignore: Iterable[str] = ()) -> bytes:
-        """Cached UTF-8 JSON array bytes for `self.match(inputs, ignore)`."""
+        """Cached UTF-8 JSON array bytes for `self.match(inputs, ignore)`.
+
+        Lazily encodes each matched file entry once across all steps in this index without
+        allocating intermediate `[path, mode, oid]` lists per step.
+        """
         inputs = tuple(inputs)
         ignore = tuple(ignore)
         # Normalize match-all without ignore to a single shared cache key `("**",)` so every
@@ -1392,8 +1471,22 @@ class TrackedFilesIndex:
             cached = self._match_json_cache.get(norm_key)
         if cached is not None:
             return cached
-        matched = self.match(norm_key[0], norm_key[1])
-        encoded = json.dumps(matched, separators=(",", ":")).encode("utf-8", "surrogateescape")
+        ordered = self._match_indices(norm_key[0], norm_key[1])
+        if not ordered:
+            encoded = b"[]"
+        else:
+            files = self.files
+            entry_json = self._entry_json
+            parts: list[bytes] = []
+            append = parts.append
+            for idx in ordered:
+                piece = entry_json[idx]
+                if piece is None:
+                    path, mode, oid = files[idx]
+                    piece = _encode_file_entry_json(path, mode, oid)
+                    entry_json[idx] = piece
+                append(piece)
+            encoded = b"[" + b",".join(parts) + b"]"
         with self._lock:
             self._match_json_cache[norm_key] = encoded
         return encoded
@@ -1426,7 +1519,12 @@ _FOR_LIST_RE = re.compile(r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;]+?);\s*d
 _CHECKS_GROUP_RE = re.compile(r"\bg=([A-Za-z0-9_-]+)\b.*scripts/ci/cmux-next-slow-checks\.txt")
 
 
-def _unconditional_python_tests_in_step(step: Step, root: Path = ROOT) -> set[str]:
+def _unconditional_python_tests_in_step(
+    step: Step,
+    root: Path = ROOT,
+    *,
+    _slow_checks_cache: list[str] | None = None,
+) -> set[str]:
     """tests/test_*.py files that STEP unconditionally executes when routed in this job.
 
     Conservative by design (fail-closed toward keeping a test in python-tests-reading-changes):
@@ -1508,11 +1606,16 @@ def _unconditional_python_tests_in_step(step: Step, root: Path = ROOT) -> set[st
         m_grp = _CHECKS_GROUP_RE.search(line)
         if m_grp:
             group_name = m_grp.group(1)
-            slow_path = root / "scripts" / "ci" / "cmux-next-slow-checks.txt"
-            try:
-                slow_text = slow_path.read_text(encoding="utf-8")
-            except OSError:
-                slow_text = ""
+            if _slow_checks_cache is not None and _slow_checks_cache:
+                slow_text = _slow_checks_cache[0]
+            else:
+                slow_path = root / "scripts" / "ci" / "cmux-next-slow-checks.txt"
+                try:
+                    slow_text = slow_path.read_text(encoding="utf-8")
+                except OSError:
+                    slow_text = ""
+                if _slow_checks_cache is not None:
+                    _slow_checks_cache.append(slow_text)
             on = False
             for sline in slow_text.splitlines():
                 s = sline.strip()
@@ -1529,8 +1632,9 @@ def _unconditional_python_tests_in_step(step: Step, root: Path = ROOT) -> set[st
 def covered_python_tests(steps: list[Step], root: Path = ROOT) -> set[str]:
     """Every tests/test_*.py unconditionally executed by blocking sibling steps in STEPS."""
     covered: set[str] = set()
+    slow_checks_cache: list[str] = []
     for step in steps:
-        covered.update(_unconditional_python_tests_in_step(step, root))
+        covered.update(_unconditional_python_tests_in_step(step, root, _slow_checks_cache=slow_checks_cache))
     return covered
 
 
@@ -1546,7 +1650,29 @@ def _has_unbuilt_inputs(step: Step, root: Path) -> bool:
     return bool(built) and any(not (root / p).is_file() for p in built)
 
 
-def _built_inputs_digest(step: Step, root: Path) -> list[list[str]] | None:
+def _sha256_file(path: Path) -> str:
+    """Stream-hash PATH without allocating whole-file bytes in Python heap (C file_digest on 3.11+)."""
+    with path.open("rb") as fh:
+        file_digest = getattr(hashlib, "file_digest", None)
+        if file_digest is not None:
+            return file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = bytearray(65536)
+        mv = memoryview(buf)
+        while True:
+            n = fh.readinto(mv)
+            if not n:
+                break
+            h.update(mv[:n])
+        return h.hexdigest()
+
+
+def _built_inputs_digest(
+    step: Step,
+    root: Path,
+    *,
+    _digest_cache: dict[tuple[str, int, int, int], str] | None = None,
+) -> list[list[str]] | None:
     built = _step_built_inputs(step)
     if not built:
         return []
@@ -1554,10 +1680,18 @@ def _built_inputs_digest(step: Step, root: Path) -> list[list[str]] | None:
     for rel in sorted(set(built)):
         target = root / rel
         try:
-            data = target.read_bytes()
+            st = target.stat()
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            stat_key = (rel, st.st_size, st.st_mtime_ns, st.st_ino)
+            hex_digest = _digest_cache.get(stat_key) if _digest_cache is not None else None
+            if hex_digest is None:
+                hex_digest = _sha256_file(target)
+                if _digest_cache is not None:
+                    _digest_cache[stat_key] = hex_digest
         except OSError:
             return None
-        digests.append([rel, hashlib.sha256(data).hexdigest()])
+        digests.append([rel, hex_digest])
     return digests
 
 
@@ -1689,6 +1823,136 @@ PRISM_AC_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 PRISM_AC_MAX_BYTES = 64 * 1024
 PRISM_AC_HAS_BATCH = 1000
 PRISM_AC_TTL_S = 14 * 24 * 3600
+PRISM_DAEMON_HAS_BATCH = 256
+PRISM_DAEMON_TIMEOUT_S = 0.25
+
+
+def _make_http_pool(max_per_host: int = 16):
+    """Return a keep-alive deadline_http.ConnectionPool, falling back to deadline_http on older overlays."""
+    http = _deadline_http()
+    pool_cls = getattr(http, "ConnectionPool", None)
+    return pool_cls(max_per_host=max_per_host) if pool_cls is not None else http
+
+
+def _decode_chunked_bytes(data: bytes, max_bytes: int) -> bytes | None:
+    out = bytearray()
+    pos = 0
+    n = len(data)
+    while True:
+        crlf = data.find(b"\r\n", pos)
+        if crlf == -1:
+            return None
+        size_line = data[pos:crlf].split(b";", 1)[0].strip()
+        try:
+            chunk_len = int(size_line, 16)
+        except ValueError:
+            return None
+        if chunk_len < 0:
+            return None
+        pos = crlf + 2
+        if chunk_len == 0:
+            return bytes(out)
+        if len(out) + chunk_len > max_bytes or pos + chunk_len + 2 > n:
+            return None
+        out.extend(data[pos : pos + chunk_len])
+        pos += chunk_len
+        if data[pos : pos + 2] != b"\r\n":
+            return None
+        pos += 2
+
+
+def _prismd_uds_request(
+    sock_path: str,
+    method: str,
+    path: str,
+    *,
+    body: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = PRISM_DAEMON_TIMEOUT_S,
+    max_bytes: int = PRISM_AC_MAX_BYTES,
+) -> tuple[int, bytes] | None:
+    """Bounded HTTP/1.1 call over AF_UNIX to local prismd L1 Action Cache (fail-open -> None)."""
+    deadline = time.monotonic() + max(0.01, timeout)
+    req_lines = [f"{method} {path} HTTP/1.1", "Host: localhost", "Connection: close"]
+    if headers:
+        for k, v in headers.items():
+            req_lines.append(f"{k}: {v}")
+    payload = body if body is not None else b""
+    if body is not None:
+        req_lines.append(f"Content-Length: {len(payload)}")
+    raw_req = ("\r\n".join(req_lines) + "\r\n\r\n").encode("ascii") + payload
+    max_resp = max_bytes + 8192
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        sock.settimeout(left)
+        sock.connect(sock_path)
+        view = memoryview(raw_req)
+        sent = 0
+        while sent < len(raw_req):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            sock.settimeout(left)
+            n = sock.send(view[sent:])
+            if n <= 0:
+                return None
+            sent += n
+        chunks: list[bytes] = []
+        total = 0
+        while total <= max_resp:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            sock.settimeout(left)
+            chunk = sock.recv(8192)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > max_resp:
+            return None
+    except (OSError, TimeoutError):
+        return None
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    raw_resp = b"".join(chunks)
+    head, sep, rest = raw_resp.partition(b"\r\n\r\n")
+    if not sep:
+        return None
+    header_lines = head.split(b"\r\n")
+    if not header_lines:
+        return None
+    parts = header_lines[0].decode("latin1", "replace").split(" ", 2)
+    if len(parts) < 2 or not parts[1].isdigit():
+        return None
+    status = int(parts[1])
+    resp_headers: dict[str, str] = {}
+    for hline in header_lines[1:]:
+        if b":" in hline:
+            k, v = hline.split(b":", 1)
+            resp_headers[k.decode("latin1", "replace").strip().lower()] = v.decode("latin1", "replace").strip()
+    if resp_headers.get("transfer-encoding", "").lower() == "chunked":
+        decoded = _decode_chunked_bytes(rest, max_bytes)
+        return (status, decoded) if decoded is not None else None
+    if "content-length" in resp_headers:
+        try:
+            clen = int(resp_headers["content-length"])
+        except ValueError:
+            return None
+        if clen < 0 or clen > max_bytes or len(rest) < clen:
+            return None
+        return status, rest[:clen]
+    if len(rest) > max_bytes:
+        return None
+    return status, rest
 
 
 def prism_ac_scope(step_name: str, tenant: str = "") -> str:
@@ -1744,6 +2008,8 @@ class PrismActionCache:
         meta: dict[str, str] | None = None,
         timeout: float = 4.0,
         write_headers: dict[str, str] | None = None,
+        daemon_socket: str | None = None,
+        daemon_timeout: float = PRISM_DAEMON_TIMEOUT_S,
     ) -> None:
         self.url = url.rstrip("/")
         self.token = token
@@ -1753,6 +2019,8 @@ class PrismActionCache:
         self.meta = dict(meta or {})
         self.timeout = timeout
         self.write_headers = dict(write_headers or {})
+        self.daemon_socket = (daemon_socket or "").strip() or None
+        self.daemon_timeout = daemon_timeout
         self.error = ""
         self.down = False
         self.write_down = False
@@ -1762,6 +2030,7 @@ class PrismActionCache:
         self.nodiff_reuse = os.environ.get("CI_STEP_NODIFF_REUSE", "1").lower() not in ("off", "0", "false")
         self.clean_reuse = os.environ.get("CI_STEP_CLEAN_REUSE", "1").lower() not in ("off", "0", "false")
         self._state_lock = threading.Lock()
+        self._pool = _make_http_pool(max_per_host=16)
 
     @classmethod
     def from_env(
@@ -1816,6 +2085,7 @@ class PrismActionCache:
             if guest_class and w_tok
             else {}
         )
+        daemon_socket = (env.get("PRISM_DAEMON_SOCKET") or "").strip() or None
         return cls(
             url,
             token,
@@ -1824,6 +2094,7 @@ class PrismActionCache:
             tenant=tenant,
             meta=meta,
             write_headers=write_headers,
+            daemon_socket=daemon_socket,
         )
 
     def _failed(self, what: str, err: object) -> None:
@@ -1854,7 +2125,6 @@ class PrismActionCache:
     ) -> tuple[int | None, bytes]:
         if (is_write and self.write_down) or (not is_write and self.down):
             return None, b""
-        http = _deadline_http()
         hdrs = self._headers(extra_headers)
         url = f"{self.url}{path}"
         for attempt in range(RETRY_CALLS):
@@ -1862,7 +2132,7 @@ class PrismActionCache:
                 return None, b""
             req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
             try:
-                status, data, _resp_headers = http.request(
+                status, data, _resp_headers = self._pool.request(
                     req,
                     seconds=self._call_timeout(attempt),
                     follow_redirects=False,
@@ -1924,7 +2194,122 @@ class PrismActionCache:
                         found.add(pair)
         return found
 
-    def lookup(self, key: str, step: str, audit: bool = False) -> dict | None:
+    def _live_daemon_socket(self) -> str | None:
+        sock = self.daemon_socket
+        if not sock:
+            return None
+        try:
+            st = os.stat(sock)
+        except OSError:
+            return None
+        return sock if stat.S_ISSOCK(st.st_mode) else None
+
+    def _validate_doc(self, raw: bytes, key: str, step: str) -> dict | None:
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(doc, dict) or doc.get("key") != key or doc.get("step") != step or doc.get("outcome") != "pass":
+            return None
+        recorded_at = doc.get("recorded_at")
+        if recorded_at is not None:
+            try:
+                if time.time() - float(recorded_at) > PRISM_AC_TTL_S:
+                    return None
+            except (TypeError, ValueError):
+                return None
+        return doc
+
+    def _daemon_has_many(self, sock: str, items: list[tuple[str, str]]) -> set[tuple[str, str]]:
+        key_to_pairs: dict[str, list[tuple[str, str]]] = {}
+        keys_list: list[str] = []
+        for key, step in items:
+            if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+                continue
+            scope = prism_ac_scope(step, tenant=self.tenant)
+            entry = f"{scope}/{key}"
+            if entry not in key_to_pairs:
+                key_to_pairs[entry] = []
+                keys_list.append(entry)
+            key_to_pairs[entry].append((key, step))
+        if not keys_list:
+            return set()
+        found: set[tuple[str, str]] = set()
+        for start in range(0, len(keys_list), PRISM_DAEMON_HAS_BATCH):
+            chunk = keys_list[start : start + PRISM_DAEMON_HAS_BATCH]
+            body = json.dumps({"keys": chunk}, separators=(",", ":")).encode("utf-8")
+            resp = _prismd_uds_request(
+                sock,
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json"},
+                timeout=self.daemon_timeout,
+                max_bytes=256 << 10,
+            )
+            if resp is None or resp[0] != 200:
+                return set()
+            try:
+                parsed = json.loads(resp[1].decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return set()
+            present = parsed.get("present") if isinstance(parsed, dict) else None
+            if not isinstance(present, list):
+                return set()
+            for entry in present:
+                if isinstance(entry, str) and entry in key_to_pairs:
+                    for pair in key_to_pairs[entry]:
+                        found.add(pair)
+        return found
+
+    def _daemon_get(self, sock: str, key: str, step: str) -> dict | None:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return None
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        resp = _prismd_uds_request(
+            sock,
+            "GET",
+            f"/v1/ac/{scope}/{key}",
+            timeout=self.daemon_timeout,
+            max_bytes=PRISM_AC_MAX_BYTES,
+        )
+        if resp is None or resp[0] != 200:
+            return None
+        return self._validate_doc(resp[1], key, step)
+
+    def _daemon_put(self, sock: str, key: str, step: str, body: bytes) -> bool:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return False
+        if not body or len(body) > PRISM_AC_MAX_BYTES:
+            return False
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        resp = _prismd_uds_request(
+            sock,
+            "PUT",
+            f"/v1/ac/{scope}/{key}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Prism-TTL-Seconds": str(PRISM_AC_TTL_S),
+            },
+            timeout=self.daemon_timeout,
+            max_bytes=8192,
+        )
+        return resp is not None and resp[0] in (200, 201, 204)
+
+    def _daemon_delete(self, sock: str, key: str, step: str) -> None:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        _prismd_uds_request(
+            sock,
+            "DELETE",
+            f"/v1/ac/{scope}/{key}",
+            timeout=self.daemon_timeout,
+            max_bytes=8192,
+        )
+
+    def _remote_lookup(self, key: str, step: str, *, backfill_sock: str | None = None) -> dict | None:
         if self.down or "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
             return None
         scope = prism_ac_scope(step, tenant=self.tenant)
@@ -1940,25 +2325,25 @@ class PrismActionCache:
         if status != 200:
             self._failed("prism-ac lookup", f"HTTP {status}")
             return None
-        try:
-            doc = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            return None
-        if not isinstance(doc, dict) or doc.get("key") != key or doc.get("step") != step or doc.get("outcome") != "pass":
-            return None
-        recorded_at = doc.get("recorded_at")
-        if recorded_at is not None:
-            try:
-                if time.time() - float(recorded_at) > PRISM_AC_TTL_S:
-                    return None
-            except (TypeError, ValueError):
-                return None
+        doc = self._validate_doc(raw, key, step)
+        if doc is not None and backfill_sock:
+            self._daemon_put(backfill_sock, key, step, raw)
         return doc
 
+    def lookup(self, key: str, step: str, audit: bool = False) -> dict | None:
+        if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return None
+        sock = self._live_daemon_socket()
+        if sock:
+            local_hit = self._daemon_get(sock, key, step)
+            if local_hit is not None:
+                return local_hit
+        return self._remote_lookup(key, step, backfill_sock=sock)
+
     def lookup_many(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
-        """Batch-probe `/ac/has` in one round-trip, then fetch only existing verdicts via parallel GET."""
+        """Pre-probe local prismd AF_UNIX L1 (`/v1/ac/has`), then batch-probe remote `/ac/has` for misses."""
         results: dict[str, dict | None] = {name: None for name, _key, _audit in items}
-        if self.down or not items:
+        if not items:
             return results
         unique: list[tuple[str, str, bool]] = []
         seen_pairs: set[tuple[str, str]] = set()
@@ -1966,16 +2351,29 @@ class PrismActionCache:
             if (name, key) not in seen_pairs:
                 seen_pairs.add((name, key))
                 unique.append((name, key, is_audit))
-        present = self.has_many([(key, name) for name, key, _audit in unique])
-        to_fetch = [(name, key, is_audit) for name, key, is_audit in unique if (key, name) in present]
+
+        sock = self._live_daemon_socket()
+        if sock:
+            local_present = self._daemon_has_many(sock, [(key, name) for name, key, _audit in unique])
+            for name, key, _audit in unique:
+                if (key, name) in local_present:
+                    hit = self._daemon_get(sock, key, name)
+                    if hit is not None:
+                        results[name] = hit
+
+        missed = [(name, key, is_audit) for name, key, is_audit in unique if results.get(name) is None]
+        if self.down or not missed:
+            return results
+        present = self.has_many([(key, name) for name, key, _audit in missed])
+        to_fetch = [(name, key, is_audit) for name, key, is_audit in missed if (key, name) in present]
         if not to_fetch:
             return results
         if len(to_fetch) == 1:
-            name, key, is_audit = to_fetch[0]
-            results[name] = self.lookup(key, name, is_audit)
+            name, key, _audit = to_fetch[0]
+            results[name] = self._remote_lookup(key, name, backfill_sock=sock)
             return results
         with ThreadPoolExecutor(max_workers=min(16, len(to_fetch))) as pool:
-            fetched = list(pool.map(lambda it: self.lookup(it[1], it[0], it[2]), to_fetch))
+            fetched = list(pool.map(lambda it: self._remote_lookup(it[1], it[0], backfill_sock=sock), to_fetch))
         for (name, _key, _audit), hit in zip(to_fetch, fetched):
             results[name] = hit
         return results
@@ -1989,8 +2387,11 @@ class PrismActionCache:
         if not PRISM_AC_HEX64_RE.match(key):
             return
         scope = prism_ac_scope(step, tenant=self.tenant)
+        sock = self._live_daemon_socket()
         if outcome == "fail":
-            # Fail-closed eviction on audited mismatch.
+            # Fail-closed eviction on audited mismatch (local L1 + remote L2).
+            if sock:
+                self._daemon_delete(sock, key, step)
             status, _ = self._request(
                 "DELETE",
                 f"/ac/{scope}/{key}",
@@ -2020,6 +2421,8 @@ class PrismActionCache:
         body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         if not body or len(body) > PRISM_AC_MAX_BYTES:
             return
+        if sock:
+            self._daemon_put(sock, key, step, body)
         extra = {"Content-Type": "application/json", **self.write_headers}
         status, _ = self._request(
             "PUT",
@@ -2076,6 +2479,7 @@ class StepResults:
         self._oidc_tokens: dict[str, tuple[str, float]] = {}
         self._state_lock = threading.Lock()
         self.prism_ac = prism_ac
+        self._pool = _make_http_pool(max_per_host=16)
         self._batch_supported = (
             bool(batch)
             if batch is not None
@@ -2114,8 +2518,14 @@ class StepResults:
             sep = "&" if "?" in url else "?"
             req = urllib.request.Request(f"{url}{sep}audience={OIDC_AUDIENCE}", headers={"Authorization": f"bearer {bearer}"})
             # user-agent: GitHub's OIDC token URL, no CDN of ours
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                token = json.loads(resp.read()).get("value") or ""
+            _status, raw, _resp_headers = self._pool.request(
+                req,
+                seconds=self.timeout,
+                follow_redirects=False,
+                max_bytes=64 << 10,
+                raise_errors=True,
+            )
+            token = json.loads(raw).get("value") or ""
             if not token:
                 raise ValueError("the OIDC token request returned no token")
             self._oidc_tokens[phase] = (token, time.monotonic() + OIDC_TOKEN_TTL)
@@ -2167,6 +2577,7 @@ class StepResults:
         if self.down:
             return None
         query = urllib.parse.urlencode({"key": key, "step": step, **({"audit": "1"} if audit else {})})
+        found = None
         for attempt in range(RETRY_CALLS):
             if self.down:
                 return None
@@ -2174,32 +2585,41 @@ class StepResults:
             try:
                 hdrs = self.headers("lookup")
                 req = urllib.request.Request(f"{self.url}?{query}", headers=hdrs)
-                with urllib.request.urlopen(req, timeout=self.call_timeout(attempt)) as resp:
-                    found = json.loads(resp.read())
-                break
-            except urllib.error.HTTPError as err:
-                if err.code == 404:  # 404 is the store's plain miss
-                    return None
-                if err.code == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
-                    self._invalidate_oidc("lookup", hdrs.get("Authorization", "").removeprefix("Bearer "))
-                    continue
-                if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
-                    continue
-                self.failed("lookup", err)
-                return None
+                status, raw, _resp_headers = self._pool.request(
+                    req,
+                    seconds=self.call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=2 << 20,
+                    raise_errors=False,
+                )
             except (OSError, ValueError) as err:
                 if isinstance(err, OSError) and not self.down and attempt + 1 < RETRY_CALLS:
                     continue
                 self.failed("lookup", err)
                 self.down = isinstance(err, OSError)
                 return None
+            if status == 404:  # 404 is the store's plain miss
+                return None
+            if status == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                self._invalidate_oidc("lookup", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                continue
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            if status != 200:
+                self.failed("lookup", RuntimeError(f"HTTP {status}"))
+                return None
+            try:
+                found = json.loads(raw)
+            except ValueError as err:
+                self.failed("lookup", err)
+                return None
+            break
         return found if isinstance(found, dict) and found.get("key") == key else None
 
     def _lookup_batch(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None] | None:
         """Single-round-trip POST <url>/batch lookup via deadline_http; returns None to fall back to GETs."""
         if self.down or not self._batch_supported or not items:
             return None
-        http = _deadline_http()
         payload = json.dumps({
             "items": [{"step": name, "key": key, "audit": bool(is_audit)} for name, key, is_audit in items],
         }).encode("utf-8")
@@ -2216,7 +2636,7 @@ class StepResults:
                     method="POST",
                     headers={"Content-Type": "application/json", "Accept": "application/json", **hdrs},
                 )
-                status, raw, _resp_headers = http.request(
+                status, raw, _resp_headers = self._pool.request(
                     req,
                     seconds=self.call_timeout(attempt),
                     follow_redirects=False,
@@ -2308,24 +2728,30 @@ class StepResults:
                 hdrs = self.headers("write")
                 req = urllib.request.Request(self.url, data=body, method="POST",
                                              headers={"Content-Type": "application/json", **hdrs})
-                urllib.request.urlopen(req, timeout=self.call_timeout(attempt)).close()
-                with self._state_lock:
-                    self.stored += 1
-                return
-            except urllib.error.HTTPError as err:
-                if err.code == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
-                    self._invalidate_oidc("write", hdrs.get("Authorization", "").removeprefix("Bearer "))
-                    continue
-                if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
-                    continue
-                self.failed("write", err)
-                return
+                status, _raw, _resp_headers = self._pool.request(
+                    req,
+                    seconds=self.call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=64 << 10,
+                    raise_errors=False,
+                )
             except (OSError, ValueError) as err:
                 if isinstance(err, OSError) and not self.write_down and attempt + 1 < RETRY_CALLS:
                     continue
                 self.failed("write", err)
                 self.write_down = isinstance(err, OSError)
                 return
+            if 200 <= status < 300:
+                with self._state_lock:
+                    self.stored += 1
+                return
+            if status == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                self._invalidate_oidc("write", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                continue
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            self.failed("write", RuntimeError(f"HTTP {status}"))
+            return
 
     def call_timeout(self, attempt: int) -> float:
         """The first call's bound, then a longer one: a busy controller answers late, not never."""
@@ -2638,6 +3064,54 @@ def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None
     return records
 
 
+def _rmtree_entry(entry: Path) -> None:
+    try:
+        if entry.is_symlink() or not entry.is_dir():
+            entry.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(entry, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _remove_base_worktrees(root: Path, base_cache: Path) -> None:
+    """Remove shared new_red_only.sh base worktrees in parallel before pruning git worktree metadata.
+
+    `git worktree remove --force` deletes all ~91k files single-threaded (42-89 s on Linux runners after
+    every step has already finished). Removing top-level and second-level entries across a bounded thread
+    pool and then running `git worktree prune` reclaims the same disk space 4-8x faster.
+    """
+    wt_dirs = [p for p in base_cache.glob("*.tree") if p.is_dir()]
+    if not wt_dirs:
+        return
+    entries: list[Path] = []
+    for wt_dir in wt_dirs:
+        try:
+            top = list(wt_dir.iterdir())
+        except OSError:
+            top = []
+        for child in top:
+            if child.is_dir() and not child.is_symlink():
+                try:
+                    sub = list(child.iterdir())
+                except OSError:
+                    sub = []
+                if sub:
+                    entries.extend(sub)
+                    continue
+            entries.append(child)
+    workers = min(max(2, usable_cpus()), 8, max(1, len(entries)))
+    if entries:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_rmtree_entry, entries))
+    for wt_dir in wt_dirs:
+        shutil.rmtree(wt_dir, ignore_errors=True)
+        if wt_dir.exists():
+            subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt_dir)],
+                           capture_output=True, check=False)
+    subprocess.run(["git", "-C", str(root), "worktree", "prune"], capture_output=True, check=False)
+
+
 def _post_many(store: StepResults, posts: list[tuple[str, str, str, float, bool]]) -> None:
     """Write end-of-job results with a bounded thread pool, preserving non-fatal and write_down semantics."""
     if not posts or not getattr(store, "write", True) or getattr(store, "write_down", False):
@@ -2709,11 +3183,18 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
     ready_candidates: list[Step] = []
     deferred_candidates: list[Step] = []
     ready_built_hashes: dict[str, list[list[str]]] = {}
+    built_digest_cache: dict[tuple[str, int, int, int], str] = {}
+    if tree_cache is not None:
+        existing_cache = tree_cache.get("built_digest_cache")
+        if isinstance(existing_cache, dict):
+            built_digest_cache = existing_cache
+        else:
+            tree_cache["built_digest_cache"] = built_digest_cache
     for s in candidates:
         if _has_unbuilt_inputs(s, root):
             deferred_candidates.append(s)
             continue
-        bh = _built_inputs_digest(s, root)
+        bh = _built_inputs_digest(s, root, _digest_cache=built_digest_cache)
         if bh is None:
             deferred_candidates.append(s)
             continue
@@ -2740,6 +3221,10 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         and any(s.name.startswith("python-tests-reading-changes") for s in ready_candidates)
         else []
     )
+    if tree_cache is not None and env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0" and any(
+        s.name.startswith("python-tests-reading-changes") for s in ready_candidates
+    ):
+        tree_cache["covered"] = covered
     use_nodiff = bool(getattr(store, "nodiff_reuse", False))
     use_clean = bool(getattr(store, "clean_reuse", False))
     keys = {
@@ -2881,7 +3366,12 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0"
             and any(s.name.startswith("python-tests-reading-changes") for s in steps)
         ):
-            covered_list = sorted(covered_python_tests(all_routed_steps, root))
+            cached_covered = shared_tree_cache.get("covered")
+            covered_list = (
+                list(cached_covered)
+                if isinstance(cached_covered, list)
+                else sorted(covered_python_tests(all_routed_steps, root))
+            )
             if covered_list:
                 covered_file = Path(tools) / "covered-python-tests.txt"
                 covered_file.write_text("".join(f"{p}\n" for p in covered_list), encoding="utf-8")
@@ -2954,7 +3444,9 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     with deferred_lock:
                         if step.name in keys:
                             return None
-                    bh = _built_inputs_digest(step, root)
+                    with deferred_lock:
+                        bcache = deferred_tree_cache.setdefault("built_digest_cache", {})
+                    bh = _built_inputs_digest(step, root, _digest_cache=bcache if isinstance(bcache, dict) else None)
                     if not bh:
                         return None
                     with deferred_lock:
@@ -3104,10 +3596,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 results += [f.result() for f in remote_runs]
                 remote_pool.shutdown()
         if base_cache is not None and base_cache.is_dir():
-            for wt_dir in base_cache.glob("*.tree"):
-                subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt_dir)],
-                               capture_output=True, check=False)
-            subprocess.run(["git", "-C", str(root), "worktree", "prune"], capture_output=True, check=False)
+            _remove_base_worktrees(root, base_cache)
     if store is not None:
         posts: list[tuple[str, str, str, float, bool]] = []
         for r in results:

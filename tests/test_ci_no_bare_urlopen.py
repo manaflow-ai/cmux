@@ -33,6 +33,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / "scripts" / "ci"
 sys.path.insert(0, str(CI))
@@ -43,89 +45,51 @@ import deadline_http  # noqa: E402
 TRANSPORT = "deadline_http.py"
 LEGACY = {
     "actions_artifact_prune.py": 1,
-    "app_build_bisect.py": 1,
-    "app_ffi_linux.py": 2,
-    "asc_developer_id_app.py": 1,
     "auto_triage.py": 1,
     "base_red_excuse.py": 1,
-    "ci_health_report.py": 1,
-    "ci_steps.py": 3,
     "ci_timing_readout.py": 1,
-    "cmux_binaries_prune.py": 1,
-    "cmux_machine_channel_latency.py": 1,
-    "cmux_machine_channel_pr_head.py": 1,
     "cmux-repo-sync.py": 1,
-    "cmux_tui_channel_heal.py": 1,
     "cmux_tui_channel_keeper.py": 1,
     "cmux_tui_superseded_push.py": 1,
-    "fast_linux_gate.py": 1,
     "finalize-release.py": 1,
-    "fleet-test-products.py": 3,
-    "fleet_compile_result.py": 1,
-    "fleet_fast_tier_result.py": 1,
-    "git_bundle_list.py": 1,
     "guard_attribution.py": 1,
     "hosted_queue_wait.py": 1,
     "ios_internal_builder.py": 1,
-    "ios_internal_notes.py": 1,
     "job_reuse.py": 2,
-    "machine_channel_cargo_seed_due.py": 1,
-    "mac_cloud_pairs.py": 1,
-    "manual_dispatch_guard.py": 1,
-    "media_app_cache.py": 1,
     "next_macos_cascade.py": 1,
     "nightly_builder.py": 1,
-    "nightly_ghostty_helper_reuse.py": 1,
-    "nightly_interaction_latency.py": 2,
-    "nightly_next_artifact_check.py": 1,
     "nightly_next_canary_mode.py": 2,
     "nightly_next_feed_watch.py": 2,
     "nightly_next_launch_smoke.py": 1,
-    "nightly_next_live_feed_check.py": 3,
-    "nightly_next_ring.py": 1,
-    "nightly_next_retry_guard.py": 1,
-    "nightly_next_train.py": 1,
-    "nightly_publish_guard.py": 1,
-    "nightly_speed.py": 1,
-    "nightly_version.py": 1,
-    "notify-indexnow.py": 1,
-    "package-test-lane/swift_suite_outcomes.py": 1,
-    "pinned_files_mirror.py": 1,
-    "poll-notary-submission.py": 1,
     "pr_status.py": 1,
-    "protocol_skew_check.py": 1,
-    "publish-nightly-next-r2.py": 3,
-    "published_in_comments.py": 1,
-    "r2-canary-cloudflare.py": 1,
-    "receipt_signed.py": 2,
-    "screen_sharing_helper_release.py": 1,
-    "seed_derived_data.py": 1,
-    "side_lane_placement.py": 1,
     "simple_pool_picker.py": 1,
     "stop_if_publish_doomed.py": 1,
     "submodule_forward_only.py": 1,
     "sync_labels.py": 1,
-    "test_reds.py": 1,
     "triage-radar.py": 1,
     "update-release-tag.py": 1,
-    "warm_model_refit.py": 1,
-    "web_test_failure_census.py": 1,
-    "workflow_liveness_audit.py": 1,
 }
 
 # Scripts whose GitHub reads go through gh_http.request: a refusal that can change is asked again.
 GH_HTTP_READERS = (
+    "ci_health_report.py",
     "ci_pool_tokens.py",
     "ci_receipt.py",
     "cmux_machine_channel_head_built.py",
+    "cmux_machine_channel_latency.py",
+    "cmux_machine_channel_pr_head.py",
     "cmux_tui_artifacts_retry.py",
     "ios_simulator_inputs.py",
     "macos_matrix_gate.py",
+    "manual_dispatch_guard.py",
+    "media_app_cache.py",
+    "nightly_interaction_latency.py",
     "nightly_next_hedge_verdict.py",
     "pr_red_checks_comment.py",
     "proof_record.py",
     "required_status_checks.py",
     "tooling_reuse.py",
+    "warm_model_refit.py",
 )
 # Files that name api.github.com and call deadline_http.request themselves (one try per read), per file, on
 # 2026-11-26. Shrink-only like LEGACY: each moves to gh_http.request. ci_receipt.py's is the artifact
@@ -630,6 +594,141 @@ class Transport(unittest.TestCase):
                 self.fail("an error status entered the block")
         self.assertEqual((raised.exception.code, raised.exception.headers.get("Retry-After")), (503, "3"))
         self.assertEqual(raised.exception.read(), b"busy")
+
+
+
+
+class ConnectionPoolTests(unittest.TestCase):
+    def _start_keepalive_server(self, *, close_after_first: bool = False):
+        import http.server
+
+        stats = {"accepts": 0, "requests": 0, "lock": threading.Lock()}
+
+        class KeepAliveHTTPServer(http.server.ThreadingHTTPServer):
+            def get_request(self):
+                conn, addr = super().get_request()
+                with stats["lock"]:
+                    stats["accepts"] += 1
+                return conn, addr
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def _respond(self, body: bytes, status: int = 200):
+                with stats["lock"]:
+                    stats["requests"] += 1
+                    n = stats["requests"]
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                if close_after_first and n == 1:
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                self._respond(b'{"ok":true}')
+
+            def do_POST(self):
+                clen = int(self.headers.get("Content-Length", "0"))
+                if clen:
+                    self.rfile.read(clen)
+                self._respond(b'{"ok":true}')
+
+        server = KeepAliveHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        return f"http://127.0.0.1:{server.server_address[1]}", stats
+
+    def test_keepalive_pool_reuses_single_tcp_connection_across_requests(self):
+        base, stats = self._start_keepalive_server()
+        pool = deadline_http.ConnectionPool(max_per_host=4)
+        self.addCleanup(pool.close)
+        for i in range(10):
+            req = urllib.request.Request(f"{base}/item/{i}", data=b'{"x":1}' if i % 2 else None,
+                                         method="POST" if i % 2 else "GET")
+            status, body, _ = pool.request(req, seconds=5.0, max_bytes=1024)
+            self.assertEqual((status, body), (200, b'{"ok":true}'))
+        self.assertEqual(stats["requests"], 10)
+        self.assertEqual(stats["accepts"], 1, "10 sequential HTTP/1.1 requests must reuse 1 TCP socket")
+        self.assertEqual(pool.stats(), {"opened": 1, "reused": 9})
+
+    def test_keepalive_pool_recovers_transparently_when_server_drops_idle_socket(self):
+        base, stats = self._start_keepalive_server()
+        pool = deadline_http.ConnectionPool(max_per_host=4)
+        self.addCleanup(pool.close)
+        status, body, _ = pool.request(f"{base}/first", seconds=5.0)
+        self.assertEqual((status, body), (200, b'{"ok":true}'))
+        # Forcibly close the server-side/client-side idle socket to simulate idle peer drop.
+        with pool._lock:
+            for entries in pool._idle.values():
+                for conn, _ in entries:
+                    conn.sock.shutdown(socket.SHUT_RDWR)
+        status, body, _ = pool.request(f"{base}/second", seconds=5.0)
+        self.assertEqual((status, body), (200, b'{"ok":true}'))
+        self.assertEqual(stats["requests"], 2)
+        self.assertEqual(stats["accepts"], 2)
+
+    def test_keepalive_pool_respects_connection_close_and_max_bytes_and_raise_errors(self):
+        base, stats = self._start_keepalive_server(close_after_first=True)
+        pool = deadline_http.ConnectionPool(max_per_host=4)
+        self.addCleanup(pool.close)
+        self.assertEqual(pool.request(f"{base}/a", seconds=5.0)[0], 200)
+        self.assertEqual(pool.request(f"{base}/b", seconds=5.0)[0], 200)
+        self.assertEqual(stats["accepts"], 2, "Connection: close must not be pooled")
+        with self.assertRaises(deadline_http.AnswerTooLarge):
+            pool.request(f"{base}/c", seconds=5.0, max_bytes=4)
+
+    def test_keepalive_pool_stream_reuses_socket_and_supports_read1(self):
+        base, stats = self._start_keepalive_server()
+        pool = deadline_http.ConnectionPool(max_per_host=4)
+        self.addCleanup(pool.close)
+        for i in range(8):
+            with pool.stream(f"{base}/s/{i}", seconds=5.0, stall=2.0) as resp:
+                self.assertEqual(resp.status, 200)
+                chunks = []
+                while True:
+                    piece = resp.read1(4) if i % 2 else resp.read(4)
+                    if not piece:
+                        break
+                    chunks.append(piece)
+                self.assertEqual(b"".join(chunks), b'{"ok":true}')
+        self.assertEqual(stats["requests"], 8)
+        self.assertEqual(stats["accepts"], 1, "8 drained streams must reuse 1 TCP socket")
+        self.assertEqual(pool.stats(), {"opened": 1, "reused": 7})
+
+    def test_keepalive_pool_stream_closes_unconsumed_socket_without_poisoning_pool(self):
+        base, stats = self._start_keepalive_server()
+        pool = deadline_http.ConnectionPool(max_per_host=4)
+        self.addCleanup(pool.close)
+        with pool.stream(f"{base}/partial", seconds=5.0) as resp:
+            self.assertEqual(resp.read(2), b'{"')
+        # Leaving unread bytes must close the socket rather than return a dirty stream to the pool.
+        with pool.stream(f"{base}/clean", seconds=5.0) as resp:
+            self.assertEqual(resp.read(), b'{"ok":true}')
+        self.assertEqual(stats["accepts"], 2)
+        self.assertEqual(pool.stats()["opened"], 2)
+
+    def test_keepalive_pool_stream_recovers_from_dropped_idle_socket(self):
+        base, stats = self._start_keepalive_server()
+        pool = deadline_http.ConnectionPool(max_per_host=4)
+        self.addCleanup(pool.close)
+        with pool.stream(f"{base}/one", seconds=5.0) as resp:
+            self.assertEqual(resp.read(), b'{"ok":true}')
+        with pool._lock:
+            for entries in pool._idle.values():
+                for conn, _ in entries:
+                    conn.sock.shutdown(socket.SHUT_RDWR)
+        with pool.stream(f"{base}/two", seconds=5.0) as resp:
+            self.assertEqual(resp.read(), b'{"ok":true}')
+        self.assertEqual(stats["requests"], 2)
+        self.assertEqual(stats["accepts"], 2)
 
 
 if __name__ == "__main__":

@@ -446,6 +446,23 @@ def feed_list(old: List[Dict[str, Any]], records: List[Dict[str, Any]], now: Opt
     return feeds[before[-1]:] if before else feeds
 
 
+_NOTES_HTTP_POOL = None
+
+
+def _notes_http_pool():
+    global _NOTES_HTTP_POOL
+    if _NOTES_HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        try:
+            import deadline_http  # noqa: PLC0415
+            _NOTES_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        except ImportError:
+            return None
+    return _NOTES_HTTP_POOL
+
+
 def signed_head(build: str, fetch: Optional[Callable[[str], bytes]] = None,
                 key: str = CONTENT_PUBLIC_KEY) -> Optional[str]:
     """The head commit the publisher's signed release notes name for ``build``, or None: no notes, a bad signature,
@@ -455,8 +472,13 @@ def signed_head(build: str, fetch: Optional[Callable[[str], bytes]] = None,
 
     def get(url: str) -> bytes:
         req = urllib.request.Request(url, headers={"User-Agent": "cmux-nightly-speed/1"})
-        with urllib.request.urlopen(req, timeout=NOTES_TIMEOUT_S) as resp:
-            return resp.read(1 << 20)
+        pool = _notes_http_pool()
+        if pool is None:
+            opener = urllib.request.urlopen
+            with opener(req, timeout=NOTES_TIMEOUT_S) as resp:
+                return resp.read(1 << 20)
+        _, raw, _ = pool.request(req, NOTES_TIMEOUT_S, max_bytes=1 << 20, raise_errors=True)
+        return raw
 
     if not re.fullmatch(r"[0-9]{1,24}", build or ""):
         return None

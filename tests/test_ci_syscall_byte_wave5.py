@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Unit tests for Syscall & Byte-Level Performance Wave 5 in scripts/ci/."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import http.server
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import types
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+
+ROOT = Path(__file__).resolve().parents[1]
+CI_DIR = ROOT / "scripts" / "ci"
+if str(CI_DIR) not in sys.path:
+    sys.path.insert(0, str(CI_DIR))
+
+
+def _load_script(mod_name: str, filename: str):
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    spec = importlib.util.spec_from_file_location(mod_name, CI_DIR / filename)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _start_keepalive_server(handler_cls):
+    stats = {"accepts": 0, "requests": 0, "lock": threading.Lock()}
+
+    class KeepAliveServer(http.server.ThreadingHTTPServer):
+        def get_request(self):
+            conn, addr = super().get_request()
+            with stats["lock"]:
+                stats["accepts"] += 1
+            return conn, addr
+
+    server = KeepAliveServer(("127.0.0.1", 0), handler_cls)
+    server.stats = stats
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}", stats
+
+
+class CargoTargetStripTests(unittest.TestCase):
+    def test_scandir_remove_and_strip_exact_bytes_and_semantics(self) -> None:
+        mod = _load_script("cargo_target_strip", "cargo_target_strip.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            debug = target / "debug"
+            for sub in (".fingerprint", "build", "deps", "incremental", "examples"):
+                (debug / sub).mkdir(parents=True)
+            # Top-level file, symlink, and incremental/examples dirs
+            top_file = debug / "my_app"
+            top_file.write_bytes(b"a" * 123)
+            ext_target = Path(tmp) / "external.bin"
+            ext_target.write_bytes(b"b" * 45)
+            (debug / "my_link").symlink_to(ext_target)
+            (debug / "incremental" / "sub").mkdir()
+            (debug / "incremental" / "sub" / "cache.bin").write_bytes(b"c" * 300)
+            (debug / "examples" / "demo").write_bytes(b"d" * 77)
+            # Workspace crate entries vs third-party crate entries
+            (debug / ".fingerprint" / "my_crate-1234").mkdir()
+            (debug / ".fingerprint" / "my_crate-1234" / "invoked.timestamp").write_bytes(b"e" * 19)
+            (debug / ".fingerprint" / "serde-9999").mkdir()
+            (debug / ".fingerprint" / "serde-9999" / "invoked.timestamp").write_bytes(b"f" * 21)
+            # Workspace binary name colliding with third-party lib ("http")
+            (debug / "deps" / "http-aaaa").write_bytes(b"g" * 50)
+            (debug / "deps" / "libhttp-bbbb.rlib").write_bytes(b"h" * 60)
+            (debug / "deps" / "libmy_crate-1234.rlib").write_bytes(b"i" * 80)
+
+            removed, freed = mod.strip(target, {"my_crate"}, binaries={"http"})
+            self.assertEqual(removed, 7)
+            self.assertEqual(freed, 123 + 45 + 300 + 77 + 19 + 50 + 80)
+            self.assertTrue(ext_target.exists(), "symlink target must not be deleted")
+            self.assertTrue((debug / ".fingerprint" / "serde-9999" / "invoked.timestamp").exists())
+            self.assertTrue((debug / "deps" / "libhttp-bbbb.rlib").exists())
+            self.assertFalse((debug / "deps" / "http-aaaa").exists())
+            self.assertFalse((debug / "deps" / "libmy_crate-1234.rlib").exists())
+
+
+class CargoAffectedAndLockTests(unittest.TestCase):
+    def test_external_crates_and_references_prune_target_and_match_exact(self) -> None:
+        mod = _load_script("cargo_affected", "cargo_affected.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "cmux-tui"
+            # Member crate referencing an external fixture via "../"
+            member = ws / "crates" / "alpha"
+            (member / "src").mkdir(parents=True)
+            (member / "Cargo.toml").write_text('[package]\nname = "alpha"\nversion = "0.1.0"\n', encoding="utf-8")
+            (root / "schemas").mkdir()
+            (root / "schemas" / "spec.json").write_text("{}\n", encoding="utf-8")
+            (member / "src" / "lib.rs").write_text(
+                'const SPEC: &str = include_str!("../../../schemas/spec.json");\n', encoding="utf-8"
+            )
+            (member / "src" / "plain.rs").write_text("pub fn ok() -> i32 { 42 }\n", encoding="utf-8")
+            # External crate (not a workspace member)
+            ext = ws / "tools" / "helper"
+            ext.mkdir(parents=True)
+            (ext / "Cargo.toml").write_text(
+                '[package]\nname = "helper"\nversion = "0.1.0"\n[dependencies]\nalpha = { path = "../../crates/alpha" }\n',
+                encoding="utf-8",
+            )
+            # Pruned noise under target/ and node_modules/
+            for skip in ("target", "node_modules", ".git"):
+                noise = ws / skip / "nested" / "fake_crate"
+                noise.mkdir(parents=True)
+                (noise / "Cargo.toml").write_text('[package]\nname = "fake"\n', encoding="utf-8")
+
+            externals = mod.external_crates(root, "cmux-tui", {"cmux-tui/crates/alpha"})
+            self.assertEqual(externals, {"cmux-tui/tools/helper": {"cmux-tui/crates/alpha"}})
+
+            crate = mod.Crate("alpha", "cmux-tui/crates/alpha", ["cmux-tui/crates/alpha"], set(), set())
+            refs = mod.crate_references(root, [crate])
+            self.assertEqual(refs, {"schemas/spec.json": {"alpha"}})
+
+    def test_cargo_lock_local_versions_fallback_prunes_target(self) -> None:
+        mod = _load_script("cargo_lock_local_versions", "cargo_lock_local_versions.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "crates" / "a").mkdir(parents=True)
+            (root / "crates" / "a" / "Cargo.toml").write_text('[package]\nname = "a"\nversion = "1.0.0"\n', encoding="utf-8")
+            (root / "target" / "debug").mkdir(parents=True)
+            (root / "target" / "debug" / "Cargo.toml").write_text('[package]\nname = "bad"\n', encoding="utf-8")
+            found = mod.tracked(root, "Cargo.toml")
+            self.assertEqual(found, [root / "crates" / "a" / "Cargo.toml"])
+
+
+class CmuxNextRouteScandirTests(unittest.TestCase):
+    def test_source_literals_and_priority_suites_bit_exact(self) -> None:
+        mod = _load_script("cmux_next_route", "cmux_next_route.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tdir = root / "Packages/macOS/CmuxNext/Tests/DemoTests"
+            (tdir / "Nested").mkdir(parents=True)
+            (tdir / "AlphaTests.swift").write_text(
+                '// "ignored-comment"\n/* "also-ignored" */\nlet path = "docs/guide.md"\n',
+                encoding="utf-8",
+            )
+            (tdir / "Nested" / "BetaTests.swift").write_text("struct BetaTests {}\n", encoding="utf-8")
+
+            mod.source_literals.cache_clear()
+            lits = mod.source_literals(tdir)
+            self.assertEqual(lits, frozenset({"docs/guide.md"}))
+
+            # Invalid UTF-8 in a file without quotes must still return None (preserving error contract)
+            bad_dir = root / "Bad"
+            bad_dir.mkdir()
+            (bad_dir / "Corrupt.swift").write_bytes(b"\xff\xfe\xfd")
+            self.assertIsNone(mod.source_literals(bad_dir))
+
+            graph = {
+                "targets": {
+                    "DemoTests": {"kind": "test", "path": "Packages/macOS/CmuxNext/Tests/DemoTests"},
+                }
+            }
+            suites = mod.priority_suites(
+                root,
+                graph,
+                [
+                    "Packages/macOS/CmuxNext/Sources/Demo/Alpha.swift",
+                    "Packages/macOS/CmuxNext/Sources/Demo/Beta.swift",
+                ],
+            )
+            self.assertEqual(suites, {"AlphaTests", "BetaTests"})
+
+
+class IosVerifyBatchObjectIdsTests(unittest.TestCase):
+    def _load_ios_verify(self):
+        added_stub = False
+        if "select_flows" not in sys.modules:
+            stub = types.ModuleType("select_flows")
+            stub.__file__ = __file__
+            sys.modules["select_flows"] = stub
+            added_stub = True
+        try:
+            return _load_script("ios_verify", "ios_verify.py")
+        finally:
+            if added_stub:
+                sys.modules.pop("select_flows", None)
+
+    def test_stale_tooling_and_head_edited_batched_cat_file_matches_rev_parse(self) -> None:
+        mod = self._load_ios_verify()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            }
+            def g(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env
+                ).stdout.strip()
+
+            g("init", "-q", "-b", "base")
+            (repo / "scripts/ci").mkdir(parents=True)
+            files = ("scripts/ci/a.sh", "scripts/ci/b.py", "scripts/ci/c.py")
+            for f in files:
+                (repo / f).write_text("v1\n", encoding="utf-8")
+            g("add", ".")
+            g("commit", "-q", "-m", "fork")
+            g("checkout", "-q", "-b", "head")
+            # head edits a.sh to v2 (matches base later) and b.py to head-only
+            (repo / "scripts/ci/a.sh").write_text("v2\n", encoding="utf-8")
+            (repo / "scripts/ci/b.py").write_text("head-edit\n", encoding="utf-8")
+            g("commit", "-q", "-am", "head edits")
+            head_sha = g("rev-parse", "HEAD")
+
+            g("checkout", "-q", "base")
+            # base edits all 3: a.sh -> v2 (matches head), b.py -> base-edit (diff), c.py -> base-c (diff)
+            (repo / "scripts/ci/a.sh").write_text("v2\n", encoding="utf-8")
+            (repo / "scripts/ci/b.py").write_text("base-edit\n", encoding="utf-8")
+            (repo / "scripts/ci/c.py").write_text("base-c\n", encoding="utf-8")
+            g("commit", "-q", "-am", "base edits")
+
+            with mock.patch.object(mod, "REPO_ROOT", repo):
+                stale = mod.stale_tooling(head_sha, "base", files)
+                edited = mod.head_edited(head_sha, "base", list(files))
+            self.assertEqual(stale, ["scripts/ci/b.py", "scripts/ci/c.py"])
+            self.assertEqual(edited, ["scripts/ci/a.sh", "scripts/ci/b.py"])
+
+
+class ZstdBundleDeltaTests(unittest.TestCase):
+    def test_sha256_file_and_sorted_tar_add_exact(self) -> None:
+        mod = _load_script("zstd_bundle_delta", "zstd_bundle_delta.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blob = root / "sample.bin"
+            payload = os.urandom(300_000)
+            blob.write_bytes(payload)
+            self.assertEqual(mod.sha256_file(blob), hashlib.sha256(payload).hexdigest())
+
+            tree = root / "pkg"
+            (tree / "dir").mkdir(parents=True)
+            (tree / "dir" / "file.txt").write_text("hello", encoding="utf-8")
+            (tree / "link").symlink_to("dir/file.txt")
+            out_tar = root / "out.tar"
+            with tarfile.open(out_tar, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                mod._sorted_tar_add(archive, root, "pkg")
+            with tarfile.open(out_tar, mode="r") as archive:
+                names = [m.name for m in archive.getmembers()]
+                types_by_name = {m.name: (m.isdir(), m.isfile(), m.issym()) for m in archive.getmembers()}
+            self.assertEqual(names, ["pkg", "pkg/dir", "pkg/dir/file.txt", "pkg/link"])
+            self.assertEqual(types_by_name["pkg/dir"], (True, False, False))
+            self.assertEqual(types_by_name["pkg/dir/file.txt"], (False, True, False))
+            self.assertEqual(types_by_name["pkg/link"], (False, False, True))
+
+
+class MigratedHttpPoolTests(unittest.TestCase):
+    def test_ci_health_report_and_warm_model_refit_reuse_keepalive_connection(self) -> None:
+        health_mod = _load_script("ci_health_report", "ci_health_report.py")
+        warm_mod = _load_script("warm_model_refit", "warm_model_refit.py")
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                with self.server.stats["lock"]:
+                    self.server.stats["requests"] += 1
+                raw = json.dumps({"ok": True, "path": self.path}).encode("utf-8")
+                if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                    body = gzip.compress(raw)
+                    self.send_response(200)
+                    self.send_header("Content-Encoding", "gzip")
+                else:
+                    body = raw
+                    self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server, base, stats = _start_keepalive_server(Handler)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        with mock.patch.object(health_mod, "API", base), mock.patch.object(warm_mod, "API", base):
+            gh = health_mod.GitHub("tok", "o/r")
+            for i in range(5):
+                self.assertEqual(gh.request("GET", f"/health/{i}"), {"ok": True, "path": f"/health/{i}"})
+            for i in range(5):
+                self.assertEqual(warm_mod.call("tok", "GET", f"/warm/{i}"), {"ok": True, "path": f"/warm/{i}"})
+
+        self.assertEqual(stats["requests"], 10)
+        self.assertEqual(stats["accepts"], 1, "10 sequential gh_http requests must reuse 1 keep-alive socket")
+
+    def test_channel_heal_and_test_reds_and_mock_guards(self) -> None:
+        heal_mod = _load_script("cmux_tui_channel_heal", "cmux_tui_channel_heal.py")
+        reds_mod = _load_script("test_reds", "test_reds.py")
+        poll_mod = _load_script("poll_notary_submission_wave5", "poll-notary-submission.py")
+        pub_mod = _load_script("published_in_comments", "published_in_comments.py")
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                with self.server.stats["lock"]:
+                    self.server.stats["requests"] += 1
+                if self.path.startswith("/channel"):
+                    body = json.dumps({"commit": "a" * 40}).encode("utf-8")
+                elif self.path.startswith("/tap"):
+                    body = json.dumps({"schema": "tap-tests/v1", "entries": {}}).encode("utf-8")
+                elif self.path.startswith("/feed"):
+                    body = b"<rss/>"
+                else:
+                    body = json.dumps({"data": {"id": "sub-1", "attributes": {"status": "Accepted"}}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server, base, stats = _start_keepalive_server(Handler)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        # channel_heal reuses 1 socket across multiple channel fetches
+        for _ in range(4):
+            self.assertEqual(heal_mod.channel_commit(f"{base}/channel.json"), "a" * 40)
+        self.assertEqual(stats["accepts"], 1)
+
+        # test_reds live pool fetch + module-level urlopen mock compatibility
+        with mock.patch.object(reds_mod, "TAP_STATE_URL", f"{base}/tap"):
+            self.assertEqual(reds_mod.load_flake_state(fetch=True), {"schema": "tap-tests/v1", "entries": {}})
+        fake_tap = mock.MagicMock()
+        fake_tap.__enter__.return_value.read.return_value = b'{"schema":"tap-tests/v1","entries":{"m":1}}'
+        with mock.patch.object(reds_mod, "urlopen", return_value=fake_tap):
+            self.assertEqual(reds_mod.load_flake_state(fetch=True), {"schema": "tap-tests/v1", "entries": {"m": 1}})
+
+        # poll-notary-submission live pool + mock compatibility
+        with mock.patch.object(poll_mod, "API_BASE", base):
+            code, body = poll_mod._api("tok", "sub-1")
+            self.assertEqual((code, body["data"]["attributes"]["status"]), (200, "Accepted"))
+        with mock.patch.object(poll_mod.urllib.request, "urlopen", side_effect=urllib.error.URLError("down")):
+            code, body = poll_mod._api("tok", "sub-1")
+            self.assertEqual(code, 0)
+
+        # published_in_comments live pool + mock compatibility
+        self.assertEqual(pub_mod.read_feed(f"{base}/feed"), "<rss/>")
+        fake_resp = mock.MagicMock()
+        fake_resp.__enter__.return_value.read.return_value = b"<mocked/>"
+        with mock.patch.object(pub_mod.urllib.request, "urlopen", return_value=fake_resp):
+            self.assertEqual(pub_mod.read_feed("https://example.invalid/feed.xml"), "<mocked/>")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -52,8 +52,15 @@ import sys
 import urllib.request
 from pathlib import Path
 
+_CI_DIR = str(Path(__file__).resolve().parent)
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+import deadline_http  # noqa: E402
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cmux-next"))
 import git_batch  # noqa: E402  (scripts/cmux-next: one cat-file, one fetch for a partial clone's missing blobs)
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
 PARAMS_RS = "cmux-tui/crates/cmux-agent-pane-policy/src/params.rs"
@@ -154,8 +161,8 @@ def fetch(url: str) -> str | None:
     try:
         # The CDN refuses Python's default User-Agent with a 403.
         request = urllib.request.Request(url, headers={"User-Agent": "protocol-skew-check/1"})
-        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 (a fixed https URL)
-            return response.read().decode("utf-8", "replace")
+        _, raw, _ = _HTTP_POOL.request(request, 20.0, follow_redirects=True, raise_errors=True)
+        return raw.decode("utf-8", "replace")
     except (OSError, ValueError):
         return None
 

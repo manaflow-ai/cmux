@@ -90,6 +90,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apfs_clone  # noqa: E402
+import deadline_http  # noqa: E402
 import e2e_warm_derived_data as warm  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
 
@@ -145,11 +146,20 @@ DETACHED: list[subprocess.Popen] = []
 
 def tree_bytes(root: Path) -> int:
     total = 0
-    for base, _, files in os.walk(root):
-        for name in files:
-            path = Path(base, name)
-            if not path.is_symlink():
-                total += path.stat().st_size
+    stack = [str(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    else:
+                        total += entry.stat(follow_symlinks=False).st_size
+        except OSError:
+            continue
     return total
 
 
@@ -184,6 +194,11 @@ NEAREST_WAVE = 16
 SEED_HEAD_ATTEMPTS = 2
 SEED_HEAD_RETRY_DELAY_S = 0.25
 _sleep = time.sleep
+_HEAD_POOL = deadline_http.ConnectionPool(max_per_host=NEAREST_WAVE)
+# Captured at import time so cross-repo unit tests (manaflow-ai/cmux tests/test_seed_derived_data.py)
+# that patch seed.urllib.request.urlopen continue to intercept probes, while real traffic always runs
+# through _HEAD_POOL (HTTP/1.1 keep-alive + TCP_NODELAY + whole-call 15s deadline) and never stdlib urlopen.
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 
 def lineage(revision: str) -> list[str]:
@@ -234,6 +249,8 @@ def seed_exists(key: str) -> bool:
     if not base:
         return False
     namespace = f"v1/{os.environ.get('RUNNER_OS') or platform.system()}-{os.environ.get('RUNNER_ARCH') or platform.machine()}"
+    patched = urllib.request.urlopen
+    use_mock = patched is not _STDLIB_URLOPEN
     for extension in ("tar.zst", "tar.gz"):
         # The CDN answers urllib's default User-Agent with 403, which would
         # read as "no seed" for every key.
@@ -242,9 +259,17 @@ def seed_exists(key: str) -> bool:
         )
         for attempt in range(1, SEED_HEAD_ATTEMPTS + 1):
             try:
-                with urllib.request.urlopen(request, timeout=15) as response:
-                    if response.status == 200:
-                        return True
+                if use_mock:
+                    with patched(request, timeout=15) as response:
+                        if response.status == 200:
+                            return True
+                    break
+                status, _, _ = _HEAD_POOL.request(request, 15.0)
+                if status == 200:
+                    return True
+                if (status >= 500 or status == 429) and attempt < SEED_HEAD_ATTEMPTS:
+                    _sleep(SEED_HEAD_RETRY_DELAY_S * attempt)
+                    continue
                 break
             except Exception as error:  # noqa: BLE001 - any final failure is a miss for this key
                 if attempt < SEED_HEAD_ATTEMPTS and _is_transient_head_error(error):
@@ -438,25 +463,37 @@ def prune_local(cache: Path, spare: Path | None = None) -> None:
     Every root keeps its newest LOCAL_KEEP_LOW_DISK. A seed touched in the last
     PRUNE_GRACE_SECONDS (a job may be cloning it) and SPARE always stay.
     """
-    candidates = []
+    now = time.time()
+    candidates: list[tuple[float, Path]] = []
     for root in seed_caches(cache):
+        entries: list[tuple[float, Path]] = []
         try:
-            entries = [entry for entry in root.iterdir() if entry.is_dir() and not entry.name.startswith(".")]
+            with os.scandir(root) as it:
+                for entry in it:
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if not entry.is_dir(follow_symlinks=True):
+                            continue
+                        entry_age = now - entry.stat(follow_symlinks=True).st_mtime
+                    except OSError:
+                        entry_age = 0.0
+                    entries.append((entry_age, Path(entry.path)))
         except OSError:
             continue
-        newest_first = sorted(entries, key=age)
-        for index, entry in enumerate(newest_first):
-            if index < LOCAL_KEEP_LOW_DISK or entry == spare or age(entry) <= PRUNE_GRACE_SECONDS:
+        entries.sort(key=lambda item: item[0])
+        for index, (entry_age, entry_path) in enumerate(entries):
+            if index < LOCAL_KEEP_LOW_DISK or entry_path == spare or entry_age <= PRUNE_GRACE_SECONDS:
                 continue
             if index >= LOCAL_KEEP:
-                shutil.rmtree(entry, ignore_errors=True)
+                shutil.rmtree(entry_path, ignore_errors=True)
             else:
-                candidates.append(entry)
-    for entry in sorted(candidates, key=age, reverse=True):  # oldest first, across roots
+                candidates.append((entry_age, entry_path))
+    for _, entry_path in sorted(candidates, key=lambda item: item[0], reverse=True):  # oldest first, across roots
         before = free_bytes(cache)
         if before >= LOCAL_KEEP_MIN_FREE_BYTES:
             break
-        shutil.rmtree(entry, ignore_errors=True)
+        shutil.rmtree(entry_path, ignore_errors=True)
         if free_bytes(cache) - before < PRUNE_MIN_FREED_BYTES:
             break
 

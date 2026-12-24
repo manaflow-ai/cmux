@@ -8,11 +8,16 @@ import datetime as dt
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import mimetypes
+import mmap
 import os
 import re
 import signal
+import socket
+import ssl
+import stat
 import sys
 import threading
 import time
@@ -30,8 +35,246 @@ class _RejectRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
+_R2_STALE_CONN_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.BadStatusLine,
+    BrokenPipeError,
+    ConnectionResetError,
+    EOFError,
+)
+
+
+class _NoDelayHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        http.client.HTTPConnection.connect(self)
+        if self.sock is not None:
+            with contextlib.suppress(OSError):
+                self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        server_hostname = self._tunnel_host or self.host
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=server_hostname)
+
+
+class _PooledR2Response:
+    """Context-managed HTTPResponse wrapper that returns reusable keep-alive sockets to the pool."""
+
+    def __init__(self, pool: "_R2ConnectionPool", key: tuple[str, int, str, str],
+                 conn: http.client.HTTPSConnection, response: http.client.HTTPResponse) -> None:
+        self._pool = pool
+        self._key = key
+        self._conn = conn
+        self._response = response
+        self._closed = False
+        self.status = response.status
+        self.reason = response.reason
+        self.headers = response.headers
+
+    def read(self, amt: int | None = None) -> bytes:
+        return self._response.read() if amt is None else self._response.read(amt)
+
+    def read1(self, amt: int = -1) -> bytes:
+        reader = getattr(self._response, "read1", None)
+        if reader is not None:
+            return reader() if amt < 0 else reader(amt)
+        return self._response.read() if amt < 0 else self._response.read(amt)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        reusable = (
+            (not self._response.will_close)
+            and self._response.isclosed()
+            and self._conn.sock is not None
+        )
+        if reusable:
+            self._pool._checkin(self._key, self._conn)
+        else:
+            with contextlib.suppress(OSError):
+                self._conn.close()
+
+    def __enter__(self) -> "_PooledR2Response":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is not None:
+            # Never return a socket whose caller aborted mid-stream.
+            self._closed = True
+            with contextlib.suppress(OSError):
+                self._conn.close()
+            return
+        self.close()
+
+
+class _R2ConnectionPool:
+    """Self-contained thread-safe HTTP/1.1 keep-alive pool for signed R2 HTTPS calls."""
+
+    def __init__(self, *, max_per_host: int = 16, idle_ttl: float = 30.0) -> None:
+        self.max_per_host = max(1, int(max_per_host))
+        self.idle_ttl = max(0.0, float(idle_ttl))
+        self._lock = threading.Lock()
+        self._idle: dict[tuple[str, int, str, str], list[tuple[http.client.HTTPSConnection, float]]] = {}
+        self._contexts: dict[tuple[str, str], ssl.SSLContext] = {}
+        self._opened = 0
+        self._reused = 0
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"opened": self._opened, "reused": self._reused}
+
+    def close(self) -> None:
+        with self._lock:
+            buckets = list(self._idle.values())
+            self._idle.clear()
+        for entries in buckets:
+            for conn, _ in entries:
+                with contextlib.suppress(OSError):
+                    conn.close()
+
+    def _ssl_context(self, cert_file: str, cert_dir: str) -> ssl.SSLContext:
+        ckey = (cert_file, cert_dir)
+        ctx = self._contexts.get(ckey)
+        if ctx is None:
+            with self._lock:
+                ctx = self._contexts.get(ckey)
+                if ctx is None:
+                    ctx = ssl.create_default_context()
+                    self._contexts[ckey] = ctx
+        return ctx
+
+    def _checkout(
+        self,
+        key: tuple[str, int, str, str],
+        timeout: float,
+    ) -> tuple[http.client.HTTPSConnection, bool]:
+        now = time.monotonic()
+        stale: list[http.client.HTTPSConnection] = []
+        picked: http.client.HTTPSConnection | None = None
+        with self._lock:
+            bucket = self._idle.get(key)
+            while bucket:
+                conn, ts = bucket.pop()
+                if conn.sock is not None and (now - ts) <= self.idle_ttl:
+                    picked = conn
+                    self._reused += 1
+                    break
+                stale.append(conn)
+            if picked is None:
+                self._opened += 1
+        for conn in stale:
+            with contextlib.suppress(OSError):
+                conn.close()
+        if picked is not None:
+            picked.timeout = timeout
+            if picked.sock is not None:
+                picked.sock.settimeout(timeout)
+            return picked, True
+        host, port, cert_file, cert_dir = key
+        return (
+            _NoDelayHTTPSConnection(
+                host,
+                port=port,
+                timeout=timeout,
+                context=self._ssl_context(cert_file, cert_dir),
+            ),
+            False,
+        )
+
+    def _checkin(self, key: tuple[str, int, str, str], conn: http.client.HTTPSConnection) -> None:
+        if conn.sock is None:
+            return
+        now = time.monotonic()
+        drop = False
+        with self._lock:
+            bucket = self._idle.setdefault(key, [])
+            if len(bucket) < self.max_per_host:
+                bucket.append((conn, now))
+            else:
+                drop = True
+        if drop:
+            with contextlib.suppress(OSError):
+                conn.close()
+
+    def open(self, request: urllib.request.Request, *, timeout: float):
+        parsed = urllib.parse.urlsplit(request.full_url)
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname or ""
+        proxies = urllib.request.getproxies()
+        if scheme != "https" or not host or (proxies.get("https") and not urllib.request.proxy_bypass(host)):
+            return urllib.request.build_opener(_RejectRedirects()).open(request, timeout=timeout)
+
+        port = parsed.port or 443
+        cert_file = os.environ.get("SSL_CERT_FILE", "")
+        cert_dir = os.environ.get("SSL_CERT_DIR", "")
+        key = (host, port, cert_file, cert_dir)
+        target = parsed.path or "/"
+        if parsed.query:
+            target = f"{target}?{parsed.query}"
+        method = request.get_method()
+        body = request.data
+        hdrs: dict[str, str] = {}
+        has_conn = False
+        has_host = False
+        for k, v in request.header_items():
+            lk = k.lower()
+            if lk == "connection":
+                has_conn = True
+            elif lk == "host":
+                has_host = True
+            hdrs[k] = v
+        if not has_conn:
+            hdrs["Connection"] = "keep-alive"
+        if not has_host and parsed.netloc:
+            hdrs["Host"] = parsed.netloc
+        if body is None and method in ("POST", "PUT"):
+            body = b""
+        replayable = body is None or isinstance(body, (bytes, bytearray, memoryview, _ChunkedView))
+
+        while True:
+            conn, reused = self._checkout(key, timeout)
+            try:
+                conn.request(method, target, body=body, headers=hdrs)
+                response = conn.getresponse()
+            except _R2_STALE_CONN_ERRORS:
+                with contextlib.suppress(OSError):
+                    conn.close()
+                if reused and replayable:
+                    continue
+                raise
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    conn.close()
+                raise
+
+            if response.status >= 300:
+                err_body = b""
+                try:
+                    err_body = response.read()
+                finally:
+                    reusable = (
+                        (not response.will_close)
+                        and response.isclosed()
+                        and conn.sock is not None
+                    )
+                    if reusable:
+                        self._checkin(key, conn)
+                    else:
+                        with contextlib.suppress(OSError):
+                            conn.close()
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    response.status,
+                    response.reason or "",
+                    response.headers,
+                    io.BytesIO(err_body),
+                )
+            return _PooledR2Response(self, key, conn, response)
+
+
+_R2_POOL = _R2ConnectionPool(max_per_host=16)
+
+
 def _open_signed_request(request: urllib.request.Request, *, timeout: float):
-    return urllib.request.build_opener(_RejectRedirects()).open(request, timeout=timeout)
+    return _R2_POOL.open(request, timeout=timeout)
 
 
 _UPLOAD_CHUNK = 1 << 20
@@ -115,7 +358,34 @@ class _DmgPutTiming:
                   f"slowest_completed_chunk={self.slowest:.3f}s", file=sys.stderr, flush=True)
 
 
-def _stream_body(request: urllib.request.Request, body: bytes,
+class _ChunkedView:
+    """Re-iterable zero-copy memoryview slicer for streaming PUT bodies over pooled keep-alive sockets."""
+
+    def __init__(self, view: memoryview, chunk_size: int) -> None:
+        self._view = view
+        self._chunk_size = chunk_size
+
+    def __iter__(self):
+        view = self._view
+        step = self._chunk_size
+        for offset in range(0, len(view), step):
+            yield view[offset:offset + step]
+
+
+def _sha256_and_md5(data: memoryview | bytes) -> tuple[str, str]:
+    """Compute SHA-256 and MD5 in a single L2/L3 cache-resident pass (256 KiB stripes)."""
+    sha = hashlib.sha256()
+    md5 = hashlib.md5()
+    view = memoryview(data)
+    step = 256 * 1024
+    for offset in range(0, len(view), step):
+        stripe = view[offset:offset + step]
+        sha.update(stripe)
+        md5.update(stripe)
+    return sha.hexdigest(), md5.hexdigest()
+
+
+def _stream_body(request: urllib.request.Request, body: bytes | memoryview,
                  timing: _DmgPutTiming | None = None) -> urllib.request.Request:
     """Send a PUT body in 1 MiB pieces, so the socket timeout bounds each idle
     gap, not the whole transfer. Since Python 3.5 a socket timeout bounds one
@@ -124,11 +394,11 @@ def _stream_body(request: urllib.request.Request, body: bytes,
     attempt with "The write operation timed out" (run 41814490749), while small
     appcasts passed. The signature covers the body's SHA-256, not its framing."""
     view = memoryview(body)
-    chunks = (view[offset:offset + _UPLOAD_CHUNK] for offset in range(0, len(view), _UPLOAD_CHUNK))
+    chunks = _ChunkedView(view, _UPLOAD_CHUNK)
     request.data = timing.sending(chunks) if timing else chunks
     # Set after data: assigning data drops a Content-Length header. Without it
     # urllib would send an iterable body chunked, which R2's PUT refuses.
-    request.add_unredirected_header("Content-Length", str(len(body)))
+    request.add_unredirected_header("Content-Length", str(len(view)))
     return request
 
 
@@ -435,87 +705,104 @@ def main() -> int:
         content_type, encoding = mimetypes.guess_type(args.file)
         # Keep compressed bytes opaque unless the caller supplies the archive type.
         args.content_type = content_type if content_type and not encoding else "application/octet-stream"
-    with open(args.file, "rb") as file:
-        body = file.read()
-    body_digest = hashlib.sha256(body).hexdigest()
-
-    if args.dry_run_json:
-        request = _build_signed_request(
-            args,
-            body,
-            amz_date,
-            extra_headers={"if-none-match": "*"} if args.write_once else None,
-            body_digest=body_digest,
-        )
-        print(
-            json.dumps(
-                {
-                    "method": request.get_method(),
-                    "url": request.full_url,
-                    "headers": dict(request.header_items()),
-                    "body_sha256": body_digest,
-                    "write_once": args.write_once,
-                },
-                sort_keys=True,
-            )
-        )
-        return 0
-
-    if args.replace_sha256:
-        conflict_code = args.conflict_exit_code if args.conflict_exit_code is not None else 1
-        try:
-            etag = _etag_of_planned_object(args, amz_date=amz_date)
-            request = _stream_body(
-                _build_signed_request(args, body, amz_date, extra_headers={"if-match": etag},
-                                      body_digest=body_digest), body
-            )
-            with _open_signed_request(request, timeout=_upload_idle_seconds()) as response:
-                response.read()
-                print(f"Replaced s3://{args.bucket}/{args.key} (ETag {etag}, {response.status})")
-                return 0
-        except ReplaceConflict as error:
-            sys.stderr.write(f"not written: {error}\n")
-            return conflict_code
-        except urllib.error.HTTPError as error:
-            if error.code == 412:
-                sys.stderr.write(f"not written: s3://{args.bucket}/{args.key} changed before the write (HTTP 412)\n")
-                return conflict_code
-            sys.stderr.write(f"R2 upload failed: HTTP {error.code} {error.reason}\n")
-            return 1
-        except (OSError, RuntimeError, DownloadDeadline) as error:
-            sys.stderr.write(f"R2 upload failed: {error}\n")
-            return 1
-
-    name = os.path.basename(args.key)
-    trace = args.write_once and name.startswith("cmux-nightly-next-macos-") and name.endswith(".dmg")
-    # A transfer that stalls or drops (a write timeout, a reset, a 5xx) is
-    # retried: one stalled PUT failed the whole cmux-tui tree publication
-    # (run 40629788539, "The write operation timed out"). Each attempt signs
-    # afresh. A write-once retry first reads the object back, so a PUT that
-    # landed before its response was lost reads as already present.
-    attempts = max(1, int(os.environ.get("CMUX_R2_UPLOAD_ATTEMPTS", "4")))
-    retry_delay = float(os.environ.get("CMUX_R2_UPLOAD_RETRY_DELAY", "5"))
-    for attempt in range(1, attempts + 1):
-        if attempt > 1 and not os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE"):
-            amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        try:
-            timing = _DmgPutTiming() if trace else None
+    with contextlib.ExitStack() as stack:
+        file = stack.enter_context(open(args.file, "rb"))
+        st = os.fstat(file.fileno())
+        mm: mmap.mmap | None = None
+        if stat.S_ISREG(st.st_mode) and st.st_size > 0:
             try:
-                return _proved(args, _upload_once(args, body, amz_date, body_digest, timing), body_digest, len(body))
-            finally:
-                if timing:
-                    timing.report(args.key, attempt, len(body))
-        except (urllib.error.HTTPError, OSError, http.client.HTTPException, DownloadDeadline) as error:
-            if attempt == attempts or not _transient(error):
-                return _proved(args, _report_upload_error(args, error, amz_date, body_digest), body_digest, len(body))
-            sys.stderr.write(
-                f"R2 upload of s3://{args.bucket}/{args.key} attempt {attempt} of {attempts} failed "
-                f"({error}); retrying in {retry_delay * attempt:g}s\n"
+                mm = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
+            except (OSError, ValueError):
+                mm = None
+        if mm is not None:
+            def _close_mm(m: mmap.mmap) -> None:
+                with contextlib.suppress(BufferError):
+                    m.close()
+
+            stack.callback(_close_mm, mm)
+            body: bytes | memoryview = memoryview(mm)
+            stack.callback(lambda v=body: v.release())
+        else:
+            body = file.read()
+        body_digest = hashlib.sha256(body).hexdigest()
+
+        if args.dry_run_json:
+            request = _build_signed_request(
+                args,
+                body,
+                amz_date,
+                extra_headers={"if-none-match": "*"} if args.write_once else None,
+                body_digest=body_digest,
             )
-            time.sleep(retry_delay * attempt)
-        except RuntimeError as error:
-            return _report_upload_error(args, error, amz_date, body_digest)
-    return 1
+            print(
+                json.dumps(
+                    {
+                        "method": request.get_method(),
+                        "url": request.full_url,
+                        "headers": dict(request.header_items()),
+                        "body_sha256": body_digest,
+                        "write_once": args.write_once,
+                    },
+                    sort_keys=True,
+                )
+            )
+            return 0
+
+        if args.replace_sha256:
+            conflict_code = args.conflict_exit_code if args.conflict_exit_code is not None else 1
+            try:
+                etag = _etag_of_planned_object(args, amz_date=amz_date)
+                request = _stream_body(
+                    _build_signed_request(args, body, amz_date, extra_headers={"if-match": etag},
+                                          body_digest=body_digest), body
+                )
+                with _open_signed_request(request, timeout=_upload_idle_seconds()) as response:
+                    response.read()
+                    print(f"Replaced s3://{args.bucket}/{args.key} (ETag {etag}, {response.status})")
+                    return 0
+            except ReplaceConflict as error:
+                sys.stderr.write(f"not written: {error}\n")
+                return conflict_code
+            except urllib.error.HTTPError as error:
+                if error.code == 412:
+                    sys.stderr.write(f"not written: s3://{args.bucket}/{args.key} changed before the write (HTTP 412)\n")
+                    return conflict_code
+                sys.stderr.write(f"R2 upload failed: HTTP {error.code} {error.reason}\n")
+                return 1
+            except (OSError, RuntimeError, DownloadDeadline) as error:
+                sys.stderr.write(f"R2 upload failed: {error}\n")
+                return 1
+
+        name = os.path.basename(args.key)
+        trace = args.write_once and name.startswith("cmux-nightly-next-macos-") and name.endswith(".dmg")
+        # A transfer that stalls or drops (a write timeout, a reset, a 5xx) is
+        # retried: one stalled PUT failed the whole cmux-tui tree publication
+        # (run 40629788539, "The write operation timed out"). Each attempt signs
+        # afresh. A write-once retry first reads the object back, so a PUT that
+        # landed before its response was lost reads as already present.
+        attempts = max(1, int(os.environ.get("CMUX_R2_UPLOAD_ATTEMPTS", "4")))
+        retry_delay = float(os.environ.get("CMUX_R2_UPLOAD_RETRY_DELAY", "5"))
+        for attempt in range(1, attempts + 1):
+            if attempt > 1 and not os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE"):
+                amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            try:
+                timing = _DmgPutTiming() if trace else None
+                try:
+                    return _proved(args, _upload_once(args, body, amz_date, body_digest, timing), body_digest, len(body))
+                finally:
+                    if timing:
+                        timing.report(args.key, attempt, len(body))
+            except (urllib.error.HTTPError, OSError, http.client.HTTPException, DownloadDeadline) as error:
+                if attempt == attempts or not _transient(error):
+                    return _proved(args, _report_upload_error(args, error, amz_date, body_digest), body_digest, len(body))
+                sys.stderr.write(
+                    f"R2 upload of s3://{args.bucket}/{args.key} attempt {attempt} of {attempts} failed "
+                    f"({error}); retrying in {retry_delay * attempt:g}s\n"
+                )
+                time.sleep(retry_delay * attempt)
+            except RuntimeError as error:
+                return _report_upload_error(args, error, amz_date, body_digest)
+        return 1
 
 
 def _proved(args: argparse.Namespace, code: int, body_digest: str, size: int) -> int:
@@ -884,7 +1171,7 @@ def _upload_multipart(
 
     def upload_part(part_number: int, start: int, end: int) -> tuple[int, str]:
         part_slice = view[start:end]
-        part_digest = hashlib.sha256(part_slice).hexdigest()
+        part_digest, part_md5 = _sha256_and_md5(part_slice)
         for p_attempt in range(1, part_attempts + 1):
             if cancel_event.is_set():
                 raise RuntimeError("multipart upload cancelled")
@@ -910,7 +1197,7 @@ def _upload_multipart(
                     etag = resp.headers.get("ETag")
                 if not etag:
                     raise RuntimeError(f"R2 UploadPart {part_number} returned no ETag for {args.key}")
-                if etag.strip('"').lower() != hashlib.md5(part_slice).hexdigest():
+                if etag.strip('"').lower() != part_md5:
                     unmatched.add(part_number)
                 if timing:
                     elapsed = time.monotonic() - part_started

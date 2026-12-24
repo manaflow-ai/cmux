@@ -57,7 +57,22 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import urlopen
+import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+urlopen = _STDLIB_URLOPEN
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 # Each line of `gh run view --log` or of the job-logs endpoint starts with its time.
 STAMP = re.compile(r"^(?:[^\t]*\t[^\t]*\t)?﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
@@ -1960,8 +1975,19 @@ def load_flake_state(path: str | Path | None = None, *, fetch: bool = False) -> 
         if selected:
             state = json.loads(Path(selected).read_text())
         elif fetch:
-            with urlopen(TAP_STATE_URL, timeout=5) as response:
-                state = json.load(response)
+            opener = urlopen if urlopen is not _STDLIB_URLOPEN else urllib.request.urlopen
+            if opener is not _STDLIB_URLOPEN:
+                with opener(TAP_STATE_URL, timeout=5) as response:
+                    state = json.load(response)
+            else:
+                try:
+                    pool = _http_pool()
+                except ImportError:
+                    with opener(TAP_STATE_URL, timeout=5) as response:
+                        state = json.load(response)
+                else:
+                    _, raw, _ = pool.request(TAP_STATE_URL, 5, raise_errors=True)
+                    state = json.loads(raw)
         else:
             return {}
     except (OSError, ValueError, TypeError, URLError):

@@ -33,7 +33,10 @@ import time
 import urllib.parse
 import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import deadline_http  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -578,8 +581,8 @@ def asc_newest_build(app_id: str, token: str) -> dict:
         "fields[builds]": "version,uploadedDate,processingState,betaBuildLocalizations"})
     req = urllib.request.Request(f"https://api.appstoreconnect.apple.com/v1/builds?{query}",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.load(resp)
+    _, raw, _ = _HTTP_POOL.request(req, 60.0, follow_redirects=True, raise_errors=True)
+    return json.loads(raw)
 
 
 # ---- commands ----

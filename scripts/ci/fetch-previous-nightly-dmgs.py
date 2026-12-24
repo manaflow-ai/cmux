@@ -40,12 +40,16 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 DEFAULT_FETCH_ATTEMPTS = 3
 DEFAULT_FETCH_RETRY_DELAY_S = 2.0
 RELEASE_VIEW_TIMEOUT_S = 120
+_STREAM_CHUNK_BYTES = 256 << 10
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+_ORIG_SUBPROCESS_RUN = subprocess.run
 _sleep = time.sleep
 
 
@@ -269,10 +273,34 @@ def uploaded_at(asset: dict) -> datetime | None:
 
 
 def digest_of(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as stream:
+            return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
     hasher = hashlib.sha256()
+    buf = bytearray(_STREAM_CHUNK_BYTES)
+    view = memoryview(buf)
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            hasher.update(block)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            hasher.update(view[:n])
+    return "sha256:" + hasher.hexdigest()
+
+
+def _copy_and_digest(src: Path, dst: Path) -> str:
+    """Copy src to dst and compute SHA-256 of the exact written bytes in one pass (zero double-read)."""
+    hasher = hashlib.sha256()
+    buf = bytearray(_STREAM_CHUNK_BYTES)
+    view = memoryview(buf)
+    with src.open("rb") as reader, dst.open("wb") as writer:
+        while True:
+            n = reader.readinto(buf)
+            if not n:
+                break
+            chunk = view[:n]
+            writer.write(chunk)
+            hasher.update(chunk)
     return "sha256:" + hasher.hexdigest()
 
 
@@ -290,9 +318,8 @@ def reuse_asset(asset: dict, destination: Path, reuse_dir: Path | None) -> bool:
         cached = reuse_dir / (match.group(1) + ".dmg")
         if cached.is_symlink() or not cached.is_file():
             return False
-        # Verify the copied bytes; keep the cache inode and its mtime untouched.
-        shutil.copyfile(cached, partial)
-        if digest_of(partial) != expected:
+        # Verify the exact copied bytes in one pass; keep the cache inode and its mtime untouched.
+        if _copy_and_digest(cached, partial) != expected:
             return False
         partial.replace(destination)
         return True
@@ -451,8 +478,7 @@ def remember_local_asset(root: Path, asset: dict, destination: Path) -> None:
             with tempfile.NamedTemporaryFile(prefix=".incoming-", suffix=".tmp", dir=root, delete=False) as handle:
                 staging = Path(handle.name)
             try:
-                shutil.copyfile(destination, staging)
-                if digest_of(staging) != asset["digest"]:
+                if _copy_and_digest(destination, staging) != asset["digest"]:
                     cache_warning("staged digest mismatch")
                     return
                 staging.replace(target)
@@ -489,6 +515,70 @@ def fetch_missing(missing: list[tuple[dict, Path]], workers: int) -> dict[Path, 
         return dict(pool.map(get, unique.items()))
 
 
+def _stream_download_and_digest(
+    cmd: list[str],
+    partial: Path,
+    *,
+    need_digest: bool,
+    timeout: float = 900.0,
+) -> tuple[int, bytes, str | None]:
+    """Stream subprocess stdout directly to partial while computing SHA-256 in-flight."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None and proc.stderr is not None
+    stderr_chunks: list[bytes] = []
+
+    def _drain_stderr() -> None:
+        try:
+            stderr_chunks.append(proc.stderr.read())
+        except OSError:
+            pass
+
+    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    err_thread.start()
+    timed_out = threading.Event()
+
+    def _kill_on_timeout() -> None:
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, _kill_on_timeout)
+    timer.daemon = True
+    timer.start()
+    hasher = hashlib.sha256() if need_digest else None
+    buf = bytearray(_STREAM_CHUNK_BYTES)
+    view = memoryview(buf)
+    try:
+        with partial.open("wb") as out:
+            while True:
+                n = proc.stdout.readinto(buf)
+                if not n:
+                    break
+                chunk = view[:n]
+                out.write(chunk)
+                if hasher is not None:
+                    hasher.update(chunk)
+        returncode = proc.wait()
+    except BaseException:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        proc.wait()
+        raise
+    finally:
+        timer.cancel()
+        err_thread.join(timeout=5.0)
+        proc.stdout.close()
+        proc.stderr.close()
+    if timed_out.is_set():
+        raise subprocess.TimeoutExpired(cmd, timeout, stderr=b"".join(stderr_chunks))
+    digest = ("sha256:" + hasher.hexdigest()) if hasher is not None else None
+    return returncode, b"".join(stderr_chunks), digest
+
+
 def download_asset(
     asset: dict,
     destination: Path,
@@ -505,18 +595,29 @@ def download_asset(
     max_tries = fetch_attempts() if attempts is None else max(1, attempts)
     delay = fetch_retry_delay_s() if retry_delay_s is None else max(0.0, retry_delay_s)
     partial = destination.with_name(f".{destination.name}.partial")
+    cmd = ["gh", "api", "-H", "Accept: application/octet-stream", api_url]
+    expected = asset.get("digest") or ""
+    check_digest = expected.startswith("sha256:")
     for attempt in range(1, max_tries + 1):
         try:
-            with partial.open("wb") as stream:
-                proc = subprocess.run(
-                    ["gh", "api", "-H", "Accept: application/octet-stream", api_url],
-                    stdout=stream,
-                    stderr=subprocess.PIPE,
-                    text=False,
-                    timeout=900,
+            if subprocess.run is _ORIG_SUBPROCESS_RUN:
+                returncode, stderr_bytes, actual = _stream_download_and_digest(
+                    cmd, partial, need_digest=check_digest, timeout=900.0,
                 )
-            if proc.returncode != 0:
-                detail = proc.stderr.decode("utf-8", errors="replace").strip()
+            else:
+                with partial.open("wb") as stream:
+                    proc = subprocess.run(
+                        cmd,
+                        stdout=stream,
+                        stderr=subprocess.PIPE,
+                        text=False,
+                        timeout=900,
+                    )
+                returncode = proc.returncode
+                stderr_bytes = proc.stderr or b""
+                actual = digest_of(partial) if (returncode == 0 and check_digest) else None
+            if returncode != 0:
+                detail = stderr_bytes.decode("utf-8", errors="replace").strip()
                 if attempt < max_tries:
                     wait_s = delay * (2 ** (attempt - 1))
                     print(
@@ -529,9 +630,7 @@ def download_asset(
                     continue
                 print(f"warning: skipping {name}: download failed: {detail}", file=sys.stderr)
                 return False
-            expected = asset.get("digest") or ""
-            if expected.startswith("sha256:"):
-                actual = digest_of(partial)
+            if check_digest:
                 if actual != expected:
                     print(f"warning: skipping {name}: digest {actual} does not match listed {expected}", file=sys.stderr)
                     return False

@@ -34,10 +34,16 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
+
 REPO = "manaflow-ai/cmux"
 MANIFEST = ".cmux-test-products.json"
 TRIPLE = "arm64-apple-macosx"
 MACHO_MAGIC = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 
 def log(msg: str) -> None:
@@ -54,8 +60,8 @@ def read_check(controller: str, sha: str, package: str, pr: int, wait: int) -> d
             query["pr"] = str(pr)
         url = f"{controller}/compile-checks/v1/{sha}?{urllib.parse.urlencode(query)}"
         try:
-            with urllib.request.urlopen(url, timeout=min(left, 600) + 60) as resp:
-                rec = json.load(resp)
+            _, body, _ = _HTTP_POOL.request(url, min(left, 600) + 60, follow_redirects=True, raise_errors=True)
+            rec = json.loads(body)
         except urllib.error.HTTPError as e:
             if e.code == 429 and time.monotonic() < deadline:
                 time.sleep(10)
@@ -70,12 +76,16 @@ def read_check(controller: str, sha: str, package: str, pr: int, wait: int) -> d
 
 def fetch_client(controller: str, root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(f"{controller}/v1/client/manifest", timeout=30) as resp:
-        files = json.load(resp)["files"]
+    _, manifest_body, _ = _HTTP_POOL.request(
+        f"{controller}/v1/client/manifest", 30.0, follow_redirects=True, raise_errors=True
+    )
+    files = json.loads(manifest_body)["files"]
     for name, digest in files.items():
         if "/" in name or name.startswith("."):
             raise SystemExit(f"fleet-test-products: bad client file name {name!r}")
-        data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+        _, data, _ = _HTTP_POOL.request(
+            f"{controller}/v1/client/files/{name}", 30.0, follow_redirects=True, raise_errors=True
+        )
         if hashlib.sha256(data).hexdigest() != digest:
             raise SystemExit(f"fleet-test-products: client {name}: sha256 mismatch")
         (root / name).write_bytes(data)
@@ -115,21 +125,35 @@ def alias_for(src_root: str, checkout: Path) -> str:
 def relocate(root: Path, old: bytes, new: bytes) -> tuple[int, list[Path]]:
     """Replace old by new in every regular file under root; return the count and the Mach-O files edited."""
     edited, machos = 0, []
-    for dirpath, _dirs, files in os.walk(root):
-        for f in files:
-            p = Path(dirpath, f)
-            if p.is_symlink() or not p.is_file():
-                continue
-            data = p.read_bytes()
-            if old not in data:
-                continue
-            mode = p.stat().st_mode
-            p.chmod(mode | 0o200)
-            p.write_bytes(data.replace(old, new))
-            p.chmod(mode)
-            edited += 1
-            if data[:4] in MACHO_MAGIC:
-                machos.append(p)
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                        continue
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    path_str = entry.path
+                    with open(path_str, "rb") as fh:
+                        data = fh.read()
+                    if old not in data:
+                        continue
+                    mode = entry.stat(follow_symlinks=False).st_mode
+                    needs_chmod = not (mode & 0o200)
+                    if needs_chmod:
+                        os.chmod(path_str, mode | 0o200)
+                    with open(path_str, "wb") as fh:
+                        fh.write(data.replace(old, new))
+                    if needs_chmod:
+                        os.chmod(path_str, mode)
+                    edited += 1
+                    if data[:4] in MACHO_MAGIC:
+                        machos.append(Path(path_str))
+        except OSError:
+            continue
     return edited, machos
 
 

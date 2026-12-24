@@ -46,6 +46,8 @@ CONNECTIONS = 16
 ATTEMPTS = 4
 REQUEST_TIMEOUT_SECONDS = 60
 DEADLINE_SECONDS = 360
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=CONNECTIONS)
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
 AGGREGATE_MEMBERS = {"app-host-products.tar.gz"}
 PRODUCTS = {
     "app-host": ("app-host-products.tar.gz", "app-host-products"),
@@ -110,27 +112,35 @@ def _api_request(path, token):
 
 
 def artifact_metadata(repository, artifact_id, token=None):
-    opener = urllib.request.build_opener(_NoRedirect)
     path = f"repos/{_repository(repository)}/actions/artifacts/{_positive(artifact_id, 'artifact id')}"
-    with opener.open(_api_request(path, _token(token)), timeout=30) as response:
-        raw = response.read(1024 * 1024 + 1)
-    if len(raw) > 1024 * 1024:
-        raise TransportError("artifact metadata exceeds limit")
+    try:
+        _, raw, _ = _HTTP_POOL.request(
+            _api_request(path, _token(token)),
+            30.0,
+            follow_redirects=False,
+            max_bytes=1024 * 1024,
+            raise_errors=True,
+        )
+    except deadline_http.AnswerTooLarge as error:
+        raise TransportError("artifact metadata exceeds limit") from error
     return json.loads(raw)
 
 
 def blob_url(repository, artifact_id, token=None):
     """Resolve the signed blob URL the canonical download would also read."""
-    opener = urllib.request.build_opener(_NoRedirect)
     path = f"repos/{_repository(repository)}/actions/artifacts/{_positive(artifact_id, 'artifact id')}/zip"
-    try:
-        with opener.open(_api_request(path, _token(token)), timeout=30):
-            raise TransportError("artifact download did not redirect")
-    except urllib.error.HTTPError as error:
-        location = error.headers.get("Location", "") if error.code in (301, 302, 303, 307, 308) else ""
-        error.close()
-        if not location:
-            raise TransportError(f"artifact redirect unavailable (HTTP {error.code})") from None
+    status, _, headers = _HTTP_POOL.request(
+        _api_request(path, _token(token)),
+        30.0,
+        follow_redirects=False,
+    )
+    if status not in (301, 302, 303, 307, 308):
+        if status >= 400:
+            raise TransportError(f"artifact redirect unavailable (HTTP {status})")
+        raise TransportError("artifact download did not redirect")
+    location = headers.get("location", "")
+    if not location:
+        raise TransportError(f"artifact redirect unavailable (HTTP {status})")
     parsed = urlsplit(location)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise TransportError("artifact redirect is not a plain https URL")
@@ -143,7 +153,7 @@ def _fetch_range(url, start, end, fd, deadline):
     # Each wait ends after REQUEST_TIMEOUT_SECONDS of silence, as urlopen's timeout did, and the whole range by the
     # download's DEADLINE (monotonic), mid-body too. raise_errors keeps the HTTPError the worker retries a 403 on.
     left = max(deadline - time.monotonic(), 0.0)
-    with deadline_http.stream(request, left, stall=REQUEST_TIMEOUT_SECONDS, raise_errors=True) as response:
+    with _HTTP_POOL.stream(request, left, stall=REQUEST_TIMEOUT_SECONDS, raise_errors=True) as response:
         if response.status != 206:
             raise TransportError(f"range request returned HTTP {response.status}")
         content_range = response.headers.get("Content-Range", "")
@@ -245,10 +255,18 @@ def download_zip(repository, artifact_id, target, size, token=None, **options):
 
 
 def sha256_file(path):
+    if _HAS_FILE_DIGEST:
+        with open(path, "rb") as source:
+            return hashlib.file_digest(source, "sha256").hexdigest()
     digest = hashlib.sha256()
+    buf = bytearray(4 * 1024 * 1024)
+    view = memoryview(buf)
     with open(path, "rb") as source:
-        for block in iter(lambda: source.read(4 * 1024 * 1024), b""):
-            digest.update(block)
+        while True:
+            n = source.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
     return digest.hexdigest()
 
 

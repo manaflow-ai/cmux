@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import os
 import re
 import shutil
+import stat
 from pathlib import Path
 
 # Xcode's compilation cache is LLVM's UnifiedOnDiskCache. Each CAS directory
@@ -33,13 +35,29 @@ def display_path(path: Path) -> str:
 
 def allocated_kib(path: Path) -> int:
     """Return the allocated size of a tree in KiB, like `du -sk`."""
-    total_bytes = 0
-    for entry in [path, *path.rglob("*")]:
+    root_str = os.fspath(path)
+    try:
+        root_info = os.lstat(root_str)
+    except OSError:
+        return 0
+    total_bytes = getattr(root_info, "st_blocks", 0) * 512
+    if not stat.S_ISDIR(root_info.st_mode):
+        return total_bytes // 1024
+    stack = [root_str]
+    while stack:
+        current = stack.pop()
         try:
-            info = entry.lstat()
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    total_bytes += getattr(info, "st_blocks", 0) * 512
+                    if stat.S_ISDIR(info.st_mode):
+                        stack.append(entry.path)
         except OSError:
             continue
-        total_bytes += getattr(info, "st_blocks", 0) * 512
     return total_bytes // 1024
 
 
@@ -51,11 +69,12 @@ def split_generations(cas_dir: Path) -> tuple[list[Path], list[Path]]:
     Raises OSError when the directory cannot be listed.
     """
     chains: dict[int, list[tuple[int, Path]]] = {}
-    for child in cas_dir.iterdir():
-        match = GENERATION_PATTERN.match(child.name)
-        if match is None or child.is_symlink() or not child.is_dir():
-            continue
-        chains.setdefault(int(match.group(1)), []).append((int(match.group(2)), child))
+    with os.scandir(cas_dir) as entries:
+        for entry in entries:
+            match = GENERATION_PATTERN.match(entry.name)
+            if match is None or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+            chains.setdefault(int(match.group(1)), []).append((int(match.group(2)), Path(entry.path)))
     live: list[Path] = []
     stale: list[Path] = []
     for chain in chains.values():

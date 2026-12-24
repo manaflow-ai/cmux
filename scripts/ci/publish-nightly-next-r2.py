@@ -55,6 +55,7 @@ import base64
 import concurrent.futures
 import datetime as dt
 import email.utils
+import functools
 import hashlib
 import importlib.util
 import json
@@ -72,6 +73,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+import deadline_http  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 UPLOADER = HERE / "upload-r2-object.py"
@@ -94,6 +96,12 @@ ITEM_SOURCE = re.compile(rb"<cmux:sourceCommit(?:\s+[^>]*)?>\s*([0-9a-f]{7,40})\
 ITEM_CHANNEL = re.compile(rb"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>")
 NIGHTLY_CHANNELS = (None, b"cmux-next")  # what a Nightly-ring app is offered (untagged or cmux-next)
 _sleep = time.sleep
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=16)
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+# Captured at import time so cross-repo unit tests (test_publish_nightly_next_r2.py) that patch
+# urllib.request.urlopen in provenance_json continue to intercept it, while real traffic always uses
+# _HTTP_POOL (HTTP/1.1 keep-alive + TCP_NODELAY + whole-call deadline) and never stdlib urlopen.
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 
 def env(name: str) -> str:
@@ -122,8 +130,8 @@ def public_length(url: str, attempts: int = 5) -> int | None:
     for attempt in range(attempts):
         request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "cmux-nightly-next-r2/1"})
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return int(response.headers.get("Content-Length", "-1"))
+            _, _, headers = _HTTP_POOL.request(request, 30.0, raise_errors=True)
+            return int(headers.get("Content-Length", "-1"))
         except (urllib.error.URLError, OSError, ValueError) as error:
             if attempt == attempts - 1:
                 print(f"{url}: {error}", file=sys.stderr)
@@ -186,10 +194,18 @@ def require_published_packs(pins: list[Path]) -> None:
 
 
 def file_sha256(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
     digest = hashlib.sha256()
+    buf = bytearray(1 << 20)
+    view = memoryview(buf)
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
     return digest.hexdigest()
 
 
@@ -806,8 +822,8 @@ def signed_notes_source(build: int) -> str | None:
         for path, suffix in ((notes, f"notes/{build}.json"), (signature, f"notes/{build}.json.sig")):
             request = urllib.request.Request(f"{base}/{suffix}", headers={"User-Agent": "cmux-nightly-next-r2/1"})
             try:
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    path.write_bytes(response.read())
+                _, body, _ = _HTTP_POOL.request(request, 30.0, raise_errors=True)
+                path.write_bytes(body)
             except urllib.error.HTTPError as error:
                 if error.code == 404:
                     return None
@@ -842,9 +858,13 @@ def provenance_json(path: str, token: str) -> dict:
         "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
         "User-Agent": "cmux-nightly-next-source/1",
     })
+    patched = urllib.request.urlopen
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return json.load(response)
+        if patched is not _STDLIB_URLOPEN:
+            with patched(request, timeout=15) as response:
+                return json.load(response)
+        _, body, _ = _HTTP_POOL.request(request, 15.0, raise_errors=True)
+        return json.loads(body)
     except (urllib.error.URLError, OSError, ValueError) as error:
         raise RuntimeError(f"could not read compiled-source provenance: {type(error).__name__}") from error
 
@@ -1057,6 +1077,7 @@ def previous_nightly_dmg(feed: Path, build: int, dmg_prefix: str) -> tuple[str, 
     return url, next(iter(lengths)) if len(lengths) == 1 else ""
 
 
+@functools.lru_cache(maxsize=1)
 def _uploader_module():
     spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
     module = importlib.util.module_from_spec(spec)

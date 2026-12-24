@@ -14,6 +14,7 @@ import io
 import os
 import struct
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
+
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -1303,7 +1306,7 @@ python3() {
             return {}
 
         err = io.StringIO()
-        with mock.patch.object(u, "api", api), contextlib.redirect_stderr(err), mock.patch.object(u.time, "sleep"):
+        with mock.patch.object(u, "api", api), contextlib.redirect_stderr(err), own_sleep(u):
             self.assertTrue(u.post_status("failure", "x", "o/r", "a" * 40, ["spent", "pool"]))
             self.assertEqual(calls, ["spent", "pool"])
             self.assertIn("API rate limit exceeded", err.getvalue())  # the refusal's own words, not only "Forbidden"
@@ -1328,7 +1331,7 @@ python3() {
 
         err = io.StringIO()
         with mock.patch.object(u, "api", api), contextlib.redirect_stderr(err), \
-                mock.patch.object(u.time, "sleep") as sleep, \
+                own_sleep(u) as sleep, \
                 mock.patch.dict(os.environ, {"TOKEN_NAMES": "CI_POOL_TOKEN_1 CI_POOL_TOKEN_2 github.token"}):
             self.assertTrue(u.post_status("failure", "x", "o/r", "a" * 40, ["dead1", "dead2", "job"]))
         self.assertEqual(calls.count("dead1"), 1)
@@ -1343,7 +1346,7 @@ python3() {
             raise urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(b"{}"))
 
         with mock.patch.object(u, "api", api), contextlib.redirect_stderr(io.StringIO()), \
-                mock.patch.object(u.time, "sleep") as sleep:
+                own_sleep(u) as sleep:
             self.assertFalse(u.post_status("failure", "x", "o/r", "a" * 40, ["a", "b"]))
         sleep.assert_not_called()
 

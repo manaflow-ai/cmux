@@ -86,11 +86,18 @@ class _HashingWriter:
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def find_zstd() -> str:
@@ -107,7 +114,7 @@ def _sorted_tar_add(archive: tarfile.TarFile, root: Path, member: str) -> None:
     """Add `root / member` in deterministic sorted order without following symlinks."""
     target = root / member
     info = archive.gettarinfo(str(target), arcname=member)
-    if target.is_symlink() or not target.is_dir():
+    if not info.isdir():
         if info.isfile():
             with target.open("rb") as handle:
                 archive.addfile(info, handle)
