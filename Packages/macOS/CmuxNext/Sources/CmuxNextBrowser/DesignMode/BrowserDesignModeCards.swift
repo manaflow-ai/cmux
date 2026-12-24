@@ -14,6 +14,7 @@ public import Foundation
 /// ```
 public nonisolated struct BrowserDesignModeCards: Sendable {
     private static let leadingNumberRegex = try? NSRegularExpression(pattern: "^\\d+\\.\\s*")
+    private static let variationSelectorRegex = try? NSRegularExpression(pattern: #"data-testid="cmux-variation-(\d+)(-title)?""#)
     /// Per pick key the latest snapshot holds: its card id and what its card says that can change
     /// (the edits, the comment and the pin's number), so a change of any of them replaces the card.
     private var sent: [String: Sent] = [:]
@@ -193,8 +194,9 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
     private static func pickedVariation(_ selection: [String: Any], key: String) -> Int? {
         let selectors = [key] + ((selection["selectors"] as? [String]) ?? [])
         for selector in selectors {
-            guard let match = selector.firstMatch(of: /data-testid="cmux-variation-(\d+)(-title)?"/) else { continue }
-            return Int(match.1)
+            guard let match = Self.variationSelectorRegex?.firstMatch(in: selector, range: NSRange(selector.startIndex..., in: selector)),
+                  let numberRange = Range(match.range(at: 1), in: selector) else { continue }
+            return Int(selector[numberRange])
         }
         return nil
     }

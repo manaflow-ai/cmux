@@ -110,7 +110,7 @@ export function olderRoom(previous: OlderRoom | undefined, input: OlderRoomInput
 
 /// Whether a view this near the top of rows this short gives the room up (the shipped list's `giveRoomNearTop`).
 function givesRoom(input: OlderRoomInput): boolean {
-  if (!input.loadsOlder || input.viewHeight <= 0) return false;
+  if (!input.loadsOlder || input.loadsNewer || input.viewHeight <= 0) return false;
   if (input.content >= input.viewHeight * OLDER_KEEP_ROOM_VIEWPORTS) return false;
   return input.under < input.viewHeight * OLDER_LATE_VIEWPORTS;
 }
