@@ -228,6 +228,7 @@ struct AAMacScreenViewerGalleryTests {
                                      tokens: DeviceHubAccountToken { throw CancellationError() })
         let hub = DeviceHub(client: client, secrets: MemoryRelaySecretStore(), deviceName: "Gallery Mac")
         await hub.handle(.state(.connected))
+        await hub.caughtUp()
         return hub
     }
 
