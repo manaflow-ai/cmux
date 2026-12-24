@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextAgentPane
 public import CmuxNextDaemon
 import CmuxNextPages
 public import CmuxNextSettings
@@ -93,7 +92,7 @@ public final class WebUpdates {
     /// Activity (the root the app registered for its page id at launch, before this runs) and the
     /// viewers (`appResources`: the app's resources folder).
     static func registerBundledFolders(_ overlay: WebBundleOverlay, appResources: URL?) {
-        if let agentPane = AgentPaneView.bundledPage?.deletingLastPathComponent() {
+        if let agentPane = PageID.bundledRoot(for: PageDescriptor.agent.id) {
             overlay.register(bundled: agentPane, output: WebUpdateTree.agentPaneOutput)
         }
         if let activity = PageID.bundledRoot(for: "cmux.agent-activity") {
