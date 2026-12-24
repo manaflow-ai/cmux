@@ -2075,10 +2075,6 @@ path = "tests/test_ci_workflow_job_bounds.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_workflow_no_global_safe_directory.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_workflow_path_filter_parity.py"
 lane = "linux-guard"
 

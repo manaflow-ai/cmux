@@ -26,7 +26,18 @@ sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-GLOBAL_SAFE_DIRECTORY = re.compile(r"\bgit\s+config\b[^\n#]*--global\b[^\n#]*\bsafe\.directory\b")
+GIT_CONFIG_CMD = re.compile(r"\bgit\b.*\bconfig\b")
+GLOBAL_FLAG = re.compile(r"(?:^|\s)--global\b")
+SAFE_DIRECTORY_KEY = re.compile(r"\bsafe\.directory\b")
+
+
+def is_global_safe_directory_line(line: str) -> bool:
+    code = line.split("#", 1)[0]
+    return bool(
+        GIT_CONFIG_CMD.search(code)
+        and GLOBAL_FLAG.search(code)
+        and SAFE_DIRECTORY_KEY.search(code)
+    )
 
 
 def find_global_safe_directory_writes(workflow_dir: Path) -> list[str]:
@@ -44,10 +55,10 @@ def find_global_safe_directory_writes(workflow_dir: Path) -> list[str]:
                 if not isinstance(run, str) or "safe.directory" not in run:
                     continue
                 for line in run.splitlines():
-                    code = line.split("#", 1)[0]
-                    if GLOBAL_SAFE_DIRECTORY.search(code):
+                    if is_global_safe_directory_line(line):
                         label = step.get("name") or f"step[{idx}]"
-                        offenders.append(f"{path.relative_to(ROOT)} :: {job_name} :: {label}: {code.strip()}")
+                        code = line.split("#", 1)[0].strip()
+                        offenders.append(f"{path.relative_to(ROOT)} :: {job_name} :: {label}: {code}")
     return offenders
 
 
@@ -61,6 +72,14 @@ class WorkflowNoGlobalSafeDirectoryTest(unittest.TestCase):
             "instead of `git config --global ... safe.directory` to avoid ~/.gitconfig.lock contention:\n  "
             + "\n  ".join(offenders),
         )
+
+    def test_detector_is_order_independent_on_code_lines(self) -> None:
+        self.assertTrue(is_global_safe_directory_line("git config --global --add safe.directory '*'"))
+        self.assertTrue(is_global_safe_directory_line('git -C . config --global --add safe.directory "$GITHUB_WORKSPACE"'))
+        self.assertTrue(is_global_safe_directory_line("git config --add safe.directory '*' --global"))
+        self.assertFalse(is_global_safe_directory_line("# git config --global --add safe.directory '*'"))
+        self.assertFalse(is_global_safe_directory_line("export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'"))
+        self.assertFalse(is_global_safe_directory_line("git -c safe.directory='*' status"))
 
     def test_env_safe_directory_succeeds_even_when_global_gitconfig_lock_is_held(self) -> None:
         with tempfile.TemporaryDirectory(prefix="gitconfig-lock-test-") as tmp:
@@ -78,6 +97,7 @@ class WorkflowNoGlobalSafeDirectoryTest(unittest.TestCase):
                 env=base_env,
                 capture_output=True,
                 text=True,
+                timeout=30,
                 check=False,
             )
             self.assertEqual(contended.returncode, 255, contended.stderr)
@@ -95,6 +115,7 @@ class WorkflowNoGlobalSafeDirectoryTest(unittest.TestCase):
                     env=env,
                     capture_output=True,
                     text=True,
+                    timeout=30,
                     check=False,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
