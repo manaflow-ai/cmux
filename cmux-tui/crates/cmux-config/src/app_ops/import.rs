@@ -14,6 +14,7 @@
 //!   `editor` section over the imported one.
 //! - `import.editor_copy` `{imported, file}` answers `{writes: [{path, value}]}`:
 //!   the imported values of editor rows `file` leaves unset.
+//! - `import.classic_config` plans missing settings after Classic import consent.
 //! - `import.classic_preferences` `{done, file, sources}` answers `{edits,
 //!   done}`; `import.classic_preferences_pending` `{done}` answers `{pending,
 //!   keys, marker}`: whether one is left, the preference keys to read from each
@@ -47,6 +48,7 @@ pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {
         "import.editor_map" => editor_map(request),
         "import.editor_section" => editor_section(request),
         "import.editor_copy" => editor_copy(request),
+        "import.classic_config" => classic_config(request),
         "import.classic_preferences" => classic_preferences(request),
         "import.classic_preferences_pending" => classic_preferences_pending(request),
         "import.search_engine" => search_engine(request),
@@ -140,6 +142,21 @@ fn editor_section(request: &Value) -> Result<Value, OpError> {
 
 fn editor_copy(request: &Value) -> Result<Value, OpError> {
     Ok(writes(editor_import::copy_writes(value(request, "imported")?, value(request, "file")?)))
+}
+
+fn classic_config(request: &Value) -> Result<Value, OpError> {
+    let classic = value(request, "classic")?;
+    if !classic.is_object() {
+        return Err(OpError::Invalid("expected a Classic settings object".to_owned()));
+    }
+    let edits = crate::migrations::classic_config::additions(
+        classic,
+        value(request, "file")?,
+        request.get("terminal_points").and_then(Value::as_f64),
+        request.get("chrome_points").and_then(Value::as_f64),
+        request.get("magnification"),
+    );
+    Ok(writes(edits))
 }
 
 fn classic_preferences(request: &Value) -> Result<Value, OpError> {

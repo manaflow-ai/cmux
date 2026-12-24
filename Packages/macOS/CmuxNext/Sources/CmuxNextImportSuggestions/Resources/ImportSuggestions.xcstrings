@@ -13233,133 +13233,264 @@
         }
       }
     },
+    "classicImport.preview.settingsOnly" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings Only"
+          }
+        },
+        "de" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Einstellungen"
+          }
+        },
+        "fr" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réglages seuls"
+          }
+        },
+        "es" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo ajustes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅导入设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅匯入設定"
+          }
+        },
+        "ja" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定のみ"
+          }
+        },
+        "ko" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정만"
+          }
+        },
+        "it" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo impostazioni"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só ajustes"
+          }
+        },
+        "nb" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun innstillinger"
+          }
+        },
+        "da" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun indstillinger"
+          }
+        },
+        "pl" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tylko ustawienia"
+          }
+        },
+        "ru" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только настройки"
+          }
+        },
+        "uk" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лише параметри"
+          }
+        },
+        "tr" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnızca Ayarlar"
+          }
+        },
+        "vi" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ cài đặt"
+          }
+        },
+        "bs" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samo postavke"
+          }
+        },
+        "ar" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعدادات فقط"
+          }
+        },
+        "th" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เฉพาะการตั้งค่า"
+          }
+        },
+        "km" : {
+          "stringUnit": {
+            "state": "translated",
+            "value": "តែការកំណត់"
+          }
+        }
+      }
+    },
     "classicImport.preview.consentEffects" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your settings and shortcuts come over too."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add missing settings like your theme, shortcuts and text size. Keep your current choices."
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deine Einstellungen und Tastenkürzel kommen ebenfalls mit."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fehlende Einstellungen wie Design, Tastenkürzel und Textgröße ergänzen. Deine Auswahl bleibt erhalten."
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vos réglages et vos raccourcis suivent aussi."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajoutez les réglages manquants, comme le thème, les raccourcis et la taille du texte. Vos choix actuels sont conservés."
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tus ajustes y atajos también vienen."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Añade los ajustes que faltan, como el tema, los atajos y el tamaño del texto. Se conservarán tus preferencias actuales."
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的设置和快捷键也会一起带来。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "补充缺失的主题、快捷键和文字大小等设置。保留你当前的选择。"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的設定和快速鍵也會一起帶來。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "補上缺少的佈景主題、快速鍵和文字大小等設定。保留你目前的選擇。"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定とショートカットも一緒に移ります。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "テーマ、ショートカット、文字サイズなど、未設定の項目を追加します。現在の設定は維持されます。"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "설정과 단축키도 함께 옮겨집니다."
+          "stringUnit": {
+            "state": "translated",
+            "value": "테마, 단축키, 텍스트 크기 등 누락된 설정을 추가합니다. 현재 설정은 유지됩니다."
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arrivano anche le tue impostazioni e scorciatoie."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiungi le impostazioni mancanti, come tema, abbreviazioni e dimensioni del testo. Le scelte attuali restano invariate."
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Seus ajustes e atalhos também vêm junto."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicione ajustes ausentes, como tema, atalhos e tamanho do texto. Suas escolhas atuais serão mantidas."
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Innstillingene og snarveiene dine blir også med."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til manglende innstillinger som tema, snarveier og tekststørrelse. Valgene dine beholdes."
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dine indstillinger og genveje kommer også med."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilføj manglende indstillinger som tema, genveje og tekststørrelse. Dine nuværende valg bevares."
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Przeniesione zostaną też ustawienia i skróty."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dodaj brakujące ustawienia, takie jak motyw, skróty i rozmiar tekstu. Obecne ustawienia zostaną zachowane."
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Настройки и сочетания клавиш тоже переносятся."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавьте недостающие настройки, например тему, сочетания клавиш и размер текста. Текущие настройки сохранятся."
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Налаштування та скорочення теж переносяться."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Додайте відсутні параметри, зокрема тему, клавіатурні скорочення та розмір тексту. Поточні параметри збережуться."
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ayarlarınız ve kısayollarınız da gelir."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tema, kısayollar ve metin boyutu gibi eksik ayarları ekleyin. Mevcut seçimleriniz korunur."
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cài đặt và phím tắt của bạn cũng được chuyển sang."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bổ sung các cài đặt còn thiếu như giao diện, phím tắt và cỡ chữ. Các lựa chọn hiện tại được giữ nguyên."
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prenose se i vaše postavke i prečice."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dodajte postavke koje nedostaju, poput teme, prečica i veličine teksta. Trenutni izbori ostaju sačuvani."
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تنتقل أيضًا إعداداتك واختصاراتك."
+          "stringUnit": {
+            "state": "translated",
+            "value": "أضف الإعدادات الناقصة مثل المظهر والاختصارات وحجم النص. ستبقى اختياراتك الحالية كما هي."
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "การตั้งค่าและคีย์ลัดของคุณจะย้ายมาด้วย"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มการตั้งค่าที่ยังขาดอยู่ เช่น ธีม ปุ่มลัด และขนาดข้อความ โดยคงตัวเลือกปัจจุบันไว้"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ការកំណត់ និងផ្លូវកាត់របស់អ្នកក៏ត្រូវនាំមកដែរ។"
+          "stringUnit": {
+            "state": "translated",
+            "value": "បន្ថែមការកំណត់ដែលខ្វះ ដូចជារូបរាង ផ្លូវកាត់ និងទំហំអក្សរ។ ជម្រើសបច្ចុប្បន្នរបស់អ្នកនឹងត្រូវបានរក្សាទុក។"
           }
         }
       }

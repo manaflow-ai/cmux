@@ -111,19 +111,6 @@ extension AppOnboardingServices {
         return try await run.value
     }
 
-    /// The one confirmation path for launch and manual migration: the same prompt for both. After the launch's
-    /// Not Now, its toast offers Import….
-    func confirmClassicImport(_ preview: ClassicImportPreview) async -> ClassicImportAnswer {
-        if let confirmation = owner.classicMigrationConfirmation { return await confirmation(preview) }
-        return await ClassicImportConfirmation(preview: preview, services: services).ask()
-    }
-
-    /// The daemon's classic import operations on this Mac's connection.
-    func classicImportClient() throws -> ClassicImportClient {
-        guard let connection = services.daemon.connection else { throw DaemonError.notConnected }
-        return ClassicImportClient(connection: connection, bundleID: classicBundleID)
-    }
-
     private func runClassicMigration(_ mode: ClassicImportMode, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                                      confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
                                      progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
@@ -162,6 +149,13 @@ extension AppOnboardingServices {
         switch await confirmation(ClassicImportPreview(reply: probe)) {
         case .accepted:
             break
+        case .settingsOnly:
+            // No session read, workspace restore or finish record. A settings
+            // retry must leave even a declined or interrupted session alone.
+            try await client.record(.settings)
+            try await owner.importClassicSettings?(true)
+            outcome.summary.settingsOnly = true
+            return outcome
         case .declined:
             outcome.confirmed = false
             guard mode == .automatic else { return outcome }
@@ -183,7 +177,7 @@ extension AppOnboardingServices {
             do {
                 // The Swift settings merge uses the inline harness profiles this snapshot produces.
                 try await client.record(.settings)
-                try await owner.importClassicSettings?()
+                try await owner.importClassicSettings?(mode == .manual)
             } catch { settingsError = error }
             if let error = reply.error { throw ClassicMigrationFailure.daemon(error) }
         } catch {
@@ -191,6 +185,7 @@ extension AppOnboardingServices {
             if firstContact { try await client.record(.seen) }
             throw error
         }
+        if reply.plan == nil, let settingsError { throw settingsError }
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
             settingsImported: settingsError == nil, observed: probe.observed, progress: progress)

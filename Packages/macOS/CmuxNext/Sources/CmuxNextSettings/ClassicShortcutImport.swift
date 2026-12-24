@@ -74,13 +74,13 @@ extension SettingsController {
     /// `importClassicShortcuts(from:marker:)` from classic's preferences:
     /// this channel's own (`marker`, the app's defaults) first, then the others.
     @discardableResult
-    public func importClassicShortcuts(marker: UserDefaults, bundleIdentifier: String? = Bundle.main.bundleIdentifier)
+    public func importClassicShortcuts(marker: UserDefaults, bundleIdentifier: String? = Bundle.main.bundleIdentifier, retry: Bool = false)
         async throws -> Bool {
-        guard !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
+        guard retry || !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
         // A DEV build never derives its settings from another build's preferences (BuildStatePaths): its own only.
         let others = BuildIdentity(bundleID: bundleIdentifier, bundledTag: nil).isolatesSharedState ? []
             : ClassicShortcutImport.domains.filter { $0 != bundleIdentifier }.compactMap { UserDefaults(suiteName: $0) }
-        return try await importClassicShortcuts(from: [marker] + others, marker: marker)
+        return try await importClassicShortcuts(from: [marker] + others, marker: marker, retry: retry)
     }
 
     /// Writes each shortcut recorded in classic's Settings (`sources`, one
@@ -89,8 +89,8 @@ extension SettingsController {
     /// already has wins, and an action next doesn't have is skipped.
     /// Returns whether it wrote.
     @discardableResult
-    public func importClassicShortcuts(from sources: [UserDefaults], marker: UserDefaults) async throws -> Bool {
-        guard !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
+    public func importClassicShortcuts(from sources: [UserDefaults], marker: UserDefaults, retry: Bool = false) async throws -> Bool {
+        guard retry || !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
         let registry = applier.registry
         var edits: [(path: [String], value: JSONValue)] = []
         for (classicID, binding) in ClassicShortcutImport.recorded(in: sources).sorted(by: { $0.key < $1.key }) {

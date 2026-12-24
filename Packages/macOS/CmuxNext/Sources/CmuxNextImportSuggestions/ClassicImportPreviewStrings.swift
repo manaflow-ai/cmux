@@ -26,8 +26,12 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         String(localized: "classicImport.preview.consentData", defaultValue: "Bring your workspaces, terminals, pages, SSH hosts and agent sessions.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
+    public static var settingsOnly: String {
+        String(localized: "classicImport.preview.settingsOnly", defaultValue: "Settings Only",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
     public static var consentEffects: String {
-        String(localized: "classicImport.preview.consentEffects", defaultValue: "Your settings and shortcuts come over too.",
+        String(localized: "classicImport.preview.consentEffects", defaultValue: "Add missing settings like your theme, shortcuts and text size. Keep your current choices.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var title: String {

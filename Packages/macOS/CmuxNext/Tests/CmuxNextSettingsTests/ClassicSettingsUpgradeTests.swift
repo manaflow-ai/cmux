@@ -248,5 +248,13 @@ import Testing
         try await settings.importClassicConfig(marker: marker, classicURL: classic)
         #expect(try await settings.file.value(at: ["first"]) == .bool(true))
         #expect(try await settings.file.value(at: ["second"]) == nil)
+        try Data(#"{"first":false,"app":{"globalFontMagnification":120},"shortcuts":{"bindings":{"toggleSidebar":"cmd+ctrl+e"}}}"#.utf8).write(to: classic)
+        for base in [15.0, 18.0] {
+            try await settings.importClassicConfig(marker: marker, classicURL: classic, retry: true, terminalPoints: base)
+            #expect(try await settings.file.value(at: ["first"]) == .bool(true))
+            #expect(try await settings.file.value(at: ["shortcuts", "bindings", "toggleSidebar"]) == .string("cmd+ctrl+e"))
+            #expect(try await settings.file.value(at: ["terminal", "fontSize"]) == .number(18))
+            #expect(try await settings.file.value(at: ["appearance", "metrics", "chromeFontSize"]) == .number(16))
+        }
     }
 }

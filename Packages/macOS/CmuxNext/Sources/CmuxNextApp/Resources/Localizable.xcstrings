@@ -8679,133 +8679,133 @@
       }
     },
     "classicImport.toast.failed": {
-      "comment": "A toast when Import Workspaces from Classic cmux could not open any of classic cmux's saved workspaces.",
+      "comment": "A toast when importing Classic settings or workspaces failed.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t import workspaces from classic cmux."
+            "value": "Couldn’t finish importing from classic cmux. Try again."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arbeitsbereiche aus dem klassischen cmux konnten nicht importiert werden."
+            "value": "Der Import aus dem klassischen cmux konnte nicht abgeschlossen werden. Versuche es erneut."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible d’importer les espaces de travail de cmux classique."
+            "value": "L’importation depuis cmux classique a échoué. Réessayez."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر استيراد مساحات العمل من cmux الكلاسيكي."
+            "value": "تعذّر إكمال الاستيراد من cmux الكلاسيكي. حاول مرة أخرى."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudieron importar los espacios de trabajo de cmux clásico."
+            "value": "No se pudo completar la importación desde cmux clásico. Inténtalo de nuevo."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法從經典版 cmux 匯入工作區。"
+            "value": "無法完成從經典版 cmux 的匯入。請再試一次。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法从经典版 cmux 导入工作区。"
+            "value": "无法完成从经典版 cmux 的导入。请重试。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "클래식 cmux에서 작업 공간을 가져오지 못했습니다."
+            "value": "클래식 cmux에서 가져오기를 완료할 수 없습니다. 다시 시도하세요."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クラシック版 cmux からワークスペースを読み込めませんでした。"
+            "value": "クラシック版 cmux からの読み込みを完了できませんでした。もう一度お試しください。"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Uvoz radnih prostora iz klasičnog cmux-a nije uspio."
+            "state": "translated",
+            "value": "Uvoz iz klasičnog cmux-a nije završen. Pokušajte ponovo."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Arbejdsområderne fra klassisk cmux kunne ikke importeres."
+            "state": "translated",
+            "value": "Importen fra klassisk cmux kunne ikke fuldføres. Prøv igen."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Impossibile importare gli spazi di lavoro da cmux classico."
+            "state": "translated",
+            "value": "Impossibile completare l’importazione da cmux classico. Riprova."
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "មិនអាចនាំចូលកន្លែងធ្វើការពី cmux បុរាណបានទេ។"
+            "state": "translated",
+            "value": "មិនអាចបញ្ចប់ការនាំចូលពី cmux បុរាណបានទេ។ សូមព្យាយាមម្ដងទៀត។"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Kunne ikke importere arbeidsområder fra klassisk cmux."
+            "state": "translated",
+            "value": "Kunne ikke fullføre importen fra klassisk cmux. Prøv igjen."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Nie udało się zaimportować obszarów roboczych z klasycznego cmux."
+            "state": "translated",
+            "value": "Nie udało się ukończyć importu z klasycznego cmux. Spróbuj ponownie."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Não foi possível importar os espaços de trabalho do cmux clássico."
+            "state": "translated",
+            "value": "Não foi possível concluir a importação do cmux clássico. Tente novamente."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Не удалось импортировать рабочие пространства из классического cmux."
+            "state": "translated",
+            "value": "Не удалось завершить импорт из классического cmux. Повторите попытку."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ไม่สามารถนำเข้าพื้นที่ทำงานจาก cmux แบบคลาสสิกได้"
+            "state": "translated",
+            "value": "นำเข้าจาก cmux แบบคลาสสิกไม่สำเร็จ โปรดลองอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Klasik cmux'tan çalışma alanları içe aktarılamadı."
+            "state": "translated",
+            "value": "Klasik cmux'tan içe aktarma tamamlanamadı. Yeniden deneyin."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Не вдалося імпортувати робочі простори з класичного cmux."
+            "state": "translated",
+            "value": "Не вдалося завершити імпорт із класичного cmux. Спробуйте ще раз."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Không thể nhập không gian làm việc từ cmux cổ điển."
+            "state": "translated",
+            "value": "Không thể hoàn tất việc nhập từ cmux cổ điển. Hãy thử lại."
           }
         }
       }
