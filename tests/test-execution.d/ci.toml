@@ -1092,6 +1092,10 @@ path = "tests/test_ci_overmac_shell.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_stalled_mac_steps.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_owned_build_state.py"
 lane = "linux-guard"
 
