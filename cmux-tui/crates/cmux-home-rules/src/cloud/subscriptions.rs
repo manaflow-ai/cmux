@@ -61,11 +61,11 @@ pub fn subscribe(mut state: Subs, conversation: &str, generation: u64, max: usiz
         touch(&mut state.recent, conversation);
         return Subscribe { state, subscribe: false, unsubscribe };
     }
-    if state.recent.len() >= max {
-        if let Some(oldest) = state.recent.pop_front() {
-            state.targets.remove(&oldest);
-            unsubscribe.push(oldest);
-        }
+    if state.recent.len() >= max
+        && let Some(oldest) = state.recent.pop_front()
+    {
+        state.targets.remove(&oldest);
+        unsubscribe.push(oldest);
     }
     state.targets.insert(
         conversation.to_owned(),
