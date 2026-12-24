@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51624996916",
+  "recorded_at": "2026-12-24T16:44:09Z",
+  "reason": "cmux-tui 48537225d6ee changes the image's cmux-tui (pinned b7f7bcc0506a)",
+  "dry_run": false,
+  "cmux_tui": "48537225d6ee30d2343da88a2ad7e13f10ba9fd0",
+  "fixes": [
+    {
+      "sha": "48537225d6ee30d2343da88a2ad7e13f10ba9fd0",
+      "mergedAt": "2026-12-24T08:08:42-08:00",
+      "subject": "perf(acpmux): bound remaining process-lifetime static lock and cache maps (#88449)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T16:44:09Z",
+    "snapshot_id": "sh-24d92274ffb44df8b4a4d2c6f2d1e695",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51624996916): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8e4a2c5060b8991efb66ad072778282f7b084ccb",
+    "image": "cloud-native-auto-48537225-51624996916-1",
+    "revision": "ci-51624996916-1",
+    "at": "2026-12-24T16:44:09Z"
+  },
+  "rolled_back": false
+}
