@@ -40,7 +40,7 @@ prefix="cmux-vm-image/$TAG"
 
 # A stalled R2 body transfer held a self-hosted runner until the 180-minute job timeout in four consecutive exports
 # on 2026-12-23. Successful 2.7-3.3 GB transfers finish in a few minutes. Bound connection setup, low-throughput
-# stalls, each attempt, and the whole retry loop so the export gives the next rolled image a chance within 20 min.
+# stalls, each attempt, and the whole process so the export gives the next rolled image a chance within 20 min.
 curl_r2() {
   # curl checks --retry-max-time before starting a retry; its final attempt may otherwise run past that clock.
   # The outer deadline bounds the complete curl process, including every attempt and retry delay.
@@ -51,6 +51,16 @@ curl_r2() {
     --speed-time "${QCOW2_CURL_SPEED_TIME_S:-60}" \
     --retry "${QCOW2_CURL_RETRIES:-2}" --retry-delay 2 --retry-all-errors \
     --retry-max-time "${QCOW2_CURL_RETRY_MAX_TIME_S:-1200}" "$@"
+}
+
+# The rootfs download streams into image construction. Retrying in this pipe would append a second object, so it gets
+# the same whole-process and stall bounds with one attempt; the sha check below rejects an incomplete body.
+curl_r2_stream() {
+  timeout --signal=TERM --kill-after=5s "${QCOW2_CURL_TOTAL_TIMEOUT_S:-1200}" \
+    curl --connect-timeout "${QCOW2_CURL_CONNECT_TIMEOUT_S:-10}" \
+    --max-time "${QCOW2_CURL_MAX_TIME_S:-900}" \
+    --speed-limit "${QCOW2_CURL_MIN_BYTES_S:-1048576}" \
+    --speed-time "${QCOW2_CURL_SPEED_TIME_S:-60}" "$@"
 }
 
 presign() {
@@ -88,11 +98,17 @@ fi
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/qcow2-$TAG"
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
-curl_r2 -fsS -o "$work/rootfs.tar.zst" "$(presign rootfs.tar.zst GET)"
-echo "$tar_sha  $work/rootfs.tar.zst" | sha256sum -c -
 name="cmux-vm-$TAG.qcow2"
-bash "$root/scripts/ci/vm-image-qcow2.sh" --rootfs-tar "$work/rootfs.tar.zst" --out "$work/$name" | tee -a "$OUT_DIR/qcow2-export.out"
-rm -f "$work/rootfs.tar.zst"
+# The tarball streams from R2 straight into the unpack, hashed on the way: no staged copy on the runner's disk
+# (run 48832713518: curl 23, a full disk, six times while staging the 2.65 GB tarball). No curl --retry inside
+# the pipe (a retry would append a second copy to the stream); a bad stream fails the sha check before upload.
+df -h "$work" | tail -1
+get_url="$(presign rootfs.tar.zst GET)"
+curl_r2_stream -fsS "$get_url" | tee >(sha256sum | cut -d" " -f1 > "$work/rootfs.sha256") \
+  | bash "$root/scripts/ci/vm-image-qcow2.sh" --rootfs-tar - --decompress zst --out "$work/$name" | tee -a "$OUT_DIR/qcow2-export.out"
+wait $! 2>/dev/null || true
+got_sha="$(cat "$work/rootfs.sha256")"
+[ "$got_sha" = "$tar_sha" ] || { echo "::error title=qcow2 export::rootfs.tar.zst streamed from R2 has sha256 $got_sha, the export wrote $tar_sha"; exit 1; }
 curl_r2 -fsS -T "$work/$name" "$(presign "$name" PUT)"
 curl_r2 -fsS -T "$work/$name.sha256" "$(presign "$name.sha256" PUT)"
 cp "$work/$name.sha256" "$OUT_DIR/"
