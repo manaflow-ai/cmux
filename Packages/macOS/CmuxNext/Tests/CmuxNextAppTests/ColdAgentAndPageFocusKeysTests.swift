@@ -123,7 +123,8 @@ struct ColdAgentAndPageFocusKeysTests {
             // The same ordered terminal IO as the key path: the barrier's echo proves the PTY processed any key bytes
             // sent before it (as ColdBrowserFocusKeysTests).
             let barrier = "c5x-barrier-\(nonce)"
-            await leftEntry.io.write(Data("echo \(barrier)\r".utf8))
+            let leftIO = try #require(leftEntry.io as? DaemonTerminalIO)
+            await leftIO.write(Data("echo \(barrier)\r".utf8))
             let barrierSeen = try? await connection.request(
                 WaitForTextRequest(surface: leftSurface, pattern: barrier, timeoutMs: 20_000), timeout: .seconds(25))
             let screen = (try? await connection.request(ReadScreenRequest(surface: leftSurface), timeout: .seconds(5)))?.text ?? "unreadable"

@@ -1,9 +1,4 @@
-:root {
-  color-scheme: light dark;
-  --cloud-studio-text: var(--agent-text, var(--cmux-text, CanvasText));
-  --cloud-studio-muted: var(--agent-muted, var(--cmux-text-secondary, GrayText));
-}
-
+/* What a page needs that a pane does not; the chat's own look is the pane's sheets (sheet.ts). */
 html,
 body,
 #root {
@@ -12,214 +7,22 @@ body,
   background: transparent;
 }
 
-body {
-  color: var(--cloud-studio-text);
-  user-select: none;
+/* Reconnect, Sign in, Retry and the agent's question, over the composer on its column. */
+.cloud-studio-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  box-sizing: border-box;
+  /* The composer's own column (acpmux/styles.css `.acpmux-composer`). */
+  padding: 0 var(--cv-inset-end, var(--cv-inset, max(18px, calc((100% - 760px) / 2)))) var(--ds-space-2)
+    var(--cv-inset, max(18px, calc((100% - 760px) / 2)));
 }
 
-.cloud-studio-screen {
-  --nt-screen-top: 18px;
-  --nt-screen-inset: max(18px, calc((100% - 760px) / 2));
-  align-items: stretch;
-  gap: 0;
+.cloud-studio-notices:empty {
+  display: none;
+}
+
+/* Under New Tab's box the screen's own column holds them. */
+.nt-screen > .cloud-studio-notices {
   padding: 0;
-  color: var(--cloud-studio-text);
-}
-
-.cloud-studio-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 40px;
-  padding: 0 var(--ds-space-fixed-4, 16px);
-  border-bottom: 1px solid var(--cmux-separator, color-mix(in srgb, currentColor 10%, transparent));
-  color: var(--cloud-studio-muted);
-  font-size: var(--text-detail, 12px);
-}
-
-.cloud-studio-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-studio-actions {
-  display: flex;
-  gap: var(--ds-space-fixed-1, 4px);
-}
-
-.cloud-studio-icon,
-.cloud-studio-quiet {
-  border: 0;
-  border-radius: var(--ds-radius-control, 6px);
-  background: transparent;
-  color: var(--cloud-studio-muted);
-  font: inherit;
-}
-
-.cloud-studio-icon {
-  width: 28px;
-  height: 28px;
-}
-
-.cloud-studio-icon:hover,
-.cloud-studio-quiet:hover {
-  background: var(--acpmux-pill-hover, color-mix(in srgb, currentColor 11%, transparent));
-  color: var(--cloud-studio-text);
-}
-
-.cloud-studio-transcript {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: var(--ds-space-fixed-5, 20px) var(--nt-screen-inset);
-}
-
-.cloud-studio-empty {
-  display: grid;
-  place-content: center;
-  min-height: min(52vh, 360px);
-  text-align: center;
-}
-
-.cloud-studio-empty h1 {
-  margin: 0 0 var(--ds-space-fixed-2, 8px);
-  font-size: var(--text-heading, 20px);
-  font-weight: var(--weight-emphasis, 600);
-}
-
-.cloud-studio-empty p,
-.cloud-studio-status {
-  margin: 0;
-  color: var(--cloud-studio-muted);
-  font-size: var(--text-detail, 12px);
-}
-
-.cloud-studio-row {
-  max-width: 760px;
-  margin: 0 auto var(--ds-space-fixed-3, 12px);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.cloud-studio-row-user {
-  margin-inline-start: auto;
-  max-width: min(78%, 560px);
-  padding: 9px 12px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--agent-accent, currentColor) 20%, transparent);
-}
-
-.cloud-studio-row-label {
-  margin-bottom: 3px;
-  color: var(--cloud-studio-muted);
-  font-size: var(--text-caption, 11px);
-}
-
-.cloud-studio-row-text {
-  line-height: var(--text-content--line-height, 1.5);
-}
-
-.cloud-studio-question {
-  flex: none;
-  margin: 0 var(--nt-screen-inset) var(--ds-space-fixed-3, 12px);
-  padding: var(--ds-space-fixed-3, 12px);
-  border-radius: var(--ds-radius-xl, 16px);
-  background: var(--acpmux-composer-tray, color-mix(in srgb, currentColor 8%, transparent));
-}
-
-.cloud-studio-question-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ds-space-fixed-2, 8px);
-  margin-top: var(--ds-space-fixed-2, 8px);
-}
-
-.cloud-studio-question button,
-.cloud-studio-question input {
-  min-height: 28px;
-  padding: 0 var(--ds-space-fixed-3, 12px);
-  border: 0;
-  border-radius: var(--ds-radius-control, 6px);
-  background: var(--acpmux-pill-hover, color-mix(in srgb, currentColor 11%, transparent));
-  color: inherit;
-  font: inherit;
-}
-
-.cloud-studio-question form {
-  display: flex;
-  gap: var(--ds-space-fixed-2, 8px);
-  width: 100%;
-}
-
-.cloud-studio-question input {
-  flex: 1;
-  min-width: 0;
-  background: var(--acpmux-composer-bg, color-mix(in srgb, currentColor 8%, transparent));
-}
-
-.cloud-studio-composer {
-  flex: none;
-  width: min(100%, 760px);
-  margin: 0 auto;
-  padding: 0 0 var(--ds-space-fixed-4, 16px);
-}
-
-.cloud-studio-box {
-  overflow: hidden;
-  background: var(--acpmux-composer-bg, color-mix(in srgb, currentColor 13%, transparent));
-  box-shadow: var(--acpmux-card-ring, inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge));
-}
-
-.cloud-studio-input {
-  min-height: var(--nt-box-height, 48px);
-}
-
-.cloud-studio-input .nt-field {
-  min-height: 48px;
-  max-height: 220px;
-  padding: 14px 0 8px;
-}
-
-.cloud-studio-footer {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-fixed-2, 8px);
-  min-height: 48px;
-  padding: 0 10px;
-  color: var(--cloud-studio-muted);
-  font-size: var(--text-control, 12px);
-}
-
-.cloud-studio-footer select {
-  max-width: 150px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-
-.cloud-studio-status {
-  min-width: 0;
-  margin-inline-start: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-studio-send {
-  flex: none;
-  min-width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--agent-accent, var(--cloud-studio-text));
-  color: var(--agent-accent-text, var(--cmux-surface-background, Canvas));
-  font: inherit;
-  font-weight: var(--weight-emphasis, 600);
-}
-
-.cloud-studio-send:disabled {
-  opacity: 0.4;
 }

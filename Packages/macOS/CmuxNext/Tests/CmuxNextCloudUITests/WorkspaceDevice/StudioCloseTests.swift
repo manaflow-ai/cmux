@@ -13,13 +13,15 @@ struct StudioCloseTests {
         work.panes[0].tabs += [middle, last]
         work.panes[0].selection = middle.id
         layout.works = [work]
-        let record = try #require(layout.close([middle.id], in: work.key, window: "main", at: 4))
+        let closed = layout.close([middle.id], in: work.key, window: "main", at: 4)
+        let record = try #require(closed)
         #expect(layout.works[0].panes[0].selection == last.id)
         #expect(layout.validated())
         let bytes = try JSONEncoder().encode(layout)
         var saved = try JSONDecoder().decode(StudioLayout.self, from: bytes)
         let token = try #require(record.token)
-        let result = try #require(saved.reopen(token: token))
+        let reopened = saved.reopen(token: token)
+        let result = try #require(reopened)
         #expect(!result.inserted)
         #expect(result.tab == middle.key)
         #expect(result.pane == work.panes[0].key)
@@ -40,12 +42,14 @@ struct StudioCloseTests {
         let first = try #require(layout.close([chat.id], in: work.key, window: "a", at: 1)?.token)
         let second = try #require(layout.close([other.panes[0].tabs[0].id], in: other.key, window: "b", at: 2)?.token)
         #expect(layout.works[0].focused == work.panes[1].id)
-        let result = try #require(layout.reopen(token: first))
+        let reopened = layout.reopen(token: first)
+        let result = try #require(reopened)
         #expect(result.item.panes.map(\.id) == work.panes.map(\.id))
         #expect(result.item.panes[0].fraction == 0.42)
         #expect(result.item.panes[0].down)
         #expect(layout.closed.first?.token == second)
-        let full = try #require(layout.reopen(token: second))
+        let reopenedWorkspace = layout.reopen(token: second)
+        let full = try #require(reopenedWorkspace)
         #expect(full.inserted)
         #expect(layout.works.map(\.id) == [work.id, other.id])
         #expect(layout.validated())
@@ -59,7 +63,8 @@ struct StudioCloseTests {
         let ids = Set(work.panes.flatMap { $0.tabs.map(\.id) })
         let token = try #require(layout.close(ids, in: work.key, window: "a", at: 2)?.token)
         #expect(layout.works.isEmpty)
-        let result = try #require(layout.reopen(token: token))
+        let reopened = layout.reopen(token: token)
+        let result = try #require(reopened)
         #expect(result.tab == work.panes[1].tabs[0].key)
         #expect(layout.validated())
     }
@@ -69,7 +74,8 @@ struct StudioCloseTests {
         let work = StudioCreation(layout.preferences).workspace()
         layout.works = [work]
         let id = work.panes[0].tabs[0].id
-        _ = try #require(layout.close([id], in: work.key, window: "a", at: 1))
+        let closed = layout.close([id], in: work.key, window: "a", at: 1)
+        try #require(closed != nil)
         layout.closed[0].token = nil
         layout.closed[0].tabPositions = nil
         layout.identifyClosedTabs()

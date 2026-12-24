@@ -222,7 +222,9 @@ public extension PageDescriptor {
     /// The native Studio device remains the source of truth. This page only receives snapshots and
     /// sends small presentation intents such as draft, submit and open-terminal.
     static let cloudStudio = PageDescriptor(
-        id: "cmux.cloud-studio", resource: "cloud-studio", namespaces: ["cmux.cloudStudio."])
+        id: "cmux.cloud-studio", resource: "cloud-studio", namespaces: ["cmux.cloudStudio."],
+        // The agent pane's transcript finds issue links with WebAssembly; without it no message draws.
+        csp: PageCSP(script: ["'wasm-unsafe-eval'"]), followsChatZoom: true)
 
     /// The Settings page (R82: the only Settings UI). Its `cmux.settings.` ops and the native
     /// preview and sound ops share the namespace; the page may run only its own actions and the

@@ -63,7 +63,7 @@ enum FirstPartyPageSchemes {
         .chiefInspector,
         .chiefUsage,
         .cloud,
-        .cloudPricing,
+        .cloudPricing, .cloudStudio,
         .debugSettings,
         .diff,
         .editor,

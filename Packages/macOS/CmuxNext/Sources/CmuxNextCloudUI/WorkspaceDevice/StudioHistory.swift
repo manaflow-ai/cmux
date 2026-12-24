@@ -37,6 +37,8 @@ struct StudioThread {
 
 struct StudioRow {
     let seq: Int
+    /// Unix milliseconds; 0 from a helper that sends no time.
+    let at: Int
     let kind: String
     let id: String
     let label: String
@@ -47,6 +49,7 @@ struct StudioRow {
         guard let kind = m["kind"] as? String, let n = m["seq"] as? Int, n > 0 else { return nil }
         self.kind = kind
         seq = n
+        at = m["at"] as? Int ?? 0
         id = m["id"] as? String ?? ""
         label = m["label"] as? String ?? ""
         turn = m["turn"] as? String ?? ""
