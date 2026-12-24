@@ -160,8 +160,7 @@ nonisolated struct RemoteLayerOwnCodeFilesTests {
         sleep.arguments = ["30"]
         try sleep.run()
         defer {
-            sleep.terminate()
-            sleep.waitUntilExit()
+            sleep.endAndWait()
         }
         #expect(try RemoteLayerCode.process(sleep.processIdentifier).get().hardenedRuntime)
         #expect(try RemoteLayerCode.process(sleep.processIdentifier).get().filesAreIntact())
@@ -199,8 +198,7 @@ nonisolated struct ReproApp {
         }
 
         func stop() {
-            process.terminate()
-            process.waitUntilExit()
+            process.endAndWait()
             unlink(socket)
         }
     }
