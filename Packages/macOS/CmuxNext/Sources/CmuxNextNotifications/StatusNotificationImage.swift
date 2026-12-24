@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextBridge
 public import CmuxNextDesign
 
 /// The badge image a status notification attaches: the status glyph the
@@ -14,20 +13,20 @@ public struct StatusNotificationImage {
     /// PNG data per reason, icon set and theme.
     private static var cache: [String: Data] = [:]
 
-    /// The badge PNG for `reason` in the chosen status icon set
-    /// (`StatusIconSet`), cached per reason, set and theme.
-    public static func data(_ reason: ProgramStatusNotification.Reason) -> Data? {
+    /// The badge PNG for `state`/`kind` in the chosen status icon set
+    /// (`StatusIconSet`), cached per `cacheKey`, set and theme.
+    public static func data(key cacheKey: String, state: StatusIndicatorState, kind: StatusBlockedKind?) -> Data? {
         let set = StatusIndicatorAppearance.shared.config.iconSet
-        let key = "\(reason.rawValue)-\(set.rawValue)-\(ThemeScope.app.tokens.surfaceBackground)"
+        let key = "\(cacheKey)-\(set.rawValue)-\(ThemeScope.app.tokens.surfaceBackground)"
         if let cached = cache[key] { return cached }
-        let drawn = png(reason, set: set)
+        let drawn = png(state: state, kind: kind, set: set)
         cache[key] = drawn
         return drawn
     }
 
-    /// The badge for `reason` drawn with `set`'s mark (the reason's blocked
-    /// kind included) by `StatusIconSet.image`, the drawing the sidebar uses.
-    public static func png(_ reason: ProgramStatusNotification.Reason, set: StatusIconSet) -> Data? {
+    /// The badge for `state`/`kind` drawn with `set`'s mark by `StatusIconSet.image`,
+    /// the drawing the sidebar uses.
+    public static func png(state: StatusIndicatorState, kind: StatusBlockedKind?, set: StatusIconSet) -> Data? {
         let tokens = ThemeScope.app.tokens
         let scale: CGFloat = 2
         let pixels = Int(side * scale)
@@ -41,9 +40,8 @@ public struct StatusNotificationImage {
         context.setFillColor(tokens.surfaceBackground.withAlpha(1).nsColor.cgColor)
         context.fillPath()
         let glyph = side * 0.5
-        let kind = reason.kind.flatMap { StatusBlockedKind(rawValue: $0.rawValue) }
         let mark = ThemeScope.app.perform {
-            set.image(state: reason.indicator, kind: kind, pointSize: glyph, scale: scale, appearance: ThemeScope.app.appearance)
+            set.image(state: state, kind: kind, pointSize: glyph, scale: scale, appearance: ThemeScope.app.appearance)
         }
         if let mark = mark?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             context.draw(mark, in: CGRect(x: (side - glyph) / 2, y: (side - glyph) / 2, width: glyph, height: glyph))
