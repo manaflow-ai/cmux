@@ -425,3 +425,9 @@ Resizes, `rs` (resizecheck.py, 3 rounds a build, cua-driver's session open after
 - The first `rs` run (drag 2 points inside, kept in resize/*-1) gave the same AXSize and drag results.
 
 **m20: the green button, pressed by accessibility** (written 2026-12-24 11:41 PST). zoomcheck.py: AXPress on the window's AXZoomButton (it has no frame, so no click; axclient got an op for an action on an attribute's element), in and out twice, on m20 and the base, cua-driver's session open, cglog and a video. Both builds do the same: the press puts the window in full screen (a 1920x1080 transition window appears at once, the window itself is at 0,0 1920x1080 about 520 ms later, with the 32-point menu bar strip), and the second press brings it back to 20,60 1400x700 about 550 ms later. The press takes 28 to 45 ms on both. Data in data/steps/resize/zoom-*.
+
+**Covered grid redo (`gc` of gate50.sh)** (written 2026-12-24 13:36 PST). Run on m20 (the PR head's app code) instead of efh, which the rig rebuild no longer has; m20 in a pane (direct), m20 with the helper's elements off (copy-new) and the base (copy); 2 rounds, plain client, cua-driver, Peekaboo; the window really covered. A first try was void (all 444 rows invalid: the menu counter `menuinfo` was not rebuilt after the rig was lost; kept in steps/void). Data in data/steps/gridcover-m20/.
+- Passed: direct 135/148 (plain client 38/44, cua-driver 46/48, Peekaboo 51/56); copy-new 114/148; base 86/148 (28/44, 24/48, 34/56).
+- Keys into the terminal: none on direct; on the base 12 (cua-driver 8, Peekaboo 4: focus and type, and the menus); copy-new 8.
+- Misses on direct are focus and type and the SwiftUI slider for the plain client (2 each), and a row out of view and the slider for the tools; all pressed nothing wrong. No wrong control or double anywhere.
+- So covered is not worse on the final head than on the base in any client.
