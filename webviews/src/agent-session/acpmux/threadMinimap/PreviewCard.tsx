@@ -21,6 +21,11 @@ import { CARD_LOOK, threadMinimapCard } from "./card.experiment";
 import { cardOffset, EDGE_MARGIN, type MinimapTurnMetadata, type ReplyBlock } from "./model";
 import { experimentArm } from "../../../experiments/experiment";
 import { Button } from "../../../ui/Button";
+import {
+  createSharedResizeBatchObserver,
+  hasDeliveredInitialResize,
+  hasResizeObserver,
+} from "../../../ui/sharedResizeObserver";
 import { sliceWhole, sliceWholeEnd } from "../../../ui/wholeChars";
 import { type CoveredCandidates, useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { hostGlassCover } from "../chatUnderGlass";
@@ -460,12 +465,12 @@ export const PreviewCard = React.forwardRef<
   // after `move()` wrote `node.style.transform`.
   useLayoutEffect(() => {
     const node = self.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node || !hasResizeObserver(node)) return;
     const rail = anchor.current?.parentElement;
     // Reuse the containing block already resolved during the placement layout effect above.
     const base = layer ? (originAt.current?.layer === layer ? originAt.current.base : layer) : null;
     const seen = new WeakSet<Element>();
-    const observer = new ResizeObserver((entries) => {
+    const observer = createSharedResizeBatchObserver((entries) => {
       let originChanged = false;
       let nextHeight: number | undefined;
       for (const entry of entries) {
@@ -491,7 +496,10 @@ export const PreviewCard = React.forwardRef<
     }
     const doc = layer.ownerDocument;
     for (const target of new Set([layer, scroller, rail, base])) {
-      if (target instanceof Element && target !== node) observer.observe(target);
+      if (target instanceof Element && target !== node) {
+        if (hasDeliveredInitialResize(target)) seen.add(target);
+        observer.observe(target);
+      }
     }
     const scrolled = (event: Event) => {
       const target = event.target;

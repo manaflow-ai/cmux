@@ -6,6 +6,9 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
 import { importWithDom } from "../../../test/support/importWithDom";
 import {
+  createSharedResizeBatchObserver,
+  createSharedResizeObserver,
+  hasDeliveredInitialResize,
   hasResizeObserver,
   observeElementResize,
   observeElementResizeBatch,
@@ -219,6 +222,48 @@ test("sharedResizeObserver executes all Phase 1 reads before Phase 2 deferred wr
   stopB();
   stopC();
   expect(sharedResizeObserverTargetCount(MockResizeObserver)).toBe(0);
+});
+
+test("createSharedResizeObserver and createSharedResizeBatchObserver share one native observer and track initial delivery", () => {
+  const { MockResizeObserver, instances, fire } = installMockResizeObserver();
+  const doc = dom!.window.document;
+  const a = doc.createElement("div");
+  const b = doc.createElement("div");
+  const c = doc.createElement("div");
+  doc.body.append(a, b, c);
+
+  let singleCalls = 0;
+  const batchSizes: number[] = [];
+  const single = createSharedResizeObserver(() => {
+    singleCalls += 1;
+  });
+  const batch = createSharedResizeBatchObserver((entries) => {
+    batchSizes.push(entries.length);
+  });
+
+  single.observe(a);
+  single.observe(a); // idempotent
+  single.observe(b);
+  batch.observe(b);
+  batch.observe(c);
+
+  expect(instances).toHaveLength(1);
+  expect(sharedResizeObserverTargetCount(MockResizeObserver)).toBe(3);
+  expect(hasDeliveredInitialResize(b)).toBe(false);
+
+  fire();
+  expect(singleCalls).toBe(1);
+  expect(batchSizes).toEqual([2]);
+  expect(hasDeliveredInitialResize(b)).toBe(true);
+
+  batch.unobserve(c);
+  expect(sharedResizeObserverTargetCount(MockResizeObserver)).toBe(2);
+  expect(hasDeliveredInitialResize(c)).toBe(false);
+
+  single.disconnect();
+  batch.disconnect();
+  expect(sharedResizeObserverTargetCount(MockResizeObserver)).toBe(0);
+  expect(hasDeliveredInitialResize(b)).toBe(false);
 });
 
 test("SubagentTranscript rAF-coalesces scroll geometry reads and preserves scroll-up before a streaming commit", async () => {
