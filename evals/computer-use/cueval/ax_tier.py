@@ -160,7 +160,15 @@ class App:
         time.sleep(0.5)
         self.raw.ask("set", h=w["h"], name="AXSize", size=[1400, 700])
         time.sleep(0.5)
+        before = set(self.tabs())
         self.tab = self.open(binary)
+        # Since #87826 the open answers with the page id (local-page:remote-layer:UUID) while the strip names tabs tab_HEX:
+        # the helper's tab in the strip is the one the open added.
+        self.strip_tab = self.tab
+        if not any(self.tab in t for t in self.tabs()):
+            new = sorted(set(self.tabs()) - before)
+            if len(new) == 1:
+                self.strip_tab = new[0]
         self.raw.ask("activate", pid=self.pid)
         split = self.action("new.terminal.right")
         for _ in range(4):
@@ -224,12 +232,13 @@ class App:
 
     def show(self) -> None:
         """Brings the helper's tab back when a trial has switched it away."""
-        if self.in_pane and not any(self.tab in t for t in self.tabs()):
-            e = next((e for e in self.raw.ask("find", pid=self.pid, role="AXRadioButton")["found"] if self.tab in str(e.get("AXIdentifier"))), None)
+        tab = getattr(self, "strip_tab", None) or self.tab
+        if self.in_pane and not any(tab in t for t in self.tabs()):
+            e = next((e for e in self.raw.ask("find", pid=self.pid, role="AXRadioButton")["found"] if tab in str(e.get("AXIdentifier"))), None)
             if e is None:
                 raise Invalid(f"the helper's tab is gone: {self.tabs()}")
             self.raw.ask("action", h=e["h"], name="AXPress")
-            if not wait(lambda: any(self.tab in t for t in self.tabs()), 4):
+            if not wait(lambda: any(tab in t for t in self.tabs()), 4):
                 raise Invalid(f"the helper's tab did not come back: {self.tabs()}")
             time.sleep(1.0)
 
