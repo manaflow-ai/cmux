@@ -66,7 +66,7 @@ public final class BrowserLinkTitles {
 
 /// A browser tab's title that only stands in for its page's own: what Chromium titles a page that has none (its
 /// address without the scheme), its address, its host, or a blank page's address.
-enum BrowserAddressTitle {
+nonisolated enum BrowserAddressTitle {
     private static let urlSchemeRegex = try? NSRegularExpression(pattern: "^[A-Za-z][A-Za-z0-9+.-]*://")
 
     static func isAddress(_ title: String, of url: String?) -> Bool {

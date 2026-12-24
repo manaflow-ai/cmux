@@ -43,7 +43,7 @@ extension DeepLink {
 
     /// `HOST/OWNER/REPO[/PATH]@REF` (the button pins the listing's commit), optionally after `https://`: letters, digits, `.`, `_`, `-`
     /// in each part, no `..`, at most 300 characters.
-    private static let remixReferenceRegex = try? NSRegularExpression(
+    private nonisolated static let remixReferenceRegex = try? NSRegularExpression(
         pattern: "^(https?://)?[a-z0-9-]+(\\.[a-z0-9-]+)+(/[A-Za-z0-9._-]+){2,}@[A-Za-z0-9._/-]+$",
         options: .caseInsensitive
     )
