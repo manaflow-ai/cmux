@@ -67,7 +67,7 @@ fn check_scene_layout() {
 
 /// Writes the text unless the file already holds exactly it, so a rerun that generates the same bytes keeps the
 /// file's mtime and an mtime-keyed cache (cargo dep-info, the fleet's restored targets) stays fresh.
-fn write(path: &Path, text: &str) {
+fn write_if_changed(path: &Path, text: &str) {
     if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
         return;
     }
@@ -124,8 +124,8 @@ fn main() {
     };
     let engine_msl = out_dir.join("scene-engine.metal");
     let engine_glsl = out_dir.join("scene-engine.frag");
-    write(&engine_msl, &engine.msl);
-    write(&engine_glsl, &engine.glsl);
+    write_if_changed(&engine_msl, &engine.msl);
+    write_if_changed(&engine_glsl, &engine.glsl);
 
     let mut folders: Vec<_> = std::fs::read_dir(&root)
         .map(|entries| {
@@ -167,7 +167,7 @@ fn main() {
                 Err(e) => fail(&format!("wallpapers/{folder}/wallpaper.wgsl:{e}")),
             };
             let msl = out_dir.join(format!("{folder}.metal"));
-            write(&msl, &compiled.msl);
+            write_if_changed(&msl, &compiled.msl);
             format!(
                 "    FirstParty {{ folder: {folder:?}, manifest_json: {manifest_lit}, source: {}, msl: {}, scene_json: None }},\n",
                 text_lit(&program_path),
@@ -202,5 +202,5 @@ fn main() {
         "/// The shipped set: [`EMBEDDED`] without the samples (`smoke`, `scene-sample`)."
     );
     let _ = writeln!(out, "pub const SHIPPED: &[FirstParty] = &[\n{shipped}];");
-    write(&out_dir.join("first_party.rs"), &out);
+    write_if_changed(&out_dir.join("first_party.rs"), &out);
 }
