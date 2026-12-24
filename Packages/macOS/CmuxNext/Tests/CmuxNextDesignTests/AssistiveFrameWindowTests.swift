@@ -43,4 +43,13 @@ import Testing
         #expect(fixed.frame.size == now.size && fixed.frame.origin == now.origin, "settled \(fixed.frame), right after \(now)")
         #expect(now.origin != Self.content.origin, "the place set did not move the window: \(now.origin)")
     }
+
+    /// A drag, zoom or placement is no assistive app's set: the window keeps AppKit's frame animation for them.
+    @Test func itsOwnFrameChangesKeepTheirAnimation() {
+        guard !NSScreen.screens.isEmpty else { return }
+        let fixed = window(true), plain = window(false)
+        defer { fixed.close(); plain.close() }
+        #expect(plain.animation(forKey: "frame") != nil, "AppKit no longer gives a window a frame animation")
+        #expect(fixed.animation(forKey: "frame") != nil, "outside an assistive app's set the window lost its frame animation")
+    }
 }
