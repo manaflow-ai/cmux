@@ -177,7 +177,9 @@ async function moving(toCloudSays: () => unknown, reads: () => unknown, o: { pol
   mkdirSync(cwd);
   const git = (...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
   git("init", "-q");
-  git("commit", "-q", "--allow-empty", "-m", "one");
+  writeFileSync(join(cwd, "a.txt"), "one\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "one");
   const dir = join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "a-s1.jsonl"), "{}\n");
