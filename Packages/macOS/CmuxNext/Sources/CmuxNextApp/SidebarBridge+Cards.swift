@@ -4,11 +4,7 @@ public import CmuxNextNowPlaying; import CmuxNextPages; import CmuxNextSettings;
 extension SidebarBridge {
     func observeCards() {
         cardsObservation?.cancel()
-        let requests = services.cache.pageRequests
-        NewTabNowPlaying.page = NewTabNowPlaying.Page(
-            setShown: { [weak services] shown in guard let s = services?.settings else { return }; Task { do { try await s.setSetting(at: NowPlayingSettings.newTabPath, to: shown ? nil : .bool(false), by: .caller("page")) } catch { Logger(subsystem: "com.cmuxterm.app.next", category: "nowplaying").error("new tab now playing write failed: \(String(describing: error), privacy: .public)") } } },
-            openSettings: { [weak registry = services.registry] in _ = registry?.perform("openSettings", invocation: ActionInvocation(arguments: ["section": .string("general"), "setting": .string(NowPlayingSettings.newTabPath.joined(separator: "."))])) })
-        let nowPlaying = model.followNowPlaying(requests.sidebarSources, dismissal: requests.nowPlayingCard, enabled: { [weak services] in services?.settings?.snapshot.nowPlaying.enabled ?? NowPlayingSettings.enabledDefault }, onNewTab: { [weak services] in services?.settings?.snapshot.nowPlaying.newTab ?? NowPlayingSettings.newTabDefault }, player: .agentPane(.shared))
+        let nowPlaying = SidebarCardFeed.followNowPlaying(model: model, services: services)
         // The Priority view (`sidebar.priorityView.*`) ends with the cards.
         let priority = SidebarPriorityFeed(services: services).start(container.sidebarView, approvals: SidebarApprovals(environment: QuitAgents.environment(services)))
         let updateButton = SidebarCardFeed.followAvailableUpdate(container.sidebarView, updater: services.updater)
@@ -34,6 +30,13 @@ extension NewTabNowPlayingPlayer {
     static let useRealFeedActionID = "use-real-feed"
     /// Announcement cards are `announcement:<id>`.
     static let announcementPrefix = "announcement:"
+    static func followNowPlaying(model: SidebarModel, services: AppServices) -> Task<Void, Never> {
+        let requests = services.cache.pageRequests
+        NewTabNowPlaying.page = NewTabNowPlaying.Page(
+            setShown: { [weak services] shown in guard let s = services?.settings else { return }; Task { do { try await s.setSetting(at: NowPlayingSettings.newTabPath, to: shown ? nil : .bool(false), by: .caller("page")) } catch { Logger(subsystem: "com.cmuxterm.app.next", category: "nowplaying").error("new tab now playing write failed: \(String(describing: error), privacy: .public)") } } },
+            openSettings: { [weak registry = services.registry] in _ = registry?.perform("openSettings", invocation: ActionInvocation(arguments: ["section": .string("general"), "setting": .string(NowPlayingSettings.newTabPath.joined(separator: "."))])) })
+        return model.followNowPlaying(requests.sidebarSources, dismissal: requests.nowPlayingCard, enabled: { [weak services] in services?.settings?.snapshot.nowPlaying.enabled ?? NowPlayingSettings.enabledDefault }, onNewTab: { [weak services] in services?.settings?.snapshot.nowPlaying.newTab ?? NowPlayingSettings.newTabDefault }, player: .agentPane(.shared))
+    }
 
     /// The cards, and with `window` its top items (`SidebarModel.followTopItems`, over the app's own sidebar
     /// `document`): one task, so the bridge cancels both together. `registry` gives the tip card its action's shortcut.
@@ -47,8 +50,7 @@ extension NewTabNowPlayingPlayer {
     }
 
     static func start(model: SidebarModel, updater: UpdaterService, registry: ActionRegistry? = nil, asks: SidebarAsks? = nil, setup: WorkStyleNotice? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil) -> Task<Void, Never> {
-        let (initial, later) = ObservationStream.current { (updateCard(updater), updatedCard(updater), asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0) } ?? noticeCard(updater, registry: registry, setup: setup)) }
-        applyCards(initial, to: model)
+        let (initial, later) = ObservationStream.current { (updateCard(updater), updatedCard(updater), asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0) } ?? noticeCard(updater, registry: registry, setup: setup)) }; applyCards(initial, to: model)
         return Task { for await next in later { applyCards(next, to: model) } }
     }
 
@@ -96,11 +98,7 @@ extension NewTabNowPlayingPlayer {
 
     /// The "cmux Updated!" card (cx-7py7): opens What's New or dismisses.
     static func route(_ intent: SidebarIntent, registry: ActionRegistry, updater: UpdaterService) {
-        switch intent {
-        case .openWhatsNew: _ = updater.openWhatsNewForLastUpdate()
-        case .dismissUpdated: updater.whatsNew.dismissUpdated()
-        default: break
-        }
+        switch intent { case .openWhatsNew: _ = updater.openWhatsNewForLastUpdate(); case .dismissUpdated: updater.whatsNew.dismissUpdated(); default: break }
     }
 
     /// The "cmux Updated!" card while it shows (nil while an update is staged
@@ -225,10 +223,8 @@ extension NewTabNowPlayingPlayer {
     static let classicSwitchAction = "switch"
 
     static func classicCard(_ offer: ClassicSidebarOffer) -> SidebarNoticeCard {
-        SidebarNoticeCard(id: classicCardID, symbol: "arrow.uturn.backward.circle", title: offer.title,
-                          detail: offer.detail,
-                          actions: [SidebarNoticeCard.Action(id: classicSwitchAction, title: offer.switchTitle, prominent: true)],
-                          dismissLabel: UpdaterService.cardDismissLabel)
+        SidebarNoticeCard(id: classicCardID, symbol: "arrow.uturn.backward.circle", title: offer.title, detail: offer.detail,
+                          actions: [SidebarNoticeCard.Action(id: classicSwitchAction, title: offer.switchTitle, prominent: true)], dismissLabel: UpdaterService.cardDismissLabel)
     }
 
     /// The sidebar's card for the updater's staged `card`.

@@ -9,7 +9,8 @@ import Foundation
 /// redrawn as a small PNG data URL once per image: cmux's own player hands over the file's embedded
 /// art as is, and every track change goes to every agent page.
 @MainActor
-public enum NewTabNowPlaying {
+public struct NewTabNowPlaying {
+    public init() {}
     /// The last artwork encoded, and its data URL (nil when the bytes are not an image).
     private static var artwork: (data: Data, url: String?)?
     /// The artwork's side in pixels: the page's 72pt slot at 2x, with room to spare.
