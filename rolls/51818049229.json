@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51818049229",
+  "recorded_at": "2026-12-25T17:09:07Z",
+  "reason": "cmux-tui 66686334c59b changes the image's cmux-tui (pinned a58b2dc7b344)",
+  "dry_run": false,
+  "cmux_tui": "66686334c59b6b0a490b7cc4ba8b971337025bf2",
+  "fixes": [
+    {
+      "sha": "66686334c59b6b0a490b7cc4ba8b971337025bf2",
+      "mergedAt": "2026-12-25T16:36:59Z",
+      "subject": "acpmux: a chat a device starts on a Cloud machine goes on after a reboot (#88978)"
+    },
+    {
+      "sha": "7e43d3a520d04d5f867a148fdac1fee32d82c971",
+      "mergedAt": "2026-12-25T16:36:09Z",
+      "subject": "cmux-api-compat: the list of strict readers follows the files again (#89046)"
+    },
+    {
+      "sha": "4ab5d52406a94cae006dc1d0d255e81fe6be40ac",
+      "mergedAt": "2026-12-25T16:34:42Z",
+      "subject": "acpmux: a sandboxed chat starts though a file in the home folder is replaced meanwhile (#88979)"
+    },
+    {
+      "sha": "dfdcab216694074c16dccbd88de7662ebd433847",
+      "mergedAt": "2026-12-25T16:25:19Z",
+      "subject": "test(remote): count the relay's wakeups inside the five minutes only (#89053)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T17:09:07Z",
+    "snapshot_id": "sh-76abfbf5f9294b7d8dead0e026b213e0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51818049229): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ae108048c98d0c1216bd47a612a4cb5a403ed891",
+    "image": "cloud-native-auto-66686334-51818049229-1",
+    "revision": "ci-51818049229-1",
+    "at": "2026-12-25T17:09:07Z"
+  },
+  "rolled_back": false
+}
