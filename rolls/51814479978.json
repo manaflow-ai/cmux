@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51814479978",
+  "recorded_at": "2026-12-25T16:43:20Z",
+  "reason": "cmux-tui e12087d52513 changes the image's cmux-tui (pinned 52b0e31f4825)",
+  "dry_run": false,
+  "cmux_tui": "e12087d5251356fab3ba97117012e69122e34902",
+  "fixes": [
+    {
+      "sha": "cae5111cd93a10101c6fa08d933802ba93ef9b2a",
+      "mergedAt": "2026-12-25T15:51:45Z",
+      "subject": "perf(cmux-pane-protocol): fast-path confine (-70% syscalls), zero-alloc schema/name checks, RegexSet scope_class & canonical_owned (#89049)"
+    },
+    {
+      "sha": "569674fb62d6be29be109138ce625f4c5dbe7bdb",
+      "mergedAt": "2026-12-25T10:48:31-05:00",
+      "subject": "build(rust): drop 17 crates from cmux-app-ffi (cmux-vnc/client, quick-xml 0.41, proptest fork/bit-set, signed-envelope/patch-bundle) (wave 48) (#88835)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T16:43:20Z",
+    "snapshot_id": "sh-57c23d399bac49e0855174ae4f00be34",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51814479978): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6003d3dc6b345e50ecfa4b8df72ae6485d4472dc",
+    "image": "cloud-native-auto-e12087d5-51814479978-1",
+    "revision": "ci-51814479978-1",
+    "at": "2026-12-25T16:43:20Z"
+  },
+  "rolled_back": false
+}
