@@ -202,6 +202,19 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(kept(rule="Jane's", made=VM, window_s="1"), {"rule": "other", "made": "other"})
         self.assertEqual(kept(), {})
 
+    def test_a_taken_key_and_a_refused_sweep_leave_as_fixed_words(self):
+        def left(msg, **row):
+            rows = logs.window_totals([event({"msg": msg, **row})], [msg])[1]
+            return {k: v for k, v in rows[0]["log"].items() if k != "msg"}
+
+        conflict = "cloud.create.conflict"
+        self.assertEqual(left(conflict, asked="platform", key="reused", left="running"),
+                         {"asked": "platform", "key": "reused", "left": "running"})
+        self.assertEqual(left(conflict, asked="Jane", key=7, left=VM), {"asked": "other", "key": "other", "left": "other"})
+        sweep = "machines.sweep.intent_refused"
+        self.assertEqual(left(sweep, code="idempotency.conflict", refusals=3), {"code": "idempotency.conflict", "refusals": 3})
+        self.assertEqual(left(sweep, code="Jane's", refusals=True), {"code": "other"})
+
     def test_a_refused_create_leaves_as_fixed_words(self):
         def refused(**row):
             rows = logs.window_totals([event({"msg": "cloud.v2.create_refused", **row})], ["cloud.v2.create_refused"])[1]
