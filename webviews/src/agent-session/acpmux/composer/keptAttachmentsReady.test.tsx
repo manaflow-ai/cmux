@@ -126,7 +126,8 @@ test("switching Chat A -> Chat B clears Chat A chips synchronously while read is
   expect(writes).toEqual([]);
 });
 
-test("switching Chat A -> Chat B while Chat A read is still pending clears Chat A chips", async () => {
+test("switching away before a chat read finishes saves newly added chips to that chat and clears visible state", async () => {
+  const savedByChat = new Map<string, ComposerAttachment[]>([["chat-a", [chip("a-saved")]]]);
   const reads = new Map<string, ((chips: ComposerAttachment[]) => void)[]>();
   const store: KeptAttachments = {
     read: (sessionId) =>
@@ -135,7 +136,10 @@ test("switching Chat A -> Chat B while Chat A read is still pending clears Chat 
         list.push(resolve);
         reads.set(sessionId, list);
       }),
-    write: async () => ({}),
+    write: async (sessionId, attachments) => {
+      savedByChat.set(sessionId, attachments);
+      return { held: attachments.map((c) => c.id) };
+    },
   };
   let currentChips: ComposerAttachment[] = [];
   let setSessionRef: (session: string | undefined) => void = () => {};
@@ -151,19 +155,30 @@ test("switching Chat A -> Chat B while Chat A read is still pending clears Chat 
   }
   root = createRoot(installDom());
   await act(async () => root!.render(<Probe />));
+  // User adds a chip to chat-a before chat-a's initial read resolves.
   await act(async () => addChip(chip("a-early")));
   expect(currentChips.map((c) => c.id)).toEqual(["a-early"]);
 
-  // Leave chat-a before its initial read ever resolved.
+  // Leave chat-a for chat-b before chat-a's read resolves: chat-b starts empty, and a handoff
+  // merges chat-a's unsaved chip into chat-a's store.
   await act(async () => setSessionRef("chat-b"));
   expect(currentChips).toEqual([]);
-
-  // Even after chat-b's empty read resolves, chat-a's chip never reappears.
   await act(async () => reads.get("chat-b")!.shift()!([]));
   expect(currentChips).toEqual([]);
+
+  // Resolve the handoff read for chat-a (second read queued for chat-a) so it writes [a-saved, a-early].
+  const chatAReads = reads.get("chat-a")!;
+  expect(chatAReads).toHaveLength(2);
+  await act(async () => chatAReads[1]!(savedByChat.get("chat-a") ?? []));
+  expect(savedByChat.get("chat-a")?.map((c) => c.id)).toEqual(["a-saved", "a-early"]);
+
+  // Switching back to chat-a restores both the previously saved chip and the unsaved early chip.
+  await act(async () => setSessionRef("chat-a"));
+  await act(async () => reads.get("chat-a")!.at(-1)!(savedByChat.get("chat-a") ?? []));
+  expect(currentChips.map((c) => c.id)).toEqual(["a-saved", "a-early"]);
 });
 
-test("preserves undefined -> firstSession promotion, clears Chat A -> New Chat, and does not leak New Chat chips into later chats", async () => {
+test("Chat A -> New Chat clears Chat A chips, preserves next attachment when New Chat gets its session ID, and honors suppressCarry", async () => {
   const reads = new Map<string, ((chips: ComposerAttachment[]) => void)[]>();
   const store: KeptAttachments = {
     read: (sessionId) =>
@@ -174,6 +189,7 @@ test("preserves undefined -> firstSession promotion, clears Chat A -> New Chat, 
       }),
     write: async () => ({}),
   };
+  let suppressedFrom: { from: string | undefined } | undefined;
   let currentChips: ComposerAttachment[] = [];
   let setSessionRef: (session: string | undefined) => void = () => {};
   let addChip: (next: ComposerAttachment) => void = () => {};
@@ -184,7 +200,14 @@ test("preserves undefined -> firstSession promotion, clears Chat A -> New Chat, 
     setSessionRef = setSession;
     addChip = (next) => setChips((prev) => [...prev, next]);
     currentChips = chips;
-    ready = useKeptAttachments(session, chips, setChips, store, () => false);
+    ready = useKeptAttachments(
+      session,
+      chips,
+      setChips,
+      store,
+      () => false,
+      (from) => Boolean(suppressedFrom && suppressedFrom.from === from),
+    );
     return null;
   }
   root = createRoot(installDom());
@@ -203,14 +226,24 @@ test("preserves undefined -> firstSession promotion, clears Chat A -> New Chat, 
   expect(currentChips).toEqual([]);
   expect(ready).toBe(true);
 
-  // Returning to Chat A after New Chat must wait for Chat A's read again.
+  // User stages a next-draft chip in New Chat while chat.new is pending, then the new session ID arrives.
   await act(async () => addChip(chip("new-1")));
-  await act(async () => setSessionRef("chat-b"));
-  expect(currentChips).toEqual([]);
+  await act(async () => setSessionRef("chat-new"));
+  expect(currentChips.map((c) => c.id)).toEqual(["new-1"]);
   expect(ready).toBe(false);
-  await act(async () => reads.get("chat-b")!.shift()!([]));
-  expect(currentChips).toEqual([]);
+  await act(async () => reads.get("chat-new")!.shift()!([]));
+  expect(currentChips.map((c) => c.id)).toEqual(["new-1"]);
   expect(ready).toBe(true);
+
+  // When carry from undefined is explicitly suppressed (text-only recovery), chips clear instead.
+  await act(async () => setSessionRef(undefined));
+  await act(async () => addChip(chip("suppressed-1")));
+  suppressedFrom = { from: undefined };
+  await act(async () => setSessionRef("chat-dest"));
+  expect(currentChips).toEqual([]);
+  suppressedFrom = undefined;
+  await act(async () => reads.get("chat-dest")!.shift()!([]));
+  expect(currentChips).toEqual([]);
 });
 
 test("aborted carry clears prior chat chips instead of leaking them to an unrelated chat", async () => {

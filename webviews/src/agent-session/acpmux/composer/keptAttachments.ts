@@ -65,6 +65,7 @@ export function useKeptAttachments(
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
   store: KeptAttachments | undefined,
   carrying: () => boolean,
+  suppressCarry: (from: string | undefined) => boolean = () => false,
 ): boolean {
   const [readFor, setReadFor] = useState<string>();
   /// The chips' ids the host holds for the chat as last written, and which of them it has contents for.
@@ -81,11 +82,12 @@ export function useKeptAttachments(
   const sequence = useRef(0);
   const carry = useRef(carrying);
   carry.current = carrying;
-  /// The chat whose chips are currently shown (undefined when sessionless / New Chat), and whether
-  /// any session has been opened on this page yet (the page's first session promotes chips staged
-  /// before its sessionId arrived; later transitions clear prior chips unless carried over).
+  const suppressCarryRef = useRef(suppressCarry);
+  suppressCarryRef.current = suppressCarry;
+  /// The chat whose chips are currently shown (undefined when sessionless / New Chat) and its store,
+  /// so leaving a chat saves any unsaved chips and clears visible state synchronously unless carried.
   const ownerSession = useRef<string | undefined>(undefined);
-  const seenSession = useRef(false);
+  const ownerStore = useRef<KeptAttachments | undefined>(store);
   /// Writes sent and not answered yet.
   const inFlight = useRef(0);
   /// Each chat's newest write, and the chats whose newest write the host refused (with what it held).
@@ -145,27 +147,51 @@ export function useKeptAttachments(
   sendNow.current = send;
 
   useEffect(() => {
+    const prevOwner = ownerSession.current;
+    const prevStore = ownerStore.current;
     const nextSession = sessionId || undefined;
     // The last chat's chips reach the host before this chat's are read or left.
     flush();
     const keepHeld = carry.current();
-    const switchingAway =
-      ownerSession.current !== nextSession && (ownerSession.current !== undefined || seenSession.current);
-    if (switchingAway && !keepHeld) {
+    const suppressed = suppressCarryRef.current(prevOwner);
+    // Leaving a chat clears its staged chips unless carried over; leaving a sessionless/New Chat
+    // composer preserves staged chips for the session being created (matching Composer text
+    // promotion) unless carry from `undefined` is explicitly suppressed (text-only recovery).
+    const switchingAway = prevOwner !== nextSession && (prevOwner !== undefined ? !keepHeld || suppressed : suppressed);
+    if (switchingAway) {
+      if (prevOwner !== undefined && prevStore) {
+        const unsaved = keptChips(shown.current.attachments);
+        if (shown.current.readFor !== prevOwner) {
+          // Leaving before the prior chat's read finished: the write effect never scheduled a save,
+          // so merge any chips added meanwhile into that chat's store before clearing visible state.
+          if (unsaved.length) {
+            inFlight.current += 1;
+            void keepElsewhere(prevStore, prevOwner, unsaved).finally(() => {
+              inFlight.current -= 1;
+            });
+          }
+        } else if (written.current.sessionId === prevOwner && !sameChipSignature(written.current.chips, unsaved)) {
+          send(prevOwner, unsaved);
+        }
+      }
       // Clear the prior chat's chips synchronously so they never render or send in the next chat
       // (while its async read is in flight) or in New Chat (`nextSession === undefined`).
       setAttachments((held) => (held.length ? [] : held));
       ownerSession.current = nextSession;
+      ownerStore.current = store;
     } else if (nextSession !== undefined) {
       ownerSession.current = nextSession;
+      ownerStore.current = store;
+    } else if (!keepHeld) {
+      ownerStore.current = store;
     }
-    if (nextSession !== undefined) seenSession.current = true;
     // Not read until this read answers: a chat shown again reads its chips again.
     setReadFor(undefined);
     if (!nextSession || !store) return;
     let current = true;
-    void store
-      .read(nextSession)
+    // Wait for any in-flight `keepElsewhere` handoff for this chat before reading it back.
+    const handoff = handoffs.get(nextSession);
+    void (handoff ? handoff.then(() => store.read(nextSession)) : store.read(nextSession))
       .catch(() => [])
       .then((kept) => {
         if (!current) return;
