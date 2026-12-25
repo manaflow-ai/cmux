@@ -1,7 +1,7 @@
 // l10n-allow-file: marker fixtures, not shipped UI.
 import { afterEach, expect, test } from "bun:test";
 import { setExperimentSwitches } from "../../experiments/switches";
-import { localInferenceEndpoint, normalizeCatalog } from "./direct/catalog";
+import { localInferenceEndpoint, normalizeCatalog, normalizeFolderProfiles } from "./direct/catalog";
 import { mergeModelCatalog } from "./modelCatalog";
 import { withLocalCmuxEntry, type IncludedOffer } from "./cloudV2Inference";
 
@@ -17,6 +17,28 @@ const offer: IncludedOffer = {
   preselect: true,
   inferenceMode: "free_zdr",
 };
+
+test("bare model ids survive native discovery, folder overrides and the account offer join", () => {
+  const names = {
+    harnesses: {
+      cmux: { endpoint: true, requiresInferenceMode: true, models: [offer.model, "other/model"] },
+      particle: { endpoint: true, models: ["byo/particle-1", { id: "custom", name: "My model" }] },
+    },
+    folderProfiles: [{ id: "folder", folder: "/project", state: "enabled", models: ["folder/model"] }],
+  };
+  const catalog = mergeModelCatalog(names, {
+    harnesses: [{ harness: "particle", models: [{ id: "unrelated-probe" }] }],
+  });
+  expect(catalog[0]?.models.map((model) => model.id)).toEqual([offer.model, "other/model"]);
+  expect(catalog[1]?.models).toEqual([
+    { id: "byo/particle-1", declared: true },
+    { id: "custom", name: "My model" },
+  ]);
+  expect(normalizeFolderProfiles(names)[0]?.models).toEqual([{ id: "folder/model", declared: true }]);
+  const visible = withLocalCmuxEntry(catalog, "Free", [{ ...offer, tier: "retained", inferenceMode: "free" }]);
+  expect(visible[0]?.models).toMatchObject([{ id: offer.model, name: "Particle-1", inferenceMode: "free" }]);
+  expect(visible[1]).toEqual(catalog[1]);
+});
 
 test("explicit-false same-name endpoint stays custom and keeps its own name and models", () => {
   for (const id of ["cmux", "cmux-models"]) {

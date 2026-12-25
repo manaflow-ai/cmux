@@ -20,7 +20,7 @@ import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { subscribeExperimentSwitches } from "../../experiments/switches";
-import { sameJson } from "./sameJson";
+import { sameJson } from "../../sameJson";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -170,10 +170,15 @@ export function includedPick(
   entry: string,
   model?: string,
 ): { harness: string; model?: string; offer?: IncludedOffer } {
-  const listed = offers.filter((offer) => includedEntryId(offer.provider) === entry);
-  const offer = model
-    ? listed.find((candidate) => candidate.model === model)
-    : listed.find((candidate) => !candidate.creditsRequired);
+  let offer: IncludedOffer | undefined;
+  for (let i = 0; i < offers.length; i += 1) {
+    const candidate = offers[i]!;
+    if (includedEntryId(candidate.provider) !== entry) continue;
+    if (model ? candidate.model === model : !candidate.creditsRequired) {
+      offer = candidate;
+      break;
+    }
+  }
   if (!offer) return { harness: entry, ...(model ? { model } : {}) };
   return { harness: offer.agent, model: offer.model, offer };
 }
@@ -262,12 +267,25 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
   // The Cloud machine can run these even when this Mac has no local launcher or personal account.
   machineAgents?: ReadonlySet<string>,
 ): E[] {
-  const runs = offers.filter(
-    (offer) => machineAgents?.has(offer.agent) || entries.some((entry) => entry.id === offer.agent),
-  );
+  const entryIds = new Set<string>();
+  for (let i = 0; i < entries.length; i += 1) entryIds.add(entries[i]!.id);
+  const runs: IncludedOffer[] = [];
+  for (let i = 0; i < offers.length; i += 1) {
+    const offer = offers[i]!;
+    if (machineAgents?.has(offer.agent) || entryIds.has(offer.agent)) runs.push(offer);
+  }
   if (runs.length === 0) return [...entries];
   const led = new Map<string, E>();
-  for (const offer of runs) {
+  const ledModels = new Map<string, Map<string, M>>();
+  const ownByAgent = new Map<string, Set<string>>();
+  for (let i = 0; i < runs.length; i += 1) {
+    const offer = runs[i]!;
+    let agentModels = ownByAgent.get(offer.agent);
+    if (!agentModels) {
+      agentModels = new Set<string>();
+      ownByAgent.set(offer.agent, agentModels);
+    }
+    agentModels.add(offer.model);
     const id = includedEntryId(offer.provider);
     const name = includedRowName(offer);
     const said = note(offer.tier, offer.more, offer.creditsRequired);
@@ -284,9 +302,11 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
       ...(offer.prepaidZdr ? { prepaidZdr: true } : {}),
       ...levels,
     } as unknown as M;
-    const entry =
-      led.get(id) ??
-      ({
+    let modelMap = ledModels.get(id);
+    if (!modelMap) {
+      modelMap = new Map<string, M>();
+      ledModels.set(id, modelMap);
+      led.set(id, {
         id,
         name: INCLUDED_NAME,
         mark: INCLUDED_MARK,
@@ -294,21 +314,31 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
         pickable: true,
         models: [],
       } as unknown as E);
-    led.set(id, { ...entry, models: [...entry.models.filter((model) => model.id !== offer.model), row] });
+    }
+    // Preserve exact replacement-at-end ordering of `[...models.filter(m => m.id !== offer.model), row]`.
+    modelMap.delete(offer.model);
+    modelMap.set(offer.model, row);
   }
-  const rest = entries
-    .filter((entry) => !led.has(entry.id))
-    .map((entry) => {
-      const own = new Set(runs.filter((offer) => offer.agent === entry.id).map((offer) => offer.model));
-      if (!entry.models.some((model) => own.has(model.id))) return entry;
-      return {
-        ...entry,
-        models: entry.models.filter((model) => !own.has(model.id)),
-        ...(entry.top ? { top: entry.top.filter((id) => !own.has(id)) } : {}),
-        ...(entry.topModels ? { topModels: entry.topModels.filter((id) => !own.has(id)) } : {}),
-      };
+  const out: E[] = [];
+  for (const [id, entry] of led) {
+    out.push({ ...entry, models: [...ledModels.get(id)!.values()] });
+  }
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (led.has(entry.id)) continue;
+    const own = ownByAgent.get(entry.id);
+    if (!own || !entry.models.some((model) => own.has(model.id))) {
+      out.push(entry);
+      continue;
+    }
+    out.push({
+      ...entry,
+      models: entry.models.filter((model) => !own.has(model.id)),
+      ...(entry.top ? { top: entry.top.filter((id) => !own.has(id)) } : {}),
+      ...(entry.topModels ? { topModels: entry.topModels.filter((id) => !own.has(id)) } : {}),
     });
-  return [...led.values(), ...rest];
+  }
+  return out;
 }
 
 /// A started Cloud chat's picker: what a new Cloud chat lists (`fresh`, withIncludedEntries), with the chat's own
@@ -327,8 +357,17 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
 ): E[] {
   const offer = includedOfferFor(offers, agent, model);
   const stands = offer ? includedEntryId(offer.provider) : agent;
-  const offerOf = (row: M) =>
-    offers.find((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id);
+  let offerByRowId: Map<string, IncludedOffer> | undefined;
+  if (offer) {
+    offerByRowId = new Map<string, IncludedOffer>();
+    for (let i = 0; i < offers.length; i += 1) {
+      const listed = offers[i]!;
+      if (listed.agent === agent) {
+        const rowId = `${listed.agent}/${listed.model}`;
+        if (!offerByRowId.has(rowId)) offerByRowId.set(rowId, listed);
+      }
+    }
+  }
   const lead = offer
     ? own.map((entry) => ({
         ...entry,
@@ -338,7 +377,7 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
         // word now, so a row takes its name and its data tier from there: the chip and the list then agree, and a
         // person in shared-data mode sees it on every row.
         models: entry.models.flatMap((row) => {
-          const listed = offerOf(row);
+          const listed = offerByRowId!.get(row.id);
           if (!listed) return [];
           const name = includedRowName(listed);
           const said = note?.(listed.tier, listed.more, listed.creditsRequired);
@@ -356,12 +395,19 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
           ];
         }),
       }))
-    : // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
-      // thread started on a login is pinned to it, so it cannot move to them in place).
-      own.map((entry) => ({
-        ...entry,
-        models: entry.models.filter((row) => !offers.some((listed) => `${listed.agent}/${listed.model}` === row.id)),
-      }));
+    : (() => {
+        // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
+        // thread started on a login is pinned to it, so it cannot move to them in place).
+        const offerIds = new Set<string>();
+        for (let i = 0; i < offers.length; i += 1) {
+          const listed = offers[i]!;
+          offerIds.add(`${listed.agent}/${listed.model}`);
+        }
+        return own.map((entry) => ({
+          ...entry,
+          models: entry.models.filter((row) => !offerIds.has(row.id)),
+        }));
+      })();
   if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
   return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
 }
@@ -395,7 +441,18 @@ export function withLocalCmuxEntry<
   offers?: readonly IncludedOffer[],
   note?: (tier: "zdr" | "retained", more?: number, creditsRequired?: boolean) => IncludedNote,
 ): E[] {
-  const byModel = offers ? new Map(offers.map((offer) => [offer.model, offer])) : undefined;
+  let byModel: Map<string, IncludedOffer> | undefined;
+  const offerByModel = (model: string): IncludedOffer | undefined => {
+    if (!offers) return undefined;
+    if (byModel === undefined) {
+      byModel = new Map<string, IncludedOffer>();
+      for (let i = 0; i < offers.length; i += 1) {
+        const offer = offers[i]!;
+        byModel.set(offer.model, offer);
+      }
+    }
+    return byModel.get(model);
+  };
   const offerRow = (offer: IncludedOffer): PickerModel => {
     const name = includedRowName(offer);
     const said = note?.(offer.tier, offer.more, offer.creditsRequired);
@@ -434,8 +491,12 @@ export function withLocalCmuxEntry<
     // Discovery can only seed a static model. The built-in endpoint runs exactly the account's live list,
     // in rank order, including models added since this version shipped. Keep manual endpoints' own rows.
     if (entry.id === BUILT_IN_CMUX_ID) {
+      const existingById = new Map<string, PickerModel>();
+      for (const row of existing) {
+        if (!existingById.has(row.id)) existingById.set(row.id, row);
+      }
       const models = offers.map((offer) => ({
-        ...existing.find((row) => row.id === offer.model),
+        ...existingById.get(offer.model),
         ...offerRow(offer),
       }));
       return [{ ...base, models }];
@@ -445,7 +506,7 @@ export function withLocalCmuxEntry<
       return [{ ...base, models: offers.map(offerRow) }];
     }
     const models = existing.map((row) => {
-      const offer = byModel?.get(row.id);
+      const offer = offerByModel(row.id);
       if (!offer) return row;
       const enriched = offerRow(offer);
       return {
@@ -467,11 +528,23 @@ export function withLocalCmuxEntry<
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the
 /// top for the ones that are set up if users select cloud machines").
 export function includedFirst<T extends { included?: string }>(shown: readonly T[], more: readonly T[]) {
-  const led = [...shown, ...more].filter((choice) => choice.included);
-  if (led.length === 0) return { shown: [...shown], more: [...more] };
+  const led: T[] = [];
+  const restShown: T[] = [];
+  const restMore: T[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const choice = shown[i]!;
+    if (choice.included) led.push(choice);
+    else restShown.push(choice);
+  }
+  for (let i = 0; i < more.length; i += 1) {
+    const choice = more[i]!;
+    if (choice.included) led.push(choice);
+    else restMore.push(choice);
+  }
+  if (led.length === 0) return { shown: restShown, more: restMore };
   return {
-    shown: [...led, ...shown.filter((choice) => !choice.included)],
-    more: more.filter((choice) => !choice.included),
+    shown: [...led, ...restShown],
+    more: restMore,
   };
 }
 
@@ -567,7 +640,7 @@ export class CloudInferenceStore {
   readonly consent = () => (releaseFlagOn("particleInferenceRelease") ? this.asked : undefined);
 
   private changed() {
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of Array.from(this.listeners)) listener();
   }
   connect(bridge: InferenceBridge | undefined) {
     this.bridge = bridge;

@@ -37,8 +37,9 @@ export function normalizeFolderProfiles(value: any): AcpmuxSnapshot["catalog"] {
   });
 }
 
-/// One `_acpmux/models` entry: id and name, plus the metadata a declared profile model carries.
+/// A profile in `_acpmux/harnesses` can declare a bare model id. Probes send objects.
 export function catalogModel(model: any): AcpmuxSnapshot["catalog"][number]["models"][number] {
+  if (typeof model === "string") return { id: model, declared: true };
   const entry: AcpmuxSnapshot["catalog"][number]["models"][number] = {
     id: String(model?.id ?? model?.modelId),
     name: typeof model?.name === "string" ? model.name : undefined,
