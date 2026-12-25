@@ -1,5 +1,5 @@
 import { SETTLING_SCROLLER_ATTRIBUTE, markScrolling } from "../../scrollers";
-import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
+import { createSharedResizeObserver, hasDeliveredInitialResize } from "../../ui/sharedResizeObserver";
 import { growthPending } from "./composer/fieldGrowthEvent";
 
 // The composer box's trailing actions (Codex's bolt, steer's ↵, Stop, the mic and Send), measured
@@ -95,9 +95,9 @@ const PENDING_FRAMES = 6;
 
 /** Marks `field` scrolling when its draft's length changes while it overflows; returns the cleanup. */
 export function flashThumbOnLength(field: HTMLElement): () => void {
-  let length = -1;
+  let length = hasDeliveredInitialResize(field) ? field.scrollHeight : -1;
   let waiting = 0;
-  const observer = new ResizeObserver(() => {
+  const observer = createSharedResizeObserver(() => {
     const now = field.scrollHeight;
     const first = length < 0;
     if (now === length) return;
@@ -130,8 +130,23 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
     waiting = requestAnimationFrame(decide);
   });
   observer.observe(field);
+  const watchedChildren = new Set<HTMLElement>();
   const watchText = () => {
-    for (const child of field.children) if (child instanceof HTMLElement) observer.observe(child);
+    const live = new Set<HTMLElement>();
+    for (const child of field.children) {
+      if (child instanceof HTMLElement) live.add(child);
+    }
+    for (const prev of watchedChildren) {
+      if (!live.has(prev)) {
+        observer.unobserve(prev);
+        watchedChildren.delete(prev);
+      }
+    }
+    for (const child of live) {
+      if (watchedChildren.has(child)) continue;
+      watchedChildren.add(child);
+      observer.observe(child);
+    }
   };
   watchText();
   // The editor mounts after the field (MarkdownField.tsx): its element is observed once it is there.
@@ -139,6 +154,7 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
   children?.observe(field, { childList: true });
   return () => {
     if (waiting) cancelAnimationFrame(waiting);
+    watchedChildren.clear();
     observer.disconnect();
     children?.disconnect();
   };

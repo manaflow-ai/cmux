@@ -63,6 +63,16 @@ function slideFrom(node: HTMLElement, from: number): Animation | undefined {
   });
 }
 
+function findSlot(root: HTMLElement | null | undefined, id: SessionInfoSectionId): HTMLElement | undefined {
+  if (!root) return undefined;
+  const { children } = root;
+  for (let i = 0; i < children.length; i += 1) {
+    const node = children[i] as HTMLElement;
+    if (node.dataset.slot === id) return node;
+  }
+  return undefined;
+}
+
 /// How the panel keeps its default view short (SessionInfo.gallery.tsx `compact-*` compares them):
 /// - `more`, shipped: the sections above the Show more line in view, the ones under it folded away
 ///   behind it (sectionOrder.ts `MORE_LINE`, `tuckedSections`). The line is an item of the order:
@@ -105,7 +115,7 @@ export function SessionInfoSectionList({
   const moreFold = useFoldMotion(
     more,
     (box) => {
-      const line = [...box.children].find((node) => (node as HTMLElement).dataset.slot === MORE_LINE);
+      const line = findSlot(box, MORE_LINE);
       return line ? line.getBoundingClientRect().bottom - box.getBoundingClientRect().top : box.offsetHeight;
     },
     list,
@@ -123,19 +133,7 @@ export function SessionInfoSectionList({
   const settle = useRef<{ id: SessionInfoSectionId; top: number } | undefined>(undefined);
   const focus = useRef<SessionInfoSectionId | undefined>(undefined);
 
-  const slot = (id: SessionInfoSectionId) =>
-    [...(list.current?.children ?? [])].find((node) => (node as HTMLElement).dataset.slot === id) as
-      | HTMLElement
-      | undefined;
-
-  /// Draws the dragged section under the pointer, whatever its layout place now is.
-  const follow = () => {
-    const held = drag.current;
-    const node = held && slot(held.id);
-    if (!held || !node) return;
-    const scrolled = (held.scroller?.scrollTop ?? 0) - held.startScroll;
-    node.style.transform = `translateY(${held.grabTop + (held.y - held.startY) + scrolled - node.offsetTop}px)`;
-  };
+  const slot = (id: SessionInfoSectionId) => findSlot(list.current, id);
 
   useLayoutEffect(() => {
     const root = list.current;
@@ -144,21 +142,37 @@ export function SessionInfoSectionList({
     const moved = order !== lastOrder.current;
     lastOrder.current = order;
     const animate = motionOn();
-    // A section that left keeps no place: shown again, it appears where it lands.
-    for (const id of places.current.keys()) if (!shown.includes(id)) places.current.delete(id);
-    // Every section's place and drawn shift first, then the writes: a read after the last
-    // section's restyle would lay the list out again for each section (cmux-perf/layout-thrash-in-loop).
-    const measured = Array.from(root.querySelectorAll<HTMLElement>(":scope > [data-slot]"), (node) => ({
+    if (moved) {
+      // A section that left keeps no place: shown again, it appears where it lands.
+      const shownSet = new Set(shown);
+      for (const id of places.current.keys()) if (!shownSet.has(id)) places.current.delete(id);
+    }
+    const held = drag.current;
+    // Read scroll offset and every section's layout place and drawn shift before any DOM write so
+    // neither settling nor following triggers a second synchronous layout (cmux-perf/layout-thrash-in-loop).
+    const heldScrolled = held ? (held.scroller?.scrollTop ?? 0) - held.startScroll : 0;
+    const measured = Array.from(root.children as HTMLCollectionOf<HTMLElement>, (node) => ({
       node,
       top: node.offsetTop,
-      // Only a reorder that slides reads the shift (a style read on every render otherwise).
-      shift: moved && animate ? drawnShift(node) : 0,
+      // Only a slot with an active slide animation or inline transform can have a non-zero drawn shift.
+      shift:
+        moved &&
+        animate &&
+        (slides.current.has(node.dataset.slot as SessionInfoSectionId) ||
+          held?.id === node.dataset.slot ||
+          node.style.transform !== "")
+          ? drawnShift(node)
+          : 0,
     }));
     for (const { node, top, shift } of measured) {
-      const id = node.dataset.slot as SessionInfoSectionId;
+      const id = node.dataset.slot as SessionInfoSectionId | undefined;
+      if (!id) continue;
       const was = places.current.get(id);
       places.current.set(id, top);
-      if (drag.current?.id === id) continue;
+      if (held?.id === id) {
+        node.style.transform = `translateY(${held.grabTop + (held.y - held.startY) + heldScrolled - top}px)`;
+        continue;
+      }
       if (settle.current?.id === id) {
         const from = settle.current.top - top;
         settle.current = undefined;
@@ -195,11 +209,10 @@ export function SessionInfoSectionList({
         if (slides.current.get(id) === slide) slides.current.delete(id);
       };
     }
-    follow();
     // React moves a section's node to reorder it, which drops the focus of its handle.
     const keep = focus.current;
     focus.current = undefined;
-    const handle = keep && slot(keep)?.querySelector<HTMLElement>(".acpmux-session-info-section__handle");
+    const handle = keep && findSlot(root, keep)?.querySelector<HTMLElement>(".acpmux-session-info-section__handle");
     if (handle && handle.ownerDocument.activeElement !== handle) handle.focus({ preventScroll: true });
   });
 
@@ -244,30 +257,49 @@ export function SessionInfoSectionList({
       setDraft(undefined);
       setDragging(undefined);
     };
-    const shownNow = () =>
-      [...list.current!.querySelectorAll<HTMLElement>(":scope > [data-slot]")].map(
-        (node) => node.dataset.slot as SessionInfoSectionId,
-      );
+    const shownNow = (): SessionInfoSectionId[] => {
+      const result: SessionInfoSectionId[] = [];
+      const { children } = list.current!;
+      for (let i = 0; i < children.length; i += 1) {
+        const id = (children[i] as HTMLElement).dataset.slot as SessionInfoSectionId | undefined;
+        if (id) result.push(id);
+      }
+      return result;
+    };
     // Where the held section belongs now (heldPlace).
     const place = (): SessionInfoSectionId[] | undefined => {
       placeFrame = 0;
       const held = drag.current;
       const root = list.current;
       if (!held || !root) return undefined;
-      follow();
-      const slotNodes = root.querySelectorAll<HTMLElement>(":scope > [data-slot]");
+      // Batch every layout read (scrollTop, offsetTop, offsetHeight) before writing the dragged
+      // section's transform so 120Hz pointer/scroll updates never trigger write-then-read thrash.
+      const scrolled = (held.scroller?.scrollTop ?? 0) - held.startScroll;
       const order: SessionInfoSectionId[] = [];
       const boxes: { top: number; height: number }[] = [];
       let heldIndex = -1;
-      for (const other of slotNodes) {
-        const id = other.dataset.slot as SessionInfoSectionId;
-        if (id === held.id) heldIndex = order.length;
+      let heldNode: HTMLElement | undefined;
+      let heldTop = 0;
+      const { children } = root;
+      for (let i = 0; i < children.length; i += 1) {
+        const other = children[i] as HTMLElement;
+        const id = other.dataset.slot as SessionInfoSectionId | undefined;
+        if (!id) continue;
+        const top = other.offsetTop;
+        if (id === held.id) {
+          heldIndex = order.length;
+          heldNode = other;
+          heldTop = top;
+        }
         order.push(id);
-        boxes.push({ top: other.offsetTop, height: other.offsetHeight });
+        boxes.push({ top, height: other.offsetHeight });
+      }
+      const targetY = held.grabTop + (held.y - held.startY) + scrolled;
+      if (heldNode) {
+        heldNode.style.transform = `translateY(${targetY - heldTop}px)`;
       }
       if (heldIndex < 0) return undefined;
-      const scrolled = (held.scroller?.scrollTop ?? 0) - held.startScroll;
-      const at = heldPlace(boxes, heldIndex, held.grabTop + (held.y - held.startY) + scrolled, cachedGap);
+      const at = heldPlace(boxes, heldIndex, targetY, cachedGap);
       const next = moveTo(
         order.filter((id) => id !== held.id),
         held.id,
@@ -309,7 +341,7 @@ export function SessionInfoSectionList({
       window.removeEventListener("keydown", key, true);
       scroller?.removeEventListener("scroll", scroll);
     };
-    // `slot` and `follow` read refs only.
+    // `slot` reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dragging]);
 

@@ -34,6 +34,8 @@ type Link = {
   harnesses?: HarnessInfo[];
   /** When the machine last sent anything on this link. */
   lastRx?: number;
+  /** Its agent takes a named message once and says when it has it (`Named`): what was sent here may be sent again. */
+  takesOnce?: boolean;
   /** Close the socket (a link gone silent). */
   close?(): void;
 };
@@ -142,6 +144,9 @@ export type ResumeMarks = Partial<Record<"vm_started" | "provider_resumed" | "li
 /** What asked for the wake: a prompt, a person typing in a chat, another chat action, or the machine itself (exec, terminal, files, API). */
 export type ResumeVia = "prompt" | "typing" | "thread" | "machine";
 export type ResumeSample = { at: number; machineId: string; threadId: string | null; via: ResumeVia; ready_ms: number; marks: ResumeMarks };
+/** How long after it was sent a prompt no agent took is still sent again on the machine's next link. */
+const PROMPT_AGAIN_MS = 120_000;
+type NamedMessage = Extract<ToMachine, { mid?: string }>;
 type Wake = { at: number; t0: number; via: ResumeVia; threadId: string | null; promptId?: string; marks: ResumeMarks };
 /** A wake not done in this long is not a resume time (the prompt failed, the machine never came back): dropped. */
 const WAKE_SAMPLE_MAX_MS = 10 * 60_000;
@@ -185,6 +190,15 @@ export class Control {
    * is not lost.
    */
   private pendingStart = new Map<string, { machineId: string; msg: Extract<ToMachine, { op: "session.start" }>; sends: number }>();
+  /**
+   * What a person did in a chat (a message, Stop, an answer, a setting) that its machine's agent has not said it has, by
+   * `mid`, in order. Memory only. An agent that wakes may dial twice in a moment, and what went out on the first link
+   * reached nobody: the chat waited for an answer that never came, or a turn ran on after Stop. So the machine's next
+   * link gets these again. `on`: the link it last went out on; null where there was none.
+   */
+  private unheard = new Map<string, { threadId: string; machineId: string; on: Link | null; at: number; msg: NamedMessage; sends: number }>();
+  /** Messages that wait for their machine's link; Stop reaches them here, before they are sent. */
+  private unsent = new Set<{ threadId: string; stopped: boolean }>();
   private startSweep: (() => void) | null = null;
   private threads = new Map<string, ThreadInfo>();
   private bySession = new Map<string, string>(); // sessionId -> threadId
@@ -747,6 +761,7 @@ export class Control {
     this.lastHarnesses.delete(id);
     this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
+    for (const [mid, p] of this.unheard) if (p.machineId === id) this.unheard.delete(mid);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
     // Its chats ended with it: each says so, where the person reads it when they open the chat again.
@@ -1110,6 +1125,7 @@ export class Control {
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
+        link.takesOnce = msg.takesOnce === true;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
@@ -1125,8 +1141,12 @@ export class Control {
             o.on = link;
           }
         this.resendStarts(machineId, link);
+        this.resendUnheard(machineId, link);
         return;
       }
+      case "session.got":
+        this.unheard.delete(msg.mid);
+        return;
       case "warm":
         link.warm = msg.warm;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
@@ -1155,6 +1175,7 @@ export class Control {
         if (msg.ev.t === "text" && t.marks.first_text === undefined) this.mark(tid, "first_text");
         if (msg.ev.t === "turn_end" && t.marks.turn_end === undefined) this.mark(tid, "turn_end");
         if (msg.ev.t === "turn_start") this.wakeTurn(machineId, tid, msg.ev.id);
+        if (msg.ev.t === "turn_start" && msg.ev.id) this.unheard.delete(msg.ev.id); // begun: it has it, whatever became of its word
         // The prompt that waited on the wake failed on the machine: that wake has no ready time.
         if (msg.ev.t === "error" && this.wakes.get(machineId)?.threadId === tid && this.wakes.get(machineId)?.promptId) this.wakeLost(machineId);
         if (msg.ev.t === "status") this.setThread(t, { status: msg.ev.status });
@@ -1258,8 +1279,9 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"]) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false) {
     link.warm = warm;
+    link.takesOnce = takesOnce;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
   }
 
@@ -1376,15 +1398,16 @@ export class Control {
    * pauses machines unasked, a link that has been quiet (a turn that waited long for its answer) is asked first
    * and the machine woken: sent on the link as it was, the answer was lost and the turn waited for ever.
    */
-  private threadSend(t: ThreadInfo, msg: ToMachine) {
+  private threadSend(t: ThreadInfo, msg: NamedMessage) {
     if (!t.machineId) return;
     const m = this.machines.get(t.machineId);
     const l = this.links.get(t.machineId);
     // A machine this plane paused has no turn that waits; a driver that does not pause unasked is as before.
-    if (!m || m.state === "paused" || !this.o.driver.capabilities.pausesIdle || (l && !this.linkQuiet(m.id, l))) return void l?.send(msg);
+    if (!m || m.state === "paused") return void l?.send(msg);
+    if (!this.o.driver.capabilities.pausesIdle || (l && !this.linkQuiet(m.id, l))) return this.sendNamed(t, l, msg);
     this.rt.waitUntil(
       this.threadLink(t).then(
-        (link) => link.send(msg),
+        (link) => this.sendNamed(t, link, msg),
         (e) => this.log(`thread ${t.id}: ${msg.op} not delivered: ${(e as Error).message}`),
       ),
     );
@@ -1457,6 +1480,7 @@ export class Control {
     this.t0.delete(id);
     this.pendingStart.delete(id);
     this.cancelledStart.delete(id);
+    for (const [mid, p] of this.unheard) if (p.threadId === id) this.unheard.delete(mid);
     this.subs.delete(id);
     this.o.store.deleteThread(id);
     return "deleted";
@@ -1674,6 +1698,34 @@ export class Control {
     }
   }
 
+  /** Sends what a person did in a chat, and keeps it until the agent says it has it. No link now: the next one gets it. */
+  private sendNamed(t: ThreadInfo, link: Link | undefined, what: NamedMessage, mid = newId("m")) {
+    if (!t.machineId) return;
+    const msg = { ...what, mid };
+    if (!link || link.takesOnce) this.unheard.set(mid, { threadId: t.id, machineId: t.machineId, on: link ?? null, at: Date.now(), msg, sends: link ? 1 : 0 });
+    link?.send(msg);
+  }
+
+  /** A machine linked (again): what its agent has not said it has goes again, in order. */
+  private resendUnheard(machineId: string, link: Link) {
+    for (const [mid, p] of this.unheard) {
+      if (p.machineId !== machineId || p.on === link) continue;
+      // Too old, for a message: the person has long seen no answer, and a turn that starts by itself now would surprise them.
+      const late = p.msg.op === "session.prompt" && Date.now() - p.at > PROMPT_AGAIN_MS;
+      const gone = this.threads.get(p.threadId)?.machineId !== machineId;
+      // An agent that does not take a message once gets only what was never sent.
+      if (late || gone || p.sends >= 4 || (p.sends > 0 && !link.takesOnce)) {
+        this.unheard.delete(mid);
+        continue;
+      }
+      if (p.sends > 0) this.log(`machine ${machineId} linked again before it had ${p.msg.op} ${mid}: sent again`);
+      if (!link.takesOnce) this.unheard.delete(mid);
+      p.sends++;
+      p.on = link;
+      link.send(p.msg);
+    }
+  }
+
   /** Threads whose session start was sent by an earlier life of this plane and never answered. */
   private lostStarts(): ThreadInfo[] {
     const out: ThreadInfo[] = [];
@@ -1781,10 +1833,23 @@ export class Control {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`no thread ${threadId}`);
     const promptId = newId("p");
-    const link = await this.threadLink(t, "prompt", promptId);
+    const waiting = { threadId, stopped: false };
+    this.unsent.add(waiting);
+    let link: Link;
+    try {
+      link = await this.threadLink(t, "prompt", promptId);
+    } finally {
+      this.unsent.delete(waiting);
+    }
     const content = extra.content?.length ? extra.content : undefined;
     this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) });
-    link.send({ op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) });
+    if (waiting.stopped) {
+      // Stopped while the machine was still being reached: the message stays in the chat and starts nothing.
+      const w = t.machineId ? this.wakes.get(t.machineId) : undefined;
+      if (w?.promptId === promptId) this.wakeLost(t.machineId!, w);
+      return promptId;
+    }
+    this.sendNamed(t, link, { op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) }, promptId);
     return promptId;
   }
 
@@ -1827,7 +1892,7 @@ export class Control {
     if (patch.mode !== undefined) next.mode = patch.mode;
     if (patch.config) next.config = { ...t.config, ...patch.config };
     this.setThread(t, next);
-    link.send({ op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume });
+    this.sendNamed(t, link, { op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume });
   }
 
   /** Answers an ask-user question (`question` event). */
@@ -1838,6 +1903,7 @@ export class Control {
 
   /** Drops a prompt that is still queued behind the running turn. */
   unqueue(threadId: string, promptId: string) {
+    this.unheard.delete(promptId);
     const t = this.threads.get(threadId);
     if (t) this.threadSend(t, { op: "session.unqueue", sessionId: t.sessionId, promptId });
   }
@@ -1889,9 +1955,13 @@ export class Control {
   cancel(threadId: string) {
     const t = this.threads.get(threadId);
     if (!t) return;
+    // A message on its way does not start after Stop: neither one that waits for the machine, nor one sent and not heard of.
+    for (const w of this.unsent) if (w.threadId === threadId) w.stopped = true;
+    const drop = [...this.unheard].filter(([, p]) => p.threadId === threadId && p.msg.op === "session.prompt").map(([mid]) => mid);
+    for (const mid of drop) this.unheard.delete(mid);
     // Before the session start has gone out there is nothing on a machine to cancel yet: remember it.
     if (t.status === "starting" && t.marks.session_sent === undefined) return void this.cancelledStart.add(threadId);
-    this.threadSend(t, { op: "session.cancel", sessionId: t.sessionId });
+    this.threadSend(t, { op: "session.cancel", sessionId: t.sessionId, ...(drop.length ? { drop } : {}) });
   }
 
   permission(threadId: string, requestId: string, optionId: string) {
