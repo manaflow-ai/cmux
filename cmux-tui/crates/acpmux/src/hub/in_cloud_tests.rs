@@ -111,11 +111,35 @@ async fn an_agent_start_is_refused() {
     still_away(&hub, &s).await;
 }
 
-/// The person's answer to a question finds no question here and wakes nothing.
+/// A chat with an open question does not leave, and once it left, that answer from another device
+/// comes too late: it finds no question and wakes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_answer_wakes_nothing() {
-    let (hub, s) = chat_in_cloud().await;
-    hub.approve_pending_tools(&s).await;
+    let (hub, s) = chat().await;
+    let (h, c) = (hub.clone(), s.clone());
+    let turn = tokio::spawn(async move { h.prompt(&c, text("ask: go"), "test", false).await });
+    let asked = async {
+        loop {
+            let open = s.permissions.lock().unwrap().pending.keys().next().cloned();
+            match open {
+                Some(id) => break id,
+                None => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        }
+    };
+    let id = tokio::time::timeout(Duration::from_secs(20), asked).await.expect("no question came");
+    hub.pause_for_cloud(&s, Some(there())).await.expect_err("a chat left with a question open");
+    assert!(s.in_cloud().is_none());
+    let answer = || {
+        let person = super::person::Answerer { person: true, ..Default::default() };
+        let allow = Some("allow".to_owned());
+        hub.respond_permission(&s, &id, allow, None, None, person, Control::Local)
+    };
+    answer().await.unwrap();
+    turn.await.unwrap().unwrap();
+    hub.pause_for_cloud(&s, Some(there())).await.unwrap();
+    assert!(s.in_cloud().is_some());
+    answer().await.expect_err("an answer found a question in a chat that left");
     still_away(&hub, &s).await;
 }
 
