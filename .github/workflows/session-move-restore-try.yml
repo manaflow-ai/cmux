@@ -1,0 +1,33 @@
+name: session move step, old and new restore (try)
+on:
+  push:
+    branches: ["lane/session-move-restore-try"]
+permissions:
+  contents: read
+jobs:
+  step:
+    name: ${{ matrix.arm }} ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [old, new]
+        n: [1, 2]
+    if: ${{ github.repository == 'manaflow-ai/cmux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: The step as the base has it
+        if: ${{ matrix.arm == 'old' }}
+        run: git show HEAD~2:ci/steps.d/session-move-tests.toml > ci/steps.d/session-move-tests.toml
+      - uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Run the step
+        run: |
+          echo "HOST cpus $(nproc) max $(cat /sys/fs/cgroup/cpu.max 2>/dev/null) mem $(cat /sys/fs/cgroup/memory.max 2>/dev/null) ws $PWD cargo ${CARGO_HOME:-$HOME/.cargo}"
+          ci/run run --job linux --tier full --only session-move-tests
