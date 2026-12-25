@@ -49,6 +49,16 @@ public nonisolated struct CrashContext: Codable, Equatable, Sendable {
     public var browserFailures: Int
     /// The app process's physical footprint, in megabytes.
     public var footprintMegabytes: Int
+    /// The app process's lifetime peak physical footprint (`ledger_phys_footprint_peak`), in megabytes. Nil in
+    /// markers written before this field existed.
+    public var footprintPeakMegabytes: Int?
+    /// The kernel's memory pressure level when the snapshot was taken (`warning`, `critical`); nil at normal.
+    public var memoryPressure: String?
+    /// Crash reports were on in that run. Nil in markers written before this field existed (treated as off: an
+    /// end from a run that may have had reports off is never sent).
+    public var reporting: Bool?
+    /// When the footprint was last read (each run marker write, ``measure(_:at:)``): the run lived at least until then.
+    public var measured: Date?
     /// The newest action runs, newest first (at most ``actionLimit``).
     public var actions: [Action]
 
@@ -64,8 +74,13 @@ public nonisolated struct CrashContext: Codable, Equatable, Sendable {
     ///   - browserFailures: Chromium helper or renderer failures this run.
     ///   - footprintMegabytes: The app's physical footprint.
     ///   - actions: The newest action runs, newest first; only the first ``actionLimit`` are kept.
+    ///   - memoryPressure: The kernel's memory pressure level (`normal` is kept as nil).
+    ///   - reporting: Crash reports are on in this run.
     public init(updated: Date, windows: Int, workspaces: Int, tabKinds: [String], focusedPane: String?,
-                browserEngine: String?, browserFailures: Int, footprintMegabytes: Int, actions: [Action]) {
+                browserEngine: String?, browserFailures: Int, footprintMegabytes: Int, actions: [Action],
+                memoryPressure: String? = nil, reporting: Bool? = nil) {
+        self.memoryPressure = memoryPressure == "normal" ? nil : memoryPressure
+        self.reporting = reporting
         self.updated = updated
         self.windows = windows
         self.workspaces = workspaces
@@ -94,8 +109,20 @@ public nonisolated struct CrashContext: Codable, Equatable, Sendable {
         }
     }
 
+    /// Stores `footprints` (``footprints()``, read when the run marker writes the context) and when they were read.
+    public mutating func measure(_ footprints: (now: Int, peak: Int), at now: Date = Date()) {
+        footprintMegabytes = footprints.now
+        footprintPeakMegabytes = footprints.peak
+        measured = now
+    }
+
     /// `phys_footprint` (Activity Monitor's "Memory") of this process, in megabytes; 0 when unknown.
     public static func footprintMegabytes() -> Int {
+        footprints().now
+    }
+
+    /// `phys_footprint` now and its lifetime peak, in megabytes, from one `task_info`; zeros when unknown.
+    public static func footprints() -> (now: Int, peak: Int) {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) { pointer in
@@ -103,6 +130,8 @@ public nonisolated struct CrashContext: Codable, Equatable, Sendable {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return result == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : 0
+        guard result == KERN_SUCCESS else { return (0, 0) }
+        let now = Int(info.phys_footprint / 1_048_576)
+        return (now, max(now, Int(info.ledger_phys_footprint_peak / 1_048_576)))
     }
 }
