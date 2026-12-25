@@ -1733,15 +1733,29 @@ CREATE_REFUSED_CODES = frozenset("""
     cloud.machine.unavailable cloud.machine.create_in_flight cloud.capacity.unavailable machine.placement_unavailable
     machine.provider_unavailable workspace_machine.machine_gone validation.invalid idempotency.conflict
     mutation.indeterminate owner.unreachable platform.unreachable
+    cloud_v2.boot_failed cloud_v2.agent_install_failed cloud_v2.machine_failed
+""".split())
+# Its `cause` (cmux-platform#4945): the code of what failed under a general one. The outages Refusals.ts answers as
+# "placement could not finish", what a provider or placement throws, and the Worker's words for one not given or unknown.
+CREATE_REFUSED_CAUSES = CREATE_REFUSED_CODES | frozenset("""
+    cloud.provider.power_unconfirmed cloud.provider.call_overdue cloud.provider.vm_missing cloud.provider.name_conflict
+    cloud.provider.conflict cloud.provider.unsupported cloud.machine.companion_missing cloud.machine.pause_unconfirmed
+    cloud.machine.idle_pause_settling cloud.machine.shape_unknown cloud.machine.not_found cloud.machine.not_running
+    cloud.platform.pause_pending cloud.carrier_pending cloud.snapshot.failed cloud.snapshot.capture_unconfirmed
+    cloud.environment.secrets_unavailable cloud.network.private_unavailable cloud.network.access_unavailable
+    machine.restore_not_ready machine.restore_cleanup_pending
+    invalid unavailable conflict unknown unsaid Error TypeError AbortError TimeoutError
 """.split())
 
 
 def create_refused(j):
-    """cloud.v2.create_refused's typed projection: what the machine was for and the refusal's code, each from a fixed
-    list ("other" for any other), and whether the platform called it retryable."""
+    """cloud.v2.create_refused's typed projection: what the machine was for, the refusal's code and the cause under it,
+    each from a fixed list ("other" for any other), and whether the platform called it retryable."""
     out = {"msg": "cloud.v2.create_refused"}
     for k, words in (("for", ("spare", "chat")), ("code", CREATE_REFUSED_CODES)):
         out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    if "cause" in j:
+        out["cause"] = j["cause"] if isinstance(j["cause"], str) and j["cause"] in CREATE_REFUSED_CAUSES else "other"
     if isinstance(j.get("retryable"), bool):
         out["retryable"] = j["retryable"]
     return out
