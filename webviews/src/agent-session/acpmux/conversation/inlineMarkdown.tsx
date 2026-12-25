@@ -22,6 +22,13 @@ import { ArxivMark, GitHubMark, Globe } from "./icons";
 import { FileKindIcon } from "../chips/FileKindIcon";
 import { NeedsYouMark } from "../needsYou/NeedsYouMark";
 import { proseText } from "./proseText";
+import {
+  hasInlineSyntax,
+  needsCodeSpanStandIns,
+  PROSE_INLINE_SYNTAX,
+  PROSE_ONLY_MASK,
+  scanProseFlags,
+} from "./proseScan";
 import { AnnotationRef } from "../annotations/AnnotationRef";
 import { DIRECTIVE_RE } from "../annotations/annotationModel";
 import { InlineImage } from "./InlineImage";
@@ -167,8 +174,16 @@ function keepCodeSpans(source: string, commonmark = false): { text: string; code
 
 /// A code span's content: the span `keepCodeSpans` set aside when `raw` is its stand-in.
 function keptCode(raw: string, opts: InlineOptions): string {
-  const kept = opts.codes && /^\uE000(\d+)\uE001$/.exec(raw);
-  return kept ? (opts.codes![Number(kept[1])] ?? raw) : raw;
+  if (!opts.codes || raw.length < 3 || raw.charCodeAt(0) !== 0xe000 || raw.charCodeAt(raw.length - 1) !== 0xe001) {
+    return raw;
+  }
+  let idx = 0;
+  for (let i = 1; i < raw.length - 1; i += 1) {
+    const digit = raw.charCodeAt(i) - 48;
+    if (digit < 0 || digit > 9) return raw;
+    idx = idx * 10 + digit;
+  }
+  return opts.codes[idx] ?? raw;
 }
 
 /// Restore any code-span stand-ins (`keepCodeSpans`) inside plain text that bypasses `renderInline`
@@ -203,75 +218,136 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
 }
 
 const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
-// Every branch of `INLINE_RE` starts with one of these characters; plain prose without them
-// can skip `keepCodeSpans`, `capDataUrls`, and `INLINE_RE.matchAll` completely.
-const MAY_HAVE_INLINE_SYNTAX = /[`*~_[\n$\\<]/;
+// Private re-entrant copy of `INLINE_RE` driven via save/restore `lastIndex` to avoid
+// `matchAll` RegExp cloning and iterator allocation while remaining safe across recursion.
+const INLINE_EXEC_RE = new RegExp(INLINE_RE.source, INLINE_RE.flags);
+const DATA_REF_THRESHOLD = 4096;
+
+function isPlainProse(flags: number, opts: InlineOptions): boolean {
+  return (
+    (flags & PROSE_ONLY_MASK) === 0 &&
+    !opts.tools &&
+    !opts.claims?.length &&
+    !opts.started?.mentions.length &&
+    !opts.skills?.size &&
+    !opts.helpers?.targets.length
+  );
+}
+
+function pushProseSlice(out: ReactNode[], slice: string, keyIndex: number, opts: InlineOptions): void {
+  const sliceFlags = scanProseFlags(slice);
+  if (isPlainProse(sliceFlags, opts)) {
+    out.push(slice);
+    return;
+  }
+  const nodes = proseText(slice, `t${keyIndex}`, opts, sliceFlags);
+  for (let i = 0; i < nodes.length; i += 1) out.push(nodes[i]);
+}
+
+function renderInlineNested(inner: string, opts: InlineOptions, proseClean: boolean): ReactNode[] {
+  if (!inner) return [];
+  if (proseClean && !hasInlineSyntax(inner)) return [inner];
+  return renderInline(inner, opts);
+}
 
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
   if (!source) return [];
-  if (!MAY_HAVE_INLINE_SYNTAX.test(source)) return proseText(source, "t0", outer);
-  const refs: string[] = [];
-  const kept = !outer.codes ? keepCodeSpans(source, outer.commonmark === true) : undefined;
-  const text = capDataUrls(kept ? kept.text : source, refs);
+  const flags = scanProseFlags(source);
+  const plainProse = isPlainProse(flags, outer);
+  if ((flags & PROSE_INLINE_SYNTAX) === 0) {
+    return plainProse ? [source] : proseText(source, "t0", outer, flags);
+  }
+  const kept =
+    !outer.codes && needsCodeSpanStandIns(source, flags) ? keepCodeSpans(source, outer.commonmark === true) : undefined;
+  const rawText = kept ? kept.text : source;
+  let text = rawText;
+  let refs: string[] | undefined;
+  if (rawText.length > DATA_REF_THRESHOLD) {
+    refs = [];
+    text = capDataUrls(rawText, refs);
+  }
   const withCodes = kept ? { ...outer, codes: kept.codes } : outer;
-  const opts = refs.length ? { ...withCodes, dataRefs: refs } : withCodes;
+  const opts = refs && refs.length ? { ...withCodes, dataRefs: refs } : withCodes;
+  const proseClean = plainProse && !kept && !refs?.length;
   const out: ReactNode[] = [];
   let last = 0;
   let k = 0;
-  for (const m of text.matchAll(INLINE_RE)) {
-    if (m.index! > last) out.push(...proseText(text.slice(last, m.index), `t${k++}`, opts));
+  let searchFrom = 0;
+  while (true) {
+    INLINE_EXEC_RE.lastIndex = searchFrom;
+    const m = INLINE_EXEC_RE.exec(text);
+    if (!m) break;
+    const matchIndex = m.index;
     const t = m[0];
-    const inner = m[1] ? keptCode(t.slice(1, -1), opts) : "";
-    const named = m[1] ? opts.started?.mentions.find((mention) => mention.text === inner) : undefined;
-    // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
-    const directive = m[1] && !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
-    const helperCode = m[1] && !opts.insideLink && opts.helpers ? helperCodeTarget(inner, opts.helpers) : undefined;
-    if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
-    else if (named)
-      out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
-    else if (helperCode)
-      out.push(
-        <HelperLinkChip key={k++} helper={helperCode}>
-          {inner.trim()}
-        </HelperLinkChip>,
-      );
-    else if (m[1]) {
-      const path = codePath(inner);
-      const code = (
-        <code key={k++} className="cv-code">
-          <CodeBroken text={inner} />
-        </code>
-      );
-      // An agent link or a `HOST/NAME` (sessionRefs.ts): a link to the session when it is the
-      // reader's (Leo, 2026-11-03: "these links aren't clickable"); a name stays code until then.
-      const ref = path ? undefined : agentRef(inner);
-      // A provider's file id in code is still one nobody here can open (chips/paths.ts).
-      const foreign = path || ref ? undefined : foreignFileId(inner);
-      const relative = path || ref || foreign ? undefined : relativeCodePath(inner);
-      out.push(
+    searchFrom = INLINE_EXEC_RE.lastIndex;
+    if (matchIndex > last) {
+      const slice = text.slice(last, matchIndex);
+      if (proseClean) {
+        out.push(slice);
+        k += 1;
+      } else {
+        pushProseSlice(out, slice, k++, opts);
+      }
+    }
+    if (m[1]) {
+      const inner = opts.codes ? keptCode(t.slice(1, -1), opts) : t.slice(1, -1);
+      const named = opts.started?.mentions.find((mention) => mention.text === inner);
+      // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
+      const directive =
+        !opts.insideLink && inner.charCodeAt(0) === 58 && inner.startsWith(":cmux-annotation{")
+          ? DIRECTIVE_EXACT_RE.exec(inner)
+          : null;
+      const helperCode = !opts.insideLink && opts.helpers ? helperCodeTarget(inner, opts.helpers) : undefined;
+      if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
+      else if (named)
+        out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
+      else if (helperCode)
+        out.push(
+          <HelperLinkChip key={k++} helper={helperCode}>
+            {inner.trim()}
+          </HelperLinkChip>,
+        );
+      else if (opts.insideLink) {
         // Inside a link's label a code span stays code: the link's chip is the only chip.
-        opts.insideLink ? (
-          code
-        ) : foreign ? (
-          <ForeignFileRef key={k++} id={foreign} />
-        ) : ref ? (
-          <SessionRefCode key={k++} text={inner} agentRef={ref} fallback={code} />
-        ) : path ? (
-          <PathChip key={k++} path={path} line={lineOf(inner)} written={inner} label={lineLabel(path, inner)} />
-        ) : relative ? (
-          // A path from the session's folder (`outputs/lab/a.html`): its chip when the host finds it.
-          <SiblingFileChip key={k++} name={relative} folders={SESSION_FOLDER} fallback={code} />
-        ) : isBareFileName(inner) ? (
-          // A file name with no folder: its chip when it is in a folder the reply names.
-          <SiblingFileChip key={k++} name={inner} fallback={code} />
-        ) : (
-          code
-        ),
-      );
-    } else if (m[2]) out.push(<strong key={k++}>{renderInline(t.slice(2, -2), opts)}</strong>);
-    else if (m[3]) out.push(<del key={k++}>{renderInline(t.slice(2, -2), opts)}</del>);
-    else if (m[4]) out.push(<em key={k++}>{renderInline(t.slice(1, -1), opts)}</em>);
+        out.push(
+          <code key={k++} className="cv-code">
+            <CodeBroken text={inner} />
+          </code>,
+        );
+      } else {
+        const hasSlash = inner.includes("/");
+        const path = hasSlash ? codePath(inner) : undefined;
+        // An agent link or a `HOST/NAME` (sessionRefs.ts): a link to the session when it is the
+        // reader's (Leo, 2026-11-03: "these links aren't clickable"); a name stays code until then.
+        const ref = path || !hasSlash ? undefined : agentRef(inner);
+        // A provider's file id in code is still one nobody here can open (chips/paths.ts).
+        const foreign = path || ref || (!hasSlash && !inner.includes("libfile_")) ? undefined : foreignFileId(inner);
+        const relative = path || ref || foreign || !hasSlash ? undefined : relativeCodePath(inner);
+        if (foreign) out.push(<ForeignFileRef key={k++} id={foreign} />);
+        else if (path)
+          out.push(
+            <PathChip key={k++} path={path} line={lineOf(inner)} written={inner} label={lineLabel(path, inner)} />,
+          );
+        else {
+          const code = (
+            <code key={k++} className="cv-code">
+              <CodeBroken text={inner} />
+            </code>
+          );
+          if (ref) out.push(<SessionRefCode key={k++} text={inner} agentRef={ref} fallback={code} />);
+          else if (relative)
+            // A path from the session's folder (`outputs/lab/a.html`): its chip when the host finds it.
+            out.push(<SiblingFileChip key={k++} name={relative} folders={SESSION_FOLDER} fallback={code} />);
+          else if (isBareFileName(inner))
+            // A file name with no folder: its chip when it is in a folder the reply names.
+            out.push(<SiblingFileChip key={k++} name={inner} fallback={code} />);
+          else out.push(code);
+        }
+      }
+    } else if (m[2]) out.push(<strong key={k++}>{renderInlineNested(t.slice(2, -2), opts, proseClean)}</strong>);
+    else if (m[3]) out.push(<del key={k++}>{renderInlineNested(t.slice(2, -2), opts, proseClean)}</del>);
+    else if (m[4]) out.push(<em key={k++}>{renderInlineNested(t.slice(1, -1), opts, proseClean)}</em>);
     else if (m[5]?.startsWith("!")) out.push(<InlineImage key={k++} source={t} opts={opts} />);
     else if (m[5]) {
       const lm = t.match(/^\[([^\]]+)\]\((.+)\)$/)!;
@@ -394,9 +470,13 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         );
       }
     }
-    last = m.index! + t.length;
+    last = matchIndex + t.length;
   }
-  if (last < text.length) out.push(...proseText(text.slice(last), `t${k++}`, opts));
+  if (last < text.length) {
+    const tail = text.slice(last);
+    if (proseClean) out.push(tail);
+    else pushProseSlice(out, tail, k++, opts);
+  }
   return out;
 }
 

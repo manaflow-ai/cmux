@@ -38,16 +38,22 @@ pub struct Section {
 
 /// `[InboxRow].homeSections`: non-empty sections in list order.
 pub fn sections(rows: &[Row]) -> Vec<Section> {
+    let mut chiefs = Vec::new();
+    let mut pinned = Vec::new();
+    let mut messages = Vec::new();
+    let mut invited = Vec::new();
+    for row in rows {
+        match section_kind(row) {
+            SectionKind::Chiefs => chiefs.push(row.id.clone()),
+            SectionKind::Pinned => pinned.push(row.id.clone()),
+            SectionKind::Messages => messages.push(row.id.clone()),
+            SectionKind::Invited => invited.push(row.id.clone()),
+        }
+    }
     ORDER
-        .iter()
-        .filter_map(|kind| {
-            let ids: Vec<String> = rows
-                .iter()
-                .filter(|row| section_kind(row) == *kind)
-                .map(|row| row.id.clone())
-                .collect();
-            (!ids.is_empty()).then_some(Section { kind: *kind, rows: ids })
-        })
+        .into_iter()
+        .zip([chiefs, pinned, messages, invited])
+        .filter_map(|(kind, ids)| (!ids.is_empty()).then_some(Section { kind, rows: ids }))
         .collect()
 }
 

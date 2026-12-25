@@ -18,6 +18,7 @@ import { folderStart, resumeProjections } from "./folders.ts";
 import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
 import { Prewarmer } from "./prewarm.ts";
 import { type ModelLoginSource, carriesHistory, commandLogin, envLogin, firstLogin, isParticleModel, loginMayGoTo, sharedDefault } from "./model-login.ts";
+import { MoveRegistry, movePaths } from "./moves.ts";
 
 // Cloud v2 without the app's window: the commands an agent or a Chief runs to start a chat on a
 // machine, talk to it, run a command there and put the machine away, and the same operations as
@@ -132,11 +133,15 @@ async function handAccount(c: CloudContext): Promise<void> {
   if (c.opts.token) await putAccount(c, c.opts.token);
 }
 
-/** A follow-up prompt: the chat's model login goes first, since a backend that restarted holds none for it. */
+/**
+ * A follow-up prompt, to the thread the chat is on now when it moved here from this computer. The chat's model login
+ * goes first, since a backend that restarted holds none for it.
+ */
 async function send(c: CloudContext, a: Json): Promise<Json> {
+  const thread = new MoveRegistry(movePaths(c.opts.statePath).registry).threadOf(a.chat as string);
   if (a.model_login === false) c.noModelLogin = true;
-  await Promise.all([putLogin(c, a.chat as string), handAccount(c)]);
-  return c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
+  await Promise.all([putLogin(c, thread), handAccount(c)]);
+  return c.ops.chatSend({ thread, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
 }
 
 /** Resolve a fresh chat while the account's selection is known. The control plane cannot infer sharing
@@ -530,7 +535,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     cli: [["send"]],
     summary: "Send a follow-up prompt to a chat. With wait, answers the agent's reply.",
     props: {
-      chat,
+      chat: { ...chat, description: `${chat.description} A chat moved from this computer goes by the id it had here too.` },
       prompt: s("The prompt.", { flags: ["p", "text"] }),
       steer: b("Put it into the running turn instead of the queue."),
       model_login: b("Send the agent's model login again first (default true)."),

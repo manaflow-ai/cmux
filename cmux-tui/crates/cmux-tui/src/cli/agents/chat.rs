@@ -646,7 +646,7 @@ fn send(
                 ),
                 super::super::resolve::Failure::Refused => (
                     FailureKind::NotRun,
-                    json!({"code": "session.busy", "message": "session is busy", "details": {},
+                    json!({"code": "session.busy", "message": crate::cli::resolve::REFUSED, "details": {},
                            "retryable": true}),
                 ),
                 super::super::resolve::Failure::AppAction { action, .. } => (

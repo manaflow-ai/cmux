@@ -1,4 +1,4 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowser; public import CmuxNextWakeups
 public import CmuxNextBrowserImport
 
 /// The sign-ins an import found saved with another password (cx-dwg.6): a

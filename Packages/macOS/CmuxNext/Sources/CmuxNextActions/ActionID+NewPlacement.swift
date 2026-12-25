@@ -27,22 +27,3 @@ extension ActionID {
         return (String(parts[1]), String(parts[2]))
     }
 }
-
-extension ContextMenuCatalog {
-    /// The pane menu's New ▸ kind submenus as one New folder, for another pane menu (the pane's
-    /// •••) to show the same rows in the same sections. Nil when the pane menu has none.
-    public func newPlacementFolder() -> ContextMenuEntry? {
-        let kinds = Set(ActionID.newPlacementSubmenus)
-        func found(_ entries: [ContextMenuEntry]) -> [ContextMenuEntry] {
-            entries.flatMap { entry -> [ContextMenuEntry] in
-                switch entry {
-                case .submenu(let id, _) where kinds.contains(id): [entry]
-                case .submenu(_, let children), .folder(_, let children), .group(_, let children): found(children)
-                case .action, .separator, .choices: []
-                }
-            }
-        }
-        let submenus = found(entries(for: .pane))
-        return submenus.isEmpty ? nil : .folder(.new, submenus)
-    }
-}
