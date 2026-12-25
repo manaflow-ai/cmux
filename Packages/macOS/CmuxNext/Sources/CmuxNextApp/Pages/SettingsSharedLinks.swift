@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextSettings
@@ -30,13 +31,13 @@ enum SettingsSharedLinks {
             }
         }
         let answer: CmuxNextDaemon.JSONValue = .object(["available": .bool(true), "shares": shares, "titles": .object(titles)])
-        return try CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(answer))
+        return try CmuxNextSettings.JSONValue.parse(JSONCoders.encode(answer))
     }
 
     /// The share stops working and its guests leave at once (the daemon closes them).
     static func revoke(_ host: (any AgentShareHost)?, shareID: String) async throws -> CmuxNextSettings.JSONValue {
         guard let connection = host?.shareLocalConnection else { throw DaemonError.notConnected }
         let reply = try await connection.request(AgentSessionShareRevokeRequest(shareId: shareID))
-        return try CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(reply))
+        return try CmuxNextSettings.JSONValue.parse(JSONCoders.encode(reply))
     }
 }

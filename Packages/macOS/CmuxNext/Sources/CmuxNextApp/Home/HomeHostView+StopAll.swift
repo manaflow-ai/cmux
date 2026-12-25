@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import Foundation
@@ -55,6 +56,6 @@ extension CmuxToast {
 
     /// The toast for an answer's JSON, decoded as the daemon's answer is (`debug.toast {stop_all}`).
     static func stopAll(decoding answer: Data, duration: Duration = .seconds(6)) throws -> CmuxToast {
-        stopAll(try JSONDecoder().decode(ChiefStopAll.self, from: answer), duration: duration)
+        stopAll(try JSONCoders.decode(ChiefStopAll.self, from: answer), duration: duration)
     }
 }

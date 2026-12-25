@@ -19,7 +19,8 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
     private let userImages: BackdropUserImages?
     private let museum: MuseumArtSession?
     private let iconPNG: ((String) async -> Data?)?
-    private var cache: [String: Data] = [:]
+    static let maxCacheEntries = 128
+    private(set) var cache: [String: Data] = [:]
 
     init(choices: [BackdropSelection], currentChoices: (@MainActor () -> [BackdropSelection])? = nil,
          userImages: BackdropUserImages?, museum: MuseumArtSession? = nil, iconPNG: ((String) async -> Data?)? = nil) {
@@ -42,7 +43,7 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
             let key = SettingsIconAssets.prefix + "/" + icon
             if let data = cache[key] { return PageResource(data: data, mimeType: "image/png") }
             guard let data = await iconPNG?(icon) else { return nil }
-            cache[key] = data
+            storeCache(key, data)
             return PageResource(data: data, mimeType: "image/png")
         }
         // Settings > Menus: a row's SF Symbol (MenuSymbolImages); the category sidebar's, bold.
@@ -50,7 +51,7 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
             let key = request.prefix + "/" + name
             if let data = cache[key] { return PageResource(data: data, mimeType: "image/png") }
             guard let data = await MenuSymbolImages().png(name, weight: weight) else { return nil }
-            cache[key] = data
+            storeCache(key, data)
             return PageResource(data: data, mimeType: "image/png")
         }
         guard request.prefix == Self.prefix, request.path.count == 1,
@@ -71,8 +72,13 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
             data = await selection.image().flatMap(Self.thumbnail)?.pngDataOffMain()
         }
         guard let data else { return nil }
-        cache[id] = data
+        storeCache(id, data)
         return PageResource(data: data, mimeType: "image/png")
+    }
+
+    private func storeCache(_ key: String, _ data: Data) {
+        if cache[key] == nil, cache.count >= Self.maxCacheEntries { cache.removeAll(keepingCapacity: true) }
+        cache[key] = data
     }
 
     /// Re-reads the catalog for an id it did not have when the page opened.

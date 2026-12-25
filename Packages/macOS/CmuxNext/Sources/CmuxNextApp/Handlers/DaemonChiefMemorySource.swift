@@ -1,4 +1,5 @@
 import CmuxNextChiefMemory
+import CmuxNextCompat
 import CmuxNextDaemon
 import Foundation
 
@@ -30,7 +31,7 @@ nonisolated struct DaemonChiefMemorySource: ChiefMemorySource {
             throw .refused(status: Int(answer.status), message: answer.error ?? "HTTP \(answer.status)")
         }
         do {
-            return try JSONEncoder().encode(body)
+            return try JSONCoders.encode(body)
         } catch {
             throw .malformed
         }

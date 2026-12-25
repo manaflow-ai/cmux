@@ -15,13 +15,15 @@ final class AppsGlyphResource: PageDynamicResourceSource {
     /// Points of the mask; the page scales it down, so one size serves every tile.
     nonisolated static let side: CGFloat = 32
     nonisolated static let scale: CGFloat = 2
-    private var cache: [String: Data] = [:]
+    static let maxCacheEntries = 256
+    private(set) var cache: [String: Data] = [:]
 
     func resource(for request: PageResourceRequest) async -> PageResource? {
         guard request.path.count == 1, let name = request.path[0].removingPercentEncoding else { return nil }
         guard request.prefix == Self.prefix else { return nil }
         if let data = cache[name] { return PageResource(data: data, mimeType: "image/png") }
         guard let data = await Task.detached(priority: .utility, operation: { Self.png(name) }).value else { return nil }
+        if cache[name] == nil, cache.count >= Self.maxCacheEntries { cache.removeAll(keepingCapacity: true) }
         cache[name] = data
         return PageResource(data: data, mimeType: "image/png")
     }

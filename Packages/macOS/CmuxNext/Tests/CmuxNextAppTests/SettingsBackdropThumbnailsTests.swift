@@ -38,4 +38,31 @@ struct SettingsBackdropThumbnailsTests {
         #expect(png.mimeType == "image/png")
         #expect(png.data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
     }
+
+    @Test func iconCacheIsBoundedByMaxCacheEntries() async throws {
+        var fetchCount = 0
+        let sample = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let source = SettingsBackdropThumbnails(choices: [], userImages: nil) { _ in
+            fetchCount += 1
+            return sample
+        }
+        let overflow = 25
+        let total = SettingsBackdropThumbnails.maxCacheEntries + overflow
+        for i in 0..<total {
+            let ref = "ref-\(i)"
+            let req = PageResourceRequest(prefix: SettingsIconAssets.prefix, path: [ref],
+                                          url: URL(string: "cmux-page://cmux.settings/\(SettingsIconAssets.prefix)/\(ref)")!)
+            let resource = try #require(await source.resource(for: req))
+            #expect(resource.mimeType == "image/png")
+            #expect(resource.data == sample)
+            #expect(source.cache.count <= SettingsBackdropThumbnails.maxCacheEntries)
+        }
+        #expect(source.cache.count == overflow)
+        let fetchesAfterFill = fetchCount
+        let cachedReq = PageResourceRequest(prefix: SettingsIconAssets.prefix, path: ["ref-\(total - 1)"],
+                                            url: URL(string: "cmux-page://cmux.settings/\(SettingsIconAssets.prefix)/ref-\(total - 1)")!)
+        let hit = try #require(await source.resource(for: cachedReq))
+        #expect(hit.data == sample)
+        #expect(fetchCount == fetchesAfterFill)
+    }
 }

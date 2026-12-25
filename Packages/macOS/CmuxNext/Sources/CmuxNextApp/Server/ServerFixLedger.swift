@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextServerHelper
 import Foundation
@@ -49,7 +50,7 @@ nonisolated struct ServerFixLedger: Sendable {
     @concurrent func load() async -> Contents {
         guard FileManager.default.fileExists(atPath: url.path) else { return .fixes([]) }
         // concurrency-allow: @concurrent, off the main actor; a small file
-        guard let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(File.self, from: data) else {
+        guard let data = try? Data(contentsOf: url), let file = try? JSONCoders.decode(File.self, from: data) else {
             return .unknown
         }
         // An id this build does not know may be a fix it cannot name: fail safe.
@@ -87,7 +88,7 @@ nonisolated struct ServerFixLedger: Sendable {
     private func readKnown() throws -> File {
         guard FileManager.default.fileExists(atPath: url.path) else { return File() }
         // concurrency-allow: called only from the @concurrent members above
-        return try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
+        return try JSONCoders.decode(File.self, from: Data(contentsOf: url))
     }
 
     /// A new temp file created 0600 (`O_CREAT | O_EXCL`, so it is never
@@ -97,7 +98,7 @@ nonisolated struct ServerFixLedger: Sendable {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let data = try JSONEncoder().encode(file)
+        let data = try JSONCoders.encode(file)
         let temp = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         let descriptor = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

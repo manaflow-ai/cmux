@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextWindowRules
 
@@ -44,11 +45,11 @@ enum BrowserDeviceHandlers {
             if let emulation = rules.device(invocation["device"]?.stringValue, orientation: invocation["orientation"]?.stringValue) {
                 return choose(emulation.device, emulation.orientation)
             }
-            let (state, current) = (entry.state, tab.emulation.flatMap { try? JSONEncoder().encode($0) })
+            let (state, current) = (entry.state, tab.emulation.flatMap { try? JSONCoders.encode($0) })
             Task { @MainActor in
                 do {
                     let list = try await daemon.perform("browser.devices.list") { try await $0.state.browserDevices() }
-                    let menu = BrowserDeviceMenu(devices: BrowserDeviceMenu.devices(list: (try? JSONEncoder().encode(list)) ?? Data()),
+                    let menu = BrowserDeviceMenu(devices: BrowserDeviceMenu.devices(list: (try? JSONCoders.encode(list)) ?? Data()),
                                                  current: BrowserDeviceMenu.current(record: current), fit: tab.fitValue,
                                                  fits: rules.menuFits(fit: daemon.supports(DaemonCapability.browserFit.rawValue),
                                                                       fitWidth: daemon.supports(DaemonCapability.browserFitWidth.rawValue)),

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextDaemon
 import Foundation
 import os
@@ -110,7 +111,7 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
 
     static func nodes(_ value: JSONValue?) throws -> [BookmarkNode] {
         guard let value else { return [] }
-        return try JSONDecoder().decode([BookmarkNode].self, from: JSONEncoder().encode(value))
+        return try JSONCoders.decode([BookmarkNode].self, from: JSONCoders.encode(value))
     }
 
     /// The routed owner's own code (`details.extra.code`), if the daemon refused with one.
