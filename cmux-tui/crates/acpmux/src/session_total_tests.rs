@@ -141,3 +141,28 @@ fn a_session_slice_whose_only_scopes_are_in_its_tasks_slice_is_busy() {
         ]
     );
 }
+
+#[test]
+fn a_background_tasks_scope_is_not_an_agents() {
+    assert!(is_agent_scope("run-r2e782cc735b84b80.scope"));
+    assert!(!is_agent_scope("acpmux-agent-host-4242-1a2b.scope"));
+    assert!(!is_agent_scope("acpmuxsessions-019ab2c3-tasks.slice"));
+    assert!(!is_agent_scope("cgroup.procs"));
+}
+
+#[test]
+fn only_a_scope_right_in_the_shared_slice_is_taken_from_the_agent() {
+    let shared = "/user.slice/user@1000.service/acpmuxsessions.slice";
+    assert!(in_shared_slice(&format!("{shared}/run-r2e.scope")));
+    assert!(!in_shared_slice(&format!("{shared}/acpmux-agent-host-4242-1a2b.scope")));
+    assert!(!in_shared_slice(&format!("{shared}/acpmuxsessions-another.slice/run-r2e.scope")));
+    assert!(!in_shared_slice("/system.slice/ssh.service"));
+}
+
+#[test]
+fn a_daemon_in_a_system_service_finds_its_users_manager() {
+    let user = "/user.slice/user-1000.slice/user@1000.service";
+    let own = format!("0::{user}/app.slice/acpmux.service\n");
+    assert_eq!(sessions_manager(&own, 7), user);
+    assert_eq!(sessions_manager("0::/system.slice/acpmux.service\n", 1000), user);
+}

@@ -97,6 +97,61 @@ fn end_listed<P>(
     }
 }
 
+/// The scope the running agent `child` is in, read before it ends. None for one that no longer
+/// runs: its pid may be another program's by now.
+#[cfg(target_os = "linux")]
+pub(super) async fn scope_of(child: &ChildAgent) -> Option<String> {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if !child.is_alive().await {
+        return None;
+    }
+    let pid = child.host_record().and_then(|r| r.harness_pid).or(child.pid)?;
+    let scope = cmux_process::chat_scope::of(pid);
+    if scope.is_none() {
+        SAID.call_once(|| {
+            tracing::warn!("chat_scope_none: an agent runs in no scope of its own; a program it started without the chat's mark runs on after the chat");
+        });
+    }
+    scope
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) async fn scope_of(_child: &ChildAgent) -> Option<String> {
+    None
+}
+
+/// Ends what the agents of the chat `session_id` left running on Linux: the scopes in the chat's
+/// own slice, those of agents that slept long ago included, and `scope`, the last agent's, where
+/// chats share one slice (`session_total::agent_scopes`). A
+/// program stays in its agent's scope whatever its parent or environment. Background tasks have
+/// scopes of their own and are not ended here. What serves more than the chat moves out first, or
+/// the scope is kept (`cmux_process::chat_scope`).
+#[cfg(target_os = "linux")]
+pub(super) async fn end_agent_scopes(session_id: &str, scope: Option<String>) {
+    use cmux_process::chat_scope::{self, Ended};
+    let marks = &crate::starter_session_marks::STARTER_SESSION_MARKS;
+    let ends =
+        crate::session_total::agent_scopes(session_id, scope).into_iter().map(|scope| async move {
+            let why = match tokio::task::spawn_blocking(move || chat_scope::end(&scope, marks))
+                .await
+            {
+                Ok(Ok(Ended::All)) => return,
+                Ok(Ok(Ended::Kept(why))) => {
+                    format!(
+                        "chat_scope_kept: it holds a process that serves more than this chat: {why}"
+                    )
+                }
+                Ok(Err(e)) => format!("chat_scope_not_ended: programs in it may still run: {e}"),
+                Err(e) => format!("chat_scope_not_ended: programs in it may still run: {e}"),
+            };
+            tracing::warn!(session = %session_id, "{why}");
+        });
+    futures::future::join_all(ends).await;
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) async fn end_agent_scopes(_session_id: &str, _scope: Option<String>) {}
+
 #[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {
     use super::*;
