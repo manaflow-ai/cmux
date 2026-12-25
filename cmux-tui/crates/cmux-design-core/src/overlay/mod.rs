@@ -358,6 +358,14 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let r: FlushErrorRequest = parse(request)?;
             reply(&quit_flush::error_reason(&r.error))
         }
+        "quitFlushReasonKind" => {
+            let r: FlushReasonRequest = parse(request)?;
+            reply(&quit_flush::outcome_reason_kind(&r.result))
+        }
+        "quitFlushErrorReasonKind" => {
+            let r: FlushErrorRequest = parse(request)?;
+            reply(&quit_flush::error_reason_kind(&r.error))
+        }
         "quitParticipantDeadline" => reply(&quit_flush::DEFAULT_PARTICIPANT_DEADLINE),
         _ => Err(OpError::Unknown),
     }
