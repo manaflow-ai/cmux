@@ -11,6 +11,9 @@ final class FakeWorkspaceControlCommandContext: ControlCommandContext {
     nonisolated let feedJumpMatch: Bool
     var listResolution: ControlWorkspaceListResolution = .tabManagerUnavailable
     var currentResolution: ControlWorkspaceCurrentResolution = .tabManagerUnavailable
+    var focusHistoryResolution: ControlWorkspaceNavigationResolution = .tabManagerUnavailable
+    /// `forward` of each focus-history step, in call order.
+    var focusHistoryDirections: [Bool] = []
     var closeResolution: ControlWorkspaceCloseResolution = .tabManagerUnavailable
     var closeForce = false
     var reorderResolution: ControlWorkspaceReorderResolution = .notFound
@@ -126,6 +129,14 @@ final class FakeWorkspaceControlCommandContext: ControlCommandContext {
 
     func controlWorkspaceCurrent(routing: ControlRoutingSelectors) -> ControlWorkspaceCurrentResolution {
         currentResolution
+    }
+
+    func controlNavigateFocusHistory(
+        forward: Bool,
+        routing: ControlRoutingSelectors
+    ) -> ControlWorkspaceNavigationResolution {
+        focusHistoryDirections.append(forward)
+        return focusHistoryResolution
     }
 
     func controlCloseWorkspace(
