@@ -23,6 +23,7 @@
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 
 use super::{File, MAX_COMMENT_BYTES, hex};
 use crate::resource::ResourceError;
@@ -263,13 +264,14 @@ pub(super) fn render(
     ids: &[String],
     note: Option<&str>,
 ) -> Option<(String, Vec<Carried>)> {
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut carried = Vec::new();
     let mut sections = Vec::new();
-    let mut files = Vec::new();
+    let mut files: HashSet<&str> = HashSet::new();
     let mut places = false;
     for comment in file.sorted() {
         let Some(id) = comment.get("id").and_then(Value::as_str) else { continue };
-        if !ids.iter().any(|named| named == id) {
+        if !wanted.contains(id) {
             continue;
         }
         let unread = unread(comment);
@@ -283,9 +285,7 @@ pub(super) fn render(
             }
             None => comment.get("filePath").and_then(Value::as_str).unwrap_or("(no file)"),
         };
-        if !files.contains(&path) {
-            files.push(path);
-        }
+        files.insert(path);
         sections.push(section(comment, id, &unread));
         carried.push(Carried { id: id.to_owned(), unread });
     }
@@ -345,11 +345,12 @@ fn section(comment: &Map<String, Value>, id: &str, unread: &Unread) -> String {
             }
         }
     } else {
+        let unread_replies: HashSet<&str> = unread.replies.iter().map(String::as_str).collect();
         out.push_str("\nEarlier in this thread:\n");
         out.push_str(&format!("- reviewer: {}\n", one_line(text("message"))));
-        for reply in replies(comment) {
+        for reply in comment.get("replies").and_then(Value::as_array).into_iter().flatten() {
             let rid = reply.get("id").and_then(Value::as_str).unwrap_or_default();
-            if unread.replies.iter().any(|new| new == rid) {
+            if unread_replies.contains(rid) {
                 continue;
             }
             let author = reply.get("author").and_then(Value::as_str).unwrap_or("reviewer");
@@ -357,20 +358,26 @@ fn section(comment: &Map<String, Value>, id: &str, unread: &Unread) -> String {
             out.push_str(&format!("- {author}: {}\n", one_line(said)));
         }
     }
-    let new: Vec<_> = replies(comment)
-        .into_iter()
-        .filter(|reply| {
-            reply
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|rid| unread.replies.iter().any(|new| new == rid))
-        })
-        .collect();
-    if !new.is_empty() {
-        out.push_str("\nNew from the reviewer:\n");
-        for reply in new {
-            let said = reply.get("text").and_then(Value::as_str).unwrap_or_default();
-            out.push_str(&format!("- {}\n", one_line(said)));
+    if !unread.replies.is_empty() {
+        let unread_replies: HashSet<&str> = unread.replies.iter().map(String::as_str).collect();
+        let new: Vec<_> = comment
+            .get("replies")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|reply| {
+                reply
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|rid| unread_replies.contains(rid))
+            })
+            .collect();
+        if !new.is_empty() {
+            out.push_str("\nNew from the reviewer:\n");
+            for reply in new {
+                let said = reply.get("text").and_then(Value::as_str).unwrap_or_default();
+                out.push_str(&format!("- {}\n", one_line(said)));
+            }
         }
     }
     match unread.resolved {
@@ -414,14 +421,49 @@ fn shell_quote(text: &str) -> String {
 /// of the threads marked.
 pub(super) fn mark_sent(file: &mut File, carried: &[Carried], prompt_id: &str) -> Vec<String> {
     let mut marked = Vec::new();
+    if carried.is_empty() {
+        return marked;
+    }
+    // Borrow keys from `carried` so space is strictly O(M) with zero intermediate String clones,
+    // and only build a hash table when `carried` has multiple entries.
+    let index_by_id: HashMap<&str, Option<usize>> = if carried.len() > 1 {
+        let mut map = HashMap::with_capacity(carried.len());
+        for thread in carried {
+            map.entry(thread.id.as_str()).or_insert(None);
+        }
+        let mut found = 0usize;
+        let total = map.len();
+        for (idx, comment) in file.comments.iter().enumerate() {
+            if let Some(id) = comment.get("id").and_then(Value::as_str)
+                && let Some(slot) = map.get_mut(id)
+                && slot.is_none()
+            {
+                *slot = Some(idx);
+                found += 1;
+                if found == total {
+                    break;
+                }
+            }
+        }
+        map
+    } else {
+        HashMap::new()
+    };
     for thread in carried {
-        let Some(comment) = file
-            .comments
-            .iter_mut()
-            .find(|comment| comment.get("id").and_then(Value::as_str) == Some(thread.id.as_str()))
-        else {
-            continue;
+        let idx = if carried.len() == 1 {
+            let Some(idx) = file.comments.iter().position(|comment| {
+                comment.get("id").and_then(Value::as_str) == Some(thread.id.as_str())
+            }) else {
+                continue;
+            };
+            idx
+        } else {
+            let Some(Some(idx)) = index_by_id.get(thread.id.as_str()).copied() else {
+                continue;
+            };
+            idx
         };
+        let comment = &mut file.comments[idx];
         let mut changed = false;
         if thread.unread.comment
             && thread.unread.message.as_ref()
@@ -431,12 +473,14 @@ pub(super) fn mark_sent(file: &mut File, carried: &[Carried], prompt_id: &str) -
             changed = true;
         }
         if !thread.unread.replies.is_empty() {
+            let unread_replies: HashSet<&str> =
+                thread.unread.replies.iter().map(String::as_str).collect();
             let mut replies = replies(comment);
             for reply in replies.iter_mut() {
                 let carried = reply
                     .get("id")
                     .and_then(Value::as_str)
-                    .is_some_and(|rid| thread.unread.replies.iter().any(|new| new == rid));
+                    .is_some_and(|rid| unread_replies.contains(rid));
                 if carried && let Some(reply) = reply.as_object_mut() {
                     reply.insert("sentIn".into(), Value::String(prompt_id.to_owned()));
                     changed = true;

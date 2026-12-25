@@ -16,6 +16,7 @@
 //! `git.review.post` posts as replies to that thread and `mark_posted` marks.
 
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 
 use super::thread::MAX_REPLIES;
 use super::{File, MAX_COMMENT_BYTES, MAX_COMMENTS};
@@ -176,11 +177,12 @@ pub(in super::super) struct Outgoing {
 /// The agent replies of the imported threads `ids` names that carry no
 /// GitHub comment yet, oldest first.
 pub(in super::super) fn agent_replies(file: &File, ids: &[String]) -> Vec<Outgoing> {
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut outgoing = Vec::new();
     for thread in &file.comments {
         let Some(thread_id) = thread.get("id").and_then(Value::as_str) else { continue };
         let Some(github) = github_id(thread) else { continue };
-        if !ids.iter().any(|id| id == thread_id) {
+        if !wanted.contains(thread_id) {
             continue;
         }
         let replies = thread.get("replies").and_then(Value::as_array);
