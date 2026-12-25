@@ -46,6 +46,7 @@ export function keptStopStep(kept: KeptStop, view: StopView): { step: "keep" | "
 /// Max wait for a closing socket to report a lost connection after a connectivity refusal while
 /// `view.connection` still read reachable. Past this window, `useStopThroughReconnect` retries
 /// `cancel` once without re-entering `awaitsDisconnect`, so Stop/Esc cannot stay locked forever.
+// timeout: bounded fallback wait for a closing socket's disconnect snapshot before retrying cancel once so Stop/Esc cannot lock forever
 export const AWAITS_DISCONNECT_TIMEOUT_MS = 3_000;
 
 /// Whether a `cancel` rejection means the pane could not reach acpmux (so keeping Stop for the
