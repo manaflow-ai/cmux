@@ -82,7 +82,7 @@ base64 = { workspace = true, optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 chrono-tz = { workspace = true, optional = true }
 notify = { workspace = true, optional = true }
-plist = { version = "1", optional = true }
+plist = { version = "1", default-features = false, optional = true }
 # The app manifest schema's id pattern (tabs.newTabApp, schema/app_id.rs).
 regex = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
