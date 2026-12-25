@@ -25,6 +25,7 @@ import {
   type TermOpen,
   type TermResize,
 } from "@cloud-ts/protocol/ext/index";
+import { TypedOnce } from "../typed.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 const SCROLLBACK = Number(process.env.CLOUD_TS_TERM_SCROLLBACK ?? 2 << 20);
@@ -74,9 +75,10 @@ export class Ring {
 
 /**
  * `ackAt`: when it last confirmed something, or was sent the unconfirmed bytes again (wall clock).
+ * `types`: the name it numbers its input under (`TypedFrom`); unset, its input is typed as it comes.
  * `silentFrom`: `ranMs` at its last sign of life since bytes are unconfirmed; sending them again leaves it alone.
  */
-type Viewer = { chan: number; sent: number; acked: number; ackAt: number; silentFrom: number | null; resendMs: number; closed: boolean };
+type Viewer = { chan: number; sent: number; acked: number; ackAt: number; silentFrom: number | null; resendMs: number; closed: boolean; types?: string };
 type Term = {
   id: string;
   proc: ReturnType<typeof Bun.spawn>;
@@ -87,6 +89,7 @@ type Term = {
   createdAt: number;
   ring: Ring;
   viewers: Map<number, Viewer>;
+  typed: TypedOnce;
   exited: boolean;
   code: number | null;
   alt: boolean; // on the alternate screen (a full-screen program)
@@ -148,6 +151,7 @@ function open(o: TermOpen, api: MachineApi): Term {
     createdAt: Date.now(),
     ring: new Ring(SCROLLBACK),
     viewers: new Map(),
+    typed: new TypedOnce(),
     exited: false,
     code: null,
     alt: false,
@@ -304,7 +308,7 @@ function attach(b: TermAttach, api: MachineApi): TermAttached {
   const start = resume ? b.since! : replayStart(t);
   const old = byChan.get(b.chan);
   if (old && old !== t) old.viewers.delete(b.chan);
-  t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), silentFrom: null, resendMs: RESEND_MS, closed: false });
+  t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), silentFrom: null, resendMs: RESEND_MS, closed: false, ...(b.typed ? { types: b.typed.w } : {}) });
   byChan.set(b.chan, t);
   // A full-screen program repaints on a size change; nudge it when this viewer starts from a replay.
   if (!resume && t.alt && !sized && !t.exited && t.rows > 1) {
@@ -312,7 +316,7 @@ function attach(b: TermAttach, api: MachineApi): TermAttached {
     t.proc.terminal?.resize(cols, rows - 1);
     setTimeout(() => !t!.exited && t!.cols === cols && t!.rows === rows && t!.proc.terminal?.resize(cols, rows), 30);
   }
-  return { info: info(t), start, reset: !resume };
+  return { info: info(t), start, reset: !resume, ...(b.typed ? { typed: { at: t.typed.open(b.typed) } } : {}) };
 }
 
 export const termExt: MachineExt = {
@@ -363,7 +367,14 @@ export const termExt: MachineExt = {
     const t = byChan.get(f.chan);
     if (!t) return askAgain(f.chan, api);
     if (f.kind === DATA) {
-      if (!t.exited) t.proc.terminal?.write(f.data);
+      if (t.exited) return;
+      const w = t.viewers.get(f.chan)?.types;
+      if (w === undefined) return void t.proc.terminal?.write(f.data);
+      const { type, at } = t.typed.take(w, f.offset, f.data);
+      if (type) t.proc.terminal?.write(type);
+      // Forgotten meanwhile: it attaches again and is told so.
+      if (at === null) askAgain(f.chan, api);
+      else api.sendBin(TERM_NS, streamFrame(ACK, f.chan, at));
     } else if (f.kind === ACK) {
       const v = t.viewers.get(f.chan);
       if (!v || f.offset <= v.acked) return;
