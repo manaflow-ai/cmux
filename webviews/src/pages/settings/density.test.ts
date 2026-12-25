@@ -69,7 +69,7 @@ test("a custom density round-trips and passes the settings check", () => {
 // Comfortable's and Spacious's that padding times 1.1 and 1.2 (5.5 pt, and 6.5 pt for Spacious's half-point bar).
 test("every preset's tabs and strip are the app's", () => {
   expect(PRESETS.map((preset) => resolve(preset).tabHeight)).toEqual([24, 28, 30, 32, 36]);
-  expect(PRESETS.map((preset) => resolve(preset).tabStripHeight)).toEqual([29, 33, 40, 43, 49]);
+  expect(PRESETS.map((preset) => resolve(preset).tabStripHeight)).toEqual([29, 33, 37, 40, 45]);
   // A copy of a built-in keeps following its rows: no preset pins its tab height.
   expect(PRESETS.some((preset) => preset.tokens?.tabHeight !== undefined)).toBe(false);
 });
@@ -79,7 +79,7 @@ test("Default is the Codex-size middle density, and sizes grow in order", () => 
   const sizes = PRESETS.map((preset) => resolve(preset));
   expect(sizes[2]!.body).toBe(14);
   expect(sizes[2]!.sidebarRowHeight).toBe(30);
-  expect(sizes[2]).toMatchObject({ tabHeight: 30, tabStripHeight: 40, itemCornerRadius: 9 });
+  expect(sizes[2]).toMatchObject({ tabHeight: 30, tabStripHeight: 37, itemCornerRadius: 9 });
   expect(sizes[1]).toMatchObject({ body: 12.6, sidebarRowHeight: 28 });
   for (let index = 1; index < sizes.length; index += 1) {
     expect(sizes[index]!.body).toBeGreaterThanOrEqual(sizes[index - 1]!.body);

@@ -239,11 +239,23 @@ def width(cores: int, memory_gb: float, override: str = "") -> int:
 
 def runner_width() -> int:
     cores = os.cpu_count() or 2
+    # A fleet worker admits the step with a CPU share that carries the matching memory booking. The host's
+    # physical RAM is larger when the worker is packed, so using it here can start more 4 GiB test processes
+    # than the step's booking allows (peak 22.4 GiB against an 8.0 GiB booking). Local runs have no grant.
+    booked_memory_gb = None
+    try:
+        booked_cores = int(os.environ.get("CMUX_CI_CPU_BUDGET", ""))
+        if booked_cores > 0:
+            booked_memory_gb = booked_cores * PROCESS_GB
+    except ValueError:
+        pass
     try:
         memory_gb = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True)
                         .stdout.strip()) / 2**30
     except (OSError, ValueError, subprocess.CalledProcessError):
         memory_gb = PROCESS_GB * 2
+    if booked_memory_gb is not None:
+        memory_gb = min(memory_gb, booked_memory_gb)
     return width(cores, memory_gb, os.environ.get("CMUX_NEXT_SWIFT_TEST_WIDTH", ""))
 
 

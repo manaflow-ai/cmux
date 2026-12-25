@@ -298,7 +298,8 @@ final class SessionInfoListView: NSView {
     private var stale: Set<String> = []
     /// Single-line text heights by font, for the estimates.
     private var textHeights: [NSFont: CGFloat] = [:]
-    private var fit: (width: CGFloat, height: CGFloat)?
+    /// The last ``height(forWidth:)``: its width, the list's height there, and the mounted views' heights it measured.
+    private var fit: (width: CGFloat, height: CGFloat, heights: [String: CGFloat])?
     private var placing = false
     private var scrolledWhilePlacing = false
     var ink = SessionInfoInk(colors: AgentPaneSessionInfoColors(), act: { _, _ in }, rect: { _ in nil }, move: { _, _, _ in }, flush: {})
@@ -389,12 +390,14 @@ final class SessionInfoListView: NSView {
         if let fit, fit.width == width { return fit.height }
         let inner = Self.inner(width)
         var height = total
+        var heights: [String: CGFloat] = [:]
         for (key, view) in mounted {
             guard let index = indexByKey[key], let measure = measure(view, inner: inner) else { continue }
             listWork.laidOut()
+            heights[key] = measure
             height += Self.extent(items[index], height: measure) - CGFloat(slots.extents[index])
         }
-        fit = (width, height)
+        fit = (width, height, heights)
         return height
     }
 
@@ -412,11 +415,16 @@ final class SessionInfoListView: NSView {
             placing = false
             laidThisPass = []
         }
-        // Another width's fit measured the mounted views, which this pass may change.
+        // Another width's fit measured the mounted views, which this pass may change. A fit at this width (the
+        // panel asked its height before the resize placed it) already measured them: their heights stand, and
+        // they count as laid out in this pass, so a resize measures and frames each row once. A view the last
+        // model changed was measured before its refresh: it is measured again.
+        let fitted = fit.flatMap { $0.width == width ? $0.heights.filter { !stale.contains($0.key) } : nil }
         fit = nil
         if measuredWidth != width {
             measuredWidth = width
-            measured = [:]
+            measured = fitted ?? [:]
+            laidThisPass = Set(measured.keys)
             slots.reset(items.indices.map { Double(extent(at: $0)) })
         }
         for _ in 0..<4 {

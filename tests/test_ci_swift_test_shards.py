@@ -454,6 +454,13 @@ class Width(unittest.TestCase):
         self.assertEqual(shards.width(1, 2), 1)
         self.assertEqual(shards.width(10, 64, "2"), 2)
 
+    def test_runner_width_honors_the_fleet_booking(self) -> None:
+        result = mock.Mock(stdout=str(32 * 2**30))
+        with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": "2"}, clear=True), \
+                mock.patch.object(shards.os, "cpu_count", return_value=14), \
+                mock.patch.object(shards.subprocess, "run", return_value=result):
+            self.assertEqual(shards.runner_width(), 2)
+
 
 class Route(unittest.TestCase):
     def test_a_change_to_either_script_runs_every_swift_target(self) -> None:
