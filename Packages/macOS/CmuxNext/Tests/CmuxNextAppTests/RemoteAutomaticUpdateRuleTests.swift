@@ -59,15 +59,15 @@ import Testing
         #expect(!starting.mayHandOffForNewChat(ownInstance: nil))
     }
 
-    @Test func theKeyedRunIsRememberedAcrossLaunchesUntilForgotten() throws {
+    @Test func theKeyedRunIsRememberedAcrossLaunches() throws {
         let suite = "remote-keyed-runs-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         RemoteKeyedRuns(defaults: defaults).remember("run-1", machine: "ssh-a")
         #expect(RemoteKeyedRuns(defaults: defaults).instance(machine: "ssh-a") == "run-1")
         #expect(RemoteKeyedRuns(defaults: defaults).instance(machine: "ssh-b") == nil)
-        RemoteKeyedRuns(defaults: defaults).remember(nil, machine: "ssh-a")
-        #expect(RemoteKeyedRuns(defaults: defaults).instance(machine: "ssh-a") == nil)
+        RemoteKeyedRuns(defaults: defaults).remember("run-2", machine: "ssh-a")
+        #expect(RemoteKeyedRuns(defaults: defaults).instance(machine: "ssh-a") == "run-2")
     }
 }
 

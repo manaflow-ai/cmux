@@ -257,7 +257,6 @@ final class SSHService {
     /// writes wait for `commitForget` (the undo toast's end, `RemoteForgetUndo`).
     func hide(_ session: SSHMachineSession) -> SSHPeerForgets.Pending {
         forgotten.insert(session.machineID)
-        RemoteKeyedRuns().remember(nil, machine: session.machineID)
         let pending = peerForgets.hide(machineID: session.machineID, label: session.host.label, destination: session.host.destination,
                                        fields: Self.fields(Self.transport(session)) ?? [:],
                                        sessionID: session.daemon.identity?.sessionID ?? recordID(for: session.host))
