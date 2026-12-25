@@ -109,6 +109,16 @@ class RcIntelDryRunMovesNoRef(unittest.TestCase):
         body = self.run_text("dispatch")
         self.assertRegex(body, r"gh workflow run cmux-tui-artifacts\.yml[^\n]*--ref feat-cmux-next[^\n]*-f rc_dry=intel")
 
+    def test_every_cmux_tui_dispatch_publishes_nothing(self) -> None:
+        text = "\n".join(self.run_text(job) for job in self.doc["jobs"])
+        dispatches = re.findall(r"^\s*gh workflow run cmux-tui-artifacts\.yml[^\n]*", text, re.M)
+        self.assertTrue(dispatches)
+        for line in dispatches:
+            self.assertIn("-f no_publish=true", line)
+        # A tip whose workflow does not know the input is refused before the dispatch.
+        check = text.split("gh workflow run cmux-tui-artifacts.yml", 1)[0]
+        self.assertIn('! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "inputs.no_publish != true"', check)
+
     def test_build_dispatches_nightly_on_feat_cmux_next_with_the_input(self) -> None:
         body = self.run_text("build")
         self.assertRegex(body, r"gh workflow run nightly\.yml[^\n]*-f rc_dry=intel")
