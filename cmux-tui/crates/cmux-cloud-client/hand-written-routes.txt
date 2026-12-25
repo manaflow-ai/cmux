@@ -18,3 +18,17 @@ cmux-tui/src/cli/machine_join/vault.rs /v1/machines/{}/vault
 cmux-tui/src/link/start_chat_cli.rs /v1/workspaces/{}/machine
 cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations
 cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations/{}
+# Written later, while no CI step ran this test (found 2026-12-25). They move onto the client too.
+acpmux/src/mesh_http.rs /v1/machines/credentials/self
+cmux-cloud-config/src/install_auth.rs /v1/auth/challenge
+cmux-cloud-config/src/install_auth.rs /v1/auth/token
+cmux-host/src/cloud/machine_preview.rs /v1/cloud/machines/{machine}/previews/refresh
+cmux-host/src/cloud/machine_preview.rs /v1/cloud/machines/{machine}/previews/{port}/links
+cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/refresh
+cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/{port}
+cmux-server/src/pairing/unpair.rs /v1/auth/challenge
+cmux-tui/src/cli/automation_webhook.rs /v1/machines/{}/fork
+cmux-tui/src/cli/automation_webhook.rs /v1/workspaces/{}/machine/import
+# Not in openapi.json yet; they match another route only by placeholders, and move once the spec has them.
+cmux-cloud-api/src/chat_secrets.rs /v1/machines/{machine}/chat-secrets
+cmux-tui-cloud-conversations/src/environments.rs /v1/cloud-environments/project-defaults
