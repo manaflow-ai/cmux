@@ -153,9 +153,12 @@ pub(crate) fn kept_size(id: &str) -> Option<(u32, u32)> {
 /// Gives each image a prompt record names (`images`, and `inlineParts`' image parts) its kept
 /// image's `width` and `height` when the record has none: a record written before images carried
 /// their size draws at its final shape too, after a restart or an update included.
-pub(crate) fn fill_record_sizes(kind: &str, msg: &mut Value) {
+/// Whether `fill_record_sizes` would mutate `msg`. Callers serializing a record directly
+/// check this first so the common record (no images, or every image already sized) is never
+/// cloned.
+pub(crate) fn needs_record_sizes(kind: &str, msg: &Value) -> bool {
     if !super::prompt_images::NAMING_KINDS.contains(&kind) {
-        return;
+        return false;
     }
     let sized = |image: &Value| image.get("width").is_some() && image.get("height").is_some();
     let missing = |list: Option<&Value>, image_only: bool| {
@@ -167,10 +170,15 @@ pub(crate) fn fill_record_sizes(kind: &str, msg: &mut Value) {
             })
         })
     };
+    missing(msg.get("images"), false) || missing(msg.get("inlineParts"), true)
+}
+
+pub(crate) fn fill_record_sizes(kind: &str, msg: &mut Value) {
     // The common record (no images, or every image sized) is never copied or touched.
-    if !missing(msg.get("images"), false) && !missing(msg.get("inlineParts"), true) {
+    if !needs_record_sizes(kind, msg) {
         return;
     }
+    let sized = |image: &Value| image.get("width").is_some() && image.get("height").is_some();
     for (field, image_only) in [("images", false), ("inlineParts", true)] {
         let Some(items) = msg.get_mut(field).and_then(Value::as_array_mut) else { continue };
         for item in items {
