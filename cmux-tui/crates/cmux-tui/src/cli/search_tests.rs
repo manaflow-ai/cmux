@@ -133,3 +133,25 @@ fn only_the_search_verb_is_claimed() {
     assert_eq!(run_if_requested(&strings(&["docs", "search", "x"])), None);
     assert_eq!(run_if_requested(&strings(&["search", "--help"])), Some(0));
 }
+
+/// The refusal line has no request id; skipped, the search ended on "Connection reset by peer".
+#[cfg(unix)]
+#[test]
+fn a_refused_connection_says_why() {
+    let scratch = tempfile::tempdir().unwrap();
+    let socket = scratch.path().join("busy.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        writeln!(stream, "{}", json!({"type": "refused", "code": "server.busy"})).unwrap();
+        // Read, so that closing is an end and not a reset: the line itself has to be understood.
+        let _ = std::io::Read::read(&mut stream, &mut [0; 256]);
+    });
+    let stream = cmux_tui_core::server::connect_session_socket(&socket, false).unwrap();
+    let mut daemon = Daemon { reader: BufReader::new(stream), next_id: 1 };
+    assert_eq!(
+        daemon.call(json!({"cmd": "list-workspaces"})),
+        Err(super::super::resolve::REFUSED.to_owned())
+    );
+    server.join().unwrap();
+}

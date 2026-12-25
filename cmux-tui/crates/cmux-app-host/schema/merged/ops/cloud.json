@@ -163,22 +163,22 @@
     "cloud.machine.chat_access": {
       "source": "local",
       "class": "read",
-      "digest": "26233692f33bc45e"
+      "digest": "ae6096f0abc17770"
     },
     "cloud.machine.chat_secrets": {
       "source": "local",
       "class": "mutation",
-      "digest": "8f07da4ef8804275"
+      "digest": "8ceccd478332cd20"
     },
     "cloud.machine.chief_resize": {
       "source": "local",
       "class": "mutation",
-      "digest": "ad13ba04bdd03341"
+      "digest": "4f4d01fac1bccace"
     },
     "cloud.machine.chief_start": {
       "source": "local",
       "class": "mutation",
-      "digest": "edf066ffb33d01aa"
+      "digest": "0196ccafcc2bf788"
     },
     "cloud.machine.connect": {
       "source": "app",
@@ -218,7 +218,7 @@
     "cloud.machine.fork": {
       "source": "local",
       "class": "mutation",
-      "digest": "2c91c140d5cebeff"
+      "digest": "10373218266e8e58"
     },
     "cloud.machine.get": {
       "source": "cloud",
@@ -237,7 +237,7 @@
     "cloud.machine.io": {
       "source": "local",
       "class": "mutation",
-      "digest": "7488dd783514ca2e"
+      "digest": "f93c9bacc83c4bc6"
     },
     "cloud.machine.keep": {
       "source": "cloud",
@@ -291,12 +291,12 @@
     "cloud.machine.setup_desktop": {
       "source": "local",
       "class": "mutation",
-      "digest": "e8130d729b74d5ac"
+      "digest": "e2f02ce50045a0c9"
     },
     "cloud.machine.share_chat": {
       "source": "local",
       "class": "mutation",
-      "digest": "66115d3db3b42123"
+      "digest": "7e661459ad71d61d"
     },
     "cloud.machine.start": {
       "source": "cloud",
@@ -584,7 +584,7 @@
     "cloud.vm.agent_key_create": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.attention.emit": {
       "source": "cloud",
@@ -596,7 +596,7 @@
     "cloud.vm.domains": {
       "source": "local",
       "class": "read",
-      "digest": "0304aec0e3361028"
+      "digest": "89f3835890d32472"
     },
     "cloud.vm.event.emit": {
       "source": "cloud",
@@ -608,22 +608,22 @@
     "cloud.vm.firewall_create": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.firewall_delete": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.firewall_get": {
       "source": "local",
       "class": "read",
-      "digest": "0304aec0e3361028"
+      "digest": "89f3835890d32472"
     },
     "cloud.vm.firewall_list": {
       "source": "local",
       "class": "read",
-      "digest": "0304aec0e3361028"
+      "digest": "89f3835890d32472"
     },
     "cloud.vm.machine.keep_warm": {
       "source": "cloud",
@@ -649,22 +649,22 @@
     "cloud.vm.networks": {
       "source": "local",
       "class": "read",
-      "digest": "0304aec0e3361028"
+      "digest": "89f3835890d32472"
     },
     "cloud.vm.provision_api": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.publication_api_keys": {
       "source": "local",
       "class": "read",
-      "digest": "0304aec0e3361028"
+      "digest": "89f3835890d32472"
     },
     "cloud.vm.publications": {
       "source": "local",
       "class": "read",
-      "digest": "0304aec0e3361028"
+      "digest": "89f3835890d32472"
     },
     "cloud.vm.receiver.lifecycle": {
       "source": "cloud",
@@ -676,12 +676,12 @@
     "cloud.vm.revoke_publication_api_key": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.scp_endpoint": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.self.get": {
       "source": "cloud",
@@ -700,27 +700,27 @@
     "cloud.vm.tunnel_attach": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.tunnel_detach": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.tunnel_enroll": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.tunnel_revoke": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     },
     "cloud.vm.tunnel_rotate_key": {
       "source": "local",
       "class": "mutation",
-      "digest": "2e5265af3111daba"
+      "digest": "d3a8a33a14e7525a"
     }
   }
 }

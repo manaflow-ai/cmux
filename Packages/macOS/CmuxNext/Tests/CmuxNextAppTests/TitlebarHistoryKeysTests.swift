@@ -76,10 +76,18 @@ import Testing
     }
 
     /// Cmd-[ / Cmd-] switch pane surfaces outside browser content; the browser page keeps its own history.
-    @Test(arguments: 2...5) func cmdBracketsSwitchSurfacesOutsideAWebPage(_ pane: Int) throws {
+    @Test(arguments: [2, 3, 5]) func cmdBracketsSwitchSurfacesOutsideAWebPage(_ pane: Int) throws {
         for (typed, scan, action) in [("[", UInt16(33), "prevSurface"), ("]", UInt16(30), "nextSurface")] {
             let result = Self.decision(try Self.key(typed, typed, [.command], scan), in: pane)
             #expect(result.contains(action), "pane \(pane), Cmd-\(typed): \(result)")
+        }
+    }
+
+    /// The sidebar has no pane surfaces to switch: the binding is `focus == content` (cmux-action-catalog
+    /// tests/history_keys.rs), so the key does nothing there. Shift-Cmd-[ / ] switch from everywhere.
+    @Test func cmdBracketsDoNothingInTheSidebar() throws {
+        for (typed, scan) in [("[", UInt16(33)), ("]", UInt16(30))] {
+            #expect(Self.decision(try Self.key(typed, typed, [.command], scan), in: 4) == "consume", "Cmd-\(typed)")
         }
     }
 

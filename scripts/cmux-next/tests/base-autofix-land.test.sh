@@ -127,6 +127,23 @@ git -C "$tmp/remote.git" log -1 --format=%s feat | grep -qE "^chore\(next\): bas
 [[ "$(wc -l < "$tmp/again" | tr -d ' ')" == 1 ]] || fail "the repair was made again $(wc -l < "$tmp/again" | tr -d ' ') times, not once"
 grep -q "again on ${moved:0:12}" "$tmp/out" || fail "the run does not say it made the repair again on the tip: $(cat "$tmp/out")"
 
+# One repair fails on the moved tip (status 3) and the graph is made: the graph lands and the failed one is named for
+# the job's last step. Without the file nobody would name it, so the run fails.
+printf '#!/usr/bin/env bash\n"%s" "$@" || exit 1\necho "failed: cargo fmt in cmux-tui: broke"\nexit 3\n' "$tmp/fake-repair.sh" > "$tmp/fake-repair-some.sh"
+chmod +x "$tmp/fake-repair-some.sh"
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+rm -f "$tmp/failed"
+run CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-some.sh" CMUX_BASE_AUTOFIX_FAILED="$tmp/failed" > "$tmp/out" 2>&1 \
+  || fail "a failed repair held back the others on a moved tip: $(cat "$tmp/out")"
+[[ "$(remote_show "$graph")" == "graph for manifest v2" ]] || fail "the graph did not land beside a failed repair: $(remote_show "$graph")"
+[[ "$(cat "$tmp/failed")" == "cargo fmt in cmux-tui: broke" ]] || fail "the failed repair is not named: $(cat "$tmp/failed" 2>/dev/null)"
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+if run CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-some.sh" > "$tmp/out" 2>&1; then fail "a failed repair passed with nobody to name it"; fi
+
 # The source-derived capability export is also remade on a moved tip.
 setup cap
 first_repair
