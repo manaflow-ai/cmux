@@ -67,6 +67,9 @@ type TermOwner = {
 /** `typed`: when a person typed it, by this side's clock; only for input its viewer numbered. */
 type Waiting = { msg: ToMachine; typed?: number };
 
+/** What waits for one sleeping machine's next link, at most (`sendAwake`). */
+const AWAKE_MAX = 64;
+
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
@@ -765,6 +768,7 @@ export class Control {
     this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
+    this.whenLinked.delete(id);
     this.lastHarnesses.delete(id);
     this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
@@ -2074,7 +2078,8 @@ export class Control {
   private whenLinked = new Map<string, Map<string, (link: Link) => void>>();
   /**
    * For what is not worth waking a machine: `send` runs now where there is a link. A link that may be a paused machine's
-   * gets it too, and as it may never arrive there, the machine's next link gets it again: the last one of each `key`.
+   * gets it too, and as it may never arrive there, the machine's next link gets it again: the last one of each `key`, and
+   * the newest AWAKE_MAX of them, as a client names them.
    */
   sendAwake(machineId: string, key: string, send: (link: Link) => void) {
     const l = this.links.get(machineId);
@@ -2082,6 +2087,7 @@ export class Control {
     later.delete(key);
     if (l) send(l);
     if (!l || this.machines.get(machineId)?.state === "paused" || this.linkQuiet(machineId, l)) later.set(key, send);
+    if (later.size > AWAKE_MAX) later.delete(later.keys().next().value!);
     if (later.size) this.whenLinked.set(machineId, later);
     else this.whenLinked.delete(machineId);
   }
