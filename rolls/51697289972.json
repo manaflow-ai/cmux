@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51697289972",
+  "recorded_at": "2026-12-25T01:10:26Z",
+  "reason": "cmux-tui 05b392f02714 changes the image's cmux-tui (pinned d25f80de268b)",
+  "dry_run": false,
+  "cmux_tui": "05b392f027146d0a1477cbda68f6936ca5918f63",
+  "fixes": [
+    {
+      "sha": "d9f001b446283915ff1156264fec4bb6633a0a7c",
+      "mergedAt": "2026-12-25T00:32:52Z",
+      "subject": "perf(acpmux-core,cmux-tui-core): eliminate 20Hz HistoryPermits and 4Hz BrowserProviderRegistry polling waits (#88575)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T01:10:26Z",
+    "snapshot_id": "sh-f008941c82ef44e7b1cf4230e884a686",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51697289972): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fb04048db6497059e720a7d6135c34dd6e296c33",
+    "image": "cloud-native-auto-05b392f0-51697289972-1",
+    "revision": "ci-51697289972-1",
+    "at": "2026-12-25T01:10:26Z"
+  },
+  "rolled_back": false
+}
