@@ -166,10 +166,10 @@ pub(crate) async fn restart(json_out: bool) -> Result<()> {
 /// A daemon's status with `webUrl` cut before its bearer token (`#token=`; an older daemon wrote
 /// `?token=`). The URL stays a URL.
 pub(crate) fn without_web_token(mut status: Value) -> Value {
-    if let Some(url) = status.get("webUrl").and_then(Value::as_str)
-        && let Some((bare, _)) = url.split_once("#token=").or_else(|| url.split_once("?token="))
+    if let Some(Value::String(url)) = status.get_mut("webUrl")
+        && let Some(at) = url.find("#token=").or_else(|| url.find("?token="))
     {
-        status["webUrl"] = Value::String(bare.to_owned());
+        url.truncate(at);
     }
     status
 }
