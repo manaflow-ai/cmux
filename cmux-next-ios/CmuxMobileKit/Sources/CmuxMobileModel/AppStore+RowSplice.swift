@@ -24,6 +24,16 @@ public struct RowSplice: Equatable, Sendable {
     /// is in `new` unchanged and in the same order among the others; nil otherwise (a row moved, an id twice, more
     /// than `limit` rows). One pass over both lists: a row that differs is looked for a few rows ahead.
     static func between(_ old: [Workspace], _ new: [Workspace], revision: Int) -> RowSplice? {
+        // Read in place: an element of an array read by its subscript was a copy (every string, array and box of the
+        // row retained, then released), two copies a row over every row of the list: most of the cost, about 1 ms of a
+        // Mac's tree with a workspace more or less at n5000 (`ws.store` of the list bench's insert-remove, 2026-12-25).
+        old.withUnsafeBufferPointer { old in
+            new.withUnsafeBufferPointer { new in between(old, new, revision: revision) }
+        }
+    }
+
+    private static func between(_ old: UnsafeBufferPointer<Workspace>, _ new: UnsafeBufferPointer<Workspace>,
+                                revision: Int) -> RowSplice? {
         var splice = RowSplice(revision: revision, inserted: [], removed: [], changed: [])
         var i = old.startIndex
         var j = new.startIndex
