@@ -261,7 +261,8 @@ fn nothing_changes_for_a_call_nobody_stops() {
     assert_eq!(b.singles().last(), Some(&Single::Drag(Drag::Release)));
 }
 
-/// The real pause: it ends with the stop, not after its hour.
+/// The real pause: it ends with the stop. Without that it would run its 20 s and end with nothing
+/// to report.
 #[test]
 fn a_pause_wakes_at_the_stop() {
     for person in BOTH {
@@ -272,7 +273,7 @@ fn a_pause_wakes_at_the_stop() {
             move || {
                 let _running = enter(&stops, "s1");
                 began.send(()).unwrap();
-                sleep(Duration::from_secs(3600));
+                sleep(Duration::from_secs(20));
                 ended()
             }
         });
