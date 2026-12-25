@@ -41,7 +41,7 @@ struct WebviewOverlayCallSiteTests {
             "PORT OWED: the sidebar's chat history blocks",
         "CmuxNextPages/BrowserChromeWebHost.swift":
             "STAYS: the host itself; its only pages are Page Info's own windows, not overlays on native surfaces",
-        "CmuxNextBrowser/PageInfo/UI/PageInfoWindows.swift":
+        "CmuxNextApp/AppDelegate.swift":
             "STAYS: Page Info's Site settings, site data and certificate windows are windows of their own",
         "CmuxNextPages/GlassParity/GlassParityPlayground.swift":
             "STAYS: the debug playground that compares WebKit glass with native glass draws a web page on purpose",

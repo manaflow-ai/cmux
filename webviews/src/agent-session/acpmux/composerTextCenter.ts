@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 // The prompt's words on the composer controls' centre line, at every density (cmux#51039; the person,
 // 2026-11-22: "can we make sure that the text in the input box is vertically centered perfectly. make
 // sure that this is the case for all density types as well").
@@ -77,15 +78,14 @@ export function followTextCenter(field: HTMLElement): (() => void) | undefined {
   // arriving changes the metrics without one.
   const resized = () => measure();
   const remeasure = () => measure(true);
-  const observer = new ResizeObserver(resized);
-  observer.observe(field);
+  const stopResize = observeElementResize(field, resized);
   const fonts = doc.fonts;
   fonts?.addEventListener?.("loadingdone", remeasure);
   void fonts?.ready?.then(remeasure);
   view.addEventListener("cmux-ui-scale-change", remeasure);
   measure();
   return () => {
-    observer.disconnect();
+    stopResize();
     fonts?.removeEventListener?.("loadingdone", remeasure);
     view.removeEventListener("cmux-ui-scale-change", remeasure);
     box.style.removeProperty(PROPERTY);

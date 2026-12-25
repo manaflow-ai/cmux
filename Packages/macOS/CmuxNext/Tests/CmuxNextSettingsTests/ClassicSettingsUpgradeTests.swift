@@ -144,6 +144,36 @@ import Testing
         #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "directory"]) == .bool(true))
     }
 
+    /// The update keeps NEXT's minimal sidebar rows: a detail Classic had on (folder, branch, pull request, ports) is
+    /// not carried over, one it had off is, and a value already in NEXT's file stays. Everything else comes over.
+    @Test(arguments: [#"{}"#, #"{"sidebar":{"workspaceRow":{"ports":true}}}"#])
+    func theUpdateLeavesRowDetailsOffButKeepsWhatClassicTurnedOff(next: String) async throws {
+        for on in [true, false] {
+            let home = FileManager.default.temporaryDirectory.appending(path: "cn-classic-settings-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: home) }
+            let url = try CmuxConfigFile.prepareDefaultURL(home: home, environment: [:])
+            try Data(next.utf8).write(to: url)
+            let classic = home.appending(path: "classic.json")
+            try Data("""
+            {"sidebar": {"showBranchDirectory": \(on), "showPullRequests": \(on), "showPorts": \(on), "showLog": true}}
+            """.utf8).write(to: classic)
+            let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
+                                              managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+            let suite = "cn-classic-config-\(UUID().uuidString)"
+            let marker = try #require(UserDefaults(testSuiteName: suite))
+            defer { marker.removePersistentDomain(forName: suite) }
+            try await settings.importClassicConfig(marker: marker, classicURL: classic, preserveNextSidebarRowDefaults: true)
+            await settings.reload()
+            try await settings.migrateClassicSettings()
+            let carried: JSONValue? = on ? nil : .bool(false)
+            for detail in ["directory", "branch", "pullRequest"] {
+                #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", detail]) == carried, "\(detail), Classic \(on)")
+            }
+            #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "ports"]) == (next == "{}" ? carried : .bool(true)))
+            #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "log"]) == .bool(true))
+        }
+    }
+
     /// A dotfiles setup: classic's `cmux.json` is a symlink into a dotfiles
     /// repo. Next starts from a copy of its text, and its own settings
     /// migration (which moves keys) never writes classic's file, so classic

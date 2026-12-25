@@ -1,0 +1,4 @@
+public import CmuxNextCompat
+
+public typealias SidebarNowPlaying = CmuxNextCompat.SidebarNowPlaying
+public typealias SidebarNowPlayingCommand = CmuxNextCompat.SidebarNowPlayingCommand

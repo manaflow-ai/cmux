@@ -40,9 +40,14 @@ export function AskWell({
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
+    let raf = 0;
+    let lastOverflow: boolean | undefined;
     const measure = () => {
       const overflow = element.scrollHeight > element.clientHeight + 2;
-      onOverflow?.(overflow);
+      if (overflow !== lastOverflow) {
+        lastOverflow = overflow;
+        onOverflow?.(overflow);
+      }
       if (!overflow) {
         setFade(undefined);
         return;
@@ -51,14 +56,26 @@ export function AskWell({
       const atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 2;
       setFade(atTop && atBottom ? undefined : atTop ? "bottom" : atBottom ? "top" : "both");
     };
+    const schedule = () => {
+      if (raf) return;
+      if (typeof requestAnimationFrame !== "function") {
+        measure();
+        return;
+      }
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure();
+      });
+    };
     measure();
-    element.addEventListener("scroll", measure, { passive: true });
+    element.addEventListener("scroll", schedule, { passive: true });
     // The content grows after mount (a diff paints in a later frame): the well itself keeps its height.
-    const stopResize = observeElementsResize([element, element.firstElementChild], measure);
+    const stopResize = observeElementsResize([element, element.firstElementChild], schedule);
     return () => {
-      element.removeEventListener("scroll", measure);
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      element.removeEventListener("scroll", schedule);
       stopResize();
-      onOverflow?.(false);
+      if (lastOverflow) onOverflow?.(false);
     };
   }, [expanded, kind, onOverflow]);
   return (

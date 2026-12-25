@@ -184,6 +184,25 @@ pub fn look_rows(schema: &Schema) -> impl Iterator<Item = &Row> {
 /// Whether `name` can name a theme file: a plain file name with no `/`, no
 /// leading dot, no surrounding spaces or control characters, and no `.json`
 /// (the setting holds the bare name).
+fn has_json_extension(name: &str) -> bool {
+    let ext_len = FILE_EXTENSION.len();
+    name.len().checked_sub(ext_len + 1).is_some_and(|dot| {
+        name.as_bytes().get(dot) == Some(&b'.')
+            && name
+                .as_bytes()
+                .get(dot + 1..)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(FILE_EXTENSION.as_bytes()))
+    })
+}
+
+fn cmp_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
 pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 200
@@ -191,7 +210,7 @@ pub fn is_valid_name(name: &str) -> bool {
         && !name.starts_with('.')
         && !name.contains('/')
         && !name.contains(':')
-        && !name.to_lowercase().ends_with(&format!(".{FILE_EXTENSION}"))
+        && !has_json_extension(name)
         && !name.chars().any(crate::text::is_control)
 }
 
@@ -357,7 +376,7 @@ pub fn names(config_dir: &Path, bundled: Option<&Path>) -> Vec<String> {
         }
     }
     let mut names: Vec<String> = names.into_iter().collect();
-    names.sort_by_key(|name| name.to_lowercase());
+    names.sort_by(|a, b| cmp_case_insensitive(a, b));
     names
 }
 

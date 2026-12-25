@@ -252,7 +252,7 @@ impl Catalog {
     /// The IR document, with every object's keys sorted.
     pub fn ir(&self) -> Value {
         let types = &self.types;
-        canonical(&json!({
+        canonical_owned(json!({
             "version": IR_VERSION,
             "namespaces": self.namespaces,
             "ops": self.ops,
@@ -300,7 +300,18 @@ pub fn require_all(schema: &mut schemars::Schema) {
 
 /// Lowercase hex SHA-256 of `text`.
 pub fn digest_text(text: &str) -> String {
-    Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(text.as_bytes());
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        if let (Some(&hi), Some(&lo)) =
+            (HEX.get(usize::from(byte >> 4)), HEX.get(usize::from(byte & 0x0f)))
+        {
+            out.push(char::from(hi));
+            out.push(char::from(lo));
+        }
+    }
+    out
 }
 
 /// `value` with every object's keys in sorted order, so the output does not
@@ -308,16 +319,46 @@ pub fn digest_text(text: &str) -> String {
 pub fn canonical(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
-            let sorted: BTreeMap<&String, Value> =
-                map.iter().map(|(key, value)| (key, canonical(value))).collect();
-            let mut out = Map::new();
-            for (key, value) in sorted {
-                out.insert(key.clone(), value);
+            let mut entries: Vec<(&str, &Value)> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            if !entries.windows(2).all(|w| w.first().zip(w.get(1)).is_none_or(|(a, b)| a.0 <= b.0))
+            {
+                entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            }
+            let mut out = Map::with_capacity(entries.len());
+            for (key, val) in entries {
+                out.insert(key.to_owned(), canonical(val));
             }
             Value::Object(out)
         }
         Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
         other => other.clone(),
+    }
+}
+
+/// Like [`canonical`], consuming `value` to avoid deep-cloning every node.
+pub(crate) fn canonical_owned(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+            if !entries.windows(2).all(|w| w.first().zip(w.get(1)).is_none_or(|(a, b)| a.0 <= b.0))
+            {
+                entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            }
+            let mut out = Map::with_capacity(entries.len());
+            for (key, val) in entries {
+                out.insert(key, canonical_owned(val));
+            }
+            Value::Object(out)
+        }
+        Value::Array(mut items) => {
+            for item in &mut items {
+                let taken = std::mem::take(item);
+                *item = canonical_owned(taken);
+            }
+            Value::Array(items)
+        }
+        other => other,
     }
 }
 

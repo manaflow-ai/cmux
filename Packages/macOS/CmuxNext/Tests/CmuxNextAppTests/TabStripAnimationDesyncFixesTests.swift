@@ -194,7 +194,8 @@ import Testing
         addEaseMove(crossingLeft, dx: 120)
 
         let crossingRight = makeCell("crossR", x: 360)
-        addEaseMove(crossingRight, dx: -160)
+        // From x=60, where the selected pill (0 to 100) covers it: from x=200 the pill's edge only met it at rest, at 360.
+        addEaseMove(crossingRight, dx: -300)
 
         // Distant moving tabs that never cross [0, 360].
         let farA = makeCell("farA", x: 700)

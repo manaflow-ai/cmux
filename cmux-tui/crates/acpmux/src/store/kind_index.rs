@@ -38,7 +38,7 @@ use super::*;
 
 #[path = "kind_index_sealed.rs"]
 mod sealed;
-pub(super) use sealed::SEAL_PER_PASS;
+pub(super) use sealed::{SEAL_PER_PASS, open_copy};
 
 /// The kinds a chat's log load reads (`hub/queue.rs` `QUEUE_KINDS`, `hub/inbox.rs` `INBOX_KINDS`
 /// and `hub/transfer_authority.rs` `TRANSFER_KINDS`, which a test keeps within these, `hub/log_load.rs` `mark_unknown_outcome` and
@@ -478,7 +478,7 @@ impl std::io::Seek for Window {
 }
 
 /// What a [`Window`] reads: a plain copy's file, or a compressed copy's lines as if plain.
-enum Source {
+pub(super) enum Source {
     Plain(std::fs::File),
     Sealed(Box<sealed::Lines>),
 }

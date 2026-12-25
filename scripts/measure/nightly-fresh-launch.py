@@ -104,14 +104,16 @@ def _readable(fds, timeout=None):
     return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
-def settle_load(limit: float = SETTLE_LOAD, max_s: float = SETTLE_MAX_S) -> dict:
-    """Wait (bounded) for the 1-minute load under LIMIT; the wait and the load it launched at go in the report."""
-    started = time.monotonic()
-    load = os.getloadavg()[0]
-    while load >= limit and time.monotonic() - started < max_s:
-        time.sleep(2)  # bounded settle before a timed launch, not synchronization
-        load = os.getloadavg()[0]
-    return {"waited_s": round(time.monotonic() - started, 1), "load1": round(load, 2), "settled": load < limit}
+def settle_load(limit: float = SETTLE_LOAD, max_s: float = SETTLE_MAX_S, *, load1=lambda: os.getloadavg()[0],
+                clock=time.monotonic, sleep=time.sleep) -> dict:
+    """Wait (bounded) for the 1-minute load under LIMIT; the wait and the load it launched at go in the report.
+    LOAD1, CLOCK and SLEEP are a test's to replace."""
+    started = clock()
+    load = load1()
+    while load >= limit and clock() - started < max_s:
+        sleep(2)  # bounded settle before a timed launch, not synchronization
+        load = load1()
+    return {"waited_s": round(clock() - started, 1), "load1": round(load, 2), "settled": load < limit}
 # --arms=premain: what a new copy's pre-main is made of. Each arm is its own new copy and home, warmed in one way only,
 # and every launch of the run (the base arms too) keeps a `log stream` of the first-exec subsystems (PREMAIN_LOG), each
 # event timed from the spawn (NFL-PREMAIN lines):
@@ -494,39 +496,126 @@ def premain_log(path: Path, spawned_at: float, main_start: float | None, pid: in
     return {"groups": ordered, "count": len(lines), "lines": sorted(lines)[:600]}
 
 
+_CODE_SUFFIXES = (".app", ".framework", ".dylib", ".xpc", ".appex")
+_ORIG_RUN_TEXT = run_text
+
+
+def _allocated_kb(path: Path) -> int | None:
+    """Allocated disk usage in KiB (matching `du -sk`), single-pass iterative os.scandir."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if not os.path.isdir(path) or os.path.islink(path):
+        blocks = getattr(st, "st_blocks", 0)
+        return (blocks + 1) // 2 if blocks else (st.st_size + 1023) // 1024
+    seen_inodes = {(st.st_dev, st.st_ino)}
+    total_blocks = getattr(st, "st_blocks", 0)
+    stack = [str(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        est = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    key = (est.st_dev, est.st_ino)
+                    if est.st_nlink > 1:
+                        if key in seen_inodes:
+                            continue
+                        seen_inodes.add(key)
+                    total_blocks += getattr(est, "st_blocks", 0)
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return (total_blocks + 1) // 2
+
+
 def read_all(app: Path) -> dict:
     """Reads every regular file of APP once, to the end (the page cache warm). Returns the bytes and seconds."""
     started, total = time.monotonic(), 0
-    for path in app.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            try:
-                with open(path, "rb") as handle:
-                    while chunk := handle.read(8 << 20):
-                        total += len(chunk)
-            except OSError:
-                continue
+    buf = bytearray(1 << 20)
+    mv = memoryview(buf)
+    stack = [str(app)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            with open(entry.path, "rb", buffering=0) as handle:
+                                while True:
+                                    n = handle.readinto(mv)
+                                    if not n:
+                                        break
+                                    total += n
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return {"bytes": total, "seconds": round(time.monotonic() - started, 3)}
 
 
 def code_items(app: Path) -> list[Path]:
     """APP's nested bundles, dylibs and executables, deepest first (the order a signer and a deep verify take them)."""
     contents = app / "Contents"
-    items = [p for p in contents.rglob("*") if p.suffix in (".app", ".framework", ".dylib", ".xpc", ".appex")]
-    items += [p for d in ("MacOS", "Resources/bin") for p in (contents / d).glob("*")
-              if p.is_file() and not p.is_symlink() and os.access(p, os.X_OK)]
-    items += [p for p in (contents / "Frameworks").rglob("*") if p.is_file() and not p.is_symlink()
-              and os.access(p, os.X_OK) and p.parent.name in ("MacOS", "Helpers")]
-    return sorted(set(items), key=lambda p: (-len(p.parts), str(p)))
+    if not contents.is_dir():
+        return []
+    found: set[Path] = set()
+    stack = [(str(contents), "", False)]
+    while stack:
+        cur_dir, rel_dir, in_fw = stack.pop()
+        parent_name = os.path.basename(cur_dir)
+        check_top_exec = rel_dir in ("MacOS", "Resources/bin")
+        check_fw_exec = in_fw and parent_name in ("MacOS", "Helpers")
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    epath = entry.path
+                    _, ext = os.path.splitext(name)
+                    if ext in _CODE_SUFFIXES:
+                        found.add(Path(epath))
+                    try:
+                        is_d = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        is_d = False
+                    if is_d:
+                        sub_rel = f"{rel_dir}/{name}" if rel_dir else name
+                        stack.append((epath, sub_rel, in_fw or (rel_dir == "" and name == "Frameworks")))
+                    elif check_top_exec or check_fw_exec:
+                        try:
+                            if entry.is_file(follow_symlinks=False) and os.access(epath, os.X_OK):
+                                found.add(Path(epath))
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+    return sorted(found, key=lambda p: (-len(p.parts), str(p)))
 
 
 def verify_each(app: Path) -> dict:
     """`codesign --verify --strict` of each code item of APP, then APP, each timed (ms), with its size (KB)."""
     rows, started = [], time.monotonic()
+    fast_du = run_text is _ORIG_RUN_TEXT
     for item in code_items(app) + [app]:
-        size = run_text(["du", "-sk", str(item)]).split("\t")[0]
+        if fast_du:
+            size_kb = _allocated_kb(item)
+        else:
+            size = run_text(["du", "-sk", str(item)]).split("\t")[0]
+            size_kb = int(size) if size.isdigit() else None
         began = time.monotonic()
         out = run_text(["/usr/bin/codesign", "--verify", "--strict", str(item)], timeout=600)
-        rows.append([str(item.relative_to(app.parent)), int(size) if size.isdigit() else None,
+        rows.append([str(item.relative_to(app.parent)), size_kb,
                      round((time.monotonic() - began) * 1000, 1), (out or "ok")[-120:]])
     return {"seconds": round(time.monotonic() - started, 3), "items": rows}
 

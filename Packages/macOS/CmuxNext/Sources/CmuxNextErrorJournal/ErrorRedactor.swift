@@ -167,8 +167,9 @@ public struct ErrorRedactor {
             }
             normalized.append(contentsOf: character.lowercased())
         }
-        return normalized.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        return normalized.trimmingCharacters(in: Self.underscoreSet)
     }
+    private static let underscoreSet = CharacterSet(charactersIn: "_")
 
     private static func assignmentValueEnd(in source: NSString, from start: Int) -> Int {
         var quoteIndex = start

@@ -36,17 +36,14 @@ enum DebugWindowSnapshot {
         let kind = kind(of: window, services: services)
         let path = params["path"]?.stringValue.map { ($0 as NSString).expandingTildeInPath }
             ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-window-\(kind)-\(window.windowNumber).png")
+        let backend = WindowSnapshotBackend(visibleChildWindows: { $0.visibleChildWindows }, compositedImageWithOverlays: { await $0.compositedImageWithOverlays(cuttingOverlays: $1).map { ($0.image, $0.overlays, $0.floating) } }, snapshotImage: { let r = try $0.snapshotImage(); return (r.image, r.method.rawValue) }, renderSnapshotHiding: { let r = try $0.renderSnapshot(hiding: $1); return (r.image, r.method.rawValue) }, childWindowsImage: { await $0.childWindowsImage(includeChild: $1) }, floatingWindowsImage: { await $0.floatingWindowsImage() }, isPageWindow: WindowOverlayHost.isPageWindow, encodePNG: { try await NSWindow.encodeSnapshotPNG($0, to: $1) })
         let rendered: WindowSnapshotReport
-        if params["webviews"]?.boolValue == false {
-            rendered = await WindowSnapshotRenderer.captureNative(window: window, kind: kind, path: path)
-        } else {
+        if params["webviews"]?.boolValue == false { rendered = await WindowSnapshotRenderer.captureNative(window: window, kind: kind, path: path, backend: backend) } else {
 #if DEBUG || CMUX_BENCH_HOOKS
             // An inactive floating palette can have a blank standalone window-server image.
             if services.palette.owns(window) { return DebugPaletteCapture.capture(params.merging(["path": .string(path)]) { $1 }, services: services) }
 #endif
-            rendered = await WindowSnapshotRenderer.capturePages(window: window, kind: kind, path: path,
-                                                                 includeChromiumPages: params["chromium_pages"]?.boolValue != false,
-                                                                 isSuspended: { $0.cmuxIsSuspended }) { skip in
+            rendered = await WindowSnapshotRenderer.capturePages(window: window, kind: kind, path: path, includeChromiumPages: params["chromium_pages"]?.boolValue != false, backend: backend, isSuspended: { $0.cmuxIsSuspended }) { skip in
                 await AppWindowImage.pageLayers(in: window, services: services, skip: skip)
             }
         }

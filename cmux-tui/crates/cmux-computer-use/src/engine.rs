@@ -143,7 +143,7 @@ impl EngineParts {
             takeover: Arc::new(NoTakeover),
             machine_name: String::new(),
             settle: Settle::default(),
-            sleep: Arc::new(std::thread::sleep),
+            sleep: Arc::new(stop::sleep),
             clock: Arc::new(monotonic),
             stops: Arc::new(Stops::default()),
             preview: Arc::new(crate::preview::NoPreview),
@@ -275,7 +275,8 @@ impl Engine {
         self.config.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    /// Applies new settings at once; calls already past the policy check finish.
+    /// Applies new settings at once. Calls already past the policy check finish,
+    /// but turning Computer Use off ends them ([`Self::revoke_sessions`]).
     pub fn set_config(&self, config: PolicyConfig) {
         let off = config.mode == policy::Mode::Off;
         if off || !config.allow_foreground {
@@ -287,18 +288,6 @@ impl Engine {
         if off {
             self.revoke_sessions();
         }
-    }
-
-    /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke). Discard the cached observations and geometry as
-    /// well as the cursors, so the next authorized look is fresh.
-    pub fn revoke_sessions(&self) {
-        self.sessions.revoke_all(None);
-        self.cursor.end_where(|_| true);
-        lock(&self.seen).clear();
-        lock(&self.last_display).clear();
-        lock(&self.agent_front).clear();
-        self.forget_all_session_seen();
     }
 
     /// The live preview's cards and watchers.
@@ -344,6 +333,8 @@ impl Engine {
         let Some(tool) = tools::find(name) else {
             return ToolOutput::error("unknown_tool", format!("unknown tool {name:?}"));
         };
+        // From here on a stop ends this call, one before its first event too.
+        let _running = stop::enter(&self.stops, &ctx.session);
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
@@ -593,72 +584,6 @@ impl Engine {
         );
     }
 
-    /// The person stopped this session ([`Self::stop_session`]): the agent
-    /// cursor goes red with "Stopped" (then hides on its own) and the cursor
-    /// glides nowhere.
-    pub fn stop_session(&self, session: &str, label: &str) -> bool {
-        let added = self.stops.stop(session);
-        if added {
-            self.cursor.show(CursorEvent::Refused {
-                session: session.to_string(),
-                label: safe_label(label),
-                at: None,
-                reason: stop::STOPPED_CAPTION.to_string(),
-                ends: true,
-            });
-        }
-        added
-    }
-
-    /// Undoes [`Self::stop_session`]: the session's next call runs.
-    pub fn resume_session(&self, session: &str) -> bool {
-        self.stops.resume(session)
-    }
-
-    pub fn is_stopped(&self, session: &str) -> bool {
-        self.stops.is_stopped(session)
-    }
-
-    /// The stopped sessions, sorted.
-    pub fn stopped_sessions(&self) -> Vec<String> {
-        self.stops.list()
-    }
-
-    /// A stopped session's call: refused before it does anything (no
-    /// retry record, so a resumed agent's retry runs).
-    fn refuse_stopped(&self, ctx: &CallContext, tool: &tools::Tool, name: &str) -> ToolOutput {
-        let out = stop::stopped();
-        if tool.acts() {
-            self.cursor.show(CursorEvent::Refused {
-                session: ctx.session.clone(),
-                label: ctx.label.clone(),
-                at: None,
-                reason: stop::STOPPED_CAPTION.to_string(),
-                ends: true,
-            });
-        }
-        self.write_audit(ctx, name, None, &out);
-        out
-    }
-
-    /// A call the person stopped while it ran ends with the stopped error,
-    /// saying whether it acted before its checkpoint.
-    fn end_if_stopped(&self, ctx: &CallContext, out: ToolOutput) -> ToolOutput {
-        if out.code.as_deref() == Some(stop::STOPPED_CODE) || !self.stops.is_stopped(&ctx.session) {
-            return out;
-        }
-        let acted = !out.is_error && out.body.get("completed") != Some(&json!(0));
-        let mut stopped = stop::stopped_in_flight(acted);
-        // A batch says how far it got, and the focus guard's report (a focus it
-        // put back) stays with the call.
-        for key in ["completed", "of", "stopped_at", "results", "focus"] {
-            if let Some(value) = out.body.get(key) {
-                set_key(&mut stopped.body, key, value.clone());
-            }
-        }
-        stopped
-    }
-
     fn dispatch(
         &self,
         tool: &tools::Tool,
@@ -795,9 +720,9 @@ impl Engine {
                 });
                 let element = guarded.element.as_deref();
                 let out = if self.settle_mode(args) == SettleMode::Anthropic {
-                    self.type_paced(&ctx.session, &window.id, element, text, delivery)?
+                    self.type_paced(&window.id, element, text, delivery)?
                 } else {
-                    self.desktop
+                    self.hands()?
                         .type_text(&window.id, element, text, delivery)
                         .map_err(|e| ToolOutput::desktop(&e))?
                 };
@@ -816,7 +741,7 @@ impl Engine {
                     keys: need(args, "keys")?.to_string(),
                 });
                 let out = self
-                    .desktop
+                    .hands()?
                     .press_keys(&window.id, &combo, delivery)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 Ok((self.outcome(ctx, out), Some(app)))
@@ -836,7 +761,7 @@ impl Engine {
                     self.glide(ctx, *point);
                 }
                 let out =
-                    self.desktop.scroll(&target, dx, dy).map_err(|e| ToolOutput::desktop(&e))?;
+                    self.hands()?.scroll(&target, dx, dy).map_err(|e| ToolOutput::desktop(&e))?;
                 let at = match &target {
                     PointerTarget::Point { point, .. } => Some(*point),
                     PointerTarget::Element { .. } => out.cursor_at,
@@ -862,7 +787,7 @@ impl Engine {
                 let to = g.to_global(need_f64(args, "to_x")?, need_f64(args, "to_y")?);
                 self.glide(ctx, from);
                 let out = self
-                    .desktop
+                    .hands()?
                     .drag(&window.id, from, to, parse_button(args)?, delivery)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 self.cursor.show(CursorEvent::Drag {
@@ -882,7 +807,7 @@ impl Engine {
                 let guarded = self.guard(ctx, "set_value", &window, args, None)?;
                 let element = guarded.element.unwrap_or_default();
                 let out = self
-                    .desktop
+                    .hands()?
                     .set_value(&window.id, &element, value)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 Ok((self.outcome(ctx, out), Some(app)))
@@ -897,7 +822,7 @@ impl Engine {
                 }
                 let element = guarded.element.unwrap_or_default();
                 let out = self
-                    .desktop
+                    .hands()?
                     .perform_action(&window.id, &element, need(args, "action")?)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 Ok((self.outcome(ctx, out), Some(app)))
@@ -944,7 +869,7 @@ impl Engine {
                     _ => id,
                 };
                 let started =
-                    self.desktop.launch_app(launch).map_err(|e| ToolOutput::desktop(&e))?;
+                    self.hands()?.launch_app(launch).map_err(|e| ToolOutput::desktop(&e))?;
                 // The app that started is checked too; a blocked one is reported, not handed over.
                 let started_app = TargetApp { id: started.id.clone(), name: started.name.clone() };
                 if let Some(refusal) = policy::is_blocked(&config, &started_app) {
@@ -1950,6 +1875,9 @@ mod acts;
 
 #[path = "engine_window_name.rs"]
 mod window_name;
+
+#[path = "engine_stop.rs"]
+mod stop_glue;
 
 #[path = "engine_lease.rs"]
 mod lease_glue;

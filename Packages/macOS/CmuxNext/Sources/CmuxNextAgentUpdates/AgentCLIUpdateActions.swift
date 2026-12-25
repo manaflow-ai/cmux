@@ -1,6 +1,5 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 import Observation
@@ -10,7 +9,7 @@ import Observation
 @MainActor
 @Observable
 public final class AgentCLIUpdateActions {
-    public typealias JSONValue = CmuxNextSettings.JSONValue
+    public typealias JSONValue = CmuxNextDaemon.JSONValue
     /// One captured machine/session owner; every call rechecks `isCurrent`.
     public struct Route {
         let machine: ResourceID

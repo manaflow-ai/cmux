@@ -1,5 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextBridge
 public import CmuxNextDaemon
 import Foundation
 
@@ -51,11 +50,11 @@ public final class WorkspaceActivityNameActions {
     public static let actionID: ActionID = "workspace.nameFromActivity"
     /// Held for the registry's life: the bound action is its only owner.
     private let host: any WorkspaceActivityNameHost
-    private let turns: AgentTurnStateStore
+    private let bridge: WorkspaceNamingBridge
 
-    public init(host: any WorkspaceActivityNameHost, turns: AgentTurnStateStore = .shared) {
+    public init(host: any WorkspaceActivityNameHost, bridge: WorkspaceNamingBridge) {
         self.host = host
-        self.turns = turns
+        self.bridge = bridge
     }
 
     public func bind(into registry: ActionRegistry) {
@@ -71,7 +70,7 @@ public final class WorkspaceActivityNameActions {
         // the name revision read here has moved on. A daemon without that guard is refused, so a
         // late reply can never overwrite the person's name.
         guard host.activityGuardsRevision(workspace) else { return .refused(WorkspaceActivityName.Refusal.oldDaemon.text) }
-        let activity = WorkspaceActivityName.read(workspace, turns: turns, page: host.activityPageTitle)
+        let activity = WorkspaceActivityName.read(workspace, bridge: bridge, page: host.activityPageTitle)
         guard !activity.isEmpty else { return .refused(WorkspaceActivityName.Refusal.nothingToNameFrom.text) }
         guard host.activityHasAgents() else { return .refused(WorkspaceActivityName.Refusal.noAgents.text) }
         let revision = workspace.nameRevision

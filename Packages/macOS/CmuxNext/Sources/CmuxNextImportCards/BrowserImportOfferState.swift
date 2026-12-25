@@ -38,12 +38,12 @@ public struct BrowserImportOfferState: Codable, Equatable, Sendable {
     /// The saved record in `defaults`; a fresh one when absent or unreadable.
     public static func load(from defaults: UserDefaults) -> BrowserImportOfferState {
         guard let data = defaults.data(forKey: defaultsKey) else { return BrowserImportOfferState() }
-        return (try? JSONDecoder().decode(BrowserImportOfferState.self, from: data)) ?? BrowserImportOfferState()
+        return (try? JSONCoders.decode(BrowserImportOfferState.self, from: data)) ?? BrowserImportOfferState()
     }
 
     /// Saves the record in `defaults`.
     public func save(to defaults: UserDefaults) {
-        guard let data = try? JSONEncoder().encode(self) else { return }
+        guard let data = try? JSONCoders.encode(self) else { return }
         defaults.set(data, forKey: Self.defaultsKey)
     }
 

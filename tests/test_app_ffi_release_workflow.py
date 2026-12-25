@@ -1796,6 +1796,40 @@ class RePinPublication(unittest.TestCase):
         self.assertIn("no re-pin pull request", result.stdout)
         self.assertEqual(state.get("fast_tier_reads", []), [])
 
+    # 2026-12-25: #88606's heads 4f31e34b and f5c8c37d passed every check, but their fast tier was still queued for a Mac
+    # at the 90 min hold. Each was moved as "0 failed, 0 running", the new head queued from the back, and the pin stood
+    # for 9 hours. b4349bfb was moved at 32 min for one failed check while the fleet still compiled it.
+    def test_a_head_that_waits_for_the_build_fleet_is_kept(self):
+        waits = {
+            "the fast tier is queued": {"fleet_verdict": "pass", "fast_tier_verdict": "queued", "head_age_min": 95},
+            "the fast tier runs": {"fleet_verdict": "pass", "fast_tier_verdict": "running", "head_age_min": 200},
+            "the app compile is pending": {"fleet_verdict": "pending", "head_age_min": 95},
+            "a failed check while the app compile is pending": {
+                "fleet_verdict": "pending", "head_age_min": 32,
+                "checks": self.SKIPPED_CHECKS + (["swift typecheck submit", "failure"],)},
+        }
+        for name, options in waits.items():
+            with self.subTest(name):
+                options = {"checks": self.SKIPPED_CHECKS, **options}
+                result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST), **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("kept #1 at cccccccccccc", result.stdout)
+                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+                self.assertEqual(state["writes"], 0)
+
+    def test_a_head_the_build_fleet_has_answered_or_kept_too_long_is_moved(self):
+        moves = {
+            "the fast tier failed": {"fast_tier_verdict": "fail", "head_age_min": 95},
+            "the build fleet does not answer": {"fast_tier_verdict": "unavailable", "head_age_min": 95},
+            "queued past the bound": {"fast_tier_verdict": "queued", "head_age_min": 245},
+        }
+        for name, options in moves.items():
+            with self.subTest(name):
+                result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
+                                               checks=self.SKIPPED_CHECKS, fleet_verdict="pass", **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
+
     def test_a_pin_the_re_pin_pr_has_not_proved_stays_on_the_pr(self):
         cases = {
             "the compile failed": {"fleet_verdict": "fail"},

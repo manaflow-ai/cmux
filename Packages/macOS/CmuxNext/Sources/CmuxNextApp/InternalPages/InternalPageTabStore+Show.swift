@@ -42,17 +42,19 @@ extension InternalPageTabStore {
         return openNew(page, in: window, focus: focus)
     }
 
-    /// One more tab of `page` after `window`'s focused pane's selected tab,
+    /// One more tab of `page` after the target or focused pane's selected tab,
     /// even when the window lists one already (`home.tab`): a store tab
     /// where the pane's daemon holds page tabs, else an app-only one. Focus
     /// as in ``show(_:in:focus:)``. Nil when `window` has no pane.
     @discardableResult
-    func openNew(_ page: InternalPageID, in window: WindowController?, focus: Bool) -> InternalPageView? {
+    func openNew(_ page: InternalPageID, in window: WindowController?, focus: Bool, target: PaneController? = nil) -> InternalPageView? {
         guard let window else { return nil }
         if focus { window.leaveTopPage() }
         // Never in a dock (the docked Home, a chat dock): beside it. Chosen from the model: a
         // workspace parked under a top page shows nothing of a pane the daemon changed meanwhile.
-        guard let content = window.workspaceContent, let model = content.pageTabModelPane else { return nil }
+        guard let content = window.workspaceContent else { return nil }
+        if let target, content.controller(for: target.pane) !== target { return nil }
+        guard let model = target.map({ content.pageTabPane(from: $0).pane }) ?? content.pageTabModelPane else { return nil }
         let pane = content.controller(for: model)
         if let view = openStoreTab(page, in: model, of: content.daemon, services: window.services, controller: pane,
                                    window: window, focus: focus) { return view }

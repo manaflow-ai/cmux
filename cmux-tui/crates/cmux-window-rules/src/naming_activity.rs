@@ -144,7 +144,7 @@ pub fn name_from_reply(reply: &str) -> Option<String> {
         .map(|line| line.trim_matches(is_space))
         .find(|line| !line.is_empty())?;
     if let Some((label, after)) = line.split_once(':')
-        && label.to_lowercase() == "name"
+        && label.eq_ignore_ascii_case("name")
     {
         line = after;
     }

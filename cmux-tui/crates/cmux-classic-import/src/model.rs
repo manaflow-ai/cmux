@@ -117,6 +117,9 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
     pub name: String,
+    /// Whether `name` is the person's own, not one classic or the import chose.
+    #[serde(default)]
+    pub named: bool,
     pub working_directory: String,
     pub layout: Layout,
     /// The SSH host its terminals ran on; none for a local workspace.

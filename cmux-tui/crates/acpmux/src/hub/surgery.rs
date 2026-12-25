@@ -245,7 +245,7 @@ pub(crate) fn stub(tool: &str, input: Option<&Value>, chars: usize) -> String {
 pub(super) fn content_chars(content: &Value) -> usize {
     match content {
         Value::String(s) => s.len(),
-        other => serde_json::to_string(other).map_or(0, |s| s.len()),
+        other => super::page_bytes::json_bytes(other),
     }
 }
 

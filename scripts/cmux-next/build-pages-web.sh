@@ -63,14 +63,18 @@ PAGES="$PAGES site-settings site-data certificate"
 # The sidebar's chat history blocks (CmuxNextSidebar SidebarChatHistoryHost: one page per block shown).
 PAGES="$PAGES sidebar-chats"
 # Pages whose string table ships as one script per locale (locales/<locale>.js), loaded before the
-# app: only English and the active locale are parsed at open (R82 first-open speed).
-SPLIT_STRINGS="settings home-channels onboarding"
+# app: only English and the active locale are parsed at open (R82 first-open speed), and non-English
+# locale files split out into downloadable language packs (language-packs.py). Pages whose entire
+# 21-locale table is under one 4 KiB APFS block (files, passwords, sidebar-chats, task-manager) stay
+# inline so they do not add a separate locales/en.js block.
+SPLIT_STRINGS="apps artifacts bookmarks changelog chief-usage chief-views cloud cloud-pricing debug-settings feed forum github history home-channels icon-picker keybindings onboarding server-cards settings setup-card stash stats tasks terminal-history"
 # Pages that also carry a subset of the agent pane's table (generated/pane-strings.json, for the
 # pane rows they reuse): it ships the same way, as pane-locales/<locale>.js into __cmuxPaneStrings.
-SPLIT_PANE_STRINGS="home-channels"
+SPLIT_PANE_STRINGS="changelog home-channels settings"
 # Pages kept unpacked (pack-pages.mjs --keep): the warm first window's pages.
-# First-run onboarding and on-demand setup-card pack into __shared like the other cold pages.
-UNPACKED_PAGES="home-channels,sidebar-chats"
+# Native Home (MessagesLabHome) is the default Home view; optional Channels (home-channels),
+# first-run onboarding, and on-demand setup-card pack into __shared like the other cold pages.
+UNPACKED_PAGES="sidebar-chats"
 command -v bun >/dev/null 2>&1 || { echo "error: bun is required to build the pages" >&2; exit 1; }
 "$ROOT/scripts/check-webviews-bun-version.sh"
 
@@ -109,8 +113,9 @@ fi
 # ci-oops fault isolation (scripts/ci/oops/isolate.py): on a pull request build only, a page that
 # optional-units.json lists and that alone fails to bundle is left out and the rest is bundled again;
 # the job prints a CI_OOPS line for its follow-up. Every other build runs the bundler as it is.
-python3 "$ROOT/scripts/ci/oops/isolate.py" run --kind webview-page --dropped-out "$WORK/oops-dropped" -- \
-  bun scripts/pages/bundle.mjs "$WORK" $PAGES
+CMUX_PAGES_SPLIT_STRINGS="$SPLIT_STRINGS" CMUX_PAGES_SPLIT_PANE_STRINGS="$SPLIT_PANE_STRINGS" \
+  python3 "$ROOT/scripts/ci/oops/isolate.py" run --kind webview-page --dropped-out "$WORK/oops-dropped" -- \
+    bun scripts/pages/bundle.mjs "$WORK" $PAGES
 if [ -s "$WORK/oops-dropped" ]; then
   kept=""
   for page in $PAGES; do grep -qxF "$page" "$WORK/oops-dropped" || kept="$kept $page"; done
@@ -148,10 +153,10 @@ $pane_loader" ;;
   } | perl -pe 's/[ \t]+$//' > "$WORK/$page/index.html"
 done
 # The pages the first window never shows are stored raw-deflated and inflated in memory when a page
-# asks for them (scripts/pages/pack-pages.mjs, CmuxNextPages PagePackedFile.swift; CMUX-570). Home,
-# what the first window shows with it (its messages, the sidebar's chats, the setup card) and the
-# first-run onboarding stay as they are, with every chunk they import statically; their dynamic
-# imports (KaTeX, emoji data, the palette, the highlighter) are packed and inflated on first use.
+# asks for them (scripts/pages/pack-pages.mjs, CmuxNextPages PagePackedFile.swift; CMUX-570). The
+# warm first window's kept pages ($UNPACKED_PAGES) and every chunk they import statically stay
+# unpacked; their dynamic imports (KaTeX, emoji data, the palette, the highlighter) and all cold
+# pages (including optional Channels, onboarding, and setup-card) are packed and inflated on demand.
 bun scripts/pages/pack-pages.mjs "$WORK" "$WORK/metafile.json" --keep "$UNPACKED_PAGES" $PAGES
 for page in $PAGES; do
   out="$OUT_ROOT/$page/index.html"

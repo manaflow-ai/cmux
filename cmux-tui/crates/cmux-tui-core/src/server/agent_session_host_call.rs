@@ -124,7 +124,7 @@ pub(super) fn call(
         || params.agent_session.len() > 256
         || !valid_operation(&params.operation)
         || !body.is_object()
-        || serde_json::to_string(&body).map_or(true, |text| text.len() > MAX_PARAMS_BYTES)
+        || crate::json_bytes::json_bytes(&body) > MAX_PARAMS_BYTES
     {
         return refuse(writer, id, Refusal::BadRequest);
     }

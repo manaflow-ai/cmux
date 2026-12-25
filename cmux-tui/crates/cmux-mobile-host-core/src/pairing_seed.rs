@@ -34,18 +34,24 @@ impl Entry {
         if self.id.is_none() && self.name.is_none() {
             return false;
         }
-        self.id
-            .as_ref()
-            .is_none_or(|id| id.to_lowercase() == request.phone_device_id.to_lowercase())
+        let eq_ci = |a: &str, b: &str| {
+            if a.is_ascii() && b.is_ascii() {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a.to_lowercase() == b.to_lowercase()
+            }
+        };
+        let eq_lower = |a: &str, b_lower: &str| {
+            if a.is_ascii() && b_lower.is_ascii() {
+                a.eq_ignore_ascii_case(b_lower)
+            } else {
+                a.to_lowercase() == b_lower
+            }
+        };
+        self.id.as_ref().is_none_or(|id| eq_ci(id, &request.phone_device_id))
             && self.name.as_ref().is_none_or(|name| *name == request.name)
-            && self
-                .identity_key
-                .as_ref()
-                .is_none_or(|key| key.to_lowercase() == request.identity_key)
-            && self
-                .approval_key
-                .as_ref()
-                .is_none_or(|key| key.to_lowercase() == request.approval_key)
+            && self.identity_key.as_ref().is_none_or(|key| eq_lower(key, &request.identity_key))
+            && self.approval_key.as_ref().is_none_or(|key| eq_lower(key, &request.approval_key))
     }
 }
 

@@ -222,7 +222,8 @@ fn filter(expr: &Expr<'_>, params: &Params) -> Result<Filter, ParseError> {
     }
 }
 
-/// Accept only the regular-expression syntax used here, plus explicit '^'.
+/// Accept only the regular-expression syntax used here, plus explicit '^'. Of bracket expressions
+/// that is `[^/]` (any character within one path component), alone or with `*`, and no other.
 /// The loop stops when the finite regex input is exhausted or syntax is refused.
 fn profile_regex(s: &str) -> Result<Regex, ParseError> {
     let bad = || ParseError(format!("unsupported regex {s:?}"));
@@ -233,6 +234,15 @@ fn profile_regex(s: &str) -> Result<Regex, ParseError> {
             if chars.next() != Some('.') {
                 return Err(bad());
             }
+            previous = None;
+            continue;
+        }
+        if c == '[' {
+            let rest = chars.as_str().strip_prefix("^/]").ok_or_else(bad)?;
+            if rest.starts_with(['+', '?']) {
+                return Err(bad());
+            }
+            chars = rest.chars();
             previous = None;
             continue;
         }
