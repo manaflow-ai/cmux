@@ -1355,6 +1355,12 @@ try {
           await shownCdp.send("Profiler.enable");
           await shownCdp.send("Profiler.start");
         }
+        const hiddenCdp = process.env.HIDDEN_STREAM_PROFILE === "1" && pages.length > 1 ? pages[0]!.cdp : undefined;
+        if (hiddenCdp) {
+          await hiddenCdp.send("Profiler.enable");
+          await hiddenCdp.send("Profiler.setSamplingInterval", { interval: 200 });
+          await hiddenCdp.send("Profiler.start");
+        }
         const pids = renderers(root);
         const ticksFrom = cpuTicks(pids);
         const from = sent;
@@ -1379,6 +1385,12 @@ try {
           }
         });
         const msPerChunk = ((cpuTicks(pids) - ticksFrom) / TICK_HZ / Math.max(1, sent - from)) * 1000;
+        if (hiddenCdp) {
+          const { profile: cpu } = (await hiddenCdp.send("Profiler.stop")) as { profile: CpuProfile };
+          await hiddenCdp.send("Profiler.disable");
+          printTop(`  ${name}: hidden page 0 while the shown chat streams, self ms:`, selfTimes(cpu), 25);
+          printTop(`  ${name}: hidden page 0 while the shown chat streams, by entry ms:`, entryTimes(cpu), 15);
+        }
         if (profileIt) {
           const { profile: cpu } = (await shownCdp.send("Profiler.stop")) as {
             profile: unknown;
