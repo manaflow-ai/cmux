@@ -283,6 +283,33 @@ import Testing
         #expect(host.pageJSON["standby"]?["line"] == .null)
     }
 
+    /// A stop right before a new start, with no pause between: the stopped question neither takes the new start's
+    /// wish nor leaves the status unanswered, whether the choice changed meanwhile or not.
+    @Test(arguments: [true, false])
+    func aStopRightBeforeANewStartStillGetsAnAnswer(signsInAgain: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(), switches = Switches()
+        switches.startFromPhone = true
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
+        #expect(host.standby.agentStatus == .on)
+        // No await from here to the new start: the first question's task has not run when it is stopped.
+        host.accountChanged(nil)
+        #expect(host.standby.applies == false)
+        #expect(!host.standby.isAgentSettled)
+        host.standby.stop()
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        if signsInAgain { host.accountChanged(Self.account) }
+        try await Self.until { host.standby.applies == signsInAgain && host.standby.isAgentSettled }
+        #expect(host.standby.agentStatus == (signsInAgain ? .on : .off))
+        #expect(login.calls == (signsInAgain ? ["register"] : ["register", "unregister"]))
+    }
+
     @Test func theLastWakeIsNamed() {
         let standby = IPhoneHostStandby()
         standby.applies = true
