@@ -49,11 +49,6 @@ impl OrdinalMap {
         self.len == 0
     }
 
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.len
-    }
-
     fn clear(&mut self) {
         if self.len > 0 {
             self.vals.fill(0);
