@@ -1291,8 +1291,8 @@ async fn a_link_to_a_paused_machine_is_silent_until_one_send_wakes_it() {
 async fn a_link_cut_during_a_pause_is_redialed_only_by_a_send() {
     let gate = Arc::new(Paused(AtomicBool::new(true)));
     let h = harness_gated(policy(), false, true, PAUSE * 4, FarSleep::Gate(gate)).await;
-    let since = Instant::now();
     tokio::time::sleep(Duration::from_secs(30)).await;
+    let since = Instant::now();
     h.group.cut_all();
     tokio::time::sleep(PAUSE).await;
     assert_eq!(h.group.dials_since(since), 0, "dials to a paused machine in 10 min");
@@ -1304,4 +1304,20 @@ async fn a_link_cut_during_a_pause_is_redialed_only_by_a_send() {
         .unwrap();
     assert_eq!(h.group.dials_since(asked), 1, "one send, one dial");
     assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+}
+
+/// A link nobody tells keeps probing and redialing on its own, as every link did before.
+#[tokio::test(start_paused = true)]
+async fn a_link_nobody_tells_probes_and_redials_as_before() {
+    let untold = FarSleep::Untold("a test machine nobody asks about");
+    let h = harness_gated(policy(), false, true, PAUSE * 4, untold).await;
+    let before = h.group.frames_sent();
+    tokio::time::sleep(PAUSE).await;
+    let frames = h.group.frames_sent() - before;
+    println!("frames in 10 idle minutes: {frames}");
+    assert!(frames > 200, "{frames}");
+    let since = Instant::now();
+    h.group.cut_all();
+    tokio::time::sleep(PAUSE).await;
+    assert_eq!(h.group.dials_since(since), 1, "a cut link comes back on its own");
 }
