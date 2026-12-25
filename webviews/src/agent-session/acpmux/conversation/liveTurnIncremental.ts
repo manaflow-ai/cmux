@@ -357,8 +357,13 @@ const isHarnessSwitch = (row: AcpmuxRow): boolean =>
 const isFailedRow = (row: AcpmuxRow): boolean =>
   row.kind === "turnSummary" && (row.status === "failed" || row.status === "error");
 
-const isCleanActivityRow = (row: AcpmuxRow, rowPerCall: boolean, requireTool: boolean): boolean => {
-  if (hidesEveryCall(row)) return false;
+const isCleanActivityRow = (
+  row: AcpmuxRow,
+  rowPerCall: boolean,
+  requireTool: boolean,
+  inspectToolMetadata = true,
+): boolean => {
+  if (inspectToolMetadata && hidesEveryCall(row)) return false;
   const items = row.items;
   if (!items || items.length === 0) return !requireTool;
   let hasTool = false;
@@ -368,11 +373,18 @@ const isCleanActivityRow = (row: AcpmuxRow, rowPerCall: boolean, requireTool: bo
     if (!tool) continue;
     hasTool = true;
     lastTool = tool;
-    if (isRunning(tool) || awaitsPermission(tool) || renderCall(tool)) return false;
+    if (isRunning(tool)) return false;
+    if (inspectToolMetadata && (awaitsPermission(tool) || renderCall(tool))) return false;
     if (rowPerCall && (tool.kind === "edit" || tool.kind === "fileChange") && isRunning(tool)) return false;
   }
   if (requireTool && !hasTool) return false;
-  if (lastTool && lastTool.status === "completed" && (isWrapUp(lastTool) || execWrapUp(lastTool))) return false;
+  if (
+    inspectToolMetadata &&
+    lastTool &&
+    lastTool.status === "completed" &&
+    (isWrapUp(lastTool) || execWrapUp(lastTool))
+  )
+    return false;
   return true;
 };
 
@@ -386,6 +398,7 @@ function isCleanLiveRow(
   groupWaiting: boolean,
   turnStartedAtMs: number | undefined,
   requireActivityTool: boolean,
+  inspectToolMetadata = true,
 ): boolean {
   if (
     row.inBackground !== undefined ||
@@ -402,7 +415,7 @@ function isCleanLiveRow(
   )
     return false;
   if (turnStartedAtMs === undefined && row.turnStartedAtMs !== undefined) return false;
-  if (row.kind === "activity") return isCleanActivityRow(row, rowPerCall, requireActivityTool);
+  if (row.kind === "activity") return isCleanActivityRow(row, rowPerCall, requireActivityTool, inspectToolMetadata);
   if (row.kind === "assistant") {
     if (isVisiblyEmptyMessage(row) || isVisiblyEmptyText(row.text)) return false;
     if (row.assistantPhase === "final_answer") return false;
@@ -528,6 +541,22 @@ export function captureLiveTurnIncrement(input: CaptureLiveInput): LiveTurnIncre
   const bodyCount = rows.length - (turnStart + 1);
   if (bodyCount <= 0) return undefined;
 
+  // When `liveLine.heardKey` is present, its leading count is `drawn.length` from `shapeLiveTurn`.
+  // Combined with verifying that `out` between header and live line holds no RENDER/activity cards,
+  // `parsedDrawnLen === bodyCount` proves zero rows were hidden by `hidesEveryCall` and zero RENDER
+  // cards were injected by `withRenderRows` without touching `tool.title` on any earlier call.
+  let inspectToolMetadata = true;
+  if (liveLine.heardKey !== undefined) {
+    const colon = liveLine.heardKey.indexOf(":");
+    const parsedDrawnLen = colon > 0 ? Number(liveLine.heardKey.slice(0, colon)) : -1;
+    if (parsedDrawnLen !== bodyCount) return undefined;
+    for (let j = headerOutIdx + 1; j < out.length - 1; j += 1) {
+      const k = out[j]!.kind;
+      if (k !== "assistant" && k !== "user" && k !== LANE_NOTICE_BATCH) return undefined;
+    }
+    inspectToolMetadata = false;
+  }
+
   let beforeLast: BeforeLastAssistant | undefined;
   const lastSrcIdx = rows.length - 1;
   const prevRowIsAssistant = rows[lastSrcIdx]!.kind === "assistant" && bodyCount >= 2;
@@ -535,7 +564,7 @@ export function captureLiveTurnIncrement(input: CaptureLiveInput): LiveTurnIncre
 
   for (let i = turnStart + 1; i < rows.length; i += 1) {
     const row = rows[i]!;
-    if (!isCleanLiveRow(row, rowPerCall, groupWaiting, turnStartedAtMs, false)) return undefined;
+    if (!isCleanLiveRow(row, rowPerCall, groupWaiting, turnStartedAtMs, false, inspectToolMetadata)) return undefined;
     if (prevRowIsAssistant && i === lastSrcIdx) {
       const prevBody = out.length >= headerOutIdx + 3 ? out[out.length - 3] : undefined;
       beforeLast = {

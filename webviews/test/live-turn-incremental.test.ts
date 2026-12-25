@@ -442,4 +442,38 @@ describe("liveTurnIncremental: differential parity with full turnViewFrom", () =
       }
     }
   });
+
+  test("captureLiveTurnIncrement reads no tool.title on earlier calls (preserves liveWrapUpCard O(1) read bound)", () => {
+    let reads = 0;
+    const counted = (id: string, at: number): AcpmuxRow => {
+      const t = { id, kind: "other", status: "completed" };
+      Object.defineProperty(t, "title", { get: () => ((reads += 1), "mcp__docs__read"), enumerable: true });
+      return {
+        id,
+        version: 1,
+        at,
+        kind: "activity",
+        items: [{ id, kind: "tool", text: "", tool: t }],
+      } as unknown as AcpmuxRow;
+    };
+    const prompt = user("Check title reads.", 0, { id: "title-user", at: START });
+    const rows: AcpmuxRow[] = [
+      prompt,
+      ...Array.from({ length: 100 }, (_, i) => counted(`call-${i}`, START + (i + 1) * 1_000)),
+      assistant("Done.", 0, { id: "a1", at: START + 200_000 }),
+    ];
+    const open = new Set<string>();
+    const options = { working: true, turnStartedAtMs: START, now: START + 250_000 };
+
+    const view = turnViewFrom(rows, open, options);
+    expect(view._live).toBeDefined();
+
+    // Appending a new reply must read 0 earlier tool titles.
+    reads = 0;
+    const nextRows = [...rows, assistant("More.", 0, { id: "a2", at: START + 201_000 })];
+    const nextView = turnViewFrom(nextRows, open, options, view);
+    expect(nextView._live).toBeDefined();
+    expect(reads).toBe(0);
+    assertMatchesFull(nextRows, open, options, nextView);
+  });
 });
