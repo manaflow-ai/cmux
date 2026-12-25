@@ -312,7 +312,7 @@ struct FilePreviewPDFSharingTests {
             return picker
         }
         let container = FilePreviewPDFContainerView(
-            frame: NSRect(x: 0, y: 0, width: 640, height: 480),
+            frame: NSRect(x: 0, y: 0, width: 900, height: 600),
             sharingPresenter: presenter
         )
         defer { container.close() }
@@ -322,7 +322,7 @@ struct FilePreviewPDFSharingTests {
         container.setPanel(panel)
         container.setURL(fileURL, revision: panel.previewRevision)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
             styleMask: [.titled],
             backing: .buffered,
             defer: false
@@ -385,7 +385,7 @@ struct FilePreviewPDFSharingTests {
             }
         )
         let container = FilePreviewPDFContainerView(
-            frame: NSRect(x: 0, y: 0, width: 640, height: 480),
+            frame: NSRect(x: 0, y: 0, width: 900, height: 600),
             sharingPresenter: presenter
         )
         defer { container.close() }
@@ -395,7 +395,7 @@ struct FilePreviewPDFSharingTests {
         container.setURL(firstURL, revision: panel.previewRevision)
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
             styleMask: [.titled],
             backing: .buffered,
             defer: false
@@ -541,7 +541,8 @@ struct FilePreviewPDFSharingTests {
         #expect(button.window === window)
         NSApp.postEvent(mouseUp, atStart: true)
         willDispatch(.leftMouseDown)
-        button.mouseDown(with: mouseDown)
+        // Route through the window so its hit-testing picks the receiver, as for a real pointer click.
+        window.sendEvent(mouseDown)
         willDispatch(.leftMouseUp)
     }
 }
