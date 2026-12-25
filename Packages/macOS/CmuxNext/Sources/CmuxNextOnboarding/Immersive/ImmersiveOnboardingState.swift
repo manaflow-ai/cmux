@@ -208,9 +208,9 @@ public final class ImmersiveOnboardingState {
     public var onboardingLanguage: String = AppLanguageSetting.systemValue
     public var simulatedAccessibilityGranted = false
     public var simulatedScreenRecordingGranted = false
-    public var launchAtLogin = false
+    public var launchAtLogin: Bool { login.isOn }
     /// The person's own toggle wins over the status read that started at init.
-    @ObservationIgnored private var didToggleLaunchAtLogin = false
+    @ObservationIgnored private let login = LaunchAtLoginSwitch()
     /// Non-blocking check for Claude Code CLI's local `~/.claude.json` `oauthAccount` entry
     /// (since `acpmux` reports Keychain-backed Claude auth as `.unknown` until a session runs).
     public var claudeCLISignedIn = false
@@ -311,7 +311,7 @@ public final class ImmersiveOnboardingState {
             guard let self, self.isSplashAudioReady != ready else { return }
             self.isSplashAudioReady = ready
         }
-        LaunchAtLoginItem.readOffMain { [weak self] enabled in if let self, !self.didToggleLaunchAtLogin { self.launchAtLogin = enabled } }
+        login.read()
     }
 
     public var effectiveAccessibilityGranted: Bool {
@@ -603,9 +603,7 @@ public final class ImmersiveOnboardingState {
     }
 
     public func toggleLaunchAtLogin() {
-        didToggleLaunchAtLogin = true
-        launchAtLogin.toggle()
-        LaunchAtLoginItem.set(launchAtLogin)
+        login.toggle()
         sound.play(.interact)
     }
 

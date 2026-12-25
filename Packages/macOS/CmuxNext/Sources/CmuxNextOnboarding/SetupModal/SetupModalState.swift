@@ -48,7 +48,7 @@ public final class SetupModalState {
     public var visitedSteps: Set<SetupModalStep> = [.workStyle]
     public var confirmedSteps: Set<SetupModalStep> = []
     public var isPeekingWorkspace = false
-    public var launchAtLogin = false
+    public var launchAtLogin: Bool { login.isOn }
     /// Only Continue commits a card selection. Leaving the step drops its draft.
     public private(set) var pendingWorkStyle: WorkStyle?
     public var selectedWorkStyle: WorkStyle { pendingWorkStyle ?? model.makeItYours.choices.workStyle }
@@ -59,7 +59,7 @@ public final class SetupModalState {
     @ObservationIgnored let images = OnboardingPageImages()
     @ObservationIgnored private let qrGenerator = ImmersiveOnboardingQRCode()
     @ObservationIgnored private var liveBackgroundsTask: Task<Void, Never>?
-    @ObservationIgnored private var didToggleLaunchAtLogin = false
+    @ObservationIgnored private let login = LaunchAtLoginSwitch()
     @ObservationIgnored public var onRequestClose: ((Bool) -> Void)?
     @ObservationIgnored public var onPeekChange: ((Bool) -> Void)?
     @ObservationIgnored var onFullDiskAccessHelp: ((URL?) -> Void)?
@@ -71,11 +71,7 @@ public final class SetupModalState {
 
         model.importer.excludeBlockedProfiles = true
         model.importer.browserFilter = ImportStepModel.isSetupBrowser
-        LaunchAtLoginItem.readOffMain { [weak self] enabled in
-            if let self, !self.didToggleLaunchAtLogin {
-                self.launchAtLogin = enabled
-            }
-        }
+        login.read()
     }
 
     public func beginSetup() async {
@@ -177,9 +173,7 @@ public final class SetupModalState {
     }
 
     public func toggleLaunchAtLogin() {
-        didToggleLaunchAtLogin = true
-        launchAtLogin.toggle()
-        LaunchAtLoginItem.set(launchAtLogin)
+        login.toggle()
     }
 
     public func openSafariFullDiskAccess() {
