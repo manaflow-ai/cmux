@@ -133,7 +133,7 @@ extension VerticalTabListView {
         drawCache.drawTitle(title, font: selected ? pass.bodyEmphasized : pass.bodyFont,
                             lineHeight: selected ? pass.emphasizedLineHeight : pass.bodyLineHeight,
                             baselineOffset: selected ? pass.emphasizedBaselineOffset : pass.bodyBaselineOffset,
-                            emphasized: selected, color: titleColor,
+                            color: titleColor,
                             in: CGRect(x: titleX, y: frame.minY, width: max(0, titleEnd - titleX), height: frame.height), pass: pass)
     }
 
@@ -206,7 +206,7 @@ extension VerticalTabListView {
         }
         let chevron = Metrics.smallIconSize, pillHeight = max(Metrics.space5, frame.height - 2 * Metrics.space1)
         let iconSize = metrics.iconSize * 0.8, iconWidth = group.icon == nil ? 0 : iconSize + Metrics.space1
-        let textWidth = group.name.isEmpty ? 0 : drawCache.untruncatedWidth(for: group.name, font: pass.bodyFont, emphasized: false)
+        let textWidth = group.name.isEmpty ? 0 : drawCache.untruncatedWidth(for: group.name, font: pass.bodyFont)
         let maxPill = max(pillHeight, frame.width - chevron - 2 * Metrics.space2)
         let pillWidth = textWidth + iconWidth == 0 ? pillHeight : min(maxPill, textWidth + iconWidth + 2 * pass.groupChipPadding)
         let pill = CGRect(x: frame.minX, y: pass.pixel(frame.midY - pillHeight / 2), width: pillWidth, height: pillHeight)
@@ -218,7 +218,7 @@ extension VerticalTabListView {
         }
         if textWidth > 0 {
             drawCache.drawTitle(group.name, font: pass.bodyFont, lineHeight: pass.bodyLineHeight, baselineOffset: pass.bodyBaselineOffset,
-                                emphasized: false, color: ink.cgColor,
+                                color: ink.cgColor,
                                 in: CGRect(x: x, y: pill.minY, width: max(0, pill.maxX - pass.groupChipPadding - x), height: pill.height), pass: pass)
         }
         let symbol = group.isCollapsed ? "chevron.right" : "chevron.down"
@@ -270,7 +270,7 @@ extension VerticalTabListView {
         guard showsTitles else { return }
         let titleX = center.x + size / 2 + pass.iconTitleSpacing
         drawCache.drawTitle(Strings.axNewTab, font: pass.bodyFont, lineHeight: pass.bodyLineHeight, baselineOffset: pass.bodyBaselineOffset,
-                            emphasized: false, color: color.cgColor,
+                            color: color.cgColor,
                             in: CGRect(x: titleX, y: frame.minY, width: max(0, frame.maxX - metrics.padding - titleX), height: frame.height), pass: pass)
     }
 

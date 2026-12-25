@@ -59,15 +59,9 @@ struct VerticalTabDrawPass {
 struct VerticalTabDrawCache {
     struct TitleKey: Hashable {
         var text: String
-        var fontSizeQuarterPt: Int
-        var emphasized: Bool
+        var font: NSFont
         /// Width bucket in half-points, or -1 for untruncated measurement.
         var widthHalfPt: Int
-    }
-
-    private struct EllipsisKey: Hashable {
-        var fontSizeQuarterPt: Int
-        var emphasized: Bool
     }
 
     private struct GlassKey: Hashable {
@@ -85,16 +79,13 @@ struct VerticalTabDrawCache {
     private static let maxGlassEntries = 64
 
     /// Two-generation bounded `CTLine` cache (at most `2 * maxLines` entries, no cold-flush cliff).
-    private var lines: [TitleKey: CTLine] = [:]
-    private var previousLines: [TitleKey: CTLine] = [:]
+    private(set) var lines: [TitleKey: CTLine] = [:]
+    private(set) var previousLines: [TitleKey: CTLine] = [:]
     private var widths: [TitleKey: CGFloat] = [:]
-    private var ellipses: [EllipsisKey: CTLine] = [:]
+    private var ellipses: [NSFont: CTLine] = [:]
     private var glassTokens: ThemeTokens?
     private var glassPaints: [GlassKey: GlassPaint] = [:]
     private var rimGradients: [Bool: (top: CGColor, bottom: CGColor, gradient: CGGradient)] = [:]
-
-    /// Total cached `CTLine` entries across both generations (for tests).
-    var cachedLineCount: Int { lines.count + previousLines.count }
 
     /// Drops theme-dependent color/gradient caches while keeping color-independent `CTLine`s warm.
     mutating func clearColors() {
@@ -103,17 +94,15 @@ struct VerticalTabDrawCache {
         rimGradients.removeAll(keepingCapacity: true)
     }
 
-    mutating func truncatedLine(for text: String, font: NSFont, emphasized: Bool, maxWidth: CGFloat) -> CTLine {
-        let fontBucket = Int((font.pointSize * 4).rounded())
+    mutating func truncatedLine(for text: String, font: NSFont, maxWidth: CGFloat) -> CTLine {
         let widthBucket = Int((maxWidth * 2).rounded(.down))
-        let key = TitleKey(text: text, fontSizeQuarterPt: fontBucket, emphasized: emphasized, widthHalfPt: widthBucket)
+        let key = TitleKey(text: text, font: font, widthHalfPt: widthBucket)
         if let hit = lines[key] { return hit }
         if let hit = previousLines[key] { promote(key, line: hit); return hit }
         let raw = Self.makeLine(text, font: font)
         let line: CTLine
         if CTLineGetTypographicBounds(raw, nil, nil, nil) > maxWidth {
-            let token = ellipsis(font: font, fontBucket: fontBucket, emphasized: emphasized)
-            line = CTLineCreateTruncatedLine(raw, Double(maxWidth), .end, token) ?? raw
+            line = CTLineCreateTruncatedLine(raw, Double(maxWidth), .end, ellipsis(for: font)) ?? raw
         } else {
             line = raw
         }
@@ -121,9 +110,8 @@ struct VerticalTabDrawCache {
         return line
     }
 
-    mutating func untruncatedWidth(for text: String, font: NSFont, emphasized: Bool) -> CGFloat {
-        let fontBucket = Int((font.pointSize * 4).rounded())
-        let key = TitleKey(text: text, fontSizeQuarterPt: fontBucket, emphasized: emphasized, widthHalfPt: -1)
+    mutating func untruncatedWidth(for text: String, font: NSFont) -> CGFloat {
+        let key = TitleKey(text: text, font: font, widthHalfPt: -1)
         if let hit = widths[key] { return hit }
         let width = ceil(CGFloat(CTLineGetTypographicBounds(Self.makeLine(text, font: font), nil, nil, nil)))
         if widths.count >= 128 { widths.removeAll(keepingCapacity: true) }
@@ -164,12 +152,11 @@ struct VerticalTabDrawCache {
         lines[key] = line
     }
 
-    private mutating func ellipsis(font: NSFont, fontBucket: Int, emphasized: Bool) -> CTLine {
-        let key = EllipsisKey(fontSizeQuarterPt: fontBucket, emphasized: emphasized)
-        if let hit = ellipses[key] { return hit }
+    private mutating func ellipsis(for font: NSFont) -> CTLine {
+        if let hit = ellipses[font] { return hit }
         if ellipses.count >= 16 { ellipses.removeAll(keepingCapacity: true) }
         let line = Self.makeLine("\u{2026}", font: font)
-        ellipses[key] = line
+        ellipses[font] = line
         return line
     }
 
@@ -205,9 +192,9 @@ struct VerticalTabDrawCache {
     }
 
     mutating func drawTitle(_ title: String, font: NSFont, lineHeight: CGFloat, baselineOffset: CGFloat,
-                            emphasized: Bool, color: CGColor, in rect: CGRect, pass: VerticalTabDrawPass) {
+                            color: CGColor, in rect: CGRect, pass: VerticalTabDrawPass) {
         guard rect.width > 4 else { return }
-        let line = truncatedLine(for: title, font: font, emphasized: emphasized, maxWidth: rect.width)
+        let line = truncatedLine(for: title, font: font, maxWidth: rect.width)
         let topY = pass.pixel(rect.midY - lineHeight / 2)
         let ctx = pass.ctx
         ctx.saveGState(); ctx.clip(to: rect); ctx.setFillColor(color)

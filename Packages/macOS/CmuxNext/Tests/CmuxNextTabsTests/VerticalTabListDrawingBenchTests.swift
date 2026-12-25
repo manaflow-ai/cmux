@@ -92,29 +92,38 @@ import Testing
         let p95 = sorted[Int(Double(frames) * 0.95)]
         let avg = totalMs / Double(frames)
         print("BENCH_VERTICAL_TAB_DRAW frames=\(frames) totalMs=\(String(format: "%.2f", totalMs)) avgMs=\(String(format: "%.3f", avg)) p50Ms=\(String(format: "%.3f", p50)) p95Ms=\(String(format: "%.3f", p95))")
-        #expect(list.drawCache.cachedLineCount > 0)
-        #expect(list.drawCache.cachedLineCount <= VerticalTabDrawCache.maxLines * 2)
+        let cachedCount = list.drawCache.lines.count + list.drawCache.previousLines.count
+        #expect(cachedCount > 0)
+        #expect(cachedCount <= VerticalTabDrawCache.maxLines * 2)
         #expect(avg < 50.0)
     }
 
-    @Test func drawCacheBoundsLineEntriesAndPreservesLinesAcrossAppearanceChanges() {
+    @Test func drawCacheBoundsLineEntriesPreservesLinesAcrossAppearanceAndSeparatesFontFamilies() {
         var cache = VerticalTabDrawCache()
         let font = Typography.body
         for i in 0..<1_000 {
-            _ = cache.truncatedLine(for: "Distinct tab title #\(i) with long suffix", font: font, emphasized: false, maxWidth: 140)
+            _ = cache.truncatedLine(for: "Distinct tab title #\(i) with long suffix", font: font, maxWidth: 140)
         }
-        #expect(cache.cachedLineCount <= VerticalTabDrawCache.maxLines * 2)
+        let countAfterBurst = cache.lines.count + cache.previousLines.count
+        #expect(countAfterBurst <= VerticalTabDrawCache.maxLines * 2)
 
-        let before = cache.cachedLineCount
-        let lineBefore = cache.truncatedLine(for: "Pinned Tab", font: font, emphasized: true, maxWidth: 120)
+        let lineBefore = cache.truncatedLine(for: "Pinned Tab", font: font, maxWidth: 120)
         cache.clearColors()
-        let lineAfter = cache.truncatedLine(for: "Pinned Tab", font: font, emphasized: true, maxWidth: 120)
+        let lineAfter = cache.truncatedLine(for: "Pinned Tab", font: font, maxWidth: 120)
         #expect(lineBefore === lineAfter)
-        #expect(cache.cachedLineCount >= before)
+
+        // Changing font family at the same point size (e.g. appearance.appFont) must not reuse lines or widths.
+        let systemFont = NSFont.systemFont(ofSize: 13)
+        let monoFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let sysLine = cache.truncatedLine(for: "Same Size Different Font Family Title", font: systemFont, maxWidth: 120)
+        let monoLine = cache.truncatedLine(for: "Same Size Different Font Family Title", font: monoFont, maxWidth: 120)
+        #expect(sysLine !== monoLine)
+        let sysWidth = cache.untruncatedWidth(for: "iiiiii", font: systemFont)
+        let monoWidth = cache.untruncatedWidth(for: "iiiiii", font: monoFont)
+        #expect(sysWidth != monoWidth)
     }
 
     @Test func iconCachesHitOnStructKeysIncludingDynamicCatalogColors() throws {
-        // Dynamic catalog NSColors (non-component-based) must resolve cleanly without throwing.
         let pack1 = try #require(TabPackIconCache.shared.image(name: .actionClose, tint: .labelColor, size: 12, scale: 2))
         let pack2 = try #require(TabPackIconCache.shared.image(name: .actionClose, tint: .labelColor, size: 12, scale: 2))
         #expect(pack1 === pack2)
