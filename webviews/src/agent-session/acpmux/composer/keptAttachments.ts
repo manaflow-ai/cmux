@@ -31,13 +31,24 @@ export function keptChips(attachments: readonly ComposerAttachment[]): ComposerA
   });
 }
 
-/// Each chat's handoffs still going (keepElsewhere), so the next waits for them.
-const handoffs = new Map<string, Promise<void>>();
+/// Each store's per-chat handoffs still going (`keepElsewhere` and mid-read leaves), so the next
+/// waits for them without ever blocking a different store instance.
+const handoffsByStore = new WeakMap<KeptAttachments, Map<string, Promise<void>>>();
+
+function storeHandoffs(store: KeptAttachments): Map<string, Promise<void>> {
+  let map = handoffsByStore.get(store);
+  if (!map) {
+    map = new Map();
+    handoffsByStore.set(store, map);
+  }
+  return map;
+}
 
 /// Adds `chips` to chat `chat`'s kept chips: a file whose read ended after the composer left that
 /// chat (attachmentIntake.ts `elsewhere`). A batch's chips are ready at their own times, so one
 /// chat's handoffs go one after another: each reads what the last wrote, never over it.
 export function keepElsewhere(store: KeptAttachments, chat: string, chips: ComposerAttachment[]): Promise<void> {
+  const handoffs = storeHandoffs(store);
   const next = (handoffs.get(chat) ?? Promise.resolve())
     .then(() => store.read(chat))
     .catch(() => [])
@@ -93,6 +104,9 @@ export function useKeptAttachments(
   /// Each chat's newest write, and the chats whose newest write the host refused (with what it held).
   const lastWrite = useRef(new Map<string, number>());
   const refused = useRef(new Map<string, ComposerAttachment[]>());
+  /// Chips added to a chat left before its read finished, kept here when the handoff read or write
+  /// failed so we never overwrite that chat's saved list before a read succeeds.
+  const pendingHandoffs = useRef(new Map<string, ComposerAttachment[]>());
   /// What a web update's reload would bring back (pages/shared/webSwap.ts).
   const shown = useRef({ sessionId, attachments, readFor, store });
   shown.current = { sessionId, attachments, readFor, store };
@@ -145,6 +159,39 @@ export function useKeptAttachments(
   flushNow.current = flush;
   const sendNow = useRef(send);
   sendNow.current = send;
+  /// Merges `chips` into `chat`'s saved draft only after reading `chat` succeeds; if either the
+  /// read or write fails, keeps `chips` in `pendingHandoffs` without overwriting saved attachments.
+  const handoffUnsaved = (targetStore: KeptAttachments, chat: string, chips: ComposerAttachment[]) => {
+    if (!chips.length) return;
+    const handoffs = storeHandoffs(targetStore);
+    const writtenIds = new Set(chips.map((chip) => chip.id));
+    inFlight.current += 1;
+    const next = (handoffs.get(chat) ?? Promise.resolve())
+      .then(() => targetStore.read(chat))
+      .then((kept) => {
+        const existing = Array.isArray(kept) ? kept : [];
+        return targetStore.write(chat, appendAttachments(existing, chips));
+      })
+      .then(
+        () => {
+          const remaining = pendingHandoffs.current.get(chat)?.filter((chip) => !writtenIds.has(chip.id));
+          if (remaining?.length) pendingHandoffs.current.set(chat, remaining);
+          else pendingHandoffs.current.delete(chat);
+        },
+        () => {
+          pendingHandoffs.current.set(chat, appendAttachments(pendingHandoffs.current.get(chat) ?? [], chips));
+        },
+      )
+      .finally(() => {
+        inFlight.current -= 1;
+      });
+    handoffs.set(chat, next);
+    void next.then(() => {
+      if (handoffs.get(chat) === next) handoffs.delete(chat);
+    });
+  };
+  const handoffNow = useRef(handoffUnsaved);
+  handoffNow.current = handoffUnsaved;
 
   useEffect(() => {
     const prevOwner = ownerSession.current;
@@ -161,17 +208,16 @@ export function useKeptAttachments(
     if (switchingAway) {
       if (prevOwner !== undefined && prevStore) {
         const unsaved = keptChips(shown.current.attachments);
-        if (shown.current.readFor !== prevOwner) {
-          // Leaving before the prior chat's read finished: the write effect never scheduled a save,
-          // so merge any chips added meanwhile into that chat's store before clearing visible state.
-          if (unsaved.length) {
-            inFlight.current += 1;
-            void keepElsewhere(prevStore, prevOwner, unsaved).finally(() => {
-              inFlight.current -= 1;
-            });
+        const alreadySaved =
+          written.current.sessionId === prevOwner && sameChipSignature(written.current.chips, unsaved);
+        if (!alreadySaved) {
+          if (shown.current.readFor !== prevOwner) {
+            // Leaving before the prior chat's read finished: the write effect never scheduled a save,
+            // so merge any chips added meanwhile into that chat's store before clearing visible state.
+            if (unsaved.length) handoffUnsaved(prevStore, prevOwner, unsaved);
+          } else if (written.current.sessionId === prevOwner) {
+            send(prevOwner, unsaved);
           }
-        } else if (written.current.sessionId === prevOwner && !sameChipSignature(written.current.chips, unsaved)) {
-          send(prevOwner, unsaved);
         }
       }
       // Clear the prior chat's chips synchronously so they never render or send in the next chat
@@ -189,19 +235,30 @@ export function useKeptAttachments(
     setReadFor(undefined);
     if (!nextSession || !store) return;
     let current = true;
-    // Wait for any in-flight `keepElsewhere` handoff for this chat before reading it back.
-    const handoff = handoffs.get(nextSession);
+    // Wait for any in-flight handoff for this chat before reading it back.
+    const handoff = storeHandoffs(store).get(nextSession);
+    let readFailed = false;
     void (handoff ? handoff.then(() => store.read(nextSession)) : store.read(nextSession))
-      .catch(() => [])
+      .catch(() => {
+        readFailed = true;
+        return [];
+      })
       .then((kept) => {
         if (!current) return;
         const read = Array.isArray(kept) ? kept : [];
         written.current = { sessionId: nextSession, chips: read, stored: new Set(read.map((chip) => chip.id)) };
-        // This chat's last write was refused: what the page showed then comes back with it, and goes
-        // again (the swap's hold resends a refused write) until the host keeps it.
+        // This chat's last write was refused or a prior mid-read handoff failed: merge those chips
+        // back with the read result so they are never lost. If this read also failed while a
+        // handoff is still pending, keep the chips visible without marking the chat read so we
+        // never overwrite saved attachments on the host until a read succeeds.
         const unkept = refused.current.get(nextSession);
-        const back = unkept ? [...read, ...unkept.filter((chip) => !read.some((k) => k.id === chip.id))] : read;
-        if (unkept) {
+        const deferred = pendingHandoffs.current.get(nextSession);
+        let back = unkept ? [...read, ...unkept.filter((chip) => !read.some((k) => k.id === chip.id))] : read;
+        if (deferred) {
+          back = [...back, ...deferred.filter((chip) => !back.some((k) => k.id === chip.id))];
+          if (!readFailed) pendingHandoffs.current.delete(nextSession);
+        }
+        if (unkept || deferred) {
           written.current.chips = undefined;
           written.current.refused = true;
         }
@@ -211,7 +268,7 @@ export function useKeptAttachments(
           const others = held.filter((chip) => !back.some((k) => k.id === chip.id));
           return back.length || others.length !== held.length ? [...back, ...others] : held;
         });
-        setReadFor(nextSession);
+        if (!readFailed || !deferred) setReadFor(nextSession);
       });
     return () => {
       current = false;
@@ -251,11 +308,19 @@ export function useKeptAttachments(
         if (attachments.some((chip) => chip.shellRun)) return "composer.shell-run";
         // A write resting or in flight (a removal's empty list too): what a reload reads back is not known yet.
         if (pending.current || inFlight.current) return "composer.attachments-unsaved";
-        // Another chat's refused write: it goes again now, in full, once per ask.
+        // Another chat's refused write or deferred mid-read handoff: retry once per ask.
         let other = false;
         for (const [chat, chips] of refused.current) {
           if (chat === sessionId) continue;
           writeNow.current(chat, chips, chips, false);
+          other = true;
+        }
+        for (const [chat, chips] of pendingHandoffs.current) {
+          if (chat === sessionId) continue;
+          if (store) {
+            pendingHandoffs.current.delete(chat);
+            handoffNow.current(store, chat, chips);
+          }
           other = true;
         }
         if (other) return "composer.attachments-unsaved";

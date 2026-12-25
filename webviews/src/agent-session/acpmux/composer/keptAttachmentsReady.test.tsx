@@ -285,3 +285,66 @@ test("aborted carry clears prior chat chips instead of leaking them to an unrela
   await act(async () => reads.get("chat-b")!.shift()!([]));
   expect(currentChips).toEqual([]);
 });
+
+test("a failed handoff read when leaving mid-read does not overwrite saved attachments and restores unsaved chips on return", async () => {
+  const savedByChat = new Map<string, ComposerAttachment[]>([["chat-a", [chip("a-saved")]]]);
+  const writes: { sessionId: string; ids: string[] }[] = [];
+  let failNextChatARead = false;
+  const reads = new Map<string, { resolve: (chips: ComposerAttachment[]) => void; reject: (err: Error) => void }[]>();
+  const store: KeptAttachments = {
+    read: (sessionId) =>
+      new Promise((resolve, reject) => {
+        if (sessionId === "chat-a" && failNextChatARead) {
+          failNextChatARead = false;
+          reject(new Error("reconnect"));
+          return;
+        }
+        const list = reads.get(sessionId) ?? [];
+        list.push({ resolve, reject });
+        reads.set(sessionId, list);
+      }),
+    write: async (sessionId, attachments) => {
+      writes.push({ sessionId, ids: attachments.map((c) => c.id) });
+      savedByChat.set(sessionId, attachments);
+      return { held: attachments.map((c) => c.id) };
+    },
+  };
+  let currentChips: ComposerAttachment[] = [];
+  let setSessionRef: (session: string | undefined) => void = () => {};
+  let addChip: (next: ComposerAttachment) => void = () => {};
+  let ready = false;
+  function Probe() {
+    const [session, setSession] = useState<string | undefined>("chat-a");
+    const [chips, setChips] = useState<ComposerAttachment[]>([]);
+    setSessionRef = setSession;
+    addChip = (next) => setChips((prev) => [...prev, next]);
+    currentChips = chips;
+    ready = useKeptAttachments(session, chips, setChips, store, () => false);
+    return null;
+  }
+  root = createRoot(installDom());
+  await act(async () => root!.render(<Probe />));
+  // User adds a chip to chat-a while chat-a's initial read is still in flight.
+  await act(async () => addChip(chip("a-early")));
+
+  // Leave chat-a for chat-b while the handoff read fails (e.g., transient reconnect error):
+  // store.write MUST NOT be called with only [a-early], preserving [a-saved] on the host.
+  failNextChatARead = true;
+  await act(async () => setSessionRef("chat-b"));
+  expect(currentChips).toEqual([]);
+  await act(async () => reads.get("chat-b")!.shift()!.resolve([]));
+  expect(writes).toEqual([]);
+  expect(savedByChat.get("chat-a")?.map((c) => c.id)).toEqual(["a-saved"]);
+
+  // Returning to chat-a once reads succeed merges the deferred unsaved chip with the saved list.
+  await act(async () => setSessionRef("chat-a"));
+  expect(ready).toBe(false);
+  await act(async () =>
+    reads
+      .get("chat-a")!
+      .at(-1)!
+      .resolve(savedByChat.get("chat-a") ?? []),
+  );
+  expect(ready).toBe(true);
+  expect(currentChips.map((c) => c.id)).toEqual(["a-saved", "a-early"]);
+});
