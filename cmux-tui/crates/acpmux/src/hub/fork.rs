@@ -1018,6 +1018,7 @@ impl Hub {
             title_thin: false,
             start_pool: None,
             start_pool_why: None,
+            start_phases_ms: Vec::new(),
             last_prompt: if before.is_some() || subagent {
                 None
             } else {
