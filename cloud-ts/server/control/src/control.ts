@@ -13,9 +13,11 @@ import type {
   StoredEvent,
   ThreadInfo,
   ToMachine,
+  TypedAt,
+  TypedFrom,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
-import { newId } from "@cloud-ts/protocol";
+import { TYPED_MS, newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
@@ -36,6 +38,8 @@ type Link = {
   lastRx?: number;
   /** Its agent takes a named message once and says when it has it (`Named`): what was sent here may be sent again. */
   takesOnce?: boolean;
+  /** Its agent types what a viewer numbered once (`TypedFrom`): what was sent here may be sent again. */
+  typesOnce?: boolean;
   /** Close the socket (a link gone silent). */
   close?(): void;
 };
@@ -54,11 +58,14 @@ type TermOwner = {
   open?: ToMachine;
   reopen?: ToMachine;
   on?: Link;
-  queue?: ToMachine[];
+  queue?: Waiting[];
   queued?: number;
   dropped?: number;
   closed?: boolean;
 };
+
+/** `typed`: when a person typed it, by this side's clock; only for input its viewer numbered. */
+type Waiting = { msg: ToMachine; typed?: number };
 
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
@@ -1126,6 +1133,7 @@ export class Control {
       case "hello": {
         link.warm = msg.warm;
         link.takesOnce = msg.takesOnce === true;
+        link.typesOnce = msg.typesOnce === true;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
@@ -1140,6 +1148,9 @@ export class Control {
             link.send(o.open);
             o.on = link;
           }
+        // Sizes that changed while it slept, for which nobody woke it.
+        for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
+        this.whenLinked.delete(machineId);
         this.resendStarts(machineId, link);
         this.resendUnheard(machineId, link);
         return;
@@ -1194,6 +1205,14 @@ export class Control {
         if (owner?.open) owner.open = undefined;
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
+        return;
+      }
+      case "term.typed": {
+        const owner = this.termOwners.get(msg.termId);
+        if (!owner) return;
+        // The machine has met this viewer now. One that has not, when the terminal is asked for again, has a new shell.
+        if (owner.reopen?.op === "term.open" && owner.reopen.typed?.w === msg.w && msg.at !== null) owner.reopen.typed.known = true;
+        owner.sub.send(msg);
         return;
       }
       case "term.have":
@@ -1279,9 +1298,10 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false) {
     link.warm = warm;
     link.takesOnce = takesOnce;
+    link.typesOnce = typesOnce;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
   }
 
@@ -2011,7 +2031,7 @@ export class Control {
    * Opens a terminal on a machine. With `threadId`, a chat on that machine, it opens where the chat's agent works:
    * the folder brought for it, its clone, or its own folder. Without, or for a chat of another machine, at home.
    */
-  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string) {
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom) {
     // Known from now on: what is typed before the machine is there (it may be waking) waits for the open.
     const o: TermOwner = { machineId, sub, queue: [], queued: 0 };
     this.termOwners.set(termId, o);
@@ -2028,7 +2048,7 @@ export class Control {
       if (this.termOwners.get(termId) !== o) return;
       const t = threadId ? this.threads.get(threadId) : undefined;
       const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
+      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place, ...(typed ? { typed: { ...typed } } : {}) };
       this.termDrain(termId, o, link);
     })();
     // The answer comes on the machine's socket (it may be waking): stay in memory for it (a no-op on a long-lived process).
@@ -2040,11 +2060,37 @@ export class Control {
    * answers nothing: keys sent on it were lost, and the terminal looked frozen for good. So a quiet link is asked
    * first and the machine woken (`waitLink`), and the keys of one terminal go out in the order they came.
    */
-  termInput(termId: string, data: string) {
-    this.termSend(termId, { op: "term.input", termId, data }, data.length);
+  termInput(termId: string, data: string, typed?: TypedAt) {
+    if (!typed) return this.termSend(termId, { op: "term.input", termId, data }, data.length);
+    this.termSend(termId, { op: "term.input", termId, data, typed }, data.length, Date.now() - typed.age);
   }
-  termResize(termId: string, cols: number, rows: number) {
-    this.termSend(termId, { op: "term.resize", termId, cols, rows }, 0);
+  termResize(termId: string, cols: number, rows: number, wake = true) {
+    const o = this.termOwners.get(termId);
+    const msg: ToMachine = { op: "term.resize", termId, cols, rows };
+    if (wake || !o || o.queue) return this.termSend(termId, msg, 0);
+    this.sendAwake(o.machineId, `resize ${termId}`, (link) => this.termOwners.get(termId) === o && this.termDeliver(o, link, [msg]));
+  }
+
+  private whenLinked = new Map<string, Map<string, (link: Link) => void>>();
+  /**
+   * For what is not worth waking a machine: `send` runs now where there is a link. A link that may be a paused machine's
+   * gets it too, and as it may never arrive there, the machine's next link gets it again: the last one of each `key`.
+   */
+  sendAwake(machineId: string, key: string, send: (link: Link) => void) {
+    const l = this.links.get(machineId);
+    const later = this.whenLinked.get(machineId) ?? new Map<string, (link: Link) => void>();
+    later.delete(key);
+    if (l) send(l);
+    if (!l || this.machines.get(machineId)?.state === "paused" || this.linkQuiet(machineId, l)) later.set(key, send);
+    if (later.size) this.whenLinked.set(machineId, later);
+    else this.whenLinked.delete(machineId);
+  }
+  /** Somebody types into a stream terminal and the machine has not confirmed it: one asleep, or with no link, wakes. */
+  wakeForTyping(machineId: string): Promise<unknown> {
+    this.termTouch(machineId);
+    const woken = this.termLink(machineId);
+    this.rt.waitUntil(woken.catch(() => {}));
+    return woken;
   }
   termClose(termId: string) {
     const o = this.termOwners.get(termId);
@@ -2073,7 +2119,7 @@ export class Control {
    * socket open and answers nothing, so keystrokes sent on it were lost with no echo and no error. Until the link
    * answers (or the machine is woken and dials in again), what is typed is kept in order, up to `termQueueBytes`.
    */
-  private termSend(termId: string, msg: ToMachine, bytes: number) {
+  private termSend(termId: string, msg: ToMachine, bytes: number, typed?: number) {
     const o = this.termOwners.get(termId);
     if (!o) return;
     this.termTouch(o.machineId);
@@ -2102,13 +2148,13 @@ export class Control {
       o.dropped = (o.dropped ?? 0) + 1;
       return;
     }
-    o.queue.push(msg);
+    o.queue.push({ msg, ...(typed === undefined ? {} : { typed }) });
     o.queued = (o.queued ?? 0) + size;
   }
 
   /** The link answered: what waited goes on it, in the order it was typed. */
   private termDrain(termId: string, o: TermOwner, link: Link) {
-    const q = o.queue ?? [];
+    let q = o.queue ?? [];
     o.queue = undefined;
     o.queued = 0;
     if (o.dropped) this.log(`terminal ${termId}: ${o.dropped} typed message(s) dropped while machine ${o.machineId} woke`);
@@ -2117,14 +2163,25 @@ export class Control {
       if (o.closed) link.send({ op: "term.close", termId });
       return;
     }
-    this.termDeliver(o, link, q);
+    // By this side's clock: the machine's is wrong right after a wake. Nothing numbered after it goes either: the end of a
+    // command without its start could be another command. Its viewer says so to the person (it keeps what is unconfirmed).
+    if (q.some((w) => w.typed !== undefined && Date.now() - w.typed > TYPED_MS)) {
+      const typed = q.filter((w) => w.typed !== undefined).length;
+      this.log(`terminal ${termId}: machine ${o.machineId} took over a minute: ${typed} typed message(s) not sent`);
+      q = q.filter((w) => w.typed === undefined);
+    }
+    this.termDeliver(o, link, q.map((w) => w.msg));
   }
 
   /** Sends on a link, the terminal's open first when it was never asked for on this one (the machine dialed in again). */
   private termDeliver(o: TermOwner, link: Link, msgs: ToMachine[]) {
     if (o.on !== link && o.reopen) link.send(o.reopen);
     o.on = link;
-    for (const m of msgs) link.send(m);
+    for (const m of msgs) {
+      // Sent before, and this agent would type it a second time.
+      if (m.op === "term.input" && m.typed?.again && !link.typesOnce) continue;
+      link.send(m);
+    }
   }
 
   shutdown() {
