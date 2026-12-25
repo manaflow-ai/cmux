@@ -36,6 +36,7 @@ import path from "node:path";
 import type { ServerWebSocket } from "bun";
 import { chromium } from "./browsers";
 import { newestPage } from "./daemonPage";
+import { startFrameWindow, stopFrameWindow } from "./frameWindow";
 import { perfRow, TARGET_MS } from "./perfRow";
 import { sourceMapper } from "./sourceMapper";
 
@@ -520,42 +521,9 @@ try {
   await Bun.sleep(2000);
 
   const frames = async (seconds: number) => {
-    await page.evaluate(() => {
-      const w = window as unknown as {
-        __frames: number[];
-        __work: number[];
-        __framesOn: boolean;
-        __longTasks: number[];
-      };
-      w.__frames = [];
-      w.__work = [];
-      w.__framesOn = true;
-      w.__longTasks.length = 0;
-      const step = (t: number) => {
-        if (!w.__framesOn) return;
-        w.__frames.push(t);
-        const start = performance.now();
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => {
-          channel.port1.close();
-          w.__work.push(performance.now() - start);
-        };
-        channel.port2.postMessage(0);
-        requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    });
+    await page.evaluate(startFrameWindow);
     await Bun.sleep(seconds * 1000);
-    const got = await page.evaluate(() => {
-      const w = window as unknown as {
-        __frames: number[];
-        __work: number[];
-        __framesOn: boolean;
-        __longTasks: number[];
-      };
-      w.__framesOn = false;
-      return { frames: w.__frames, work: w.__work, longTasks: [...w.__longTasks] };
-    });
+    const got = await page.evaluate(stopFrameWindow);
     return {
       work: got.work,
       intervals: got.frames.slice(1).map((t, i) => t - got.frames[i]!),
