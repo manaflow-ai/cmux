@@ -354,12 +354,24 @@ export function useEscapingPopup(
       };
     };
     const row = (id: string) => popupItems(element, kind, active).rows[Number(id)] as HTMLElement | undefined;
-    // A menu whose highlight is its focused row: focus moves follow too.
-    const refocus = () => {
-      const next = escaped ? model() : null;
+    let updateFrame = 0;
+    const flushUpdate = () => {
+      updateFrame = 0;
+      const next = alive && escaped ? model() : null;
       if (next) host.update(next, me);
     };
+    // Coalesce same-frame DOM mutations and focus moves into one host IPC update per frame.
+    const scheduleUpdate = () => {
+      if (updateFrame) return;
+      if (typeof requestAnimationFrame !== "function") return flushUpdate();
+      updateFrame = requestAnimationFrame(flushUpdate);
+    };
+    const refocus = () => {
+      if (escaped) scheduleUpdate();
+    };
     const restore = () => {
+      if (updateFrame) cancelAnimationFrame(updateFrame);
+      updateFrame = 0;
       element.removeEventListener("focusin", refocus);
       observer?.disconnect();
       stopListening?.();
@@ -410,10 +422,7 @@ export function useEscapingPopup(
         if (!alive || (reply as { shown?: boolean } | undefined)?.shown === true) return;
         restore();
       });
-      observer = new MutationObserver(() => {
-        const next = model();
-        if (next) host.update(next, me);
-      });
+      observer = new MutationObserver(scheduleUpdate);
       observer.observe(element, {
         subtree: true,
         childList: true,
@@ -466,8 +475,11 @@ export function useEscapingPopup(
       });
     };
     const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
     };
     schedule();
     observer = new MutationObserver(schedule);

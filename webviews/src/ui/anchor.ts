@@ -337,8 +337,26 @@ export function useUiAnchor(
           : nextStyle,
       );
     };
-    const relayout = () => update();
-    relayout();
+    let raf = 0;
+    let pendingScroll = false;
+    const schedule = (fromScroll: boolean) => {
+      if (fromScroll) pendingScroll = true;
+      if (raf) return;
+      if (typeof requestAnimationFrame !== "function") {
+        const scroll = pendingScroll;
+        pendingScroll = false;
+        update(scroll);
+        return;
+      }
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const scroll = pendingScroll;
+        pendingScroll = false;
+        update(scroll);
+      });
+    };
+    const relayout = () => schedule(false);
+    update();
     // Only a scroller that contains the anchor (or the document/window) moves it; unrelated
     // sibling scrollers and the overlay's own rows move nothing.
     const onScroll = (event: Event) => {
@@ -348,7 +366,7 @@ export function useUiAnchor(
         const anchorNode = anchor.current;
         if (anchorNode && !target.contains(anchorNode)) return;
       }
-      update(true);
+      schedule(true);
     };
     window.addEventListener("resize", relayout);
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
@@ -356,6 +374,7 @@ export function useUiAnchor(
     observer?.observe(anchor.current!);
     observer?.observe(overlay.current!);
     return () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       window.removeEventListener("resize", relayout);
       window.removeEventListener("scroll", onScroll, true);
       observer?.disconnect();
