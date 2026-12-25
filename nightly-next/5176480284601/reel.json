@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "build": "5176480284601",
+  "notes": "notes/5176480284601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88831,
+      "title": "perf(webviews): O(1) incremental live-turn shaping in turnViewFrom (17x–61x faster)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88831/hv-c2787c0679d0-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88838,
+      "title": "cloud-ts: ready uses the same machine check as to-cloud",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88840,
+      "title": "perf(acpmux): add overrideable default runtime memory bounds across harnesses",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88829,
+      "title": "fix(acpmux): decode cold segments in scan_heads_from and newest_window",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88844,
+      "title": "perf(cmux-terminal-projection): 2.7x–3.3x faster VT feed, grapheme fast paths, and pooled wrap/paint",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88759,
+      "title": "perf(bundle): call cef_execute_process C API directly in rb_host_helper_main",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88759/hv-b183404c6766-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88808,
+      "title": "perf(webviews): rAF-coalesce and dedupe markdown tables/selection, BranchBasePicker, BackgroundShelf, MarkdownFilePane, ChiefPage, headerOverflow, and installScrollEdges",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88808/hv-00f9f7787cdb-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88822,
+      "title": "perf(swift): extend TLS JSONCoders across 28 modules and hoist hot allocations (wave 8d)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88752,
+      "title": "test(cmux-tui): the thread budget test counts its baseline once the daemon has started",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88842,
+      "title": "test(ffi pin): a re-pin head that waits for the build fleet keeps its place",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
