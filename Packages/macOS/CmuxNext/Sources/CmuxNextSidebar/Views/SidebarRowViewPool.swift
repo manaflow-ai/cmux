@@ -27,11 +27,21 @@ struct SidebarRowViewPool {
     /// space keeps a page of them (`SidebarListView.spareRowsWanted`).
     var spares: [WorkspaceRowView] = []
     static let spareCount = 3
+    /// Workspace row views made while the list and the person were quiet (`SidebarIdleRowViews`), in no superview:
+    /// with the spares and the parked views, a page of workspace rows (`SidebarListView.idleRowsWanted`). A
+    /// workspace row with no other view waiting takes one, after the spares: the rows of a lifted group's card
+    /// (`SidebarListLift.content`), so a group's first drag makes none. Out of the window they cost a scroll and a
+    /// layout nothing.
+    var idleSpares: [WorkspaceRowView] = []
+    /// When the list makes `idleSpares`.
+    let idle = SidebarIdleRowViews()
     /// The workspace row views parked now: with the spares, the views a space can take that no row of the page that
     /// leaves shows.
     private(set) var parkedWorkspaceRows = 0
     /// The workspace rows of one page: half of `limit` (two pages).
     var pageRows: Int { limit / 2 }
+    /// Whether a workspace row finds a view waiting that is no row's own: a parked one, a spare, one made at idle.
+    var holdsWorkspaceRowView: Bool { parkedWorkspaceRows > 0 || !spares.isEmpty || !idleSpares.isEmpty }
     /// Parked keys, oldest first, for eviction.
     private var order: [SidebarRowKey] = []
 
@@ -74,12 +84,13 @@ struct SidebarRowViewPool {
         if views[key] != nil { return true }
         let rowClass = Self.rowClass(for: key)
         if rebinding, order.contains(where: { views[$0].map { type(of: $0) == rowClass } ?? false }) { return true }
-        return rowClass == WorkspaceRowView.self && !spares.isEmpty
+        return rowClass == WorkspaceRowView.self && !(spares.isEmpty && idleSpares.isEmpty)
     }
 
-    /// A spare for workspace row `key`, reset for it; nil for another kind of row and with no spare.
+    /// A spare for workspace row `key`, reset for it, else a view made at idle; nil for another kind of row and
+    /// with neither.
     private mutating func takeSpare(for key: SidebarRowKey, _ rowClass: SidebarRowView.Type) -> SidebarRowView? {
-        guard rowClass == WorkspaceRowView.self, let spare = spares.popLast() else { return nil }
+        guard rowClass == WorkspaceRowView.self, let spare = spares.popLast() ?? idleSpares.popLast() else { return nil }
         spare.prepareForReuse(key: key)
         return spare
     }
