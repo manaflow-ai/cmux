@@ -276,6 +276,15 @@ export function modelRoute(): ModelRouteFeature {
     if (token) return token;
     return wordFor(userId, machineOf.get(personOf(userId)));
   };
+  /**
+   * Whose plan pays an included call, as one fixed word for the log: the person's "own" (their token, or the host's
+   * word on a machine of theirs), the machine "owner's", or "unknown" where the machine has no known owner.
+   */
+  const payerOf = (userId: string | null | undefined, machineId: string, byWord: boolean): "own" | "owner's" | "unknown" => {
+    if (!byWord) return "own";
+    const owner = ctx.control.machineOwner(machineId)?.ownerId;
+    return !owner ? "unknown" : owner === userId ? "own" : "owner's";
+  };
   /** Keep a person's cmux account token (only a JWT that has not expired; its signature is the router's to check). */
   const setAccountToken = (userId: string | null | undefined, token: unknown): AccountTokenResult => {
     if (typeof token !== "string" || !token) return { error: "token must be a non-empty string" };
@@ -777,6 +786,7 @@ export function modelRoute(): ModelRouteFeature {
       }
       let { cred } = r;
       const { source } = r;
+      let byWord = false; // the call is sent on the host's word, not on the person's account token
       if (source === "included") {
         if (thread?.createdBy !== undefined) machineOf.set(personOf(thread.createdBy), machine.id);
         if (!cred.secret) {
@@ -786,6 +796,7 @@ export function modelRoute(): ModelRouteFeature {
             return routeError(family, 401, "authentication_error", SIGNED_OUT);
           }
           cred = { ...cred, secret: vouched };
+          byWord = true;
         }
       }
       // A model call can be silent for longer than the server's idle timeout (thinking, a long tool-free answer).
@@ -821,8 +832,10 @@ export function modelRoute(): ModelRouteFeature {
         // the host's word, serves the call (wordFor). No model ran on the refused call, so it is sent again whole.
         if (up.status === 401 && source === "included" && r.cred.secret) {
           refuseAccountToken(thread?.createdBy, r.cred.secret);
-          const next = accountToken(thread?.createdBy) ?? (await wordFor(thread?.createdBy, machine.id));
+          const held = accountToken(thread?.createdBy);
+          const next = held ?? (await wordFor(thread?.createdBy, machine.id));
           if (next) {
+            byWord = !held;
             void up.body?.cancel().catch(() => {});
             cred = { ...cred, secret: next };
             up = await send();
@@ -844,6 +857,8 @@ export function modelRoute(): ModelRouteFeature {
         if (api.metered) failLogin(thread, family, "rejected", REFUSED[family]);
       }
       if (up.status === 401 && source === "included" && api.metered && thread) failSignedOut(thread, r.cred.secret ? "token_refused" : "vouch_refused");
+      // For counting who pays: one fixed word per answered model call, no person, chat or machine.
+      if (up.ok && source === "included" && api.metered) console.log(`model route: included call paid by: ${payerOf(thread?.createdBy, machine.id, byWord)}`);
       // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed, or no provider
       // able to take it now) is small JSON: read whole, said on the thread, and handed to the harness as it came.
       if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429 || up.status === 503)) {
