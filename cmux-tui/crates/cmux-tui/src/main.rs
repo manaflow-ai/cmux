@@ -2278,6 +2278,12 @@ fn run_main() {
         unsafe { startup_env::take_agent_caller_env() };
     }
     let headless = args.headless;
+    if headless {
+        // Started by an agent's `cmux` call, it serves more than that chat.
+        if let Err(e) = cmux_process::chat_scope::leave("cmux-owner") {
+            eprintln!("cmux: it stays in the scope of the chat that started it: {e}");
+        }
+    }
     let config = config::StartupConfigSnapshot::load();
     cmux_tui_core::startup_timings::process_mark("process.config");
     let provider = resolve_provider_launch(&args, &config)

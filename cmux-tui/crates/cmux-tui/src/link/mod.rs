@@ -580,6 +580,10 @@ async fn reload(socket: &Path) -> bool {
 }
 
 fn run_serve(flags: &Flags) -> anyhow::Result<()> {
+    // Started by an agent's `cmux` call, it serves more than that chat.
+    if let Err(e) = cmux_process::chat_scope::leave("cmux-link") {
+        eprintln!("cmux link: it stays in the scope of the chat that started it: {e}");
+    }
     // Before any setup: an update during it is still seen (`launchd_refresh.rs`).
     #[cfg(target_os = "macos")]
     let watch = launchd::plist_path()

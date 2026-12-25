@@ -526,6 +526,10 @@ impl State {
         if self.leader_alive.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
+        let scope = self.harness_scope.clone().flatten();
+        if let Some(why) = crate::agent::end_scope(scope).await {
+            super::note(&super::signals_log(&self.spec.hosts_dir), &self.record.session_id, &why);
+        }
         let mark = self.harness_mark();
         blocking_or_inline(TREE_READ_WAIT, move || {
             let left = super::super::tree::marked(super::super::HOST_MARK, &mark);

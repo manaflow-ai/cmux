@@ -201,6 +201,10 @@ pub(super) fn verify_shutdown_outcome(state_dir: &Path, lifecycle_id: &str) -> a
 }
 
 pub(super) fn run_remote_sidecar(args: &[String]) -> anyhow::Result<()> {
+    // Started by an agent's `cmux` call, it serves more than that chat.
+    if let Err(e) = cmux_process::chat_scope::leave("cmux-remote-sidecar") {
+        eprintln!("cmux: it stays in the scope of the chat that started it: {e}");
+    }
     let session = flag_value(args, "--session").unwrap_or_else(|| "main".into());
     let mux_socket = flag_value(args, "--mux-socket")
         .map(PathBuf::from)

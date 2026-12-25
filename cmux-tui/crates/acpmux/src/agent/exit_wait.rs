@@ -117,7 +117,7 @@ impl ChildAgent {
         #[cfg(unix)]
         {
             end_still_running(under).await;
-            end_marked(&self.name, self.mark.as_deref()).await;
+            self.end_left().await;
         }
     }
 }

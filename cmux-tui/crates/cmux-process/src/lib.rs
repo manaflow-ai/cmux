@@ -57,6 +57,7 @@
 //! [`pid`] answers whether a process runs, a zombie counted as exited: every
 //! liveness check in the cmux crates goes through it, never a bare `kill(pid, 0)`.
 
+pub mod chat_scope;
 mod child;
 mod command;
 #[cfg(unix)]

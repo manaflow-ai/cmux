@@ -93,6 +93,11 @@ pub(super) fn start_keeper(
         if let Ok(keeper) = build(argv).and_then(|mut cmd| started(&mut cmd)) {
             return Ok(keeper);
         }
+        // In this chat's scope it would end with this chat: the chat runs its own instead.
+        anyhow::ensure!(
+            cmux_process::chat_scope::of(std::process::id()).is_none(),
+            "the shared Codex app-server got no scope of its own"
+        );
     }
     started(&mut build(own)?)
 }

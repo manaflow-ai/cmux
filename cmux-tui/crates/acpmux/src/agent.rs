@@ -48,9 +48,11 @@ pub(crate) use command::{
 };
 pub use fence::Fence;
 use fence::Writer;
+#[cfg(unix)]
+pub(crate) use process_end::end_scope;
 pub(crate) use process_end::spawn_error;
 #[cfg(unix)]
-use process_end::{KillGroupOnDrop, end_marked, end_still_running, under_unreaped};
+use process_end::{KillGroupOnDrop, end_still_running, under_unreaped};
 #[cfg(debug_assertions)]
 use process_end::{ack_fails_once, reader_stop_hold};
 
@@ -642,6 +644,10 @@ pub struct ChildAgent {
     /// left it (`AGENT_MARK`); none for a hosted one, whose host has its own.
     #[cfg_attr(not(unix), allow(dead_code))]
     mark: Option<String>,
+    /// The scope it runs in (`cmux_process::chat_scope`, Linux), read at its first line: by then
+    /// `systemd-run` is the agent. Unset for a hosted one, whose host reads its own.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    scope: std::sync::OnceLock<Option<String>>,
     hosted: Option<Hosted>,
     /// Its cmux MCP server lists every tool (`agent_tools::lists_all_tools`,
     /// decided at its session/new or load), for a fork through it.
@@ -1027,6 +1033,7 @@ impl ChildAgent {
             translator: translator.clone(),
             codex_repo_gated: repo_gated && codex.is_some(),
             mark,
+            scope: std::sync::OnceLock::new(),
             codex,
             hosted: None,
             all_tools: std::sync::atomic::AtomicBool::new(false),
@@ -1228,6 +1235,9 @@ impl ChildAgent {
                         }
                         _ => break,
                     };
+                    let _ = agent_for_exit
+                        .scope
+                        .get_or_init(|| agent_for_exit.pid.and_then(cmux_process::chat_scope::of));
                     if line.trim().is_empty() {
                         continue;
                     }
@@ -1416,7 +1426,7 @@ impl ChildAgent {
                 let _ = inbound.send(Inbound::Exited { agent, pid, code, host_seq: None }).await;
                 // It ended, by itself or not: so does what it put in the background.
                 #[cfg(unix)]
-                end_marked(&agent_for_exit.name, agent_for_exit.mark.as_deref()).await;
+                agent_for_exit.end_left().await;
             });
         }
         Ok(agent)
@@ -1525,7 +1535,7 @@ impl ChildAgent {
         #[cfg(unix)]
         {
             end_still_running(under).await;
-            end_marked(&self.name, self.mark.as_deref()).await;
+            self.end_left().await;
         }
     }
 

@@ -121,6 +121,10 @@ fn plain_ip(addr: SocketAddr) -> IpAddr {
 }
 
 pub(crate) fn run(exe: PathBuf) -> anyhow::Result<()> {
+    // Started by an agent's `cmux` call, it serves more than that chat.
+    if let Err(e) = cmux_process::chat_scope::leave("cmux-remote-host") {
+        eprintln!("cmux host: it stays in the scope of the chat that started it: {e}");
+    }
     // Before any setup: an update during it is still seen (`launchd_refresh.rs`).
     let watch = super::service::agent_watch();
     let ready = super::service::take_ready_signal();
