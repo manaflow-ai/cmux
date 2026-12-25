@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51834595895",
+  "recorded_at": "2026-12-25T19:25:58Z",
+  "reason": "cmux-tui 8e9285547485 changes the image's cmux-tui (pinned 0e3039116ccd)",
+  "dry_run": false,
+  "cmux_tui": "8e9285547485f1e9f3f4ac60c878db0b57ab5f91",
+  "fixes": [
+    {
+      "sha": "8e9285547485f1e9f3f4ac60c878db0b57ab5f91",
+      "mergedAt": "2026-12-25T18:59:25Z",
+      "subject": "fix(cmux-tui-core): set-workspace-label has the class of rename-workspace (#89151)"
+    },
+    {
+      "sha": "b59295b9102d6668cceb3dd1bc2022a73524bd1c",
+      "mergedAt": "2026-12-25T18:41:39Z",
+      "subject": "test(acpmux): the held text save test has a chat to save (#89133)"
+    },
+    {
+      "sha": "6ef30c0b4e77bf48a23a24d5b579568636b7af2b",
+      "mergedAt": "2026-12-25T18:40:58Z",
+      "subject": "Test: an update from 2.0.0 leaves worktrees made by hand alone (#89051)"
+    },
+    {
+      "sha": "e57b6a9568fb41f6d068cdf8359d23d7a14a278b",
+      "mergedAt": "2026-12-25T18:36:25Z",
+      "subject": "perf(cmux-github-refs): single-pass SWAR observe/scan, unified alias table, zero-alloc flags & lookups (#89158)"
+    },
+    {
+      "sha": "02024fe8acfdf0b4cb90239366829c2ffd2025b7",
+      "mergedAt": "2026-12-25T18:29:40Z",
+      "subject": "test(cmux-tui-core): the remote command list matches its test (#89146)"
+    },
+    {
+      "sha": "ec05ee4f81f26d366d9e91a0c1ce96d23d1ca647",
+      "mergedAt": "2026-12-25T10:29:28-08:00",
+      "subject": "fix(cmux-tui-core): the Features list has the Priority View switch again (#89149)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T19:25:58Z",
+    "snapshot_id": "sh-9d85935dbe6d452396d97a8994a56d37",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51834595895): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "45209b3b035ad8b698db82d4aafe7ef06a3c818f",
+    "image": "cloud-native-auto-8e928554-51834595895-1",
+    "revision": "ci-51834595895-1",
+    "at": "2026-12-25T19:25:58Z"
+  },
+  "rolled_back": false
+}
