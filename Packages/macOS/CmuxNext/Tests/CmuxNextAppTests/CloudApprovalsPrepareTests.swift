@@ -4,7 +4,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
 import Foundation
-import Synchronization
+import os
 import Testing
 
 /// Cloud's pre-chat approval preparation follows the same typed safe-to-restart signal as the
@@ -214,7 +214,7 @@ struct CloudApprovalsPrepareTests {
     /// so the chat asked under Full access and only the second one did not). A run that refuses the new key still starts unkeyed.
     @Test(arguments: [true, false])
     func theFirstStartAfterAKeyedRestartCarriesTheNewKey(accepted: Bool) async throws {
-        let sent = Mutex<[String]>([])
+        let sent = OSAllocatedUnfairLock<[String]>(initialState: [])
         let machine = "approvals-first-start-\(UUID().uuidString)"
         defer { AcpmuxRemotePersonKeys.shared.drop(machine: machine) }
         let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { _ in
@@ -237,7 +237,7 @@ struct CloudApprovalsPrepareTests {
     /// The daemon's word picks the preparation: agents that run there are checked before any handover.
     @Test(arguments: [true, false])
     func aMachineWithRunningAgentsIsPreparedAsSuch(safe: Bool) async throws {
-        let asked = Mutex<[AgentPaneRemoteApprovals.Preparation]>([])
+        let asked = OSAllocatedUnfairLock<[AgentPaneRemoteApprovals.Preparation]>(initialState: [])
         let machine = "approvals-running-\(UUID().uuidString)"
         let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { preparation in
             asked.withLock { $0.append(preparation) }
