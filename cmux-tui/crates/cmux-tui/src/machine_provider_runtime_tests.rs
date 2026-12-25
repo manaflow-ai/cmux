@@ -3683,19 +3683,15 @@ fn subscription_refreshes_after_an_event_published_before_registration() {
 fn provider_update_failure_uses_selected_locale() {
     const CHILD_ENV: &str = "CMUX_PROVIDER_UPDATE_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("machine_provider_runtime::tests::provider_update_failure_uses_selected_locale")
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese provider failure child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        cmux_unix_socket::runs_one_test(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg(
+                    "machine_provider_runtime::tests::provider_update_failure_uses_selected_locale",
+                )
+                .arg("--exact")
+                .arg("--nocapture")
+                .env(CHILD_ENV, "1")
+                .env("LC_ALL", "ja_JP.UTF-8"),
         );
         return;
     }
@@ -3755,22 +3751,14 @@ fn provider_update_failure_uses_selected_locale() {
 fn provider_connection_state_errors_use_selected_locale() {
     const CHILD_ENV: &str = "CMUX_PROVIDER_CONNECTION_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        cmux_unix_socket::runs_one_test(std::process::Command::new(std::env::current_exe().unwrap())
             .arg(
                 "machine_provider_runtime::tests::provider_connection_state_errors_use_selected_locale",
             )
             .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese provider connection child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .env("LC_ALL", "ja_JP.UTF-8"));
         return;
     }
 

@@ -25,6 +25,10 @@
 )]
 
 /// Private Unix socket descriptor transfers.
+#[cfg(any(test, feature = "test-support"))]
+mod one_test;
+#[cfg(any(test, feature = "test-support"))]
+pub use one_test::runs_one_test;
 #[cfg(unix)]
 pub mod descriptor;
 
@@ -159,15 +163,12 @@ mod tests {
     #[test]
     fn a_callers_group_writable_umask_does_not_reach_a_test_directory() {
         let exe = std::env::current_exe().unwrap();
-        let status = std::process::Command::new("/bin/sh")
-            .args(["-c", r#"umask 002; exec "$0" "$@""#])
-            .arg(&exe)
-            .args(["--exact", "tests::a_test_directory_is_owner_only"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "the directory was not owner-only under umask 002: {status}");
+        crate::runs_one_test(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", r#"umask 002; exec "$0" "$@""#])
+                .arg(&exe)
+                .args(["--exact", "tests::a_test_directory_is_owner_only"])
+                .stdin(std::process::Stdio::null()),
+        );
     }
 }

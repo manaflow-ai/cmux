@@ -798,7 +798,7 @@ fn a_stopped_agent_gets_ctrl_break_before_its_job_ends() {
     let agent = home.join("agent.exe");
     std::fs::copy(std::env::current_exe().unwrap(), &agent).unwrap();
     let config = serde_json::json!({
-        "harnesses": {"breaker": {"argv": [agent, "--ignored", "--exact", "ctrl_break_agent", "--test-threads", "1"]}},
+        "harnesses": {"breaker": {"argv": [agent, "--ignored", "--exact", "windows_daemon::ctrl_break_agent", "--test-threads", "1"]}},
         "defaultHarness": "breaker",
         "permissionPolicy": "approve-all",
     });

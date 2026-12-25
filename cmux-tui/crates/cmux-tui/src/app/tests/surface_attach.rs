@@ -654,20 +654,12 @@ fn ambiguous_attach_timeout_discards_input_and_requests_reconnect() {
 fn surface_attach_failure_status_uses_the_selected_locale() {
     const CHILD_ENV: &str = "CMUX_SURFACE_ATTACH_FAILURE_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("app::tests::surface_attach_failure_status_uses_the_selected_locale")
+        cmux_unix_socket::runs_one_test(std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("app::tests::surface_attach::surface_attach_failure_status_uses_the_selected_locale")
             .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese surface attach failure child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .env("LC_ALL", "ja_JP.UTF-8"));
         return;
     }
 
@@ -724,19 +716,13 @@ fn surface_attach_failure_status_uses_the_selected_locale() {
 fn graphics_status_events_use_the_selected_locale() {
     const CHILD_ENV: &str = "CMUX_GRAPHICS_STATUS_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("app::tests::graphics_status_events_use_the_selected_locale")
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese graphics status child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        cmux_unix_socket::runs_one_test(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("app::tests::surface_attach::graphics_status_events_use_the_selected_locale")
+                .arg("--exact")
+                .arg("--nocapture")
+                .env(CHILD_ENV, "1")
+                .env("LC_ALL", "ja_JP.UTF-8"),
         );
         return;
     }

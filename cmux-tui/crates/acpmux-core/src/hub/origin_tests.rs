@@ -418,7 +418,7 @@ fn append_failure_retries_keep_the_source_and_respect_a_later_removed_record() {
         writer.apply(remote("gone", 3)).unwrap();
         writer.sync_batch().unwrap();
         drop((hub, writer));
-        let status = std::process::Command::new("bash")
+        crate::one_test::runs_one_test(std::process::Command::new("bash")
             .args(["-c", "trap '' XFSZ; ulimit -S -f 0; exec \"$@\"", "origin-append-failure"])
             .arg(std::env::current_exe().unwrap())
             .args([
@@ -431,16 +431,7 @@ fn append_failure_retries_keep_the_source_and_respect_a_later_removed_record() {
             // Pipes, not the suite's own stdout: under `ulimit -f 0` a write to an inherited
             // log file fails (EFBIG), so the child's first line panicked it (exit 101) in CI.
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .unwrap();
-        assert!(
-            status.status.success(),
-            "append failure {mode} child: {}\n{}{}",
-            status.status,
-            String::from_utf8_lossy(&status.stdout),
-            String::from_utf8_lossy(&status.stderr)
-        );
+            .stderr(std::process::Stdio::piped()));
     }
 }
 

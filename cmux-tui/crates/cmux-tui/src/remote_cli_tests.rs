@@ -1329,30 +1329,26 @@ fn remote_stop_parser_rejects_ambiguous_admin_arguments() {
 
 #[test]
 fn remote_stop_recovery_copy_uses_selected_locale() {
-    let status = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "remote_cli::tests::remote_stop_recovery_copy_locale_fixture",
-            "--nocapture",
-        ])
-        .env("CMUX_TEST_REMOTE_STOP_LOCALE_FIXTURE", "1")
-        .env("LC_ALL", "ja_JP.UTF-8")
-        .status()
-        .unwrap();
-
-    assert!(status.success(), "Japanese remote-stop recovery copy was not localized");
+    cmux_unix_socket::runs_one_test(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "remote_cli::tests::remote_stop_recovery_copy_locale_fixture",
+                "--nocapture",
+            ])
+            .env("CMUX_TEST_REMOTE_STOP_LOCALE_FIXTURE", "1")
+            .env("LC_ALL", "ja_JP.UTF-8"),
+    );
 }
 
 #[test]
 fn remote_client_help_and_parser_errors_use_selected_locale() {
-    let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "remote_cli::tests::remote_client_locale_fixture", "--nocapture"])
-        .env("CMUX_TEST_REMOTE_CLIENT_LOCALE_FIXTURE", "1")
-        .env("LC_ALL", "ja_JP.UTF-8")
-        .status()
-        .unwrap();
-
-    assert!(status.success(), "remote client help or parser errors were not localized");
+    cmux_unix_socket::runs_one_test(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "remote_cli::tests::remote_client_locale_fixture", "--nocapture"])
+            .env("CMUX_TEST_REMOTE_CLIENT_LOCALE_FIXTURE", "1")
+            .env("LC_ALL", "ja_JP.UTF-8"),
+    );
 }
 
 #[test]
