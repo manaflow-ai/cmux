@@ -143,13 +143,12 @@ public final class SiteZoomLevels {
     }
 
     /// A profile's file in the directory.
-    nonisolated static func fileName(for profile: BrowserProfileID) -> String { profile.rawValue.uuidString + ".json" }
+    package nonisolated static func fileName(for profile: BrowserProfileID) -> String { profile.rawValue.uuidString + ".json" }
 
-    nonisolated static func defaultDirectory(bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(filePath: NSTemporaryDirectory())
-        let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
-        return support.appending(path: bundle).appending(path: "SiteZoom")
+    package nonisolated static func defaultDirectory(paths: BuildStatePaths = .current) -> URL {
+        let base = paths.ownRoot
+            ?? paths.applicationSupport.appending(path: paths.build.bundleID ?? "com.cmuxterm.app.next", directoryHint: .isDirectory)
+        return base.appending(path: "SiteZoom", directoryHint: .isDirectory)
     }
 }
 

@@ -8,16 +8,16 @@ import CmuxNextCompat
 /// action's task-local scope). The release may happen on any thread: the nil answer is queued
 /// on the main run loop (``MainRunLoopBlock``), so it always reaches the engine, on the main
 /// thread, after the code that dropped the request has returned.
-nonisolated final class BrowserContextMenuCompletion {
+package nonisolated final class BrowserContextMenuCompletion {
     private var completion: (@MainActor (Int?) -> Void)?
 
-    init(_ completion: @escaping @MainActor (Int?) -> Void) {
+    package init(_ completion: @escaping @MainActor (Int?) -> Void) {
         self.completion = completion
     }
 
     /// Answers `id` (nil: dismissed); later answers and the release do nothing.
     @MainActor
-    func complete(_ id: Int?) {
+    package func complete(_ id: Int?) {
         let completion = completion
         self.completion = nil
         completion?(id)

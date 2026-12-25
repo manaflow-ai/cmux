@@ -43,12 +43,12 @@ public nonisolated enum DownloadDestination {
 
     /// The bytes `text` takes as a file name: Foundation writes names
     /// decomposed (an "é" is 3 bytes there, not 2).
-    static func fileSystemBytes(_ text: String) -> Int {
+    package static func fileSystemBytes(_ text: String) -> Int {
         text.decomposedStringWithCanonicalMapping.utf8.count
     }
 
     /// `text` cut to at most `bytes` file name bytes on a character boundary.
-    static func capped(_ text: String, bytes: Int) -> String {
+    package static func capped(_ text: String, bytes: Int) -> String {
         guard fileSystemBytes(text) > bytes else { return text }
         var result = ""
         var used = 0

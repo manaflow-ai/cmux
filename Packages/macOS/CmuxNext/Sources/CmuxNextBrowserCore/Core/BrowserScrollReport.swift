@@ -17,11 +17,11 @@ public nonisolated struct BrowserScrollReport: Hashable, Sendable {
     }
 
     /// The largest offset a report may carry; a renderer that posts more is not cmux's script.
-    static let maxY = 10_000_000.0
+    package static let maxY = 10_000_000.0
 
     /// The position in a page's report: a finite, non-negative number of pixels, else nil
     /// (the payload is untrusted page data).
-    static func y(fromPayload payload: String) -> Double? {
+    package static func y(fromPayload payload: String) -> Double? {
         guard let y = Double(payload.trimmingCharacters(in: .whitespaces)), y.isFinite, y >= 0, y <= maxY else { return nil }
         return y.rounded()
     }

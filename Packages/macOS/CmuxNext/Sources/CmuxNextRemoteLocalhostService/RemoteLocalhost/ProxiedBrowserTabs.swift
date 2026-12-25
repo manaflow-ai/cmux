@@ -1,4 +1,4 @@
-package import CmuxNextBrowser
+package import CmuxNextBrowserCore
 import CmuxNextRemoteLocalhost
 package import Foundation
 
@@ -66,7 +66,7 @@ package final class ProxiedBrowserTabs {
     /// nil for a loopback icon of a remote store (a remote-localhost page or a
     /// proxied tab), which would load from this Mac (URL.isAppFetchableFavicon).
     package func appFetchableFavicon(_ address: String?, key: String, page: (any BrowserTab)?) -> String? {
-        let remote = (page as? CEFTab)?.machineStore != nil || isProxied(key)
+        let remote = page.hasMachineStore || isProxied(key)
         guard let address, let url = URL(string: address) else { return address }
         return url.isAppFetchableFavicon(remoteStore: remote) ? address : nil
     }

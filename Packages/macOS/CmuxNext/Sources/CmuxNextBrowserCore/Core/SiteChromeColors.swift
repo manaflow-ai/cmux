@@ -37,7 +37,7 @@ public final class SiteChromeColors {
     /// Stable appearance- and origin-scoped cache key (`d:example.com` or `l:localhost:3000`);
     /// nil for blank, New Tab, or hostless URLs.
     public nonisolated static func key(for url: URL, dark: Bool) -> String? {
-        guard PageBackground.isRealPage(url),
+        guard !url.absoluteString.isEmpty, !BrowserNewTabPage.isNewTabPage(url),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
@@ -131,7 +131,7 @@ public final class SiteChromeColors {
         return directory.appending(path: profile.rawValue.uuidString + ".json", directoryHint: .notDirectory)
     }
 
-    nonisolated static func defaultDirectory(paths: BuildStatePaths = .current) -> URL {
+    package nonisolated static func defaultDirectory(paths: BuildStatePaths = .current) -> URL {
         let base = paths.ownRoot
             ?? paths.applicationSupport.appending(path: paths.build.bundleID ?? "com.cmuxterm.app.next", directoryHint: .isDirectory)
         return base.appending(path: "SiteChrome", directoryHint: .isDirectory)
