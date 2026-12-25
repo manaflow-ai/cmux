@@ -228,6 +228,7 @@ final class CloudService {
 
     func readPlan(account: [String?]? = nil) {
         let account = account ?? self.account
+        if !policyDisabled, !isSigningOut { machines.classicInventory.readPlan() }
         planGeneration += 1; let generation = planGeneration
         planTask?.cancel(); planTask = Task { [weak self] in
             guard let self else { return }
@@ -246,7 +247,6 @@ final class CloudService {
     func planRead(_ answer: JSONValue) {
         let limits = CloudMachineLimits(nextPlan: answer)
         machines.cloudLimits = limits
-        if !policyDisabled, !isSigningOut { machines.classicInventory.refresh(plan: .init(classicPlanGet: answer)) }
         logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) state=\(answer["plan_state"]?.stringValue ?? "absent", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)")
         if let limits { planObserved(limits.planId) }
     }

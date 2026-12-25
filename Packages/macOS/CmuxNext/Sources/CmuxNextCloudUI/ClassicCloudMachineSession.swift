@@ -55,7 +55,7 @@ public final class ClassicCloudMachineSession {
         }
     }
 
-    public enum State: Sendable, Equatable { case connected, connecting, ready, paused, starting, failed, unreachable }
+    public nonisolated enum State: Sendable, Equatable { case connected, connecting, ready, paused, starting, failed, unreachable }
 
     /// Ends this Mac's link and keeps the machine listed (it was paused); the next open connects again.
     func disconnect(stage: String) {

@@ -1,34 +1,35 @@
 import CmuxNextActions
-import CmuxNextAgentPane
 @testable import CmuxNextCloudUI
-import CmuxNextDaemon
+import Foundation
 import Testing
 
 @MainActor @Suite struct CloudClassicInventoryTests {
-    @Test func onlyActiveClassicPaidPlansListMachines() {
-        typealias Plan = AgentPaneCloudMachines.Plan
+    @Test func onlyClassicPaidPlansIncludeCloud() {
         for id in ["go", "plus", "pro", "max", "team"] {
-            #expect(Plan(state: .active, id: id).includesClassicCloud)
-            #expect(!Plan(state: .noPlan, id: id).includesClassicCloud)
-            #expect(!Plan(state: .unknown, id: id).includesClassicCloud)
+            #expect(ClassicPlan(subscriptionPlanId: id, teamPlanId: "free").includesCloud)
+            #expect(ClassicPlan(subscriptionPlanId: "free", teamPlanId: id).includesCloud)
         }
         for id in ["free", "founders", "next_plus", "next_pro", "next_max", "unknown", ""] {
-            #expect(!Plan(state: .active, id: id).includesClassicCloud)
+            #expect(!ClassicPlan(subscriptionPlanId: id, teamPlanId: "free").includesCloud)
         }
-        #expect(!Plan(state: .active).includesClassicCloud)
+        #expect(!ClassicPlan().includesCloud)
     }
 
-    @Test func legacyPaidPlanWithoutPlanStateEnablesClassicOnly() {
-        typealias Plan = AgentPaneCloudMachines.Plan
-        let legacyPro = JSONValue.object([
-            "plan_id": .string("pro"),
-            "limits": .object(["max_active": .null]),
-            "usage": .object(["active": .number(0)])
-        ])
-        #expect(Plan(classicPlanGet: legacyPro).includesClassicCloud)
-        #expect(Plan(planGet: legacyPro) == .unknown)
-        #expect(!Plan(classicPlanGet: .object(["plan_id": .string("free"), "limits": .object(["max_active": .number(0)])])).includesClassicCloud)
-        #expect(!Plan(classicPlanGet: .object(["plan_state": .string("none"), "plan_id": .string("pro")])).includesClassicCloud)
+    /// cmux.com's own reply decides, so NEXT Cloud refusing the build (production, a dev build) hides nothing.
+    @Test func thePlanIsReadFromClassicsBillingReply() throws {
+        let reply = Data(#"{"authenticated":true,"planId":"pro","subscriptionPlanId":"pro","teamPlanId":"free","isPro":true,"user":null}"#.utf8)
+        #expect(try JSONDecoder().decode(ClassicPlan.self, from: reply) == ClassicPlan(subscriptionPlanId: "pro", teamPlanId: "free"))
+        // A Founders account is `planId: pro` to old clients; its exact plan has no Cloud v1.
+        let founders = Data(#"{"planId":"pro","subscriptionPlanId":"founders","teamPlanId":"free"}"#.utf8)
+        #expect(try !JSONDecoder().decode(ClassicPlan.self, from: founders).includesCloud)
+    }
+
+    @Test func aPaidPlanShowsCloudAndLosingItHidesIt() {
+        let inventory = CloudClassicAppWiring()
+        inventory.apply(ClassicPlan(subscriptionPlanId: "pro"), account: "user|team")
+        #expect(inventory.isClassicEntitled && inventory.keeps("newCloudMachine"))
+        inventory.apply(ClassicPlan(subscriptionPlanId: "free", teamPlanId: "free"), account: "user|team")
+        #expect(!inventory.isClassicEntitled && !inventory.keeps("newCloudMachine"))
     }
 
     /// ⌘Y's machine: the shown one, the last opened, a running one, then any that has not failed.

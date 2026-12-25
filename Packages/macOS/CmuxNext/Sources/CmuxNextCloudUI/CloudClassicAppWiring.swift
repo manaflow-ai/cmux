@@ -1,17 +1,22 @@
-public import CmuxNextAgentPane
 public import CmuxNextCloud
 public import CmuxNextCompat
 public import CmuxNextDaemonService
+import CmuxNextWakeups
 public import Foundation
 public import Observation
 import os
 
-extension AgentPaneCloudMachines.Plan {
-    /// Plus (`go`), Pro, Max and Team, by Classic billing's ids (`CloudPlanName`; Austin 2026-12-24). Free, Founders and
-/// NEXT plans see no Cloud v1.
-    public nonisolated var includesClassicCloud: Bool {
-        guard state == .active, let id else { return false }
-        return ["go", "plus", "pro", "max", "team"].contains(id.lowercased())
+/// The account's own plans, as cmux.com's `GET /api/billing/plan` says them. Classic sells and serves these machines, so
+/// it is asked, not NEXT Cloud: Cloud v1 stays while NEXT Cloud is down, or refuses this build (production, a dev build).
+nonisolated struct ClassicPlan: Decodable, Equatable, Sendable {
+    /// The personal plan (`free`, `go`, `pro`, `max`, `founders`, …).
+    var subscriptionPlanId: String?
+    /// The billing team's plan (`free`, `team`).
+    var teamPlanId: String?
+
+    /// Plus (`go`), Pro, Max and Team (Austin 2026-12-24). Free, Founders and NEXT-only plans see no Cloud v1.
+    var includesCloud: Bool {
+        [subscriptionPlanId, teamPlanId].contains { ["go", "plus", "pro", "max", "team"].contains($0?.lowercased()) }
     }
 }
 
@@ -31,6 +36,10 @@ public final class CloudClassicAppWiring {
     /// The machine opened last, New Cloud Workspace's first choice.
     @ObservationIgnored public var lastOpened: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var planTask: Task<Void, Never>?
+    @ObservationIgnored private let planRetry = DemandTimer(owner: "classic-cloud.plan")
+    /// `GET /api/billing/plan` as the signed-in person; nil while signed out.
+    @ObservationIgnored public var planReply: @MainActor () async throws -> Data? = { nil }
     @ObservationIgnored private var auth: CloudAuth?
     @ObservationIgnored private var client: CloudClassicVMs?
     @ObservationIgnored private var makeSession: ((CloudClassicVMs.VM) -> ClassicCloudMachineSession)?
@@ -54,9 +63,33 @@ public final class CloudClassicAppWiring {
         }
     }
 
-    /// The account's plan was read: a paid Classic plan lists its machines, any other has none.
-    public func refresh(plan: AgentPaneCloudMachines.Plan) {
-        guard let scope = auth?.accountKey, plan.includesClassicCloud else { clear(); return }
+    /// Reads the account's plan: a paid Classic plan lists its machines, any other has none. A failed read changes
+    /// nothing and is asked again a few times.
+    public func readPlan() { readPlan(retries: [.seconds(3), .seconds(15), .seconds(60)]) }
+
+    private func readPlan(retries: ArraySlice<Duration>) {
+        planTask?.cancel()
+        planRetry.cancel()
+        guard let auth, let scope = auth.accountKey else { return clear() }
+        // task-owner: this inventory; a newer read, account change or sign-out cancels it.
+        planTask = Task { [weak self] in
+            do {
+                guard let reply = try await self?.planReply() else { return }
+                let plan = try JSONDecoder().decode(ClassicPlan.self, from: reply)
+                guard let self, !Task.isCancelled, auth.accountKey == scope else { return }
+                apply(plan, account: scope)
+            } catch {
+                guard let self, !Task.isCancelled, auth.accountKey == scope else { return }
+                logger.error("classic plan read failed: \(String(describing: error), privacy: .public)")
+                guard let wait = retries.first else { return }
+                planRetry.schedule(after: wait) { @MainActor [weak self] in self?.readPlan(retries: retries.dropFirst()) }
+            }
+        }
+    }
+
+    func apply(_ plan: ClassicPlan, account scope: String) {
+        logger.info("classic plan: \(plan.subscriptionPlanId ?? "none", privacy: .public) team=\(plan.teamPlanId ?? "none", privacy: .public)")
+        guard plan.includesCloud else { return clear() }
         if scope != account { clear(); account = scope }
         isClassicEntitled = true
         reload()
@@ -99,6 +132,9 @@ public final class CloudClassicAppWiring {
     }
 
     public func clear() {
+        planTask?.cancel()
+        planTask = nil
+        planRetry.cancel()
         refreshTask?.cancel()
         refreshTask = nil
         account = nil

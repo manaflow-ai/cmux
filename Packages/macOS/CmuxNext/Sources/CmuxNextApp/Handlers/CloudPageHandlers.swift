@@ -3,7 +3,6 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
 import CmuxNextCloudUI
-import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
@@ -26,7 +25,7 @@ enum CloudPageHandlers {
     }
 }
 
-/// The Cloud v1 pane's tab (``ClassicCloudHostingView``).
+/// The Cloud v1 pane's tab (``ClassicCloudPaneView``).
 private final class ClassicCloudPage: InternalPageProvider {
     private weak var services: AppServices?
     init(services: AppServices) { self.services = services }
@@ -37,9 +36,7 @@ private final class ClassicCloudPage: InternalPageProvider {
 
     func makeView(for key: String, in window: WindowController?) -> NSView {
         guard let services else { return NSView() }
-        let scope = window?.themeScope ?? .app
-        return ClassicCloudHostingView(controller: ClassicCloudController(services: services, in: window?.state),
-                                       tokens: { [weak scope] in scope?.tokens ?? ThemeScope.app.tokens })
+        return ClassicCloudPaneView(controller: ClassicCloudController(services: services, in: window?.state))
     }
 }
 

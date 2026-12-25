@@ -22,7 +22,7 @@ extension AgentPaneCloudMachines {
     /// The Cloud plan before Send (`cloudMachine.list`'s `plan`): `active` with its id and the largest size it allows,
     /// `none` only when the server answered that the team has no plan, else `unknown` (not read, signed out, failed),
     /// which never gates: company and stub teams are decided by the server, never by plan names here.
-    public nonisolated struct Plan: Equatable, Sendable {
+    public struct Plan: Equatable, Sendable {
         public enum State: String, Sendable { case active, noPlan = "none", unknown }
         public static let knownSizes: Set<String> = ["sm", "md", "lg", "xl", "2xl"]
         public var state: State
@@ -46,22 +46,6 @@ extension AgentPaneCloudMachines {
             let rawMax = reply?["max_size"]?.stringValue
             let maxSize = state == .active ? rawMax.flatMap { Self.knownSizes.contains($0) ? $0 : nil } : nil
             self.init(state: state, id: state == .unknown ? nil : id, maxSize: maxSize)
-        }
-
-        /// Classic Cloud predates `plan_state`. Its paid entitlement is represented
-        /// by the legacy limits in the same reply. This fallback is Classic-only.
-        public init(classicPlanGet reply: JSONValue?) {
-            guard let reply else { self = .unknown; return }
-            if reply["plan_state"] != nil {
-                self.init(planGet: reply)
-                return
-            }
-            guard let limits = CloudMachineLimits(nextPlan: reply), limits.paysForCloud,
-                  let id = limits.planId else {
-                self = .unknown
-                return
-            }
-            self.init(state: .active, id: id)
         }
 
         var reply: [String: Any] {

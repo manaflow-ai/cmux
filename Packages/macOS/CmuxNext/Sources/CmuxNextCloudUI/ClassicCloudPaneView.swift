@@ -1,94 +1,212 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDaemon
-public import CmuxNextDesign
-import SwiftUI
+import CmuxNextDesign
+import CmuxNextIcons
 
 /// The Cloud v1 pane: a paid Classic account's machines and their workspaces, as classic cmux's right sidebar listed them.
 /// It lives in the right dock (⌥⌘B); the sidebar's cloud button opens it there.
-struct ClassicCloudPaneView: View {
-    let controller: ClassicCloudController
-    let palette: AutomationsPalette
-    @State private var folded: Set<String> = []
-
-    private var inventory: CloudClassicAppWiring { controller.inventory }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            palette.separator.frame(height: 1)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .background(palette.background)
-        .accessibilityIdentifier("cmux.classicCloud.pane")
+public final class ClassicCloudPaneView: NSView {
+    /// What the pane shows, read from the account's machines.
+    nonisolated struct Content: Equatable, Sendable {
+        nonisolated enum Load: Equatable, Sendable { case loading, loaded, failed(String) }
+        var isEntitled = true
+        var load = Load.loaded
+        var machines: [ClassicCloudMachineRow.Machine] = []
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Text(ClassicCloudStrings.title).font(palette.header).foregroundStyle(palette.text)
-            if case .loading = inventory.load { ThemedSpinner(size: 12) }
-            Spacer(minLength: 0)
-            iconButton("arrow.clockwise", ClassicCloudStrings.refresh) { inventory.reload() }
-            iconButton("plus", ClassicCloudStrings.newMachine) { run { await controller.newMachineReporting() } }
-                .accessibilityIdentifier("cmux.classicCloud.new")
-        }
-        .disabled(!inventory.isClassicEntitled)
-        .padding(.horizontal, 12).padding(.vertical, 8)
+    /// The list's column: rows start at the top.
+    private final class Column: NSStackView { override var isFlipped: Bool { true } }
+
+    private let controller: ClassicCloudController
+    private(set) var content = Content(load: .loading)
+    private var folded: Set<String> = []
+    private var rows: [String: ClassicCloudMachineRow] = [:]
+    private var watch: Task<Void, Never>?
+
+    private let titleLabel = NSTextField(labelWithString: ClassicCloudStrings.title)
+    private let headerSpinner = StatusIndicatorView.spinner()
+    private let refreshButton = ClassicCloudPressButton(label: ClassicCloudStrings.refresh, image: .icon(symbol: "arrow.clockwise", size: 14))
+    private let newButton = PlusButton(label: ClassicCloudStrings.newMachine)
+    private let separator = NSView()
+    private let noticeSpinner = StatusIndicatorView.spinner()
+    private let noticeLabel = NSTextField(wrappingLabelWithString: "")
+    private let noticeButton = ThemedBezelButton(frame: .zero)
+    private lazy var notice = NSStackView(views: [noticeSpinner, noticeLabel, noticeButton])
+    private let column = Column()
+    private let scroll = NSScrollView()
+
+    public init(controller: ClassicCloudController) {
+        self.controller = controller
+        super.init(frame: .zero)
+        wantsLayer = true
+        setAccessibilityIdentifier("cmux.classicCloud.pane")
+        build()
+        render(content)
     }
 
-    @ViewBuilder private var content: some View {
-        if !inventory.isClassicEntitled {
-            message(ClassicCloudStrings.needsPlan)
-        } else if inventory.sessions.isEmpty {
-            switch inventory.load {
-            case .failed(let error): failure(error)
-            case .loaded: empty
-            case .idle, .loading: ThemedSpinner(size: 16).padding(24)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    private func build() {
+        refreshButton.themedToolTip = ClassicCloudStrings.refresh
+        refreshButton.onPress = { [weak self] in self?.controller.inventory.reload() }
+        newButton.setAccessibilityIdentifier("cmux.classicCloud.new")
+        for button in [newButton, noticeButton] { button.target = self }
+        newButton.action = #selector(newMachine)
+        noticeButton.action = #selector(noticePressed)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let header = NSStackView(views: [titleLabel, headerSpinner, spacer, refreshButton, newButton])
+        header.spacing = Metrics.space3
+        header.alignment = .centerY
+        header.edgeInsets = NSEdgeInsets(top: Metrics.space2, left: Metrics.space5, bottom: Metrics.space2, right: Metrics.space3)
+        separator.wantsLayer = true
+
+        notice.orientation = .vertical
+        notice.alignment = .centerX
+        notice.spacing = Metrics.space4
+        notice.edgeInsets = NSEdgeInsets(top: Metrics.space6, left: Metrics.space5, bottom: Metrics.space5, right: Metrics.space5)
+        noticeLabel.alignment = .center
+        noticeLabel.isSelectable = true // a failure can be copied
+        noticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 0
+        column.edgeInsets = NSEdgeInsets(top: Metrics.space2, left: 0, bottom: Metrics.space2, right: 0)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = column
+
+        for view in [header, separator, notice, scroll] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            view.leadingAnchor.constraint(equalTo: leadingAnchor).isActive = true
+            view.trailingAnchor.constraint(equalTo: trailingAnchor).isActive = true
+        }
+        noticeGone = notice.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor),
+            header.heightAnchor.constraint(equalToConstant: 38),
+            headerSpinner.widthAnchor.constraint(equalToConstant: 12), headerSpinner.heightAnchor.constraint(equalToConstant: 12),
+            refreshButton.widthAnchor.constraint(equalToConstant: 24), refreshButton.heightAnchor.constraint(equalToConstant: 24),
+            separator.topAnchor.constraint(equalTo: header.bottomAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
+            notice.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            noticeSpinner.widthAnchor.constraint(equalToConstant: 16), noticeSpinner.heightAnchor.constraint(equalToConstant: 16),
+            scroll.topAnchor.constraint(equalTo: notice.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            column.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            column.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            column.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+        ])
+    }
+
+    /// Holds the notice at no height while there is nothing to say, so the list starts under the header.
+    private var noticeGone: NSLayoutConstraint?
+
+    // MARK: Content
+
+    private static func content(of controller: ClassicCloudController) -> Content {
+        let inventory = controller.inventory
+        let load: Content.Load = switch inventory.load {
+        case .idle, .loading: .loading
+        case .loaded: .loaded
+        case .failed(let error): .failed(controller.host.errorText(error))
+        }
+        return Content(isEntitled: inventory.isClassicEntitled, load: load, machines: inventory.sessions.map { session in
+            let state = session.state
+            return .init(id: session.machineID, name: session.name, state: state,
+                         workspaces: state == .connected ? ClassicCloudController.workspaces(of: session).map { .init(id: $0.id, name: $0.displayName) } : [])
+        })
+    }
+
+    private func follow() {
+        watch?.cancel()
+        watch = nil
+        guard window != nil else { return }
+        let controller = controller
+        let (first, later) = ObservationStream.current { Self.content(of: controller) }
+        render(first)
+        // task-owner: this pane, cancelled when it leaves its window.
+        watch = Task { [weak self] in
+            for await content in later {
+                guard let self, !Task.isCancelled else { return }
+                render(content)
             }
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if case .failed(let error) = inventory.load { failure(error) }
-                    ForEach(inventory.sessions.map(ClassicCloudMachineRow.Machine.init)) { machine in
-                        ClassicCloudMachineRow(machine: machine, palette: palette, isFolded: folded.contains(machine.id), act: act)
-                    }
-                }
-                .padding(.vertical, 4)
+        }
+    }
+
+    func render(_ next: Content) {
+        content = next
+        let isLoading = next.load == .loading
+        for button in [refreshButton, newButton] { button.isEnabled = next.isEntitled }
+        headerSpinner.isHidden = !(next.isEntitled && isLoading && !next.machines.isEmpty)
+        headerSpinner.spin(!headerSpinner.isHidden)
+        renderNotice()
+
+        let listed = next.isEntitled ? next.machines : []
+        for (id, row) in rows where !listed.contains(where: { $0.id == id }) {
+            row.removeFromSuperview()
+            rows[id] = nil
+        }
+        for (index, machine) in listed.enumerated() {
+            let row = rows[machine.id] ?? makeRow(machine)
+            if column.arrangedSubviews.firstIndex(of: row) != index {
+                column.insertArrangedSubview(row, at: index)
+                row.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
             }
+            row.update(machine, isFolded: folded.contains(machine.id))
         }
+        applyColors()
     }
 
-    private var empty: some View {
-        VStack(spacing: 8) {
-            message(ClassicCloudStrings.empty)
-            Button(ClassicCloudStrings.newMachine) { run { await controller.newMachineReporting() } }
+    private func makeRow(_ machine: ClassicCloudMachineRow.Machine) -> ClassicCloudMachineRow {
+        let row = ClassicCloudMachineRow(machine: machine) { [weak self] in self?.act($0, $1) }
+        rows[machine.id] = row
+        return row
+    }
+
+    /// The line above the list, or in its place: loading, a failure, no machines, or no plan.
+    private func renderNotice() {
+        var text = "", button = ""
+        if !content.isEntitled {
+            text = ClassicCloudStrings.needsPlan
+        } else if case .failed(let message) = content.load {
+            (text, button) = (message, ClassicCloudStrings.refresh)
+        } else if content.load == .loaded, content.machines.isEmpty {
+            (text, button) = (ClassicCloudStrings.empty, ClassicCloudStrings.newMachine)
         }
-        .frame(maxWidth: .infinity)
+        let waits = content.isEntitled && content.load == .loading && content.machines.isEmpty
+        noticeLabel.stringValue = text
+        noticeLabel.isHidden = text.isEmpty
+        noticeButton.title = button
+        noticeButton.isHidden = button.isEmpty
+        noticeSpinner.isHidden = !waits
+        noticeSpinner.spin(waits)
+        notice.isHidden = text.isEmpty && !waits
+        noticeGone?.isActive = notice.isHidden
     }
 
-    private func failure(_ error: any Error) -> some View {
-        VStack(spacing: 8) {
-            Text(controller.host.errorText(error)).font(palette.caption).foregroundStyle(palette.danger)
-                .multilineTextAlignment(.center).textSelection(.enabled)
-            Button(ClassicCloudStrings.refresh) { inventory.reload() }
-        }
-        .frame(maxWidth: .infinity).padding(12)
-    }
+    // MARK: Actions
 
-    private func message(_ text: String) -> some View {
-        Text(text).font(palette.body).foregroundStyle(palette.secondary).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.top, 24)
-    }
+    @objc private func newMachine() { run { [controller] in await controller.newMachineReporting() } }
 
-    private func iconButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).foregroundStyle(palette.secondary).frame(width: 24, height: 24).contentShape(Rectangle()) }
-            .buttonStyle(.cmuxPressFill).help(label).accessibilityLabel(label)
+    @objc private func noticePressed() {
+        if case .failed = content.load { controller.inventory.reload() } else { newMachine() }
     }
 
     private func act(_ action: ClassicCloudMachineRow.Action, _ id: String) {
         switch action {
-        case .fold: if folded.remove(id) == nil { folded.insert(id) }
-        case .open: run { await controller.openReporting(id) }
-        case .newWorkspace: run { await controller.openReporting(id, create: true) }
+        case .fold:
+            if folded.remove(id) == nil { folded.insert(id) }
+            render(content)
+        case .open: run { [controller] in await controller.openReporting(id) }
+        case .newWorkspace: run { [controller] in await controller.openReporting(id, create: true) }
         case .show(let workspace): controller.show(workspace: workspace, on: id)
         case .pause: on(id, controller.pause)
         case .rename: on(id, controller.rename)
@@ -97,140 +215,43 @@ struct ClassicCloudPaneView: View {
     }
 
     private func on(_ id: String, _ work: @escaping @MainActor (ClassicCloudMachineSession) async -> Void) {
-        guard let session = inventory.sessions[key: id] else { return }
+        guard let session = controller.inventory.sessions[key: id] else { return }
         run { await work(session) }
     }
 
     /// One click's work; its failure is a toast.
     private func run(_ work: @escaping @MainActor () async -> Void) { Task { await work() } } // task-owner: one click, bounded by Classic's own deadlines
-}
 
-/// One machine: its state and name (a click wakes, connects and opens it), its workspaces, and its menu.
-private struct ClassicCloudMachineRow: View {
-    /// What the row shows, read above the list.
-    struct Machine: Identifiable, Equatable {
-        struct Workspace: Identifiable, Equatable { let id, name: String }
-        let id, name: String
-        let state: ClassicCloudMachineSession.State
-        let workspaces: [Workspace]
-
-        @MainActor init(_ session: ClassicCloudMachineSession) {
-            (id, name, state) = (session.machineID, session.name, session.state)
-            workspaces = state == .connected ? ClassicCloudController.workspaces(of: session).map { Workspace(id: $0.id, name: $0.displayName) } : []
-        }
-    }
-
-    enum Action { case fold, open, newWorkspace, show(String), pause, rename, delete }
-
-    let machine: Machine
-    let palette: AutomationsPalette
-    let isFolded: Bool
-    let act: (Action, String) -> Void
-    @State private var hovers = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Button { send(.fold) } label: {
-                    Image(systemName: isFolded ? "chevron.right" : "chevron.down").font(palette.caption).foregroundStyle(palette.tertiary)
-                        .frame(width: 16, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.cmuxPressFill).opacity(machine.workspaces.isEmpty ? 0 : 1).disabled(machine.workspaces.isEmpty)
-                .accessibilityLabel(machine.name)
-                Button { send(.open) } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(dot).frame(width: 7, height: 7)
-                        Text(machine.name).font(palette.emphasized).foregroundStyle(palette.text).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(ClassicCloudStrings.state(machine.state)).font(palette.caption).foregroundStyle(palette.tertiary).lineLimit(1)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.cmuxPressFill).disabled(machine.state == .connecting)
-                .accessibilityIdentifier("cmux.classicCloud.machine.\(machine.id)")
-                Menu { menu } label: { Image(systemName: "ellipsis").foregroundStyle(palette.secondary) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .accessibilityLabel(ClassicCloudStrings.more)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(hovers ? palette.hover : .clear)
-            .onHover { hovers = $0 }
-            .contextMenu { menu }
-            if !isFolded {
-                ForEach(machine.workspaces) { workspace in
-                    Button { send(.show(workspace.id)) } label: {
-                        Text(workspace.name).font(palette.body).foregroundStyle(palette.secondary).lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 43).padding(.trailing, 8).padding(.vertical, 3)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.cmuxPressFill)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var menu: some View {
-        Button(ClassicCloudStrings.newWorkspace) { send(.newWorkspace) }
-        if machine.state != .paused {
-            Button(ClassicCloudStrings.pause) { send(.pause) }
-        } else {
-            Button(ClassicCloudStrings.resume) { send(.open) }
-        }
-        Button(ClassicCloudStrings.rename) { send(.rename) }
-        Divider()
-        Button(ClassicCloudStrings.delete, role: .destructive) { send(.delete) }
-    }
-
-    private var dot: Color {
-        switch machine.state {
-        case .connected, .ready: palette.success
-        case .connecting, .starting: palette.attention
-        case .failed, .unreachable: palette.danger
-        case .paused: palette.tertiary
-        }
-    }
-
-    private func send(_ action: Action) { act(action, machine.id) }
-}
-
-/// The pane's AppKit view: it draws in its window's theme and again when that changes (``AutomationsHostingView``'s rule).
-@MainActor
-public final class ClassicCloudHostingView: NSView {
-    private let controller: ClassicCloudController
-    private let tokens: @MainActor () -> ThemeTokens
-    private var palette: AutomationsPalette
-    private let hosting: NSHostingView<ClassicCloudPaneView>
-
-    public init(controller: ClassicCloudController, tokens: @escaping @MainActor () -> ThemeTokens) {
-        (self.controller, self.tokens) = (controller, tokens)
-        let palette = AutomationsPalette(tokens: tokens())
-        self.palette = palette
-        hosting = NSHostingView(rootView: ClassicCloudPaneView(controller: controller, palette: palette))
-        super.init(frame: .zero)
-        hosting.autoresizingMask = [.width, .height]
-        hosting.sizingOptions = []
-        addSubview(hosting)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    public override func layout() {
-        super.layout()
-        if hosting.frame != bounds { hosting.frame = bounds }
-    }
+    // MARK: Window and theme
 
     /// Showing the pane reads the list again, so a machine made or paused elsewhere is there.
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        follow()
         if window != nil { controller.inventory.reload() }
     }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        let next = AutomationsPalette(tokens: tokens())
-        guard next != palette else { return }
-        palette = next
-        hosting.rootView = ClassicCloudPaneView(controller: controller, palette: next)
+        applyColors()
+    }
+
+    /// A theme change does not reach a hidden view, so the colors are read again when it shows.
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        applyColors()
+    }
+
+    private func applyColors() {
+        performWithTheme {
+            layer?.backgroundColor = Palette.contentBackground.cgColor
+            separator.layer?.backgroundColor = Palette.separator.cgColor
+            titleLabel.font = Typography.header
+            titleLabel.textColor = Palette.textPrimary
+            refreshButton.contentTintColor = Palette.textSecondary
+            noticeLabel.font = Typography.body
+            if case .failed = content.load { noticeLabel.textColor = Palette.danger } else { noticeLabel.textColor = Palette.textSecondary }
+        }
+        for row in rows.values { row.applyColors() }
     }
 }

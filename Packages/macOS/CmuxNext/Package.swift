@@ -2364,6 +2364,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDaemon",
                 "CmuxNextDaemonService",
                 "CmuxNextDesign",
+                "CmuxNextIcons",
                 "CmuxNextLayout",
                 "CmuxNextPages",
                 "CmuxNextRemote",
