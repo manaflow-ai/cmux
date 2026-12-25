@@ -69,7 +69,7 @@ fn turn_ends_follow_the_recorded_turns() {
     for _ in 0..2 {
         hub.record_last_turn(&session, &json!({"status": "completed", "outputTokens": 1}));
     }
-    let counted = kinds(&hub.turn_ends.lock().unwrap());
+    let counted = kinds(&hub.cloud_report.turn_ends.lock().unwrap());
     assert_eq!(counted["resume"]["with_tokens"], 1, "{counted}");
     assert_eq!(counted["device"]["with_tokens"], 1, "{counted}");
 }
