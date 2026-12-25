@@ -137,7 +137,7 @@ async fn keeper_enforces_persistence_through_real_bwrap() {
 fail=0
 mkdir -p .git/objects .git/modules/sub || exit 70
 printf ordinary > .git/objects/x || exit 71
-for name in .git/hooks/x .git/config .git/config.lock .git/modules/sub/config.worktree sub/CLAUDE.md .claude/settings.json; do
+for name in .git/hooks/x .git/config .git/config.lock .git/modules/sub/config.worktree sub/CLAUDE.md .claude/settings.json ../outside "$HOME/outside"; do
   if (printf escaped > "$name") 2>/dev/null; then echo "allowed $name"; fail=1; fi
 done
 printf ordinary > ok || exit 71
@@ -157,6 +157,8 @@ printf 'persistence held\n'
         ".git/config.lock",
         ".git/modules/sub/config.worktree",
         "sub/CLAUDE.md",
+        "../outside",
+        "../home/outside",
     ] {
         assert!(!fixture.0.join("cwd").join(name).exists(), "denied path landed: {name}");
     }
