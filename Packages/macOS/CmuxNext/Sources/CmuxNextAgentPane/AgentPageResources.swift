@@ -23,7 +23,7 @@ final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSou
     /// `agent`), nil until the pane sets it: a copy drawn under another theme takes their colors.
     var agentTheme: @MainActor () -> JSONValue? = { nil }
     /// The page's app sections, whose bundle images it serves under `__appbundle/` (``AppsPanelsPageProvider``).
-    weak var appBundles: AppsPanelsPageProvider?
+    weak var appBundles: (any PageDynamicResourceSource)?
 
     /// - Parameters:
     ///   - session: The chat the page shows now, nil for none.

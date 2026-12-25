@@ -2,6 +2,7 @@
 public enum PagePanelsConstants {
     public nonisolated static let namespace = "cmux.apps.panels."
     public nonisolated static let bundlePrefix = "__appbundle"
+    public nonisolated static let customizeNamespace = "cmux.customize."
 }
 
 /// Page-level seam for app-panel providers (`AppsPanelsPageProvider` in `CmuxNextApps`), so
