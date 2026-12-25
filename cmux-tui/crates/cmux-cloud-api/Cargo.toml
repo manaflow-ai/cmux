@@ -14,6 +14,8 @@ bytes.workspace = true
 cmux-build-space.workspace = true
 cmux-cloud-client.workspace = true
 cmux-cloud-machine.workspace = true
+# chat_secrets.rs sends by itself; its method and path are the spec's.
+cmux-cloud-routes.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 rustls.workspace = true
 serde = { workspace = true, features = ["derive"] }

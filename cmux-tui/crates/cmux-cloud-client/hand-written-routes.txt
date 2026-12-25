@@ -9,8 +9,6 @@ cmux-host/src/cloud/client.rs /v1/auth/challenge
 cmux-host/src/cloud/client.rs /v1/auth/token
 cmux-server/src/pairing/confirmation.rs /v1/auth/challenge
 cmux-server/src/pairing/confirmation.rs /v1/auth/token
-cmux-tui-cloud-conversations/src/environments.rs /v1/cloud-environments
-cmux-tui-cloud-conversations/src/environments.rs /v1/cloud-environments/{id}
 cmux-tui/src/cli/machine_join.rs /v1/machines/credentials
 cmux-tui/src/cli/machine_join.rs /v1/machines/credentials/{machine_id}/{action}
 cmux-tui/src/cli/machine_join.rs /v1/machines/join-tokens
@@ -26,6 +24,5 @@ cmux-server/src/pairing/unpair.rs /v1/auth/challenge
 cmux-tui/src/cli/automation_webhook.rs /v1/machines/{}/fork
 cmux-tui/src/cli/automation_webhook.rs /v1/workspaces/{}/machine/import
 cmux-tui/src/cli/runnable_link.rs /v1/machines/{machine}
-cmux-tui-cloud-conversations/src/environments.rs /v1/cloud-environments/project-defaults
-# Stays: the body holds secret values and is wiped from memory after the send, which a generated request's is not.
-cmux-cloud-api/src/chat_secrets.rs /v1/machines/{machine}/chat-secrets
+# cmux-cloud-api/src/chat_secrets.rs sends by itself for good: the secrets are wiped from memory after sending.
+# Its method and path come from cmux_cloud_routes, so it has no literal to list here.

@@ -8,6 +8,10 @@
 //! request's raw tail, exactly `args.body_length` bytes, never inside a JSON value here, in argv or
 //! in a log. A refusal keeps the platform's code and status; its text is dropped when it carries
 //! any value sent (a proxy that echoed the body), so a value never comes back.
+//!
+//! The send is this file's own and not the generated client's: the secrets are wiped from memory
+//! after sending, and a generated request's body is not. Method and path come from the same spec
+//! (`cmux_cloud_routes`).
 
 use std::time::Duration;
 
@@ -42,16 +46,20 @@ pub(crate) async fn run(
     on_platform.api =
         cmux_cloud_client::backend::platform_for(&request.api, |key| std::env::var(key).ok());
     let http = Http::new(&on_platform)?;
-    let segments = ["v1", "machines", machine, "chat-secrets"];
-    let path = format!("/v1/machines/{machine}/chat-secrets");
+    // A machine id has only characters a path keeps as they are (`is_path_id`).
+    let route = cmux_cloud_routes::machines_chat_secrets(machine);
+    let method = Method::from_bytes(route.method.as_bytes())
+        .map_err(|_| Failure::Transport("not a method".into()))?;
+    let segments: Vec<&str> = route.path.split('/').skip(1).collect();
+    let path = route.path.as_str();
     let reply = http
         .send(
-            Method::POST,
+            method,
             http.url(&segments, &[]),
             Some(Body::Bytes(body, "application/json")),
             None,
             TIMEOUT,
-            &path,
+            path,
         )
         .await?;
     let object = reply.json();

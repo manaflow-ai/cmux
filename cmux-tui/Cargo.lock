@@ -1880,6 +1880,7 @@ dependencies = [
  "cmux-build-space",
  "cmux-cloud-client",
  "cmux-cloud-machine",
+ "cmux-cloud-routes",
  "cmux-egress",
  "cmux-json",
  "reqwest",
@@ -3967,6 +3968,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-cloud-wire",
  "cmux-egress",
  "cmux-json",

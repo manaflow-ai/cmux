@@ -2,6 +2,7 @@
 //! minted: its own, or the one `cmux env` asked it for (`auth.token`).
 //! Only these named routes are exposed; the web page cannot supply a URL or headers.
 
+use cmux_cloud_routes::{self as routes, Route};
 use serde_json::{Value, json};
 
 use super::{CloudConversations, CloudError, HttpReply};
@@ -31,11 +32,6 @@ const SHARED_FIELDS: &[&str] = &[
 /// (cmux-platform#1144; a mismatch is 409 `cloud_environment.revision_conflict`).
 const UPDATE_ONLY: &[&str] = &["set_secrets", "remove_secrets", "expected_revision"];
 const CREATE_ONLY: &[&str] = &["scope", "secrets"];
-
-/// A project's default environment (`cmux env default`, cmux-platform#1144): read with `?repo=`
-/// (a list of `{scope, repo, environment, updated_at, updated_by}`), set with a `PUT` of
-/// `{repo, environment}`.
-const PROJECT_DEFAULT_PATH: &str = "/v1/cloud-environments/project-defaults";
 
 /// `OWNER/NAME` as GitHub spells them: nothing a query or a path could read as more than that.
 fn repository(value: Option<&Value>) -> Result<&str, CloudError> {
@@ -114,11 +110,11 @@ impl CloudConversations {
         {
             return Err(invalid());
         }
-        let send = |method: &str, path: &str, body: &Value| {
+        let send = |route: Route, body: &Value| {
             self.backend()
                 .platform(
-                    method,
-                    &format!("{}{path}", origin.trim_end_matches('/')),
+                    route.method,
+                    &format!("{}{}", origin.trim_end_matches('/'), route.path),
                     access_token,
                     body,
                 )
@@ -127,10 +123,10 @@ impl CloudConversations {
                 })
         };
         let reply = match action {
-            "list" if params.is_empty() => send("GET", "/v1/cloud-environments", &Value::Null)?,
+            "list" if params.is_empty() => send(routes::cloud_environments_list(), &Value::Null)?,
             "get" if params.len() == 1 => {
                 let id = identifier(params.get("id"))?;
-                send("GET", &format!("/v1/cloud-environments/{id}"), &Value::Null)?
+                send(routes::cloud_environments_get(id), &Value::Null)?
             }
             "update" if params.len() == 2 => {
                 let id = identifier(params.get("id"))?;
@@ -141,7 +137,7 @@ impl CloudConversations {
                     return Err(invalid());
                 }
                 // Validation details belong to the platform; preserve null and empty values.
-                send("PATCH", &format!("/v1/cloud-environments/{id}"), &json!(patch))?
+                send(routes::cloud_environments_update(id), &json!(patch))?
             }
             // New environment… (the composer's Environment chip): one new environment, with the
             // platform's create fields only; the platform validates them.
@@ -159,17 +155,22 @@ impl CloudConversations {
                 {
                     return Err(invalid());
                 }
-                send("POST", "/v1/cloud-environments", &json!(environment))?
+                send(routes::cloud_environments_create(), &json!(environment))?
             }
-            // A project's default environment: read it for one repository, or set it.
+            // A project's default environment (`cmux env default`, cmux-platform#1144): read it for
+            // one repository (a list of `{scope, repo, environment, updated_at, updated_by}`), or
+            // set it.
             "default-get" if params.len() == 1 => {
                 let repo = repository(params.get("repo"))?;
-                send("GET", &format!("{PROJECT_DEFAULT_PATH}?repo={repo}"), &Value::Null)?
+                let mut route = routes::cloud_environments_list_project_defaults();
+                route.path.push_str(&format!("?repo={repo}"));
+                send(route, &Value::Null)?
             }
             "default-set" if params.len() == 2 => {
                 let repo = repository(params.get("repo"))?;
                 let id = identifier(params.get("environment"))?;
-                send("PUT", PROJECT_DEFAULT_PATH, &json!({"repo": repo, "environment": id}))?
+                let default = json!({"repo": repo, "environment": id});
+                send(routes::cloud_environments_put_project_default(), &default)?
             }
             "derive" => {
                 if params.keys().any(|key| !["repo", "ref", "environment"].contains(&key.as_str()))
@@ -177,7 +178,9 @@ impl CloudConversations {
                 {
                     return Err(invalid());
                 }
-                send("POST", "/v1/environments/derive", parameters)?
+                // Not in the platform's spec, so not in its table.
+                let path = "/v1/environments/derive".into();
+                send(Route { method: "POST", path }, parameters)?
             }
             _ => return Err(invalid()),
         };
