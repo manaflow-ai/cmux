@@ -61,14 +61,25 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: self, center: center))
     }
 
-    /// The row drawn now, in a view its size, and its slot's centre in this view.
+    /// The row drawn now, in a view its size, and its slot's centre in this view, both on the screen's pixels.
     func rowPreview(_ id: String) -> (view: UIView, center: CGPoint)? {
         guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
               let image = surface.renderRow(id) else { return nil }
+        let frame = pixelRect(row.frame)
         let view = UIImageView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
-        view.frame = CGRect(origin: .zero, size: row.frame.size)
+        view.frame = CGRect(origin: .zero, size: frame.size)
         for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
-        return (view, CGPoint(x: row.frame.midX, y: row.frame.midY))
+        return (view, CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    /// `rect` with each edge on the nearest pixel of the screen, as a collection view lays out its cells. A preview
+    /// placed at a row's unrounded slot drew its edges between pixels: the into-group parity clip at 5811d8fd shows
+    /// the lifted card's top a blended pixel row, one pixel under the UIKit list's crisp edge, the whole drag.
+    func pixelRect(_ rect: CGRect) -> CGRect {
+        let scale = max(1, surface.scale)
+        func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        let minX = pixel(rect.minX), minY = pixel(rect.minY)
+        return CGRect(x: minX, y: minY, width: pixel(rect.maxX) - minX, height: pixel(rect.maxY) - minY)
     }
 
     /// The UIKit list's preview parameters (`dragPreviewParametersForItemAt`): the cell's bounds rounded 12 pt, on the
@@ -84,7 +95,8 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     func slotCenter(_ id: String) -> CGPoint? {
         guard let index = engine.index(of: id), let slot = engine.slotFrame(index),
               slot.maxY > 0, slot.minY < bounds.height else { return nil }
-        return CGPoint(x: slot.midX, y: slot.midY)
+        let frame = pixelRect(slot)
+        return CGPoint(x: frame.midX, y: frame.midY)
     }
 
     /// The system lifts the row (its preview is empty): the engine's lifted row takes over from the menu's preview
@@ -152,7 +164,11 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
                                 didEndWith operation: UIDropOperation) {
         // A drop elsewhere, or none: the row goes back.
         if engine.isDragging { engine.endDrag(drop: false) }
-        droppedRowLanded()
+        // A drop on the list lands when its preview does (the drop animator's completion, or `concludeDrop`): the
+        // session ends as the preview starts to fly, and the row shown here stood in its new slot under the
+        // translucent flying card (the within-group parity clip at 5811d8fd, from two frames after the drop), where
+        // the collection view keeps the dropped cell hidden until its preview lands.
+        if operation == .cancel || droppingRow == nil { droppedRowLanded() }
         finishSystemDrag()
     }
 
@@ -200,7 +216,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         guard let id = item.localObject as? String else { return nil }
         if let landing = engine.droppedLanding, landing.rowID == id, let index = engine.index(of: landing.into),
            let slot = engine.slotFrame(index) {
-            let box = slot.insetBy(dx: landing.insetX, dy: landing.insetY)
+            let box = pixelRect(slot.insetBy(dx: landing.insetX, dy: landing.insetY))
             let size = defaultPreview.size
             let fit = min(box.width / max(1, size.width), box.height / max(1, size.height), 1)
             let target = UIDragPreviewTarget(container: self, center: CGPoint(x: box.midX, y: box.midY),
@@ -216,7 +232,13 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         animator.addCompletion { [weak self] _ in self?.droppedRowLanded() }
     }
 
-    /// The system's drop preview landed (or the session ended): the dropped row shows in its slot.
+    /// The drop's animation is over (UIKit's last word on a drop, after any preview landed): the row shows if no
+    /// animator completion showed it already.
+    public func dropInteraction(_ interaction: UIDropInteraction, concludeDrop session: UIDropSession) {
+        droppedRowLanded()
+    }
+
+    /// The system's drop preview landed (or the drag ended with no drop on the list): the dropped row shows in its slot.
     func droppedRowLanded() {
         guard let id = droppingRow else { return }
         droppingRow = nil

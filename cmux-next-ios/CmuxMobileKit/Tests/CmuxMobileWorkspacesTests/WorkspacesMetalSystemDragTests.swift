@@ -203,10 +203,12 @@ import UIKit
         let session = FakeDragSession(at: list, point: CGPoint(x: row.frame.midX, y: row.frame.midY))
         let item = try #require(list.dragInteraction(drag, itemsForBeginning: session).first)
         let lift = try #require(list.dragInteraction(drag, previewForLifting: item, session: session))
-        #expect(lift.view.bounds.size == row.frame.size, "the row's own size")
+        let scale = window.screen.scale
+        let cell = Self.onPixels(row.frame, scale)
+        #expect(lift.view.bounds.size == cell.size, "the row's own size")
         #expect(lift.target.container === list)
-        #expect(lift.target.center == CGPoint(x: row.frame.midX, y: row.frame.midY), "lifted from its slot")
-        #expect(lift.parameters.visiblePath?.bounds == CGRect(origin: .zero, size: row.frame.size))
+        #expect(lift.target.center == CGPoint(x: cell.midX, y: cell.midY), "lifted from its slot")
+        #expect(lift.parameters.visiblePath?.bounds == CGRect(origin: .zero, size: cell.size))
         #expect(list.dragInteraction(drag, prefersFullSizePreviewsFor: session), "full size the whole drag, as a collection view's")
         list.dragInteraction(drag, willAnimateLiftWith: FakeDragAnimator(), session: session)
         #expect(list.engine.draggedRowID == id)
@@ -220,13 +222,131 @@ import UIKit
         let slot = try #require(list.engine.index(of: id).flatMap { list.engine.slotFrame($0) })
         #expect(slot.minY > row.frame.minY, "the row moved down")
         let landing = try #require(list.dropInteraction(dropping, previewForDropping: item, withDefault: lift))
-        #expect(landing.target.center == CGPoint(x: slot.midX, y: slot.midY), "the preview flies into the new slot")
+        let into = Self.onPixels(slot, scale)
+        #expect(landing.target.center == CGPoint(x: into.midX, y: into.midY), "the preview flies into the new slot")
         let landed = FakeDragAnimator()
         list.dropInteraction(dropping, item: item, willAnimateDropWith: landed)
         #expect(drawn()?.opacity == 0, "clear under the flying preview")
+        // UIKit ends the drag session as the preview starts to fly; the row stays clear until the preview lands (the
+        // within-group parity clip at 5811d8fd: the row stood in its slot under the translucent card two frames on).
+        list.dragInteraction(drag, session: session, didEndWith: .move)
+        #expect(drawn()?.opacity == 0, "still clear once the session ended under the flying preview")
         landed.finish(at: .end)
         #expect(drawn()?.opacity == 1, "shown once the preview landed")
         #expect(list.engine.previewedRows.isEmpty)
+        list.dropInteraction(dropping, concludeDrop: FakeDropSession(drag: session))
+        #expect(drawn()?.opacity == 1, "the drop's conclusion after the landing changes nothing")
+        #expect(list.engine.previewedRows.isEmpty)
+    }
+
+    /// A drop whose preview no animator lands (the system's own ending) still shows its row: UIKit concludes every
+    /// performed drop once its animation is over, after the drag session ended.
+    @Test func aDropNoAnimatorLandsShowsItsRowAtItsConclusion() throws {
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let screen = UIViewController()
+        window.rootViewController = screen
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        var actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        actions.canDrag = { _, item in if case .row = item { true } else { false } }
+        controller.update(model: WorkspacesApplyPerFrameTests.model(6, version: 1), actions: actions, animated: false,
+                          membershipKey: 0)
+        view.layoutIfNeeded()
+        for _ in 0..<5 { turn() }
+        let list = try #require(controller.list)
+        let drag = try #require(list.scrollView.interactions.compactMap { $0 as? UIDragInteraction }.first)
+        let dropping = try #require(list.scrollView.interactions.compactMap { $0 as? UIDropInteraction }.first)
+        let id = WorkspacesListModel.rowID("w1")
+        let row = try #require(list.engine.drawnRows.first { $0.id == id })
+        let below = try #require(list.engine.drawnRows.first { $0.id == WorkspacesListModel.rowID("w4") })
+        func drawn() -> ListVisibleRow? {
+            list.engine.frame(at: CACurrentMediaTime()).rows.first { $0.id == id && $0.index != nil && !$0.isLifted }
+        }
+        let session = FakeDragSession(at: list, point: CGPoint(x: row.frame.midX, y: row.frame.midY))
+        let item = try #require(list.dragInteraction(drag, itemsForBeginning: session).first)
+        _ = try #require(list.dragInteraction(drag, previewForLifting: item, session: session))
+        list.dragInteraction(drag, willAnimateLiftWith: FakeDragAnimator(), session: session)
+        _ = list.engine.moveDrag(to: CGPoint(x: row.frame.midX, y: below.frame.maxY - 4))
+        turn()
+        list.dropInteraction(dropping, performDrop: FakeDropSession(drag: session))
+        list.dragInteraction(drag, session: session, didEndWith: .move)
+        #expect(drawn()?.opacity == 0, "clear while the drop's animation runs")
+        list.dropInteraction(dropping, concludeDrop: FakeDropSession(drag: session))
+        #expect(drawn()?.opacity == 1, "shown at the drop's conclusion")
+        #expect(list.engine.previewedRows.isEmpty)
+    }
+
+    /// A collection view lays its cells on the screen's pixels, so the preview it lifts has crisp edges. The Metal
+    /// list placed its preview at the row's unrounded slot: with the list scrolled a fraction of a pixel the card's
+    /// top drew between two pixel rows, a blended row one pixel under the UIKit list's edge, for the whole drag (the
+    /// into-group parity clip at 5811d8fd, 53 frames flagged against the UIKit list's 6).
+    @Test func aLiftedRowsPreviewSitsOnThePixelsOfItsSlot() throws {
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let screen = UIViewController()
+        window.rootViewController = screen
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        var actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        actions.canDrag = { _, item in if case .row = item { true } else { false } }
+        controller.update(model: WorkspacesApplyPerFrameTests.model(6, version: 1), actions: actions, animated: false,
+                          membershipKey: 0)
+        view.layoutIfNeeded()
+        for _ in 0..<5 { turn() }
+        let list = try #require(controller.list)
+        let scale = window.screen.scale
+        var offset = list.scrollView.contentOffset
+        offset.y += 0.4 / scale
+        list.scrollView.contentOffset = offset
+        for _ in 0..<3 { turn() }
+        let drag = try #require(list.scrollView.interactions.compactMap { $0 as? UIDragInteraction }.first)
+        let id = WorkspacesListModel.rowID("w2")
+        let row = try #require(list.engine.frame(at: CACurrentMediaTime()).rows.first { $0.id == id && $0.index != nil })
+        func onPixel(_ value: CGFloat) -> Bool { abs((value * scale).rounded() - value * scale) < 0.001 }
+        try #require(!onPixel(row.frame.minY), "the slot sits between pixels: \(row.frame.minY)")
+
+        let session = FakeDragSession(at: list, point: CGPoint(x: row.frame.midX, y: row.frame.midY))
+        let item = try #require(list.dragInteraction(drag, itemsForBeginning: session).first)
+        let lift = try #require(list.dragInteraction(drag, previewForLifting: item, session: session))
+        let top = lift.target.center.y - lift.view.bounds.height / 2
+        let bottom = lift.target.center.y + lift.view.bounds.height / 2
+        #expect(onPixel(top) && onPixel(bottom), "the card's edges on pixels: \(top), \(bottom)")
+        #expect(abs(top - row.frame.minY) <= 0.5 / scale + 0.001, "at the row's nearest pixel")
+        let back = try #require(list.dragInteraction(drag, previewForCancelling: item, withDefault: lift))
+        #expect(onPixel(back.target.center.y - lift.view.bounds.height / 2), "it goes back onto the same pixels")
+    }
+
+    static func onPixels(_ rect: CGRect, _ scale: CGFloat) -> CGRect {
+        func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        let minX = pixel(rect.minX), minY = pixel(rect.minY)
+        return CGRect(x: minX, y: minY, width: pixel(rect.maxX) - minX, height: pixel(rect.maxY) - minY)
     }
 
     /// A late display-link tick scrolls a drag one frame's worth, not the whole wait's (d6ef20ba: a 158 ms hold as the
