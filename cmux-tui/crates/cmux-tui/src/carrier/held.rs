@@ -420,6 +420,7 @@ mod tests {
         let connection = ClientConnection::connect(
             group,
             ClientConnectionConfig {
+                sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                 identity: StaticIdentity::generate().unwrap(),
                 expected_daemon: Some(expected),
                 auth: ClientAuthMode::Carrier,

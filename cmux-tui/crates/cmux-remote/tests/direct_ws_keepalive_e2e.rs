@@ -214,6 +214,7 @@ async fn connect_through_proxy(name: &str, session: SessionId) -> Session {
         ClientConnection::connect(
             group,
             ClientConnectionConfig {
+                sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                 identity: StaticIdentity::generate().unwrap(),
                 expected_daemon: None,
                 auth: ClientAuthMode::Carrier,

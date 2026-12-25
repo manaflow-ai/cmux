@@ -34,7 +34,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use cmux_remote::bridge::OpenedMuxControl;
 use cmux_remote::connection::{
-    ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
+    ClientConnection, ClientConnectionConfig, ConnectionError, FarSleep, ReconnectGroupSource,
     ReconnectPolicy, ResumeHooks,
 };
 use cmux_remote::crypto::{ClientAuthMode, CryptoError, StaticIdentity};
@@ -679,6 +679,12 @@ impl RouteAttempt<'_> {
         let tracked: Arc<dyn LinkGroup> = cached.clone();
         let remaining = plan.deadline.saturating_duration_since(Instant::now());
         let config = ClientConnectionConfig {
+            // A paused machine is woken by any byte: an idle session sends none
+            // while it reads asleep (cmux-platform#1849).
+            sleep: FarSleep::Gate(Arc::new(super::sleep_gate::MachineSleep::new(
+                plan.source.clone(),
+                plan.machine.clone(),
+            ))),
             identity: plan.identity.clone(),
             expected_daemon: Some(daemon),
             auth: ClientAuthMode::Grant { token: self.grant.clone() },
@@ -734,12 +740,6 @@ impl RouteAttempt<'_> {
         };
         step.mark(|marks| marks.connected = Some(Instant::now()));
         connection.set_resume_hooks(self.resume.clone());
-        // A paused machine is woken by any byte: an idle session sends none
-        // while it reads asleep (cmux-platform#1849).
-        connection.set_sleep_gate(Arc::new(super::sleep_gate::MachineSleep::new(
-            plan.source.clone(),
-            plan.machine.clone(),
-        )));
         let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
         // A grant that does not admit mux control is refused here, before the
         // reply line says ok.

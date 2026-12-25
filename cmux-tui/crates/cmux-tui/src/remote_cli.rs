@@ -21,16 +21,17 @@ use cmux_remote::admin::UnixPeerAuthError;
 use cmux_remote::admin::{AdminRequest, AdminResponse, call_admin, call_admin_with_peer_exit};
 use cmux_remote::bridge::LocalPortForward;
 use cmux_remote::client::WorkspaceClient;
-use cmux_remote::connection::ReconnectPolicy;
+use cmux_remote::connection::{FarSleep, ReconnectPolicy};
 use cmux_remote::crypto::ClientAuthMode;
 use cmux_remote::identity::{
     BoundDevice, ClientIdentityStore, EnrollmentInvitation, EnrollmentRelayAccess, KnownDaemon,
     KnownDaemonAuth, MAX_INVITATION_URI_BYTES, credential_free_route_hint, default_state_dir,
 };
 use cmux_remote::provider::{
-    Dialer, IrohPathMode, MachinePipeDialer, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID,
-    ROUTING_RELAY_URL, RelayCredentialSource, SocksDialer, SshProvider, SshProviderConfig,
-    SupportedClientAuthModes, TailnetCarrierMode, WireGuardDialer, sanitized_route,
+    Dialer, IrohPathMode, MachinePipeDialer, MachinePipeSleep, ProviderError, ROUTING_DIRECT_ADDRS,
+    ROUTING_NODE_ID, ROUTING_RELAY_URL, RelayCredentialSource, SocksDialer, SshProvider,
+    SshProviderConfig, SupportedClientAuthModes, TailnetCarrierMode, WireGuardDialer,
+    sanitized_route,
 };
 use cmux_remote::secure_directory::{DirectoryAccess, ensure_secure_directory};
 use cmux_remote::ssh_control::SshConnectionShare;
@@ -855,6 +856,9 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
     // A node key the dial goes through (given or implied), kept with the daemon it enrolls.
     let dial_via =
         flags.via_machine.clone().filter(|via| cmux_remote::identity::is_hub_machine_key(via));
+    // Only a machine's own acpmux circuit carries its word that it is pausing; every other route
+    // here (ssh, a relay, the private network) has no one to ask.
+    let mut sleep = FarSleep::Untold("no acpmux carries this route");
     let direct_dialer: Option<Arc<dyn Dialer>> =
         match (flags.wireguard_config.take(), flags.wireguard_hub.take()) {
             (Some(path), _) => {
@@ -872,6 +876,10 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
                 Some(machine) => {
                     let socket = crate::acp::daemon_socket_path()
                         .ok_or_else(|| anyhow!(catalog().remote_client.acpmux_socket_unknown))?;
+                    sleep = FarSleep::Gate(Arc::new(MachinePipeSleep::new(
+                        socket.clone(),
+                        machine.clone(),
+                    )));
                     Some(Arc::new(MachinePipeDialer::new(socket, machine)))
                 }
                 None => None,
@@ -1020,6 +1028,7 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
     let recover_first_connect = flags.headless && invitation.is_none() && !flags.upgrade;
     let daemon_took_ik = known.as_ref().is_some_and(|known| known.takes_ik);
     let options = ClientRuntimeOptions {
+        sleep,
         routes,
         providers,
         identity: store.identity(),

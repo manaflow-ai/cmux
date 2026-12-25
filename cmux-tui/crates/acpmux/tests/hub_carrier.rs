@@ -1326,6 +1326,7 @@ async fn connect_over(
         ClientConnection::connect(
             group,
             ClientConnectionConfig {
+                sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                 identity: identity.clone(),
                 expected_daemon: Some(fixture.auth.identity().public_key()),
                 auth,
