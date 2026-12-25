@@ -1932,6 +1932,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-deadline",
  "serde",
  "serde_json",

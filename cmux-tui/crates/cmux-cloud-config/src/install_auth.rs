@@ -449,7 +449,7 @@ impl State {
                 let record = self.record()?;
                 self.phase = Phase::Token;
                 Ok(self.post(
-                    "/v1/auth/token",
+                    &cmux_cloud_routes::auth_token().path,
                     &json!({
                         "user": record.user, "install": record.install,
                         "nonce": self.nonce, "signature": URL_SAFE_NO_PAD.encode(raw),
@@ -498,13 +498,13 @@ impl State {
                 ) =>
             {
                 let path = if matches!(phase, Phase::Challenge) {
-                    "/v1/auth/challenge"
+                    cmux_cloud_routes::auth_challenge().path
                 } else if matches!(phase, Phase::Token) {
-                    "/v1/auth/token"
+                    cmux_cloud_routes::auth_token().path
                 } else {
-                    "/v1/ops"
+                    "/v1/ops".to_owned()
                 };
-                Err(Error::Transport { path: path.to_owned(), url_error_code })
+                Err(Error::Transport { path, url_error_code })
             }
             _ => Err(Error::MalformedReply),
         }
@@ -527,7 +527,7 @@ impl State {
             request.insert("team".into(), team.clone().into());
         }
         self.phase = Phase::Challenge;
-        self.post("/v1/auth/challenge", &Value::Object(request), None)
+        self.post(&cmux_cloud_routes::auth_challenge().path, &Value::Object(request), None)
     }
 
     fn op(&self, name: &str, params: Value, key: &str) -> Effect {
