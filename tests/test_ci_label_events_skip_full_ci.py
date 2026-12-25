@@ -56,7 +56,7 @@ GUARDED: dict[str, tuple[str, ...]] = {
     **{name: ("full-ci", "ready-to-land") for name in (
         "auth-refresh-tests.yml", "backend.yml", "billing.yml", "chat-open-perf-report.yml",
         "cloud-chief-machine.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
-        "cloudflare-relay.yml", "cmux-cloud-cli.yml", "cmux-next-car-guards.yml",
+        "cmux-cloud-cli.yml", "cmux-next-car-guards.yml",
         "cmux-next-hot-verify.yml",
         "cmux-next-pr-autofix.yml", "cmux-next-shell-integration.yml",
         "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vnc.yml", "ios-e2e.yml",

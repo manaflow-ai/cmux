@@ -5324,15 +5324,6 @@ name = "cmux-tui:persisted-formats"
 paths = ["cmux-tui/persisted-formats/**"]
 
 [[unit]]
-name = "cmux-tui:relays"
-paths = ["cmux-tui/relays/**"]
-
-[[unit]]
-name = "cargo:cmux-tui/relays/cloudflare-do"
-paths = ["cmux-tui/relays/cloudflare-do/**"]
-tests = ["cargo test --manifest-path cmux-tui/relays/cloudflare-do/Cargo.toml"]
-
-[[unit]]
 name = "cmux-tui:rings"
 paths = ["cmux-tui/rings/**"]
 

@@ -24,7 +24,7 @@ import workflow_jobs  # noqa: E402
 
 GUARD = "[deterministic guard]"
 WORKFLOWS = ROOT / ".github" / "workflows"
-HEAVY = {"cloud-journey-pr.yml": ("journey", "seed"), "cloudflare-relay.yml": ("cloudflare-relay",),
+HEAVY = {"cloud-journey-pr.yml": ("journey", "seed"),
          "migrate-journey-pr.yml": ("migrate",)}
 POOL_ASK = """fromJSON('["cmux-linux","cmux-has-netem"]')"""  # the GCP pair runs no VMs (test_ci_netem_route_owned.py)
 BARE = re.compile(r"'cmux-fleet-linux-x64' }}|^cmux-fleet-linux-x64$")

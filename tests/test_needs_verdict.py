@@ -102,9 +102,6 @@ NOT_MERGE_GATES = {
     ("nightly.yml", "nightly-shipping-summary"): "an advisory report explaining publication evidence for one run attempt",
     ("stable-next.yml", "report"): "stable release report, not a merge gate",
     ("billing-nightly.yml", "alert"): "a nightly's issue, not a merge gate",
-    ("cloudflare-relay.yml", "deploy-staging"): "a deploy: the migration approval's result picks a flag, after the merge",
-    ("cloudflare-relay.yml", "deploy-production"): "a deploy: the migration approval's result picks a flag, after the "
-                                                   "merge",
     ("cmux-next-base-autofix.yml", "action-exports"): "a base autofix on push: the Linux result only says why the Mac "
                                                       "makes the exports",
     ("cmux-next-degenerate-lab.yml", "report"): "the merged LAB-FAIL status (steps.merge) decides; the run result only "
