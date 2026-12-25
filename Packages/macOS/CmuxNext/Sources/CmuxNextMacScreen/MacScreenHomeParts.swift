@@ -245,6 +245,8 @@ enum MacScreenHomeParts {
         }
         var views: [NSView] = [deviceIconWell(glyph, muted: offline), copy]
         if let trailing { views.append(trailing) }
+        // Start cmux on NAME says the name again: a long one is cut there first, so the row's own name stays readable.
+        if offline, let trailing { trailing.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true }
         let insets = offline ? NSEdgeInsets(top: 11, left: 16, bottom: 11, right: 16) : rowInsets
         let line = MacScreenStack.make(.horizontal, spacing: 12, alignment: .centerY, views)
         let body = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)

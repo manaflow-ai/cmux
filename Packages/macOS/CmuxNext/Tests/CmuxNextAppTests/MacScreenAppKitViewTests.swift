@@ -158,6 +158,28 @@ struct MacScreenAppKitViewTests {
         pages.tabClosed("home")
     }
 
+    /// The button says the Mac's name too: a long one is cut in the button, and the row's own name keeps its place.
+    @Test func aLongNameStaysReadableBesideStartCmux() throws {
+        let pages = makePages()
+        pages.prepare("home", record: MacScreenRecord(macID: nil), byPerson: true)
+        let tab = pages.makeView(for: "home")
+        let window = window(tab)
+        window.setContentSize(NSSize(width: 760, height: 620))
+        let home = try #require(views(under: tab).compactMap { $0 as? MacScreenHomeView }.first)
+        let long = "Conference Room Mac Studio (Third Floor, North Wing)"
+        home.build(MacScreenHomeSnapshot(devices: .list([
+            MacScreenHomeSnapshot.Device(id: viewDeviceID, name: long, isPhone: false, online: false, macScreenShared: true, access: MacScreenAccess(.full),
+                                         setup: .make(isMac: true, online: false, verbs: .all, run: nil)),
+        ]), sharingLook: .list, devicesLook: .offlineLines))
+        window.layoutIfNeeded()
+        let button = try #require(findView("macScreen.home.start.\(long)", under: home))
+        let name = try #require(findView("macScreen.home.name.\(long)", under: home))
+        #expect(button.frame.width <= 240 && name.frame.width >= 200, "button \(button.frame), name \(name.frame)")
+        #expect(home.convert(button.bounds, from: button).maxX <= home.bounds.maxX, "the button leaves the page")
+        pages.tabClosed("home")
+        window.close()
+    }
+
     /// A usable Mac says nothing about access: name, dot and the buttons.
     @Test func askAccessSaysNothing() throws {
         let pages = makePages()
