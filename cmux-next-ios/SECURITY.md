@@ -526,6 +526,15 @@ unchanged by T45, and so is hostd's check before every prompt. The Cloud mobile
 marker itself no longer holds a prompt to the Web's rules (#75573): on the VM,
 as on the Mac, acpmux serves the daemon's own socket as the Mac app.
 
+**Not served today:** the Mac app hands hostd no Cloud machines, so hostd refuses
+every `cloud-acpmux` channel. Before this route is served again:
+
+- The machine must check the chat's mode itself, at dispatch. hostd's check runs
+  before the prompt is sent, and the mode can change in between or while the
+  prompt waits in the queue.
+- Someone must decide whether the phone's Full access switch (Settings > Devices)
+  counts on a Cloud machine. Today nothing on this route reads it.
+
 `cloud-directory` asks the signed-in Mac app for a fresh snapshot of its
 authenticated owner CloudLinkSession objects. It returns only machine id, team
 id and display name. Socket paths, ownership markers and link tickets never
