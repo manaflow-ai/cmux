@@ -13,6 +13,7 @@
  * I/O priority, Claude first. It never writes, and it reads only root-owned store files. Between gaps it sleeps:
  * one `sleep` every PAGE_IN_TICK_S, no other work.
  */
+import { CHAT_ADAPTERS_DIR } from "./chat-adapters";
 import { CURRENT_BIN } from "./lock";
 
 export const PAGE_IN_UNIT = "cmux-page-in.service";
@@ -35,6 +36,12 @@ entry() { local f; f=$(readlink -f "$bin/$1" 2>/dev/null) || return 1; [ -e "$f"
 page_in() {
   local why=$1 t0 t1 d seen=" " n=0
   t0=$(date +%s%3N)
+  # The adapters a Cloud chat runs its agent with, first: the person who just started one waits for them.
+  for d in ${CHAT_ADAPTERS_DIR}/claude ${CHAT_ADAPTERS_DIR}/codex; do
+    [ -d "$d" ] || continue
+    find "$d" -type f -print0 2>/dev/null | xargs -0 -r cat > /dev/null 2>&1
+    n=$((n + 1))
+  done
   for b in ${PAGE_IN_BINS.join(" ")}; do
     d=$(entry "$b") || continue
     case "$seen" in *" $d "*) continue ;; esac

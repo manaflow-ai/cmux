@@ -158,6 +158,7 @@ import {
   type LayerName,
   type ListedSnapshot,
 } from "./layers";
+import { CHAT_ADAPTER_ATTEMPTS, chatAdapterInstallCommand, chatAdapters, chatAdaptersLinkCommand } from "./chat-adapters";
 import { PAGE_IN_SCRIPT, PAGE_IN_UNIT, pageInEnableCommand, pageInScript, pageInUnit } from "./page-in";
 import { HOST_CLI, HOST_CONFIG_PATH, HOST_UNIT, SELF_UPDATE_OFF, hostConfig, hostUnit } from "./host-agent";
 import {
@@ -1215,6 +1216,15 @@ async function prefillDepCaches(ctx: Ctx): Promise<void> {
   }
 }
 
+/** The programs that run Claude and Codex for a Cloud chat (chat-adapters.ts), so a first message downloads none. */
+async function installChatAdapters(ctx: Ctx): Promise<void> {
+  const { vm, L } = ctx;
+  for (const adapter of chatAdapters()) {
+    await stepAgain(L, vm, `chat-adapter-${adapter.agent}`, chatAdapterInstallCommand(adapter), CHAT_ADAPTER_ATTEMPTS, "nothing of it");
+  }
+  await L.step(vm, "chat-adapters-link", chatAdaptersLinkCommand());
+}
+
 /**
  * Role desktop in the image record (the platform's desktop capability): an --agent-tools image carries the
  * cmux-rd host. Recorded by bake() from the lock, so a layered bake whose agents layer came from cache records
@@ -1588,7 +1598,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
   const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", "installPageIn", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
-  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", "installChatAdapters", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
 
 /** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
@@ -1616,6 +1626,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     checkAgentToolsCmux: () => checkAgentToolsCmux(ctx),
     installGraduated: () => installGraduated(ctx),
     prefillDepCaches: () => prefillDepCaches(ctx),
+    installChatAdapters: () => installChatAdapters(ctx),
     installDevTree: () => installDevTree(ctx),
     installMachineHealth: () => installMachineHealth(ctx),
     installChiefHost: () => installChiefHost(ctx),
@@ -1651,6 +1662,7 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
     await installMachineHealth(ctx);
     await installGraduated(ctx);
     await prefillDepCaches(ctx);
+    await installChatAdapters(ctx);
     await L.step(vm, "agents-done", "rm -rf /tmp/cmux-dl && echo agents-layer-ok");
     return;
   }

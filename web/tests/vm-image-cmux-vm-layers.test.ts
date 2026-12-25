@@ -91,7 +91,7 @@ describe("layered bake keys", () => {
     expect(isBaseInput("web/scripts/cmux-vm-image/bake.ts")).toBe(true);
     const tree = baseInputTree(repoRoot);
     expect(tree).toContain("web/scripts/cmux-vm-image/bake.ts");
-    expect(tree).not.toContain("inputs.lock.json");
+    expect(tree).not.toContain("images/cmux-vm/inputs.lock.json");
   });
 
   test("an image script is an input only when the bake runs it; the smoke, GC and probes are not", () => {
@@ -362,6 +362,6 @@ describe("the system layer's recipe", () => {
   });
   test("a full bake still runs the whole recipe in order", () => {
     const plan = baseStepPlan({ ...flags, layered: false });
-    expect(plan.slice(-10)).toEqual(["installAgentTools", "checkAgentToolsCmux", "installGraduated", "prefillDepCaches", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]);
+    expect(plan.slice(-11)).toEqual(["installAgentTools", "checkAgentToolsCmux", "installGraduated", "prefillDepCaches", "installChatAdapters", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]);
   });
 });
