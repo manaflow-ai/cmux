@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51771839910",
+  "recorded_at": "2026-12-25T10:53:43Z",
+  "reason": "cmux-tui 5e737f195c31 changes the image's cmux-tui (pinned 6a49aa83b85b)",
+  "dry_run": false,
+  "cmux_tui": "5e737f195c31120e8c48307a2b1cfd8ece308771",
+  "fixes": [
+    {
+      "sha": "5e737f195c31120e8c48307a2b1cfd8ece308771",
+      "mergedAt": "2026-12-25T10:18:53Z",
+      "subject": "perf(cmux-automations): Gregorian/bitscan cron + pure-Rust UTC clock, O(1) Every catch-up, and O(N)/prefiltered store runs/find (#88860)"
+    },
+    {
+      "sha": "3505cea7d11169e0066f07439a64be147d1ddcc9",
+      "mergedAt": "2026-12-25T02:14:08-08:00",
+      "subject": "fix(acpmux): harden harness_memory opt-out, NODE_OPTIONS escapes/precedence, small-VM floor, and env wrappers (#88859)"
+    },
+    {
+      "sha": "23f39c18b64e0283483305067419090c97dd4382",
+      "mergedAt": "2026-12-25T10:13:04Z",
+      "subject": "acpmux: the sub-session send tests know a child is a fork of its caller (#88856)"
+    },
+    {
+      "sha": "1bf0d7f631405fab9df891a0490e604fbf5a44e7",
+      "mergedAt": "2026-12-25T10:10:48Z",
+      "subject": "perf(cmux-remote): replace 1 Hz relay registration poll with heartbeat sleep and OS resume wake (#88830)"
+    },
+    {
+      "sha": "3a8f902fd29ddc095dd25dd70f4e9d0847093698",
+      "mergedAt": "2026-12-25T02:07:50-08:00",
+      "subject": "fix(acpmux): a catalog notice no longer reads as \"acpmux is not running\" (#88795)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T10:53:43Z",
+    "snapshot_id": "sh-2cd5cd1106b34082b4e14f9d71b794e1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51771839910): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d3aac8ac699bfb862af8a5ab60b667ca3c1c1895",
+    "image": "cloud-native-auto-5e737f19-51771839910-1",
+    "revision": "ci-51771839910-1",
+    "at": "2026-12-25T10:53:43Z"
+  },
+  "rolled_back": false
+}
