@@ -13,7 +13,10 @@ extension WorkspaceContentView: PaneFirstPaintGated {
         let scaleChanged = pendingRevealTarget.flatMap { target in explicitBackingScale.map { abs($0 - target.scale) > 0.01 } } ?? false
         let firstFrame = WorkspaceFirstFrame(of: self)
         let childNeedsRedraw = firstFrame.hasChildMismatchOrPendingReveal(targetSize: targetSize)
-        return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
+        // Not while a person drags the window's edge: the size moves on with every step, so no page draws at it in time and
+        // the wait only ended at its limit, over half a second with the workspace before still on screen.
+        let resizing = window?.inLiveResize == true
+        return firstFrame.awaits(resized: !resizing && (sizeChanged || scaleChanged || childNeedsRedraw), prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
     }
 
     func whenFirstPainted(_ body: @escaping () -> Void) {
