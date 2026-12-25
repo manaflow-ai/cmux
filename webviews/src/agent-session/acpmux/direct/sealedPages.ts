@@ -20,8 +20,10 @@
 /// older. A record the daemon left out of the kept page because a newer one replaced it
 /// (superseded output) stays out: the newer one is above the cursor, so the pane holds it already.
 
-/// Total bytes kept, all chats.
-export const SEALED_PAGES_MAX_BYTES = 48 * 1024 * 1024;
+/// Total bytes kept, all chats (visible tab).
+export const SEALED_PAGES_MAX_BYTES = 16 * 1024 * 1024;
+/// Total bytes kept while a tab is hidden (active chat only).
+export const HIDDEN_SEALED_PAGES_MAX_BYTES = 4 * 1024 * 1024;
 /// A page larger than this is not kept (one huge page would push out many small ones).
 export const SEALED_PAGE_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -431,6 +433,22 @@ export class SealedPages {
       lastSeq: Math.max(now?.lastSeq ?? 0, reply.lastSeq),
       createdAt: createdAt ?? now?.createdAt,
     });
+  }
+
+  /// Trims cached sealed pages to at most `maxBytes`. When `keepChat` is given, pages belonging to
+  /// other chats are dropped first (used when a tab goes hidden in a shared CEF renderer).
+  trimTo(maxBytes: number, keepChat?: string): void {
+    if (keepChat !== undefined) {
+      for (const chat of this.byChat.keys()) {
+        if (chat !== keepChat) this.dropChat(chat);
+      }
+    }
+    // ends: each pass drops the oldest kept page until within maxBytes.
+    while (this.total > maxBytes) {
+      const oldest = this.kept.keys().next().value;
+      if (oldest === undefined) break;
+      this.drop(oldest);
+    }
   }
 
   private drop(key: string): void {

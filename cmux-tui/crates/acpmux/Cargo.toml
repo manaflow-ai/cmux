@@ -262,7 +262,7 @@ cmux-intent.workspace = true
 dirs = "6"
 # Read the containing app identity for DEV helper discovery and the app orphan exit
 # (src/daemon/app_orphan.rs).
-plist = "1.10"
+plist = { version = "1.10", default-features = false }
 # Production code only uses futures combinators/streams/sinks (not `futures::executor` or
 # `futures-macro` proc-macros like `select!`/`join!`); `[dev-dependencies]` enables
 # `executor` and `async-await` for unit tests (`block_on`, `poll!`).
