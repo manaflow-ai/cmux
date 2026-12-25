@@ -118,11 +118,25 @@ def pack_path(path: Path, app: Path, cache: Path | None = None) -> tuple[str, in
 def _collect_dir(directory: Path, candidates: list[Path]) -> None:
     if directory.is_symlink() or not directory.is_dir():
         return
-    for path in sorted(directory.rglob("*")):
-        if path.suffix not in PACKED_EXTENSIONS:
-            continue
-        if not path.is_symlink() and path.is_file():
-            candidates.append(path)
+    found: list[Path] = []
+    stack = [os.fspath(directory)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif name.endswith(PACKED_EXTENSIONS) and entry.is_file(follow_symlinks=False):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    candidates.extend(found)
 
 
 def pack_folder(app: Path, cache: Path | None = None) -> list[tuple[str, int, int]]:
