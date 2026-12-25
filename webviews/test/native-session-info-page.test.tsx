@@ -357,7 +357,7 @@ async function wakeFromCard() {
       };
     if (method === "cloudMachine.resume") {
       requested.push(params.id);
-      if (requested.length === 1) return wake.promise;
+      if (requested.length === 1) await wake.promise;
       stage = "ready";
     }
     return {};
@@ -401,6 +401,22 @@ test("an idle chat's machine card follows its own wake request through a failure
   await flushFrame();
   expect(row("machine-card")).toMatchObject({ trailing: "Failed", tone: "failed" });
 });
+
+for (const outcome of ["success", "refusal"]) {
+  test(`a listed wake in progress still follows the action's ${outcome}`, async () => {
+    const { wake, row, refresh } = await wakeFromCard();
+    await refresh("requesting");
+    await refresh("resuming");
+    expect(row("machine-card")?.trailing).toBe("Waking");
+    expect(row("machine-card-wake")).toBeUndefined();
+    await act(async () => {
+      if (outcome === "success") wake.resolve();
+      else wake.reject(new Error("wake refused"));
+    });
+    await flushFrame();
+    expect(row("machine-card")?.trailing).toBe(outcome === "success" ? "Awake" : "Failed");
+  });
+}
 
 test("a cached pause cannot offer another wake or let an old refusal undo a later success", async () => {
   const { wake, requested, row, refresh, studio } = await wakeFromCard();

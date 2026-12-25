@@ -98,9 +98,12 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
           /* @vite-ignore */ url
         )) as typeof import("../src/agent-session/acpmux/cloudMachines");
         let stage = "paused";
-        const wake = Promise.withResolvers<void>();
+        let wake: PromiseWithResolvers<void>;
         machines.routeCloudMachines(async (method) => {
-          if (method === "cloudMachine.resume") return wake.promise;
+          if (method === "cloudMachine.resume") {
+            wake = Promise.withResolvers<void>();
+            return wake.promise;
+          }
           return {
             signedIn: true,
             loaded: true,
@@ -111,6 +114,11 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
           };
         });
         return async (next: string) => {
+          if (next === "success") {
+            stage = "ready";
+            return wake.resolve();
+          }
+          if (next === "refusal") return wake.reject(new Error("wake refused"));
           stage = next;
           await machines.refreshCloudMachines();
           if (stage === "ready") wake.reject(new Error("late wake refusal"));
@@ -122,16 +130,26 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
       };
       await listed("paused", "Asleep");
       const wake = card.getByRole("button", { name: "Wake machine" });
-      await wake.click();
-      await editor.focus();
-      await page.keyboard.press("End");
-      await page.keyboard.press("Shift+ArrowLeft");
+      const startWake = async () => {
+        await wake.click();
+        await editor.focus();
+        await page.keyboard.press("End");
+        await page.keyboard.press("Shift+ArrowLeft");
+      };
+      await startWake();
       await listed("paused", "Waking");
       expect(await wake.count()).toBe(0);
       await listed("booting", "Waking");
       await listed("failed", "Failed");
       await listed("ready", "Awake");
       await checkDraft("unsent draf!");
+      for (const outcome of ["success", "refusal"]) {
+        await listed("paused", "Asleep");
+        await startWake();
+        await listed("requesting", "Waking");
+        await listed(outcome, outcome === "success" ? "Awake" : "Failed");
+        await checkDraft("unsent draf!");
+      }
       expect(pane.prompts).toHaveLength(0);
     } finally {
       await browser.close();

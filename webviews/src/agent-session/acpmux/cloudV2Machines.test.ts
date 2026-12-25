@@ -139,13 +139,19 @@ test("a slow list cannot put a machine back to sleep after a successful wake", a
   expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
 });
 
-for (const stages of [["ready"], ["ready", "paused"]]) {
-  test(`a late wake answer cannot replace a newer machine list after ${stages.join(" then ")}`, async () => {
+for (const [stages, reply, expected] of [
+  [["requesting", "resuming"], "ready", "ready"],
+  [["ready"], "booting", "ready"],
+  [["ready", "paused"], "ready", "paused"],
+  [["failed"], "ready", "failed"],
+  [["removed"], "ready", undefined],
+] as const) {
+  test(`a ${reply} wake reply after ${stages.join(" then ")} leaves the machine ${expected ?? "absent"}`, async () => {
     const first = Promise.withResolvers<unknown>();
     let stage = "paused";
     const p = page(undefined, {
       told: async (heard) => {
-        heard(meta([{ ...sleeper, stage }]));
+        heard(meta(stage === "removed" ? [] : [{ ...sleeper, stage }]));
       },
       ask: () => first.promise,
     });
@@ -155,10 +161,10 @@ for (const stages of [["ready"], ["ready", "paused"]]) {
       stage = next;
       await p.call("cloudMachine.list", { fresh: true });
     }
-    first.resolve({ _meta: meta([{ ...sleeper, stage: "booting" }]) });
+    first.resolve({ _meta: meta([{ ...sleeper, stage: reply }]) });
     await resume;
-    expect(cloudV2MachineById(sleeper.id)?.stage).toBe(stage);
-    expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe(stage);
+    expect(cloudV2MachineById(sleeper.id)?.stage).toBe(expected);
+    expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe(expected);
   });
 }
 
