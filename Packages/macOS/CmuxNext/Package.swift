@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 80bbe956fef318ffaac285f5cc44b2216fb3d63ed81328a19a486d17508fc8a4
+// app-ffi-pin-checksum: 0ff3685c94bbcb88aab0ceeabfce9632ada77f4e85e62739b20feb00b0c89287
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -2927,7 +2927,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 // the driver's rules: params, deadlines, tab place, frame tree (cmux-browser-rules)
                 "CCmuxAppFFI",
-                "CmuxNextBrowser",
+                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
             ],
@@ -2945,8 +2945,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextBrowserHost",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowser",
                 "CmuxNextBrowserAutomation",
+                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
             ],
@@ -2955,8 +2955,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextBrowserHostTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowser",
                 "CmuxNextBrowserAutomation",
+                "CmuxNextBrowserCore",
                 "CmuxNextBrowserHost",
                 "CmuxNextTestSupport",
                 "CmuxNextWakeups",

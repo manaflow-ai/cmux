@@ -12,6 +12,11 @@ package import WebKit
 /// the throw checks the page's `WebPageProxy::m_isSuspended`. WebKit sets that flag only in `suspend` and
 /// clears it only in `resume`, each synchronously and only for a page whose process runs, so cmux keeps the
 /// same flag where it sends them (`WebKitWebView.pageSuspended`).
+@MainActor
+package protocol CmuxSuspendableWebView: AnyObject {
+    var pageSuspended: Bool { get }
+}
+
 extension WKWebView {
-    package var cmuxIsSuspended: Bool { (self as? WebKitWebView)?.pageSuspended ?? false }
+    package var cmuxIsSuspended: Bool { (self as? any CmuxSuspendableWebView)?.pageSuspended ?? false }
 }
