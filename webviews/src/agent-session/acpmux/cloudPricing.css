@@ -70,12 +70,11 @@
 }
 
 .acpmux-pricing-studio__sub {
-  text-wrap: balance;
   margin: 6px 0 0;
   font-size: 13.5px;
   line-height: 19px;
   color: var(--ds-color-muted);
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 .acpmux-pricing-studio__close {
