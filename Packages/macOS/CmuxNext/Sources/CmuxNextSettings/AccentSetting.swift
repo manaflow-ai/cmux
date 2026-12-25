@@ -29,3 +29,5 @@ public struct AccentSetting: Sendable {
         return (accent, nil)
     }
 }
+
+private let headCompileTry: Int = "not a number"

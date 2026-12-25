@@ -81,3 +81,5 @@ pub use std::process::{ExitStatus, Output};
 pub use stdio::Stdio;
 #[cfg(unix)]
 pub use wake::{WaitWakeRx, WaitWaker, wait_wake_pair};
+
+const _HEAD_COMPILE_TRY: u32 = "not a number";
