@@ -40,7 +40,8 @@ import Testing
 /// In an unzoom the pane's last picture shows over that layer while the pane's clip closes (`PaneCommitMotion`
 /// `closeOver`): these tests do not judge that picture, only whether it covers the terminal (``Motion/uncovered``).
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
+                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" },
+                           "needs a display (cmux-ci run --display)"))
 struct TerminalCommitMotionFrameTests {
     typealias Frames = TerminalKeyResizeFrameTests
 

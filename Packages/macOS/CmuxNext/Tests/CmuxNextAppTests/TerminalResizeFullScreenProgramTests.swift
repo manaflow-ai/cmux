@@ -29,7 +29,8 @@ import Testing
 /// refresh (``nextRefresh(_:)``), and gives Ghostty the time it needs to draw each size (``Watch/frame(_:)``): the rule
 /// is what the presenter does with a frame Ghostty has drawn, not how fast this host draws one.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
+                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" },
+                           "needs a display (cmux-ci run --display)"))
 struct TerminalResizeFullScreenProgramTests {
     typealias Rig = TerminalKeyResizeFrameTests
     typealias Redraw = TerminalCommitMotionFrameTests.Redraw

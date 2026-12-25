@@ -29,7 +29,8 @@ import Testing
 /// other order). The row judges whichever order ran, by the same rule: a terminal that already shows a frame keeps it
 /// for its commit, so its picture has its layer's size then too. A failure's message says which order ran.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
+                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" },
+                           "needs a display (cmux-ci run --display)"))
 struct TerminalFirstPictureFitsItsLayerTests {
     typealias Frames = TerminalKeyResizeFrameTests
 

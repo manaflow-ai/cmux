@@ -23,7 +23,8 @@ import Testing
 /// p1 | p2 | p3 (``ReduceMotionPaneCloseFrameTests/ThreePanes``: terminals in the app's pane content, Reduce Motion on,
 /// the frames stepped by the test). Ctrl-Shift-L on p2 moves the divider between p2 and p3.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
+                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" },
+                           "needs a display (cmux-ci run --display)"))
 struct ReduceMotionKeyResizeGridTests {
     typealias Screen = ReduceMotionPaneCloseFrameTests.ThreePanes
 
