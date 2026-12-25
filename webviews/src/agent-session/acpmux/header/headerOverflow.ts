@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createSharedResizeObserver, hasDeliveredInitialResize } from "../../../ui/sharedResizeObserver";
 import { flushSync } from "react-dom";
 import { TAB_ROW_ACCESSORY } from "./tabRow";
 
@@ -175,10 +176,19 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
     // middle of a chat's first commit, before the transcript placed its rows (about 19 ms of an
     // attach, goal chat-attach-p95). The observer's first report, which observe() always sends,
     // comes after the browser's own layout of that frame, where these reads cost nothing extra.
-    const observer = new ResizeObserver(measure);
+    const alreadyDelivered = hasDeliveredInitialResize(header) && hasDeliveredInitialResize(row);
+    const observer = createSharedResizeObserver(measure);
     observer.observe(header);
     observer.observe(row);
+    let initFrame = 0;
+    if (alreadyDelivered && typeof requestAnimationFrame === "function") {
+      initFrame = requestAnimationFrame(() => {
+        initFrame = 0;
+        measure();
+      });
+    }
     return () => {
+      if (initFrame) cancelAnimationFrame(initFrame);
       observer.disconnect();
       unshrink();
     };

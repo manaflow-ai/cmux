@@ -152,3 +152,87 @@ test("typing the query a letter at a time stays on the first match (search start
   expect(find.getState().matches).toHaveLength(3);
   expect(find.getState().active).toBe(0);
 });
+
+test("refresh on document edits updates matches without moving selection/scroll (reveal=false)", () => {
+  const lines = ["foo one", "foo two", "editing here"];
+  const calls: Array<{ matches: number; active: number; reveal: boolean | undefined }> = [];
+  const find = new EditorFind();
+  find.attach({
+    findMatches(query) {
+      const out: FindRange[] = [];
+      lines.forEach((line, i) => {
+        for (let at = line.indexOf(query); at >= 0; at = line.indexOf(query, at + 1)) {
+          out.push({
+            startLineNumber: i + 1,
+            startColumn: at + 1,
+            endLineNumber: i + 1,
+            endColumn: at + 1 + query.length,
+          });
+        }
+      });
+      return out;
+    },
+    caret: () => ({ lineNumber: 1, column: 1 }),
+    selectedText: () => "",
+    show(matches, active, reveal) {
+      calls.push({ matches: matches.length, active, reveal });
+    },
+    focus: () => undefined,
+  });
+
+  find.show("foo");
+  expect(calls.at(-1)).toEqual({ matches: 2, active: 0, reveal: true });
+
+  // Simulate user typing on line 3 while Find pill remains open: refresh must pass reveal=false.
+  lines[2] = "editing here c";
+  find.refresh();
+  expect(calls.at(-1)).toEqual({ matches: 2, active: 0, reveal: false });
+
+  // Explicit Next still reveals the active match.
+  find.next();
+  expect(calls.at(-1)).toEqual({ matches: 2, active: 1, reveal: undefined });
+});
+
+test("re-entrant refresh during replace() is suppressed so replace searches once", () => {
+  const lines = ["foo a", "foo b"];
+  let showCalls = 0;
+  const find = new EditorFind();
+  find.attach({
+    findMatches(query) {
+      const out: FindRange[] = [];
+      lines.forEach((line, i) => {
+        for (let at = line.indexOf(query); at >= 0; at = line.indexOf(query, at + 1)) {
+          out.push({
+            startLineNumber: i + 1,
+            startColumn: at + 1,
+            endLineNumber: i + 1,
+            endColumn: at + 1 + query.length,
+          });
+        }
+      });
+      return out;
+    },
+    caret: () => ({ lineNumber: 1, column: 1 }),
+    selectedText: () => "",
+    show() {
+      showCalls += 1;
+    },
+    focus: () => undefined,
+    replace(ranges, text) {
+      for (const r of ranges) {
+        const line = lines[r.startLineNumber - 1]!;
+        lines[r.startLineNumber - 1] = line.slice(0, r.startColumn - 1) + text + line.slice(r.endColumn - 1);
+      }
+      // Monaco fires onDidChangeModelContent synchronously inside executeEdits -> find.refresh().
+      find.refresh();
+    },
+  });
+
+  find.showReplace("foo");
+  find.setReplacement("bar");
+  showCalls = 0;
+  find.replace();
+  expect(showCalls).toBe(1);
+  expect(lines).toEqual(["bar a", "foo b"]);
+  expect(find.getState().matches).toHaveLength(1);
+});

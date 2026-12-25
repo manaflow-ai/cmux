@@ -78,8 +78,7 @@ export function cardTitleMid(root: HTMLElement): number {
 
 export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client: PageClient | null): void {
   routeChipHost(client);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
+  let strings = createStrings(table);
   document.documentElement.dataset.surface = kind;
   // The sidebar draws the Updated card's glass natively under this page (SidebarUpdatedCardHost):
   // the lens draws no wallpaper copy over it, not even around a tooltip's glass.
@@ -244,6 +243,12 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     reported = key;
     call(SurfaceOps.size, { height, width });
   };
+  root.ownerDocument?.defaultView?.addEventListener("languagechange", () => {
+    const next = createStrings(table);
+    if (next.language === strings.language) return;
+    strings = next;
+    if (latest !== null) render(latest);
+  });
   const observed = new Map<Element, () => void>();
   const observeEl = (el: Element) => {
     if (!observed.has(el)) observed.set(el, observeElementResize(el, report));

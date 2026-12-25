@@ -158,6 +158,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.egress.failed",
     "cloud.egress.org_invalid",
     "cloud.egress.read",
+    "cloud.entitlement.no_stack_user",
+    "cloud.entitlement.paid_read_unavailable",
     "cloud.entitlement.profile_heal_failed",
     "cloud.entitlement.read_failed",
     "cloud.flight_join.long",
@@ -275,8 +277,11 @@ PLATFORM_MSGS = frozenset({
     "machines.sweep.intent_refused",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
     "cloud.v2.create_refused",
+    "cloud.v2.idle_pause",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
+    "cloud.v2.woken_not_told",
+    "cloud.v2.woken_unknown",
     "cloud.verify.slow",
     "cloud.wake_echo.note_failed",
     "cloud.wake_served.note_failed",
@@ -1004,7 +1009,12 @@ def bind_probe(p):
 
 # cloud.idle.kept's reasons (IdleKept.ts idleKept, first match); anything else prints as "other".
 IDLE_KEPT_WHY = frozenset({"not_allowed", "changing", "no_report", "no_activity", "held", "sessions", "workload",
-                           "no_turns", "recent"})
+                           "no_turns", "recent", "owner_clock"})
+# With `owner_clock` (a Cloud chat's machine, paused only by its chat's own clock), what that clock last said keeps it
+# (AwakeWhy.ts AWAKE_REASONS): `turn` is a chat at work, an empty list is no word lately.
+IDLE_KEPT_CLOCK = frozenset("turn owner_window recent_activity standby state state_check changed woke rate_limited "
+                            "refused pause_failed sessions workload keep_warm person update rewoken not_allowed "
+                            "changing warm exec recent".split())
 # cmux#54889: every image since cmux#50074 (2026-11-22) installs cmux-chief-update.timer disabled, and the guest's
 # workload reader counted it as the person's work, so a machine whose only workload was that timer never paused idle.
 CHIEF_UPDATE_TIMERS = frozenset({"systemd:cmux-chief-update.timer", "cmux-chief-update.timer"})
@@ -1027,7 +1037,7 @@ KNOWN_WORKLOAD_NAMES = frozenset({
     "fwupd", "fwupdmgr", "update-notifier", "ubuntu-advantag", "landscape-sysi", "motd-news", "man-db",
 })
 # cloud.idle.kept `recent`'s `active_at` (IdleKept.ts: the newest idle-clock time) and its age, in coarse bands.
-IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power"})
+IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power", "update"})
 ACTIVE_BANDS = ((60, "lt1m"), (300, "1m-5m"), (900, "5m-15m"), (3600, "15m-1h"))
 
 
@@ -1169,6 +1179,8 @@ def idle_kept(j):
             known = sorted({n for n in procs if isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES})[:8]
             out["names"] = known
             out["names_other"] = sum(1 for n in procs if not (isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES))
+    if why == "owner_clock" and isinstance(j.get("clock"), list):
+        out["clock"] = [c if isinstance(c, str) and c in IDLE_KEPT_CLOCK else "other" for c in j["clock"][:4]]
     if why == "recent":
         at = j.get("active_at")
         if isinstance(at, str) and at in IDLE_ACTIVE_AT:
@@ -1636,9 +1648,10 @@ def machine_event(j):
 # move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
 # and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
 CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
-                        "cv2.idle.error", "cv2.before_session"})
-CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s")
-CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature")
+                        "cv2.idle.error", "cv2.before_session", "cv2.wake.left"})
+# cv2.wake.left (wakeLeft.ts): a wake or a pause that a restart of the chat's controller cut off, its state and age.
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s", "age_s")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature", "state")
 CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
 CV2_WHY_MAX = 8
 
@@ -1664,6 +1677,9 @@ def cv2_event(j):
         v = base.typed(TOKEN, j.get(k))
         if v is not None:
             out[k] = v
+    # cv2.idle.paused of a machine a packet had woken, which the chat's own clock paused again (cmux-platform#4728).
+    if j.get("woken") is True:
+        out["woken"] = True
     why = j.get("why")
     if isinstance(why, str):
         words = [base.typed(TOKEN, w) for w in why.split(",")[:CV2_WHY_MAX]]
@@ -2175,6 +2191,7 @@ def window_totals(events, needles):
     cpu = {}
     shapes = {}
     machines = {}
+    teams = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -2194,6 +2211,8 @@ def window_totals(events, needles):
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
             if isinstance(log.get("machine"), str):
                 machines.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["machine"])
+            elif isinstance(log.get("team"), str):
+                teams.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["team"])
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
         spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
@@ -2221,6 +2240,11 @@ def window_totals(events, needles):
     distinct = [r for r in distinct if base.matches(r, needles)]
     if distinct:
         head["distinct_machines"] = distinct[:MAX_ROWS]
+    # The same for a line that names a team and no machine (a plan read): how many teams, never which.
+    distinct = [{"log": json.loads(k), "teams": len(v)} for k, v in sorted(teams.items())]
+    distinct = [r for r in distinct if base.matches(r, needles)]
+    if distinct:
+        head["distinct_teams"] = distinct[:MAX_ROWS]
     return head, rows[:MAX_ROWS]
 
 
@@ -2240,7 +2264,7 @@ def window_needle(needles):
         return None
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in FORUM_ROWS):
+            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2259,10 +2283,27 @@ COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5
 
 
+# Routes a count may ask for by name. A window leaves out the route of every call that worked (their number would hide
+# the refusals), so "does anyone still call this route" had no answer. Fixed route shapes only, never a caller's text.
+COUNT_ROUTES = frozenset({"/v1/homes"})
+
+
+def route_call(e, route):
+    """One http.request line of exactly this route as its method and status, or None for any other line."""
+    j = base.console_line(e)
+    if not isinstance(j, dict) or j.get("msg") != "http.request" or j.get("route") != route:
+        return None
+    method, status = j.get("method"), j.get("status")
+    known = isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599
+    return {"msg": "http.request", "route": route, "method": method if method in base.METHODS else "OTHER",
+            "http": str(status) if known else "unknown"}
+
+
 def count_needle_ok(needle):
-    """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
-    return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS or needle == INCLUDED_PAID)
+    """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
+    return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
+            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
+            or needle == INCLUDED_PAID)
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
@@ -2302,9 +2343,9 @@ def count_key(log):
 
 def count_totals(by_needle, days):
     """(header, rows): each needle's events by UTC day and fixed fields, ids and times dropped, ints summed."""
-    rows, per_needle = {}, {}
+    rows, per_needle, distinct = {}, {}, {}
     for needle, (events, reads, cut) in by_needle.items():
-        seen, kept, other = set(), 0, 0
+        seen, kept, other, teams = set(), 0, 0, set()
         for e in events:
             # Adjacent chunks may both return an event on their shared edge: count it once.
             eid = base.dig(e, "$metadata", "id")
@@ -2313,12 +2354,14 @@ def count_totals(by_needle, days):
                     continue
                 seen.add(eid)
             rec = line(e)
-            log = rec.get("log") or {}
-            if needle not in (log.get("msg"), log.get("event")):
+            log = (route_call(e, needle) if needle in COUNT_ROUTES else rec.get("log")) or {}
+            if needle not in (log.get("msg"), log.get("event"), log.get("route")):
                 # The needle matched another line's text (a longer msg that contains it): not this msg's event.
                 other += 1
                 continue
             kept += 1
+            if isinstance(log.get("team"), str):
+                teams.add(log["team"])
             day = (datetime.datetime.fromtimestamp(rec["_ts"] / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")
                    if rec.get("_ts") else "?")
             fields, sums = count_key(log)
@@ -2328,6 +2371,9 @@ def count_totals(by_needle, days):
             for s, v in sums.items():
                 row["sums"][s] = row["sums"].get(s, 0) + v
         per_needle[needle] = {"events": kept, "other_text": other, "reads": reads, "chunks_cut": cut}
+        if teams:
+            # How many different teams the needle's lines name over the whole count: the number only.
+            distinct[needle] = len(teams)
     out = [{**json.loads(k), "n": r["n"], **({"sums": r["sums"]} if r["sums"] else {})}
            for k, r in sorted(rows.items())]
     by_day = {}
@@ -2335,7 +2381,7 @@ def count_totals(by_needle, days):
         day = by_day.setdefault(r["needle"], {})
         day[r["day"]] = day.get(r["day"], 0) + r["n"]
     head = {"days": days, "per_needle": per_needle, "by_day": by_day, "kept_any": bool(out),
-            "rows_cut": len(out) > MAX_ROWS}
+            "rows_cut": len(out) > MAX_ROWS, **({"distinct_teams": distinct} if distinct else {})}
     return head, out[:MAX_ROWS]
 
 
@@ -2495,12 +2541,18 @@ def query(token, service, frm, to, offset=None, needle=None):
         data=json.dumps(body).encode(), method="POST",
         headers={"authorization": f"Bearer {token}", "content-type": "application/json",
                  "user-agent": "cmux-platform-prod-logs/1"})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        # The refusal body is not printed: only the status.
-        sys.exit(f"telemetry query refused: HTTP {e.code}")
+    # A 7-day count is dozens of queries in a row and ran into the API's rate limit after 18 s (cmux run 51826429397):
+    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time.
+    for wait in (15, 30, 60, 60, 60, None):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or wait is None:
+                # The refusal body is not printed: only the status.
+                sys.exit(f"telemetry query refused: HTTP {e.code}")
+            said = (e.headers.get("retry-after") or "").strip()
+            time.sleep(min(int(said), 300) if said.isdigit() else wait)
 
 
 def fetch(token, service, frm, to, needle):
