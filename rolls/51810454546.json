@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51810454546",
+  "recorded_at": "2026-12-25T16:07:59Z",
+  "reason": "cmux-tui d30c2b703fdb changes the image's cmux-tui (pinned 1e54f639b58b)",
+  "dry_run": false,
+  "cmux_tui": "d30c2b703fdb89540b5f416cb51bea29c3978a60",
+  "fixes": [
+    {
+      "sha": "1b2529e64ae5ad39f88f891a93c43d852b68823b",
+      "mergedAt": "2026-12-25T07:10:45-08:00",
+      "subject": "perf(rust): replace remaining Vec::remove(0) queues with VecDeque across workspace crates (#88514)"
+    },
+    {
+      "sha": "17a17b534e6abaee59220c710370c64ea15e5694",
+      "mergedAt": "2026-12-25T15:08:25Z",
+      "subject": "perf(cmux-encode): 2-row i420_to_bgrx, zero-alloc SWAR annexb_nals/h264_is_idr & panic-free u16 bgrx_rect_to_i420 (#89018)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T16:07:59Z",
+    "snapshot_id": "sh-b18e65090d644738912d47c39d51e83b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51810454546): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d15249b53e559d3f14cf9f7ca45db6b5a44cf8a2",
+    "image": "cloud-native-auto-d30c2b70-51810454546-1",
+    "revision": "ci-51810454546-1",
+    "at": "2026-12-25T16:07:59Z"
+  },
+  "rolled_back": false
+}
