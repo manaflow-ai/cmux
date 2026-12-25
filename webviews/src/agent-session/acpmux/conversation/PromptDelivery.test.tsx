@@ -213,10 +213,14 @@ test("a prompt too large to send names its largest attachment in one line, and i
 });
 
 test("a message to a chat that runs in Cloud says where it is, with no thread id and no command", () => {
-  for (const reason of ["chat.in_cloud", "chat.moving_to_cloud"]) {
-    const error = Object.assign(new Error("chat.in_cloud: in thread th_1; `cmux chat move s --on local`"), { reason });
-    const said = failedSendText(error, false);
-    expect(said).toContain("Cloud");
-    expect(said).not.toMatch(/th_1|cmux chat|chat\.|_/);
-  }
+  const said = (reason: string) =>
+    failedSendText(
+      Object.assign(new Error("chat.in_cloud: in thread th_1; `cmux chat move s --on local`"), { reason }),
+      false,
+    );
+  // The words the gallery's `failed-in-cloud` draws.
+  expect(said("chat.in_cloud")).toBe(
+    "Not sent: This chat runs in Cloud now. Go on in its Cloud chat, or bring it back from there.",
+  );
+  expect(said("chat.moving_to_cloud")).toBe("Not sent: This chat is moving to Cloud. Try again in a moment.");
 });

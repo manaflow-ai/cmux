@@ -1,7 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 // The transcript's row kinds and states (conversation/*, App.tsx VirtualTranscript), each as the
 // snapshot the pane bridge would deliver. src/gallery/format.ts describes the format.
-import { failedSendText } from "../sendFailure";
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import { SUBAGENTS } from "../subagents/subagentFold";
@@ -3342,14 +3341,19 @@ export default agentPaneEntry({
     },
     ...promptPendingLooks(),
     "failed-in-cloud": {
-      note: "A message to the copy here of a chat that runs in Cloud, and one sent while it moved there: where it is and what to do, without acpmux's thread id and command.",
+      note: "A message sent while its chat moved to Cloud, and one to the copy here once it runs there: where it is and what to do (PromptDelivery.test.tsx pins the words).",
       snapshot: chat([
         user(prompt, 6),
         assistant("Added retries with backoff.", 5.5),
         summary(5.5, { status: "completed" }),
-        ...["chat.moving_to_cloud", "chat.in_cloud"].map((reason, at) => {
-          const error = failedSendText({ reason, message: `${reason}: acpmux's words for its CLI` }, false);
-          return user(at ? "Then open a PR" : "Add a test for the backoff", 3 - at, {
+        ...[
+          ["chat.moving_to_cloud", "Not sent: This chat is moving to Cloud. Try again in a moment."],
+          [
+            "chat.in_cloud",
+            "Not sent: This chat runs in Cloud now. Go on in its Cloud chat, or bring it back from there.",
+          ],
+        ].map(([reason, error], at) =>
+          user(at ? "Then open a PR" : "Add a test for the backoff", 3 - at, {
             failed: true,
             error,
             delivery: {
@@ -3362,8 +3366,8 @@ export default agentPaneEntry({
               reason,
               error,
             },
-          });
-        }),
+          }),
+        ),
       ]),
     },
     "failed-sends-grouped": {
