@@ -158,6 +158,122 @@
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
     },
+    "cloud::link::Server": {
+      "swift": "HomeRules.CloudLinkServer",
+      "access": "internal"
+    },
+    "cloud::link::Link": {
+      "swift": "HomeRules.CloudLinkWire",
+      "access": "internal"
+    },
+    "cloud::link::SelfHostInfo": {
+      "swift": "HomeRules.CloudLinkSelfHostInfo",
+      "access": "internal"
+    },
+    "cloud::link::Outcome": {
+      "swift": "HomeRules.CloudLinkOutcome",
+      "access": "internal"
+    },
+    "cloud::link::Identity": {
+      "swift": "HomeRules.CloudLinkIdentity",
+      "access": "internal"
+    },
+    "cloud::link::Commands": {
+      "swift": "HomeRules.CloudLinkCommands",
+      "access": "internal"
+    },
+    "cloud::link::Cooldown": {
+      "swift": "HomeRules.CloudLinkCooldown",
+      "access": "internal"
+    },
+    "cloud::link::State": {
+      "swift": "HomeRules.CloudLinkState",
+      "access": "internal",
+      "fields": {
+        "retry_delay_ms": {
+          "type": "UInt64?"
+        },
+        "cooldown": {
+          "type": "HomeRules.CloudLinkCooldown?"
+        }
+      }
+    },
+    "cloud::link::Event": {
+      "swift": "HomeRules.CloudLinkEvent",
+      "access": "internal"
+    },
+    "cloud::link::Effect": {
+      "swift": "HomeRules.CloudLinkEffect",
+      "access": "internal"
+    },
+    "cloud::link::StepRequest": {
+      "swift": "HomeRules.CloudLinkStepRequest",
+      "access": "internal"
+    },
+    "cloud::link::StepReply": {
+      "swift": "HomeRules.CloudLinkStepReply",
+      "access": "internal"
+    },
+    "cloud::lease::ClaimsRequest": {
+      "swift": "HomeRules.CloudJWTClaimsRequest",
+      "access": "internal"
+    },
+    "cloud::lease::ClaimsReply": {
+      "swift": "HomeRules.CloudJWTClaimsReply",
+      "access": "internal"
+    },
+    "cloud::lease::CheckRequest": {
+      "swift": "HomeRules.CloudLeaseCheckRequest",
+      "access": "internal"
+    },
+    "cloud::lease::CheckReply": {
+      "swift": "HomeRules.CloudLeaseCheckReply",
+      "access": "internal"
+    },
+    "cloud::gh_lease::Claims": {
+      "swift": "HomeRules.GhLeaseClaims",
+      "access": "internal"
+    },
+    "cloud::gh_lease::TeamRequest": {
+      "swift": "HomeRules.GhLeaseTeamRequest",
+      "access": "internal"
+    },
+    "cloud::gh_lease::TokenRequest": {
+      "swift": "HomeRules.GhLeaseTokenRequest",
+      "access": "internal"
+    },
+    "cloud::gh_lease::AccountRequest": {
+      "swift": "HomeRules.GhLeaseAccountRequest",
+      "access": "internal"
+    },
+    "cloud::gh_lease::TimingRequest": {
+      "swift": "HomeRules.GhLeaseTimingRequest",
+      "access": "internal"
+    },
+    "cloud::gh_lease::TeamReply": {
+      "swift": "HomeRules.GhLeaseTeamReply",
+      "access": "internal"
+    },
+    "cloud::gh_lease::ServesReply": {
+      "swift": "HomeRules.GhLeaseServesReply",
+      "access": "internal"
+    },
+    "cloud::gh_lease::FitsReply": {
+      "swift": "HomeRules.GhLeaseFitsReply",
+      "access": "internal"
+    },
+    "cloud::gh_lease::ExpiresReply": {
+      "swift": "HomeRules.GhLeaseExpiresReply",
+      "access": "internal"
+    },
+    "cloud::gh_lease::AccountReply": {
+      "swift": "HomeRules.GhLeaseAccountReply",
+      "access": "internal"
+    },
+    "cloud::gh_lease::TimingReply": {
+      "swift": "HomeRules.GhLeaseTimingReply",
+      "access": "internal"
+    },
     "cloud::edit_echo::Hold": {
       "swift": "HomeRules.EchoHold",
       "access": "internal"
