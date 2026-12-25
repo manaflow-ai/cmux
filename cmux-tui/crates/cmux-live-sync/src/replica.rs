@@ -7,20 +7,26 @@
 //! one appears when a file under it is written. Absent is `None`.
 //!
 //! Compare-and-swap: a write lands in a temporary file beside the path, then the path is checked
-//! against the hash the round expected and only then renamed over it. A file someone saved in
-//! between is never overwritten: the write answers [`Outcome::Changed`] with what is there now
-//! and the next round decides again with it. The window left is between that check and the
-//! rename (microseconds), the same one an editor's own atomic save has.
+//! against the hash the round expected and only then the two change names, so the file that was
+//! there is still at hand and is looked at once more (`put`). A file someone saved in between goes
+//! back to its path: the write answers [`Outcome::Changed`] with what is there now and the next
+//! round decides again with it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use sha2::{Digest as _, Sha256};
+
+mod put;
+#[cfg(test)]
+mod put_tests;
+
+use put::{Gap, gap, tmp_beside};
 
 /// A file's state: see the module docs.
 pub type Hash = String;
@@ -646,10 +652,9 @@ impl Replica {
         }
         let abs = self.abs(rel);
         let parent = abs.parent().unwrap_or(&self.root).to_path_buf();
-        let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("f");
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = parent.join(format!("{TMP_MARK}{}-{seq}-{name}", process_id()));
+        let tmp = tmp_beside(&abs);
         let is_link = hash.starts_with("l:");
+        debug_assert_eq!(hash, hash_of(bytes, is_link, hash.ends_with("+x")), "{rel}: other bytes");
         // Write directly into `parent` and only call `create_dir_all` when the folder does not
         // exist yet, eliminating parent-stat walks on writes into existing directories.
         let stage = |tmp_path: &Path| -> io::Result<()> {
@@ -686,14 +691,13 @@ impl Replica {
             let _ = fs::remove_file(&tmp);
             return Ok(Outcome::Changed(now));
         }
-        if let Err(e) = fs::rename(&tmp, &abs) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
+        gap(Gap::Checked, &abs);
+        let staged = fs::symlink_metadata(&tmp).map(|m| Stat::of(&m))?;
+        if !self.put(&tmp, &abs, expect, hash)? {
+            return Ok(self.changed(rel));
         }
-        if let Ok(meta) = fs::symlink_metadata(&abs) {
-            self.index
-                .insert(rel.to_owned(), Entry { stat: Stat::of(&meta), hash: hash.to_owned() });
-        }
+        let stat = Self::landed_stat(&abs, staged);
+        self.index.insert(rel.to_owned(), Entry { stat, hash: hash.to_owned() });
         Ok(Outcome::Done)
     }
 
@@ -711,10 +715,11 @@ impl Replica {
             return if now.is_none() { Outcome::Done } else { Outcome::Changed(now) };
         }
         let abs = self.abs(rel);
-        if let Err(e) = fs::remove_file(&abs)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            return Outcome::Failed(first_line(&e.to_string()));
+        gap(Gap::Checked, &abs);
+        match self.remove(&abs, expect) {
+            Ok(true) => {}
+            Ok(false) => return self.changed(rel),
+            Err(e) => return Outcome::Failed(first_line(&e.to_string())),
         }
         self.index.remove(rel);
         let mut dir = abs.parent().map(Path::to_path_buf);
@@ -725,6 +730,15 @@ impl Replica {
             dir = d.parent().map(Path::to_path_buf);
         }
         Outcome::Done
+    }
+
+    /// The answer for a path that did not hold what the round expected: what it holds now.
+    fn changed(&mut self, rel: &str) -> Outcome {
+        match self.sync_index(rel) {
+            Now::Present(e) => Outcome::Changed(Some(e.hash)),
+            Now::Absent => Outcome::Changed(None),
+            Now::Unknown(why) => Outcome::Failed(why),
+        }
     }
 }
 
@@ -768,6 +782,11 @@ fn format_digest(bytes: &[u8], symlink: bool, exec: bool) -> Hash {
         s.push_str("+x");
     }
     s
+}
+
+/// A symlink to `target` at `at`, which must be free.
+pub(crate) fn link_to(target: &std::ffi::OsStr, at: &Path) -> io::Result<()> {
+    plat::symlink(target, at)
 }
 
 pub fn first_line(s: &str) -> String {

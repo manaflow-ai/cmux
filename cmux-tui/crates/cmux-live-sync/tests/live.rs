@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cmux_live_sync::{Event, Follower, Leader};
+use cmux_live_sync::replica::TMP_MARK;
+use cmux_live_sync::{Event, Follower, Leader, names};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 const CONFLICT: &str = ".cmux-sync-conflict";
@@ -335,6 +336,28 @@ fn live_sync_conflict_keeps_both_copies_and_says_so_once() {
     );
 }
 
+/// A save that a write on either side had to keep beside its path arrives on the other side and is
+/// reported once, whichever side it was.
+#[test]
+fn live_sync_reports_a_copy_either_side_kept() {
+    let mut p = Pair::new();
+    put(&p.mac, "on-mac", "mac\n");
+    put(&p.vm, "on-vm", "vm\n");
+    p.converge(Duration::from_secs(5));
+    put(&p.mac, &format!("on-mac{CONFLICT}"), "kept on the Mac\n");
+    put(&p.vm, &format!("on-vm{CONFLICT}-2"), "kept on the VM\n");
+    put(&p.mac, &format!("nobody's{CONFLICT}"), "a name alone is no conflict\n");
+    let all = p.converge(Duration::from_secs(5));
+    assert_eq!(all[&format!("on-mac{CONFLICT}")], b"kept on the Mac\n");
+    put(&p.mac, &format!("on-mac{CONFLICT}"), "edited, still the same copy\n");
+    p.converge(Duration::from_secs(5));
+    p.drain();
+    let mut c = p.conflicts();
+    c.sort();
+    let kept = |path: &str, n: &str| (path.to_owned(), format!("{path}{CONFLICT}{n}"));
+    assert_eq!(c, [kept("on-mac", ""), kept("on-vm", "-2")]);
+}
+
 #[test]
 fn live_sync_edit_beats_delete() {
     let mut p = Pair::new();
@@ -352,9 +375,32 @@ fn live_sync_edit_beats_delete() {
     assert_eq!(all["b"], b"mac kept\n");
 }
 
+/// Saves as an editor does, a new file taking the path's name in one step, and returns what it took
+/// the place of. Read first and written after, the other side's edit could arrive in between, and the
+/// writer itself would destroy it unseen.
+fn save_over(root: &Path, rel: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    let to = root.join(rel);
+    let new = to.with_file_name(format!("{TMP_MARK}the-writer"));
+    loop {
+        // The sync removes a folder a delete left empty, so it can go at any step here.
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        if fs::write(&new, bytes).is_err() {
+            continue;
+        }
+        if names::swap(&new, &to).is_ok() {
+            let old = fs::read(&new).unwrap();
+            fs::remove_file(&new).unwrap();
+            return Some(old);
+        }
+        if names::place(&new, &to).is_ok() {
+            return None;
+        }
+    }
+}
+
 /// Both sides write the same files at once. An edit is lost when it is in no file at the end
-/// and the other side never saw it before writing over it (each writer records what it found at
-/// the path before each write: a user overwriting what they saw is not a loss).
+/// and the other side never saw it before writing over it (each writer records what each of its
+/// saves took the place of: a user overwriting what they saw is not a loss).
 #[test]
 fn live_sync_concurrent_edits_lose_nothing() {
     let mut p = Pair::new();
@@ -369,11 +415,8 @@ fn live_sync_concurrent_edits_lose_nothing() {
                 let mut saw: std::collections::BTreeSet<Vec<u8>> = Default::default();
                 for n in 0..400 {
                     let path = &paths[rng.below(paths.len() as u64) as usize];
-                    if let Ok(now) = fs::read(root.join(path)) {
-                        saw.insert(now);
-                    }
                     let body = format!("{side} {path} {n}\n").into_bytes();
-                    put(&root, path, &body);
+                    saw.extend(save_over(&root, path, &body));
                     mine.insert(path.clone(), body);
                     if n % 7 == 0 {
                         thread::sleep(Duration::from_millis(rng.below(15)));
