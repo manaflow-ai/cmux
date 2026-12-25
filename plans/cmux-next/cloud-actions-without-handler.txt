@@ -47,7 +47,6 @@ cloudNewTerminal
 cloudOpenBrowser
 cloudOpenDesktop
 cloudOpenMachine
-cloudPauseMachine
 cloudPortClose
 cloudPortForward
 cloudPortList
@@ -58,7 +57,6 @@ cloudProvisionAPI
 cloudPublicationList
 cloudRenameMachine
 cloudResizeMachine
-cloudResumeMachine
 cloudSSH
 cloudSetIdlePause
 cloudSetNetworkAccess
