@@ -344,7 +344,7 @@ extension AppOnboardingServices {
             }
             do {
                 let name = SidebarGroup.named(group.classic.name)
-                let id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color, index: .max).id
+                let id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color, index: Int(Int32.max)).id
                 try await client.record(.group(classic: group.classic.id, next: id))
                 made[group.classic.id] = WorkspaceGroupID(rawValue: id)
                 try await connection.state.restoreGroupLook(id, collapsed: group.classic.collapsed,

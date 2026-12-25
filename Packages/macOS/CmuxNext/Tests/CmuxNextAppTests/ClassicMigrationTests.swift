@@ -297,13 +297,14 @@ struct ClassicMigrationTests {
             windows[0]["tabManager"] = tabs
             json["windows"] = [windows[0]]
         }
-        _ = try await launch(mac) { services in
+        let tree = try await launch(mac) { services in
             await services.placementsSettled()
             let store = services.daemon.store
             let window = try #require(services.windows.active?.state.id)
             let names = services.sidebarRows(window: window).compactMap { store.workspace(id: $0)?.name }
             #expect(names.filter(expected.contains) == expected, "\(names)")
         }
+        #expect(tree.groups["in one"] == "Backend" && tree.groups["in two"] == "Second", "\(tree.groups)")
     }
 
     /// A person who already set NEXT up by hand (classic's workspaces never came over, so they made their own) still
@@ -338,7 +339,7 @@ struct ClassicMigrationTests {
             if let mine { order = services.sidebarRows(window: mine.id) }
         }
         for name in Self.classicNames + ["mine one", "mine two"] { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
-        #expect(tree.pinned.contains("pinned one"), "\(tree.pinned)")
+        #expect(tree.pinned.contains("pinned one") && tree.groups["split api"] == "Backend", "\(tree.pinned) \(tree.groups)")
         let imported = order.filter { !own.contains($0) }
         let lastOwn = own.compactMap { order.firstIndex(of: $0) }.max()
         #expect(lastOwn != nil && !imported.isEmpty && imported.allSatisfy { order.firstIndex(of: $0)! > lastOwn! },
