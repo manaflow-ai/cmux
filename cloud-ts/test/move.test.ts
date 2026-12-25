@@ -363,6 +363,25 @@ test("a chat is its owner's, and chunks are checked", async () => {
   expect(looksSecret("src/tokenizer.ts")).toBe(false);
 });
 
+test("a machine that cannot say whether it is ready is refused in words for the person", async () => {
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: newId("s"), title: "ready words" };
+  const machineId = app.control.getThread(threadId)!.machineId!;
+  const control = app.control as unknown as { requestMachine: unknown };
+  const asked = control.requestMachine;
+  const said = async (cause: string) => {
+    control.requestMachine = () => Promise.reject(new Error(cause));
+    return readyForMove(client, chat, { machineId }).then(() => null, (e) => e); // prettier-ignore
+  };
+  try {
+    const older = await said("unknown move request ready");
+    expect(older.message).toContain("needs an update");
+    expect(older.refusal).toMatchObject({ code: "ready_failed", details: { cause: "unknown move request ready" } });
+    expect((await said("move/ready timed out")).message).toContain("did not answer");
+  } finally {
+    control.requestMachine = asked;
+  }
+});
+
 test("ready uses a machine of the caller's, by the same check as to-cloud", async () => {
   const machineId = app.control.getThread(threadId)!.machineId!;
   const { teamId } = app.control.getMachine(machineId)!;

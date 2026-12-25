@@ -1,3 +1,4 @@
+public import CmuxNextAgentPane
 public import CmuxNextControl
 public import CmuxNextSettings
 import Foundation
@@ -79,7 +80,7 @@ public struct AgentChatPerfControl: Sendable {
     public nonisolated static func seconds(_ params: [String: JSONValue]) throws -> Int {
         guard let raw = params["seconds"] else { return defaultSeconds }
         guard let value = raw.doubleValue, value.rounded() == value, value >= 1, value <= Double(maxSeconds) else {
-            throw ControlError.invalidParams(String(format: Text.seconds, maxSeconds))
+            throw ControlError.invalidParams(String(format: AgentChatPerfControlText.seconds, maxSeconds))
         }
         return Int(value)
     }
@@ -112,59 +113,34 @@ public struct AgentChatPerfControl: Sendable {
         }
         let seconds = try seconds(params)
         guard let raw = params["tab"]?.stringValue, !raw.isEmpty else {
-            throw ControlError.invalidParams(Text.needsTab)
+            throw ControlError.invalidParams(AgentChatPerfControlText.needsTab)
         }
         let tabID = normalizedControlTabID(raw)
         let view: AgentPaneView
         switch find(tabID) {
-        case .missing: throw ControlError(code: "not_found", message: Text.noTab)
-        case .notAgentChat: throw ControlError.invalidParams(Text.notAgentChat)
-        case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
-        case .notLoadedStamped(let log): throw ControlError(code: "unavailable", message: Text.pageNotLoaded, data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
+        case .missing: throw ControlError(code: "not_found", message: AgentChatPerfControlText.noTab)
+        case .notAgentChat: throw ControlError.invalidParams(AgentChatPerfControlText.notAgentChat)
+        case .notLoaded: throw ControlError(code: "unavailable", message: AgentChatPerfControlText.pageNotLoaded)
+        case .notLoadedStamped(let log): throw ControlError(code: "unavailable", message: AgentChatPerfControlText.pageNotLoaded, data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
         case .page(let page): view = page
         }
         // A hidden page the app froze runs no script, and any call would thaw it first: measuring
         // must not wake it, and a frozen page has no frames to report.
-        guard !view.pageIsFrozen else { throw ControlError(code: "unavailable", message: Text.pageAsleep) }
+        guard !view.pageIsFrozen else { throw ControlError(code: "unavailable", message: AgentChatPerfControlText.pageAsleep) }
         // The capture awaits for `seconds` on purpose: Chromium's DevTools call would give up after
         // its 5 s default, so it gets the capture's length and a margin (the control's own limit is +15 s).
         let stamps = view.model.pageStamps.json
         let result = try await view.callPageScript(script, arguments: ["seconds": seconds], timeout: .seconds(seconds + 10))
         guard let text = result as? String, case .object(var report)? = try? JSONValue.parse(Data(text.utf8)) else {
-            throw ControlError(code: "unavailable", message: Text.noCapture)
+            throw ControlError(code: "unavailable", message: AgentChatPerfControlText.noCapture)
         }
         switch report["error"]?.stringValue {
-        case "capture_running"?: throw ControlError(code: "conflict", message: Text.running)
-        case .some: throw ControlError(code: "unavailable", message: Text.noCapture)
+        case "capture_running"?: throw ControlError(code: "conflict", message: AgentChatPerfControlText.running)
+        case .some: throw ControlError(code: "unavailable", message: AgentChatPerfControlText.noCapture)
         case nil: break
         }
         report["tab"] = .string(tabID)
         report["page_stamps"] = stamps // when its page was asked for, made, loaded, ready and first drawn
         return .object(report)
-    }
-
-    /// The refusals, in this package's Localizable.xcstrings (`agentPane.chatPerf.*`).
-    nonisolated enum Text {
-        static var seconds: String { String(localized: "agentPane.chatPerf.seconds", defaultValue: "seconds must be a whole number from 1 to %lld", bundle: .localizedModule) }
-        static var needsTab: String { String(localized: "agentPane.chatPerf.needsTab", defaultValue: "Name the chat tab to measure.", bundle: .localizedModule) }
-        static var noTab: String { String(localized: "agentPane.chatPerf.noTab", defaultValue: "That tab is no longer open.", bundle: .localizedModule) }
-        static var notAgentChat: String { String(localized: "agentPane.chatPerf.notAgentChat", defaultValue: "That tab isn't an agent chat.", bundle: .localizedModule) }
-        static var pageNotLoaded: String {
-            String(localized: "agentPane.chatPerf.pageNotLoaded", defaultValue: "That chat's page isn't loaded. Open the chat once, then measure it again.", bundle: .localizedModule)
-        }
-        static var pageAsleep: String {
-            String(
-                localized: "agentPane.chatPerf.pageAsleep",
-                defaultValue: "That chat's page is asleep while it's hidden, and measuring doesn't wake it. Show the chat, then measure it again.",
-                bundle: .localizedModule)
-        }
-        static var noCapture: String {
-            // retry-prompt-ok: a developer's perf capture command; they re-run it
-            String(localized: "agentPane.chatPerf.noCapture", defaultValue: "That chat's page can't measure itself. Update cmux, then try again.", bundle: .localizedModule)
-        }
-        static var running: String {
-            // retry-prompt-ok: a developer's perf capture command; they re-run it
-            String(localized: "agentPane.chatPerf.running", defaultValue: "That chat is already being measured. Try again when that capture ends.", bundle: .localizedModule)
-        }
     }
 }

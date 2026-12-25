@@ -1,3 +1,4 @@
+import CmuxNextAgentPane
 public import CmuxNextControl
 import CmuxNextSettings
 import Darwin

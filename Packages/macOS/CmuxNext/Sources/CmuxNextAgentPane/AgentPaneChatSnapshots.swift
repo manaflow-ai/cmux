@@ -1,4 +1,4 @@
-import struct CmuxNextControl.LaunchMarkSink
+import struct CmuxNextCompat.LaunchMarkSink
 import CmuxNextPages
 public import CmuxNextSettings
 import Foundation

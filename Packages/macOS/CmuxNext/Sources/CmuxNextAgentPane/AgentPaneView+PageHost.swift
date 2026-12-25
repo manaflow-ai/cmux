@@ -97,7 +97,7 @@ extension AgentPaneView {
     /// Whether the app froze this hidden page (hibernation): it runs no script until work for it thaws
     /// it, and ``callPageScript(_:arguments:timeout:)`` thaws it first (``AgentPaneTransport/beforePageWork``
     /// is set only while the page is frozen).
-    var pageIsFrozen: Bool { model.transport.beforePageWork != nil }
+    package var pageIsFrozen: Bool { model.transport.beforePageWork != nil }
 
     /// Runs `body` as an async function body in the chat's page, in whichever engine shows it
     /// (``PageWebView/callPageScript(_:arguments:timeout:)``; `timeout` lets a script that awaits on

@@ -103,6 +103,13 @@ pub(super) fn run_wg(args: &[String]) -> anyhow::Result<()> {
         None => return Err(anyhow!(catalog().remote_client.wg_hub_help)),
     }
     let flags = parse_wg_hub_flags(after_action)?;
+    // A client is a descriptor, and the hub has as many slots as the 256 a Mac program starts
+    // with. Out of descriptors it could not take a client off the socket's queue to refuse it, and
+    // whoever checks the hub would read that silence as a frozen one (carrier/tunnel.rs).
+    if let Err(error) = cmux_tui_core::raise_open_file_limit(cmux_tui_core::OPEN_FILE_LIMIT_CEILING)
+    {
+        crate::client_log::stderr_log!("wg-hub", "cannot raise the open-file limit: {error}");
+    }
     // The token is stdin's first line, before a `--config -` config.
     let token = if flags.client_token_stdin {
         Some(read_hub_token_line(&mut io::stdin().lock())?)

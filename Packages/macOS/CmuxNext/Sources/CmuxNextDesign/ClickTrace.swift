@@ -16,7 +16,7 @@ import CmuxNextWakeups
 @MainActor
 public final class ClickTrace {
     /// One press.
-    public struct Entry: Codable, Equatable, Sendable {
+    public nonisolated struct Entry: Codable, Equatable, Sendable {
         public var seq: UInt64
         /// Wall-clock time of the press, ISO 8601 with milliseconds.
         public var at: String
@@ -57,7 +57,7 @@ public final class ClickTrace {
     nonisolated public static let controlMethod = "input.clicks"
 
     /// What `input.clicks` answers: the newest presses, oldest first, and how many the ring holds.
-    public struct Report: Codable, Equatable, Sendable {
+    public nonisolated struct Report: Codable, Equatable, Sendable {
         public var capacity: Int
         public var clicks: [Entry]
     }
