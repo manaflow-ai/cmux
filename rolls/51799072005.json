@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51799072005",
+  "recorded_at": "2026-12-25T14:39:59Z",
+  "reason": "cmux-tui ea436b3d5db2 changes the image's cmux-tui (pinned 88644c54433a)",
+  "dry_run": false,
+  "cmux_tui": "ea436b3d5db2e23d1d23ec3c89829183029be890",
+  "fixes": [
+    {
+      "sha": "afc45413f7181fe969962a0d58b28cdb4a129cab",
+      "mergedAt": "2026-12-25T14:01:27Z",
+      "subject": "ci(cmux-tui): cargo nextest runs again (its config named a binary that is gone) (#88970)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T14:39:59Z",
+    "snapshot_id": "sh-9d892e848de2477ca1afff8460eb6941",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51799072005): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "caa61509c98e2f9c665a5c7fe7bf18608dc8adcb",
+    "image": "cloud-native-auto-ea436b3d-51799072005-1",
+    "revision": "ci-51799072005-1",
+    "at": "2026-12-25T14:39:59Z"
+  },
+  "rolled_back": false
+}
