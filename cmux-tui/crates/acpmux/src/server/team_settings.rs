@@ -85,14 +85,14 @@ pub(crate) fn answer(
             crate::rpc::method::MUX_TEAM_CUSTOMIZATION => page(store, viewer, &cx)?,
             crate::rpc::method::MUX_TEAM_CUSTOMIZE => {
                 let scope: Scope = field(params, "scope")?;
-                let raw = params.get("customization").cloned().unwrap_or(Value::Null);
-                if serde_json::to_vec(&raw).map_or(true, |b| b.len() > MAX_CHOICE_BYTES) {
+                let raw = params.get("customization").unwrap_or(&Value::Null);
+                if crate::hub::page_bytes::json_bytes(raw) > MAX_CHOICE_BYTES {
                     return Err(refused(SettingsError::TooLarge("bytes in one customization")));
                 }
                 let choice: Customization = if raw.is_null() {
                     Customization::default()
                 } else {
-                    serde_json::from_value(raw).map_err(|e| {
+                    serde_json::from_value(raw.clone()).map_err(|e| {
                         RpcError::invalid_params(format!("customization: {e}"))
                             .with_data(json!({"reason": "customization_bad_shape"}))
                     })?

@@ -267,6 +267,10 @@ PLATFORM_MSGS = frozenset({
     # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
     # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
     # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    # A create refused for a taken key and what the key's first create left (CloudCore.ts createOnce); a lost create the
+    # Scaler's sweep asked again and was refused (Scaler.ts refusedForGood): fixed words and a count.
+    "cloud.create.conflict",
+    "machines.sweep.intent_refused",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
     "cloud.v2.create_refused",
     "cloud.v2.owner_resume",
@@ -1725,6 +1729,29 @@ def create_refused(j):
     return out
 
 
+# cloud.create.conflict's `left`: a machine row's status, "deleted" (its tombstone) or "none".
+CONFLICT_LEFT = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
+
+
+def create_conflict(j):
+    """cloud.create.conflict's typed projection: who asked, why the key is taken and what its first create left, each
+    from a fixed list ("other" for any other)."""
+    out = {"msg": "cloud.create.conflict"}
+    for k, words in (("asked", ("platform", "client")), ("key", ("reused", "other_params")), ("left", CONFLICT_LEFT)):
+        out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    return out
+
+
+def sweep_refused(j):
+    """machines.sweep.intent_refused's typed projection: the refusal's code from a fixed list, and how many in a row."""
+    code = j.get("code")
+    out = {"msg": "machines.sweep.intent_refused",
+           "code": code if isinstance(code, str) and code in CREATE_REFUSED_CODES else "other"}
+    if type(j.get("refusals")) is int and 0 < j["refusals"] < 100_000:
+        out["refusals"] = j["refusals"]
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1750,6 +1777,10 @@ def public_log(j):
         return http_request(j), None
     if msg == "cloud.v2.create_refused":
         return create_refused(j), None
+    if msg == "cloud.create.conflict":
+        return create_conflict(j), None
+    if msg == "machines.sweep.intent_refused":
+        return sweep_refused(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
