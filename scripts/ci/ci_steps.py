@@ -2,7 +2,7 @@
 """Route a diff to the step table's steps and run one job's steps (ci/steps.toml).
 
   ci/run route --paths-file F            the routed steps by job, as JSON
-  ci/run run --job JOB [--paths-file F] [--label NAME] [--only NAMES] [--pr-scope] [--tier pr|full]
+  ci/run run --job JOB [--paths-file F] [--label NAME] [--only NAMES] [--pr-scope] [--tier pr|push|full]
   ci/run step NAME                       run that one step here, whatever routes it, and exit with its verdict
 
 `ci/run` is the entry (it calls this file). `run` starts the job's routed steps, as many at
@@ -238,7 +238,9 @@ class Step:
     # False: a pull request's --pr-scope route keeps every input of this step (security-holes: a secret or a
     # workflow hole must not land to be found post-merge).
     pr_scope: bool = True
-    # "push": the pull request's own run leaves the step to the push tier (`--tier pr` skips it, `full` runs it).
+    # "push": the pull request's own run leaves the step to the push tier (`--tier pr` skips it, `push` and `full` run it).
+    # "full": only `--tier full` runs it (a pull request with full-ci). For a step whose check another job already makes
+    # on each base commit: the base legs and the post-merge batch run `--tier push`, which leaves it out.
     tier: str = "pr"
     # The nightly.yml steps this step runs the same check as (`nightly.yml:<job>:<step>`; the module's docs).
     nightly: tuple[str, ...] = ()
@@ -264,7 +266,8 @@ class Step:
     contended_retry: bool = True
 
 
-TIERS = ("pr", "push", "manual")
+TIERS = ("pr", "push", "full", "manual")
+RUN_TIERS = ("pr", "push", "full")  # what `--tier` asks for
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
 # result_key.UNKEYED_FIELDS lists the same fields but pr_scope and remote (tests/test_ci_result_key.py).
@@ -643,8 +646,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `nightly` lists a blocking step's nightly*.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
-        if step.tier == "manual" and (step.nightly or step.land_gate):
-            raise TableError(f"step {name}: a manual step cannot have a nightly or landing gate")
+        if step.tier in ("manual", "full") and (step.nightly or step.land_gate):
+            raise TableError(f"step {name}: a {step.tier} step cannot have a nightly or landing gate")
         if step.klass not in CLASSES:
             raise TableError(f"step {name}: class {step.klass!r} is not one of {CLASSES}")
         if not step.blocks and (step.job != ADVISORY_JOB or step.klass != "idle"):
@@ -874,8 +877,8 @@ def controller_land_gates(table: Table, paths: list[str] | None) -> list[str]:
 def route(table: Table, paths: list[str] | None, label: str | None = None,
           pr_scope: bool = False, tier: str = "full",
           steps_toml_diff: StepsTomlDiff | None = None) -> dict[str, list[str]]:
-    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "full"
-    keeps every step.
+    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "pr" and
+    "push" leave out those marked `tier = "full"`; "full" keeps every step.
 
     A land_gate step is the merge's check, so the pr tier keeps it: cmux#70405's landing head found the step table
     unreadable on the router's sparse checkout, ran the whole linux route with no --only list at `--tier pr`, and so
@@ -887,6 +890,8 @@ def route(table: Table, paths: list[str] | None, label: str | None = None,
         if step.workflow:
             continue  # its own workflow runs it (Step.workflow)
         if tier == "pr" and step.tier == "push" and not step.land_gate:
+            continue
+        if tier != "full" and step.tier == "full":
             continue
         if label is not None and label not in step.labels:
             continue
@@ -4111,8 +4116,9 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("route")
     r.add_argument("--paths-file")
     r.add_argument("--pr-scope", action="store_true", help="route by named inputs only (see the module's docs)")
-    r.add_argument("--tier", choices=("pr", "full"), default="full",
-                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; full (default): every routed step")
+    r.add_argument("--tier", choices=RUN_TIERS, default="full",
+                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; push: leave out only those marked "
+                        "`tier = \"full\"`; full (default): every routed step")
     ci_inc = sub.add_parser(
         "checkout-include",
         help="derive a sound, fail-closed PRISM_CHECKOUT_INCLUDE sparse prefix list for a job's routed steps",
@@ -4122,7 +4128,7 @@ def main(argv: list[str] | None = None) -> int:
     ci_inc.add_argument("--label", default="")
     ci_inc.add_argument("--only", default="")
     ci_inc.add_argument("--pr-scope", action="store_true")
-    ci_inc.add_argument("--tier", choices=("pr", "full"), default="full")
+    ci_inc.add_argument("--tier", choices=RUN_TIERS, default="full")
     ci_inc.add_argument("--shard", default=os.environ.get("CI_RUN_SHARD", ""))
     ci_inc.add_argument("--verify-root", action="store_true",
                         help="also statically verify Python imports of invoked scripts against the current checkout")
@@ -4135,8 +4141,9 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--paths-file")
     x.add_argument("--label", default="", help="the label of a labeled or unlabeled event; empty for other events")
     x.add_argument("--workers", type=int, default=0, help="steps at once (default: the machine's CPUs)")
-    x.add_argument("--tier", choices=("pr", "full"), default="full",
-                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; full (default): every routed step")
+    x.add_argument("--tier", choices=RUN_TIERS, default="full",
+                   help="pr: leave the steps marked `tier = \"push\"` to the push tier; push: leave out only those marked "
+                        "`tier = \"full\"`; full (default): every routed step")
     x.add_argument("--only", default="", help="run only these routed steps (comma or space separated); empty: all")
     x.add_argument("--tools-only", action="store_true",
                    help="run the job's setup and the tools its routed steps need, then no step (a cache warm)")
