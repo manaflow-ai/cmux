@@ -27,8 +27,8 @@ from pathlib import Path
 
 SUFFIX = ".deflate"
 # The file types the page handler serves from chunks/ (CEFShim cmux_page_path.h PageMimeType).
-PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm")
-ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs")
+PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm", ".ttf")
+ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs", "agent-session.html")
 PACKED_DIRS = ("chunks", "assets", "locales", "pane-locales")
 NESTED_LOCALE_DIRS = ("locales", "pane-locales")
 # App-level layout under Contents/Resources when invoked with --app-resources.
