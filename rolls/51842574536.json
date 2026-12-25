@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51842574536",
+  "recorded_at": "2026-12-25T20:36:20Z",
+  "reason": "cmux-tui 46c31cdfa51b changes the image's cmux-tui (pinned e2f4a645cada)",
+  "dry_run": false,
+  "cmux_tui": "46c31cdfa51b2c604d6965e26a9217acb51ed02b",
+  "fixes": [
+    {
+      "sha": "46c31cdfa51b2c604d6965e26a9217acb51ed02b",
+      "mergedAt": "2026-12-25T19:58:53Z",
+      "subject": "acpmux-client: a chat update is read once; icount measures a skipped operation on its own (#89124)"
+    },
+    {
+      "sha": "7252b5026427d0cc12c9fe3f6ecc8b6eabe6013e",
+      "mergedAt": "2026-12-25T19:55:29Z",
+      "subject": "perf(cmux-layout-reducer): O(N) row patch/customization/migration, borrowed maps, zero-alloc session tree (#89127)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T20:36:20Z",
+    "snapshot_id": "sh-243bfc4eaec143518c69c2a70f45d418",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51842574536): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9fb05d5ea6447745db87121fe10076247a65201b",
+    "image": "cloud-native-auto-46c31cdf-51842574536-1",
+    "revision": "ci-51842574536-1",
+    "at": "2026-12-25T20:36:20Z"
+  },
+  "rolled_back": false
+}
