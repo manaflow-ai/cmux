@@ -410,6 +410,22 @@ import Testing
                              now: WorkspaceHoverCardFixture.now)
         f.card.configurePaneShape(nil, tabs: [])
 
+        func say(_ s: String) { print("PROBE2 " + s) }
+        say("screens \(NSScreen.screens.count) parentScreen \(f.parent.screen != nil) card \(f.card.frame) fitting \(f.card.fittingSize) morph \(f.panel.activeMorph != nil)")
+        func walk(_ v: NSView, _ d: Int) {
+            guard d < 4 else { return }
+            say(String(repeating: " ", count: d) + "\(type(of: v)) hidden \(v.isHidden) frame \(v.frame) fitting \(v.fittingSize) intrinsic \(v.intrinsicContentSize) mask \(v.translatesAutoresizingMaskIntoConstraints)")
+            for c in v.constraints where c.firstAttribute == .height || c.firstAttribute == .bottom || c.firstAttribute == .top {
+                say(String(repeating: " ", count: d) + "  c \(c)")
+            }
+            if let st = v as? NSStackView { say(String(repeating: " ", count: d) + "  detached \(st.detachedViews.count) of \(st.arrangedSubviews.count) detaches \(st.detachesHiddenViews)") }
+            for s in v.subviews { walk(s, d + 1) }
+        }
+        walk(f.card, 0)
+        for c in f.card.constraintsAffectingLayout(for: .vertical) { say("affects \(c)") }
+        f.card.needsUpdateConstraints = true; f.card.updateConstraintsForSubtreeIfNeeded()
+        say("after update fitting \(f.card.fittingSize)")
+        f.card.layoutSubtreeIfNeeded(); say("after layout fitting \(f.card.fittingSize)")
         let expectedShortHeight = try #require(f.card.reportedFittingSize).height
         let nextRow = CGRect(x: f.parent.frame.minX, y: f.parent.frame.minY + 460, width: f.parent.frame.width, height: 30)
         f.panel.present(body: f.card, anchor: nextRow, placement: .besideRow, parent: f.parent, themeAnchor: nil, sliding: true, applyTheme: {})
