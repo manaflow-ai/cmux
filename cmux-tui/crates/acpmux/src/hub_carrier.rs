@@ -833,6 +833,8 @@ pub struct HubCarrier {
     serve_reason: RwLock<Option<OfflineReason>>,
     /// One kept, multiplexed circuit per machine this carrier dialed a named service on.
     kept: mux::KeptCircuits,
+    /// Which far machines rest: they said they are pausing (`far_rest.rs`).
+    rests: crate::far_rest::FarRests,
     /// Held while the carrier lives: a kept circuit's keepalive closes it once this is gone.
     alive: Arc<()>,
     /// Whether this machine serves kept circuits; off only to stand in for an acpmux that
@@ -897,6 +899,7 @@ impl HubCarrier {
             lane_gh_broker: RwLock::new(None),
             serve_reason: RwLock::new(None),
             kept: mux::KeptCircuits::default(),
+            rests: crate::far_rest::FarRests::default(),
             alive: Arc::new(()),
             serves_kept: std::sync::atomic::AtomicBool::new(true),
             acpmux_streams: std::sync::atomic::AtomicBool::new(true),

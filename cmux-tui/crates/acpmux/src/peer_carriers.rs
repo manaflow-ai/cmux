@@ -1088,11 +1088,15 @@ impl Peer {
             // Without a shadow, wake at the exact moment the link's path falls in doubt or when
             // path/capability state changes, instead of polling every DOUBT_CHECK (500 ms).
             let shadow_active = shadow.is_some();
-            let dual_now = !shadow_active && self.dual_wanted(via);
-            let doubt_at = if !shadow_active && !dual_now { self.doubt_ahead(via) } else { None };
+            // Its machine is paused: this connection stays open and sends nothing until it is back.
+            let rests = self.far_resting();
+            let dual_now = !rests && !shadow_active && self.dual_wanted(via);
+            let doubt_at =
+                if !rests && !shadow_active && !dual_now { self.doubt_ahead(via) } else { None };
             tokio::select! {
                 _ = stopped.changed() => break,
-                _ = ping.tick() => {
+                _ = self.far_rest_turned(rests) => {}
+                _ = ping.tick(), if !rests => {
                     // The link took this path: its own pings measure it now.
                     if self.serving() == Some(via) && shadow.is_none() {
                         break;
@@ -1108,7 +1112,7 @@ impl Peer {
                         break;
                     }
                 }
-                () = doubt_or_check(&mut check, &mut paths_changed, shadow_active, dual_now, doubt_at) => {
+                () = doubt_or_check(&mut check, &mut paths_changed, shadow_active, dual_now, doubt_at), if !rests => {
                     let done = shadow.as_mut().is_some_and(|run| self.shadow_done(run));
                     let frames = match shadow.take() {
                         None if self.dual_wanted(via) => {

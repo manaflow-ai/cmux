@@ -17,6 +17,13 @@ impl Peer {
         stopped: &mut tokio::sync::watch::Receiver<bool>,
         paths_changed: &mut tokio::sync::watch::Receiver<u64>,
     ) -> Option<bool> {
+        // A paused machine is not probed: the dial would wake it.
+        if self.far_resting() {
+            return Some(tokio::select! {
+                _ = self.far_rest_turned(true) => true,
+                _ = stopped.changed() => false,
+            });
+        }
         if via == Via::Ssh && self.ssh_standing_by() {
             return Some(wait_change_or_stop(paths_changed, stopped).await);
         }

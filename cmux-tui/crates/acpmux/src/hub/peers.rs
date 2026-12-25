@@ -24,6 +24,8 @@ pub(super) fn peer_origin_state(peer: &crate::peer::Peer) -> OriginState {
             OriginState::Connected
         }
         crate::peer_link::PeerState::Idle => OriginState::Stale,
+        crate::peer_link::PeerState::Paused if peer.link().is_ready() => OriginState::Connected,
+        crate::peer_link::PeerState::Paused => OriginState::Stale,
         _ if peer.outage_ended.load(std::sync::atomic::Ordering::Acquire)
             || peer.link().down_since.is_some_and(|at| {
                 crate::store::now_ms().saturating_sub(at)
@@ -734,6 +736,12 @@ impl Hub {
             .filter(|p| p.connected.load(std::sync::atomic::Ordering::SeqCst))
             .cloned()
             .collect()
+    }
+
+    /// [`Self::connected_peers`] but the paused ones: what a list over every machine asks. One
+    /// asked anyway would wake each machine a person paused.
+    pub(crate) fn awake_peers(&self) -> Vec<Arc<crate::peer::Peer>> {
+        self.connected_peers().into_iter().filter(|peer| !peer.far_resting()).collect()
     }
 
     /// Integration-test stand-in for an older peer (`Peer::forget_session_messages_for_tests`).

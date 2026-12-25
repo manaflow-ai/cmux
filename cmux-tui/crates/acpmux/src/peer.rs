@@ -121,6 +121,9 @@ mod pipeline_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_quiet_ping_tests.rs"]
 mod quiet_ping_tests;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_rest_tests.rs"]
+mod rest_tests;
 
 /// Source of `Peer::generation`.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -369,6 +372,9 @@ pub struct Peer {
     #[cfg(test)]
     ssh_mux_override: std::sync::OnceLock<wanted::SshMux>,
     wireguard: StdMutex<Option<(Arc<crate::wireguard::Transport>, std::net::SocketAddr)>>,
+    /// A test's stand-in for the carrier's word on this peer's machine (`Peer::far_rest`).
+    #[cfg(test)]
+    far_rest_override: std::sync::OnceLock<Arc<crate::far_rest::FarRest>>,
     /// The daemon's hub carrier and the hub `daemonId` this peer's config names (its WireGuard
     /// key), if any (`peer_hub.rs`).
     #[cfg(feature = "hub-carrier")]

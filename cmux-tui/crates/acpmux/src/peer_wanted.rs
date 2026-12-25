@@ -220,6 +220,12 @@ impl Peer {
         }
     }
 
+    /// Whether something asked for the peer after `at`.
+    pub(super) fn asked_since(&self, at: Instant) -> bool {
+        let last = *self.wanted.asked_at.lock().unwrap_or_else(|e| e.into_inner());
+        last.is_some_and(|asked| asked > at)
+    }
+
     fn want_for(&self, window: Duration) {
         let now = Instant::now();
         let until = now.checked_add(window).unwrap_or(now);

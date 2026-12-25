@@ -60,7 +60,7 @@ pub(super) async fn add_peer_harnesses(hub: &Hub, origin: Origin, params: &Value
         return;
     }
     let deadline = tokio::time::Instant::now() + PEERS_BUDGET;
-    let peers = hub.connected_peers();
+    let peers = hub.awake_peers();
     let replies = futures::future::join_all(peers.iter().map(|peer| {
         tokio::time::timeout_at(deadline, peer.request("_acpmux/models", json!({LOCAL_ONLY: true})))
     }))

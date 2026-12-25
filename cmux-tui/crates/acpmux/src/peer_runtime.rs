@@ -46,6 +46,8 @@ impl Peer {
             #[cfg(test)]
             ssh_mux_override: std::sync::OnceLock::new(),
             wireguard: StdMutex::new(None),
+            #[cfg(test)]
+            far_rest_override: std::sync::OnceLock::new(),
             #[cfg(feature = "hub-carrier")]
             hub_carrier: std::sync::OnceLock::new(),
             link_host: std::sync::OnceLock::new(),

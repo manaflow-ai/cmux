@@ -336,6 +336,12 @@ impl HubCarrier {
         lane: CircuitLane,
         path: Path,
     ) -> Result<(Arc<mux::Mux>, mux::HelloAnswer, DialStages), String> {
+        let far = self.rests.of(daemon);
+        // Every kept circuit opens here. A dial ended the rest already; a hold, a reopen or a move
+        // to a better relay did not, and would wake the machine for nothing.
+        if far.resting() {
+            return Err("the machine is paused; its next use opens the circuit".into());
+        }
         crate::gauges::bump(&crate::gauges::links().hub_kept_dials);
         let (secure, stages) = match path {
             Path::Relay => self.open_circuit(daemon).await?,
@@ -350,6 +356,7 @@ impl HubCarrier {
             Arc::downgrade(&self.alive),
             self.timings.keepalive,
             self.timings.kept_idle,
+            far,
         );
         if stages.fell_back {
             mux.fell_back(kept_fallback::REHOME_FIRST);

@@ -398,6 +398,9 @@ impl Peer {
         // What a quiet link rests past `ping_every` (`Peer::quiet_rest`): off every silence below.
         let mut resting = Duration::ZERO;
         let mut rested_in_gap = Duration::ZERO;
+        // The peer's machine is paused, by its own word (`far_rest.rs`): nothing timed is sent or
+        // measured, since any packet resumes it. A frame a person's use sends still goes out.
+        let mut far_rests = false;
         // A frame went out since the last timed ping: a pong to that ping (or to an older one)
         // answers from before the frame, so it starts no rest and keeps back no ping the frame
         // asked for (`quiet_rest`).
@@ -541,7 +544,9 @@ impl Peer {
         // deadline, never the whole send budget.
         macro_rules! check_wake {
             () => {
-                if let Some(slept) = wake_watch.check() {
+                if let Some(slept) = wake_watch.check()
+                    && !far_rests
+                {
                     tracing::info!(peer = %self.name, "this computer slept {}s; checking the link", slept.as_secs());
                     // One deadline for the ping to go out and its answer to come back: 2 s, or
                     // `WAKE_PROBE` for a peer that proved slow (`peer_link::wake_probe`).
@@ -699,6 +704,20 @@ impl Peer {
             }
             tokio::select! {
                 _ = self.stop_signal.notified() => break Ok(LinkEnd::Stopped),
+                rests = self.far_rest_turned(far_rests) => {
+                    far_rests = rests;
+                    self.with_link(|l| l.rests(rests));
+                    if rests {
+                        (silence_due, wake_probe, ping_out) = (None, None, None);
+                        (replacing, replacing_since) = (None, None);
+                        request_probe = false;
+                        pinged.clear();
+                    } else {
+                        // The rest was no silence: the link is timed from here.
+                        resting = last_frame.elapsed();
+                        ping.reset_immediately();
+                    }
+                }
                 () = crate::peer_starved::next_wake_check(wake_check.as_mut()) => check_wake!(),
                 _ = tokio::time::sleep_until(wake_probe.unwrap_or_else(tokio::time::Instant::now)), if wake_probe.is_some() => {
                     let now = tokio::time::Instant::now();
@@ -735,7 +754,7 @@ impl Peer {
                 // is gone. A ping goes out at once and the link is dropped and redialed when nothing
                 // answers within `NETWORK_PROBE` (longer on a slow link: `Peer::probe_wait`), not after
                 // the whole silence budget.
-                () = self.network_changed() => {
+                () = self.network_changed(), if !far_rests => {
                     let probe = self.probe_wait();
                     let deadline = tokio::time::Instant::now() + probe;
                     if wake_probe.is_none_or(|probe| probe > deadline) {
@@ -835,7 +854,7 @@ impl Peer {
                         }
                     }
                 }
-                due = ping.tick() => {
+                due = ping.tick(), if !far_rests => {
                     self.paths_tick();
                     // Unused for `IDLE_CLOSE_AFTER`: it closes, and the next use dials again.
                     if self.link().is_ready() && listed && self.idle_due() {
@@ -1215,6 +1234,16 @@ impl Peer {
                     // with that link, so it never goes out on this one.
                     if epoch != self.link_epoch() {
                         continue;
+                    }
+                    // A request wakes a paused machine: the link is timed again from here. An
+                    // answer it asked for on its way into the pause (no key) is no use of it.
+                    if far_rests && key.is_some() {
+                        far_rests = false;
+                        self.with_link(|l| l.rests(false));
+                        if let Some(rest) = self.far_rest() {
+                            rest.end();
+                        }
+                        resting = last_frame.elapsed();
                     }
                     // Before the frame is marked: a link a wake check drops never had it.
                     check_wake!();

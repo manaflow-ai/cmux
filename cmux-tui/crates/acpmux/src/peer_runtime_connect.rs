@@ -152,6 +152,9 @@ impl Peer {
         if matches!(&outcome, Ok(LinkEnd::Idle)) {
             return self.idle_ended();
         }
+        if !matches!(&outcome, Ok(LinkEnd::Stopped)) && self.far_resting() {
+            return self.rest_ended();
+        }
         if matches!(&outcome, Ok(LinkEnd::Switching)) {
             // Another path of this peer answers: like a restart, its rows stay usable and the
             // next connect runs at once, but the remote's tokens are still good, and the backoff

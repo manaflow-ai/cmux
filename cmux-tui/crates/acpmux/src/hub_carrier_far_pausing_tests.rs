@@ -93,6 +93,7 @@ async fn dialer(owner: &Arc<()>) -> (Arc<super::Mux>, Far) {
         Arc::downgrade(owner),
         EVERY,
         Duration::from_secs(3600),
+        Arc::default(),
     );
     far.push.send(Some(Bytes::from_static(br#"{"ok":true}"#))).unwrap();
     said.await.unwrap().unwrap();
@@ -131,19 +132,39 @@ async fn a_circuit_that_ends_while_its_far_machine_pauses_is_not_reopened() {
 }
 
 #[tokio::test]
-async fn any_other_record_from_the_far_side_clears_it() {
+async fn the_machines_word_that_it_is_awake_ends_it() {
     let owner = Arc::new(());
     let (mux, far) = dialer(&owner).await;
     far.push.send(Some(record(PONG, 0, PAUSING_NOTE))).unwrap();
     settle().await;
     assert!(mux.far_pausing());
-    far.push.send(Some(record(PONG, 0, &[]))).unwrap();
+    far.push.send(Some(record(PONG, 0, super::AWAKE_NOTE))).unwrap();
     settle().await;
     assert!(!mux.far_pausing(), "the machine is back");
     // Ended now, it is reopened as before.
     far.push.send(None).unwrap();
     settle().await;
     assert!(mux.wants_reopen());
+}
+
+/// The answer to a ping sent just before the note comes after it. It used to end the quiet, and
+/// the next keepalive woke the machine as it paused.
+#[tokio::test(start_paused = true)]
+async fn an_answer_on_its_way_into_the_pause_does_not_end_it() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    mux.hold();
+    far.push.send(Some(record(PONG, 0, PAUSING_NOTE))).unwrap();
+    far.push.send(Some(record(PONG, 0, &[]))).unwrap();
+    settle().await;
+    assert!(mux.far_pausing());
+    let before = far.pings.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(far.pings.load(Ordering::SeqCst), before, "packets in a 10 min pause");
+    // A record long after, from a daemon that sends no word of its own: it runs.
+    far.push.send(Some(record(PONG, 0, &[]))).unwrap();
+    settle().await;
+    assert!(!mux.far_pausing());
 }
 
 #[tokio::test]
@@ -159,7 +180,8 @@ async fn without_the_note_nothing_changes() {
 #[tokio::test]
 async fn the_serving_machine_tells_each_kept_circuit_it_serves() {
     let (link, far) = scripted();
-    let mux = super::Mux::new(Box::new(link), Role::Server, Arc::new(Stats::default()));
+    let mux =
+        super::Mux::new(Box::new(link), Role::Server, Arc::new(Stats::default()), Arc::default());
     super::serving(&mux);
     let told = super::announce_pausing().await;
     assert!(told >= 1, "told {told}");

@@ -24,6 +24,11 @@
 //! - A link that dropped while nothing used it stops redialing once it has gone unused that long:
 //!   it is `offline` and reconnects on use, instead of logging in to a machine nobody reads.
 //!
+//! A peer whose machine said it is pausing (`far_rest.rs`) rests, whatever its kind: its open link
+//! sends nothing, a link that ends is not redialed, and its other paths are not probed, until
+//! something here asks for it or it says it is back. Every one of those packets resumes a paused
+//! Cloud machine, against the person who paused it.
+//!
 //! A peer this daemon lends its GitHub login (`githubBroker`) is dialed at start and kept, as
 //! before: that peer asks over this link, and only over it. A dedicated agent VM (`vmBoundary`)
 //! too: this daemon reads its chats ahead into copies (`hub/peer_snapshot/warm.rs`), and
@@ -31,10 +36,11 @@
 //! one a test builds keep the old rule too: dialed at once, kept while it answers.
 
 use super::Peer;
+use crate::far_rest::FarRest;
 use crate::no_panic::LockExt;
 use std::cell::Cell;
-use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -257,6 +263,9 @@ impl Peer {
     /// that is down and unused for [`IDLE_CLOSE_AFTER`] stops redialing and waits the same way.
     /// False once the peer is stopped.
     pub(super) async fn await_demand(&self) -> bool {
+        if !self.await_far().await {
+            return false;
+        }
         let demand = &self.wanted.demand;
         if !demand.parked.load(Ordering::SeqCst) {
             if !self.unused() {
@@ -304,10 +313,88 @@ impl Peer {
         true
     }
 
+    /// The word on this peer's machine: resting once it said it is pausing. None for a peer no
+    /// hub carrier reaches, which never says so.
+    pub(super) fn far_rest(&self) -> Option<Arc<FarRest>> {
+        #[cfg(test)]
+        if let Some(rest) = self.far_rest_override.get() {
+            return Some(rest.clone());
+        }
+        #[cfg(feature = "hub-carrier")]
+        return self.hub_far_rest();
+        #[cfg(not(feature = "hub-carrier"))]
+        None
+    }
+
+    /// Whether the peer's machine is paused, by its own word.
+    pub(crate) fn far_resting(&self) -> bool {
+        self.far_rest().is_some_and(|rest| rest.resting())
+    }
+
+    /// Returns once the peer's machine rests, or no longer does, other than `was`.
+    pub(super) async fn far_rest_turned(&self, was: bool) -> bool {
+        let Some(rest) = self.far_rest() else { return std::future::pending().await };
+        let mut since = rest.watch();
+        match since.wait_for(|since| since.is_some() != was).await {
+            Ok(_) => !was,
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    /// While the peer's machine rests, wait undialed until something here asks for the peer (that
+    /// dial wakes it) or the machine is back. False once the peer is stopped.
+    async fn await_far(&self) -> bool {
+        let Some(rest) = self.far_rest() else { return true };
+        let mut stopped = self.stop_changed.subscribe();
+        let mut turned = rest.watch();
+        let mut waited = false;
+        while let Some(since) = *turned.borrow_and_update() {
+            if self.asked_since(since) {
+                rest.end();
+                break;
+            }
+            if !std::mem::replace(&mut waited, true) {
+                tracing::info!(peer = %self.name, "its machine is paused; the link reconnects on use");
+                self.wanted.demand.parked.store(true, Ordering::SeqCst);
+                self.replacement.lock_or_recover().take();
+                self.with_link(|link| {
+                    link.idle();
+                    link.rests(true);
+                });
+            }
+            tokio::select! {
+                biased;
+                _ = stopped.wait_for(|stopped| *stopped) => return false,
+                _ = turned.changed() => {}
+                () = self.next_ask_after(since) => {}
+            }
+        }
+        if waited || self.link().resting() {
+            self.wanted.demand.parked.store(false, Ordering::SeqCst);
+            self.note_use();
+            self.with_link(|link| {
+                link.idle = false;
+                link.rests(false);
+            });
+        }
+        !self.stop.load(Ordering::SeqCst)
+    }
+
+    /// The link ended while the peer's machine rests (`finish_link`): no outage, and
+    /// [`Self::await_far`] holds the redial.
+    pub(super) fn rest_ended(&self) -> Option<super::PeerNotice> {
+        tracing::info!(peer = %self.name, "the link ended while its machine is paused; it reconnects on use");
+        self.close_undialed()
+    }
+
     /// The link closed because nothing used it (`LinkEnd::Idle`, `finish_link`): it ends as a
     /// restart does, with no outage and no failed attempt, and the peer waits to be used.
     pub(super) fn idle_ended(&self) -> Option<super::PeerNotice> {
         tracing::info!(peer = %self.name, "the link went unused for {}s; it closes and reconnects on use", IDLE_CLOSE_AFTER.as_secs());
+        self.close_undialed()
+    }
+
+    fn close_undialed(&self) -> Option<super::PeerNotice> {
         // A make-before-break dial may have opened while this link was idle. Parking the peer
         // must drop that socket and its tunnel instead of retaining it until the next demand.
         self.replacement.lock_or_recover().take();

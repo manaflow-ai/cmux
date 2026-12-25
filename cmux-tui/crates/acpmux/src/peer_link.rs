@@ -752,6 +752,8 @@ pub enum PeerState {
     Offline,
     /// Not dialed on purpose (`peer_demand.rs`): reachable when last linked; use connects it.
     Idle,
+    /// Its machine said it is pausing (`far_rest.rs`): nothing is sent to it until it is used.
+    Paused,
 }
 
 impl PeerState {
@@ -767,6 +769,7 @@ impl PeerState {
             Self::Restarting => W::Restarting,
             Self::Offline => W::Offline,
             Self::Idle => W::Idle,
+            Self::Paused => W::Paused,
         }
     }
 
@@ -779,6 +782,7 @@ impl PeerState {
             Self::Restarting => "restarting",
             Self::Offline => "offline",
             Self::Idle => "idle",
+            Self::Paused => "paused",
         }
     }
 }
@@ -823,6 +827,8 @@ pub struct Link {
     restarting: bool,
     /// Left undialed until something uses the peer (`peer_demand.rs`, `Link::idle`).
     pub(crate) idle: bool,
+    /// Its machine is paused, by its own word (`far_rest.rs`), the link open or not.
+    rests: bool,
     open: bool,
     ready: bool,
     overdue: bool,
@@ -851,6 +857,9 @@ impl Link {
     pub fn state(&self) -> PeerState {
         if self.restarting {
             return PeerState::Restarting;
+        }
+        if self.rests {
+            return PeerState::Paused;
         }
         if self.idle && !self.open {
             // Down when it was last linked: offline, and it reconnects on use.
@@ -1018,6 +1027,15 @@ impl Link {
         (self.idle, self.restarting, self.open, self.ready, self.overdue) =
             (true, false, false, false, false);
         (self.ready_at, self.opened_at, self.retry_at) = (None, None, None);
+    }
+
+    /// The peer's machine rests, or no longer does.
+    pub(crate) fn rests(&mut self, rests: bool) {
+        self.rests = rests;
+    }
+
+    pub(crate) fn resting(&self) -> bool {
+        self.rests
     }
 
     /// How long the link has been ready, while it is.

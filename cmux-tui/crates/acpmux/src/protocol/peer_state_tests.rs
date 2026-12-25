@@ -86,6 +86,7 @@ fn every_link_state_has_one_wire_word_and_one_folded_word() {
     assert_eq!(MachineLink::Restarting.folded(), PeerLinkState::Reconnecting);
     assert_eq!(MachineLink::AuthFailed.folded(), PeerLinkState::Offline);
     assert_eq!(MachineLink::Idle.folded(), PeerLinkState::Connected);
+    assert_eq!(MachineLink::Paused.folded(), PeerLinkState::Connected);
 }
 
 /// Every reason has one wire word (the design's kebab-case words) and its own action.

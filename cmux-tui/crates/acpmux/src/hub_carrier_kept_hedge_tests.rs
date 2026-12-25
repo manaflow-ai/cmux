@@ -58,6 +58,7 @@ async fn kept(carrier: &HubCarrier, daemon: &str) -> Arc<mux::Mux> {
         Arc::downgrade(&carrier.alive),
         Duration::from_secs(30),
         Duration::from_secs(300),
+        Arc::default(),
     );
     circuit.heard_at(Instant::now() - Duration::from_secs(1));
     carrier.kept.slot(daemon, CircuitLane::Cheap).lock().await.live = Some(circuit.clone());
@@ -156,6 +157,7 @@ async fn a_silent_direct_circuit_falls_back_to_the_relay_at_the_hedge() {
         Arc::downgrade(&carrier.alive),
         Duration::from_secs(30),
         Duration::from_secs(300),
+        Arc::default(),
     );
     dead.heard_at(Instant::now() - Duration::from_secs(1));
     carrier.direct.kept.slot(daemon, CircuitLane::Cheap).lock().await.live = Some(dead.clone());
@@ -248,6 +250,7 @@ async fn kept_on(carrier: &HubCarrier, daemon: &str, far: Far) -> Arc<mux::Mux> 
         Arc::downgrade(&carrier.alive),
         Duration::from_secs(30),
         Duration::from_secs(300),
+        Arc::default(),
     );
     assert!(matches!(said.await, Ok(Ok(()))), "the far machine answers the mux hello");
     carrier.kept.slot(daemon, CircuitLane::Cheap).lock().await.live = Some(circuit.clone());
