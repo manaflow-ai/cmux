@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51777321189",
+  "recorded_at": "2026-12-25T11:34:16Z",
+  "reason": "cmux-tui d3aac8ac699b changes the image's cmux-tui (pinned 9a80893ff467)",
+  "dry_run": false,
+  "cmux_tui": "d3aac8ac699bfb862af8a5ab60b667ca3c1c1895",
+  "fixes": [
+    {
+      "sha": "a82b23dcdb813b345fe334c55f03b0519f2be1d5",
+      "mergedAt": "2026-12-25T02:49:13-08:00",
+      "subject": "perf(acpmux): replace 1 Hz bg_supervisor and 20 ms broker-forward drain polling with Notify (#88883)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T11:34:16Z",
+    "snapshot_id": "sh-65b23f864eff4ea08eb2f95714e5e220",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51777321189): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "479185b3a842d999da123fce93ab901c23ef41bf",
+    "image": "cloud-native-auto-d3aac8ac-51777321189-1",
+    "revision": "ci-51777321189-1",
+    "at": "2026-12-25T11:34:16Z"
+  },
+  "rolled_back": false
+}
