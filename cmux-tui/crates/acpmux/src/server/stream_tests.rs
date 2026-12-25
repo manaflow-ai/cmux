@@ -637,8 +637,16 @@ async fn a_catalog_change_is_not_sent_to_a_connection_that_asked_nothing() {
             heard += usize::from(line["method"] == crate::catalog::EVENT_CHANGED);
             hub.catalog.refresh(true).await;
         }
-        let sent = fresh.try_read(&mut [0; 1]).map_err(|error| error.kind());
-        assert_eq!(sent, Err(std::io::ErrorKind::WouldBlock), "a line came before any request");
+        let mut early = vec![0; 4096];
+        match fresh.try_read(&mut early) {
+            Ok(read) => early.truncate(read),
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+                early.clear();
+            }
+        }
+        let early = String::from_utf8_lossy(&early);
+        assert_eq!(early, "", "sent before the connection asked anything");
         let (reader, writer) = fresh.into_split();
         let opened = acpmux_client::tokio_list::open(reader, writer).await.unwrap();
         assert!(matches!(opened, acpmux_client::tokio_list::Opened::List(_)));
