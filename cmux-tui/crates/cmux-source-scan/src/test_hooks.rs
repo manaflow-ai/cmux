@@ -56,7 +56,8 @@ use std::fmt;
 use std::path::Path;
 
 use crate::source::{
-    ReadError, line_of, par_map, read_source, rel_path, rust_files, snippet, visit_macro_body,
+    ReadError, line_of, module_of, par_map, read_source, rel_path, rust_files, snippet,
+    visit_macro_body,
 };
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
@@ -279,22 +280,6 @@ pub struct Crate {
 struct Indexed {
     names: std::cell::OnceCell<Names>,
     text: String,
-}
-
-/// The module path of the file at `rel` (from `src/`), or None for a binary's (`main.rs`,
-/// `bin/...`).
-fn module_of(rel: &str) -> Option<Vec<String>> {
-    let stem = rel.strip_suffix(".rs")?;
-    let mut parts: Vec<&str> = stem.split('/').collect();
-    match parts.as_slice() {
-        ["lib"] => parts.clear(),
-        ["main"] | ["bin", ..] => return None,
-        _ if parts.last() == Some(&"mod") => {
-            parts.pop();
-        }
-        _ => {}
-    }
-    Some(std::iter::once("crate").chain(parts).map(String::from).collect())
 }
 
 fn names_of(file: &syn::File) -> Names {

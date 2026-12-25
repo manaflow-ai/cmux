@@ -208,3 +208,19 @@ where
         }
     }
 }
+
+/// The module path of the file at `rel` (from `src/`), or None for a binary's (`main.rs`,
+/// `bin/...`).
+pub(crate) fn module_of(rel: &str) -> Option<Vec<String>> {
+    let stem = rel.strip_suffix(".rs")?;
+    let mut parts: Vec<&str> = stem.split('/').collect();
+    match parts.as_slice() {
+        ["lib"] => parts.clear(),
+        ["main"] | ["bin", ..] => return None,
+        _ if parts.last() == Some(&"mod") => {
+            parts.pop();
+        }
+        _ => {}
+    }
+    Some(std::iter::once("crate").chain(parts).map(String::from).collect())
+}
