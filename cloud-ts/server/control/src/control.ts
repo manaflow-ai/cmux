@@ -70,13 +70,12 @@ type TermOwner = {
 };
 
 /**
- * A terminal whose client's connection broke off. A client that ends its terminal says so (`term.close`, or a socket
- * closed in the ordinary way); a connection that only broke must not take the person's running program with it.
+ * A terminal whose client's connection is gone. A client that ends its terminal says so (`term.close`). Its socket's end
+ * says nothing about that, whatever the close code: a proxy or a deploy in between closes in the ordinary way as well,
+ * and must not take the person's running program with it.
  * `sub` of its `TermOwner` keeps what is said meanwhile here. In memory only: it is what the terminal shows.
  */
 type TermWait = { until: number; kept: FromControl[]; bytes: number; left: number; exited: boolean; over(): void };
-/** A socket's close code when nobody closed it: the connection broke off. */
-export const BROKE_OFF = 1006;
 /** How long such a terminal waits: as long as its client looks for a new connection (cmux-bridge term.ts TERM_REJOIN_MS). */
 const TERM_HOLD_MS = 30_000;
 /** What one may print meanwhile (base64). Past it the oldest goes: the newest is what the screen ends as. */
@@ -172,7 +171,7 @@ export type ControlOpts = {
   linkProbeMs?: number;
   /** What one terminal may hold of typed input while its machine wakes (default 256 KiB); the rest is dropped. */
   termQueueBytes?: number;
-  /** How long a terminal waits for a client whose connection broke off (default 30 s; 0: not at all). */
+  /** How long a terminal waits for a client whose connection is gone (default 30 s; 0: not at all). */
   termHoldMs?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
@@ -2234,16 +2233,12 @@ export class Control {
     for (const f of this.features) f.onClientExt?.(sub, msg, this.ctx);
   }
 
-  /** A client's socket is gone. `lost`: it broke off, nobody closed it, so its terminals wait for the client a while. */
-  dropSubscriber(sub: Subscriber, lost = false) {
+  /** A client's socket is gone. Its terminals wait for the client a while. */
+  dropSubscriber(sub: Subscriber) {
     if (sub.id && this.clients.get(sub.id) === sub) this.clients.delete(sub.id);
     this.globalSubs.delete(sub);
     for (const set of this.subs.values()) set.delete(sub);
-    for (const [termId, o] of this.termOwners)
-      if (o.sub === sub) {
-        if (lost) this.termWait(termId, o);
-        else this.termClose(termId);
-      }
+    for (const [termId, o] of this.termOwners) if (o.sub === sub) this.termWait(termId, o);
     for (const f of this.features) f.onClientClose?.(sub, this.ctx);
   }
 

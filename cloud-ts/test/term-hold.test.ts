@@ -102,8 +102,8 @@ function world(o: { idlePauseMs?: number } = {}) {
       },
       type: (s: string, termId = "t1") => send({ op: "term.input", termId, data: b64(s) }),
       closeTab: (termId = "t1") => send({ op: "term.close", termId }),
-      /** The connection broke off; `ordinary`: the client closed the socket. */
-      gone: (ordinary = false) => control.dropSubscriber(sub, !ordinary),
+      /** The connection is gone, however it was closed. */
+      gone: () => control.dropSubscriber(sub),
       text: () => got.map((m) => (m.op === "term.data" ? Buffer.from(m.data, "base64").toString() : "")).join(""),
       errors: () => got.filter((m) => m.op === "error").map((m) => (m as { message: string }).message),
       exits: () => got.filter((m) => m.op === "term.exit").length,
@@ -159,15 +159,14 @@ test("after 30 s without its client the program is hung up, once, as a closed ta
   expect(w.held()).toBe(0);
 });
 
-test("a closed tab, and a socket closed in the ordinary way, end the program at once", async () => {
+test("a closed tab ends the program at once, and once", async () => {
   const { m, a, w } = await open();
   a.closeTab();
+  expect(m.ops("term.close")).toBe(1);
   a.gone();
-  expect(m.ops("term.close", "t1")).toBe(1);
-  const b = w.connect();
-  await b.open(m.id, "t2");
-  b.gone(true);
-  expect(m.ops("term.close", "t2")).toBe(1);
+  await w.forward(60_000);
+  expect(m.ops("term.close")).toBe(1);
+  expect(w.held()).toBe(0);
 });
 
 test("only the same person with the same role in the same team gets it back", async () => {

@@ -2,7 +2,7 @@ import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachi
 import { newId, parse } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
-import { BROKE_OFF, Control, type SentAgain, type Subscriber } from "../../control/src/control.ts";
+import { Control, type SentAgain, type Subscriber } from "../../control/src/control.ts";
 import { Store } from "../../control/src/db.ts";
 import { NoDriver, RemoteDriver } from "../../control/src/drivers/remote.ts";
 import type { MachineDriver } from "../../control/src/drivers/types.ts";
@@ -430,23 +430,23 @@ export function teamControlClass(cfg: TeamConfig = {}) {
     }
 
     webSocketClose(ws: HibernatableSocket, code: number) {
-      this.dropSocket(ws, code === BROKE_OFF);
+      this.dropSocket(ws);
       try {
         ws.close(code === 1005 || code === 1006 ? 1000 : code);
       } catch {}
     }
 
     webSocketError(ws: HibernatableSocket) {
-      this.dropSocket(ws, true);
+      this.dropSocket(ws);
     }
 
-    dropSocket(ws: HibernatableSocket, lost: boolean) {
+    dropSocket(ws: HibernatableSocket) {
       const att = ws.deserializeAttachment() as Att | null;
       const link = this.links.get(ws);
       if (link && att?.k === "m") this.control.onMachineClose(att.id, link);
       // A socket closing may be the event that woke the object: build its subscriber so the features can let go of it.
       const sub = this.subs.get(ws) ?? (att?.k === "c" && !att.over ? this.subOf(ws, att) : undefined);
-      if (sub) this.control.dropSubscriber(sub, lost);
+      if (sub) this.control.dropSubscriber(sub);
       if (att?.k === "c" && att.id) this.sql.run("DELETE FROM edge_sticky WHERE client_id = ?", att.id);
       this.links.delete(ws);
       this.subs.delete(ws);
