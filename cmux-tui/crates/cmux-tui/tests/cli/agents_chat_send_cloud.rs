@@ -116,3 +116,32 @@ fn a_prompt_to_a_chat_here_runs_no_bridge() {
     assert!(!said.contains("Cloud"), "{said}");
     assert!(at.bridge_runs().is_empty());
 }
+
+/// What a send to a chat here costs, beside a command that sends nothing (manual, `--ignored`).
+#[test]
+#[ignore]
+fn bench_a_send_to_a_chat_here() {
+    let at = Beside::new("send-bench");
+    let median = |mut times: Vec<Duration>| {
+        times.sort();
+        times[times.len() / 2].as_secs_f64() * 1000.0
+    };
+    for round in 1..=3 {
+        let (mut sends, mut starts) = (Vec::new(), Vec::new());
+        for _ in 0..50 {
+            let start = Instant::now();
+            assert_eq!(at.send(&["go on"]).0, Some(0));
+            sends.push(start.elapsed());
+            let start = Instant::now();
+            assert!(Command::new(bin()).arg("--version").output().unwrap().status.success());
+            starts.push(start.elapsed());
+            // The chat is idle again before the next one.
+            assert_eq!(at.send(&["-w", "and then"]).0, Some(0));
+        }
+        eprintln!(
+            "BENCH round {round}: send {:.1} ms, --version {:.1} ms",
+            median(sends),
+            median(starts)
+        );
+    }
+}
