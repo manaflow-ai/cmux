@@ -135,7 +135,8 @@ struct WorkspacesListItems: Equatable, Sequence, ExpressibleByDictionaryLiteral 
             while bits < Self.maxBits, (1 << bits) * Self.itemsPerTable < capacity { bits += 1 }
             if bits != Self.defaultBits || tables.count != 1 << bits { self = Self(bits: bits) }
         }
-        let each = capacity / tables.count + 8
+        // As many buckets in all as 64 tables of the same items take: a small table's room for a few more, not 8.
+        let each = capacity / tables.count + (tables.count > 1 << Self.defaultBits ? 1 : 8)
         for index in tables.indices { writable(index).entries.reserveCapacity(each) }
     }
 
