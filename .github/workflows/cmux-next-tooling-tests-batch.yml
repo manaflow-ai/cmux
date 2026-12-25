@@ -362,7 +362,7 @@ jobs:
       - name: The per-file webviews test runner (scripts/ci/run-webviews-tests.sh)
         id: tt-webviews-tests-per-file
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-webviews-tests-per-file ')) }}
-        run: python3 -m pytest -p no:cacheprovider -n 4 -v tests/test_webviews_tests_per_file.py
+        run: python3 tests/test_webviews_tests_per_file.py
 
       # The TAP health classifier and its base-red integration stay on the same
       # tooling-tests PR lane as the producer's published snapshot contract.

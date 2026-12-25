@@ -275,8 +275,11 @@ PLATFORM_MSGS = frozenset({
     "machines.sweep.intent_refused",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
     "cloud.v2.create_refused",
+    "cloud.v2.idle_pause",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
+    "cloud.v2.woken_not_told",
+    "cloud.v2.woken_unknown",
     "cloud.verify.slow",
     "cloud.wake_echo.note_failed",
     "cloud.wake_served.note_failed",
@@ -1004,7 +1007,12 @@ def bind_probe(p):
 
 # cloud.idle.kept's reasons (IdleKept.ts idleKept, first match); anything else prints as "other".
 IDLE_KEPT_WHY = frozenset({"not_allowed", "changing", "no_report", "no_activity", "held", "sessions", "workload",
-                           "no_turns", "recent"})
+                           "no_turns", "recent", "owner_clock"})
+# With `owner_clock` (a Cloud chat's machine, paused only by its chat's own clock), what that clock last said keeps it
+# (AwakeWhy.ts AWAKE_REASONS): `turn` is a chat at work, an empty list is no word lately.
+IDLE_KEPT_CLOCK = frozenset("turn owner_window recent_activity standby state state_check changed woke rate_limited "
+                            "refused pause_failed sessions workload keep_warm person update rewoken not_allowed "
+                            "changing warm exec recent".split())
 # cmux#54889: every image since cmux#50074 (2026-11-22) installs cmux-chief-update.timer disabled, and the guest's
 # workload reader counted it as the person's work, so a machine whose only workload was that timer never paused idle.
 CHIEF_UPDATE_TIMERS = frozenset({"systemd:cmux-chief-update.timer", "cmux-chief-update.timer"})
@@ -1169,6 +1177,8 @@ def idle_kept(j):
             known = sorted({n for n in procs if isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES})[:8]
             out["names"] = known
             out["names_other"] = sum(1 for n in procs if not (isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES))
+    if why == "owner_clock" and isinstance(j.get("clock"), list):
+        out["clock"] = [c if isinstance(c, str) and c in IDLE_KEPT_CLOCK else "other" for c in j["clock"][:4]]
     if why == "recent":
         at = j.get("active_at")
         if isinstance(at, str) and at in IDLE_ACTIVE_AT:
@@ -1664,6 +1674,9 @@ def cv2_event(j):
         v = base.typed(TOKEN, j.get(k))
         if v is not None:
             out[k] = v
+    # cv2.idle.paused of a machine a packet had woken, which the chat's own clock paused again (cmux-platform#4728).
+    if j.get("woken") is True:
+        out["woken"] = True
     why = j.get("why")
     if isinstance(why, str):
         words = [base.typed(TOKEN, w) for w in why.split(",")[:CV2_WHY_MAX]]

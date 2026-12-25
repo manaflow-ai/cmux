@@ -2,6 +2,7 @@ import type { CommentFileDiff } from "./comments/anchor";
 
 type HunkNavItem = {
   id: string;
+  collapsed?: boolean;
   fileDiff?: CommentFileDiff | null;
 };
 
@@ -20,6 +21,9 @@ export type HunkAnchor = {
 export function buildHunkAnchors(items: readonly HunkNavItem[]): HunkAnchor[] {
   const anchors: HunkAnchor[] = [];
   for (const item of items) {
+    if (item.collapsed) {
+      continue;
+    }
     for (const hunk of item.fileDiff?.hunks ?? []) {
       if (hunk.additionCount > 0) {
         anchors.push({ itemId: item.id, lineNumber: hunk.additionStart, side: "additions" });
@@ -44,6 +48,7 @@ export function nextHunkIndex(
   currentIndex: number,
   activeItemId: string,
   direction: 1 | -1,
+  itemOrder?: readonly string[],
 ): number {
   if (anchors.length === 0) {
     return -1;
@@ -54,7 +59,49 @@ export function nextHunkIndex(
     if (seeded >= 0) {
       return direction === 1 ? seeded : Math.max(0, seeded - 1);
     }
+    if (activeItemId !== "" && itemOrder && itemOrder.length > 0) {
+      const activePos = itemOrder.indexOf(activeItemId);
+      if (activePos >= 0) {
+        const posById = new Map<string, number>();
+        for (let i = 0; i < itemOrder.length; i += 1) posById.set(itemOrder[i]!, i);
+        if (direction === 1) {
+          const after = anchors.findIndex((anchor) => (posById.get(anchor.itemId) ?? -1) > activePos);
+          return after >= 0 ? after : anchors.length - 1;
+        }
+        for (let i = anchors.length - 1; i >= 0; i -= 1) {
+          const pos = posById.get(anchors[i]!.itemId);
+          if (pos !== undefined && pos < activePos) return i;
+        }
+        return 0;
+      }
+    }
     return direction === 1 ? 0 : anchors.length - 1;
   }
   return Math.min(anchors.length - 1, Math.max(0, currentIndex + direction));
+}
+
+/**
+ * Whether `pinnedItemId` (set by `jumpAdjacentHunk` with `align: "center"`) is still visible in
+ * the viewport `[scrollTop, scrollTop + viewportHeight]` so scroll-spy does not revert
+ * `activeItemId` back to an earlier file sitting above it at `scrollTop` (which would cause
+ * repeated Next Hunk presses to ping-pong across the file boundary).
+ */
+export function keepsPinnedHunkItem(
+  pinnedItemId: string,
+  scrollSpyItemId: string,
+  scrollTop: number,
+  viewportHeight: number,
+  getTopForItem: (itemId: string) => number | undefined,
+): boolean {
+  if (!pinnedItemId) {
+    return false;
+  }
+  if (scrollSpyItemId === pinnedItemId) {
+    return true;
+  }
+  if (viewportHeight <= 0) {
+    return false;
+  }
+  const top = getTopForItem(pinnedItemId);
+  return top != null && top >= scrollTop && top < scrollTop + viewportHeight;
 }
