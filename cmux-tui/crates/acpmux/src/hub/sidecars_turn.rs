@@ -158,6 +158,11 @@ struct State {
 
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(Default::default);
 
+/// Drops `session`'s in-flight turn sidecar state when the session closes or is evicted.
+pub(super) fn forget(session: &str) {
+    STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+}
+
 fn with_state<T>(key: &str, f: impl FnOnce(&mut State) -> T) -> T {
     let mut map = STATES.lock().unwrap_or_else(|e| e.into_inner());
     if map.len() >= MAX_SESSIONS && !map.contains_key(key) {

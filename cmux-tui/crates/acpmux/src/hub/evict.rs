@@ -651,7 +651,8 @@ impl Hub {
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        super::bridge::forget_delivered_ids(&id);
+        forget_session_caches(&id);
+        super::spend_burn::forget(&id);
         self.store.forget_evicted(&id);
         self.chat_activity_cache.invalidate();
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
@@ -777,6 +778,18 @@ pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String
     }
     out.push('}');
     Some(out)
+}
+
+/// Releases all per-session static in-memory caches when a chat closes or is evicted so
+/// long-lived daemons do not retain dead session entries.
+pub(super) fn forget_session_caches(session_id: &str) {
+    super::bridge::forget_delivered_ids(session_id);
+    super::cache_alarm::forget(session_id);
+    super::sidecars::forget(session_id);
+    super::sidecars_turn::forget(session_id);
+    super::stalled_turn::forget(session_id);
+    super::plan_first::forget(session_id);
+    super::turn_frames::shape::forget(session_id);
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

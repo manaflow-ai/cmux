@@ -138,10 +138,20 @@ fn harness_began(session: &Session) -> bool {
     counted.is_some_and(|turn| began.get(&session.id) == Some(&turn))
 }
 
+const MAX_BEGAN: usize = 4096;
+
 /// Notes that `session`'s turn `turn_id` began its model request ([`BEGAN`]).
 pub(super) fn note_began(session: &Session, turn_id: &str) {
     let mut began = BEGAN.lock().unwrap_or_else(|e| e.into_inner());
+    if began.len() >= MAX_BEGAN && !began.contains_key(&session.id) {
+        began.clear();
+    }
     began.insert(session.id.clone(), turn_id.to_owned());
+}
+
+/// Drops `session`'s [`BEGAN`] entry when the session closes or is evicted.
+pub(super) fn forget(session: &str) {
+    BEGAN.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
 }
 
 /// Who holds a running turn past its stalled deadline.

@@ -178,7 +178,7 @@ pub(super) fn stall_record(
     )
 }
 
-#[cfg(test)]
+/// Drops `session`'s sidecar counter entry when the session closes or is evicted.
 pub(super) fn forget(session: &str) {
     STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
 }

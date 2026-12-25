@@ -231,6 +231,8 @@ impl Burn {
     }
 }
 
+const MAX_SESSIONS: usize = 4096;
+
 fn burns() -> std::sync::MutexGuard<'static, HashMap<String, Burn>> {
     static BURNS: OnceLock<Mutex<HashMap<String, Burn>>> = OnceLock::new();
     BURNS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
@@ -320,6 +322,9 @@ impl Hub {
         });
         let warnings = {
             let mut burns = burns();
+            if burns.len() >= MAX_SESSIONS && !burns.contains_key(&session.id) {
+                burns.clear();
+            }
             let burn = burns.entry(session.id.clone()).or_default();
             burn.enter(&turn_id, started_ms);
             burn.add(cumulative, call_usd, first_turn);
