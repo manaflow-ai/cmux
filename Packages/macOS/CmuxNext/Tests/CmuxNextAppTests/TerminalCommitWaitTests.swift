@@ -14,7 +14,8 @@ import Testing
 /// p1 | p2 (``TerminalKeyResizeFrameTests/PaneScreen``), as ``TerminalCommitMotionFrameTests`` steps it. The renderer's
 /// answer is the test's (``TerminalFrameOwnership/aheadDrawnForTests``).
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
+                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" },
+                           "needs a display (cmux-ci run --display)"))
 struct TerminalCommitWaitTests {
     typealias Motions = TerminalCommitMotionFrameTests
 

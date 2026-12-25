@@ -14,7 +14,8 @@ import Testing
 /// divider 6 pt left per frame for 40 frames, paced 12 ms apart in real time (the coalescer's windows close as in a
 /// person's drag), then the release and its landing.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
-                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
+                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" },
+                           "needs a display (cmux-ci run --display)"))
 struct TerminalDragShownGridTests {
     typealias Rig = TerminalKeyResizeFrameTests
 
