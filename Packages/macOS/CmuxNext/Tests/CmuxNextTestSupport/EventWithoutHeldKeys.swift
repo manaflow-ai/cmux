@@ -1,4 +1,4 @@
-import CoreGraphics
+public import CoreGraphics
 
 extension CGEvent {
     /// This event with no modifier key held. An event made with a nil source starts with the modifiers the Mac
