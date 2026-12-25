@@ -1,7 +1,7 @@
 import CmuxNextErrorJournal
 import AppKit
 import CmuxNextDesign
-import CmuxNextSettings
+public import CmuxNextSettings
 public import WebKit
 
 /// The configuration and input readiness object made before a pooled WebKit view exists.

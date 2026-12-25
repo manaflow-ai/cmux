@@ -390,6 +390,7 @@ export class TailRoomTracker {
   private session: string | undefined;
   private tail: TailRoom | undefined;
   private prev: (TailRows & { viewTop: number }) | undefined;
+  private prevMeasured = true;
 
   plan(input: TailPlanInput): TailRoom | undefined {
     const sameSession = this.session === input.session || (input.tookSession && this.session === "");
@@ -407,7 +408,10 @@ export class TailRoomTracker {
       geometry,
       end: geometry.totalHeight,
       follows: input.follows,
-      running: input.running,
+      // Only hold newly freed tail room when the committed in-view tail was DOM-measured;
+      // first-time estimate -> measurement settling on chat switch or tab reveal is not a
+      // mid-turn row collapse and must never create phantom bottom padding that later drops.
+      running: input.running && (!sameSession || this.prevMeasured),
     });
   }
 
@@ -420,6 +424,7 @@ export class TailRoomTracker {
     estimateGaps: Float64Array,
     shift: number,
     viewTop: number,
+    hasCachedSize?: (index: number) => boolean,
   ): void {
     this.session = session;
     this.tail = tail;
@@ -431,6 +436,24 @@ export class TailRoomTracker {
       shift,
       viewTop,
     );
+    let measured = true;
+    if (hasCachedSize && rows.length > 0) {
+      const promptIdx = newestPromptIndex(rows);
+      if (promptIdx >= 0) {
+        let viewIdx = Math.max(0, Math.min(rows.length - 1, geometry.upperBoundTop(viewTop) - 1));
+        while (viewIdx < rows.length - 1 && geometry.topAt(viewIdx) + geometry.heightAt(viewIdx) <= viewTop) {
+          viewIdx += 1;
+        }
+        const tailFrom = Math.max(promptIdx, viewIdx);
+        for (let i = tailFrom; i < rows.length; i += 1) {
+          if (!hasCachedSize(i)) {
+            measured = false;
+            break;
+          }
+        }
+      }
+    }
+    this.prevMeasured = measured;
     this.prev = {
       rows,
       geometry,
@@ -449,6 +472,7 @@ export class TailRoomTracker {
     this.session = session;
     this.tail = undefined;
     this.prev = undefined;
+    this.prevMeasured = false;
   }
 }
 

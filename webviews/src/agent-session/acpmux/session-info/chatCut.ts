@@ -17,6 +17,7 @@
 // the chat showed through the panel's grown part (Lucas, 2026-11-06: "when first opening the show
 // more, there is a weird animation glitch, as the window expands").
 import { useLayoutEffect, type RefObject } from "react";
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 
 /// The shell property the transcript's scroller clips by (conversation.css `.acpmux-scroll`).
 export const CHAT_CUT = "--acpmux-session-info-cut";
@@ -72,21 +73,14 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       if (event.target === panel) measure();
     };
     panel.addEventListener("transitionend", onTransitionEnd);
-    if (typeof ResizeObserver !== "function")
-      return () => {
-        panel.removeEventListener("transitionend", onTransitionEnd);
-        write(undefined);
-      };
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
     const scroller = getScroller();
-    if (scroller) observer.observe(scroller);
+    const stopResize = observeElementsResize([panel, scroller], measure);
     // Nodes added or removed in the panel: measured in the same task as the change, before it paints.
     const content = typeof MutationObserver === "function" ? new MutationObserver(measure) : undefined;
     content?.observe(panel, { childList: true, subtree: true });
     return () => {
       panel.removeEventListener("transitionend", onTransitionEnd);
-      observer.disconnect();
+      stopResize();
       content?.disconnect();
       write(undefined);
     };

@@ -189,7 +189,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         let size = (try? file.blockingResourceValues(forKeys: [.fileSizeKey]))?.fileSize
         guard let size else { return nil }
         guard size <= limit, let data = try? Data(blockingContentsOf: file),
-              let tail = try? JSONDecoder().decode(JSONValue.self, from: data), accepts(tail)
+              let tail = try? JSONCoders.decode(JSONValue.self, from: data), accepts(tail)
         else {
             try? FileManager.checked.removeItem(at: file)
             return nil

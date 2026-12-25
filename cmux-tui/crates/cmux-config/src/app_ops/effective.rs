@@ -415,7 +415,7 @@ fn link(links: &Map<String, Value>, candidate: &str) -> Result<Option<String>, S
     }
 }
 
-fn split(path: &str) -> Vec<String> {
+fn split(path: &str) -> std::collections::VecDeque<String> {
     path.split('/').filter(|part| !part.is_empty()).map(str::to_owned).collect()
 }
 
@@ -467,8 +467,7 @@ fn refusal(
     let mut parts = split(path);
     let mut resolved: Vec<String> = Vec::new();
     let mut count: usize = 0;
-    while !parts.is_empty() {
-        let part = parts.remove(0);
+    while let Some(part) = parts.pop_front() {
         if part == "." {
             continue;
         }
@@ -488,9 +487,9 @@ fn refusal(
             if target.starts_with('/') {
                 resolved.clear();
             }
-            let mut next = split(&target);
-            next.extend(parts);
-            parts = next;
+            for seg in split(&target).into_iter().rev() {
+                parts.push_front(seg);
+            }
         } else {
             resolved.push(part);
         }
@@ -504,8 +503,7 @@ fn resolve_home(home: &str, links: &Map<String, Value>) -> Result<String, String
     let mut parts = split(home);
     let mut resolved: Vec<String> = Vec::new();
     let mut count: usize = 0;
-    while !parts.is_empty() {
-        let part = parts.remove(0);
+    while let Some(part) = parts.pop_front() {
         if part == "." {
             continue;
         }
@@ -522,9 +520,9 @@ fn resolve_home(home: &str, links: &Map<String, Value>) -> Result<String, String
             if target.starts_with('/') {
                 resolved.clear();
             }
-            let mut next = split(&target);
-            next.extend(parts);
-            parts = next;
+            for seg in split(&target).into_iter().rev() {
+                parts.push_front(seg);
+            }
         } else {
             resolved.push(part);
         }

@@ -1,6 +1,5 @@
 import CmuxNextCompat
 import CmuxUpdater
-public import CmuxNextPages
 public import CmuxNextSettings
 
 /// Settings > Updates' Channels card (`cmux.settings.channels.*`), routed here by prefix: every
@@ -73,7 +72,7 @@ public final class ChannelsPageProvider: PageProvider {
             return state
         case "cmux.settings.channels.go_back":
             // It restarts the app into another build: the person's own click in Settings only.
-            guard context.page == PageDescriptor.settings.id, context.userGesture else {
+            guard context.page == "cmux.settings", context.userGesture else {
                 throw PageError(code: "cmux.settings.user_only", message: "only you can go back to another build")
             }
             guard let ring = params["ring"]?.stringValue.flatMap(UpdateRing.init(rawValue:)),
@@ -82,7 +81,7 @@ public final class ChannelsPageProvider: PageProvider {
             return .object([:])
         case "cmux.settings.channels.switch_build":
             // It restarts the app into another build: the person's own click in Settings only.
-            guard context.page == PageDescriptor.settings.id, context.userGesture else {
+            guard context.page == "cmux.settings", context.userGesture else {
                 throw PageError(code: "cmux.settings.user_only", message: "only you can switch to another build")
             }
             guard let build = params["build"]?.stringValue, !build.isEmpty else { throw PageError.invalidParams("build") }
@@ -90,7 +89,7 @@ public final class ChannelsPageProvider: PageProvider {
             return .object([:])
         case "cmux.settings.channels.update_machine":
             // It runs an update on another machine: the person's own click in Settings only.
-            guard context.page == PageDescriptor.settings.id, context.userGesture else {
+            guard context.page == "cmux.settings", context.userGesture else {
                 throw PageError(code: "cmux.settings.user_only", message: "only you can update another machine from here")
             }
             guard let id = params["id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("id") }

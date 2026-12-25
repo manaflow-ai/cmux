@@ -1,6 +1,7 @@
 public import CmuxNextSettings
 import CryptoKit
 public import Foundation
+import CmuxNextCompat
 
 /// Each agent chat's unsent composer chips (pasted screenshots, PDFs, files and folders), by
 /// session, in ``directoryName`` beside the launch snapshot: one folder per chat with its chips'
@@ -67,12 +68,12 @@ public final class AgentPaneDraftAttachments {
         // A NaN or infinite number would raise, not throw.
         guard case .array = list, JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-        return try? JSONDecoder().decode([AgentPaneWakeState.Attachment].self, from: data)
+        return try? JSONCoders.decode([AgentPaneWakeState.Attachment].self, from: data)
     }
 
     /// The chips as the page's JSON.
     nonisolated static func json(_ attachments: [AgentPaneWakeState.Attachment]) -> JSONValue {
-        guard let data = try? JSONEncoder().encode(attachments),
+        guard let data = try? JSONCoders.encode(attachments),
               let object = try? JSONSerialization.jsonObject(with: data) else { return .array([]) }
         return JSONValue(foundation: object) ?? .array([])
     }
@@ -96,7 +97,7 @@ public final class AgentPaneDraftAttachments {
     private nonisolated static func saved(in folder: URL) -> Saved? {
         // concurrency-allow: one small list file, read off the main actor
         guard let data = try? Data(contentsOf: folder.appending(path: listName)) else { return nil }
-        return try? JSONDecoder().decode(Saved.self, from: data)
+        return try? JSONCoders.decode(Saved.self, from: data)
     }
 
     private nonisolated static func read(_ folder: URL) -> [AgentPaneWakeState.Attachment] {
@@ -121,7 +122,7 @@ public final class AgentPaneDraftAttachments {
         // the list before it and the files it names, never deletes them.
         do {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            let list = try JSONEncoder().encode(Saved(attachments: texts.attachments, files: bytes.files.isEmpty ? nil : bytes.files,
+            let list = try JSONCoders.encode(Saved(attachments: texts.attachments, files: bytes.files.isEmpty ? nil : bytes.files,
                                                       texts: texts.files.isEmpty ? nil : texts.files))
             try list.write(to: folder.appending(path: listName), options: .atomic)
         } catch {

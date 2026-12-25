@@ -4,6 +4,7 @@ public import CmuxNextHome
 public import CmuxNextHomeModel
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// Pins kept on this Mac per account (`cmux.home.pins.<account>` in the
 /// app's defaults), for the conversations the local owner's `home-inbox` does
@@ -19,14 +20,14 @@ public final class HomePinStore {
     }
 
     func pins(account: String) -> HomePins {
-        guard let data = defaults.data(forKey: Self.key(account)), let pins = try? JSONDecoder().decode(HomePins.self, from: data) else {
+        guard let data = defaults.data(forKey: Self.key(account)), let pins = try? JSONCoders.decode(HomePins.self, from: data) else {
             return HomePins()
         }
         return pins
     }
 
     func save(_ pins: HomePins, account: String) {
-        guard let data = try? JSONEncoder().encode(pins) else { return }
+        guard let data = try? JSONCoders.encode(pins) else { return }
         defaults.set(data, forKey: Self.key(account))
     }
 
@@ -38,12 +39,12 @@ public final class HomePinStore {
     /// beside the pins until the proxy forwards it.
     func unreadMarks(account: String) -> Set<ConversationID> {
         guard let data = defaults.data(forKey: Self.marksKey(account)),
-              let marks = try? JSONDecoder().decode(Set<ConversationID>.self, from: data) else { return [] }
+              let marks = try? JSONCoders.decode(Set<ConversationID>.self, from: data) else { return [] }
         return marks
     }
 
     func save(unreadMarks: Set<ConversationID>, account: String) {
-        guard let data = try? JSONEncoder().encode(unreadMarks) else { return }
+        guard let data = try? JSONCoders.encode(unreadMarks) else { return }
         defaults.set(data, forKey: Self.marksKey(account))
     }
 
@@ -55,12 +56,12 @@ public final class HomePinStore {
     /// Show Hidden Conversations lists them all again.
     func hidden(account: String) -> [ConversationID: Seq] {
         guard let data = defaults.data(forKey: Self.hiddenKey(account)),
-              let hidden = try? JSONDecoder().decode([ConversationID: Seq].self, from: data) else { return [:] }
+              let hidden = try? JSONCoders.decode([ConversationID: Seq].self, from: data) else { return [:] }
         return hidden
     }
 
     func save(hidden: [ConversationID: Seq], account: String) {
-        guard let data = try? JSONEncoder().encode(hidden) else { return }
+        guard let data = try? JSONCoders.encode(hidden) else { return }
         defaults.set(data, forKey: Self.hiddenKey(account))
     }
 

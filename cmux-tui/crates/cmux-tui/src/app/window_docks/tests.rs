@@ -69,17 +69,19 @@ fn closed_workspaces_lose_their_docks() {
 #[test]
 fn the_stage_shows_the_last_workspace_that_is_not_docked() {
     let order = ["a", "b", "c", "d"];
+    let empty = std::collections::VecDeque::new();
+    let recent = std::collections::VecDeque::from(["d".into(), "a".into()]);
     let mut frame = record(&[(DockEdge::Left, "b")]);
-    assert_eq!(frame.stage_for("a", &[], &order), Some("a"));
+    assert_eq!(frame.stage_for("a", &empty, &order), Some("a"));
     // A docked workspace holds focus: the stage keeps its key.
     frame.stage_key = Some("c".into());
-    assert_eq!(frame.stage_for("b", &[], &order), Some("c"));
+    assert_eq!(frame.stage_for("b", &empty, &order), Some("c"));
     // No key: the most recently shown, then the first in order.
     frame.stage_key = None;
-    assert_eq!(frame.stage_for("b", &["d".into(), "a".into()], &order), Some("a"));
-    assert_eq!(frame.stage_for("b", &[], &order), Some("a"));
+    assert_eq!(frame.stage_for("b", &recent, &order), Some("a"));
+    assert_eq!(frame.stage_for("b", &empty, &order), Some("a"));
     let everything = record(&[(DockEdge::Left, "a"), (DockEdge::Right, "b")]);
-    assert_eq!(everything.stage_for("a", &[], &["a", "b"]), None);
+    assert_eq!(everything.stage_for("a", &empty, &["a", "b"]), None);
 }
 
 #[test]

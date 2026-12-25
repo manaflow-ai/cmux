@@ -363,9 +363,7 @@ pub(super) fn apply(
             let Value::Object(settings) = settings else {
                 return Err("settings must be an object".into());
             };
-            if serde_json::to_vec(&settings).map_or(usize::MAX, |raw| raw.len())
-                > MAX_SETTINGS_BYTES
-            {
+            if crate::json_bytes::object_bytes(&settings) > MAX_SETTINGS_BYTES {
                 return Err(format!("settings are at most {MAX_SETTINGS_BYTES} bytes"));
             }
             let item = layout

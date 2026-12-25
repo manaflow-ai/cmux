@@ -4,6 +4,7 @@
 // it takes, which Session Info's height leaves free (sessionInfo.css). Each side measures once per
 // resize of its own box (one ResizeObserver), never in a per-frame loop.
 import { useLayoutEffect } from "react";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 
 /// The layout's gap between two cards: the card under Session Info sits this far below it.
 export const SESSION_INFO_STACK_GAP = 8;
@@ -95,11 +96,10 @@ export function useUnderSessionInfo(
       });
     };
     publish();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : undefined;
-    observer?.observe(panel);
+    const stopResize = observeElementResize(panel, schedule);
     return () => {
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
-      observer?.disconnect();
+      stopResize();
       shell.style.removeProperty(TOP);
       shell.style.removeProperty(RIGHT);
     };
@@ -133,11 +133,10 @@ export function useUnderSessionInfoRoom(card: HTMLElement | null): void {
       });
     };
     publish();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : undefined;
-    observer?.observe(card);
+    const stopResize = observeElementResize(card, schedule);
     return () => {
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
-      observer?.disconnect();
+      stopResize();
       shell.style.removeProperty(ROOM);
     };
   }, [card]);

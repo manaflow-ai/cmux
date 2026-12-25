@@ -82,6 +82,23 @@ nonisolated struct JSONCodersTests {
             $0.outputFormatting = [.sortedKeys]
         }))
         #expect(try JSONCoders.decodeISO8601(Sample.self, from: isoSorted) == Self.sample)
+
+        #expect(try JSONCoders.encodePrettySorted(Self.sample) == fresh {
+            $0.outputFormatting = [.sortedKeys, .prettyPrinted]
+        })
+        nonisolated struct SnakeSample: Codable, Equatable, Sendable {
+            let zetaKey: String
+            let alphaUrl: String
+            let count: Int
+        }
+        let snakeSample = SnakeSample(zetaKey: "hello", alphaUrl: "https://cmux.com/a/b", count: 42)
+        let snakeRoundtrip = try JSONCoders.encodeSnakeCase(snakeSample)
+        #expect(try JSONCoders.decodeSnakeCase(SnakeSample.self, from: snakeRoundtrip) == snakeSample)
+
+        let secData = try JSONCoders.encodeSecondsSince1970(Self.sample)
+        #expect(try JSONCoders.decodeSecondsSince1970(Sample.self, from: secData) == Self.sample)
+        let msData = try JSONCoders.encodeMillisecondsSince1970(Self.sample)
+        #expect(try JSONCoders.decodeMillisecondsSince1970(Sample.self, from: msData) == Self.sample)
     }
 
     @Test func nonConformingFloatsMatchDesignCoreEncoding() throws {

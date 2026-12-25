@@ -1,3 +1,4 @@
+public import CmuxNextSettings
 /// Constants shared by app-panel providers and pages (e.g. `CmuxNextAgentPane` and `CmuxNextApps`).
 public struct PagePanelsConstants {
     public init() {}
