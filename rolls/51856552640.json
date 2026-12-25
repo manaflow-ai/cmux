@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51856552640",
+  "recorded_at": "2026-12-25T22:36:10Z",
+  "reason": "cmux-tui 1eda647e0667 changes the image's cmux-tui (pinned f6529c2c48cf)",
+  "dry_run": false,
+  "cmux_tui": "1eda647e06673bf44f3795dda7c3148194563930",
+  "fixes": [
+    {
+      "sha": "1eda647e06673bf44f3795dda7c3148194563930",
+      "mergedAt": "2026-12-25T21:57:32Z",
+      "subject": "acpmux: ForkView forwards every store method (#88925)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T22:36:10Z",
+    "snapshot_id": "sh-2046a4e302034918b91ac3dc353e777a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51856552640): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6309d19ca0aa3bc17fdfde6d65beebb700f837cc",
+    "image": "cloud-native-auto-1eda647e-51856552640-1",
+    "revision": "ci-51856552640-1",
+    "at": "2026-12-25T22:36:10Z"
+  },
+  "rolled_back": false
+}
