@@ -198,6 +198,67 @@ async fn handoff_gap_across_take_overs_under_load() {
     );
 }
 
+/// A take-over start asks for the home and then cannot tell whether the socket's path still leads
+/// to the listener it was handed: the probe's connect hangs, or the queue stays full. The daemon
+/// before it is gone by then, so a start that ended there left nobody serving until some client
+/// started a daemon. It serves the handed listener instead, and the chats go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_take_over_whose_probe_gets_no_answer_serves_the_handed_listener() {
+    let mut ended = Vec::new();
+    for mode in ["hang", "busy"] {
+        let mut daemon = Daemon::new(&format!("hprobe-{mode}"), "approve-all");
+        let (running, idle) = start_load(&daemon).await;
+        let stop = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicU64::new(0));
+        let prober = tokio::spawn(probe(daemon.socket.clone(), stop.clone(), failed.clone()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let mut old = daemon.child.take().expect("a daemon runs");
+        let old_pid = u64::from(old.id());
+        daemon.env.push(("ACPMUX_TEST_HANDOVER_PROBE".to_owned(), mode.to_owned()));
+        let mut next = daemon.spawn_daemon(&["--take-over"]);
+        let ready = tokio::task::block_in_place(|| ready_line(&mut next));
+        daemon.env.clear();
+        assert!(tokio::task::block_in_place(|| old.wait()).unwrap().success());
+        if ready.contains("\"ready\":true") {
+            daemon.child = Some(next);
+        } else {
+            // What the next client that starts a daemon does, at once.
+            let status = tokio::task::block_in_place(|| next.wait()).unwrap();
+            ended.push(format!("{mode}: {status}"));
+            tokio::task::block_in_place(|| daemon.start());
+        }
+        let new_pid = u64::from(daemon.child.as_ref().unwrap().id());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        stop.store(true, Ordering::Relaxed);
+        let gap = gap_ms(&prober.await.unwrap(), old_pid, new_pid);
+        println!(
+            "HANDOFF_PROBE {}",
+            json!({"mode": mode, "gap_ms": gap, "failed_requests": failed.load(Ordering::Relaxed),
+                   "start_ended": ended.iter().any(|e| e.starts_with(mode))})
+        );
+        // Every chat goes on: the running tool calls end, and an idle chat answers a new prompt.
+        release_load(&daemon, &running);
+        let mut rpc = daemon.rpc().await;
+        rpc.call(
+            "session/prompt",
+            json!({"sessionId": idle[0], "prompt": [{"type": "text", "text": "still here"}]}),
+        )
+        .await;
+        let lost: Vec<Value> = running
+            .iter()
+            .flat_map(|(session, _)| daemon.events(session))
+            .filter(|e| {
+                let e = e.to_string();
+                e.contains("chat.lost") || e.contains("outcome_unknown")
+            })
+            .collect();
+        println!("HANDOFF_PROBE {mode}: {} chats went on, lost records {lost:?}", running.len());
+        assert!(lost.is_empty(), "{mode}: a running chat was lost: {lost:?}");
+    }
+    assert!(ended.is_empty(), "a start that had taken the home over ended: {ended:?}");
+}
+
 // ---- An initialized client (RFD 0082 path 3, the second half) ----
 //
 // The status-only client above holds no state, so its connection moves to the next daemon. Every

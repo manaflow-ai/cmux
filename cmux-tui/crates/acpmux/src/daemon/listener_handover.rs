@@ -590,6 +590,15 @@ async fn verify_path(
 ) -> anyhow::Result<Vec<UnixStream>> {
     let mut early = Vec::new();
     let deadline = tokio::time::Instant::now() + SIDE_WITHIN;
+    // Debug builds only: a probe that gets no answer, for the take-over test
+    // (`tests/durable_agents/handoff_gap.rs`): its connect hangs, or the queue stays full.
+    #[cfg(debug_assertions)]
+    if let Some(mode) = std::env::var_os("ACPMUX_TEST_HANDOVER_PROBE") {
+        if mode == "hang" {
+            tokio::time::timeout_at(deadline, std::future::pending::<()>()).await?;
+        }
+        return Err(io::Error::from(io::ErrorKind::WouldBlock).into());
+    }
     let mut connected = None;
     let mut busy = None;
     for _ in 0..MAX_ACCEPTS {
