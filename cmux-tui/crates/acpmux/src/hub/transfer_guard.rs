@@ -650,7 +650,7 @@ impl Hub {
         from: &Value,
         replaceable: Option<&str>,
     ) -> Result<(SessionMeta, bool), RpcError> {
-        if !serde_json::to_vec(from).is_ok_and(|f| f.len() <= MAX_FROM) {
+        if super::page_bytes::json_bytes(from) > MAX_FROM {
             return Err(guard_error("from", format!("from is over {MAX_FROM} bytes")));
         }
         let path = bundle.join("session.json");
