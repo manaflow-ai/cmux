@@ -15,34 +15,32 @@ import CmuxNextWindowRules
 extension TerminalHandlers {
     static func bindFind(into registry: ActionRegistry, context ctx: AppActionContext) {
         registry.bind("find", invoke: { invocation in
-            // A focused internal page with its own search field (Settings,
-            // Keyboard Shortcuts, Passwords) focuses and selects that field.
-            // An untargeted run that may change the view (Cmd-F, the palette); a CLI run names its pane.
+            // Cmd-F on an internal page with its own search field selects that field.
             if invocation.target == nil, invocation.allowsViewChange, let controller = ctx.services.windows.active,
                let page = ctx.services.keyRouter.focusedPage(in: controller),
                page.descriptor.ownsSearchField, page.send(command: "focusSearch") { return }
             guard let (pane, content) = ctx.visibleContent(invocation) else { return }
+            let text = invocation["text"]?.stringValue
             if case .page = content, let key = pane.stripModel.selectedID?.rawValue,
-               FilePageHandlers.sendFind("find", key, ctx.services, text: invocation["text"]?.stringValue) { return }
+               FilePageHandlers.sendFind("find", key, ctx.services, text: text) { return }
             switch content {
-            case .agent(let view):
-                // The chat's own find bar (Find in Chat).
-                AgentPaneFind(view).run("find", takeFocus: invocation.allowsViewChange)
+            case .agent(let view): AgentPaneFind(view).run("find", takeFocus: invocation.allowsViewChange)
             case .page, .conversation:
                 guard let home = home(content) else { return ctx.refuse(RefusalStrings.notATerminal) }
-                home.showFind(text: invocation["text"]?.stringValue, takeFocus: invocation.allowsViewChange)
-            case .browser:
-                guard let window = ctx.services.windowController(showing: pane) else { return }
+                home.showFind(text: text, takeFocus: invocation.allowsViewChange)
+            case .browser(let entry):
+                // Seed even an already-open bar. Only the focus coordinator should move the keyboard.
+                if text != nil || !invocation.allowsViewChange { entry.chrome?.showFindBar(text: text, takeFocus: false) }
+                guard invocation.allowsViewChange, let window = ctx.services.windowController(showing: pane) else { return }
                 window.focus.send(.focusPane(pane.paneKey, source: .intent))
                 window.focus.send(.focusTarget(.findBar, source: .intent))
             case .terminal(let entry):
                 let find = entry.session.find
                 // The text argument, else the last query, else the selection.
-                let seed = invocation["text"]?.stringValue ?? (find.query.isEmpty ? selection(of: entry) : nil)
+                let seed = text ?? (find.query.isEmpty ? selection(of: entry) : nil)
                 // A socket or CLI run shows the bar without taking the keyboard.
                 find.open(seed: seed, takeFocus: invocation.allowsViewChange)
-            case .placeholder, .notice:
-                return
+            case .placeholder, .notice: return
             }
         })
         registry.bind("findNext", invoke: { navigate($0, forward: true, ctx) })

@@ -794,10 +794,14 @@ class Client : public CefClient,
 
   // MARK: Find
 
-  void OnFindResult(CefRefPtr<CefBrowser> browser, int identifier, int count, const CefRect&, int active,
+  void OnFindResult(CefRefPtr<CefBrowser> browser, int identifier, int count, const CefRect& rect, int active,
                     bool final_update) override {
     int64_t b = static_cast<int64_t>(active) | (static_cast<int64_t>(final_update ? 1 : 0) << 32);
-    Emit(CMUX_SHIM_FIND_RESULT, browser->GetIdentifier(), identifier, count, b);
+    std::string selection;
+    if (final_update && active > 0 && !rect.IsEmpty()) {
+      selection = NSStringFromRect(NSMakeRect(rect.x, rect.y, rect.width, rect.height)).UTF8String;
+    }
+    Emit(CMUX_SHIM_FIND_RESULT, browser->GetIdentifier(), identifier, count, b, selection);
   }
 
   // MARK: DevTools
