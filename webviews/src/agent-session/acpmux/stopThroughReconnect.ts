@@ -43,8 +43,32 @@ export function keptStopStep(kept: KeptStop, view: StopView): { step: "keep" | "
   return { step: "send", kept };
 }
 
-/// The composer's Stop: `cancel` now, and when it is refused, the kept Stop above. `stopping` says
-/// the composer shows the chat stopping meanwhile.
+/// Max wait for a closing socket to report a lost connection after a connectivity refusal while
+/// `view.connection` still read reachable. Past this window, `useStopThroughReconnect` retries
+/// `cancel` once without re-entering `awaitsDisconnect`, so Stop/Esc cannot stay locked forever.
+export const AWAITS_DISCONNECT_TIMEOUT_MS = 3_000;
+
+/// Whether a `cancel` rejection means the pane could not reach acpmux (so keeping Stop for the
+/// reconnect makes sense), as opposed to a non-connectivity error like `browserDeviceError()` or
+/// a non-transport refusal.
+function isDisconnectRejection(error: unknown, pressed: StopView, now: StopView): boolean {
+  const fields = error as { code?: unknown; reason?: unknown; details?: { reconnecting?: unknown } } | null;
+  const reason = typeof fields?.reason === "string" ? fields.reason : undefined;
+  if (reason?.startsWith("device.")) return false;
+  const code = typeof fields?.code === "string" ? fields.code : undefined;
+  if (code !== undefined) {
+    return (
+      code === "native.not_connected" ||
+      code === "native.timed_out" ||
+      code.startsWith("transport.") ||
+      fields?.details?.reconnecting === true
+    );
+  }
+  return !reachable(pressed.connection) || !reachable(now.connection) || fields?.details?.reconnecting === true;
+}
+
+/// The composer's Stop: `cancel` now, and when it is refused for lost connectivity, the kept Stop
+/// above. `stopping` says the composer shows the chat stopping meanwhile.
 export function useStopThroughReconnect(
   view: StopView,
   cancel: () => Promise<unknown>,
@@ -52,18 +76,24 @@ export function useStopThroughReconnect(
   const [kept, setKept] = useState<KeptStop>();
   const latest = useRef({ view, cancel });
   latest.current = { view, cancel };
-  const keepRefused = useCallback((pressed: StopView) => {
+  const keepRefused = useCallback((pressed: StopView, error: unknown, allowAwaitDisconnect = true) => {
     const now = latest.current.view;
     if (!pressed.sessionId || now.sessionId !== pressed.sessionId) return;
+    if (!isDisconnectRejection(error, pressed, now)) return;
+    const awaitsDisconnect = reachable(now.connection);
+    if (awaitsDisconnect && !allowAwaitDisconnect) return;
     setKept({
       sessionId: pressed.sessionId,
       turnPrompt: pressed.turnPrompt,
-      awaitsDisconnect: reachable(now.connection),
+      awaitsDisconnect,
     });
   }, []);
   const stop = useCallback(() => {
     const pressed = latest.current.view;
-    latest.current.cancel().catch(() => keepRefused(pressed));
+    latest.current.cancel().then(
+      () => setKept((current) => (current?.sessionId === pressed.sessionId ? undefined : current)),
+      (error: unknown) => keepRefused(pressed, error),
+    );
   }, [keepRefused]);
   const next = kept ? keptStopStep(kept, view) : undefined;
   const step = next?.step;
@@ -71,13 +101,31 @@ export function useStopThroughReconnect(
   useEffect(() => {
     if (!kept || !step) return;
     if (step === "keep") {
-      if (nextKept && nextKept !== kept) setKept(nextKept);
-      return;
+      if (nextKept && nextKept !== kept) {
+        setKept(nextKept);
+        return;
+      }
+      if (!kept.awaitsDisconnect) return;
+      const timer = setTimeout(() => {
+        setKept(undefined);
+        const now = latest.current.view;
+        if (
+          now.sessionId !== kept.sessionId ||
+          !now.isWorking ||
+          !kept.turnPrompt ||
+          now.turnPrompt !== kept.turnPrompt
+        )
+          return;
+        latest.current.cancel().catch((error: unknown) => {
+          keepRefused({ ...latest.current.view, sessionId: kept.sessionId, turnPrompt: kept.turnPrompt }, error, false);
+        });
+      }, AWAITS_DISCONNECT_TIMEOUT_MS);
+      return () => clearTimeout(timer);
     }
     setKept(undefined);
     if (step === "send")
-      latest.current.cancel().catch(() => {
-        keepRefused({ ...latest.current.view, sessionId: kept.sessionId, turnPrompt: kept.turnPrompt });
+      latest.current.cancel().catch((error: unknown) => {
+        keepRefused({ ...latest.current.view, sessionId: kept.sessionId, turnPrompt: kept.turnPrompt }, error);
       });
   }, [kept, step, nextKept, keepRefused]);
   return { stop, stopping: step === "keep" && view.isWorking };
