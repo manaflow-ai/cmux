@@ -1702,7 +1702,8 @@ def http_request(j):
 # cloud.v2.create_refused's `code`: the refusals a machine's create answers (cmux-platform Refusals.ts CLOUD_REFUSALS),
 # the sign-in's, and the caller's own word for no answer.
 CREATE_REFUSED_CODES = frozenset("""
-    auth.required auth.invalid auth.expired auth.forbidden team.not_member team.roles_required policy.denied
+    auth.required auth.unauthenticated auth.unauthorized auth.denied auth.forbidden auth.sso_required
+    team.not_member team.roles_required policy.denied
     approval.denied approval.pending cloud.plan.required cloud.quota.exceeded cloud.quota.vm_limit cloud.rate_limited
     cloud.size.locked cloud.spend_cap.reached cloud.member_budget.reached cloud.agent_budget.reached
     cloud.intro.week_used cloud.intro.used cloud.intro.usage_unknown cloud.pool.used cloud.pool.week_used
