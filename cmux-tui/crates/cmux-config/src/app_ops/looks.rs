@@ -30,6 +30,7 @@ pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {
         "managed.guard_remove" => Some(managed_guard_remove(request)),
         "managed.is_setting_key" => Some(managed_is_setting_key(request)),
         "managed.read" => Some(managed_read(request)),
+        "managed.classic" => Some(managed_classic(request)),
         _ => None,
     }
 }
@@ -442,6 +443,20 @@ fn managed_guard_remove(request: &Value) -> Result<Value, OpError> {
 
 fn managed_is_setting_key(request: &Value) -> Result<Value, OpError> {
     Ok(json!({"valid": managed::is_setting_key(string(request, "key")?)}))
+}
+
+/// `{forced, classic}`, the values each domain forces, to `{forced}` with the classic ones added
+/// (`managed::classic`). The app's reader asks only on a Mac whose profile has classic keys.
+fn managed_classic(request: &Value) -> Result<Value, OpError> {
+    let values = |key: &str| -> Result<BTreeMap<String, Value>, OpError> {
+        let members = value(request, key)?
+            .as_object()
+            .ok_or_else(|| OpError::Invalid(format!("expected an object `{key}`")))?;
+        Ok(members.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
+    };
+    let mut forced = values("forced")?;
+    managed::classic::apply(&mut forced, &values("classic")?);
+    Ok(json!({"forced": forced, "keys": managed::classic::keys().collect::<Vec<_>>()}))
 }
 
 fn managed_read(request: &Value) -> Result<Value, OpError> {

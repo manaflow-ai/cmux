@@ -1,0 +1,41 @@
+import CmuxNextActions
+import Testing
+@testable import CmuxNextSettings
+
+/// cmux#86216: a profile written for classic cmux keeps its locks after the update to 2.0.
+struct ClassicManagedKeysTests {
+    private func read(own: [String: JSONValue] = [:], classic: [String: JSONValue],
+                      forced: Bool = true) -> ManagedPreferences {
+        ManagedPreferences(forced: own).addingClassic { key in classic[key].map { ($0, forced) } }
+    }
+
+    @Test func aClassicProfileKeepsItsLocks() {
+        let policy = read(classic: [
+            "DisableCloud": true, "DisableRemoteConnections": true, "DisableRemoteControl": true,
+            "DisableIrohNetworking": true, "DisableTelemetry": true,
+        ]).forced
+        #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.cloud, .remoteHosts])
+        #expect(policy["mobile.allowIPhoneConnections"] == .bool(false))
+        #expect(policy["DisableTelemetry"] == .bool(true))
+    }
+
+    @Test func aValueThePersonWroteIsNotAPolicy() {
+        #expect(read(classic: ["DisableCloud": true, "DisableTelemetry": true], forced: false) == .empty)
+    }
+
+    @Test func cmuxsOwnDomainKeepsItsValues() {
+        let own: [String: JSONValue] = ["DisabledFeatures": ["apps"], "DisableAutoUpdate": false]
+        let policy = read(own: own, classic: ["DisableAutoUpdate": true, "DisableCloud": true]).forced
+        #expect(policy["DisableAutoUpdate"] == .bool(false))
+        #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.apps, .cloud])
+    }
+
+    @Test func theKeysReadAreTheOnesWithARule() throws {
+        let answer = SettingsRust.answer("managed.classic", ["forced": [:], "classic": [:]])
+        guard case .array(let keys)? = answer["keys"] else {
+            Issue.record("no keys: \(answer)")
+            return
+        }
+        #expect(Set(keys.compactMap(\.stringValue)) == Set(ManagedPreferences.legacyKeys))
+    }
+}

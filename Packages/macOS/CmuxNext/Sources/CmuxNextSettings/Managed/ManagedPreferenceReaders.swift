@@ -40,14 +40,11 @@ public nonisolated struct CFManagedPreferenceReader: ManagedPreferenceReader {
         }
         let legacy = ManagedPreferences.legacyDomain as CFString
         CFPreferencesAppSynchronize(legacy)
-        for key in ManagedPreferences.legacyKeys where result.forced[key] == nil {
-            // The legacy domain is the app's own domain, so only forced values count.
-            guard CFPreferencesAppValueIsForced(key as CFString, legacy),
-                  let raw = CFPreferencesCopyAppValue(key as CFString, legacy),
-                  let value = ManagedPreferences.json(fromPropertyList: raw) else { continue }
-            result.forced[key] = value
+        return result.addingClassic { key in
+            guard let raw = CFPreferencesCopyAppValue(key as CFString, legacy),
+                  let value = ManagedPreferences.json(fromPropertyList: raw) else { return nil }
+            return (value, CFPreferencesAppValueIsForced(key as CFString, legacy))
         }
-        return result
     }
 }
 
