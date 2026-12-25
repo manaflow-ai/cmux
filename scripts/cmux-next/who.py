@@ -58,6 +58,7 @@ class Person(pair.App):
 
     def __init__(self, label, email, password):
         self.label, self.email, self.password, self.at, self.tokens, self.install = label, hide(email), hide(password), 0, {}, None
+        self.team = None  # the team the app has selected (x-cmux-team); None is the personal one
         self.sign_in()
         self.user = pair.value("user.ensure", *self.op("user.ensure", {})).get("id")
         self.dir = tempfile.mkdtemp(); self.key = f"{self.dir}/k.pem"
@@ -81,10 +82,13 @@ class Person(pair.App):
         return {**h, "x-stack-access-token": self.access} if signed else h
 
     def read(self, *a):
-        self.sign_in(); return super().read(*a)
+        self.sign_in(); self.select(); return super().read(*a)
 
     def op(self, *a):
-        self.sign_in(); return super().op(*a)
+        self.sign_in(); self.select(); return super().op(*a)
+
+    def select(self):
+        self.headers = {"authorization": f"Bearer {self.access}", **({"x-cmux-team": self.team} if self.team else {})}
 
     def stack(self, method, path, body=None):
         self.sign_in(); return call(method, STACK + path, self.stack_headers(), body)
@@ -311,7 +315,8 @@ def journey(one, two, A, B, C, words):
         if time.time() > end:
             raise Failed("the throwaway team did not reach the backend")
         time.sleep(3)
-    log("a throwaway team of person 1 alone")
+    one.team = team
+    log("a throwaway team of person 1 alone, selected in person 1's app")
 
     for person, computer in ((one, A), (one, B)):
         host, result = add_with_code(person, computer, team, words)
