@@ -1,8 +1,11 @@
+package import CmuxNextAgentPane
 package import CmuxNextCompat
 import CmuxNextControl
+import CmuxNextHomeEngine
 package import Foundation
 
-extension AgentPaneSource {
+@MainActor
+package enum AgentTabPaneSource {
     /// The agent pane page and its acpmux host. Release loads only the
     /// bundled page; the dev server is for Debug and tagged builds
     /// (webviews/src/agent-session/acpmux/README.md). The page never opens a
@@ -11,9 +14,9 @@ extension AgentPaneSource {
     /// the app starts the daemon with no dev origin and no `--dev`
     /// (``AcpmuxEnvironment/resolve(build:bundledBinDirectory:environment:userHome:uid:isExecutable:launchEnvironment:)``). Only the
     /// browser dev slot, with no host, still needs both (dev-slot.sh). `daemons`: the app's local daemons.
-    @MainActor package static func resolvePane(
+    package static func resolvePane(
         build: BuildIdentity?, environment: [String: String], showcase: Bool, daemons: AcpmuxLocalDaemons,
-        peerApprover: AgentPanePeerApprover?, secondCopy: Bool, platformOrigin: URL?, chiefHome: () -> String?
+        peerApprover: AgentPanePeerApprover?, secondCopy: Bool, platformOrigin: URL?
     )
         -> (source: AgentPaneSource?, host: any AgentPaneHostProviding) {
         #if DEBUG
@@ -29,7 +32,9 @@ extension AgentPaneSource {
         }
         let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
         let launch = LaunchIdentity.current()
-        let chiefMuxHome = chiefHome()
+        // NIGHTLY's Chief presets read the Chief home from the daemon's own environment.
+        let chief = ChiefHome.resolve(tag: build?.tag, environment: environment)
+        let chiefMuxHome = chief.usesAppAcpmux ? chief.muxHome.path : nil
         // A DEV build with `CMUX_NEXT_ACPMUX_ATTACH` reads that home's daemon, as a second copy reads its build's (`forSecondCopy`);
         // its host never starts, upgrades or hands that daemon off (``AcpmuxEnvironment/isAttached``).
         let attach = AcpmuxEnvironment.attachHome(build: build, environment: environment)

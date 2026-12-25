@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+import CmuxNextAgentLanes
 import CmuxNextCloud
 import CmuxNextCloudUI
 import Foundation

@@ -1,4 +1,5 @@
 import CmuxAppAttest
+package import CmuxNextAgentPane
 package import CmuxNextCloud
 package import CmuxNextControl
 package import CmuxNextSettings

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextApps
 import CmuxNextCloud

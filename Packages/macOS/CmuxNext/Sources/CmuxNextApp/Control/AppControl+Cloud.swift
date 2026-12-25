@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextAgentLanes
 import CmuxNextCloud
 import Foundation
 import CmuxNextControl
