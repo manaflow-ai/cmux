@@ -66,7 +66,7 @@ import UIKit
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         controller.update(model: model(folded: false, version: 1), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
-        #expect(list.drawWithCommit())
+        _ = list.drawWithCommit()  // the mount may have drawn it already
         #expect(try !shows(header(list)), "an open group shows no count")
 
         controller.update(model: model(folded: true, version: 2), actions: actions, animated: true, membershipKey: 0)
@@ -84,7 +84,7 @@ import UIKit
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         controller.update(model: model(folded: true, version: 1), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
-        #expect(list.drawWithCommit())
+        _ = list.drawWithCommit()  // the mount may have drawn it already
         #expect(try shows(header(list)))
 
         controller.update(model: model(folded: false, version: 2), actions: actions, animated: true, membershipKey: 0)
