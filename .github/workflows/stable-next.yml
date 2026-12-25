@@ -574,6 +574,15 @@ jobs:
           EXPECTED_COMMIT="$COMMIT" STABLE_FEED_URL="$STABLE_FEED_BASE/$STABLE_APPCAST" EXPECTED_SPARKLE_PUBLIC_KEY="$NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY" \
             ./scripts/ci/stable-next-identity.sh next-in/next.dmg "$BUILD" stable-app
 
+      - name: Proof branch only - break the composer of the ad-hoc app
+        if: env.SIGN == 'ad-hoc'
+        run: |
+          set -euo pipefail
+          app="stable-app/cmux NEXT Stable.app"
+          python3 -I stable-smoke-proof/break_composer.py "$app"
+          codesign --force --sign - --preserve-metadata=identifier,entitlements,flags "$app"
+          codesign --verify --deep --strict "$app"
+
       - name: Notarize and staple the cmux NEXT Stable DMG
         if: env.SIGN == 'developer-id'
         env:
