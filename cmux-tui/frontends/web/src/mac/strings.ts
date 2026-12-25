@@ -75,6 +75,15 @@ const en = {
   cloudNoReceipt: "No receipt yet. Retry cannot send it twice.",
   cloudNoCheck: "Cannot check the delivery now.",
   cloudAnswerFailed: "The answer could not be delivered.",
+  signIn: "Sign in with cmux",
+  signInBody: "Sign in to open your Cloud workspaces.",
+  signInConfirm: "Confirm the sign-in on cmux.com, then come back here.",
+  signInOpen: "Open cmux.com",
+  signInAgain: "Start again",
+  signInOther: "That cmux account cannot open this page. Switch accounts on cmux.com and try again.",
+  signInFailed: "The sign-in did not finish.",
+  signOut: "Sign Out",
+  signOutAsk: "Sign out of cmux on this device?",
 } as const;
 
 export type MacText = keyof typeof en;
@@ -154,6 +163,15 @@ const ja: Record<MacText, string> = {
   cloudNoReceipt: "まだ確認が届きません。再試行しても二重には送信されません。",
   cloudNoCheck: "現在、配信を確認できません。",
   cloudAnswerFailed: "回答を送信できませんでした。",
+  signIn: "cmux でサインイン",
+  signInBody: "クラウドワークスペースを開くにはサインインしてください。",
+  signInConfirm: "cmux.com でサインインを確認してから、ここに戻ってください。",
+  signInOpen: "cmux.com を開く",
+  signInAgain: "やり直す",
+  signInOther: "この cmux アカウントではこのページを開けません。cmux.com でアカウントを切り替えて再試行してください。",
+  signInFailed: "サインインが完了しませんでした。",
+  signOut: "サインアウト",
+  signOutAsk: "このデバイスの cmux からサインアウトしますか？",
 };
 
 export function m(key: MacText, params: Record<string, string | number> = {}): string {

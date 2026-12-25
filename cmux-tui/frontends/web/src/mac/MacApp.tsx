@@ -217,6 +217,7 @@ export function MacApp() {
           onNew={() => newMenu(true)}
           onCloudNew={() => newMenu(false)}
           onCloudLink={cloudLink}
+          onSignOut={() => void session.signOut()}
           onHome={() => show("home")}
           onSelect={show}
           onMenu={workspaceMenu}

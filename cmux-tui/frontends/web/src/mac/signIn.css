@@ -1,0 +1,54 @@
+:root {
+  background: #272822;
+  color: #fdfff1;
+  color-scheme: dark;
+  font:
+    15px/1.45 -apple-system,
+    "Helvetica Neue",
+    sans-serif;
+}
+body {
+  margin: 0;
+}
+main {
+  min-height: 100dvh;
+  max-width: 320px;
+  margin: auto;
+  padding: 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+}
+h1 {
+  font-size: 22px;
+  margin: 0;
+}
+p {
+  margin: 0;
+  color: #b9bbad;
+}
+button {
+  font: inherit;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 10px;
+  background: #1a8bff;
+  color: #fff;
+}
+button:disabled {
+  opacity: 0.5;
+}
+a {
+  color: #62a7fd;
+  padding: 10px;
+}
+:focus-visible {
+  outline: 2px solid #fdfff1;
+  outline-offset: 2px;
+}

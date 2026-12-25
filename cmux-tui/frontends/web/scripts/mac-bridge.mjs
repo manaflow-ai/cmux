@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
-// Serves the web client (mac.html) to this person's own phone: cmux Cloud, and nothing of this Mac.
+// Serves the web client (mac.html) to this person's own devices: cmux Cloud, and nothing of this Mac.
 //
 //   bun scripts/mac-bridge.mjs --dist DIR --login you@example.com --device NODE_ID \
 //     --origin https://NAME.ts.net:8450 --gate FILE [--port 8450] [--theme GHOSTTY_THEME_FILE] \
-//     --cloud HELPER --cloud-state DIR --cloud-layout DIR --cloud-page DIR [--mac-socket PATH]
+//     --cloud HELPER --cloud-state DIR --cloud-layout DIR --cloud-page DIR [--mac-socket PATH] \
+//     [--account USER_ID --sign-ins FILE]
 //
 // It listens on loopback only, and `tailscale serve --https=8450 http://127.0.0.1:8450/SECRET` puts
 // HTTPS and the caller's identity in front. FILE holds SECRET. access.mjs says who gets in.
@@ -11,6 +12,9 @@
 // Cloud comes through that helper (cloudLink.mjs). --cloud-state keeps the web's own Cloud layout;
 // --cloud-layout is where the Mac app keeps its own, only read. --cloud-page holds the app's built web
 // pages (scripts/cmux-next/build-pages-web.sh), for the Cloud chat's.
+//
+// --account also asks for a cmux sign-in as that account (`cmux whoami --json`), on top of the rest
+// (signIn.mjs). FILE keeps who is signed in, so a restart does not ask again.
 //
 // --mac-socket joins the page to a running cmux session too. That is a shell on this Mac for whoever
 // holds an allowed device, so it is off unless given here; no page can turn it on. Even then the page
@@ -23,6 +27,7 @@ import { Devices, refusal, throughGate } from "./access.mjs";
 import { CloudLink } from "./cloudLink.mjs";
 import { CLOUD_PAGE, CloudPage } from "./cloudPage.mjs";
 import { isCloud, withCloud } from "./cloudState.mjs";
+import { SignIn } from "./signIn.mjs";
 import {
   CHAT_KINDS,
   allowedCommand,
@@ -42,6 +47,8 @@ const { values: opts } = parseArgs({
     login: { type: "string", multiple: true },
     device: { type: "string", multiple: true },
     gate: { type: "string" },
+    account: { type: "string" },
+    "sign-ins": { type: "string" },
     tailscale: { type: "string", default: "tailscale" },
     origin: { type: "string", multiple: true },
     theme: { type: "string" },
@@ -63,6 +70,9 @@ if (opts.cloud && !(opts["cloud-state"] && opts["cloud-layout"] && opts["cloud-p
 if (statSync(opts.gate).mode & 0o077) stop("the --gate file must be readable by its owner only");
 const gate = readFileSync(opts.gate, "utf8").trim();
 if (!/^[\w-]{32,}$/.test(gate)) stop("the --gate secret must be 32 or more letters and digits");
+if (Boolean(opts.account) !== Boolean(opts["sign-ins"])) stop("--account and --sign-ins go together");
+if (opts.account && !/^user_[0-9a-f]{20}$/.test(opts.account)) stop("--account is the ID from `cmux whoami --json`");
+const signIn = opts.account ? new SignIn({ account: opts.account, file: opts["sign-ins"] }) : null;
 const access = {
   logins: opts.login.map((login) => login.toLowerCase()),
   devices: opts.device,
@@ -213,7 +223,7 @@ function show() {
         sidebar: withCloud(mac.sidebar, cloud.workspaces, { ...cloud.link, closed: cloud.closed }),
       }
     : mac;
-  state = { ...state, sidebar: { ...state.sidebar, mac: Boolean(macSocket) } };
+  state = { ...state, sidebar: { ...state.sidebar, mac: Boolean(macSocket), signedIn: Boolean(signIn) } };
   for (const viewer of viewers) viewer.sync();
 }
 
@@ -466,6 +476,40 @@ function note(what) {
   noted = line;
 }
 
+/** What a request gets from the sign-in; null when it may go on to the page. */
+async function signInRequest(request, pathname, from, session) {
+  const json = ({ state, link, cookie }, status = 200) =>
+    Response.json(
+      { state, link },
+      { status, headers: { ...HEADERS, "Cache-Control": "no-store", ...(cookie ? { "Set-Cookie": cookie } : {}) } },
+    );
+  const cookie = request.headers.get("cookie");
+  if (pathname === "/sign-in/state") return json({ state: session ? "done" : "out" }, session ? 200 : 401);
+  if (request.method === "POST" && ["/sign-in/start", "/sign-in/poll", "/sign-out"].includes(pathname)) {
+    // Only this page may ask. SameSite does not tell this port from another.
+    if (!access.origins.includes(request.headers.get("origin"))) return new Response("not allowed", { status: 403 });
+    if (pathname === "/sign-out") {
+      const { id, cookie: cleared } = signIn.end(cookie, from.id);
+      for (const viewer of viewers) if (id && viewer.ws.data.session === id) viewer.ws.close(4401, "signed out");
+      note(`signed out on ${from.name}`);
+      return json({ state: "out", cookie: cleared });
+    }
+    const answer = pathname === "/sign-in/start" ? await signIn.start(from.id) : await signIn.poll(cookie, from.id);
+    if (answer.state !== "waiting") note(`sign-in on ${from.name}: ${answer.state}`);
+    return json(answer);
+  }
+  if (session) return null;
+  // Signed out: the page that asks, and the scripts, styles and icon of the web client. They hold nothing of anyone's.
+  if (request.method === "GET" && pathname === "/") return (await file("/signin.html")) ?? json({ state: "out" }, 401);
+  if (request.method === "GET" && /^\/(assets\/[\w.-]+|terminal-icon\.svg)$/.test(pathname)) return null;
+  return json({ state: "out" }, 401);
+}
+// A quiet page is let go too when its sign-in ends.
+if (signIn)
+  setInterval(() => {
+    for (const { ws } of viewers) if (!signIn.alive(ws.data.session)) ws.close(4401, "signed out");
+  }, 30_000);
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(opts.port),
@@ -485,9 +529,14 @@ const server = Bun.serve({
       note(`refused ${refused ?? `device ${headers.get("x-forwarded-for")}`}`);
       return new Response("This device may not use this cmux.\n", { status: 403 });
     }
+    const session = signIn?.find(headers.get("cookie"), from.id);
+    if (signIn) {
+      const answer = await signInRequest(request, pathname, from, session);
+      if (answer) return answer;
+    }
     if (upgrade && pathname === "/session") {
       const device = /iPhone/.test(headers.get("user-agent") ?? "") ? "iphone" : "browser";
-      const joined = self.upgrade(request, { data: { device, from: from.name } });
+      const joined = self.upgrade(request, { data: { device, from: from.name, session } });
       return joined ? undefined : new Response("upgrade failed", { status: 400 });
     }
     if (request.method !== "GET") return new Response("not allowed", { status: 405 });
@@ -514,6 +563,7 @@ const server = Bun.serve({
       queueRefresh();
     },
     message(ws, raw) {
+      if (signIn && !signIn.alive(ws.data.session)) return ws.close(4401, "signed out");
       try {
         void ws.data.viewer
           .receive(JSON.parse(raw))

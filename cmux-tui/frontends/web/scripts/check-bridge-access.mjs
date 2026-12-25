@@ -2,6 +2,7 @@
 // Runs the real bridge as it ships (Cloud only), with stand-ins for tailscale and the Cloud helper,
 // then tries to get in every way a wrong caller could. Usage: bun scripts/check-bridge-access.mjs
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -163,7 +164,87 @@ check(
   "it still runs and wrote who came",
   (await get(`/${gate}/`)) === 200 && /opened by phone/.test(log) && /refused gate/.test(log) && !log.includes(gate),
 );
-if (bad) console.log(log);
 bridge.kill();
+
+// The same bridge, now with a cmux sign-in in front. The session file is written as signIn.mjs keeps it.
+const account = `user_${"a".repeat(20)}`;
+const value = (c) => c.repeat(43);
+const entry = (c, session) => [createHash("sha256").update(value(c)).digest("hex"), { account, ...session }];
+const later = Date.now() + 3600_000;
+writeFileSync(
+  `${R}/sign-ins`,
+  JSON.stringify([
+    entry("a", { device: "phone", until: later }),
+    entry("b", { device: "laptop", until: later }),
+    entry("c", { device: "phone", until: Date.now() - 1 }),
+    entry("d", { device: "phone", until: later, account: `user_${"b".repeat(20)}` }),
+  ]),
+  { mode: 0o600 },
+);
+writeFileSync(`${R}/dist/signin.html`, "sign in");
+mkdirSync(`${R}/dist/assets`);
+writeFileSync(`${R}/dist/assets/a.js`, "script");
+base[base.indexOf("--port") + 1] = "8476";
+for (const extra of [
+  ["--account", account],
+  ["--sign-ins", `${R}/x`],
+  ["--account", "me@example.com", "--sign-ins", `${R}/x`],
+])
+  check(`does not start with only ${extra.join(" ").replace(R, "")}`, (await code([...base, ...extra])) === 2);
+const locked = run([...base, "--account", account, "--sign-ins", `${R}/sign-ins`]);
+locked.stdout.on("data", (d) => (log += d));
+locked.stderr.on("data", (d) => (log += d));
+await new Promise((r) => setTimeout(r, 700));
+const cookie = (c) => ({ cookie: `__Host-cmux-web=${value(c)}` });
+const ask = async (path, h = {}, method = "GET") => {
+  const r = await fetch(`http://127.0.0.1:8476/${gate}${path}`, { method, headers: { ...good, ...h } });
+  return `${r.status} ${(await r.text()).slice(0, 7)}`;
+};
+const join2 = (h) =>
+  new Promise((r) => {
+    const w = new WebSocket(`ws://127.0.0.1:8476/${gate}/session`, { headers: { ...good, origin: O, ...h } });
+    w.onopen = () => r(w);
+    w.onerror = w.onclose = () => r(null);
+  });
+check("signed out: the sign-in page", (await ask("/")) === "200 sign in");
+check("signed out: its script", (await ask("/assets/a.js")) === "200 script");
+for (const path of ["/mac.html", "/signin.html", "/session", "/app/index.html", "/assets/%2e%2e/mac.html"])
+  check(`signed out: not ${path}`, (await ask(path)).startsWith("401"));
+check("signed out: no socket", !(await join2({})));
+for (const [c, why] of [
+  ["b", "another device's"],
+  ["c", "an ended"],
+  ["d", "another account's"],
+  ["e", "an unknown"],
+]) {
+  check(`${why} session gets the sign-in page`, (await ask("/", cookie(c))) === "200 sign in");
+  check(`${why} session gets no socket`, !(await join2(cookie(c))));
+}
+check(
+  "a device that is not on the list is refused with its own session",
+  (await ask("/", { ...cookie("b"), "x-forwarded-for": "100.64.0.2" })).startsWith("403"),
+);
+check("signed in: the page", (await ask("/", cookie("a"))) === "200 page");
+check(
+  "a cookie of the same name from another port does not lock out",
+  (await ask("/", { cookie: `__Host-cmux-web=${value("e")}; __Host-cmux-web=${value("a")}` })) === "200 page",
+);
+for (const path of ["/sign-in/start", "/sign-in/poll", "/sign-out"])
+  check(
+    `${path} is refused from another page`,
+    (await ask(path, { ...cookie("a"), origin: "https://mac.example.ts.net" }, "POST")).startsWith("403"),
+  );
+const open = await join2(cookie("a"));
+check("signed in: a socket", Boolean(open));
+const shut = new Promise((r) => (open.onclose = (e) => r(e.code)));
+check("sign out answers", (await ask("/sign-out", { ...cookie("a"), origin: O }, "POST")).startsWith("200"));
+check(
+  "sign out closes the open page",
+  (await Promise.race([shut, new Promise((r) => setTimeout(r, 1500, 0))])) === 4401,
+);
+check("the signed-out cookie is dead", (await ask("/", cookie("a"))) === "200 sign in" && !(await join2(cookie("a"))));
+check("the log holds no cookie", !["a", "b", "c", "d", "e"].some((c) => log.includes(value(c))));
+if (bad) console.log(log);
+locked.kill();
 console.log(bad ? `${bad} FAILED` : "all pass");
 process.exit(bad ? 1 : 0);

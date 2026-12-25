@@ -323,6 +323,11 @@ main {
   display: grid;
   place-items: center;
 }
+.sidebar footer .sign-out {
+  width: auto;
+  padding: 0 8px;
+  color: var(--quiet);
+}
 .sidebar input {
   flex: 1 1 auto;
   min-width: 0;

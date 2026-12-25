@@ -74,6 +74,8 @@ export interface MacState {
   mac?: boolean;
   /** Absent when this Mac's bridge serves no Cloud. */
   cloud?: CloudState;
+  /** The bridge asks for a cmux sign-in, so this browser can also sign out. */
+  signedIn?: boolean;
   theme: ITheme | null;
 }
 
@@ -189,6 +191,12 @@ export class MacSession {
       this.waiting.clear();
       this.set({ link: "down" });
       if (document.visibilityState === "hidden") return;
+      // A sign-in that ended does not come back by itself: show the page that asks for one.
+      if (this.state.signedIn !== false)
+        void fetch("/sign-in/state").then(
+          ({ status }) => status === 401 && location.reload(),
+          () => undefined,
+        );
       this.retry = setTimeout(() => this.connect(), Math.min(8000, 400 * 2 ** this.attempt++));
     };
   }
@@ -197,11 +205,16 @@ export class MacSession {
     const workspaces = new Map(whole ? [] : this.state.workspaces);
     for (const workspace of message.changed as MacWorkspace[]) workspaces.set(workspace.key, workspace);
     for (const key of message.removed as string[]) workspaces.delete(key);
-    const sidebar = message.sidebar as Pick<MacState, "rows" | "elsewhere" | "mac" | "cloud"> | undefined;
+    const sidebar = message.sidebar as Pick<MacState, "rows" | "elsewhere" | "mac" | "cloud" | "signedIn"> | undefined;
     const back = sidebar?.cloud?.state === "up" && this.state.cloud?.state !== "up";
     this.set({ link: "up", workspaces, ...sidebar });
     // What was open on Cloud when its link went, or before it came, opens now.
     if (back) for (const [surface, { open }] of this.streams) if (isCloud(surface)) this.post(open());
+  }
+
+  async signOut() {
+    await fetch("/sign-out", { method: "POST" }).catch(() => undefined);
+    location.reload();
   }
 
   post(message: object) {

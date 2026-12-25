@@ -36,6 +36,7 @@ interface MacSidebarProps {
   onNew(): void;
   onCloudNew(): void;
   onCloudLink(): void;
+  onSignOut(): void;
   onHome(): void;
   onSelect(key: string): void;
   onMenu(key: string): void;
@@ -184,6 +185,11 @@ export function MacSidebar(props: MacSidebarProps) {
           />
         )}
         <span className="spring" />
+        {state.signedIn && (
+          <button type="button" className="sign-out" onClick={() => confirm(m("signOutAsk")) && props.onSignOut()}>
+            {m("signOut")}
+          </button>
+        )}
         <button
           type="button"
           aria-label={m("search")}
