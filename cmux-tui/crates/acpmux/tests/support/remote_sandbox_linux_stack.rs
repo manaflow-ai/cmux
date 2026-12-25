@@ -298,13 +298,20 @@ async fn machine_daemon(d: &Path) -> tokio::process::Child {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let mut ready = String::new();
-    let mut out = BufReader::new(daemon.stdout.take().unwrap());
-    tokio::time::timeout(Duration::from_secs(45), out.read_line(&mut ready))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(ready.starts_with('{'), "daemon not ready: {ready:?}");
+    // Its log shares this stdout: the ready line is the first JSON one.
+    let mut out = BufReader::new(daemon.stdout.take().unwrap()).lines();
+    tokio::time::timeout(Duration::from_secs(45), async {
+        while let Some(line) = out.next_line().await.unwrap() {
+            if line.starts_with('{') {
+                return;
+            }
+        }
+        panic!("the daemon ended before it was ready");
+    })
+    .await
+    .expect("daemon ready");
+    // Read on, so a later log line never meets a closed pipe. Ends with the daemon.
+    tokio::spawn(async move { while let Ok(Some(_)) = out.next_line().await {} });
     daemon
 }
 
