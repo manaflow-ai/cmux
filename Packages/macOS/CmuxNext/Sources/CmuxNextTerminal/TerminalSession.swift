@@ -153,7 +153,6 @@ public final class TerminalSession {
     let input: TerminalInputSink
     private var eventsTask: Task<Void, Never>?
     private var writerTask: Task<Void, Never>?
-    private var filePasteQueue: TerminalFilePasteQueue?
     /// Tasks an owner ties to this session's lifetime: ``close()`` cancels them.
     public var closeCancels: [Task<Void, Never>] = []
     /// Latest `.resize` grid, re-applied to a swapped-in surface.
@@ -227,25 +226,9 @@ public final class TerminalSession {
         echo?.attach(to: surfaceView)
         localEcho?.adopt(self)
 
-        let pasteQueue = TerminalFilePasteQueue(io: io) { [weak self] in self?.filePasteFailed() }
-        filePasteQueue = pasteQueue
-        writerTask = Task.detached(priority: .userInitiated) { [io, pasteQueue] in
-            for await item in outgoing {
-                switch item {
-                case .bytes(let data): await io.write(data)
-                case .filePaste, .filePasteEncoding: pasteQueue.enqueue(item)
-                case .resize(let grid, let width, let height):
-                    await io.resize(cols: grid.columns, rows: grid.rows, pixelWidth: width, pixelHeight: height)
-                case .focusGained:
-                    await io.focusGained()
-                case .takeOverSize(let setLatest):
-                    await io.takeOverSize(setLatest: setLatest)
-                case .reconnect:
-                    await io.reconnectRequested()
-                case .resync(let reason):
-                    await io.resyncRequested(reason: reason)
-                }
-            }
+        let onPasteFailure: @MainActor @Sendable () -> Void = { [weak self] in self?.filePasteFailed() }
+        writerTask = Task.detached(priority: .userInitiated) { [io, input] in
+            await TerminalOutgoingWriter.run(outgoing, to: io, input: input, onPasteFailure: onPasteFailure)
         }
 
         eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
@@ -260,7 +243,6 @@ public final class TerminalSession {
     nonisolated deinit {
         eventsTask?.cancel()
         writerTask?.cancel()
-        filePasteQueue?.cancel()
         input.finish()
     }
 
@@ -472,7 +454,6 @@ public final class TerminalSession {
         surfaceView.clipboardRequests.cancelPendingWrite()
         eventsTask?.cancel(); eventsTask = nil
         writerTask?.cancel(); writerTask = nil
-        filePasteQueue?.cancel(); filePasteQueue = nil
         closeCancels.forEach { $0.cancel() }
         closeCancels = []
         input.finish()

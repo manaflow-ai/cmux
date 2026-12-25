@@ -28,34 +28,58 @@ extension TerminalOutgoing {
     }
 }
 
-/// Serial off-main queue for file/image paste encoding and remote uploads so they never
-/// head-of-line block typing, resizes, or focus events on ``TerminalSession``'s writer task.
-nonisolated struct TerminalFilePasteQueue: Sendable {
-    private let continuation: AsyncStream<TerminalOutgoing>.Continuation
-    private let task: Task<Void, Never>
-
-    init(io: any TerminalIO, onFailure: @escaping @MainActor @Sendable () -> Void) {
-        // concurrency-allow: carries only user file/image pastes, produced at human rate
-        let (stream, continuation) = AsyncStream<TerminalOutgoing>.makeStream(bufferingPolicy: .unbounded)
-        self.continuation = continuation
-        task = Task.detached(priority: .userInitiated) {
-            for await item in stream {
-                do { try await io.pasteFiles(item.filePaste()) }
-                catch {
-                    if Task.isCancelled { return }
-                    await onFailure()
+/// The session's writer: sends everything the session queued to its ``TerminalIO``, in order. A file or image paste
+/// uploads beside it, so resizes, focus and mouse reports never wait for one; what is typed after it does
+/// (``TerminalPasteHold``). One paste uploads at a time.
+nonisolated enum TerminalOutgoingWriter {
+    static func run(_ outgoing: AsyncStream<TerminalOutgoing>, to io: any TerminalIO, input: TerminalInputSink,
+                    onPasteFailure: @escaping @MainActor @Sendable () -> Void) async {
+        var hold = TerminalPasteHold()
+        var paste: Task<Void, Never>?
+        defer { paste?.cancel() }
+        for await item in outgoing {
+            let steps: [TerminalPasteHold.Step]
+            switch item {
+            case .bytes(let data) where !hold.isHolding:
+                await io.write(data)
+                continue
+            case .bytes, .filePaste, .filePasteEncoding: steps = hold.take(item)
+            case .filePasteEnded(let id, let failed): steps = hold.ended(id, failed: failed)
+            case .resize(let grid, let width, let height):
+                await io.resize(cols: grid.columns, rows: grid.rows, pixelWidth: width, pixelHeight: height)
+                continue
+            case .focusGained:
+                await io.focusGained()
+                continue
+            case .takeOverSize(let setLatest):
+                await io.takeOverSize(setLatest: setLatest)
+                continue
+            case .reconnect:
+                await io.reconnectRequested()
+                continue
+            case .resync(let reason):
+                await io.resyncRequested(reason: reason)
+                continue
+            }
+            for step in steps {
+                switch step {
+                case .write(let data): await io.write(data)
+                case .cancel: paste?.cancel()
+                case .forgetTyped: input.typed.forget()
+                case .start(let item, let id):
+                    paste = Task.detached(priority: .userInitiated) {
+                        do {
+                            try await io.pasteFiles(item.filePaste())
+                            input.pasteEnded(id, failed: false)
+                        } catch {
+                            if Task.isCancelled { return }
+                            input.pasteEnded(id, failed: true)
+                            await onPasteFailure()
+                        }
+                    }
                 }
             }
         }
-    }
-
-    func enqueue(_ item: TerminalOutgoing) {
-        continuation.yield(item)
-    }
-
-    func cancel() {
-        task.cancel()
-        continuation.finish()
     }
 }
 
