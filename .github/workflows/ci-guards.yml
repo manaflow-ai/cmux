@@ -2076,6 +2076,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_pr_autofix_drift_scope.py
 
+      - name: Validate registered cmux next pr autofix live ci scripts
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_next_pr_autofix_live_ci_scripts.py
+
       - name: Validate registered cmux next pr autofix repair on red
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_pr_autofix_repair_on_red.py
