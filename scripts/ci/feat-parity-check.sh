@@ -771,7 +771,7 @@ if [[ "$mode" == land-gates ]]; then
   judged_at_tip=0
   # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
   lg_newer_tip() {
-    local remote now is_shallow d
+    local remote refs now is_shallow d
     remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
     if [[ -z "$remote" ]]; then
       remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
@@ -782,7 +782,12 @@ if [[ "$mode" == land-gates ]]; then
     # --depth=1000 on a non-shallow alternates-backed checkout (which forced a 1,000-commit shallow
     # packfile taking 10-13 min on owned workers); advertise $tip via --negotiation-tip so only the
     # delta transfers, and use a progressive depth ladder (25 -> 200 -> 1000) on shallow checkouts.
-    now="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch" 2>/dev/null | awk 'NR==1 && $1 ~ /^[0-9a-f]{40}$/ { print $1 }')" || true
+    # A remote that does not answer is said, not read as an unmoved tip (cmux's origin-net.test.sh lints for it).
+    if ! refs="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch")"; then
+      echo "land gates: the remote did not answer for $requiredChecksBranch; judged at the recorded base ${tip:0:12}" >&2
+      return 0
+    fi
+    now="$(awk 'NR==1 && $1 ~ /^[0-9a-f]{40}$/ { print $1 }' <<<"$refs")"
     if [[ -z "$now" || "$now" == "$tip" ]]; then
       return 0
     fi

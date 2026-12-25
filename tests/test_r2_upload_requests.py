@@ -1020,9 +1020,9 @@ class R2UploadRequestsTests(unittest.TestCase):
 
             def _send(self, code, body=b"", headers=None):
                 self.send_response(code)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Connection", "close")
-                for k, v in (headers or {}).items():
+                # One Content-Length: a HEAD names its object's size, and an answer with two different ones is malformed
+                # (newer Pythons' http.client refuses it).
+                for k, v in {"Content-Length": str(len(body)), "Connection": "close", **(headers or {})}.items():
                     self.send_header(k, v)
                 self.end_headers()
                 if body:

@@ -1086,6 +1086,8 @@ class LookFailedTest(unittest.TestCase):
 git() {
     case "$1" in
         merge-base|rev-parse) printf '%s\n' "$HEAD_SHA" ;;
+        # The refs the plan points at the checkout it already has, and its look for the head's objects (cmux#86858).
+        update-ref|cat-file) return 0 ;;
         diff)
             if [[ -n "$TOUCHED" ]]; then printf '%s\0' "$TOUCHED"; fi
             [[ "$FAILURE" != diff ]]
@@ -1205,17 +1207,21 @@ python3() {
         failed = u.look_failed("no look result within 6 h of the pending post", 63752)[1]
         prs = [self.node(63752, "FAILURE", "2026-11-28T11:25:56Z", failed),  # record after: re-gate
                self.node(7, "FAILURE", "2026-11-28T11:00:00Z", failed),      # record before: the gate read it
-               self.node(8, "FAILURE", "2026-11-28T11:00:00Z", "UI proof at this head failed: x"),  # not a look's
-               self.node(9, "FAILURE", "2026-11-28T11:00:00Z", failed)]      # no record: stands
-        records = {63752: "2026-11-28T11:37:05Z", 7: "2026-11-28T10:00:00Z", 8: "2026-11-28T11:30:00Z", 9: ""}
+               # A record's failure with a newer record: re-gated too since #8536 (cmux#81988).
+               self.node(8, "FAILURE", "2026-11-28T11:00:00Z", "UI proof at this head failed: x"),
+               self.node(9, "FAILURE", "2026-11-28T11:00:00Z", failed),      # no record: stands
+               # No look's failure and no record's: a newer record does not answer it.
+               self.node(10, "FAILURE", "2026-11-28T11:00:00Z", "Visual change with no video")]
+        records = {63752: "2026-11-28T11:37:05Z", 7: "2026-11-28T10:00:00Z", 8: "2026-11-28T11:30:00Z", 9: "",
+                   10: "2026-11-28T11:30:00Z"}
         posts, reruns = [], []
         with mock.patch.object(u, "open_prs", return_value=prs):
             out = u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
                           answered=lambda pr, sha: records[pr],
                           rerun=lambda sha, after="": reruns.append((sha, after)) or "reran", rules_at="")
-        self.assertEqual(reruns, [(f"{63752:040d}", "2026-11-28T11:37:05Z")])
+        self.assertEqual(reruns, [(f"{63752:040d}", "2026-11-28T11:37:05Z"), (f"{8:040d}", "2026-11-28T11:30:00Z")])
         self.assertEqual(posts, [])
-        self.assertEqual([s["pr"] for s in out], [63752])
+        self.assertEqual([s["pr"] for s in out], [63752, 8])
 
     def test_rerun_gate_rest_skips_a_gate_that_already_read_the_record(self) -> None:
         def api(path, token, *a):

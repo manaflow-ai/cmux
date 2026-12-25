@@ -113,6 +113,15 @@ class LandGatesReadAtTheTip(unittest.TestCase):
             return []
         return [l for l in log_file.read_text(encoding="utf-8").splitlines() if " fetch " in f" {l} "]
 
+    def test_a_remote_that_does_not_answer_is_said_and_judged_at_the_recorded_base(self):
+        self.head()
+        git(self.work, "remote", "set-url", "origin", str(self.dir / "gone.git"))
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test")
+        got = subprocess.run(["bash", str(SCRIPT), "land-gates", self.recorded], cwd=self.work, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertIn(f"did not answer for feat-cmux-next; judged at the recorded base {self.recorded[:12]}", got.stderr)
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+
     def test_unchanged_tip_skips_fetch(self):
         self.head()
         log_file = self.dir / "unchanged.log"

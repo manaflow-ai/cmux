@@ -44,7 +44,7 @@ prefix="cmux-vm-image/$TAG"
 curl_r2() {
   # curl checks --retry-max-time before starting a retry; its final attempt may otherwise run past that clock.
   # The outer deadline bounds the complete curl process, including every attempt and retry delay.
-  timeout --signal=TERM --kill-after=5s "${QCOW2_CURL_TOTAL_TIMEOUT_S:-1200}" \
+  bash "$root/scripts/ci/timeout.sh" --kill-after=5s "${QCOW2_CURL_TOTAL_TIMEOUT_S:-1200}" \
     curl --connect-timeout "${QCOW2_CURL_CONNECT_TIMEOUT_S:-10}" \
     --max-time "${QCOW2_CURL_MAX_TIME_S:-900}" \
     --speed-limit "${QCOW2_CURL_MIN_BYTES_S:-1048576}" \
@@ -56,7 +56,7 @@ curl_r2() {
 # The rootfs download streams into image construction. Retrying in this pipe would append a second object, so it gets
 # the same whole-process and stall bounds with one attempt; the sha check below rejects an incomplete body.
 curl_r2_stream() {
-  timeout --signal=TERM --kill-after=5s "${QCOW2_CURL_TOTAL_TIMEOUT_S:-1200}" \
+  bash "$root/scripts/ci/timeout.sh" --kill-after=5s "${QCOW2_CURL_TOTAL_TIMEOUT_S:-1200}" \
     curl --connect-timeout "${QCOW2_CURL_CONNECT_TIMEOUT_S:-10}" \
     --max-time "${QCOW2_CURL_MAX_TIME_S:-900}" \
     --speed-limit "${QCOW2_CURL_MIN_BYTES_S:-1048576}" \

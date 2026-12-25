@@ -76,6 +76,18 @@ class Qcow2ExportTest(unittest.TestCase):
         out = self.tmp / "cmux-vm-rootfs.qcow2"
         run("bash", str(SCRIPT), "--rootfs-tar", str(zst), "--out", str(out), "--size-mib", "16")
         self.check_sha256(out)
+
+        streamed = self.tmp / "cmux-vm-streamed.qcow2"
+        subprocess.run(
+            ["bash", str(SCRIPT), "--rootfs-tar", "-", "--decompress", "zst",
+             "--out", str(streamed), "--size-mib", "16"],
+            input=zst.read_bytes(), check=True, capture_output=True,
+        )
+        self.check_sha256(streamed)
+        streamed_raw = self.tmp / "streamed.raw"
+        run("qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(streamed), str(streamed_raw))
+        self.assertEqual(run("debugfs", "-R", "cat /etc/hostname", str(streamed_raw)).stdout, "cmux-vm\n")
+
         raw = self.tmp / "back.raw"
         run("qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(out), str(raw))
         self.assertEqual(run("debugfs", "-R", "cat /etc/hostname", str(raw)).stdout, "cmux-vm\n")
@@ -154,6 +166,24 @@ class RootfsExportTest(unittest.TestCase):
         self.assertLess(skip, text.index("vm-image-qcow2.sh\" --rootfs-tar"))
         self.assertGreaterEqual(self.job["timeout-minutes"], 120)
 
+    def test_publish_r2_transfers_have_a_bounded_retry_window(self) -> None:
+        text = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
+        helper = text[text.index("curl_r2() {"):text.index("\n}\n\n# The rootfs download", text.index("curl_r2() {")) + 2]
+        stream = text[text.index("curl_r2_stream() {"):text.index("\n}\n\npresign()", text.index("curl_r2_stream() {")) + 2]
+        for option in ("--connect-timeout", "--max-time", "--speed-limit", "--speed-time"):
+            self.assertIn(option, helper)
+            self.assertIn(option, stream)
+        self.assertIn("--retry-max-time", helper)
+        self.assertIn('QCOW2_CURL_RETRY_MAX_TIME_S:-1200', helper)
+        for bounded in (helper, stream):
+            self.assertIn('QCOW2_CURL_TOTAL_TIMEOUT_S:-1200', bounded)
+            self.assertIn('bash "$root/scripts/ci/timeout.sh" --kill-after=5s', bounded)
+        self.assertNotIn("--retry", stream)
+        self.assertEqual(text.count("curl_r2 "), 3)
+        self.assertEqual(text.count("curl_r2_stream "), 1)
+        self.assertIn('curl_r2_stream -fsS "$get_url" | tee', text)
+        self.assertNotIn("curl -fsS --retry 5", text)
+
 
 class RollWiringTest(unittest.TestCase):
     """Every promoted rolled image goes out as a qcow2 (cloud-vm-image-qcow2.yml), never turning the roll red."""
@@ -183,6 +213,22 @@ class RollWiringTest(unittest.TestCase):
             needs = [needs] if isinstance(needs, str) else needs
             self.assertNotIn("qcow2-dispatch", needs, f"{name} must not wait on the qcow2 export")
         self.assertIn("workflow_dispatch", self.q["gate"]["if"])
+
+    def test_roll_dispatches_the_export_on_the_cmux_bot_budget_not_the_shared_one(self) -> None:
+        # The job's GITHUB_TOKEN draws on the repository's shared REST budget, which was at 0 at the dispatch three
+        # times on 2026-12-11 (runs 48825456617, 48870188615, 48872914599: "API rate limit exceeded for
+        # installation"). The dispatch goes out on the cmux-bot App's own budget, asking only actions: write, and
+        # falls back to the GITHUB_TOKEN when the App is not set up or minting fails.
+        steps = self.roll["qcow2-dispatch"]["steps"]
+        mint = next(s for s in steps if str(s.get("uses", "")).startswith("actions/create-github-app-token@"))
+        self.assertEqual(mint["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+        self.assertEqual(mint["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+        asked = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
+        self.assertEqual(asked, {"permission-actions": "write"})
+        self.assertTrue(mint.get("continue-on-error"))
+        dispatch = next(s for s in steps if "gh workflow run cloud-vm-image-qcow2.yml" in s.get("run", ""))
+        self.assertLess(steps.index(mint), steps.index(dispatch))
+        self.assertEqual(dispatch["env"]["GH_TOKEN"], "${{ steps.%s.outputs.token || github.token }}" % mint["id"])
 
     def test_qcow2_gets_presigned_urls_not_a_key(self) -> None:
         # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints expiring credentials,

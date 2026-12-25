@@ -845,14 +845,15 @@ class SharedWebArtifact(unittest.TestCase):
         import yaml
         job = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]
         r2 = next(step for step in job["steps"] if step.get("name") == "Publish this run's web bundles to R2")
-        failure = next(step for step in job["steps"] if step.get("name") == "Fail on a non-infrastructure R2 upload error")
         github = next(step for step in job["steps"]
                       if step.get("name") == "Publish this run's web bundles without a fleet identity")
         self.assertEqual(r2["id"], "r2-upload")
-        self.assertTrue(r2["continue-on-error"])
+        # The upload action passes on a store outage alone, naming it in failure_kind, and fails on every other error
+        # (cmux#86130; cmux's tests/test_r2_artifact_upload_action.py runs it). So the step must be able to fail the job:
+        # a continue-on-error here would hide an artifact error, with no later step to report it.
+        self.assertEqual(r2["uses"], "./.github/actions/r2-artifact/upload")
+        self.assertNotIn("continue-on-error", r2)
         self.assertIn("steps.artifact-transport.outputs.transport == 'r2'", r2["if"])
-        self.assertIn("steps.r2-upload.outcome == 'failure'", failure["if"])
-        self.assertIn("steps.r2-upload.outputs.failure_kind != 'infrastructure'", failure["if"])
         self.assertIn("steps.artifact-transport.outputs.transport == 'github'", github["if"])
         self.assertIn("steps.r2-upload.outputs.failure_kind == 'infrastructure'", github["if"])
         self.assertEqual(
