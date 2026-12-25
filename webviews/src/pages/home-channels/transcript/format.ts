@@ -4,6 +4,8 @@
 import type { Strings } from "../../shared/i18n";
 import { intl } from "../../../ui/intl";
 
+export const MAX_FORMATTERS = 32;
+
 const formatters = new Map<
   string,
   { time: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; monthDay: Intl.DateTimeFormat; full: Intl.DateTimeFormat }
@@ -11,14 +13,22 @@ const formatters = new Map<
 
 function formattersFor(language: string) {
   let entry = formatters.get(language);
-  if (!entry) {
-    entry = {
-      time: intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }),
-      weekday: intl.DateTimeFormat(language, { weekday: "long" }),
-      monthDay: intl.DateTimeFormat(language, { month: "short", day: "numeric" }),
-      full: intl.DateTimeFormat(language, { month: "short", day: "numeric", year: "numeric" }),
-    };
+  if (entry) {
+    formatters.delete(language);
     formatters.set(language, entry);
+    return entry;
+  }
+  entry = {
+    time: intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }),
+    weekday: intl.DateTimeFormat(language, { weekday: "long" }),
+    monthDay: intl.DateTimeFormat(language, { month: "short", day: "numeric" }),
+    full: intl.DateTimeFormat(language, { month: "short", day: "numeric", year: "numeric" }),
+  };
+  formatters.set(language, entry);
+  while (formatters.size > MAX_FORMATTERS) {
+    const oldest = formatters.keys().next().value;
+    if (oldest === undefined) break;
+    formatters.delete(oldest);
   }
   return entry;
 }
