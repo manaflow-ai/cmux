@@ -320,4 +320,31 @@ describe("referenceScopes incremental prepends and zero-copy tail overlay", () =
     expect(scopeB(priorUser.id).end).toBe(OPEN);
     expect(turnOpener(cache, withoutTailUsers, withoutTailUsers.length - 1)).toBe(priorUser.id);
   });
+
+  test("older-page prepend with empty prefix observations still resets stranded volatile-tail observations in WASM", () => {
+    resetGithubRefs();
+    // Prefix row (index 0) names NO repo; only the volatile tail row (index 1) names manaflow-ai/cmux#500.
+    const base = [row(100, "user", "Check this out"), row(101, "assistant", "See manaflow-ai/cmux#500")];
+    const cache = newReferenceScopeCache();
+    setReferenceChat(cache, "tail-only-prepend-chat", undefined);
+    referenceScopes(base, cache);
+    expect(cache.observed).toEqual([]);
+
+    // Prepend an older page that also names NO repos: both pageObserved and prevObserved are empty.
+    // The earlier turn ends at index 1 (where the tail row used to sit) and must NOT resolve #500.
+    const page = [row(50, "user", "Earlier turn"), row(51, "assistant", "Just #500 before any repo was named")];
+    const combined = [...page, ...base];
+    const scopeOf = referenceScopes(combined, cache);
+
+    const freshCache = newReferenceScopeCache();
+    setReferenceChat(freshCache, "tail-only-prepend-fresh", undefined);
+    const freshOf = referenceScopes(combined, freshCache);
+
+    expect(scopeOf("user-50").end).toBe(1);
+    expect(resolveBare("tail-only-prepend-chat", 500, scopeOf("user-50").end)).toBeUndefined();
+    expect(resolveBare("tail-only-prepend-chat", 500, scopeOf("user-50").end)).toBe(
+      resolveBare("tail-only-prepend-fresh", 500, freshOf("user-50").end),
+    );
+    expect(resolveBare("tail-only-prepend-chat", 500, scopeOf("user-100").end)).toBe("manaflow-ai/cmux");
+  });
 });
