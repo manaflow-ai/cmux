@@ -3,12 +3,16 @@
 
 A pair kept up for days: its DerivedData leftovers were gone after one trim, and every later trim freed nothing while its
 checkout still held the cargo targets of its last build. Under the floor those go too, a day after the pair was last built.
-Fixtures (the fake home, disk and pair) are IosLiveDiskCap's, from test_ios_live_build_slots.py.
+The fake home, disk and trim are IosLiveDiskCap's, from test_ios_live_build_slots.py; CI may lay an older copy of that
+file, so the pair is built here.
 """
 from __future__ import annotations
 
 import fcntl
+import json
+import os
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -28,10 +32,20 @@ class PairTargetsTrim(unittest.TestCase):
         self.free = self.disk.tmp / "free"
 
     def pair(self, n: int, idle_h: float = 0) -> Path:
-        d = self.disk.pair(n, idle_h=idle_h)
-        for rel in PAIR_TARGETS:
-            (d / rel / "app").mkdir(parents=True, exist_ok=True)
-            (d / rel / "app/unit").write_text("built\n")
+        # A built pair its launchd agent keeps up: what runs, its checkout, its state and the four cargo targets.
+        d = self.disk.root / "pairs" / str(n)
+        for rel in ("lease", "logs", "sims/phone", "src/cmux-next-ios", "mac-dd/Build/Products/Debug",
+                    "dd/Build/Products/Demo-iphonesimulator", *(rel + "/app" for rel in PAIR_TARGETS)):
+            (d / rel).mkdir(parents=True, exist_ok=True)
+        for rel in ("src/cmux-next-ios/App.swift", "mac-dd/Build/Products/Debug/app",
+                    "dd/Build/Products/Demo-iphonesimulator/app", *(rel + "/app/unit" for rel in PAIR_TARGETS)):
+            (d / rel).write_text("built\n")
+        (d / "state.json").write_text(json.dumps({"base": "0" * 40}))
+        t = time.time() - idle_h * 3600
+        os.utime(d / "state.json", (t, t))
+        agents = self.disk.tmp / "home" / "Library" / "LaunchAgents"
+        agents.mkdir(parents=True, exist_ok=True)
+        (agents / f"com.cmux.ios-live.pair-{n}.plist").write_text("<plist/>\n")
         return d
 
     def test_under_the_floor_an_idle_running_pair_loses_its_cargo_targets(self) -> None:
