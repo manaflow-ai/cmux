@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "build": "5180323573901",
+  "notes": "notes/5180323573901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89006,
+      "title": "perf(cmux-rd-screen): direct wire/json decode, single-alloc focus json, zero-alloc cursor caps & streaming ticket parse",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88913,
+      "title": "test(customize): the five-surface preview uses a window style that exists",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88934,
+      "title": "perf(webviews): eliminate forced synchronous layouts in seeThroughBlur.ts",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88934/hv-8aadee199ad2-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88914,
+      "title": "test(design-core): the daily rotation has 178 works",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89012,
+      "title": "perf(cmux-next): wave 1 zero-fork /proc, /proc/children, batched git cat-file, and os.scandir in 5 scripts",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88718,
+      "title": "tests: the five btw tests are in suites, so a suite runner can pick them",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88924,
+      "title": "acpmux: the durable cron tests read a fixed clock",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88972,
+      "title": "perf(swift): evict 143 isolated non-App tests (15.9k LOC) from CmuxNextAppTests into 29 module test targets (wave 5)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88954,
+      "title": "cloud-ts: a move to Cloud takes a waiting spare",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89002,
+      "title": "prod logs reader: why a machine's edge sign-in was refused, and from how many machines",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88993,
+      "title": "perf(cmux-vnc): vectorized pixel/CPIXEL/TPIXEL conversion, zero-alloc in-place framebuffer ops, and direct-to-fb ZRLE/Tight/Hextile/RRE/Raw decoders",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88998,
+      "title": "visible-only list: drop draw_permission, the function is gone",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88991,
+      "title": "perf(webviews): incremental TickKeyStore, lean movedTurn, and O(page) older-page prepends in minimapTurns and referenceScopes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88991/hv-db4416e2b5a7-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88891,
+      "title": "build(rust): drop blake3/hub-seal from cmux-next-ios/cmux-wg/acpmux, bindgen/prettyplease, and optchat-chief cmux-server-core/signing (wave 49)",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88891/hv-b083c6f83091-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
