@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51694180482",
+  "recorded_at": "2026-12-25T00:44:42Z",
+  "reason": "cmux-tui 027ea200a30e changes the image's cmux-tui (pinned 103b1b06324d)",
+  "dry_run": false,
+  "cmux_tui": "027ea200a30efc4d906f43271d98114a0c2ee979",
+  "fixes": [
+    {
+      "sha": "027ea200a30efc4d906f43271d98114a0c2ee979",
+      "mergedAt": "2026-12-25T00:07:44Z",
+      "subject": "perf(cmux-config): eliminate link_rules URL-parse, double-lowercase, and glob allocation storms (#88577)"
+    },
+    {
+      "sha": "cc3020406a1f5c151484aa75fba86e9d743a28aa",
+      "mergedAt": "2026-12-24T16:02:52-08:00",
+      "subject": "fix(next): keep Cmd-Shift-L on the browser new tab page (#88581)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T00:44:42Z",
+    "snapshot_id": "sh-6427f0fc587b4f93ad7697c9e0a43632",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51694180482): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "dbc999d1cf6d931569860069338005fcf46d14d2",
+    "image": "cloud-native-auto-027ea200-51694180482-1",
+    "revision": "ci-51694180482-1",
+    "at": "2026-12-25T00:44:42Z"
+  },
+  "rolled_back": false
+}
