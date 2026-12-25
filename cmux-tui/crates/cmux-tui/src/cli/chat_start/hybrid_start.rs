@@ -40,6 +40,11 @@ use super::super::cloud_start_chat::{self, Machine, Runner, step_result};
 use super::super::{GlobalArgs, OutputMode, vm_ready};
 use super::Start;
 
+#[path = "hybrid_plan.rs"]
+mod hybrid_plan;
+pub(in crate::cli) use hybrid_plan::{plan_of, read_plan_answer};
+use hybrid_plan::{read_cached_plan, read_plan, refresh_plan, unix_ms};
+
 /// The hidden verb the start spawns: `cmux cloud hybrid-drive ID new|MACHINE`. The chat and its
 /// target are plain words: `--session` and `--machine` are globals that name a daemon, and the
 /// global parser takes them before the verb sees them.
@@ -59,11 +64,6 @@ pub(super) const TURN_END_FLAG: &str = "--turn-end";
 const DRIVE_DEADLINE: Duration = Duration::from_secs(60 * 60);
 /// One `_acpmux/wait` of the turn watcher; a wait that ends with no change is made again.
 const TURN_SLICE: Duration = Duration::from_secs(10 * 60);
-/// The plan's read on the start path (`billing.status`, a network call in the app).
-const PLAN_TIMEOUT: Duration = Duration::from_secs(5);
-/// How old a cached plan that grants the hybrid start may be and still decide it. The driver reads
-/// the plan again after each start, so this bounds only a plan that changed with no start since.
-const PLAN_CACHE_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How long a driver past its deadline still waits for a machine on its way, to pause it: the
 /// machine start's own waits end well before this.
 const MACHINE_GRACE: Duration = Duration::from_secs(30 * 60);
@@ -108,21 +108,6 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
     }
 }
 
-/// The plan id in a `cloud.plan.get` answer (`/v1/read` answers `{value}`; the plan is its
-/// `plan_id`): `plan_id`, `planId` or `id`, at the top, under `value` or under `plan`, or `plan`
-/// itself as text.
-pub(in crate::cli) fn plan_of(answer: &Value) -> Option<String> {
-    let answer = answer.get("value").filter(|value| value.is_object()).unwrap_or(answer);
-    let inner = answer.get("plan");
-    [answer, inner.unwrap_or(&Value::Null)]
-        .iter()
-        .flat_map(|value| [value.get("plan_id"), value.get("planId"), value.get("id")])
-        .flatten()
-        .chain(inner.filter(|plan| plan.is_string()))
-        .find_map(Value::as_str)
-        .map(str::to_owned)
-}
-
 /// [`hybrid::Account`] from what the Cloud start already reads: the flag
 /// ([`crate::feature_flags::hybrid_chat_start_flag`]), `cloud list-machines` (signed in; a
 /// `cloud_disabled` refusal), and the plan, read only when no flag decides.
@@ -158,69 +143,8 @@ pub(super) fn flag() -> Option<bool> {
     )
 }
 
-/// The plan a Cloud start here runs on: `cloud.plan.get` (from its billing owner), read for the
-/// team this Mac's Cloud machines are in. None when either read fails: the start stays the Cloud
-/// one.
-fn read_plan(global: &GlobalArgs) -> Option<String> {
-    plan_of(&read_plan_answer(global)?)
-}
-
-/// The raw `cloud.plan.get` answer for the team this Mac's Cloud machines are in (also what
-/// `cmux billing status` shows as the Cloud plan). Never the app's current team: with a team of
-/// no plan picked, a person who pays read as having none (#79444, #78496). None when the token or
-/// the read fails.
-pub(in crate::cli) fn read_plan_answer(global: &GlobalArgs) -> Option<Value> {
-    let token = super::super::auth_token::machines_app_token(global).ok()?;
-    let platform =
-        super::super::Platform::new(token.api_origin, token.token.to_string(), PLAN_TIMEOUT)
-            .ok()?
-            .with_team(Some(token.team));
-    platform.post("/v1/read", json!({"op": "cloud.plan.get", "params": {}})).ok()
-}
-
 fn account_of(global: &GlobalArgs, flag: Option<bool>) -> Account {
     account(flag, cloud_start_chat::app_machines(global), || read_plan(global))
-}
-
-/// The plan cache: the last plan `cloud.plan.get` answered and when (`{plan, read_at_ms}`, Unix
-/// milliseconds), so a start decides with no network read in front of the chat.
-fn plan_cache() -> Result<PathBuf, String> {
-    Ok(root()?.join("plan.json"))
-}
-
-fn unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// The cached plan when it grants the hybrid start and is fresh at `now_ms`. A cached plan that
-/// does not grant it decides nothing: the start reads the plan again (a plan just bought counts).
-pub(super) fn cached_plan(cache: &Value, now_ms: u64) -> Option<String> {
-    let read_at = cache.get("read_at_ms").and_then(Value::as_u64)?;
-    let fresh = now_ms.saturating_sub(read_at) <= PLAN_CACHE_AGE.as_millis() as u64;
-    let plan = cache.get("plan").and_then(Value::as_str)?;
-    (fresh && read_at <= now_ms && hybrid::PLANS.contains(&plan)).then(|| plan.to_owned())
-}
-
-fn read_cached_plan() -> Option<String> {
-    let text = std::fs::read_to_string(plan_cache().ok()?).ok()?;
-    cached_plan(&serde_json::from_str(&text).ok()?, unix_ms())
-}
-
-/// Reads the plan and keeps it in the cache (written whole, then renamed). None: unread.
-fn refresh_plan(global: &GlobalArgs) -> Option<String> {
-    let plan = read_plan(global)?;
-    if let Ok(path) = plan_cache() {
-        let line = json!({"plan": plan, "read_at_ms": unix_ms()}).to_string();
-        let staged = path.with_extension(format!("json.{}", std::process::id()));
-        let wrote = path.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
-            && std::fs::write(&staged, line).is_ok();
-        if !wrote || std::fs::rename(&staged, &path).is_err() {
-            let _ = std::fs::remove_file(&staged);
-        }
-    }
-    Some(plan)
 }
 
 /// The account as a start reads it now: the flag, else the plan (cached when fresh).
