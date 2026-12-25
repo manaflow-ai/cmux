@@ -2,7 +2,7 @@
 //! `cloud.browser.open`.
 
 use super::listener::Listener;
-use super::{Edge, Forward, MAX_LISTENERS};
+use super::{Edge, Forward, MAX_LISTENERS, Trouble};
 use crate::api::{CloudError, ControlPlane, Origin, args, codes};
 use crate::link::Carrier;
 use crate::link::LinkSupervisor;
@@ -13,6 +13,8 @@ use serde_json::{Map, Value, json};
 pub const PORT_LIMIT: &str = "cmux.cloud.port_limit";
 pub const PROXY_REFUSED: &str = "cmux.cloud.proxy_refused";
 pub const LISTEN_FAILED: &str = "cmux.cloud.listen_failed";
+/// The machine answered that it does not carry streams to this port.
+pub const PORT_REFUSED: &str = "cmux.cloud.port_refused";
 
 pub(crate) const LIST: &str = "cloud.port.list";
 pub(crate) const FORWARD: &str = "cloud.port.forward";
@@ -44,7 +46,11 @@ fn scheme_arg(map: &Map<String, Value>) -> Result<&str, CloudError> {
     }
 }
 
+/// `down` also while its listener is open, when the machine refused the last connection: an address
+/// that takes no bytes is not `up`. A port nothing listens on yet stays `up`, with that reason.
 fn record(machine: &str, port: u16, forward: &Forward) -> Value {
+    let trouble = forward.trouble.get();
+    let refused = trouble.as_ref().is_some_and(|why| !why.is_the_port_itself());
     json!({
         "machine": machine,
         "port": port,
@@ -53,8 +59,8 @@ fn record(machine: &str, port: u16, forward: &Forward) -> Value {
         "scheme": &forward.scheme,
         "url": format!("{}://127.0.0.1:{}/", forward.scheme, forward.local_port),
         "generation": forward.generation,
-        "state": if forward.down.is_some() { "down" } else { "up" },
-        "reason": forward.down,
+        "state": if forward.down.is_some() || refused { "down" } else { "up" },
+        "reason": forward.down.clone().or_else(|| trouble.map(|why| why.to_string())),
     })
 }
 
@@ -145,6 +151,18 @@ fn ensure<'e>(
         Slot::Proxy(machine) => edge.proxies.get(*machine),
     };
     let live = current.is_some_and(|f| f.down.is_none() && f.generation == carrier.generation);
+    let trouble = current.filter(|_| live).map(|f| f.trouble.clone()).unwrap_or_default();
+    // A new forward, or one whose last connection failed: the machine says now whether it carries it.
+    if matches!(slot, Slot::Forward(_)) && (!live || trouble.get().is_some()) {
+        let answer = edge.tunnel.try_open(carrier, "localhost", port).err();
+        trouble.set(answer.clone());
+        if let Some(why) = answer.filter(|why| !why.is_the_port_itself()) {
+            return Err(CloudError::new(
+                PORT_REFUSED,
+                format!("port {port} of machine {} was not forwarded: {why}", carrier.target),
+            ));
+        }
+    }
     if !live {
         if edge.listeners() >= MAX_LISTENERS {
             return Err(CloudError::new(
@@ -166,7 +184,7 @@ fn ensure<'e>(
             }
         };
         let handler = match &slot {
-            Slot::Forward(_) => edge.forward_handler(carrier, "localhost", port),
+            Slot::Forward(_) => edge.forward_handler(carrier, "localhost", port, trouble.clone()),
             Slot::Proxy(_) => proxy::handler(
                 std::sync::Arc::clone(&edge.tunnel),
                 carrier.clone(),
@@ -182,6 +200,7 @@ fn ensure<'e>(
             scheme: scheme.to_owned(),
             generation: carrier.generation,
             down: None,
+            trouble,
             proxy_credential,
         };
         // Replacing a record drops (and closes) a down listener, if any.

@@ -34,6 +34,14 @@ impl fmt::Display for TunnelError {
 
 impl std::error::Error for TunnelError {}
 
+impl TunnelError {
+    /// The machine took the request and connected, or tried to: only the program on that port is
+    /// missing or slow. It may start later, so a forward to it is still a good one.
+    pub fn is_the_port_itself(&self) -> bool {
+        matches!(self, Self::Refused { code, .. } if code == "loopback.refused" || code == "loopback.timeout")
+    }
+}
+
 /// The write half: bytes to the machine's port.
 pub trait TunnelWrite: Write + Send {
     /// Half close: the machine's port sees end of stream after the bytes
@@ -58,4 +66,10 @@ pub struct TunnelConn {
 /// daemon checks it again).
 pub trait PortTunnel: Send + Sync {
     fn open(&self, carrier: &Carrier, host: &str, port: u16) -> Result<TunnelConn, TunnelError>;
+
+    /// Asks the machine for one stream to `host:port` and ends it at once: whether this machine
+    /// carries such streams now is its own answer, never a rule kept here.
+    fn try_open(&self, carrier: &Carrier, host: &str, port: u16) -> Result<(), TunnelError> {
+        self.open(carrier, host, port).map(|conn| conn.abort.abort())
+    }
 }

@@ -99,7 +99,7 @@ impl PortTunnel for LoopbackTunnel {
             .is_some_and(|caps| caps.iter().any(|c| c == CAPABILITY));
         if !capable {
             return Err(TunnelError::Unsupported(format!(
-                "the machine's cmux-tui lacks {CAPABILITY}; update the machine's image"
+                "this machine does not open its ports to this Mac ({CAPABILITY})"
             )));
         }
         let info = json!({"id": 2, "cmd": "set-client-info", "name": "cmux-cloud port forward",

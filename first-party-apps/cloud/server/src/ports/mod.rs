@@ -25,7 +25,7 @@ use crate::link::LinkSupervisor;
 use listener::{Handler, Listener, Session};
 use std::collections::BTreeMap;
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 mod ops;
 pub(crate) use ops::{live_state_op, run, serves};
@@ -39,8 +39,29 @@ pub(crate) struct Forward {
     pub(crate) scheme: String,
     pub(crate) generation: u64,
     pub(crate) down: Option<String>,
+    /// Why the last connection could not reach the machine's port; empty after one that did.
+    pub(crate) trouble: Trouble,
     /// Present only for browser proxy routes; never logged or persisted.
     pub(crate) proxy_credential: Option<String>,
+}
+
+/// The last failed connection of a forward: its connection threads write it, `cloud.port.list` and
+/// the next `cloud.port.forward` read it.
+#[derive(Clone, Default)]
+pub(crate) struct Trouble(Arc<Mutex<Option<TunnelError>>>);
+
+impl Trouble {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<TunnelError>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn set(&self, trouble: Option<TunnelError>) {
+        *self.lock() = trouble;
+    }
+
+    pub(crate) fn get(&self) -> Option<TunnelError> {
+        self.lock().clone()
+    }
 }
 
 impl Forward {
@@ -165,8 +186,15 @@ impl Edge {
         std::mem::take(&mut self.events)
     }
 
-    /// A listener whose connections each open one stream to `host:port`.
-    pub(crate) fn forward_handler(&self, carrier: &Carrier, host: &str, port: u16) -> Handler {
+    /// A listener whose connections each open one stream to `host:port`. A connection that cannot
+    /// is closed, and `trouble` keeps why.
+    pub(crate) fn forward_handler(
+        &self,
+        carrier: &Carrier,
+        host: &str,
+        port: u16,
+        trouble: Trouble,
+    ) -> Handler {
         let tunnel = Arc::clone(&self.tunnel);
         let carrier = carrier.clone();
         let host = host.to_owned();
@@ -177,8 +205,12 @@ impl Edge {
             if !identity.still(&carrier) {
                 return;
             }
-            if let Ok(conn) = tunnel.open(&carrier, &host, port) {
-                session.splice(tcp, conn, Vec::new());
+            match tunnel.open(&carrier, &host, port) {
+                Ok(conn) => {
+                    trouble.set(None);
+                    session.splice(tcp, conn, Vec::new());
+                }
+                Err(why) => trouble.set(Some(why)),
             }
         })
     }
