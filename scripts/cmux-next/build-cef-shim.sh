@@ -264,4 +264,5 @@ OUT_DIR=""
 # temporary directories of crashed builds).
 find "$CACHE_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +7 ! -path "$FINAL_DIR" ! -path "$WRAPPER_DIR" -exec rm -rf {} + 2>/dev/null || true
 echo "==> CEF shim ready (abi ${ABI_ID:0:12})" >&2
+wc -c "$FINAL_DIR/libcmux_cef_shim.dylib" "$FINAL_DIR/cmux-cef-helper" "$FINAL_DIR/cmux-rb-host-helper" "$FINAL_DIR/cmux-chromium-host" >&2 || true
 echo "$FINAL_DIR"
