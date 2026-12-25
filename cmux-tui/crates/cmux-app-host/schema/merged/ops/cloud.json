@@ -274,6 +274,11 @@
       "risk": "mutate-shared",
       "digest": "86f0a6736b97ebcc"
     },
+    "cloud.machine.personal_read": {
+      "source": "local",
+      "class": "read",
+      "digest": "0338848c1981fc3e"
+    },
     "cloud.machine.rename": {
       "source": "cloud",
       "owner": "cloud:CloudDO",

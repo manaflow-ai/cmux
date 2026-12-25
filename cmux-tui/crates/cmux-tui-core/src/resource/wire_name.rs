@@ -345,6 +345,7 @@ impl ResourceOperation {
             Self::CloudArtifactsRead => "cloud.artifacts.read",
             Self::CloudMachineIo => "cloud.machine.io",
             Self::CloudMachineChatAccess => "cloud.machine.chat_access",
+            Self::CloudMachinePersonalRead => "cloud.machine.personal_read",
             Self::CloudMachineShareChat => "cloud.machine.share_chat",
             Self::CloudMachineChatSecrets => "cloud.machine.chat_secrets",
             Self::CloudMachineChiefStart => "cloud.machine.chief_start",

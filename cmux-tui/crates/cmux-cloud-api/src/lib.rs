@@ -101,6 +101,9 @@ pub mod machine_destroy;
 pub mod machine_fork;
 pub mod machine_io;
 pub mod machine_resume;
+mod machines_v3;
+#[cfg(test)]
+mod machines_v3_tests;
 pub mod me_flags;
 #[cfg(test)]
 mod me_flags_tests;
@@ -186,8 +189,8 @@ pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Opti
     effective_cloud_backend_with_gate(raw, api, call, allows_debug_cloud_backend_override())
 }
 
-/// The machine calls with a route on Cloud v3. None yet: a call joins this list with its route.
-const ON_CLOUD_V3: &[&str] = &[];
+/// The machine calls with a route on Cloud v3: a call joins this list with its route.
+const ON_CLOUD_V3: &[&str] = &[machines_v3::READ];
 
 /// The refusal of a machine call that has no route on Cloud v3, for a development build that chose
 /// v3: without it the call runs on the default backend and nobody is told. None for a build that
@@ -336,6 +339,7 @@ pub async fn perform_with_diagnostics(
         chat_secrets::CALL => chat_secrets::run(request, args, tail).await,
         "artifacts.read" if request.auth == Auth::Stack => Err(not_on_this_cloud("artifacts.read")),
         "artifacts.read" => artifacts::read(&http, args).await,
+        machines_v3::READ => machines_v3::read(&http, args).await,
         "vm.networks" => network::networks(&http, request.auth).await,
         "vm.scp_endpoint" => machine::scp_endpoint(&http, args).await,
         "vm.agent_key_create" => vm_agent_key::create(&http, args).await,
@@ -407,7 +411,7 @@ pub fn answer_line_with_diagnostics(
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 56] = [
+pub const CALLS: [&str; 57] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -463,6 +467,7 @@ pub const CALLS: [&str; 56] = [
     "machine.chief_resize",
     "machine.setup_desktop",
     "machine.fork",
+    "machine.personal_read",
     "artifacts.read",
 ];
 

@@ -231,6 +231,12 @@ impl Http {
         self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     }
 
+    /// The backend the last answer named, if it named one.
+    pub(crate) fn resolved_backend(&self) -> Option<String> {
+        let last = self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        last.as_ref().map(|d| d.resolved_backend.clone())
+    }
+
     /// The call's own credential: the bearer, which `owner.account` also hands on in its account
     /// token header ([`crate::account`]).
     pub(crate) fn credential(&self) -> &str {

@@ -716,6 +716,8 @@ pub enum ResourceOperation {
     CloudMachineIo,
     #[serde(rename = "cloud.machine.chat_access")]
     CloudMachineChatAccess,
+    #[serde(rename = "cloud.machine.personal_read")]
+    CloudMachinePersonalRead,
     #[serde(rename = "cloud.machine.share_chat")]
     CloudMachineShareChat,
     #[serde(rename = "cloud.machine.chat_secrets")]
