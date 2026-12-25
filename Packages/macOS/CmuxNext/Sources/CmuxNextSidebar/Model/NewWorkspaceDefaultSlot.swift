@@ -1,5 +1,4 @@
 public import CmuxNextSettings
-public import CmuxNextSidebar
 
 /// `workspaces.newPlacement` for one new workspace whose entry point names
 /// no place (Cmd-N, the palette, the sidebar's +, `cmux workspace new`, a
@@ -52,9 +51,9 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
 
     /// The gaps right below and right above workspace `current` in its container of the window's `shown` rows (its
     /// group, else the loose rows; pending rows left out), none when they do not list it.
-    public static func gaps(around current: String?, in shown: [SidebarRowSection]?) -> [WorkspaceGap] {
+    public static func gaps(around current: String?, in shown: [SidebarSection]?) -> [WorkspaceGap] {
         guard let current, let shown else { return [] }
-        let sections = SidebarRowSection.withoutPlaceholders(shown)
+        let sections = SidebarSection.withoutPlaceholders(shown)
         return [WorkspaceSlot.below(current), .above(current)].compactMap { slot in
             slot.position(moving: [], besides: current, in: sections).flatMap { WorkspaceGap($0, in: sections) }
         }
@@ -74,7 +73,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// (`catchingUp`, `layoutCatchingUp(_:rowsAt:)`): once they have caught up, a row still missing was
     /// left out on purpose (a filter, another space, a close) and the slot
     /// falls back as documented.
-    public func awaitsCurrentAnchor(section: SectionID, in sections: [SidebarRowSection], home: String? = nil, catchingUp: Bool) -> Bool {
+    public func awaitsCurrentAnchor(section: SectionID, in sections: [SidebarSection], home: String? = nil, catchingUp: Bool) -> Bool {
         guard catchingUp, placement == .afterCurrent, let current, let currentMachine,
               current != home,
               case let .machine(machine) = section, machine.rawValue == currentMachine,
@@ -93,7 +92,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// The slot for new workspace `id` in `section` of a window's `sections`;
     /// nil keeps the daemon's place. `home` is the home workspace's id. `catchingUp`: the window's rows are a
     /// projection behind (`awaitsCurrentAnchor`).
-    public func slot(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?, catchingUp: Bool = false) -> WorkspaceSlot? {
+    public func slot(for id: String, section: SectionID, in sections: [SidebarSection], home: String?, catchingUp: Bool = false) -> WorkspaceSlot? {
         switch placement {
         case .bottom:
             if let current, current != id, current != home,
@@ -125,7 +124,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// current workspace (the daemon anchors it to its active workspace, which a top page such as Home leaves on the
     /// parked one, #32731; under `top` that put it first in the parked workspace's group while its row drew loose at the
     /// top, then the row jumped into the group, Leo 2026-11-22, cmux#50539).
-    public func move(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?, catchingUp: Bool = false) -> WorkspaceSlot? {
+    public func move(for id: String, section: SectionID, in sections: [SidebarSection], home: String?, catchingUp: Bool = false) -> WorkspaceSlot? {
         guard let slot = slot(for: id, section: section, in: sections, home: home, catchingUp: catchingUp) else { return nil }
         if !named, placement != .afterCurrent, current != nil, slot == Self.top(for: id, section: section, in: sections, home: home) { return nil }
         return slot
@@ -148,7 +147,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     }
 
     /// First in the section, below a leading home row.
-    private static func top(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?) -> WorkspaceSlot {
+    private static func top(for id: String, section: SectionID, in sections: [SidebarSection], home: String?) -> WorkspaceSlot {
         let first = sections.first { $0.id == section }?.nodes.lazy.compactMap { node -> String? in
             guard case let .workspace(workspace) = node else { return "" }
             return workspace.id.rawValue == id ? nil : workspace.id.rawValue
