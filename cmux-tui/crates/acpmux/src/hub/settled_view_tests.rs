@@ -206,13 +206,19 @@ fn pre_compaction_schema_1_settled_view_is_invalidated_and_rebuilt_with_compacti
     );
 
     // Save a current view, then rewrite it on disk as a pre-change schema-1 view with bloated rawInput.
+    // Rewriting with bloated rawInput also changes the file size (and thus FileStamp) so the read misses SETTLED_CACHE.
     assert!(hub.write_settled_view(&session, &key()));
     let path = sessions.join("chat").join(FILE);
     let mut legacy: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     legacy["schema"] = json!(1);
+    if let Some(recs) = legacy["records"].as_array_mut() {
+        for rec in recs {
+            if rec["kind"] == "permission_auto" {
+                rec["msg"]["request"]["toolCall"]["rawInput"] = json!({"cmd": big});
+            }
+        }
+    }
     std::fs::write(&path, serde_json::to_string(&legacy).unwrap()).unwrap();
-    // Clear in-memory cache so the daemon reads the legacy schema-1 file from disk.
-    *session.settled_view.lock().unwrap() = None;
 
     assert!(
         hub.settled_view(&session).is_none(),
