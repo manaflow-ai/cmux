@@ -15,7 +15,8 @@
 //! ancestors of the row asked about matter, so a caller may pass only those.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use unicode_normalization::UnicodeNormalization;
 
 /// A workspace id.
@@ -113,9 +114,18 @@ fn swift_order(a: &str, b: &str) -> std::cmp::Ordering {
 /// color, and every item newest first (closed ones too); None when none is
 /// open or merged and the card would be empty.
 pub fn combine_items(items: &[PullRequestItem]) -> Option<Badge> {
-    let statuses: Vec<BadgeStatus> =
-        items.iter().filter_map(|item| item.state.badge_status()).collect();
-    let mut badge = combine_statuses(&statuses)?;
+    let mut count = 0usize;
+    let mut worst: Option<BadgeStatus> = None;
+    for item in items {
+        if let Some(status) = item.state.badge_status() {
+            count += 1;
+            worst = Some(match worst {
+                Some(prev) => prev.max(status),
+                None => status,
+            });
+        }
+    }
+    let status = worst?;
     let mut sorted = items.to_vec();
     // Newest first: (createdAt, number, url) descending.
     sorted.sort_by(|a, b| {
@@ -123,14 +133,16 @@ pub fn combine_items(items: &[PullRequestItem]) -> Option<Badge> {
             .then(b.number.cmp(&a.number))
             .then_with(|| swift_order(&b.url, &a.url))
     });
-    badge.items = sorted;
-    Some(badge)
+    Some(Badge { count, status, items: sorted })
 }
 
 /// Decodes `%XX` escapes; None for a malformed escape or bytes that are not UTF-8
 /// (`URLComponents` refuses those).
-fn percent_decoded(text: &str) -> Option<String> {
+fn percent_decoded(text: &str) -> Option<Cow<'_, str>> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Some(Cow::Borrowed(text));
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while let Some(&byte) = bytes.get(index) {
@@ -144,7 +156,7 @@ fn percent_decoded(text: &str) -> Option<String> {
             index += 1;
         }
     }
-    String::from_utf8(out).ok()
+    String::from_utf8(out).ok().map(Cow::Owned)
 }
 
 /// A pull request page the card may open: `https://github.com/<owner>/<repo>/pull/<n>`,
@@ -243,7 +255,7 @@ impl Tree {
         if !self.hides_started || self.parents.is_empty() {
             return BTreeSet::new();
         }
-        let mut kept: BTreeSet<&str> = BTreeSet::new();
+        let mut kept: HashSet<&str> = HashSet::new();
         for (index, id) in ids.iter().enumerate() {
             let Some(id) = id else { continue };
             if !self.parents.contains_key(id) || !(self.keeps.contains(id) || needs_person(index)) {
@@ -275,7 +287,7 @@ impl Tree {
             return false;
         }
         lists.iter().any(|list| {
-            let ancestors = drawn_ancestors(&self.parents, id, |other| list.contains(other));
+            let ancestors = drawn_ancestors_refs(&self.parents, id, |other| list.contains(other));
             // The last ancestor is the root (depth 0); each one before it is one deeper.
             let count = ancestors.len();
             ancestors
@@ -286,24 +298,47 @@ impl Tree {
     }
 }
 
+/// Borrowed version of [`drawn_ancestors`], avoiding `String` clones and heap-allocated cycle sets
+/// for shallow trees (depth <= 16).
+fn drawn_ancestors_refs<'a>(
+    parents: &'a Parents,
+    id: &str,
+    in_list: impl Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    let mut ancestors: Vec<&'a str> = Vec::new();
+    let mut seen_large: Option<HashSet<&'a str>> = None;
+    let mut current = id;
+    while let Some(parent) = parents.get(current) {
+        let p = parent.as_str();
+        if !in_list(p) {
+            break;
+        }
+        if p == id {
+            return Vec::new();
+        }
+        if let Some(seen) = seen_large.as_mut() {
+            if !seen.insert(p) {
+                return Vec::new();
+            }
+        } else if ancestors.contains(&p) {
+            return Vec::new();
+        } else if ancestors.len() >= 16 {
+            let mut set: HashSet<&'a str> = HashSet::with_capacity(ancestors.len() + 4);
+            set.extend(ancestors.iter().copied());
+            set.insert(p);
+            seen_large = Some(set);
+        }
+        ancestors.push(p);
+        current = p;
+    }
+    ancestors
+}
+
 /// The ancestors `id` draws under in one list, nearest first: the chain of
 /// parents `in_list` holds; a parent outside the list ends it (that row is a
 /// root there). A chain that runs into a cycle draws no nesting at all: empty.
 pub fn drawn_ancestors(parents: &Parents, id: &str, in_list: impl Fn(&str) -> bool) -> Vec<Id> {
-    let mut seen: BTreeSet<&str> = BTreeSet::from([id]);
-    let mut ancestors = Vec::new();
-    let mut current = id;
-    while let Some(parent) = parents.get(current) {
-        if !in_list(parent) {
-            break;
-        }
-        if !seen.insert(parent.as_str()) {
-            return Vec::new(); // a cycle: every row of it is a root
-        }
-        ancestors.push(parent.clone());
-        current = parent;
-    }
-    ancestors
+    drawn_ancestors_refs(parents, id, in_list).into_iter().map(str::to_owned).collect()
 }
 
 /// The person's folds, as the app keeps them across launches.
@@ -321,11 +356,9 @@ impl Folds {
     /// dropped before the first pass (`parents` None or empty).
     pub fn pruned(mut self, parents: Option<&Parents>, keeping: &BTreeSet<Id>) -> Self {
         if let Some(parents) = parents.filter(|parents| !parents.is_empty()) {
-            let live: BTreeSet<&str> = parents
-                .values()
-                .map(String::as_str)
-                .chain(keeping.iter().map(String::as_str))
-                .collect();
+            let mut live: HashSet<&str> = HashSet::with_capacity(parents.len() + keeping.len());
+            live.extend(parents.values().map(String::as_str));
+            live.extend(keeping.iter().map(String::as_str));
             self.collapsed.retain(|id| live.contains(id.as_str()));
             self.opened.retain(|id| live.contains(id.as_str()));
         }
@@ -357,18 +390,32 @@ impl Folds {
     /// nothing. None when nothing changes (no tree, or every fold already open).
     /// Never prunes (it runs for the restored selection while lanes load).
     pub fn revealed(&self, id: &str, parents: &Parents, lists: &[BTreeSet<Id>]) -> Option<Self> {
-        let mut next = self.clone();
+        let mut next: Option<Self> = None;
         for list in lists {
-            let ancestors = drawn_ancestors(parents, id, |other| list.contains(other));
+            let ancestors = drawn_ancestors_refs(parents, id, |other| list.contains(other));
             let count = ancestors.len();
             for (n, parent) in ancestors.into_iter().enumerate() {
-                next.collapsed.remove(&parent);
-                if n < count - 1 {
-                    next.opened.insert(parent); // a parent below the top level
+                let needs_uncollapse = next.as_ref().map_or_else(
+                    || self.collapsed.contains(parent),
+                    |s| s.collapsed.contains(parent),
+                );
+                let needs_open = n + 1 < count
+                    && !next.as_ref().map_or_else(
+                        || self.opened.contains(parent),
+                        |s| s.opened.contains(parent),
+                    );
+                if needs_uncollapse || needs_open {
+                    let target = next.get_or_insert_with(|| self.clone());
+                    if needs_uncollapse {
+                        target.collapsed.remove(parent);
+                    }
+                    if needs_open {
+                        target.opened.insert(parent.to_owned()); // a parent below the top level
+                    }
                 }
             }
         }
-        (next != *self).then_some(next)
+        next
     }
 }
 
