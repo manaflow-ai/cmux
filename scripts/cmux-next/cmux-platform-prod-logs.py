@@ -2078,8 +2078,8 @@ def bind_exit(e):
 # The same bind when it came through: its wait until the machine took the command, how many asks that took, the time of
 # the command (both tries together when the first failed) and of its steps on the machine. Numbers and one fixed word.
 # `slow` sets apart an install of 20 s or more, so that a count, which only sums, still shows it by itself.
-BIND_DONE = "cloud v2 bind: wait="
-BIND_DONE_LINE = re.compile(re.escape(BIND_DONE) + r"(\d{1,7})ms tries=(\d{1,4}) exec=(\d{1,7})ms "
+BIND_DONE = "cloud v2 bind: wait"
+BIND_DONE_LINE = re.compile(re.escape(BIND_DONE) + r"=(\d{1,7})ms tries=(\d{1,4}) exec=(\d{1,7})ms "
                             r"(?:unread|(installed|started|running) files=(\d{1,7})ms agent=(\d{1,7})ms unit=(\d{1,7})ms)")
 BIND_SLOW_MS = 20_000
 
