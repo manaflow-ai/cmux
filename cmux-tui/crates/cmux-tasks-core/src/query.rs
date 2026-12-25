@@ -93,25 +93,129 @@ fn is_mine(task: &Task, caller: &Principal) -> bool {
         || task.delegate.as_ref().is_some_and(|d| d.principal == caller.id())
 }
 
+#[inline]
+fn contains_ci(haystack: &str, needle_lower: &str, scratch: &mut String) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() {
+        if !needle_lower.is_ascii() || haystack.len() < needle_lower.len() {
+            return false;
+        }
+        scratch.clear();
+        scratch.push_str(haystack);
+        scratch.make_ascii_lowercase();
+        return scratch.contains(needle_lower);
+    }
+    haystack.to_lowercase().contains(needle_lower)
+}
+
+fn task_key_matches(key_prefix_lower: &str, number: u64, needle_lower: &str) -> bool {
+    let mut num_buf = [0u8; 20];
+    let mut pos = num_buf.len();
+    let mut n = number;
+    loop {
+        pos -= 1;
+        if let Some(slot) = num_buf.get_mut(pos) {
+            *slot = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let digits = num_buf.get(pos..).unwrap_or_default();
+    let total = key_prefix_lower.len() + 1 + digits.len();
+    if total <= 64 {
+        let mut stack = [0u8; 64];
+        let p_len = key_prefix_lower.len();
+        if let Some(dst) = stack.get_mut(..p_len) {
+            dst.copy_from_slice(key_prefix_lower.as_bytes());
+        }
+        if let Some(dash) = stack.get_mut(p_len) {
+            *dash = b'-';
+        }
+        if let Some(dst) = stack.get_mut(p_len + 1..total) {
+            dst.copy_from_slice(digits);
+        }
+        if let Some(key_bytes) = stack.get(..total)
+            && let Ok(key_str) = std::str::from_utf8(key_bytes)
+        {
+            return key_str.contains(needle_lower);
+        }
+    }
+    format!("{key_prefix_lower}-{number}").contains(needle_lower)
+}
+
+fn sort_or_top_k<F>(out: &mut Vec<&Task>, limit: Option<usize>, mut cmp: F)
+where
+    F: FnMut(&&Task, &&Task) -> std::cmp::Ordering,
+{
+    if let Some(k) = limit {
+        if k == 0 {
+            out.clear();
+            return;
+        }
+        if k < out.len() {
+            out.select_nth_unstable_by(k, &mut cmp);
+            out.truncate(k);
+        }
+    }
+    out.sort_unstable_by(cmp);
+}
+
 pub fn list(state: &State, caller: &Principal, filter: &ListFilter) -> Vec<TaskView> {
-    let statuses: Vec<(Option<String>, Option<Category>)> =
-        filter.status.iter().map(|s| (state.resolve_status(s), Category::parse(s))).collect();
-    let labels: Vec<Option<String>> = filter.label.iter().map(|l| state.resolve_label(l)).collect();
-    let project = filter.project.as_deref().map(|p| state.resolve_project(p));
+    if filter.limit == Some(0) {
+        return Vec::new();
+    }
+    let allowed_statuses: Option<Vec<&str>> = if filter.open || !filter.status.is_empty() {
+        let statuses: Vec<(Option<String>, Option<Category>)> =
+            filter.status.iter().map(|s| (state.resolve_status(s), Category::parse(s))).collect();
+        let allowed: Vec<&str> = state
+            .statuses
+            .values()
+            .filter(|s| {
+                (!filter.open || s.category.is_open())
+                    && (statuses.is_empty()
+                        || statuses.iter().any(|(id, cat)| {
+                            id.as_deref() == Some(s.id.as_str()) || *cat == Some(s.category)
+                        }))
+            })
+            .map(|s| s.id.as_str())
+            .collect();
+        if allowed.is_empty() {
+            return Vec::new();
+        }
+        Some(allowed)
+    } else {
+        None
+    };
+    let mut labels: Vec<String> = Vec::with_capacity(filter.label.len());
+    for l in &filter.label {
+        let Some(resolved) = state.resolve_label(l) else {
+            return Vec::new();
+        };
+        labels.push(resolved);
+    }
+    let project: Option<String> = match filter.project.as_deref() {
+        None => None,
+        Some(p) => {
+            let Some(resolved) = state.resolve_project(p) else {
+                return Vec::new();
+            };
+            Some(resolved)
+        }
+    };
     let search = filter.search.as_deref().map(str::to_lowercase);
+    let key_prefix_lower = search.as_ref().map(|_| state.settings.key_prefix.to_lowercase());
+    let mut scratch = String::new();
     let mut out: Vec<&Task> = state
         .live_tasks()
         .filter(|t| t.archived == filter.archived)
         .filter(|t| !filter.mine || is_mine(t, caller))
         .filter(|t| !filter.attention || t.attention.is_some())
         .filter(|t| {
-            let category = state.category_of(t);
-            (!filter.open || category.is_some_and(Category::is_open))
-                && (statuses.is_empty()
-                    || statuses.iter().any(|(id, cat)| {
-                        id.as_deref() == Some(t.status.as_str())
-                            || (cat.is_some() && *cat == category)
-                    }))
+            allowed_statuses.as_ref().is_none_or(|allowed| allowed.contains(&t.status.as_str()))
         })
         .filter(|t| match filter.assignee.as_deref() {
             None => true,
@@ -121,34 +225,36 @@ pub fn list(state: &State, caller: &Principal, filter: &ListFilter) -> Vec<TaskV
                     || t.delegate.as_ref().is_some_and(|d| d.principal == id)
             }
         })
-        .filter(|t| labels.iter().all(|l| l.as_ref().is_some_and(|l| t.labels.contains(l))))
-        .filter(|t| match &project {
-            None => true,
-            Some(p) => p.is_some() && t.project == *p,
-        })
-        .filter(|t| match &search {
-            None => true,
-            Some(q) => {
-                state.task_key(t).to_lowercase().contains(q)
-                    || t.title.to_lowercase().contains(q)
-                    || t.description.text.to_lowercase().contains(q)
+        .filter(|t| labels.iter().all(|l| t.labels.contains(l)))
+        .filter(|t| project.as_ref().is_none_or(|p| t.project.as_ref() == Some(p)))
+        .filter(|t| match (&search, &key_prefix_lower) {
+            (Some(q), Some(kp)) => {
+                task_key_matches(kp, t.number, q)
+                    || contains_ci(&t.title, q, &mut scratch)
+                    || contains_ci(&t.description.text, q, &mut scratch)
             }
+            _ => true,
         })
         .collect();
     match filter.order {
-        Order::Manual => out.sort_by(|a, b| a.sort_key.cmp(&b.sort_key)),
-        Order::Priority => out.sort_by(|a, b| {
+        Order::Manual => sort_or_top_k(&mut out, filter.limit, |a, b| {
+            a.sort_key.cmp(&b.sort_key).then_with(|| a.id.cmp(&b.id))
+        }),
+        Order::Priority => sort_or_top_k(&mut out, filter.limit, |a, b| {
             priority_rank(a.priority)
                 .cmp(&priority_rank(b.priority))
-                .then(a.sort_key.cmp(&b.sort_key))
+                .then_with(|| a.sort_key.cmp(&b.sort_key))
+                .then_with(|| a.id.cmp(&b.id))
         }),
-        Order::Updated => {
-            out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.number.cmp(&b.number)));
-        }
-        Order::Created => out.sort_by_key(|task| std::cmp::Reverse(task.number)),
-    }
-    if let Some(limit) = filter.limit {
-        out.truncate(limit);
+        Order::Updated => sort_or_top_k(&mut out, filter.limit, |a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.number.cmp(&b.number))
+                .then_with(|| a.id.cmp(&b.id))
+        }),
+        Order::Created => sort_or_top_k(&mut out, filter.limit, |a, b| {
+            b.number.cmp(&a.number).then_with(|| a.id.cmp(&b.id))
+        }),
     }
     out.into_iter().map(|task| view(state, task)).collect()
 }

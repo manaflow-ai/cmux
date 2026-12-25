@@ -1,7 +1,14 @@
 public import AppKit
-public import CmuxNextDaemon
 public import Foundation
 import os
+
+/// Output of one bounded CLI invocation passed to ``AppInstallLink``.
+public nonisolated struct AppInstallLinkCLIRunOutput: Sendable {
+    public var status: Int32
+    public var stdout: Data
+    public var stderr: Data
+    public init(status: Int32, stdout: Data, stderr: Data) { self.status = status; self.stdout = stdout; self.stderr = stderr }
+}
 
 /// cmux.com's Open in cmux button: `cmux://apps/install?repo=github.com%2FOWNER%2FREPO&commit=SHA`.
 /// Leo (2026-11-17), on an import that left the look unchanged: "you should be doing these for me".
@@ -40,20 +47,26 @@ public struct AppInstallLink {
         var install: [String] { self == .apps ? ["apps", "install"] : ["setup", "install"] }
     }
 
-    /// Runs the link through `bundled`, showing its progress, card and outcome in `window`.
-    public static func open(_ link: String, bundled: BundledExecutable, window: NSWindow?,
+    /// Runs the link through the supplied CLI hooks, showing its progress, card and outcome in `window`.
+    public static func open(_ link: String,
+                            resolveCLI: @escaping @Sendable () async -> URL?,
+                            runCLI: @escaping @Sendable (URL, [String], Duration) async -> AppInstallLinkCLIRunOutput?,
+                            window: NSWindow?,
                             presentToast: @escaping @MainActor @Sendable (_ id: String, _ message: String, _ duration: Duration, _ window: NSWindow) -> Void,
                             askConsent: @escaping @MainActor @Sendable (_ title: String, _ lines: [String], _ cancel: String, _ confirm: String, _ window: NSWindow?) async -> Bool) {
         show(AppInstallLinkStrings.reading, in: window, duration: timeout, presentToast: presentToast)
-        Task { await install(link, bundled: bundled, window: window, presentToast: presentToast, askConsent: askConsent) } // task-owner: none; two bounded CLI runs and one dialog
+        Task { await install(link, resolveCLI: resolveCLI, runCLI: runCLI, window: window, presentToast: presentToast, askConsent: askConsent) } // task-owner: none; two bounded CLI runs and one dialog
     }
 
-    private static func install(_ link: String, bundled: BundledExecutable, window: NSWindow?,
+    private static func install(_ link: String,
+                                resolveCLI: @escaping @Sendable () async -> URL?,
+                                runCLI: @escaping @Sendable (URL, [String], Duration) async -> AppInstallLinkCLIRunOutput?,
+                                window: NSWindow?,
                                 presentToast: @escaping @MainActor @Sendable (String, String, Duration, NSWindow) -> Void,
                                 askConsent: @escaping @MainActor @Sendable (String, [String], String, String, NSWindow?) async -> Bool) async {
         guard let kind = URL(string: link).flatMap(Kind.init) else { return }
-        guard let cli = await bundled.resolve() else { return show(AppInstallLinkStrings.noCLI, in: window, duration: .seconds(12), presentToast: presentToast) }
-        guard let first = await BundledCLIRun.run(cli, kind.link + [link, "--json"], timeout: timeout) else {
+        guard let cli = await resolveCLI() else { return show(AppInstallLinkStrings.noCLI, in: window, duration: .seconds(12), presentToast: presentToast) }
+        guard let first = await runCLI(cli, kind.link + [link, "--json"], timeout) else {
             return show(AppInstallLinkStrings.failed(AppInstallLinkStrings.didNotFinish), in: window, duration: .seconds(12), presentToast: presentToast)
         }
         if first.status == 0 { return show(await summary(first.stdout), in: window, duration: .seconds(8), presentToast: presentToast) }
@@ -62,7 +75,7 @@ public struct AppInstallLink {
         }
         guard await askConsent(AppInstallLinkStrings.title, consent.lines, AppInstallLinkStrings.cancel, AppInstallLinkStrings.install, window) else { return }
         show(AppInstallLinkStrings.reading, in: window, duration: timeout, presentToast: presentToast)
-        guard let second = await BundledCLIRun.run(cli, kind.install + [consent.reference, "--yes"], timeout: timeout) else {
+        guard let second = await runCLI(cli, kind.install + [consent.reference, "--yes"], timeout) else {
             return show(AppInstallLinkStrings.failed(AppInstallLinkStrings.didNotFinish), in: window, duration: .seconds(12), presentToast: presentToast)
         }
         let outcome = second.status == 0 ? await summary(second.stdout) : AppInstallLinkStrings.failed(await reason(second))
@@ -79,7 +92,7 @@ public struct AppInstallLink {
         @concurrent static func parse(_ stderr: Data) async -> Consent? { Consent(stderr) }
 
         init?(_ stderr: Data) {
-            guard let line = BundledCLIRun.lastLine(stderr),
+            guard let line = AppInstallLink.lastLine(stderr),
                   let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   let code = object["code"] as? String, code == "community.needs_consent" || code == "setup.needs_consent",
                   let details = object["details"] as? [String: Any],
@@ -112,8 +125,13 @@ public struct AppInstallLink {
 
     /// The CLI's own message: its JSON error's `message`, else its last line. Off the main actor: the output is a
     /// process's, so its size is not bounded here.
-    @concurrent nonisolated private static func reason(_ result: ProcessResult) async -> String {
-        guard let line = BundledCLIRun.lastLine(result.stderr) else { return BundledCLIRun.lastLine(result.stdout) ?? "exit \(result.status)" }
+    nonisolated static func lastLine(_ data: Data) -> String? {
+        String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).reversed()
+            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+    }
+
+    @concurrent nonisolated private static func reason(_ result: AppInstallLinkCLIRunOutput) async -> String {
+        guard let line = lastLine(result.stderr) else { return lastLine(result.stdout) ?? "exit \(result.status)" }
         if let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let message = object["message"] as? String {
             return message.split(whereSeparator: \.isNewline).first.map(String.init) ?? message
         }

@@ -24,6 +24,9 @@ use std::path::Path;
 
 #[path = "home_fs_cow.rs"]
 mod cow;
+#[path = "home_fs_synced.rs"]
+mod synced;
+pub(crate) use synced::write_synced;
 
 /// `std::fs::OpenOptions`, with `mode` and `custom_flags` as on Unix (ignored elsewhere).
 #[derive(Clone, Debug)]
@@ -767,16 +770,6 @@ pub(crate) fn set_permissions(
 #[cfg(unix)]
 pub(crate) fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     unix::symlink(original.as_ref(), link.as_ref())
-}
-
-/// `std::fs::write(path, bytes)`, then synced: a copy written aside before a rename puts it in
-/// place. Made 0600 (an existing file narrowed to the owner's bits) before any byte goes in
-/// ([`open_private`]).
-pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-    let mut file = open_private(path, true)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// Syncs the folder `dir` itself (a rename in it is durable once it is synced).

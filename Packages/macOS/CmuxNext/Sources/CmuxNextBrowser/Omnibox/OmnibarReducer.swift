@@ -290,11 +290,11 @@ nonisolated struct OmnibarStep {
         effects.append(.query(generation: state.generation, text: text))
     }
 
-    /// The visible rows no longer match the text: keep them on screen until
-    /// fresh ones arrive, but Enter no longer picks them. After an edit the
-    /// highlight returns to the default row (the field shows the typed
-    /// text); `keepSelection` keeps an arrowed row (engine switch).
+    /// The visible rows no longer match the text: they stay until fresh ones arrive, but Enter no longer picks them. The highlight returns to the default
+    /// row, or stays (`keepSelection`, an engine switch). An edit that empties the field takes them off at once (Lawrence 2026-11-23: "that jank frame").
     mutating func refreshSuggestions(keepSelection: Bool = false) { // perf-hot: 2ms omnibar-key (every typed key)
+        let emptied = state.isZeroPrefix && (state.popup.replacesTypedRows || !state.popup.rows.isEmpty && !state.popup.isZeroPrefix)
+        if state.isZeroPrefix, !state.popup.isZeroPrefix { closePopup() }; state.popup.replacesTypedRows = emptied
         if !state.popup.rows.isEmpty {
             state.popup.stale = true
             if !keepSelection {

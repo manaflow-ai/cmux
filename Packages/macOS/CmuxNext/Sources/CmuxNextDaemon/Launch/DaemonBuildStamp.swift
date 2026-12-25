@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The build of one cmux-tui binary, as the version handoff compares it: the stamped source commit
 /// (`build_commit`, set only by a packaged build) and the build identity (`build_id` in `identify`,
@@ -27,7 +28,7 @@ public struct DaemonBuildStamp: Sendable, Hashable {
     /// The build in `cmux --version --json` output (`build_commit`, `build_identity`); nil when the
     /// output is not that JSON object.
     public init?(versionJSON data: Data) {
-        guard let report = try? JSONDecoder().decode(VersionReport.self, from: data) else { return nil }
+        guard let report = try? JSONCoders.decode(VersionReport.self, from: data) else { return nil }
         self.init(commit: report.buildCommit, id: report.buildIdentity)
     }
 

@@ -93,7 +93,7 @@ pub struct Named {
 
 /// `localizedCaseInsensitiveCompare == .orderedSame`: equal, case aside.
 fn same_ignoring_case(a: &str, b: &str) -> bool {
-    a == b || a.to_lowercase() == b.to_lowercase()
+    a == b || crate::compose::text::case_equal(a, b)
 }
 
 /// `HomeGroupActions.match`: the person `text` names, by id, else by a non-empty name (any case).

@@ -169,10 +169,11 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
         -> AcpmuxPeerUpdateSource {
         var environment = ProcessInfo.processInfo.environment
         environment.merge(acpmux.childEnvironment) { $1 }
+        let statusSession = AcpmuxStatusSession(socketPath: acpmux.socketPath)
         return AcpmuxPeerUpdateSource(
             status: {
-                guard let result = try? await AcpmuxStatusClient.call(socketPath: acpmux.socketPath, method: "_acpmux/status",
-                                                                     deadline: .seconds(5)) else { return nil }
+                guard let result = try? await statusSession.call(method: "_acpmux/status",
+                                                                 deadline: .seconds(5)) else { return nil }
                 let status = AcpmuxPeerUpdateStatus(result)
                 return status.daemon.serves(home: acpmux.home) ? status : nil
             },

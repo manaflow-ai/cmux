@@ -8,6 +8,7 @@
 //! start a word of the title, start the host or appear in the URL, and the
 //! best-named bookmark of a page wins.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use unicode_normalization::UnicodeNormalization as _;
@@ -23,10 +24,28 @@ pub const MAX_SCORE: f64 = 999.0;
 /// Case, diacritic and width folded text: NFKD, combining marks dropped,
 /// lowercased.
 pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.nfkd()
         .filter(|character| !unicode_normalization::char::is_combining_mark(*character))
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+fn fold_cow(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        if !text.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Cow::Borrowed(text);
+        }
+        return Cow::Owned(text.to_ascii_lowercase());
+    }
+    Cow::Owned(fold(text))
+}
+
+#[inline]
+fn char_len(s: &str) -> usize {
+    if s.is_ascii() { s.len() } else { s.chars().count() }
 }
 
 /// Most terms a query uses; the rest are ignored (each term is matched
@@ -36,7 +55,7 @@ pub const MAX_TERMS: usize = 32;
 /// The folded terms of `text`, split at white space, at most
 /// [`MAX_TERMS`].
 pub fn tokens(text: &str) -> Vec<String> {
-    fold(text).split_whitespace().take(MAX_TERMS).map(str::to_string).collect()
+    fold_cow(text).split_whitespace().take(MAX_TERMS).map(str::to_string).collect()
 }
 
 /// Nodes whose title or URL holds every term of `text`, in tree order
@@ -49,12 +68,20 @@ pub fn search(tree: &Tree, text: &str) -> Vec<Bookmark> {
     tree.listing()
         .into_iter()
         .filter(|node| {
-            let mut haystack = fold(&node.title);
-            if let Some(url) = &node.url {
-                haystack.push(' ');
-                haystack.push_str(&fold(url));
-            }
-            terms.iter().all(|term| haystack.contains(term.as_str()))
+            let title = fold_cow(&node.title);
+            let mut folded_url: Option<Cow<'_, str>> = None;
+            // Terms are split on whitespace and never contain a space, so matching
+            // `"{title} {url}"` is equivalent to matching either `title` or `url`.
+            terms.iter().all(|term| {
+                if title.contains(term.as_str()) {
+                    return true;
+                }
+                let Some(raw_url) = node.url.as_deref() else {
+                    return false;
+                };
+                let url = folded_url.get_or_insert_with(|| fold_cow(raw_url));
+                url.contains(term.as_str())
+            })
         })
         .collect()
 }
@@ -78,33 +105,42 @@ fn score_terms(node: &Bookmark, terms: &[String], now_ms: u64) -> Option<f64> {
     if terms.is_empty() {
         return None;
     }
-    let title = fold(&node.title);
-    let words = title.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
-    let words = words.collect::<Vec<_>>();
-    let url_text = fold(&display_text(url));
     let host = stripped_host(url);
+    let mut title_folded: Option<Cow<'_, str>> = None;
+    let mut url_folded: Option<Cow<'_, str>> = None;
     let mut matched = 0.0;
     let mut covered = 0usize;
     for (index, term) in terms.iter().enumerate() {
         if index == 0 && !host.is_empty() && host.starts_with(term.as_str()) {
             matched += 600.0;
-        } else if let Some(word) = words.iter().find(|word| word.starts_with(term.as_str())) {
+            continue;
+        }
+        let title = title_folded.get_or_insert_with(|| fold_cow(&node.title));
+        if let Some(word) = title
+            .split(|c: char| !c.is_alphanumeric())
+            .find(|word| !word.is_empty() && word.starts_with(term.as_str()))
+        {
             matched += 450.0;
-            covered += term.chars().count().min(word.chars().count());
-        } else if url_text.contains(term.as_str()) {
-            matched += 300.0;
+            covered += char_len(term).min(char_len(word));
         } else {
-            return None;
+            let url_text = url_folded.get_or_insert_with(|| fold_cow(display_text_str(url)));
+            if url_text.contains(term.as_str()) {
+                matched += 300.0;
+            } else {
+                return None;
+            }
         }
     }
     matched /= terms.len() as f64;
-    let title_length = title.chars().count();
+    let title = title_folded.get_or_insert_with(|| fold_cow(&node.title));
+    let title_length = char_len(title);
     let coverage = if title_length == 0 { 0.0 } else { covered as f64 / title_length as f64 };
     let recency = node.last_used_ms.map_or(0.0, |used| {
         let days = now_ms.saturating_sub(used) as f64 / 86_400_000.0;
         100.0 * (-days / 14.0).exp()
     });
-    let brevity = (40.0 - url_text.chars().count() as f64 / 4.0).max(0.0);
+    let url_text = url_folded.get_or_insert_with(|| fold_cow(display_text_str(url)));
+    let brevity = (40.0 - char_len(url_text) as f64 / 4.0).max(0.0);
     Some((matched + 100.0 * coverage + recency + brevity + BOOKMARK_BONUS).min(MAX_SCORE))
 }
 
@@ -116,7 +152,13 @@ pub fn rank<'a>(
     now_ms: u64,
     limit: usize,
 ) -> Vec<Ranked> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let terms = tokens(text);
+    if terms.is_empty() {
+        return Vec::new();
+    }
     let mut best = HashMap::<String, Ranked>::new();
     for node in bookmarks {
         let (Some(url), Some(score)) = (node.url.as_deref(), score_terms(node, &terms, now_ms))
@@ -158,12 +200,35 @@ fn host_of(authority: &str) -> &str {
     host.split_once(':').map_or(host, |(host, _)| host)
 }
 
+fn push_ascii_lower(out: &mut String, s: &str) {
+    if !s.bytes().any(|b| b.is_ascii_uppercase()) {
+        out.push_str(s);
+    } else {
+        for c in s.chars() {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+}
+
+fn push_lower(out: &mut String, s: &str) {
+    if s.is_ascii() {
+        push_ascii_lower(out, s);
+    } else {
+        out.push_str(&s.to_lowercase());
+    }
+}
+
 /// The same-page key: scheme and host lowercased, an empty path is `/`;
 /// queries and fragments count.
 pub fn url_key(url: &str) -> String {
     let Some((scheme, authority, tail)) = split_url(url) else { return url.to_string() };
-    let scheme = scheme.to_ascii_lowercase();
-    let Some(authority) = authority else { return format!("{scheme}:{tail}") };
+    let Some(authority) = authority else {
+        let mut out = String::with_capacity(scheme.len() + 1 + tail.len());
+        push_ascii_lower(&mut out, scheme);
+        out.push(':');
+        out.push_str(tail);
+        return out;
+    };
     let host = host_of(authority);
     // Only the host component is lowercased; user info and port keep their case.
     let (userinfo, host_port) = match authority.rsplit_once('@') {
@@ -171,16 +236,21 @@ pub fn url_key(url: &str) -> String {
         None => (None, authority),
     };
     let port = host_port.get(host.len()..).unwrap_or_default();
-    let lowered = match userinfo {
-        Some(userinfo) => format!("{userinfo}@{}{port}", host.to_lowercase()),
-        None => format!("{}{port}", host.to_lowercase()),
-    };
-    let tail = if tail.is_empty() || tail.starts_with(['?', '#']) && !host.is_empty() {
-        format!("/{tail}")
-    } else {
-        tail.to_string()
-    };
-    format!("{scheme}://{lowered}{tail}")
+    let needs_slash = tail.is_empty() || (tail.starts_with(['?', '#']) && !host.is_empty());
+    let mut out = String::with_capacity(url.len() + usize::from(needs_slash));
+    push_ascii_lower(&mut out, scheme);
+    out.push_str("://");
+    if let Some(userinfo) = userinfo {
+        out.push_str(userinfo);
+        out.push('@');
+    }
+    push_lower(&mut out, host);
+    out.push_str(port);
+    if needs_slash {
+        out.push('/');
+    }
+    out.push_str(tail);
+    out
 }
 
 /// The origin (`scheme://host[:port]`), the favicon cache key; `None`
@@ -188,46 +258,66 @@ pub fn url_key(url: &str) -> String {
 pub fn favicon_key(url: &str) -> Option<String> {
     let (scheme, authority, _) = split_url(url)?;
     let authority = authority?;
-    let host = host_of(authority).to_lowercase();
+    let host = host_of(authority);
     if host.is_empty() {
         return None;
     }
     let after_user = authority.rsplit_once('@').map_or(authority, |(_, rest)| rest);
     let port = after_user
-        .strip_prefix(host_of(authority))
+        .strip_prefix(host)
         .and_then(|rest| rest.strip_prefix(':'))
         .filter(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()));
-    let scheme = scheme.to_ascii_lowercase();
-    Some(match port {
-        Some(port) => format!("{scheme}://{host}:{port}"),
-        None => format!("{scheme}://{host}"),
-    })
+    let port_extra = port.map_or(0, |p| 1 + p.len());
+    let mut out = String::with_capacity(scheme.len() + 3 + host.len() + port_extra);
+    push_ascii_lower(&mut out, scheme);
+    out.push_str("://");
+    push_lower(&mut out, host);
+    if let Some(port) = port {
+        out.push(':');
+        out.push_str(port);
+    }
+    Some(out)
+}
+
+fn display_text_str(url: &str) -> &str {
+    for prefix in ["https://", "http://"] {
+        if let Some(head) = url.get(..prefix.len())
+            && head.eq_ignore_ascii_case(prefix)
+            && let Some(rest) = url.get(prefix.len()..)
+        {
+            let rest = match rest.get(..4) {
+                Some(www) if www.eq_ignore_ascii_case("www.") => rest.get(4..).unwrap_or(""),
+                _ => rest,
+            };
+            let trimmed = rest.strip_suffix('/').filter(|head| !head.contains('/'));
+            return trimmed.unwrap_or(rest);
+        }
+    }
+    url
 }
 
 /// `github.com/foo` for `https://github.com/foo`: http(s) and `www.`
 /// dropped, and a lone trailing `/`; other schemes stay whole.
 pub fn display_text(url: &str) -> String {
-    for prefix in ["https://", "http://"] {
-        if url.len() >= prefix.len() && url.is_char_boundary(prefix.len()) {
-            let (head, rest) = url.split_at(prefix.len());
-            if head.eq_ignore_ascii_case(prefix) {
-                let rest = match rest.get(..4) {
-                    Some(www) if www.eq_ignore_ascii_case("www.") => rest.get(4..).unwrap_or(""),
-                    _ => rest,
-                };
-                let trimmed = rest.strip_suffix('/').filter(|head| !head.contains('/'));
-                return trimmed.unwrap_or(rest).to_string();
-            }
-        }
-    }
-    url.to_string()
+    display_text_str(url).to_string()
 }
 
 /// The host, lowercased, without `www.`.
-fn stripped_host(url: &str) -> String {
-    let host = split_url(url).and_then(|(_, authority, _)| authority).map(host_of);
-    let host = host.unwrap_or("").to_lowercase();
-    host.strip_prefix("www.").map_or(host.clone(), str::to_string)
+fn stripped_host(url: &str) -> Cow<'_, str> {
+    let raw = split_url(url).and_then(|(_, authority, _)| authority).map(host_of).unwrap_or("");
+    let stripped = match raw.get(..4) {
+        Some(www) if www.eq_ignore_ascii_case("www.") => raw.get(4..).unwrap_or(""),
+        _ => raw,
+    };
+    if stripped.is_ascii() {
+        if !stripped.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Borrowed(stripped)
+        } else {
+            Cow::Owned(stripped.to_ascii_lowercase())
+        }
+    } else {
+        Cow::Owned(stripped.to_lowercase())
+    }
 }
 
 /// The URL a person typed in an edit field, else `None`. Text without a

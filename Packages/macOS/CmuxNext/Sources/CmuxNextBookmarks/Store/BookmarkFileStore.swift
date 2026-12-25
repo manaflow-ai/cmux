@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// The local bookmark file an older build wrote (bookmarks.md section 2):
@@ -21,7 +22,7 @@ public actor BookmarkFileStore {
     public func load() -> [String: [BookmarkNode]] {
         if let cache { return cache }
         let loaded: [String: [BookmarkNode]]
-        if let data = try? Data(contentsOf: file), let document = try? JSONDecoder().decode(Document.self, from: data) {
+        if let data = try? Data(contentsOf: file), let document = try? JSONCoders.decode(Document.self, from: data) {
             loaded = document.profiles
         } else {
             loaded = [:]

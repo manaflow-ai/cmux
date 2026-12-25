@@ -47,6 +47,7 @@ const OPAQUE_ID = /^aid-[0-9a-f]{20}$/;
 
 /// The agent reference `text` (a code span's content) is, or undefined.
 export function agentRef(text: string): AgentRef | undefined {
+  if (!text.includes("/")) return undefined;
   const value = text.trim();
   if (value.length > 2048) return undefined;
   const web = WEB_LINK.exec(value);

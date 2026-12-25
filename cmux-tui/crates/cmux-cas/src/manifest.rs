@@ -5,6 +5,7 @@
 use crate::{Id, Result, cdc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::Path;
 
 /// The manifest schema this crate writes and reads.
@@ -55,21 +56,39 @@ impl Manifest {
         let mut out = Vec::with_capacity(files.len());
         for (path, (bytes, exec)) in files {
             check_path(path)?;
-            let mut chunks = Vec::new();
-            for (at, len) in cdc::chunks(bytes) {
-                let end = at.checked_add(len).ok_or("chunk offset overflow")?;
-                let piece = bytes.get(at..end).ok_or("chunk outside file")?;
-                let id = Id::of(piece);
+            let (hash, chunks) = if bytes.is_empty() {
+                (Id::of(bytes), Vec::new())
+            } else if bytes.len() <= cdc::MIN {
+                let id = Id::of(bytes);
                 if seen.insert(id) {
-                    chunk(id, piece)?;
+                    chunk(id, bytes)?;
                 }
-                chunks.push(Chunk { id, len: u32::try_from(len)? });
-            }
+                (id, vec![Chunk { id, len: u32::try_from(bytes.len())? }])
+            } else {
+                let mut chunks = Vec::with_capacity(bytes.len() / cdc::AVG + 1);
+                let mut rest = bytes.as_slice();
+                while !rest.is_empty() {
+                    let len = cdc::cut(rest);
+                    let (piece, tail) = rest.split_at_checked(len).ok_or("chunk outside file")?;
+                    let id = Id::of(piece);
+                    if seen.insert(id) {
+                        chunk(id, piece)?;
+                    }
+                    chunks.push(Chunk { id, len: u32::try_from(len)? });
+                    rest = tail;
+                }
+                let hash = if chunks.len() == 1 {
+                    chunks.first().map_or_else(|| Id::of(bytes), |c| c.id)
+                } else {
+                    Id::of(bytes)
+                };
+                (hash, chunks)
+            };
             out.push(File {
                 path: path.clone(),
                 exec: *exec,
                 size: bytes.len() as u64,
-                hash: Id::of(bytes),
+                hash,
                 chunks,
             });
         }
@@ -141,28 +160,58 @@ pub(crate) fn check_path(path: &str) -> Result<()> {
 /// Every regular file under `root`: `path -> (bytes, exec)`, as [`Manifest::of_dir`] reads it.
 pub fn read_tree(root: &Path) -> Result<BTreeMap<String, (Vec<u8>, bool)>> {
     let mut files = BTreeMap::new();
-    walk(root, root, &mut files)?;
+    walk(root, "", &mut files)?;
     Ok(files)
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, (Vec<u8>, bool)>) -> Result<()> {
+fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, (Vec<u8>, bool)>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
+        if !kind.is_dir() && !kind.is_file() {
+            continue;
+        }
+        let name = entry.file_name().into_string().map_err(|_| "a path is not UTF-8")?;
+        let rel = if prefix.is_empty() {
+            name
+        } else {
+            let mut s = String::with_capacity(prefix.len() + 1 + name.len());
+            s.push_str(prefix);
+            s.push('/');
+            s.push_str(&name);
+            s
+        };
         let path = entry.path();
         if kind.is_dir() {
-            walk(root, &path, out)?;
-        } else if kind.is_file() {
-            let rel =
-                path.strip_prefix(root)?.to_str().ok_or("a path is not UTF-8")?.replace('\\', "/");
+            walk(&path, &rel, out)?;
+        } else {
+            let mut file = std::fs::File::open(&path)?;
+            let meta = file.metadata()?;
             #[cfg(unix)]
             let exec = {
                 use std::os::unix::fs::PermissionsExt as _;
-                entry.metadata()?.permissions().mode() & 0o111 != 0
+                meta.permissions().mode() & 0o111 != 0
             };
             #[cfg(not(unix))]
             let exec = false;
-            out.insert(rel, (std::fs::read(&path)?, exec));
+            let hint = usize::try_from(meta.len()).unwrap_or(0);
+            let mut bytes = vec![0u8; hint.saturating_add(1)];
+            let mut len = 0usize;
+            loop {
+                if len == bytes.len() {
+                    let grow = bytes.len().max(4096);
+                    bytes.resize(len.saturating_add(grow), 0);
+                }
+                let Some(tail) = bytes.get_mut(len..) else { break };
+                match file.read(tail) {
+                    Ok(0) => break,
+                    Ok(n) => len += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            bytes.truncate(len);
+            out.insert(rel, (bytes, exec));
         }
     }
     Ok(())

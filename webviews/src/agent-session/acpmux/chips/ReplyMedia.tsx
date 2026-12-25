@@ -491,7 +491,7 @@ export function VideoThumbnail({
       dismiss();
       if (element?.muted) element.pause();
     };
-    document.addEventListener("scroll", cancel, true);
+    document.addEventListener("scroll", cancel, { capture: true, passive: true });
     document.addEventListener("visibilitychange", cancel);
     window.addEventListener("pagehide", cancel);
     return () => {

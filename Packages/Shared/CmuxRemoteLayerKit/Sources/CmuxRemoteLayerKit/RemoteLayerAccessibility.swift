@@ -8,8 +8,13 @@ import UniformTypeIdentifiers
 final class RemoteLayerAccessibility {
     static let maxNodes = 2_000
     private let window: NSWindow
-    /// The element behind each node id of the last tree sent.
+    /// The element behind each node id of the last snapshot.
     private var elements: [Int: NSObject] = [:]
+    /// Each element's id, the same as long as the element is in the tree and never given to another: an assistive app
+    /// holds an element while the tree changes, and an id that was a place in the tree pressed whatever moved there.
+    /// Keyed by `isEqual`, as AppKit tells an element it makes anew for each question.
+    private var ids: [NSObject: Int] = [:]
+    private var lastID = 0
     private var lastTree: [RemoteLayerMessage.AccessibilityNode] = []
 
     init(window: NSWindow) {
@@ -28,23 +33,27 @@ final class RemoteLayerAccessibility {
         guard let content = window.contentView else { return [] }
         var nodes: [RemoteLayerMessage.AccessibilityNode] = []
         var elements: [Int: NSObject] = [:]
+        var ids: [NSObject: Int] = [:]
+        let focused = focusedView
         let origin = window.convertToScreen(content.convert(content.bounds, to: nil))
         func visit(_ object: NSObject, parent: Int) {
             guard nodes.count < Self.maxNodes else { return }
             let element = RemoteLayerAXElement(object)
-            let ignored = (object as? NSView)?.isHiddenOrHasHiddenAncestor == true || element?.isElement == false
+            // The pane's own view stands for the pane, in this tree and as an element of cmux's.
+            let ignored = (object as? NSView)?.isHiddenOrHasHiddenAncestor == true || element?.isElement == false || object is RemoteLayerContentView
             var id = parent
             if !ignored, let element {
-                id = nodes.count
+                // Two elements equal to each other in one tree still get an id each.
+                if ids[object] == nil, let known = self.ids[object] { id = known } else { lastID += 1; id = lastID }
                 let frame = Self.finite(element.frame)
-                var actions: [RemoteLayerMessage.AccessibilityVerb] = []
-                if object.responds(to: #selector(NSAccessibilityButton.accessibilityPerformPress)) { actions.append(.press) }
-                if object.responds(to: #selector(NSAccessibilityStepper.accessibilityPerformIncrement)) { actions += [.increment, .decrement] }
-                if object is NSView, (object as? NSView)?.acceptsFirstResponder == true { actions.append(.focus) }
-                nodes.append(.init(id: id, parent: parent, role: element.role ?? "AXUnknown", subrole: element.subrole ?? "",
-                                   label: element.label, value: element.value, help: element.help ?? "",
-                                   x: frame.minX - origin.minX, y: origin.maxY - frame.maxY, width: frame.width, height: frame.height,
-                                   enabled: element.isEnabled, focused: element.isFocused, actions: actions))
+                let isFocused = element.isFocused || (focused != nil && element.view === focused)
+                var node = RemoteLayerMessage.AccessibilityNode(
+                    id: id, parent: parent, role: element.role ?? "AXUnknown", subrole: element.subrole ?? "", label: element.label,
+                    help: element.help ?? "", x: frame.minX - origin.minX, y: origin.maxY - frame.maxY, width: frame.width,
+                    height: frame.height, enabled: element.isEnabled, focused: isFocused, actions: element.verbs, identifier: element.identifier)
+                if !node.isSecure { node.value = element.value }
+                nodes.append(node)
+                ids[object] = ids[object] ?? id
                 elements[id] = object
             }
             let children = element?.children ?? (object as? NSView)?.subviews ?? []
@@ -52,7 +61,14 @@ final class RemoteLayerAccessibility {
         }
         visit(content, parent: -1)
         self.elements = elements
+        self.ids = ids
         return nodes
+    }
+
+    /// The view the helper's keys go to: a text field for the field editor typing in it.
+    private var focusedView: NSView? {
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView { return field }
+        return window.firstResponder as? NSView
     }
 
     /// `frame`, or an empty one at zero when it is not finite. An element with no frame answers `NSRect.null`, whose
@@ -62,66 +78,119 @@ final class RemoteLayerAccessibility {
         [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite) ? frame : .zero
     }
 
+    /// Runs `action` on the element its id names, if the element is still in the view, enabled and takes the verb: the
+    /// view may have changed since the tree cmux acted on, and an element that left it must not fire.
     func perform(_ action: RemoteLayerMessage.AccessibilityAction) {
-        guard let object = elements[action.id] else { return }
-        switch action.verb {
-        case .press:
-            if let button = object as? NSButton { button.performClick(nil) } else { RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityButton.accessibilityPerformPress)) }
-        case .focus:
-            if let view = object as? NSView { window.makeFirstResponder(view) } else { RemoteLayerAXElement(object)?.focus() }
-        case .increment:
-            RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityStepper.accessibilityPerformIncrement))
-        case .decrement:
-            RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityStepper.accessibilityPerformDecrement))
+        guard action.verb == .press || action.verb == .showMenu else { return performNow(action) }
+        // These can open a menu, which runs the main run loop until it closes. Inside the channel's main queue block no
+        // other message (the ack, the keys that drive the menu) would run until then; a run loop block lets them. The
+        // element is looked up in the block: an action that came just before may have taken it out of the view.
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            // main-proof: blocks performed on RunLoop.main run on the main thread
+            MainActor.assumeIsolated { self?.performNow(action) }
         }
+    }
+
+    private func performNow(_ action: RemoteLayerMessage.AccessibilityAction) {
+        guard let node = snapshot().first(where: { $0.id == action.id }), node.enabled, node.takes(action.verb),
+              let element = elements[action.id].flatMap(RemoteLayerAXElement.init) else { return }
+        element.perform(action.verb, value: action.value, in: window)
     }
 
     /// Asks AppKit and SwiftUI for their accessibility elements, as an assistive app's `AXEnhancedUserInterface` does
     /// (VoiceOver sets it on the app it reads). Without it an `NSHostingView` has no accessibility children in its own
     /// process: the tree cmux mirrors, and `cmux helper tree` prints, was one empty group for every SwiftUI helper.
     static func enableClientAccessibility(_ app: NSApplication) {
-        // AppKit's NSAccessibility method, by a name of ours because the Swift one is deprecated. Skipped if it ever goes.
-        let setter = #selector(RemoteLayerAccessibilityMethods.setAccessibility(_:attribute:))
+        // Asked through the runtime because the Swift name is deprecated. Skipped if it ever goes.
+        let setter = #selector(RemoteLayerAttributeMethods.axSetAttribute(_:named:))
         guard app.responds(to: setter) else { return }
         _ = app.perform(setter, with: NSNumber(value: true), with: "AXEnhancedUserInterface")
     }
 }
 
-/// The accessibility method ``RemoteLayerAccessibility/enableClientAccessibility(_:)`` asks for, declared so its
-/// selector is taken with `#selector`. Nothing conforms: the app is asked `responds(to:)` first.
-@objc protocol RemoteLayerAccessibilityMethods {
-    @objc(accessibilitySetValue:forAttribute:) func setAccessibility(_ value: Any?, attribute: String)
+/// AppKit's older accessibility methods on `NSObject`, declared so their selectors come from `#selector` and Swift
+/// calls them with their types on an `AnyObject`. Nothing conforms: each is called only when the object implements it.
+@objc protocol RemoteLayerAttributeMethods {
+    @objc(accessibilityAttributeNames) func axAttributeNames() -> [String]
+    @objc(accessibilityAttributeValue:) func axAttributeValue(_ name: String) -> Any?
+    @objc(accessibilitySetValue:forAttribute:) func axSetAttribute(_ value: Any?, named name: String)
+    @objc(accessibilityIsIgnored) func axIsIgnored() -> Bool
+    @objc(accessibilityActionNames) func axActionNames() -> [String]
+    @objc(accessibilityPerformAction:) func axPerformAction(_ name: String)
 }
 
 /// An accessibility element read by its methods. AppKit's views and cells declare `NSAccessibilityProtocol`;
 /// SwiftUI's nodes (`SwiftUI.AccessibilityNode`, every SwiftUI control but a text field) implement the same methods
 /// without declaring it, so a cast to the protocol missed them all. `methods` calls each with the type AppKit declares
-/// for it, and only when the object implements it.
+/// for it, and only when the object implements it. A table's and a list's rows and cells (`NSOutlineRow`,
+/// `NSTableViewCellMockElement`) have none of them, only AppKit's older attributes: read by those, or everything inside
+/// a `List` was missing (2026-12-22).
 @MainActor
 struct RemoteLayerAXElement {
     let object: NSObject
     private var methods: AnyObject { object }
 
     init?(_ object: NSObject) {
-        guard object.responds(to: #selector(NSAccessibilityProtocol.accessibilityRole)) else { return nil }
+        guard object.responds(to: #selector(NSAccessibilityProtocol.accessibilityRole))
+            || object.responds(to: #selector(RemoteLayerAttributeMethods.axAttributeNames)) else { return nil }
         self.object = object
     }
 
-    var isElement: Bool { methods.isAccessibilityElement?() ?? false }
-    var role: String? { (methods.accessibilityRole?() ?? nil)?.rawValue }
-    var subrole: String? { (methods.accessibilitySubrole?() ?? nil)?.rawValue }
-    var help: String? { methods.accessibilityHelp?() ?? nil }
-    var frame: NSRect { methods.accessibilityFrame?() ?? .zero }
-    var isEnabled: Bool { methods.isAccessibilityEnabled?() ?? true }
-    var isFocused: Bool { methods.isAccessibilityFocused?() ?? false }
-    var children: [NSObject]? { (methods.accessibilityChildren?() ?? nil) as? [NSObject] }
+    /// An older attribute the object lists, or nil: AppKit raises for one it does not have.
+    private func attribute(_ name: String) -> Any? {
+        guard let names = methods.axAttributeNames?(), names.contains(name) else { return nil }
+        return methods.axAttributeValue?(name) ?? nil
+    }
+
+    /// The older attribute `name` when the object does not implement `method`, the one that says the same; else nil.
+    private func older<T>(_ method: Selector, _ name: String) -> T? {
+        object.responds(to: method) ? nil : attribute(name) as? T
+    }
+
+    var isElement: Bool { methods.isAccessibilityElement?() ?? (methods.axIsIgnored?() == false) }
+    var role: String? {
+        (methods.accessibilityRole?() ?? nil)?.rawValue ?? older(#selector(NSAccessibilityProtocol.accessibilityRole), "AXRole")
+    }
+    var subrole: String? {
+        (methods.accessibilitySubrole?() ?? nil)?.rawValue ?? older(#selector(NSAccessibilityProtocol.accessibilitySubrole), "AXSubrole")
+    }
+    var help: String? { (methods.accessibilityHelp?() ?? nil) ?? older(#selector(NSAccessibilityProtocol.accessibilityHelp), "AXHelp") }
+    var frame: NSRect {
+        if let frame = methods.accessibilityFrame?() { return frame }
+        guard let place = attribute("AXPosition") as? NSValue, let size = attribute("AXSize") as? NSValue else { return .zero }
+        return NSRect(origin: place.pointValue, size: size.sizeValue)
+    }
+    var isEnabled: Bool {
+        methods.isAccessibilityEnabled?() ?? older(#selector(NSAccessibilityProtocol.isAccessibilityEnabled), "AXEnabled") ?? true
+    }
+    var isFocused: Bool {
+        methods.isAccessibilityFocused?() ?? older(#selector(NSAccessibilityProtocol.isAccessibilityFocused), "AXFocused") ?? false
+    }
+    var parent: NSObject? {
+        ((methods.accessibilityParent?() ?? nil) as? NSObject) ?? older(#selector(NSAccessibilityProtocol.accessibilityParent), "AXParent")
+    }
+    /// A table's are its header and the rows on show: reading a row makes its views, and a table may have thousands.
+    /// Asked through the protocol, whose rows are `[Any]`: `NSTableView`'s own Swift name types them
+    /// `[NSAccessibilityRow]`, and its `NSTableRow`s are not, so reading that array traps.
+    var children: [NSObject]? {
+        if object is NSTableView, let table = object as? any NSAccessibilityProtocol,
+           let rows = table.accessibilityVisibleRows() as? [NSObject] {
+            return [table.accessibilityHeader() as? NSObject].compactMap(\.self) + rows
+        }
+        return ((methods.accessibilityChildren?() ?? nil) as? [NSObject])
+            ?? older(#selector(NSAccessibilityProtocol.accessibilityChildren), "AXChildren")
+    }
 
     /// Its label, else its title, else its placeholder. A button that shows a title beside an image is named by the
     /// title when its label only describes the image: AppKit labels `NSButton(title: "Add Circle", image: circle)` with
     /// the symbol's description ("Circle"), so the words a person sees were missing from the tree (the pane app
     /// campaign's 10-appkit-port).
     var label: String {
-        let candidates = [methods.accessibilityLabel?() ?? nil, methods.accessibilityTitle?() ?? nil, methods.accessibilityPlaceholderValue?() ?? nil]
+        let candidates: [String?] = [
+            (methods.accessibilityLabel?() ?? nil) ?? older(#selector(NSAccessibilityProtocol.accessibilityLabel), "AXDescription"),
+            (methods.accessibilityTitle?() ?? nil) ?? older(#selector(NSAccessibilityProtocol.accessibilityTitle), "AXTitle"),
+            methods.accessibilityPlaceholderValue?() ?? nil,
+        ]
         let label = candidates.compactMap { $0 }.first { !$0.isEmpty } ?? ""
         return Self.shownTitle(of: object, labelled: label) ?? label
     }
@@ -145,7 +214,11 @@ struct RemoteLayerAXElement {
     }
 
     var value: String {
-        let raw: Any? = methods.accessibilityValue?() ?? nil
+        let raw: Any? = if object.responds(to: #selector(NSAccessibilityProtocol.accessibilityValue)) {
+            methods.accessibilityValue?() ?? nil
+        } else {
+            attribute("AXValue")
+        }
         return switch raw {
         case let string as String: string
         case let number as NSNumber: number.stringValue
@@ -154,10 +227,11 @@ struct RemoteLayerAXElement {
         }
     }
 
-    /// Runs an action method (`accessibilityPerformPress` and the like) when the object implements it.
-    func perform(_ selector: Selector) {
-        guard object.responds(to: selector) else { return }
-        _ = object.perform(selector)
+    /// The identifier the app gave it. A control's element is its cell, which has none of its own: the control's.
+    var identifier: String? {
+        let own: String? = (methods.accessibilityIdentifier?() ?? nil)
+            ?? older(#selector(NSAccessibilityProtocol.accessibilityIdentifier), "AXIdentifier")
+        return [own, view?.accessibilityIdentifier()].compactMap { $0 }.first { !$0.isEmpty }
     }
 
     func focus() { methods.setAccessibilityFocused?(true) }

@@ -1,4 +1,5 @@
 import CryptoKit
+import CmuxNextCompat
 import Foundation
 
 /// One `cmux.protocol/2` operation named at runtime, for relays that forward a caller's typed
@@ -36,9 +37,7 @@ public struct ResourceRelayClient: Sendable {
     /// SHA-256 (hex) of this operation's `params` exactly as sent, canonical JSON: sorted
     /// keys, no whitespace, UTF-8. A confirmation token is bound to it.
     public static func paramsDigest(_ params: [String: JSONValue], operation: String) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(ResourceRequestEnvelope.wireParams(params, operation: operation))
+        let data = try JSONCoders.encodeSortedWithoutEscapingSlashes(ResourceRequestEnvelope.wireParams(params, operation: operation))
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

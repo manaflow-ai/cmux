@@ -2,33 +2,26 @@ import CmuxNextDaemonService
 import Foundation
 import Testing
 
-/// A Cloud create's approval is answered in two round trips, not three: the open approve items are
-/// read beside `integration.approval.get` (they need nothing of each other), and the answer goes only
-/// after the request checked out. A request that does not check out answers nothing.
+/// A Cloud create's approval is one call (`integration.approval.approve`). A backend that does not know it gets
+/// the three calls instead, each decided by Rust from the replies before it (cmux-cloud-start-core
+/// `approval_answer`), so they go one after the other. A request that does not check out answers nothing.
 @Suite(.timeLimit(.minutes(1))) struct CloudApprovalAnswerReadsTests {
-    /// The person's session as the API Worker sees it: `integration.approval.get` answers only once
-    /// the `feed.list` read is in flight too, so a reads-one-after-the-other answer never ends.
+    /// The person's session as an API Worker without the one call sees it: that op is `validation.invalid`.
     actor Wire {
         var ops: [String] = []
         var heldOp = "cloud.machine.create"
-        private var listed = false
-        private var waiting: [CheckedContinuation<Void, Never>] = []
 
         func setHeldOp(_ op: String) { heldOp = op }
 
-        func answer(_ body: Data) async throws -> Data {
+        func answer(_ body: Data) throws -> Data {
             let call = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
             let op = call["op"] as? String ?? ""
             ops.append(op)
             let value: [String: Any]
             switch op {
             case "integration.approval.get":
-                if !listed { await withCheckedContinuation { waiting.append($0) } }
                 value = ["value": ["op": heldOp, "state": "pending", "params": ["name": "dev"], "digest": "dg_1"]]
             case "feed.list":
-                listed = true
-                waiting.forEach { $0.resume() }
-                waiting = []
                 value = ["value": ["items": [Self.item]]]
             case "feed.answer":
                 value = ["ok": true]
@@ -52,19 +45,16 @@ import Testing
                                         params: JSONSerialization.data(withJSONObject: ["name": "dev"]), team: "team_a")
     }
 
-    @Test func theRequestAndTheOpenItemsAreReadTogether() async throws {
+    @Test func aBackendWithoutTheOneCallGetsTheTwoReadsAndTheAnswer() async throws {
         let wire = Wire()
         try await approve(wire)
-        let ops = await wire.ops
-        #expect(Set(ops.prefix(2)) == ["integration.approval.get", "feed.list"])
-        #expect(ops.last == "feed.answer")
-        #expect(ops.count == 3, "one round trip more than the two reads and the answer")
+        #expect(await wire.ops == ["integration.approval.approve", "integration.approval.get", "feed.list", "feed.answer"])
     }
 
     @Test func aRequestForAnotherOpAnswersNothing() async throws {
         let wire = Wire()
         await wire.setHeldOp("cloud.machine.delete")
         await #expect(throws: CloudApprovalAnswer.Failure.mismatch(request: "apr_1", reason: "op")) { try await approve(wire) }
-        #expect(await !wire.ops.contains("feed.answer"))
+        #expect(await wire.ops == ["integration.approval.approve", "integration.approval.get"])
     }
 }

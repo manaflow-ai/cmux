@@ -92,6 +92,12 @@ tee_pid=$!
 # (Tests/Support/CmuxNextTestExitTrace), so only the test process gets a backtracer: an exit
 # test's child traps on purpose and must not spend minutes symbolicating.
 export SWIFT_BACKTRACE="${SWIFT_BACKTRACE:-enable=yes,interactive=no,timeout=0s,symbolicate=fast,color=no,threads=crashed}"
+# The test process writes to a pipe here, so its output is block-buffered: a line reaches this log only when the
+# buffer fills or the process ends. A test that hung after a few lines left them unprinted, and the stall rule named
+# the tests of the last block that got out, or none ("no test open"), never the one that hung. A 6 s test started at
+# 1.2 s showed its "started" line at 7.3 s, with the run's end; with NSUnbufferedIO it shows at 1.2 s
+# (Xcode 27.2, 2026-12-25).
+export NSUnbufferedIO="${NSUnbufferedIO:-YES}"
 swift test "$@" >&3 2>&1 &
 test_pid=$!
 # Only this run's processes: on a shared CI Mac other jobs run xctest and
@@ -665,6 +671,31 @@ report() {
 }
 report
 report_status=$?
+
+# A suite its own trait skipped ("➜ Suite X skipped: "needs a display ..."") ran none of its tests, and Swift
+# Testing still counts it as passed. Name and count each one here and in the check's summary, so a green check
+# never reads as if it had run. A skip changes no verdict.
+awk -v summary_file="${GITHUB_STEP_SUMMARY:-}" '
+  /^➜ Suite .* skipped(\.|: )/ {
+    name = $0; sub(/^➜ Suite /, "", name); why = name
+    sub(/ skipped(\.|: ).*$/, "", name)
+    if (name in seen) next
+    seen[name] = 1
+    if (why ~ / skipped: /) { sub(/^.* skipped: /, "", why); gsub(/"/, "", why) } else why = "no reason given"
+    if (why ~ /[Dd]isplay|[Ss]creen|GUI/) display++
+    line[++count] = "`" name "`: " why; names = names (count > 1 ? "; " : "") name
+  }
+  END {
+    if (!count) exit
+    title = sprintf("%d Swift suite%s did not run (%d need%s a display)", count, count == 1 ? "" : "s", display, display == 1 ? "s" : "")
+    printf "::notice title=cmux-next swift suites not run::%s: %s\n", title, names
+    if (summary_file != "") {
+      printf "### %s\n\n", title >> summary_file
+      for (i = 1; i <= count; i++) printf "- %s\n", line[i] >> summary_file
+      printf "\n" >> summary_file
+    }
+  }
+' "$log" || true
 
 # A test helper killed by a signal (5 is a Swift runtime trap) leaves no
 # summary and thousands of unfinished tests; its crash report names the test.

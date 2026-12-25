@@ -22,7 +22,8 @@
 
 use crate::{Id, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 
 /// The list schema this crate writes and reads.
 pub const SCHEMA: u64 = 1;
@@ -120,22 +121,55 @@ pub fn apply(base: &[u8], patch: &[u8], to: &Id, size: u64) -> Result<Vec<u8>> {
 /// last `-` or `.` separated part of the file name, after its first, that is 8 characters of
 /// `[A-Za-z0-9_]` holding a digit or a capital becomes `*`. A false match costs only a patch
 /// that is not written (too large) or a pairing that is not made (not unique).
-pub fn stem(path: &str) -> Option<String> {
+#[inline]
+fn is_hashy_8(bytes: &[u8]) -> bool {
+    if bytes.len() != 8 {
+        return false;
+    }
+    let mut has_digit_or_upper = false;
+    for &b in bytes {
+        if !(b.is_ascii_alphanumeric() || b == b'_') {
+            return false;
+        }
+        if b.is_ascii_digit() || b.is_ascii_uppercase() {
+            has_digit_or_upper = true;
+        }
+    }
+    has_digit_or_upper
+}
+
+/// Borrows `(dir, head, rest)` for [`stem`] without allocating.
+fn stem_parts(path: &str) -> Option<(&str, &str, &str)> {
     let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
-    let hashy = |s: &str| {
-        s.len() == 8
-            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
-    };
-    // Each separator after the first part, last first; the part after it is the candidate.
-    let (head, rest) = name.match_indices(['-', '.']).rev().find_map(|(i, _)| {
-        let head = name.get(..i).filter(|h| !h.is_empty())?;
-        let after = name.get(i + 1..)?;
-        let part = after.split(['-', '.']).next()?;
-        hashy(part).then(|| (head, after.get(part.len()..).unwrap_or("")))
-    })?;
-    let slash = if dir.is_empty() { "" } else { "/" };
-    Some(format!("{dir}{slash}{head}-*{rest}"))
+    let bytes = name.as_bytes();
+    for i in (1..bytes.len()).rev() {
+        let Some(&sep) = bytes.get(i) else { continue };
+        if sep != b'-' && sep != b'.' {
+            continue;
+        }
+        let after = bytes.get(i + 1..)?;
+        let part_len = after.iter().position(|&b| b == b'-' || b == b'.').unwrap_or(after.len());
+        if part_len == 8 && after.get(..8).is_some_and(is_hashy_8) {
+            let head = name.get(..i)?;
+            let rest = name.get(i + 1 + 8..).unwrap_or("");
+            return Some((dir, head, rest));
+        }
+    }
+    None
+}
+
+pub fn stem(path: &str) -> Option<String> {
+    let (dir, head, rest) = stem_parts(path)?;
+    let slash_len = usize::from(!dir.is_empty());
+    let mut out = String::with_capacity(dir.len() + slash_len + head.len() + 2 + rest.len());
+    if !dir.is_empty() {
+        out.push_str(dir);
+        out.push('/');
+    }
+    out.push_str(head);
+    out.push_str("-*");
+    out.push_str(rest);
+    Some(out)
 }
 
 /// How many same-stem files of one base tree a file is tried against when its stem is not
@@ -145,20 +179,35 @@ pub const STEM_TRIES: usize = 2;
 /// The base files a new file at `path` (of `len` bytes) pairs with in each base tree: the same
 /// path, else the files with the same [`stem`], the [`STEM_TRIES`] nearest in size.
 pub fn pair<'a>(path: &str, len: usize, bases: &'a [BTreeMap<String, Vec<u8>>]) -> Vec<&'a [u8]> {
-    let want = stem(path);
+    let want_parts = stem_parts(path);
+    let prefix = want_parts.map(|(dir, head, _)| {
+        if dir.is_empty() {
+            head.to_owned()
+        } else {
+            let mut p = String::with_capacity(dir.len() + 1 + head.len());
+            p.push_str(dir);
+            p.push('/');
+            p.push_str(head);
+            p
+        }
+    });
     let mut out = Vec::new();
     for tree in bases {
         if let Some(b) = tree.get(path) {
             out.push(b.as_slice());
             continue;
         }
-        let Some(want) = want.as_deref() else { continue };
+        let (Some(want), Some(prefix)) = (want_parts, prefix.as_deref()) else { continue };
         let mut hits: Vec<&[u8]> = tree
-            .iter()
-            .filter(|(p, _)| stem(p).as_deref() == Some(want))
+            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+            .take_while(|(p, _)| p.starts_with(prefix))
+            .filter(|(p, _)| {
+                matches!(p.as_bytes().get(prefix.len()), Some(b'-' | b'.'))
+                    && stem_parts(p) == Some(want)
+            })
             .map(|(_, b)| b.as_slice())
             .collect();
-        hits.sort_by_key(|b| b.len().abs_diff(len));
+        hits.sort_unstable_by_key(|b| b.len().abs_diff(len));
         out.extend(hits.into_iter().take(STEM_TRIES));
     }
     out
@@ -173,17 +222,58 @@ pub fn publish(
     bases: &[BTreeMap<String, Vec<u8>>],
     out: &std::path::Path,
 ) -> Result<List> {
+    type BaseEntry<'a> = (usize, &'a [u8]);
+    type StemIndex<'a> = HashMap<String, Vec<BaseEntry<'a>>>;
+    let base_indexes: Vec<StemIndex<'_>> = bases
+        .iter()
+        .map(|base_tree| {
+            let mut by_stem: StemIndex<'_> = HashMap::new();
+            for (idx, (p, b)) in base_tree.iter().enumerate() {
+                if let Some(s) = stem(p) {
+                    by_stem.entry(s).or_default().push((idx, b.as_slice()));
+                }
+            }
+            by_stem
+        })
+        .collect();
+    let base_pos: Vec<HashMap<&str, BaseEntry<'_>>> = bases
+        .iter()
+        .map(|base_tree| {
+            base_tree
+                .iter()
+                .enumerate()
+                .map(|(idx, (p, b))| (p.as_str(), (idx, b.as_slice())))
+                .collect()
+        })
+        .collect();
+    let mut base_ids: HashMap<(usize, usize), Id> = HashMap::new();
     let mut jobs: Vec<(Id, Id, &[u8], &[u8])> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut hits: Vec<BaseEntry<'_>> = Vec::new();
     for (path, bytes) in tree {
         if (bytes.len() as u64) < MIN_FILE {
             continue;
         }
         let to = Id::of(bytes);
-        for base in pair(path, bytes.len(), bases) {
-            let from = Id::of(base);
-            if from != to && seen.insert((to, from)) {
-                jobs.push((to, from, base, bytes));
+        let want_stem = stem(path);
+        for (tree_idx, (by_path, by_stem)) in base_pos.iter().zip(&base_indexes).enumerate() {
+            if let Some(&(file_idx, base)) = by_path.get(path.as_str()) {
+                let from = *base_ids.entry((tree_idx, file_idx)).or_insert_with(|| Id::of(base));
+                if from != to && seen.insert((to, from)) {
+                    jobs.push((to, from, base, bytes));
+                }
+                continue;
+            }
+            let Some(want) = want_stem.as_deref() else { continue };
+            let Some(candidates) = by_stem.get(want) else { continue };
+            hits.clear();
+            hits.extend_from_slice(candidates);
+            hits.sort_unstable_by_key(|&(_, b)| b.len().abs_diff(bytes.len()));
+            for &(file_idx, base) in hits.iter().take(STEM_TRIES) {
+                let from = *base_ids.entry((tree_idx, file_idx)).or_insert_with(|| Id::of(base));
+                if from != to && seen.insert((to, from)) {
+                    jobs.push((to, from, base, bytes));
+                }
             }
         }
     }
@@ -220,7 +310,7 @@ pub fn publish(
     for m in made {
         patches.extend(m?);
     }
-    patches.sort_by_key(|p| (p.to.hex(), p.from.hex()));
+    patches.sort_unstable_by_key(|p| (p.to, p.from));
     Ok(List { schema: SCHEMA, patches })
 }
 

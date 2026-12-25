@@ -47,7 +47,7 @@ const MAX_OPS: usize = 500;
 /// The reducer ops of one `sidebar.*` mutation's fields.
 pub(crate) fn ops_of(operation: &str, fields: &Map<String, Value>) -> anyhow::Result<Vec<Op>> {
     anyhow::ensure!(
-        serde_json::to_string(fields)?.len() <= MAX_OPS_BYTES,
+        crate::json_bytes::object_bytes(fields) <= MAX_OPS_BYTES,
         "bad request: request exceeds {MAX_OPS_BYTES} bytes"
     );
     if operation == "sidebar.apply" {

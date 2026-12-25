@@ -1468,3 +1468,6 @@ fn bench_cold_segment_8mb_context_reuse() {
         old_ms / new_ms
     );
 }
+
+#[path = "cold_segments_heads_tests.rs"]
+mod heads_tests;

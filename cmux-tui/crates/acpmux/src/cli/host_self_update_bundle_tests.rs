@@ -90,7 +90,11 @@ fn run(
     base: Option<&str>,
     probe: &mut dyn FnMut() -> Result<(), String>,
 ) -> BundleOutcome {
-    futures::executor::block_on(tick(home, files, keys, CHANNEL, TARGET, base, NOW, probe))
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(tick(home, files, keys, CHANNEL, TARGET, base, NOW, probe))
 }
 
 #[test]

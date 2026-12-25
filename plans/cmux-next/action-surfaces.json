@@ -14239,9 +14239,9 @@
       ],
       "cli" : "offered",
       "cli_name" : "home tab",
-      "context_menu" : "noObject",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "newTab"
       ],
       "default_aliases" : [
 
@@ -57765,6 +57765,19 @@
           "id" : "newTab.page",
           "kind" : "action",
           "order" : 6,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "home.tab",
+          "kind" : "action",
+          "order" : 7,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,

@@ -11,6 +11,7 @@ import os
 public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswering {
     private let environment: AcpmuxEnvironment
     private let chiefHomeID: String?
+    private let personSession = AcpmuxPersonSession()
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "notifications.approval")
 
     public init(environment: AcpmuxEnvironment, chiefHomeID: String? = nil) {
@@ -35,7 +36,7 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
     }
 
     public func pendingApproval(session: String) async -> AgentApproval? {
-        guard let line = await AcpmuxPersonLine.open(environment) else { return nil }
+        guard let line = await personSession.open(environment) else { return nil }
         defer { line.close() }
         let pending = await line.pending(of: session)
         // One prompt only: with several, a banner could not say which one its buttons answer.
@@ -52,7 +53,7 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
     /// pending ones, whatever else is pending, while it is a tool permission of a chat this daemon
     /// holds itself (never a peer's). Its options are the ask's allow once and reject once only.
     public func pendingAsk(session: String, permission: String) async -> AgentPendingAsk? {
-        guard let line = await AcpmuxPersonLine.open(environment) else { return nil }
+        guard let line = await personSession.open(environment) else { return nil }
         defer { line.close() }
         guard let entry = await line.ownPending(of: session, chiefHomeID: chiefHomeID).first(where: { $0["permissionId"] as? String == permission }),
               let request = entry["request"] as? [String: Any], AcpmuxPermissionPrompt.isToolPermission(request) else { return nil }
@@ -67,7 +68,7 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
     /// pending ones while it is a question of a chat this daemon holds itself (never a peer's), as
     /// the request's canonical JSON and digest, which the reply is validated against.
     public func pendingQuestion(session: String, permission: String) async -> AgentPendingQuestion? {
-        guard let line = await AcpmuxPersonLine.open(environment) else { return nil }
+        guard let line = await personSession.open(environment) else { return nil }
         defer { line.close() }
         guard let entry = await line.ownPending(of: session, chiefHomeID: chiefHomeID).first(where: { $0["permissionId"] as? String == permission }),
               let request = entry["request"] as? [String: Any], AcpmuxPermissionPrompt.question(request) != nil,
@@ -79,7 +80,7 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
     /// with its `answers`), only on a person connection and only while the same request (its
     /// canonical digest) is still pending in a chat this daemon holds itself.
     public func answerQuestion(_ reply: AgentPaneQuestionReply, spend: @MainActor () -> Bool) async -> Bool {
-        guard let line = await AcpmuxPersonLine.open(environment) else { return false }
+        guard let line = await personSession.open(environment) else { return false }
         defer { line.close() }
         // A question's answer is an allow: acpmux refuses it from a connection that is not the person.
         guard line.isPerson else {
@@ -126,7 +127,7 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
     private func answer(_ approval: AgentApproval, allow: Bool, once: Bool, always: Bool = false,
                         through gate: (@Sendable (() -> Void) -> Bool)? = nil,
                         spend: @MainActor () -> Bool) async -> Bool {
-        guard let line = await AcpmuxPersonLine.open(environment) else { return false }
+        guard let line = await personSession.open(environment) else { return false }
         defer { line.close() }
         // acpmux refuses an allow from a connection that is not the person.
         if allow, !line.isPerson {
