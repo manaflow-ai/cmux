@@ -17,9 +17,9 @@ use std::sync::atomic::Ordering;
 
 #[path = "fork_plan.rs"]
 mod fork_plan;
-mod route;
 #[path = "fork_route.rs"]
 mod fork_route;
+mod route;
 
 /// Why a chat with no turn cannot fork: its agent holds no conversation to copy yet.
 const NOTHING_TO_FORK: &str =

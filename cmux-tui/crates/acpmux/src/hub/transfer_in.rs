@@ -491,9 +491,7 @@ impl Hub {
             return Err(transfer_error("size", format!("{} files", files.len())));
         }
         if let Some(g) = guard {
-            self
-                .guarded_receive_check(g, manifest, lands.as_deref().unwrap_or(harness))
-                .await?;
+            self.guarded_receive_check(g, manifest, lands.as_deref().unwrap_or(harness)).await?;
         }
         Ok(lands)
     }

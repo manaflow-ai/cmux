@@ -650,8 +650,7 @@ impl Hub {
                 if shows_replay && used_load {
                     super::load_history::collect(session);
                 }
-                let mut params =
-                    self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init);
+                let mut params = self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init);
                 attach_cloud_v2_chat_id(&mut params, &session.id, &family);
                 session.loading.store(true, Ordering::SeqCst);
                 let res = if use_resume {

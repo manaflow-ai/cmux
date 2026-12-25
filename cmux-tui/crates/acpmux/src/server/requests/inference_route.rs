@@ -14,12 +14,8 @@ pub(super) fn fork_target(
     // owner's own daemon's is this machine's (`remote_guard::owner_control`).
     let remote_switch =
         conn.origin.web_class() && !remote_guard::owner_control(conn.origin, conn.auth, params);
-    let retarget = fork_through::retarget_for(
-        params,
-        conn.origin,
-        remote_switch,
-        conn.is_person(),
-    )?;
+    let retarget =
+        fork_through::retarget_for(params, conn.origin, remote_switch, conn.is_person())?;
     inference::record(env, retarget.as_ref().map(|r| r.harness.as_str()), mux_meta(params))?;
     Ok(retarget)
 }
