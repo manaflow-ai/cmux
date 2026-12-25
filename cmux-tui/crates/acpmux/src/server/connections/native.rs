@@ -50,7 +50,12 @@ pub(crate) fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> 
 }
 
 /// A native sign-in's row: signed in, enabled, no route or Cloud credential behind it.
-pub(crate) fn native_connection(id: &str, family: &str, label: String, email: Option<String>) -> Connection {
+pub(crate) fn native_connection(
+    id: &str,
+    family: &str,
+    label: String,
+    email: Option<String>,
+) -> Connection {
     Connection {
         id: id.into(),
         credential_instance: None,
@@ -90,7 +95,10 @@ pub(crate) fn muse_native_sign_in(cli: &Cli) -> Option<Connection> {
 }
 
 /// Every native sign-in on this Mac, in the order Models lists them.
-pub(crate) fn native_rows(config: &config::Config, bindings: Option<&routes::Bindings>) -> Vec<Connection> {
+pub(crate) fn native_rows(
+    config: &config::Config,
+    bindings: Option<&routes::Bindings>,
+) -> Vec<Connection> {
     let mut rows = superseded_gemini(
         NATIVE_SIGN_INS
             .into_iter()

@@ -230,7 +230,6 @@ mod rows;
 pub(super) use native::*;
 pub(super) use rows::*;
 
-
 mod announce;
 mod cli_identity;
 mod gate;

@@ -2,7 +2,6 @@
 
 use super::*;
 
-
 /// The revision of the saved reference used by the Cloud consent action.
 pub(crate) fn key_revision(file: &RouteFile) -> Option<String> {
     let provider = file.provider();

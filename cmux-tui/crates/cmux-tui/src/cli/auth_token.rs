@@ -57,7 +57,14 @@ pub(crate) fn app_token(team: &str) -> Result<AppToken, String> {
 /// [`app_token`] for `team`, or for the app's current team when `None` (`cmux spill`'s Cloud
 /// machine whose row names no team).
 pub(crate) fn app_token_in(team: Option<&str>) -> Result<AppToken, String> {
-    let value = app_token_answer(team)?;
+    app_token_in_for(&GlobalArgs::default(), team)
+}
+
+pub(super) fn app_token_in_for(
+    global: &GlobalArgs,
+    team: Option<&str>,
+) -> Result<AppToken, String> {
+    let value = app_token_answer(global, team)?;
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let token = text("access_token").filter(|token| !token.trim().is_empty());
     match (token, text("team"), text("api_origin")) {
@@ -70,8 +77,7 @@ pub(crate) fn app_token_in(team: Option<&str>) -> Result<AppToken, String> {
 
 /// The app's whole `auth.token` answer for `team` (the app's current team when `None`): what
 /// `cmux --json auth token` prints, expiry included. `Err` as [`app_token_in`].
-pub(crate) fn app_token_answer(team: Option<&str>) -> Result<Value, String> {
-    let global = GlobalArgs::default();
+pub(super) fn app_token_answer(global: &GlobalArgs, team: Option<&str>) -> Result<Value, String> {
     let mut stream = super::app::connect_command(&global).map_err(|error| {
         error.get("code").and_then(Value::as_str).unwrap_or("app.unreachable").to_owned()
     })?;
