@@ -25,6 +25,7 @@ import type { MachineBoot, MachineDriver, MachineOwner, ProviderState } from "./
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
 import { type PoolClock, PoolRetry } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
+import { type NamedMessage, Unheard } from "./unheard.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
@@ -168,7 +169,6 @@ export type ResumeVia = "prompt" | "typing" | "thread" | "machine";
 export type ResumeSample = { at: number; machineId: string; threadId: string | null; via: ResumeVia; ready_ms: number; marks: ResumeMarks };
 /** How long after it was sent a prompt no agent took is still sent again on the machine's next link. */
 const PROMPT_AGAIN_MS = 120_000;
-type NamedMessage = Extract<ToMachine, { mid?: string }>;
 export type SentAgain = { op: NamedMessage["op"] | "session.start"; sends: number };
 type Wake = { at: number; t0: number; via: ResumeVia; threadId: string | null; promptId?: string; marks: ResumeMarks };
 /** A wake not done in this long is not a resume time (the prompt failed, the machine never came back): dropped. */
@@ -213,13 +213,8 @@ export class Control {
    * is not lost.
    */
   private pendingStart = new Map<string, { machineId: string; msg: Extract<ToMachine, { op: "session.start" }>; sends: number }>();
-  /**
-   * What a person did in a chat (a message, Stop, an answer, a setting) that its machine's agent has not said it has, by
-   * `mid`, in order. Memory only. An agent that wakes may dial twice in a moment, and what went out on the first link
-   * reached nobody: the chat waited for an answer that never came, or a turn ran on after Stop. So the machine's next
-   * link gets these again. `on`: the link it last went out on; null where there was none.
-   */
-  private unheard = new Map<string, { threadId: string; machineId: string; on: Link | null; at: number; msg: NamedMessage; sends: number }>();
+  /** What a person did in a chat that its machine's agent has not said it has. Kept past a restart (see there). */
+  private unheard: Unheard<Link>;
   /** Messages that wait for their machine's link; Stop reaches them here, before they are sent. */
   private unsent = new Set<{ threadId: string; stopped: boolean }>();
   private startSweep: (() => void) | null = null;
@@ -257,6 +252,7 @@ export class Control {
       this.threads.set(t.id, t);
       this.bySession.set(t.sessionId, t.id);
     }
+    this.unheard = new Unheard(o.store.sql);
     o.store.sql.exec("CREATE TABLE IF NOT EXISTS link_seq (machine_id TEXT PRIMARY KEY, epoch TEXT NOT NULL, n INTEGER NOT NULL) WITHOUT ROWID");
     o.store.sql.exec(
       "CREATE TABLE IF NOT EXISTS resume_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, machine_id TEXT NOT NULL, thread_id TEXT, via TEXT NOT NULL, ready_ms REAL NOT NULL, marks TEXT NOT NULL)",
@@ -1879,6 +1875,7 @@ export class Control {
       if (!link.takesOnce) this.unheard.delete(mid);
       p.sends++;
       p.on = link;
+      if (link.takesOnce) this.unheard.set(mid, p);
       link.send(p.msg);
       if (p.sends > 1) this.sentAgain({ op: p.msg.op, sends: p.sends });
     }
