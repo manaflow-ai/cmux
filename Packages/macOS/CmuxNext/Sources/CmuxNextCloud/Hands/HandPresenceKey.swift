@@ -2,6 +2,7 @@ import CryptoKit
 public import Foundation
 import LocalAuthentication
 import Security
+import CmuxNextCompat
 
 /// Why the app cannot make a presence proof for a hand level raise.
 public enum HandPresenceError: Error, Equatable, Sendable {
@@ -37,11 +38,11 @@ public struct HandPresenceKeyStore: Sendable {
     }
 
     func record(for user: String) -> Record? {
-        (try? Data(contentsOf: file(for: user))).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+        (try? Data(contentsOf: file(for: user))).flatMap { try? JSONCoders.decode(Record.self, from: $0) }
     }
 
     func save(_ record: Record, for user: String) throws {
-        try OwnerOnlyFile.write(JSONEncoder().encode(record), to: file(for: user))
+        try OwnerOnlyFile.write(JSONCoders.encode(record), to: file(for: user))
     }
 
     /// `user`'s key record, made in the enclave when there is none.

@@ -222,11 +222,27 @@ async fn an_expired_bound_invitation_is_refused() {
 #[tokio::test]
 async fn bound_invitations_keep_the_live_invitation_limit() {
     let directory = tempfile::tempdir().unwrap();
-    let auth = AuthDatabase::load_or_create(directory.path(), "bound", false).unwrap();
     let device = StaticIdentity::generate().unwrap();
-    for _ in 0..MAX_LIVE_INVITATIONS {
-        bound_invitation(&auth, &device, None).await;
-    }
+    let key = encode_key(&device.public_key());
+    // All but one from the state file: made one by one, each is saved to disk
+    // first, and on a slow disk the first ones expire before the last is made.
+    let expires_at_unix = unix_time().unwrap() + MAX_INVITATION_TTL.as_secs();
+    let invitations: Vec<_> = (1..MAX_LIVE_INVITATIONS)
+        .map(|index| {
+            serde_json::json!({
+                "id": format!("bound-{index}"),
+                "secret": encode_key(&[5; 32]),
+                "expires_at_unix": expires_at_unix,
+                "route_hints": [],
+                "bound_device": key,
+            })
+        })
+        .collect();
+    let state = serde_json::json!({ "version": AUTH_STATE_VERSION, "invitations": invitations });
+    fs::write(directory.path().join("devices.json"), state.to_string()).unwrap();
+    let auth = AuthDatabase::load_or_create(directory.path(), "bound", false).unwrap();
+    bound_invitation(&auth, &device, None).await;
+    assert_eq!(auth.state.lock().await.invitations.len(), MAX_LIVE_INVITATIONS);
     let bound = BoundDevice::parse(&encode_key(&device.public_key()), None).unwrap();
     let error = auth
         .create_invitation_for_device(Duration::from_secs(60), Vec::new(), Vec::new(), Some(bound))

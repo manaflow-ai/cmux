@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Where a chat's transcript rests (cx-6bgzj): the row at the top of the view and how far into it.
 /// A chat at its latest message has none: it reopens following the reply anyway.
@@ -88,13 +89,13 @@ public final class AgentPaneScrollAnchors {
     private func loaded() -> [Entry] {
         if let entries { return entries }
         let data = store?.read()
-        let read = data.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
+        let read = data.flatMap { try? JSONCoders.decode([Entry].self, from: $0) } ?? []
         entries = read
         return read
     }
 
     private func save() {
         guard let store, let entries else { return }
-        store.write { entries.isEmpty ? nil : try JSONEncoder().encode(entries) }
+        store.write { entries.isEmpty ? nil : try JSONCoders.encode(entries) }
     }
 }

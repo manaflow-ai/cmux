@@ -3,6 +3,7 @@
 //! bytes when serialized.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 
@@ -166,7 +167,7 @@ pub struct Task {
     pub deleted: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RelationKind {
     Blocks,
@@ -373,7 +374,25 @@ impl State {
     }
 
     pub fn task_key(&self, task: &Task) -> String {
-        format!("{}-{}", self.settings.key_prefix, task.number)
+        let mut buf = [0u8; 20];
+        let mut pos = buf.len();
+        let mut n = task.number;
+        loop {
+            pos -= 1;
+            if let Some(slot) = buf.get_mut(pos) {
+                *slot = b'0' + (n % 10) as u8;
+            }
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        let digits = buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or_default();
+        let mut out = String::with_capacity(self.settings.key_prefix.len() + 1 + digits.len());
+        out.push_str(&self.settings.key_prefix);
+        out.push('-');
+        out.push_str(digits);
+        out
     }
 
     pub fn category_of(&self, task: &Task) -> Option<Category> {
@@ -385,11 +404,15 @@ impl State {
         if let Some(task) = self.tasks.get(reference) {
             return (!task.deleted).then(|| task.id.clone());
         }
-        let prefix = format!("{}-", self.settings.key_prefix);
-        if let Some(number) = reference
-            .strip_prefix(&prefix)
-            .or_else(|| reference.strip_prefix(&prefix.to_ascii_lowercase()))
-            .and_then(|n| n.parse::<u64>().ok())
+        let kp = self.settings.key_prefix.as_str();
+        let ref_bytes = reference.as_bytes();
+        let kp_bytes = kp.as_bytes();
+        if let Some(head) = ref_bytes.get(..kp_bytes.len())
+            && ref_bytes.get(kp_bytes.len()) == Some(&b'-')
+            && (head == kp_bytes
+                || head.iter().zip(kp_bytes).all(|(&a, &b)| a == b.to_ascii_lowercase()))
+            && let Some(num_str) = reference.get(kp_bytes.len() + 1..)
+            && let Ok(number) = num_str.parse::<u64>()
         {
             return self
                 .tasks
@@ -398,9 +421,12 @@ impl State {
                 .map(|t| t.id.clone());
         }
         if reference.len() >= 6 && reference.starts_with(crate::ids::prefix::TASK) {
-            let mut matches =
-                self.tasks.values().filter(|t| !t.deleted && t.id.starts_with(reference));
-            let first = matches.next()?;
+            let mut matches = self
+                .tasks
+                .range::<str, _>((Bound::Included(reference), Bound::Unbounded))
+                .take_while(|(id, _)| id.starts_with(reference))
+                .filter(|(_, t)| !t.deleted);
+            let (_, first) = matches.next()?;
             return matches.next().is_none().then(|| first.id.clone());
         }
         None

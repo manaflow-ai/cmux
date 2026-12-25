@@ -33,6 +33,9 @@ impl Fixture {
         if let Some(home) = std::env::var_os("HOME") {
             bases.push(PathBuf::from(home).join(".cache"));
         }
+        // A runner that shows all of its own folders twice still has these once.
+        bases
+            .extend(["/var/tmp", "/dev/shm"].map(PathBuf::from).into_iter().filter(|p| p.is_dir()));
         let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap();
         let mut refusals = Vec::new();
         for base in bases {
@@ -585,6 +588,151 @@ async fn regression_real_bwrap_hides_credentials_created_during_session() {
         String::from_utf8_lossy(&output.stderr)
     );
     eprintln!("passed: credentials created during a session stay hidden");
+}
+
+/// Names that start with the name of a file of [`HIDDEN_BY_NAME_START`].
+const SAME_START: [&str; 11] = [
+    ".claude/.credentials.json.tmp.0a1b2c3d",
+    ".claude/.credentials.json.tmp.4711.0a1b2c3d4e5f",
+    ".claude/.credentials.json.bak",
+    ".docker/config.json1234567890",
+    ".docker/config.jsonnet",
+    ".git-credentials.lock",
+    ".codex/auth.json.bak",
+    ".netrc.tmp",
+    ".netrcfoo",
+    ".npmrc.bak",
+    ".npmrc~",
+];
+const ORDINARY: [&str; 6] = [
+    ".claude/settings.json",
+    ".claude/credentials.md",
+    ".docker/daemon.json",
+    ".codex/config.toml",
+    ".npm/readme",
+    ".gitconfig",
+];
+
+/// A HOME with `files`, each holding `protected-content`.
+fn home_with(f: &Fixture, files: &[&str]) -> Paths {
+    let p = f.create_paths();
+    for dir in [".claude", ".codex", ".docker", ".npm"] {
+        fs::create_dir_all(p.home.join(dir)).unwrap();
+    }
+    for file in files {
+        fs::write(p.home.join(file), "protected-content").unwrap();
+    }
+    p
+}
+
+#[test]
+fn files_with_a_hidden_start_are_in_no_plan() {
+    let f = Fixture::real();
+    let p = home_with(&f, &[&SAME_START[..], &ORDINARY[..], &HIDDEN_BY_NAME_START[..]].concat());
+    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let (args, _fds) = plan(&p, &profile_read_denies(&p), &mounts, &strings(&["true"])).unwrap();
+    let mounted = |file: &str| {
+        let at = p.home.join(file);
+        args.windows(3).any(|w| w[0].ends_with("bind-fd") && at.starts_with(&w[2]))
+    };
+    for file in SAME_START.iter().chain(&HIDDEN_BY_NAME_START) {
+        assert!(!mounted(file), "{file} is in the plan");
+    }
+    for file in ORDINARY {
+        assert!(mounted(file), "{file} is missing");
+    }
+}
+
+/// The list and the profile name the same files.
+#[test]
+fn hidden_name_starts_match_the_profile() {
+    let p = Fixture::new().paths();
+    let denied = profile_read_denies(&p);
+    for file in HIDDEN_BY_NAME_START {
+        assert!(LINUX_READ_DENIES.contains(&file) || denied.contains(&p.home.join(file)), "{file}");
+    }
+    let mut single = 0;
+    for line in crate::remote_chain_profile::PROFILE.lines() {
+        let start = "(literal (string-append (param \"HOME\") \"/";
+        let Some((_, rest)) = line.split_once(start) else { continue };
+        let file = rest.split('"').next().unwrap();
+        if denied.contains(&p.home.join(file)) {
+            assert!(HIDDEN_BY_NAME_START.contains(&file), "{file}");
+            single += 1;
+        }
+    }
+    assert!(single > 0, "the profile's lines read differently now");
+}
+
+/// Looks through the whole HOME in the real sandbox, after `meanwhile` changed the HOME between
+/// the plan and the start, or while the program runs (`running`).
+async fn found_inside(p: &Paths, running: bool, meanwhile: impl FnOnce()) -> String {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let look = "echo ready; read -r go; cd \"$1\" && grep -rls protected-content . | sort";
+    let command = strings(&["/bin/sh", "-c", look, "look", p.home.to_str().unwrap()]);
+    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let (args, fds) = plan(p, &profile_read_denies(p), &mounts, &command).unwrap();
+    let mut meanwhile = Some(meanwhile);
+    if !running {
+        meanwhile.take().unwrap()();
+    }
+    let mut command = tokio::process::Command::new("/usr/bin/bwrap");
+    inherit_fds(&mut command, &fds);
+    command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
+    let mut child = command.spawn().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let mut ready = String::new();
+        stdout.read_line(&mut ready).await.unwrap();
+        assert_eq!(ready, "ready\n", "the sandbox did not start");
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
+        child.stdin.take().unwrap().write_all(b"go\n").await.unwrap();
+        let mut found = String::new();
+        stdout.read_to_string(&mut found).await.unwrap();
+        found
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn real_bwrap_hides_files_by_the_start_of_their_name() {
+    if !real_probe() {
+        return;
+    }
+    let ordinary = "./.gitconfig\n";
+    // There before the start.
+    let f = Fixture::real();
+    let p = home_with(&f, &[&SAME_START[..], &[".gitconfig"][..]].concat());
+    for start in ["first", "later"] {
+        assert_eq!(found_inside(&p, false, || {}).await, ordinary, "{start} start");
+    }
+    // Written between the plan and the start, and while the program runs.
+    for running in [false, true] {
+        let f = Fixture::real();
+        let p = home_with(&f, &[".gitconfig"]);
+        let write = || {
+            for file in SAME_START {
+                fs::write(p.home.join(file), "protected-content").unwrap();
+            }
+        };
+        assert_eq!(found_inside(&p, running, write).await, ordinary, "running: {running}");
+    }
+    // Renamed to the listed name meanwhile.
+    for (new, file) in [
+        (".claude/.credentials.json.tmp.0a1b2c3d", ".claude/.credentials.json"),
+        (".docker/config.json1234567890", ".docker/config.json"),
+        (".git-credentials.lock", ".git-credentials"),
+    ] {
+        for running in [false, true] {
+            let f = Fixture::real();
+            let p = home_with(&f, &[file, new, ".gitconfig"]);
+            let rename = || fs::rename(p.home.join(new), p.home.join(file)).unwrap();
+            assert_eq!(found_inside(&p, running, rename).await, ordinary, "{file} {running}");
+        }
+    }
 }
 
 fn profile_read_denies(p: &Paths) -> Vec<PathBuf> {

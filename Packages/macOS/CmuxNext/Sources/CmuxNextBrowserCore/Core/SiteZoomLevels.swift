@@ -163,13 +163,11 @@ private actor SiteZoomFile {
     private func read(_ file: URL) -> [String: Double] {
         // concurrency-allow: runs on this actor's executor, never the main actor.
         guard let data = try? Data(contentsOf: file) else { return [:] }
-        return (try? JSONDecoder().decode([String: Double].self, from: data)) ?? [:]
+        return (try? JSONCoders.decode([String: Double].self, from: data)) ?? [:]
     }
 
     private func write(_ table: [String: Double], to file: URL) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(table) else { return }
+        guard let data = try? JSONCoders.encodeSorted(table) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
     }

@@ -1,5 +1,6 @@
 public import CmuxNextSettings
 import Foundation
+import CmuxNextCompat
 
 /// What the sidebar's React update surfaces read (`cmux.changelog.surface.get` and the
 /// `cmux.changelog.surface.changes` stream; the App's `UpdateSurfaceProvider` answers them).
@@ -23,7 +24,7 @@ extension UpdateHighlights {
     /// automatic install that relaunched cmux behind another app (nobody clicked Restart to
     /// Update), so the card says it updated in the background (`"delivery": "background"`).
     public func surfaceJSON(background: Bool, goBack: JSONValue = .null, goBackRunning: Bool = false) throws -> JSONValue {
-        let value = try JSONValue.parse(JSONEncoder().encode(self))
+        let value = try JSONValue.parse(JSONCoders.encode(self))
         guard case .object(var members) = value else { return value }
         if background { members["delivery"] = .string("background") }
         // The Updated card's way back (``UpdaterService/goBackJSON``); absent before an update.

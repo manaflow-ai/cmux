@@ -99,3 +99,43 @@ test("every row reads as command, a dash and what it does; the highlighted one i
     "/review — Review a pull request",
   ]);
 });
+
+test("virtualized SlashMenu keeps scrollTop synced across ArrowDown then ArrowUp and resets when leaving virtual mode", async () => {
+  const host = installDom();
+  root = createRoot(host);
+  const many: SlashMatch[] = Array.from({ length: 60 }, (_, i) => ({
+    command: { name: `cmd-${i}`, description: `Command ${i}` },
+    ranges: [],
+  }));
+  const few = many.slice(0, 10);
+  const renderMenu = (matches: SlashMatch[], active: number) =>
+    act(async () => {
+      root!.render(
+        <SlashMenu
+          matches={matches}
+          active={active}
+          empty="No commands"
+          onHover={() => undefined}
+          onPick={() => undefined}
+        />,
+      );
+    });
+
+  await renderMenu(many, 0);
+  const list = dom!.window.document.querySelector<HTMLElement>("#acpmux-slash-menu")!;
+  expect(list.scrollTop).toBe(0);
+
+  // Move down to row 15 (past the 8-row viewport): list scrolls down to reveal row 15.
+  await renderMenu(many, 15);
+  const atRow15 = list.scrollTop;
+  expect(atRow15).toBeGreaterThan(0);
+
+  // Move up one row to row 14 (already inside the visible 8-row window): scrollTop must NOT jump upward.
+  await renderMenu(many, 14);
+  expect(list.scrollTop).toBe(atRow15);
+
+  // Narrow below the virtual threshold (<= 40), then expand back above 40 at active 0: scrollTop resets cleanly.
+  await renderMenu(few, 0);
+  await renderMenu(many, 0);
+  expect(list.scrollTop).toBe(0);
+});

@@ -1,5 +1,6 @@
 import CCmuxActionCatalogFFI
 import Foundation
+import CmuxNextCompat
 
 /// The link logic in Rust (cmux-action-catalog `deep_link`, `cmux_deep_link_call`): one JSON
 /// request in (`{"op": …}`), one JSON value out. Links cross in the shape `DeepLink`'s synthesized
@@ -34,11 +35,11 @@ nonisolated enum RustDeepLink {
 
     static func decode(_ value: Any) -> DeepLink? {
         guard value is [String: Any], let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
-        return try? JSONDecoder().decode(DeepLink.self, from: data)
+        return try? JSONCoders.decode(DeepLink.self, from: data)
     }
 
     static func encode(_ value: some Encodable) -> Any {
-        guard let data = try? JSONEncoder().encode(value),
+        guard let data = try? JSONCoders.encode(value),
               let object = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) else { return NSNull() }
         return object
     }

@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Rust's validated, non-secret client-config selection returned by the bundled CLI.
 /// Swift decodes this value and hands it back to Rust (camelCase) for the configuration it makes;
@@ -66,8 +67,6 @@ public struct CloudRuntimeSelection: Codable, Sendable, Equatable {
 
     /// Decodes the CLI's JSON response without maintaining another environment table.
     public static func decode(_ data: Data) throws -> Self {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode(Self.self, from: data)
+        return try JSONCoders.decodeSnakeCase(Self.self, from: data)
     }
 }
