@@ -127,11 +127,16 @@ mod mac_power_wake {
                 // SAFETY: `PowerState` is immutable except for `AtomicU32` and `watch::Sender`,
                 // both of which are `Send + Sync`, and the leaked allocation lives forever.
                 unsafe impl Send for SendPtr {}
+                impl SendPtr {
+                    fn into_ptr(self) -> *mut c_void {
+                        self.0
+                    }
+                }
                 let refcon = SendPtr((state as *mut PowerState).cast::<c_void>());
                 let spawned = std::thread::Builder::new()
                     .name("cmux-relay-power-wake".into())
                     .spawn(move || {
-                        let SendPtr(ptr) = refcon;
+                        let ptr = refcon.into_ptr();
                         let mut notify_port: IONotificationPortRef = std::ptr::null_mut();
                         let mut notifier: u32 = 0;
                         // SAFETY: valid out-pointers and static callback; `ptr` lives forever.
