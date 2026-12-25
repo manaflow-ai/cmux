@@ -158,8 +158,8 @@ import UIKit
             }
             var folds = 0
             for round in 0..<24 {
-                let row = store.workspaces[next(store.workspaces.count)]
-                if let group = row.group {
+                // One of the 24 groups (its first row is every 25th).
+                if let group = store.workspace(id: "w\(next(24) * 25)")?.group {
                     creator.setGroupCollapsed(group, on: Self.macID, !group.isCollapsed)
                     folds += 1
                 }
@@ -174,7 +174,7 @@ import UIKit
                 #expect(Self.sameList(after, whole), "round \(round): the model differs from a whole build")
             }
             let counts = probe.takeCounts()
-            #expect(folds >= 8, "folds: \(folds)")
+            #expect(folds == 24, "folds: \(folds)")
             #expect((counts["ws.model.fold"] ?? 0) >= folds, "folds the model did not fold: \(counts)")
         }
     }
@@ -215,8 +215,8 @@ import UIKit
     }
 
     /// A workspace the Mac adds first in its order and then closes, at n5000 (the list bench's insert-remove): the
-    /// Metal list's model makes the new row and the row whose Move Up it changes, no other, keeps every other row's
-    /// item, and is the model a whole build makes each time.
+    /// Metal list's model makes the new row and the ends of the run it joins or leaves, no other, keeps every other
+    /// row's item, and is the model a whole build makes each time.
     @Test func anInsertAndARemoveAtN5000ModelOnlyTheRowsTheyChange() throws {
         try Self.withMetalList {
             let now = Date()
@@ -242,10 +242,12 @@ import UIKit
                 for _ in 0..<3 { Host.settle() }
                 let counts = probe.takeCounts()
                 let after = try #require(host.model)
-                // The new row, and the first loose row (`w10`): its Move Up comes or goes.
-                #expect((counts["ws.model.rowsMade"] ?? 0) <= 2, "rows modelled: \(counts)")
+                // The new row, and the ends of the loose rows' Move Up / Down run, before and after (`w10`, whose Move
+                // Up comes or goes, and the last loose row, `w4999`).
+                let ends: Set<String> = ["ws.w-new", "ws.w10", "ws.w4999"]
+                #expect((counts["ws.model.rowsMade"] ?? 0) <= 3, "rows modelled: \(counts)")
                 var kept = 0
-                for (key, item) in before.items where key.hasPrefix("ws.") && key != "ws.w10" && key != "ws.w-new" {
+                for (key, item) in before.items where key.hasPrefix("ws.") && !ends.contains(key) {
                     #expect(after.items[key] == item)
                     kept += 1
                 }
