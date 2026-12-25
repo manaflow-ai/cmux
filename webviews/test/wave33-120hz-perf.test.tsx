@@ -313,6 +313,37 @@ describe("Wave 33 120Hz perf regressions", () => {
       expect(roConstructions).toBe(1);
       expect(sharedResizeObserverTargetCount(CountingRO as unknown as typeof ResizeObserver)).toBeGreaterThan(0);
 
+      // useBesideStack shares the same ResizeObserver hub and unobserves removed ask parts.
+      const { useBesideStack } = await import("../src/agent-session/acpmux/conversation/useBesideStack");
+      function BesideHarness() {
+        const [dockEl, setDockEl] = useState<HTMLDivElement | null>(null);
+        const scrollerRef = useRef<HTMLDivElement | null>(null);
+        useBesideStack(dockEl, scrollerRef, "ghost");
+        return (
+          <div>
+            <div ref={scrollerRef} />
+            <div ref={setDockEl}>
+              <div className="acpmux-composer-box" />
+              <div className="acpmux-asks-stack">
+                <div className="ask-part-a" />
+              </div>
+            </div>
+          </div>
+        );
+      }
+      const besideHost = win.document.createElement("div");
+      win.document.body.append(besideHost);
+      const besideRoot = createRoot(besideHost);
+      act(() => besideRoot.render(<BesideHarness />));
+      expect(roConstructions).toBe(1);
+      const countWithAsk = sharedResizeObserverTargetCount(CountingRO as unknown as typeof ResizeObserver);
+      const askPart = besideHost.querySelector(".ask-part-a")!;
+      askPart.remove();
+      await Promise.resolve();
+      expect(sharedResizeObserverTargetCount(CountingRO as unknown as typeof ResizeObserver)).toBe(countWithAsk - 1);
+      act(() => besideRoot.unmount());
+      besideHost.remove();
+
       // Cleanup releases every target from the shared hub.
       stopTextCenter?.();
       stopTreeTitles();
