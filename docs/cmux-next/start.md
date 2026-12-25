@@ -44,7 +44,7 @@ A person asked you to set up cmux and cmux Cloud for them. Do these steps in ord
 
 On Linux, or with no Mac, no app is needed and nothing is cloned:
 
-1. Install the cmux CLI: run `curl -fsSL https://cmux.com/tui/install.sh | sh`, then `export PATH="$HOME/.cmux/bin:$PATH"`.
+1. Install the cmux CLI: run `d="$(mktemp -d)" && curl -fsSL https://cmux.com/tui/install-static/62891caac9c2e52c0554e83368a7101c26c764cf6709b95659565a01cb96168c.sh -o "$d/install.sh" && echo "62891caac9c2e52c0554e83368a7101c26c764cf6709b95659565a01cb96168c  $d/install.sh" | $(command -v sha256sum || echo shasum -a 256) -c && sh "$d/install.sh"; rm -rf "$d"` (it saves the installer in a new private folder, checks it against the SHA-256 the line carries, and runs it only when it matches), then `export PATH="$HOME/.cmux/bin:$PATH"`.
 2. Sign in. Run `eval "$(cmux login)"`: it prints a link; tell the person to open it on any device and confirm. It then sets CMUX_TOKEN in this shell. If the person already gave you a cmux token, export it as CMUX_TOKEN and skip this step.
 3. Start an agent on a Cloud machine, as in step 4 above: tell the person first that a Cloud machine costs money while it runs, then run `cmux chat --on vm:new --harness claude --prompt 'Say hello in one sentence.' --wait --json`. Steps 5 to 7 above apply as written.
 

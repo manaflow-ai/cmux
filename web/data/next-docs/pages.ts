@@ -104,7 +104,7 @@ export const nextDocPages: NextDocPage[] = [
       ] },
       { p: "On Linux, or with no Mac, no app is needed and nothing is cloned:" },
       { ol: [
-        "Install the cmux CLI: run `curl -fsSL https://cmux.com/tui/install.sh | sh`, then `export PATH=\"$HOME/.cmux/bin:$PATH\"`.",
+        `Install the cmux CLI: run \`${pinnedInstallCommand()}\` (it saves the installer in a new private folder, checks it against the SHA-256 the line carries, and runs it only when it matches), then \`export PATH="$HOME/.cmux/bin:$PATH"\`.`,
         "Sign in. Run `eval \"$(cmux login)\"`: it prints a link; tell the person to open it on any device and confirm. It then sets CMUX_TOKEN in this shell. If the person already gave you a cmux token, export it as CMUX_TOKEN and skip this step.",
         "Start an agent on a Cloud machine, as in step 4 above: tell the person first that a Cloud machine costs money while it runs, then run `cmux chat --on vm:new --harness claude --prompt 'Say hello in one sentence.' --wait --json`. Steps 5 to 7 above apply as written.",
       ] },
