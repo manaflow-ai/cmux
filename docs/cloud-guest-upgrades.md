@@ -34,7 +34,8 @@ Cloud status sender carries this updater block without a second route.
 
 `cmux host run`'s `updater` role (`cmux-tui/crates/cmux-host/src/updater`)
 reads the signed channel `https://files.cmux.com/cmux-tui/channels/cloud-machine.json`
-30 s after it starts, on every resume and every minute. CI moves the
+30 s after it starts, on every resume, about every 20 s while a turn runs and
+every 30 minutes while none does. CI moves the
 channel to every feat-cmux-next push whose cmux-tui build is published
 (`point-machine-channel` in `cmux-tui-artifacts.yml`; signed with the web update
 key, which never leaves CI). When the channel names another build, the machine
@@ -198,9 +199,11 @@ gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux \
   --ref feat-cmux-next -f revoke=BAD -f to=GOOD    # -f dry_run=true prints the file only
 ```
 
-- A machine on BAD goes to GOOD at its next check (every minute, once no turn
-  runs), whatever the shares and even when GOOD is older. If it still holds
-  GOOD, it downloads nothing.
+- A machine on BAD goes to GOOD at its next check, whatever the shares and
+  even when GOOD is older. If it still holds GOOD, it downloads nothing.
+- When that check comes: within about 20 s while a turn runs (it then moves
+  when the turn ends), on resume, and up to 30 minutes later on a machine that
+  is awake and runs no turn. Nothing tells a machine that the channel changed.
 - No other machine moves: both shares are 0.
 - The channel is held at that file. A new build or the next share would drop
   the list within minutes, so neither is taken until the hold is lifted.

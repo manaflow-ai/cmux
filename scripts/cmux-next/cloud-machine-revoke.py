@@ -3,8 +3,7 @@
 
 `rollback` (scripts/ci/cmux-machine-channel.py) moves the channel to an older build, but a machine that already runs
 the bad one waits for that build's rollout share like any other, which starts again near 0. `revoked` does not wait:
-a machine on a listed build leaves it for the channel's build at its next check (every minute, once no turn runs),
-whatever the share and even when that build is older (cmux-tui/crates/cmux-host/src/updater/mod.rs decide()).
+a machine on a listed build leaves it for the channel's build at its next check, once no turn runs, whatever the share and even when that build is older (cmux-tui/crates/cmux-host/src/updater/mod.rs decide()).
 
   revoke  the channel names a good build (--to), lists the bad ones (--bad), and offers the good build to nobody else:
           both rings at 0, so only machines on a listed build move. The file is `held`: until `lift`, neither a new
@@ -60,7 +59,9 @@ def verified(path, keys, purpose=PURPOSE):
 def get(url, path):
     """Download URL to PATH; False when it is not published (404)."""
     try:
-        with urllib.request.urlopen(f"{url}?revoke={int(time.time())}", timeout=600) as answer, open(path, "wb") as out:
+        # The CDN refuses Python's default User-Agent with a 403.
+        request = urllib.request.Request(f"{url}?revoke={int(time.time())}", headers={"User-Agent": "cmux-ci"})
+        with urllib.request.urlopen(request, timeout=600) as answer, open(path, "wb") as out:
             while chunk := answer.read(1 << 20):
                 out.write(chunk)
         return True

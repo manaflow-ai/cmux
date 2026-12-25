@@ -26,6 +26,7 @@ Runs without network.
 import base64
 import contextlib
 import hashlib
+import http.server
 import sys
 import importlib.util
 import io
@@ -35,6 +36,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -1226,7 +1228,7 @@ class CloudMachineRollback(unittest.TestCase):
 class CloudMachineRevoke(unittest.TestCase):
     """cloud-machine-revoke.py: a build is taken back. The channel lists it, names the build its machines go to and
     offers that to nobody else, and neither the next merge's build nor the ring gate replaces the file until `lift`.
-    What a machine does with the file: cmux-host updater/tests.rs a_build_taken_back_is_left_once_and_never_taken_again."""
+    What a machine does with the file: cmux-host updater/tests/rollout.rs a_build_taken_back_is_left_once_and_never_taken_again."""
 
     setUp, point, served, verified, assert_ok = (LinuxReleasePoint.setUp, LinuxReleasePoint.point,
                                                  LinuxReleasePoint.served, LinuxReleasePoint.verified,
@@ -1306,6 +1308,26 @@ class CloudMachineRevoke(unittest.TestCase):
         self.assertIs(self.now()["held"], False)
         self.assert_ok(self.point(self.build("e" * 40, COMMITTED_AT + 900, "5" * 64), run_id="8"))
         self.assertEqual(self.now()["commit"], "e" * 40)
+
+    def test_it_names_itself_to_the_file_server(self):
+        """files.cmux.com answers Python's default User-Agent with a 403, for a published file too."""
+        class Server(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                refused = self.headers["User-Agent"].startswith("Python-urllib")
+                self.send_response(403 if refused else 200 if self.path.startswith("/there") else 404)
+                self.end_headers()
+                self.wfile.write(b"file")
+
+            def log_message(self, *_args):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base, out = f"http://127.0.0.1:{server.server_port}", self.tmp / "got"
+        self.assertTrue(revoker.get(f"{base}/there", out))
+        self.assertEqual(out.read_bytes(), b"file")
+        self.assertFalse(revoker.get(f"{base}/gone", out))
 
     def test_it_refuses_what_would_strand_machines(self):
         self.two_builds()
