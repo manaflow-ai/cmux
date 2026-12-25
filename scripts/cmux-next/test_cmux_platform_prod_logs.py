@@ -1772,23 +1772,34 @@ class CountTests(unittest.TestCase):
         self.assertEqual(logs.create_refused({**base, "code": "cloud_v2.boot_failed"})["code"], "cloud_v2.boot_failed")
 
     def test_a_finished_agent_install_gives_its_times_and_a_slow_one_stands_alone(self):
-        head = "cloud v2 bind: wait="
+        head = "cloud v2 bind: wait"
         def event(i, text):
             return {"timestamp": 1_000 + i, "$metadata": {"id": str(i), "message": text}, "source": {"message": text}}
-        quick = head + "40ms tries=1 exec=700ms running files=0ms agent=0ms unit=9ms"
-        slow = head + "2100ms tries=3 exec=121300ms installed files=30ms agent=900ms unit=250ms"
+        quick = head + "=40ms tries=1 exec=700ms running files=0ms agent=0ms unit=9ms"
+        slow = head + "=2100ms tries=3 exec=121300ms installed files=30ms agent=900ms unit=250ms"
         self.assertEqual(logs.window_needle([head]), head)
         self.assertTrue(logs.count_needle_ok(head))
         self.assertEqual(logs.line(event(1, slow)).get("log"),
                          {"msg": head, "did": "installed", "slow": True, "wait_ms": 2100, "tries": 3, "exec_ms": 121300,
                           "files_ms": 30, "agent_ms": 900, "unit_ms": 250})
-        self.assertEqual(logs.line(event(2, head + "5ms tries=1 exec=20ms unread")).get("log"),
+        self.assertEqual(logs.line(event(2, head + "=5ms tries=1 exec=20ms unread")).get("log"),
                          {"msg": head, "did": "unread", "slow": False, "wait_ms": 5, "tries": 1, "exec_ms": 20})
-        for other in (quick + " anna", "x " + quick, head + "5ms tries=1 exec=20ms anna@example.com"):
+        for other in (quick + " anna", "x " + quick, head + "=5ms tries=1 exec=20ms anna@example.com"):
             self.assertIsNone(logs.line(event(3, other)).get("log"))
         _, rows = logs.count_totals({head: ([event(4, quick), event(5, quick), event(6, slow)], 1, 0)}, 1)
         self.assertEqual(sorted((r["slow"], r["n"], r["sums"]["exec_ms"]) for r in rows),
                          [(False, 2, 1400), (True, 1, 121300)])
+
+    def test_every_word_a_count_takes_can_be_typed_as_a_needle(self):
+        # "cloud v2 bind: wait=" was listed, but the needle rule refuses "=", so every read of it stopped at once.
+        words = [*logs.COUNT_ROUTES, *logs.PLATFORM_MSGS, *logs.VM_EVENTS, *logs.SNAPSHOT_EVENTS, *logs.MACHINE_EVENTS,
+                 *logs.CENSUS_EVENTS, *logs.CV2_EVENTS, *logs.VM_MSGS, *logs.FORUM_ROWS,
+                 logs.INCLUDED_PAID, logs.BIND_EXIT, logs.BIND_DONE]
+        self.assertTrue(all(logs.count_needle_ok(w) for w in words))
+        # Two older sentences hold a comma or a semicolon, which the input cannot carry; no new one may join them.
+        self.assertEqual({w for w in words if not logs.base.NEEDLE_OK.match(w)},
+                         {"machine create refused, falling back",
+                          "environment encryption configuration is invalid; secrets are refused"})
 
     def test_count_says_whose_plan_paid_included_calls_by_word_only(self):
         paid = "model route: included call paid by"
