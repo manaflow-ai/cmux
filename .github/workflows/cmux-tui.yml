@@ -1120,7 +1120,24 @@ jobs:
         id: clippy
         working-directory: cmux-tui
         # cmux-holder-v3 is the frozen fixture of an old shipped holder: never edited, never linted.
-        run: cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going -- -D warnings
+        # A focused run lints the packages that can hold its test, the ones it then builds
+        # (scripts/ci/cmux-tui-test-packages.py); a full run, or a filter no package names, every one.
+        env:
+          TEST_FILTER: ${{ inputs.mode == 'focused' && inputs.test_filter || '' }}
+        shell: bash
+        run: |
+          picked=""
+          if [[ -n "$TEST_FILTER" && -f ../scripts/ci/cmux-tui-test-packages.py ]]; then
+            picked="$(python3 ../scripts/ci/cmux-tui-test-packages.py "$TEST_FILTER" || true)"
+            picked="$(printf '%s\n' "$picked" | sed 's/-p cmux-holder-v3//' | xargs)"
+          fi
+          if [[ "$picked" == "-p "* ]]; then
+            read -ra packages < <(printf '%s\n' "$picked")
+            echo "clippy: the packages that can hold '$TEST_FILTER': $picked"
+            cargo clippy "${packages[@]}" --all-targets --locked --keep-going -- -D warnings
+          else
+            cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going -- -D warnings
+          fi
 
       # Focused mode runs the requested filter here too (cx-jcfoz): before, this job ran only
       # its fixed groups, so a filtered dispatch reported macOS green without running the
