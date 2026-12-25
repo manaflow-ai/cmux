@@ -395,6 +395,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           warm: warmCounts(),
           harnesses: harnesses(),
           bootMs: Math.round(Date.now() - bootT0),
+          takesOnce: true,
         } satisfies FromMachine),
       );
       helloAt = performance.now();
@@ -613,7 +614,23 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   });
 }
 
+/** The last named messages this process took (`Named`), oldest first. */
+const taken = new Set<string>();
+const TAKEN_MAX = 500;
+/** False when it was taken before. */
+function take(mid: string): boolean {
+  if (taken.has(mid)) return false;
+  taken.add(mid);
+  if (taken.size > TAKEN_MAX) taken.delete(taken.values().next().value!);
+  return true;
+}
+
 async function handle(m: ToMachine) {
+  if ("mid" in m && m.mid) {
+    // Said at once, before the session is even up. One that comes again was taken: only the word for it was lost.
+    send({ op: "session.got", mid: m.mid });
+    if (!take(m.mid)) return;
+  }
   switch (m.op) {
     case "ping":
       pinged = true;
@@ -658,6 +675,7 @@ async function handle(m: ToMachine) {
       return remember(m.sessionId);
     }
     case "session.cancel": {
+      for (const mid of m.drop ?? []) take(mid);
       // A cancel that arrives while the session is still starting is for its pipelined first
       // prompt: wait for the start (its handler sends that prompt first), then cancel.
       const live = sessions.get(m.sessionId) ?? (await opening.get(m.sessionId)?.p);
@@ -675,6 +693,7 @@ async function handle(m: ToMachine) {
     case "session.answer":
       return sessions.get(m.sessionId)?.answerQuestion?.(m.requestId, m.action, m.content);
     case "session.unqueue":
+      take(m.promptId); // one that still arrives is not queued
       return sessions.get(m.sessionId)?.unqueue?.(m.promptId);
     case "harness.probe":
       hosts[m.agent]?.probe?.();
