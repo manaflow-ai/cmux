@@ -423,6 +423,11 @@ import Testing
         // Verify Show details sits tightly at the bottom of the card with no blank tail beneath it.
         let toggleInCard = f.card.convert(f.card.detailsToggle.bounds, from: f.card.detailsToggle)
         let tailBelowToggle = f.card.isFlipped ? (f.card.bounds.maxY - toggleInCard.maxY) : toggleInCard.minY
+        print("PROBE fold card \(f.card.frame) flipped \(f.card.isFlipped) toggle \(f.card.detailsToggle.frame) hidden \(f.card.detailsToggle.isHiddenOrHasHiddenAncestor) super \(String(describing: f.card.detailsToggle.superview)) inCard \(toggleInCard) expected \(expectedShortHeight) needsLayout \(f.card.needsLayout)")
+        func dump(_ v: NSView, _ d: Int) { if d < 5 { for c in v.subviews { print("PROBE fold", String(repeating: " ", count: d), type(of: c), c.frame, c.isHidden ? "hidden" : ""); dump(c, d + 1) } } }
+        dump(f.card, 0)
+        f.card.needsLayout = true; f.card.layoutSubtreeIfNeeded()
+        print("PROBE fold after layout toggle \(f.card.convert(f.card.detailsToggle.bounds, from: f.card.detailsToggle)) card \(f.card.frame)")
         #expect(tailBelowToggle <= WorkspaceHoverCardView.tokens.padding + 1,
                 "blank space of \(tailBelowToggle) pt left below Show details on shorter workspace card")
     }

@@ -44,6 +44,11 @@ import Testing
 
         #expect(content.themeScope.tokens.windowBackground == roomScope.tokens.windowBackground)
         let pane = try #require(content.panes.values.first)
+        func chain() -> String { var out: [String] = []; var v: NSView? = pane.view; while let x = v { out.append("\(type(of: x)) \(x.frame)"); v = x.superview }; return out.joined(separator: " < ") }
+        print("PROBE theme before", chain(), pane.view.themeTokens.windowBackground)
+        content.contentView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        content.contentView.layoutSubtreeIfNeeded()
+        print("PROBE theme after layout", chain(), pane.view.themeTokens.windowBackground)
         #expect(pane.view.themeTokens.windowBackground == roomScope.tokens.windowBackground)
     }
 }
