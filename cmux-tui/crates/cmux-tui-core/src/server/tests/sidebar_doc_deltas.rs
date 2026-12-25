@@ -18,7 +18,10 @@
 
 use super::incognito_remote::{Conn, app, create, v2};
 use super::*;
-use crate::server::cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY;
+use crate::server::cmd_subscribe::{Judged, SIDEBAR_DOC_DELTAS_CAPABILITY, SidebarDocFollower};
+use crate::server::incognito_remote::{
+    fail_ephemeral_reads_for_test, failed_ephemeral_reads_for_test,
+};
 use crate::server::personal::LIST_PERSONAL_KNOWN_CAPABILITY;
 use cmux_layout_reducer::sidebar_doc::mirror::Mirror;
 use flate2::Compression;
@@ -599,11 +602,44 @@ fn a_closed_incognito_workspaces_rows_are_left_out() {
     let delete = |id: &str| json!({"kind": "state_delete", "resource": "sidebar_item", "id": id});
     let mut batch = json!({"event": "sidebar-doc-changed", "previous_revision": "1",
         "revision": "2", "changes": [upsert(&left_out), upsert(&kept), delete(&left_out)]});
-    assert!(!filter.hides_rows(&mux, phone.conn.0, &mut batch));
+    assert!(matches!(filter.judge_rows(&mux, phone.conn.0, &mut batch), Judged::Send));
     assert_eq!(batch["changes"], json!([upsert(&kept)]));
     let mut hidden_only = json!({"event": "sidebar-doc-changed", "previous_revision": "2",
         "revision": "3", "changes": [delete(&left_out)]});
-    assert!(filter.hides_rows(&mux, phone.conn.0, &mut hidden_only), "{hidden_only}");
+    let judged = filter.judge_rows(&mux, phone.conn.0, &mut hidden_only);
+    assert!(matches!(judged, Judged::Nothing), "{hidden_only}");
+    mux.shutdown();
+}
+
+/// While the daemon cannot read which workspaces to keep from a remote device it sends it no row,
+/// and the rows of that time come with the next change: none is lost, and the client is not told
+/// a revision whose rows it did not get.
+#[test]
+fn rows_that_could_not_be_judged_come_with_the_next_change() {
+    let mux = test_mux();
+    let app = app(&mux);
+    create(&mux, &app, "first", false);
+    let phone = Line::subscribed(&mux, &[], true);
+    let mut filter = crate::server::incognito_remote::EventFilter::start(&mux, phone.conn.0);
+    let mut follower = SidebarDocFollower::start(&mux);
+    let mut next = || follower.changed(&mux, |rows| filter.judge_rows(&mux, phone.conn.0, rows));
+
+    let before = create(&mux, &app, "before", false);
+    let told = next().unwrap();
+    assert!(told.to_string().contains(&before), "{told}");
+    fail_ephemeral_reads_for_test(&mux, true);
+    let unread = create(&mux, &app, "unread", false);
+    assert_eq!(next(), None);
+    assert!(failed_ephemeral_reads_for_test(&mux) > 0);
+    fail_ephemeral_reads_for_test(&mux, false);
+
+    let after = create(&mux, &app, "after", false);
+    let batch = next().unwrap();
+    assert_eq!(batch["previous_revision"], told["revision"], "{batch}");
+    for workspace in [&unread, &after] {
+        assert!(batch.to_string().contains(workspace), "no row of {workspace}: {batch}");
+    }
+    assert_eq!(next(), None);
     mux.shutdown();
 }
 

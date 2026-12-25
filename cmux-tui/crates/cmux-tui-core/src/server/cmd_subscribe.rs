@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 #[path = "sidebar_doc_follow.rs"]
 mod sidebar_doc_follow;
-use sidebar_doc_follow::Follower as SidebarDocFollower;
 pub(crate) use sidebar_doc_follow::SIDEBAR_DOC_DELTAS_CAPABILITY;
+pub(super) use sidebar_doc_follow::{Follower as SidebarDocFollower, Judged};
 
 #[path = "personal_follow.rs"]
 mod personal_follow;
@@ -205,7 +205,7 @@ pub(super) fn subscribe_command(
             if let Some(follower) = sidebar_doc.as_mut()
                 && SidebarDocFollower::triggers(&event)
                 && let Some(changed) = follower
-                    .changed(&event_mux, |rows| incognito.hides_rows(&event_mux, client, rows))
+                    .changed(&event_mux, |rows| incognito.judge_rows(&event_mux, client, rows))
                 && let Err(error) = writer.send_stream_backpressured(&changed, &outbound_stream)
             {
                 transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;

@@ -41,6 +41,7 @@ use serde_json::json;
 use crate::Mux;
 use crate::panic_free::RecoverPoison;
 use crate::resource::ResourceOperation;
+use crate::server::cmd_subscribe::Judged;
 
 /// Commands that never act on the Mac's current workspace when they name no
 /// target: reads of the whole session, the connection's own settings, and
@@ -920,26 +921,29 @@ impl EventFilter {
         false
     }
 
-    /// Whether the sidebar document's changed rows (`batch`, server/sidebar_doc_follow.rs) are
-    /// kept from `client`: only when each of them names a hidden object. Otherwise the hidden
-    /// rows are left out and the others go. One batch holds the rows of every workspace that
+    /// Which of the sidebar document's changed rows (`batch`, server/sidebar_doc_follow.rs) go to
+    /// `client`: the ones that name a hidden object are left out. While the hidden workspaces
+    /// cannot be read no row is judged, so none is sent and none is lost. One batch holds the rows of every workspace that
     /// changed since the last, so it is judged row by row, and nothing is learned from it: a row
     /// says its type in `resource`, which would hide each later row of that type.
-    pub(super) fn hides_rows(&mut self, mux: &Mux, client: u64, batch: &mut Value) -> bool {
+    pub(super) fn judge_rows(&mut self, mux: &Mux, client: u64, batch: &mut Value) -> Judged {
         if !is_remote_device(mux, client) {
-            return false;
+            return Judged::Send;
         }
         self.hidden.absorb(hidden(mux));
+        if self.hidden.all {
+            return Judged::Unread;
+        }
         if let Some(rows) = batch.get_mut("changes").and_then(Value::as_array_mut)
             && !rows.is_empty()
         {
             rows.retain(|row| !self.hidden.hides_event(row) && !holds_an_ephemeral_id(row));
             if rows.is_empty() {
-                return true;
+                return Judged::Nothing;
             }
         }
         self.hidden.prune_reply(batch);
-        false
+        Judged::Send
     }
 }
 
