@@ -37,12 +37,26 @@ public nonisolated struct JSONCoders {
         let snakeCaseEncoder = Storage.makeEncoder(keys: .convertToSnakeCase)
         let iso8601Encoder = Storage.makeEncoder(dates: .iso8601)
         let iso8601SortedEncoder = Storage.makeEncoder([.sortedKeys], dates: .iso8601)
+        private static func makeDecoder(
+            keys: JSONDecoder.KeyDecodingStrategy = .useDefaultKeys,
+            dates: JSONDecoder.DateDecodingStrategy = .deferredToDate
+        ) -> JSONDecoder {
+            let d = JSONDecoder()
+            d.keyDecodingStrategy = keys
+            d.dateDecodingStrategy = dates
+            return d
+        }
+
+        let prettySortedEncoder = Storage.makeEncoder([.sortedKeys, .prettyPrinted])
+        let secondsSince1970Encoder = Storage.makeEncoder(dates: .secondsSince1970)
+        let millisecondsSince1970Encoder = Storage.makeEncoder(dates: .millisecondsSince1970)
         let sortedNonConformingFloatsEncoder = Storage.makeEncoder(
             [.sortedKeys], nonConformingFloats: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
         let defaultDecoder = JSONDecoder()
-        let iso8601Decoder: JSONDecoder = {
-            let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d
-        }()
+        let iso8601Decoder = Storage.makeDecoder(dates: .iso8601)
+        let snakeCaseDecoder = Storage.makeDecoder(keys: .convertFromSnakeCase)
+        let secondsSince1970Decoder = Storage.makeDecoder(dates: .secondsSince1970)
+        let millisecondsSince1970Decoder = Storage.makeDecoder(dates: .millisecondsSince1970)
     }
 
     private static let tlsKey: pthread_key_t? = {
@@ -76,9 +90,15 @@ public nonisolated struct JSONCoders {
     public static func encodeSnakeCase<T: Encodable>(_ value: T) throws -> Data { try storage().snakeCaseEncoder.encode(value) }
     public static func encodeISO8601<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601Encoder.encode(value) }
     public static func encodeISO8601Sorted<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601SortedEncoder.encode(value) }
+    public static func encodePrettySorted<T: Encodable>(_ value: T) throws -> Data { try storage().prettySortedEncoder.encode(value) }
+    public static func encodeSecondsSince1970<T: Encodable>(_ value: T) throws -> Data { try storage().secondsSince1970Encoder.encode(value) }
+    public static func encodeMillisecondsSince1970<T: Encodable>(_ value: T) throws -> Data { try storage().millisecondsSince1970Encoder.encode(value) }
     public static func encodeSortedNonConformingFloats<T: Encodable>(_ value: T) throws -> Data { try storage().sortedNonConformingFloatsEncoder.encode(value) }
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().defaultDecoder.decode(type, from: data) }
     public static func decodeISO8601<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().iso8601Decoder.decode(type, from: data) }
+    public static func decodeSnakeCase<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().snakeCaseDecoder.decode(type, from: data) }
+    public static func decodeSecondsSince1970<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().secondsSince1970Decoder.decode(type, from: data) }
+    public static func decodeMillisecondsSince1970<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().millisecondsSince1970Decoder.decode(type, from: data) }
 
     /// Runs `body` with this thread's cached default `JSONDecoder`. Callers must not mutate the
     /// decoder or escape it across threads.

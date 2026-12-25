@@ -1,4 +1,4 @@
-import CmuxNextCompat
+package import CmuxNextCompat
 public import Foundation
 
 /// Zoom per site (Chrome's per-host zoom): one level per host and browser
@@ -143,13 +143,12 @@ public final class SiteZoomLevels {
     }
 
     /// A profile's file in the directory.
-    nonisolated static func fileName(for profile: BrowserProfileID) -> String { profile.rawValue.uuidString + ".json" }
+    package nonisolated static func fileName(for profile: BrowserProfileID) -> String { profile.rawValue.uuidString + ".json" }
 
-    nonisolated static func defaultDirectory(bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(filePath: NSTemporaryDirectory())
-        let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
-        return support.appending(path: bundle).appending(path: "SiteZoom")
+    package nonisolated static func defaultDirectory(paths: BuildStatePaths = .current) -> URL {
+        let base = paths.ownRoot
+            ?? paths.applicationSupport.appending(path: paths.build.bundleID ?? "com.cmuxterm.app.next", directoryHint: .isDirectory)
+        return base.appending(path: "SiteZoom", directoryHint: .isDirectory)
     }
 }
 
@@ -164,13 +163,11 @@ private actor SiteZoomFile {
     private func read(_ file: URL) -> [String: Double] {
         // concurrency-allow: runs on this actor's executor, never the main actor.
         guard let data = try? Data(contentsOf: file) else { return [:] }
-        return (try? JSONDecoder().decode([String: Double].self, from: data)) ?? [:]
+        return (try? JSONCoders.decode([String: Double].self, from: data)) ?? [:]
     }
 
     private func write(_ table: [String: Double], to file: URL) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(table) else { return }
+        guard let data = try? JSONCoders.encodeSorted(table) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
     }

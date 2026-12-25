@@ -150,3 +150,15 @@ extension BrowserTabState {
         return hasher.finalize()
     }
 }
+
+extension BrowserSecurityState {
+    /// Scheme-level security. Engines refine it when they know about mixed content or certificate problems.
+    public nonisolated static func security(for url: URL?) -> BrowserSecurityState {
+        switch url?.scheme?.lowercased() {
+        case "https": .secure
+        case "http": .insecure
+        case "file", "about", "data", "blob": .local
+        default: .none
+        }
+    }
+}

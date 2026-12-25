@@ -462,9 +462,8 @@ public final class MobileHostPairedDevicesFile: Sendable {
     /// The lists in a file's bytes, one per account; a file from before per-account lists is one
     /// account's list. Nil when the bytes are neither.
     static func accounts(in data: Data) -> [MobileHostPairedDevices]? {
-        let decoder = JSONDecoder()
-        if let stored = try? decoder.decode(Stored.self, from: data) { return stored.accounts }
-        if let one = try? decoder.decode(MobileHostPairedDevices.self, from: data) { return [one] }
+        if let stored = try? JSONCoders.decode(Stored.self, from: data) { return stored.accounts }
+        if let one = try? JSONCoders.decode(MobileHostPairedDevices.self, from: data) { return [one] }
         return nil
     }
 
@@ -504,9 +503,7 @@ public final class MobileHostPairedDevicesFile: Sendable {
         var accounts = trustedAccounts().filter { $0.userID != devices.userID }
         accounts.append(devices)
         accounts = accounts.filter { !$0.devices.isEmpty || !$0.denied.isEmpty }.sorted { $0.userID < $1.userID }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        let data = try encoder.encode(Stored(accounts: accounts))
+        let data = try JSONCoders.encodePrettySorted(Stored(accounts: accounts))
         let digest = MobileHostPairingSeal.digest(data)
         // From here on only this list counts in this run, whatever the Keychain does below.
         inForce.withLock { $0 = digest }

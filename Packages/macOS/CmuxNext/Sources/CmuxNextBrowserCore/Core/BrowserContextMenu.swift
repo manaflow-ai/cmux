@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 /// One item of an engine's page context menu (Chromium's model, including
 /// `chrome.contextMenus` items that extensions add).
@@ -41,7 +42,7 @@ public nonisolated struct BrowserContextMenuItem: Hashable, Sendable {
     }
 
     /// Chromium labels mark mnemonics with `&` and escape a literal one as `&&`.
-    static func stripMnemonics(_ label: String) -> String {
+    package static func stripMnemonics(_ label: String) -> String {
         var result = ""
         var iterator = label.makeIterator()
         while let character = iterator.next() {
@@ -56,8 +57,8 @@ public nonisolated struct BrowserContextMenuItem: Hashable, Sendable {
 
     /// Decodes the shim's JSON (`CMUX_SHIM_CONTEXT_MENU` items), keeping
     /// only the rows Chrome would show (``visibleItems(_:)``).
-    static func decodeList(_ json: String) -> [BrowserContextMenuItem] {
-        guard let data = json.data(using: .utf8), let items = try? JSONDecoder().decode([Wire].self, from: data) else {
+    package static func decodeList(_ json: String) -> [BrowserContextMenuItem] {
+        guard let data = json.data(using: .utf8), let items = try? JSONCoders.decode([Wire].self, from: data) else {
             return []
         }
         return visibleItems(items.map(\.item))
@@ -66,7 +67,7 @@ public nonisolated struct BrowserContextMenuItem: Hashable, Sendable {
     /// Pure: `items` as Chrome's menu shows them: no hidden row, no submenu
     /// without a visible child (Chromium's `HasVisibleItems`), and no
     /// leading, trailing or doubled separator at any level.
-    static func visibleItems(_ items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
+    package static func visibleItems(_ items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
         var result: [BrowserContextMenuItem] = []
         for var item in items where item.isVisible {
             if item.kind == .submenu {
@@ -139,7 +140,7 @@ public nonisolated struct BrowserContextMenuTarget: Hashable, Sendable {
     /// does not report the link's text (`CEFTab.linkText(for:)` reads it).
     public static func chromium(_ json: String) -> BrowserContextMenuTarget {
         guard let data = json.data(using: .utf8),
-              let wire = try? JSONDecoder().decode(Wire.self, from: data) else { return BrowserContextMenuTarget() }
+              let wire = try? JSONCoders.decode(Wire.self, from: data) else { return BrowserContextMenuTarget() }
         func url(_ text: String?) -> URL? { text.flatMap { $0.isEmpty ? nil : URL(string: $0) } }
         let source = url(wire.source_url)
         // CEF's CM_MEDIATYPE_IMAGE.

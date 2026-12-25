@@ -1,5 +1,6 @@
 import CCmuxLayoutReducerFFI
 import Foundation
+import CmuxNextCompat
 
 /// The browser automation's rules answered by the app's Rust library (cmux-tui/crates/cmux-browser-rules,
 /// with their tests) over the app FFI's JSON channel (`cmux_layout_reducer_json`, ops
@@ -22,9 +23,9 @@ nonisolated enum BrowserRulesFFI {
     /// Calls input op `browser_rules_input_<name>` (cmux-browser-rules `input.rs`) with an encoded
     /// request and decodes its reply; nil when the library does not answer or the reply does not decode.
     static func input<Reply: Decodable>(_ name: String, _ request: some Encodable, as _: Reply.Type) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request),
+        guard let data = try? JSONCoders.encode(request),
               let reply = callData("browser_rules_input_" + name, data) else { return nil }
-        return try? JSONDecoder().decode(Reply.self, from: reply)
+        return try? JSONCoders.decode(Reply.self, from: reply)
     }
 
     /// `value` as JSON Foundation can write. JSON has no NaN or infinity: such a number crosses as 0,

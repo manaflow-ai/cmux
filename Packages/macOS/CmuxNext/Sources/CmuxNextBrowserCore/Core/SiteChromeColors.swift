@@ -1,6 +1,6 @@
 public import Foundation
 public import Observation
-import CmuxNextCompat
+package import CmuxNextCompat
 
 /// Persisted website top chrome colors (`0xAARRGGBB`) per origin and appearance (`dark` / `light`)
 /// per browser profile. Mirrors ``SiteZoomLevels``: O(1) in-memory lookups on the main thread,
@@ -37,7 +37,7 @@ public final class SiteChromeColors {
     /// Stable appearance- and origin-scoped cache key (`d:example.com` or `l:localhost:3000`);
     /// nil for blank, New Tab, or hostless URLs.
     public nonisolated static func key(for url: URL, dark: Bool) -> String? {
-        guard PageBackground.isRealPage(url),
+        guard !url.absoluteString.isEmpty, !BrowserNewTabPage.isNewTabPage(url),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
@@ -131,7 +131,7 @@ public final class SiteChromeColors {
         return directory.appending(path: profile.rawValue.uuidString + ".json", directoryHint: .notDirectory)
     }
 
-    nonisolated static func defaultDirectory(paths: BuildStatePaths = .current) -> URL {
+    package nonisolated static func defaultDirectory(paths: BuildStatePaths = .current) -> URL {
         let base = paths.ownRoot
             ?? paths.applicationSupport.appending(path: paths.build.bundleID ?? "com.cmuxterm.app.next", directoryHint: .isDirectory)
         return base.appending(path: "SiteChrome", directoryHint: .isDirectory)
@@ -142,13 +142,11 @@ public final class SiteChromeColors {
 private actor SiteChromeColorsFile {
     func read(_ file: URL) -> [String: UInt32] {
         guard let data = try? Data(blockingContentsOf: file) else { return [:] }
-        return (try? JSONDecoder().decode([String: UInt32].self, from: data)) ?? [:]
+        return (try? JSONCoders.decode([String: UInt32].self, from: data)) ?? [:]
     }
 
     func write(_ table: [String: UInt32], to file: URL) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(table) else { return }
+        guard let data = try? JSONCoders.encodeSorted(table) else { return }
         try? FileManager.checked.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.blockingWrite(to: file, options: .atomic)
     }
