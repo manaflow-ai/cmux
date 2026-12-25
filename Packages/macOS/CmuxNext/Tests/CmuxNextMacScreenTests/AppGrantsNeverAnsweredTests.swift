@@ -8,7 +8,7 @@ import Testing
 /// launch: while that service is stuck, the launch goes on and nobody is told that a permission is missing.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct AppGrantsNeverAnsweredTests {
     /// A permission check that does not return until the test lets it.
-    final class StuckCheck: Sendable {
+    nonisolated final class StuckCheck: Sendable {
         private let answers = DispatchSemaphore(value: 0)
         private let seen = Mutex<(asked: Bool, onMain: Bool, returned: Bool)>((false, false, false))
 
