@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextBrowserCore
 import CmuxNextWakeups
 import CoreGraphics
 public import WebKit

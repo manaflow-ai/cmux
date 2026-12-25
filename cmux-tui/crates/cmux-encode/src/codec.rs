@@ -116,45 +116,75 @@ pub trait VideoDecoder {
     }
 }
 
+/// SWAR mask with bit 7 set in every byte lane of `w` that equals `0x01` (may also set bit 7 on
+/// a `0x00` byte immediately following `0x01` due to borrow; callers always confirm `[0, 0, 1]`).
 #[inline(always)]
-fn has_zero_byte(w: u64) -> bool {
-    w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080 != 0
+fn mask_byte_01(w: u64) -> u64 {
+    const ONE: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let x = w ^ ONE;
+    x.wrapping_sub(ONE) & !x & HIGH
 }
 
-/// Offset of the first `00 00 01` start code in `data`, scanning 8 bytes per step via SWAR.
+/// Finds the offset `i` of the first `[0, 0, 1]` start code in `data`, or `None`.
+/// Scans 32 bytes per iteration in pure safe Rust using SWAR `0x01` detection.
 #[inline]
 fn find_start_code(data: &[u8]) -> Option<usize> {
-    let mut zeros = 0u32;
-    let mut offset = 0usize;
-    let mut chunks = data.chunks_exact(8);
-    for chunk in chunks.by_ref() {
-        let &[b0, b1, b2, b3, b4, b5, b6, b7] = chunk else { continue };
-        let w = u64::from_ne_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
-        if (zeros < 2 || b0 != 1) && !has_zero_byte(w) {
-            zeros = 0;
-            offset += 8;
-            continue;
-        }
-        for (j, &b) in chunk.iter().enumerate() {
-            if zeros >= 2 && b == 1 {
-                return Some(offset + j - 2);
+    let hay = data.get(2..)?;
+    let (blocks, rem) = hay.as_chunks::<32>();
+    let mut base = 0usize;
+    for block in blocks {
+        let (words, _) = block.as_chunks::<8>();
+        if let [c0, c1, c2, c3] = words {
+            let m0 = mask_byte_01(u64::from_le_bytes(*c0));
+            let m1 = mask_byte_01(u64::from_le_bytes(*c1));
+            let m2 = mask_byte_01(u64::from_le_bytes(*c2));
+            let m3 = mask_byte_01(u64::from_le_bytes(*c3));
+            if (m0 | m1 | m2 | m3) != 0 {
+                for (wi, mut m) in [m0, m1, m2, m3].into_iter().enumerate() {
+                    while m != 0 {
+                        let lane = (m.trailing_zeros() / 8) as usize;
+                        let off = base + wi * 8 + lane;
+                        if data.get(off..off + 3) == Some([0, 0, 1].as_slice()) {
+                            return Some(off);
+                        }
+                        m &= m - 1;
+                    }
+                }
             }
-            zeros = if b == 0 { zeros + 1 } else { 0 };
         }
-        offset += 8;
+        base += 32;
     }
-    for (j, &b) in chunks.remainder().iter().enumerate() {
-        if zeros >= 2 && b == 1 {
-            return Some(offset + j - 2);
+    let (words, tail) = rem.as_chunks::<8>();
+    for word in words {
+        let mut m = mask_byte_01(u64::from_le_bytes(*word));
+        while m != 0 {
+            let lane = (m.trailing_zeros() / 8) as usize;
+            let off = base + lane;
+            if data.get(off..off + 3) == Some([0, 0, 1].as_slice()) {
+                return Some(off);
+            }
+            m &= m - 1;
         }
-        zeros = if b == 0 { zeros + 1 } else { 0 };
+        base += 8;
+    }
+    for (i, &b) in tail.iter().enumerate() {
+        if b == 1 {
+            let off = base + i;
+            if data.get(off..off + 2) == Some([0, 0].as_slice()) {
+                return Some(off);
+            }
+        }
     }
     None
 }
 
+/// Zero-allocation lazy iterator over Annex-B NAL units.
 struct AnnexBNals<'a> {
     au: &'a [u8],
+    /// Next NAL payload start (`None` before first search or once exhausted).
     next_start: Option<usize>,
+    started: bool,
 }
 
 impl<'a> Iterator for AnnexBNals<'a> {
@@ -162,32 +192,42 @@ impl<'a> Iterator for AnnexBNals<'a> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let start = self.next_start?;
-        let rest = self.au.get(start..).unwrap_or_default();
-        match find_start_code(rest) {
-            Some(rel) => {
-                let sc = start + rel;
-                self.next_start = Some(sc + 3);
-                // The next start code begins 3 bytes before its payload, 4 with a leading zero.
-                let end = if sc > 0 && self.au.get(sc - 1) == Some(&0) { sc - 1 } else { sc };
-                self.au.get(start..end.max(start))
-            }
-            None => {
-                self.next_start = None;
-                self.au.get(start..)
-            }
+        let start = if self.started {
+            self.next_start?
+        } else {
+            self.started = true;
+            let first = find_start_code(self.au)?;
+            first + 3
+        };
+        let rest = self.au.get(start..)?;
+        if let Some(rel) = find_start_code(rest) {
+            let code_pos = start + rel;
+            let end = if code_pos > 0 && self.au.get(code_pos - 1) == Some(&0) {
+                code_pos - 1
+            } else {
+                code_pos
+            };
+            self.next_start = Some(code_pos + 3);
+            self.au.get(start..end.max(start))
+        } else {
+            self.next_start = None;
+            Some(rest)
         }
     }
 }
 
 /// Annex-B NAL units of `au` (start codes 00 00 01 or 00 00 00 01).
 pub fn annexb_nals(au: &[u8]) -> impl Iterator<Item = &[u8]> {
-    AnnexBNals { au, next_start: find_start_code(au).map(|i| i + 3) }
+    AnnexBNals { au, next_start: None, started: false }
 }
 
 fn h264_is_idr(au: &[u8]) -> bool {
-    let mut pos = 0usize;
-    while let Some(rel) = find_start_code(au.get(pos..).unwrap_or_default()) {
+    // Check each NAL header immediately at its start code without scanning past an IDR slice:
+    // an empty NAL only occurs when the next start code begins at `start` (`00 00 01`) or
+    // `start + 1` with `au[start] == 0` (`00 00 00 01`), in which case `au[start] == 0` so
+    // `au[start] & 0x1f != 5`.
+    let mut pos = 0;
+    while let Some(rel) = find_start_code(au.get(pos..).unwrap_or(&[])) {
         let start = pos + rel + 3;
         if au.get(start).is_some_and(|&b| b & 0x1f == 5) {
             return true;
