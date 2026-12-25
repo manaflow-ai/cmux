@@ -110,11 +110,14 @@ final class IPhoneHostStandby {
                 guard !Task.isCancelled else { return }
                 self?.agentAnswered(status, on: on)
             }
+            guard !Task.isCancelled else { return } // `agentRun` is the new start's by now
             self?.agentRun = nil
         }
     }
 
+    /// The newest wish, once. A run that was stopped gets none: a wish made since belongs to the new start's run.
     private func takeAgentWish() -> Bool? {
+        guard !Task.isCancelled else { return nil }
         defer { agentWanted = nil }
         return agentWanted
     }
@@ -165,6 +168,8 @@ final class IPhoneHostStandby {
     /// setting says.
     func stop() {
         following?.cancel()
+        // A question without its answer yet: the next start asks again, also when the choice is the same.
+        if agentRun != nil || agentRetry.isScheduled { applies = nil }
         agentRetry.cancel()
         agentWanted = nil
         agentRun?.cancel()
