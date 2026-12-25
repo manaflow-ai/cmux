@@ -12,7 +12,9 @@ extension SidebarDocument {
         guard let store else { return }
         await store.settled()
         let records = store.records
-        let made = groups.compactMap { records.groupItem(personal: $0.rawValue) }
+        let made = groups.compactMap { records.groupItem(personal: $0.rawValue) }, isMade = Set(made)
+        // Every row once, by its workspace: a large import looks up each of its own here.
+        let placed = Dictionary(records.items.values.compactMap { item in item.body.workspace.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
         var rows: [String: [String]] = [:]
         var seen: Set<String> = []
         func add(_ row: SidebarDocItem) {
@@ -20,9 +22,9 @@ extension SidebarDocument {
             rows[row.section, default: []].append(row.id)
         }
         for workspace in workspaces {
-            guard let ref = SidebarDocSections.ref(of: workspace, session: session), let item = records.item(for: ref) else { continue }
+            guard let ref = SidebarDocSections.ref(of: workspace, session: session), let item = placed[ref] else { continue }
             guard let parent = item.parent else { add(item); continue }
-            if made.contains(parent), let group = records.items[parent] { add(group) }
+            if isMade.contains(parent), let group = records.items[parent] { add(group) }
         }
         for id in made { if let group = records.items[id] { add(group) } }
         store.automatically {
