@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextTabs
+import CmuxNextTestSupport
 import Testing
 
 /// Leo 2026-11-24: "do we never expand out tab widths? we do right? but this one isn't for soem
@@ -7,7 +8,7 @@ import Testing
 /// until the pointer leaves the strip (Chrome's closing mode). The watch that ends the mode started
 /// only on the strip's exit event, so a missed exit left three narrow tabs and an empty half bar.
 /// The mode is watched from the close itself.
-@MainActor @Suite(.serialized) struct TabClosingModeWatchedFromCloseTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct TabClosingModeWatchedFromCloseTests {
     /// A strip in a window, as the app has it: it reads its tabs when it enters one (`TabStripView.viewDidMoveToWindow`).
     private func strip(count: Int) throws -> (TabStripView, NSWindow) {
         let model = TabStripModel(tabs: (0..<count).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)") },
