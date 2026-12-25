@@ -1011,8 +1011,9 @@ class GateScriptTests(unittest.TestCase):
         base_dir = Path(tempfile.mkdtemp(prefix="gate-prewarm-"))
         cls.addClassCleanup(shutil.rmtree, base_dir, True)
         cpus = os.cpu_count() or 4
-        fast_workers = min(6, max(2, cpus))
-        timed_workers = min(4, max(2, cpus // 2))
+        # Timed scenarios wait on 1-2s stub sleeps (near-zero CPU); scheduling them first in one bounded
+        # pool lets fast scenarios share idle slots while timed sleeps overlap across 8-12 workers.
+        pool_workers = min(len(scenarios), min(12, max(8, cpus * 2)))
 
         fast_items = []
         timed_items = []
@@ -1041,11 +1042,8 @@ class GateScriptTests(unittest.TestCase):
             key, prepared = item
             return key, cls._run_prepared_gate(prepared)
 
-        with ThreadPoolExecutor(max_workers=fast_workers) as pool:
-            for key, outcome in pool.map(run_item, fast_items):
-                cls._gate_cache[key] = outcome
-        with ThreadPoolExecutor(max_workers=timed_workers) as pool:
-            for key, outcome in pool.map(run_item, timed_items):
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            for key, outcome in pool.map(run_item, [*timed_items, *fast_items]):
                 cls._gate_cache[key] = outcome
 
     def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
