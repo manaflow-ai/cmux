@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51755850233",
+  "recorded_at": "2026-12-25T08:48:43Z",
+  "reason": "cmux-tui 9df45541d55f changes the image's cmux-tui (pinned c716033e29dc)",
+  "dry_run": false,
+  "cmux_tui": "9df45541d55fa0d68075f3902f7dc23e318bf63b",
+  "fixes": [
+    {
+      "sha": "00df9bae0c0ce9e18cec777b79dbaac414ee4656",
+      "mergedAt": "2026-12-25T07:58:18Z",
+      "subject": "perf(cmux-backdrop-gen): hoist 1D aurora/ribbon/hill/grass tables, zero-clone bloom, and parallel row shading (#88798)"
+    },
+    {
+      "sha": "26aed005100c733e5b6fa9947c9f90f62ede857a",
+      "mergedAt": "2026-12-25T07:51:07Z",
+      "subject": "perf(cmux-session-pack): reuse zstd contexts, zero per-line Events/slim Vecs, and cut store stats (#88793)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T08:48:43Z",
+    "snapshot_id": "sh-bde90bb111ee4b22859013657b4a4411",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51755850233): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6e28c325ba94921d0931f2c0f2df4600b7c24f7a",
+    "image": "cloud-native-auto-9df45541-51755850233-1",
+    "revision": "ci-51755850233-1",
+    "at": "2026-12-25T08:48:43Z"
+  },
+  "rolled_back": false
+}
