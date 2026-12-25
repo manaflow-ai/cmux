@@ -64,6 +64,10 @@ public final class CloudAuth {
     /// Who is signed in and in which team, nil signed out: a change means the account's data (its
     /// machines, its team's lists) belongs to someone else now. Observable (both halves are).
     public var accountKey: String? { isSignedIn ? "\(user?.id ?? "")|\(teamID ?? "")" : nil }
+    /// How many sign-outs finished in this launch (``CloudAccountMoment/signOuts``).
+    private var signOuts = 0
+    /// The account now, with the sign-outs behind it: what ``CloudAccountMoment/follow(_:began:ended:)`` follows.
+    package var accountMoment: CloudAccountMoment { CloudAccountMoment(account: accountKey, signOuts: signOuts) }
 
     /// How a launch signs in from the credentials it was given (Rust's `LaunchSignIn`, cmux-cloud-config `auth`).
     struct LaunchSignIn: Equatable, Codable {
@@ -510,6 +514,7 @@ public final class CloudAuth {
     public func signOut() async {
         guard !captureCleanupActive else { return }
         await browserSignIn.signOut()
+        signOuts += 1
     }
 
     /// DEBUG-only proof and cleanup for the exact auth stores of a protected
