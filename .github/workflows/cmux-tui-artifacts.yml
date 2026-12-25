@@ -6716,9 +6716,7 @@ jobs:
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh "$RUNNER_TEMP/machine-channel/linux-release/built" "$RUNNER_TEMP/linux-appimage"
 
-      # The AppImage of the Linux nightly channel (linux/appimage/nightly/, its own update file): built from the
-      # signed release file of the commit linux-nightly.json names (set by the follow step above), so a nightly
-      # AppImage updates within nightly. Skips when that channel's AppImage is at the commit already.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/linux-appimage-channels.md
       - name: Publish the nightly AppImage
         continue-on-error: true
         timeout-minutes: 15
@@ -6730,9 +6728,7 @@ jobs:
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-nightly" nightly
 
-      # The AppImage of the Linux stable channel (linux/appimage/stable/, its own update file): built from the
-      # signed release file of the commit linux-stable.json names (set by the follow step above), so a stable
-      # AppImage updates within stable. Skips when that channel's AppImage is at the commit already.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/linux-appimage-channels.md
       - name: Publish the stable AppImage
         continue-on-error: true
         timeout-minutes: 15
@@ -6744,9 +6740,7 @@ jobs:
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-stable" stable
 
-      # Red when an install command people are shown stops at a missing address: a pinned installer copy
-      # cmux.com does not serve, or a package archive install-static.sh names that is not live (#85236).
-      # Last, and after every delivery above, so it holds none of them back.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/installer-addresses.md
       - name: The installer's addresses answer
         if: ${{ !cancelled() }}
         timeout-minutes: 5
