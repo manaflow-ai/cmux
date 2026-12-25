@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """scripts/ci/fresh_home_launch_smoke.py, the nightly-next fresh-home launch gate, against stub apps.
 
-A stub that aborts at launch fails it, a healthy stub (it serves snapshot.get with Home selected
-in a visible window and streams the launch marks) passes it, a stub that stays up but never shows
-Home fails it, and every run leaves no process and no private root behind. The healthy stub also
+A stub that aborts at launch fails it, a healthy stub (its visible window shows the first workspace's
+new chat tab, whose composer takes a picture, home.show then shows Home, and it streams the launch
+marks) passes it, a stub that stays up but shows anything less fails it, and every run leaves no
+process and no private root behind. The healthy stub also
 checks what the gate promises the app: an empty HOME, no runner variables, and its defaults set
 aside and put back.
 
@@ -231,17 +232,41 @@ if mode in ("own-report", "quit-report", "helper-report", "first-report", "other
             time.sleep(0.05)
     mode = "healthy"
 # new-tab: what a fresh launch of feat shows (2026-11-04): its first frame, a New Tab tab selected, Home not.
-page = {"healthy": "home-dock", "new-tab": "new-tab", "first-run": "home-dock", "first-run-unmarked": "home-dock"}.get(mode, "terminal")
+page = {"home-first": "home-dock", "new-tab": "new-tab", "first-run": "home-dock", "first-run-unmarked": "home-dock"}.get(mode, "terminal")
 selected = None if mode.startswith("first-run") else "tab_1"
 topology = {"windows": [{"id": "win_1", "visible": True, "workspace": "ws_1"}],
             "workspaces": [{"id": "ws_1", "name": "Home", "screens": [{"panes": [
                 {"id": "pane_1", "selected_tab": selected, "tabs": [{"id": "tab_1", "kind": "page", "page": page}]}]}]}]}
-# first-chat: a fresh NEXT Nightly since #48416. The app opens the first agent chat in its own workspace on the
-# window's stage, so Home's tab is not selected and no first-run mark is written.
-if mode == "first-chat":
-    topology["windows"][0]["workspace"] = "ws_2"
-    topology["workspaces"].append({"id": "ws_2", "name": "Chat", "screens": [{"panes": [
-        {"id": "pane_2", "selected_tab": "tab_2", "tabs": [{"id": "tab_2", "kind": "agent", "page": None}]}]}]})
+# A fresh launch since cmux#86725 (healthy): a workspace with a new chat tab on the window's stage, Home beside it.
+# first-chat: the agent chat of #48416 there instead. blank-chat: the page never drew. dead-composer: the page
+# reported its paint (an error does that too) and its composer takes nothing. blank-home, stuck-home: home.show
+# selects Home's tab and its page never draws, or does nothing.
+LANDED = ("healthy", "blank-chat", "dead-composer", "blank-home", "stuck-home")
+if mode in LANDED or mode == "first-chat":
+    topology["windows"][0].update(workspace="ws_2", focused_pane="pane_2")
+    topology["workspaces"][0]["screens"][0]["panes"][0].update(selected_tab=None)
+    topology["workspaces"][0]["screens"][0]["panes"][0]["tabs"][0].update(page="home-dock")
+    topology["workspaces"].append({"id": "ws_2", "name": "workspace-1", "screens": [{"panes": [
+        {"id": "pane_2", "selected_tab": "tab_2", "tabs": [
+            {"id": "tab_2", "kind": "conversation" if mode in LANDED else "agent", "page": None}]}]}]})
+held = []
+def answer(request):
+    """action.run and chat.composer.get, as a release build answers them; None for the rest."""
+    if request["method"] == "chat.composer.get":
+        return {"session": None, "text": "", "attachments": held, "start_refused": None}
+    if request["method"] != "action.run":
+        return None
+    asked = request["params"]
+    if asked["action"] == "insertPhoto" and mode != "dead-composer":
+        path = asked["args"]["path"]
+        assert open(path, "rb").read(8) == b"\x89PNG\r\n\x1a\n"
+        held.append({"name": os.path.basename(path), "mimeType": "image/png", "bytes": os.path.getsize(path), "source": ""})
+    if asked["action"] == "home.show" and mode != "stuck-home":
+        topology["windows"][0].update(workspace="ws_1", focused_pane="pane_1")
+        topology["workspaces"][0]["screens"][0]["panes"][0]["selected_tab"] = "tab_1"
+        if mode != "blank-home":
+            os.write(marks, b"home.first_page 900.0\n")
+    return {"ran": True}
 def daemon_facts(read):
     kind = ("down" if seeded else "") if daemon == "seeded-down" else daemon
     if kind == "none":
@@ -259,8 +284,10 @@ server.listen(8)
 # together, after the fixture has completed its setup, as one pipe write.
 marks = int(os.environ["CMUX_NEXT_LAUNCH_MARKS_FD"])
 ready_marks = b"main_start 10.0\n"
-if mode in ("healthy", "new-tab", "first-run", "first-run-unmarked", "first-chat"):
+if mode in (*LANDED, "home-first", "new-tab", "first-run", "first-run-unmarked", "first-chat"):
     ready_marks += b"first_window_frame_committed 120.5\n"
+if mode in (*LANDED, "home-first", "first-chat") and mode != "blank-chat":
+    ready_marks += b"agent_pane.newtab_painted 280.0\n"
 # The first-run page covers Home; first-run-unmarked has the same topology without its mark.
 if mode == "first-run":
     ready_marks += b"first_run.history_import_shown 300.0\n"
@@ -279,7 +306,7 @@ while True:
             tabs = topology["workspaces"][0]["screens"][0]["panes"][0]["tabs"]
             tabs[1:] = [{"id": "private-new-tab-id", "kind": "page", "page": "new-tab"}]
         said = {**topology, **daemon_facts(request["id"])}
-        reply = {"id": request["id"], "ok": True, "result": {"topology": said}}
+        reply = {"id": request["id"], "ok": True, "result": answer(request) or {"topology": said}}
         if request["params"].get("after") == "sync":
             assert request["method"] == "snapshot.get" and not seeded
             if daemon == "sync-refused":
@@ -789,7 +816,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                  "def counted(fd, seconds):\n    count[0] += 1\n    nap(fd, seconds)\n"
                  "def said(message):\n"
                  "    say(message)\n"
-                 "    if 'Home rendered' in message:\n        say(f'polls at Home: {count[0]}')\n"
+                 "    if 'Home rendered' in message or 'took a picture' in message:\n        say(f'polls at Home: {count[0]}')\n"
                  "smoke.wait_for_marks, smoke.log, smoke.host_load = counted, said, lambda: float(count[0])")
         status, output, report, _out = self.seeded("healthy", "--seconds", "2", "--seeded-seconds", "2", setup=polls)
         self.assertEqual(status, smoke.PASS, output)
@@ -1519,7 +1546,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         status, output, report, _out = self.seeded("seeded-no-home")
         self.assertEqual(status, smoke.FAIL, output)
         self.assertEqual((report["verdict"], report["arm"], report["exit"]), ("fail", "seeded", None))
-        self.assertRegex(report["failures"][0], r"^seeded home: Home did not render within \d+s")
+        self.assertRegex(report["failures"][0], r"^seeded home: the first workspace did not show within \d+s")
         self.assertEqual(report["arms"]["empty"]["verdict"], "pass")
         # A live app is not a launch crash: the publish gate calls this attempt cannot-run and holds nothing.
         verdicts = gate_verdicts()
@@ -1881,7 +1908,7 @@ time.sleep(60)
         # (Home's render is the proof that it was connected one time).
         status, output, report = self.run_smoke("no-home@down", "--seconds", "0", "--startup-timeout", "3", "--daemon")
         self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
+        self.assertIn("the first workspace was not ready to type in", report["failures"][0])
         self.assertEqual(len(report["failures"]), 1)
         self.assertFalse(report.get("daemon") or report.get("daemon_down"), report)
         self.assertEqual(verdicts.attempt_result(1, report, True), verdicts.CANNOT_RUN)
@@ -1983,7 +2010,7 @@ time.sleep(60)
     def test_a_stub_that_stays_up_without_home_fails(self):
         status, output, report = self.run_smoke("no-home", "--seconds", "0", "--startup-timeout", "3")
         self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
+        self.assertIn("the first workspace was not ready to type in", report["failures"][0])
         # The load at Home is of a Home that rendered: none here.
         self.assertIsInstance(report["host"]["load_at_launch"], float)
         self.assertIsNone(report["host"]["load_at_home"])
@@ -1994,7 +2021,7 @@ time.sleep(60)
         # 857451d6: "Home did not render"). A caller's READY decides the window part; the nightly smoke keeps Home.
         status, output, report = self.run_smoke("new-tab", "--seconds", "0", "--startup-timeout", "3")
         self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
+        self.assertIn("the first workspace was not ready to type in", report["failures"][0])
         visible = "lambda snap: smoke.visible_windows(snap) > 0"
         status, output, report = self.run_smoke("new-tab", "--seconds", "0", "--startup-timeout", "10", ready=visible)
         self.assertEqual(status, smoke.PASS, output)
@@ -2004,27 +2031,43 @@ time.sleep(60)
         self.assertEqual(status, smoke.FAIL, output)
         self.assert_cleaned_up(report)
 
-    def test_a_fresh_launch_with_the_first_run_page_over_home_passes(self):
-        # Every NEXT Nightly since #33215 failed here as "Home did not render ... Home tab not selected" (cannot-run in
-        # nightly_next_launch_smoke.py, so the job stayed green): the page covers Home and Home's pane has no selection.
-        status, output, report = self.run_smoke("first-run", "--seconds", "0", "--startup-timeout", "10")
+    def test_the_first_workspace_with_a_working_composer_then_home_passes(self):
+        # Every fresh launch since cmux#86725 failed here as "Home did not render": the app opens a workspace with a
+        # new chat tab, and setup over it.
+        status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
         self.assertEqual(status, smoke.PASS, output)
-        self.assertEqual(report["verdict"], "pass")
-        self.assert_cleaned_up(report)
-        # Without the app's mark the same parked pane is not a healthy launch.
-        status, output, report = self.run_smoke("first-run-unmarked", "--seconds", "0", "--startup-timeout", "3")
-        self.assertEqual(status, smoke.FAIL, output)
-        self.assertIn("Home did not render", report["failures"][0])
-        self.assertIn("first_run.history_import_shown missing", report["failures"][0])
+        said = report["first_session"]
+        self.assertEqual(said["chat_tab"]["kind"], "conversation")
+        self.assertEqual([chip["name"] for chip in said["composer"]["attachments"]], [smoke.FirstSession.PICTURE])
+        self.assertGreaterEqual(said["home_at"], report["rendered_at"])
+        self.assertEqual(report["home_tab"]["page"], "home-dock")
         self.assert_cleaned_up(report)
 
-    def test_a_fresh_launch_with_the_first_agent_chat_passes(self):
-        # Every fresh launch failed here as "Home did not render ... first_run.history_import_shown missing": it opens
-        # the first agent chat (#48416), not Home or Bring your history.
-        status, output, report = self.run_smoke("first-chat", "--seconds", "0", "--startup-timeout", "10")
-        self.assertEqual(status, smoke.PASS, output)
-        self.assertEqual(report["verdict"], "pass")
-        self.assert_cleaned_up(report)
+    def test_a_launch_that_shows_anything_less_than_the_first_workspace_fails(self):
+        for mode, why in (("home-first", "chat tab not selected, Home tab selected"),
+                          ("first-chat", "chat tab not selected"),   # a tab of another kind
+                          ("first-run", "chat tab not selected"),
+                          ("blank-chat", "agent_pane.newtab_painted missing"),   # an empty tab of the right kind
+                          ("dead-composer", "its composer does not hold the picture")):   # a broken one
+            with self.subTest(mode):
+                status, output, report = self.run_smoke(mode, "--seconds", "0", "--startup-timeout", "2")
+                self.assertEqual(status, smoke.FAIL, output)
+                self.assertIn("the first workspace was not ready to type in", report["failures"][0])
+                self.assertIn(why, report["failures"][0])
+                self.assertIsNone(report["rendered_at"])
+                self.assert_cleaned_up(report)
+
+    def test_home_must_open_and_draw_from_the_first_workspace(self):
+        for mode, why in (("blank-home", "Home tab selected, home.first_page missing"),
+                          ("stuck-home", "Home tab not selected")):
+            with self.subTest(mode):
+                status, output, report = self.run_smoke(mode, "--seconds", "0", "--startup-timeout", "10",
+                                                        setup="smoke.HOME_OPEN_SECONDS = 1.0")
+                self.assertEqual(status, smoke.FAIL, output)
+                self.assertIn("Home did not open from the first workspace", report["failures"][0])
+                self.assertIn(why, report["failures"][0])
+                self.assertIsNotNone(report["rendered_at"])
+                self.assert_cleaned_up(report)
 
     def test_the_detached_helper_is_stopped_by_the_runs_root(self):
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
@@ -2187,6 +2230,24 @@ time.sleep(60)
         self.assertEqual(smoke.home_tab(snap), tab)
         snap["topology"]["workspaces"][0]["screens"][0]["panes"][0]["selected_tab"] = "tab_2"
         self.assertIsNone(smoke.home_tab(snap))
+
+    def test_the_first_workspace_is_the_one_shown_with_its_chat_tab_selected_and_focused(self):
+        chat = {"id": "tab_2", "kind": "conversation", "page": None}
+        pane = {"id": "pane_2", "selected_tab": "tab_2", "tabs": [chat]}
+        window = {"visible": True, "workspace": "ws_2", "focused_pane": "pane_2"}
+        shown = {"id": "ws_2", "key": "K2", "screens": [{"panes": [pane]}]}
+        snap = {"topology": {"windows": [window], "workspaces": [shown]}}
+        marks = {smoke.RENDER_MARK: 1.0, smoke.CHAT_MARK: 2.0}
+        self.assertEqual(smoke.first_workspace_chat(snap), chat)
+        self.assertTrue(smoke.first_workspace_shown(snap, marks))
+        for missing in marks:
+            self.assertFalse(smoke.first_workspace_shown(snap, {k: v for k, v in marks.items() if k != missing}))
+        for changed, key, value in ((window, "visible", False), (window, "workspace", "ws_1"), (window, "focused_pane", None),
+                                    (pane, "selected_tab", None), (chat, "kind", "agent"), (chat, "kind", "terminal"),
+                                    (pane, "tabs", [chat, {"id": "tab_1", "kind": "page", "page": "home-dock"}])):
+            with self.subTest(key=key, value=value), mock.patch.dict(changed, {key: value}):
+                self.assertIsNone(smoke.first_workspace_chat(snap))
+        self.assertEqual(smoke.first_workspace_chat(snap), chat)
 
     def test_the_first_agent_chat_counts_once_its_window_shows_it_selected(self):
         tab = {"id": "tab_2", "kind": "agent", "page": None}

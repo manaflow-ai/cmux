@@ -189,7 +189,10 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         fixture = runpy.run_path(str(ROOT / "tests/test_fresh_home_launch_smoke.py"))
         root = Path(env["RUNNER_TEMP"])
         ci = checkout / "scripts/ci"
-        app = fixture["make_app"](root / "mount", "healthy")
+        # The checkout's smoke is cmux's own tracked copy, which can be older or newer than the fixture. One from before
+        # the first-workspace check (cmux#86725) passes a launch that shows Home; a later one passes "healthy".
+        knows = "class FirstSession" in (ci / "fresh_home_launch_smoke.py").read_text()
+        app = fixture["make_app"](root / "mount", "healthy" if knows else "home-first")
         fixture["write_executable"](root / "defaults", fixture["DEFAULTS"])
         (root / "defaults-store").mkdir()
         env.update(CHANNEL_DMG_PREFIX="fixture", STUB_APP=str(app), FAKE_DEFAULTS_DIR=str(root / "defaults-store"),

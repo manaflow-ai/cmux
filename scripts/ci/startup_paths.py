@@ -690,7 +690,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                 looks["asked"] += 1
                 looks["answered"] += got is not None
                 snap = got or snap
-                if smoke.home_rendered(snap, marks):
+                if smoke.home_rendered(snap, marks) or smoke.first_workspace_shown(snap, marks):
                     home_at = elapsed
             if home_at is not None and elapsed >= home_at + seconds and (
                     settled(marks) is not None or elapsed >= home_at + SETTLE_GRACE_S):

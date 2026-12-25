@@ -911,7 +911,8 @@ class GateScriptTests(unittest.TestCase):
                 (root / "runner" / "launch-smoke" / "attempt-1" / "report.json" / "kept").mkdir(parents=True)
             env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(root / "runner"), "STUB_PLAN": ",".join(plan),
                    "LAUNCH_SMOKE_ATTEMPT_SECONDS": attempt_seconds, "LAUNCH_SMOKE_KILL_GRACE": "1",
-                   "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(calls)}
+                   "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(calls),
+                   "LAUNCH_SMOKE_SOAK_WAIT": os.environ.get("LAUNCH_SMOKE_SOAK_WAIT", "60")}
             if mounted:
                 # The job's one mount of this DMG (final-dmg-mount.sh): the stub names the app in it.
                 (ci / "nightly-steps" / "final-dmg-mount.sh").write_text(
@@ -1272,6 +1273,32 @@ class GateScriptTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("::warning", output)
         self.assertEqual(self.run_gate(["crash", "cannot-run"])[0], 0)
+
+    def test_a_smoke_with_no_verdict_says_why_and_keeps_the_soaks_result(self) -> None:
+        # 2026-12-19 to 25: every Nightly was cannot-run, the warning did not say why, and the soak was stopped with
+        # its result dropped.
+        for code, said in ((0, "acpmux soak: pass"), (1, "acpmux soak: **stall**"),
+                           (3, "acpmux soak: could not run (exit 3)")):
+            with self.subTest(code=code):
+                status, output, _ = self.run_gate(
+                    ["seeded-no-home"], soak=code, mounted=True,
+                    soak_code=f"import sys, time; time.sleep(1); print('soak-evidence'); sys.exit({code})\n")
+                self.assertEqual(status, 0, output)  # said, never held
+                warning = next(line for line in output.splitlines() if line.startswith("::warning"))
+                for text in (warning, self.summary):
+                    self.assertIn("seeded home: Home did not render", text)
+                    self.assertIn(said, text)
+                self.assertIn("soak-evidence", output)
+        status, output, _ = self.run_gate(["cannot-run"])  # no shared mount: no soak was started beside the smoke
+        self.assertEqual(status, 0, output)
+        self.assertIn("acpmux soak: not run", self.summary)
+
+    def test_a_soak_that_does_not_end_is_stopped_and_said(self) -> None:
+        with mock.patch.dict(os.environ, {"LAUNCH_SMOKE_SOAK_WAIT": "1"}):
+            status, output, _ = self.run_gate(
+                ["seeded-no-home"], mounted=True, soak_code="import time; time.sleep(50)  # past the wait\n")
+        self.assertEqual(status, 0, output)
+        self.assertIn("acpmux soak: no result (still running 1s after the smoke, stopped)", self.summary)
 
     def test_a_seeded_launch_without_home_does_not_retry_or_report_stale_evidence(self) -> None:
         stale = {"verdict": "fail", "pid": 9, "exit": -11, "failures": ["stale crash"]}

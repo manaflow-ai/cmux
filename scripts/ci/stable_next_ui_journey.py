@@ -2,8 +2,8 @@
 """cmux NEXT Stable's UI tests: a person's first session, driven on the real signed app (stable-next.yml).
 
 The app is the exact DMG stable publishes (Developer ID, or ad hoc in a dry run), launched from a
-fresh home by scripts/ci/fresh_home_launch_smoke.py (Home must render, no crash). Then, in the same
-launch, this runs the session a new user has, through the app's release control socket (the methods
+fresh home by scripts/ci/fresh_home_launch_smoke.py (the first workspace's composer must work, Home must open
+and draw from there, no crash). Then, in the same launch and from Home, this runs the session a new user has, through the app's release control socket (the methods
 every release build serves: action.run, snapshot.get, browser.page.state, browser.page.eval,
 settings.open, palette.query, system.ping, renderers.list, renderers.profile) and the CLI the app bundles
 (Contents/Resources/bin/cmux), and checks each step's result in the app's own state, not only that a
