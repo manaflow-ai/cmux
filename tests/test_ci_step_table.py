@@ -1129,6 +1129,16 @@ PIPELINE_HEAVY_LAND_TIER = PIPELINE_LAND_TIER.replace(
     "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
 
 class TableRulesTest(unittest.TestCase):
+    def test_every_xcodebuild_step_sets_the_compilation_cache_limit(self) -> None:
+        table = ci_steps.load()
+        cache_export = "export COMPILATION_CACHE_LIMIT_SIZE=3221225472"
+        xcodebuild_steps = [step for step in table.steps.values() if "xcodebuild" in step.run]
+        self.assertTrue(xcodebuild_steps, "the fixture must include an xcodebuild step")
+        for step in xcodebuild_steps:
+            with self.subTest(step=step.name):
+                self.assertIn(cache_export, step.run,
+                              "every xcodebuild step must inherit the bounded compilation cache")
+
     def test_the_repository_table_loads(self) -> None:
         t = ci_steps.load()
         self.assertLessEqual(len(t.jobs), ci_steps.MAX_JOBS)
