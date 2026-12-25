@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "build": "5184712862701",
+  "notes": "notes/5184712862701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89237,
+      "title": "perf(webviews): wave 39 single-pass composer/crown/besideStack layout batching and bounded RAM caches",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89201,
+      "title": "perf(cmux-rd-core): 45x keyframe & 15x stream reassembly, 5.4x SeqMap CC/loss, 4.1x packetize & 3.7x pacer",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89162,
+      "title": "perf(bundle): lossless WebP/PNG for shipped webview assets and subset CloudEnvironmentEditor strings (-216 KiB logical / -216 KiB APFS)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89162/hv-bac148e1895d-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89249,
+      "title": "perf(cmux-classic-import): eliminate redundant session-history scans, unbuffered writes, and scrollback copies",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89238,
+      "title": "fix(acpmux): replace slice indexing with peekable iterators in session_patch for panic ratchet",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89247,
+      "title": "prod log reader: a failed agent install says its exit, line and class of error",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89094,
+      "title": "perf(swift): decouple Pages from BrowserCore, Remote from Cloud, and Notifications from DaemonService (wave 19)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89135,
+      "title": "swift test: a shard the deadline ends goes on in the next step",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89221,
+      "title": "cloud-ts: the control plane carries what a viewer types with its place, and drops it when it is too old",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89191,
+      "title": "cloud-ts: a long pause no longer cuts off a terminal that is still open",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89228,
+      "title": "perf(cmux-keymap): eliminate per-keystroke linear scans and allocations",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89219,
+      "title": "The production log reader reads Cloud wakes a restart cut off",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89216,
+      "title": "perf(acpmux-book): SWAR json, zero-alloc narration, single-buf codec, fast row & coalesced folds/blobs IO",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89163,
+      "title": "fix(cmux-tui-core): hand-off waits leave the short connections",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89218,
+      "title": "perf(webviews): O(N) fast Markdown lexer and zero-AST plainText/webLinks (Wave 13C)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89218/hv-e32fd3587b89-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89193,
+      "title": "fix(acpmux): fix SlashMenu scroll sync, EditDiff/Fork/Save confirmation resets, and ArtifactPanel Escape",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89193/hv-db06f36676bb-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89122,
+      "title": "acpmux wire files: routeId on a fork, three conditional steer and stop features, remote.circuit",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89203,
+      "title": "perf(webviews): wave 38 shared OlderRowFade IO, ShellBlock/SessionInfo layout batching, and bounded RAM caches",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89203/hv-29127ab94eb7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89124,
+      "title": "acpmux-client: a chat update is read once; icount measures a skipped operation on its own",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89095,
+      "title": "prod log reader: count the teams behind a plan read with no account, and name two idle words",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89194,
+      "title": "perf(swift): accelerate GlobalSearch corpus, Home chat search, and JSONL transcript parsing (wave 13b)",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89147,
+      "title": "Production log reader: a count waits out the log API's rate limit",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89127,
+      "title": "perf(cmux-layout-reducer): O(N) row patch/customization/migration, borrowed maps, zero-alloc session tree",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
