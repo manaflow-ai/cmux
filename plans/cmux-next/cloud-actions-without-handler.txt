@@ -27,7 +27,6 @@ cloudCopyPort
 cloudDomainList
 cloudEvacuate
 cloudEvacuate.cancel
-cloudExec
 cloudFileMkdir
 cloudFileRead
 cloudFileRemove

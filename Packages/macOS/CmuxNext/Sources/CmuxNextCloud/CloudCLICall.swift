@@ -392,6 +392,12 @@ public struct CloudDaemon: Sendable {
         var copy = self; copy.teamID = { team }; return copy
     }
 
+    /// This daemon with its calls in `team`, for a machine of a shared team; the platform checks that the person is in it.
+    public func inTeam(_ team: String?) -> CloudDaemon {
+        guard let team else { return self }
+        var copy = self; copy.teamID = { team }; return copy
+    }
+
     // MARK: Transport
 
     /// `cloud.<call>` with `args`: answers its body as JSON, or throws its failure as a ``CloudAPIError``.

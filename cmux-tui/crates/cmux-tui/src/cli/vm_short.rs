@@ -16,6 +16,7 @@
 //! stay the VM API's verbs (vm.rs). A name the app does not list that looks like a VM API id
 //! (`vm_…`) goes there too.
 
+mod exec;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ mod tests;
 use serde_json::{Value, json};
 
 use super::GlobalArgs;
+pub(super) use exec::exec_here;
 
 /// Each short verb and the app's Cloud verb it runs (`cli_invoked_actions` checks each is a
 /// CLI action of the catalog).
@@ -696,6 +698,13 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return Some(status::print_status(&global, &action, &cloud_words(&short, None), &listed));
     }
     if short.cloud_verb == "list-machines" || short.targeted || unnamed_move {
+        if short.cloud_verb == "exec"
+            && let Some(target) = given_target(&short.tail)
+            && let Resolved::Id(id) = resolve(Some(super::vm_words::bare_id(&target)), &listed)
+            && let Err(code) = exec::wake(&global, &id, &listed)
+        {
+            return Some(code);
+        }
         if let Err(code) = forward_stdin(&global, &mut short, None) {
             return Some(code);
         }
@@ -703,6 +712,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     match resolve(short.named.as_deref(), &listed) {
         Resolved::Id(id) => {
+            if short.cloud_verb == "exec"
+                && let Err(code) = exec::wake(&global, &id, &listed)
+            {
+                return Some(code);
+            }
             if let Err(code) = forward_stdin(&global, &mut short, Some(&id)) {
                 return Some(code);
             }
@@ -859,28 +873,6 @@ fn ask_delete(global: &GlobalArgs, short: &Short, id: &str, listed: &Value) -> O
     }
     eprintln!("cmux: kept {name}");
     Some(1)
-}
-
-/// `vm exec dev -- CMD` for a person: the command's stdout and stderr as it printed them, and its
-/// exit code as this command's, as `ssh HOST CMD` does (`--json` keeps the app's
-/// answer with `exit_code`, `stdout` and `stderr`).
-pub(super) fn exec_here(global: &GlobalArgs, action: &str, words: &[String]) -> i32 {
-    use std::io::Write as _;
-    let mut args: Vec<String> = action.split(' ').map(str::to_owned).collect();
-    args.extend(words.iter().cloned());
-    match super::cloud_start_chat::app_step(global, &args) {
-        Ok(answer) => {
-            let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or_default();
-            // Text from the VM: no terminal controls reach this terminal.
-            let _ = std::io::stdout()
-                .write_all(super::wire::sanitize_remote_text(text("stdout")).as_bytes());
-            let _ = std::io::stderr()
-                .write_all(super::wire::sanitize_remote_text(text("stderr")).as_bytes());
-            let code = answer.get("exit_code").and_then(Value::as_i64).unwrap_or(1);
-            i32::try_from(code).unwrap_or(1)
-        }
-        Err(error) => super::wire::print_local_error(&error, global.output, 1),
-    }
 }
 
 /// `vm exec NAME -- CMD` with stdin piped in: the stdin reaches CMD (vm_exec_input.rs). Input
