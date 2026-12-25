@@ -301,6 +301,8 @@ mod upstream_error_agreement;
 mod usage;
 #[path = "../usage_limit_move.rs"]
 mod usage_limit_move;
+#[path = "../usage_limit_pause.rs"]
+mod usage_limit_pause;
 #[path = "../usage_subagent_attribution.rs"]
 mod usage_subagent_attribution;
 #[path = "../version_prompt.rs"]

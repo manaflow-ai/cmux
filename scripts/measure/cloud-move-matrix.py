@@ -213,6 +213,128 @@ class Cli:
         return view if isinstance(view, dict) else None
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_AGENT_PROG_RE = re.compile(r"claude|codex|acpmux")
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _fmt_etime(secs: int) -> str:
+    if secs < 0:
+        secs = 0
+    days, rem = divmod(secs, 86400)
+    hrs, rem = divmod(rem, 3600)
+    mins, s = divmod(rem, 60)
+    if days:
+        return f"{days}-{hrs:02d}:{mins:02d}:{s:02d}"
+    if hrs:
+        return f"{hrs:02d}:{mins:02d}:{s:02d}"
+    return f"{mins:02d}:{s:02d}"
+
+
+def _proc_agent_ps_lines(session: str, proc: str = "/proc") -> list[str]:
+    uptime = 0.0
+    try:
+        with open(f"{proc}/uptime", "r", encoding="ascii") as fh:
+            uptime = float(fh.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        pass
+    out: list[str] = []
+    search_prog = _AGENT_PROG_RE.search
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid_s = entry.name
+                if not pid_s.isdigit():
+                    continue
+                try:
+                    cfd = os.open(f"{proc}/{pid_s}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                if b"claude" not in raw and b"codex" not in raw and b"acpmux" not in raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                toks = cmd.split()
+                if not toks:
+                    continue
+                prog = os.path.basename(toks[0])
+                if not search_prog(prog):
+                    continue
+                ppid_s, etime_s, state_s = "0", "00:00", "?"
+                try:
+                    sfd = os.open(f"{proc}/{pid_s}/stat", os.O_RDONLY)
+                    try:
+                        sraw = os.read(sfd, 4096)
+                    finally:
+                        os.close(sfd)
+                    rparen = sraw.rfind(b")")
+                    if rparen >= 0:
+                        fields = sraw[rparen + 2:].split()
+                        if len(fields) >= 20:
+                            state_s = fields[0].decode("ascii", "replace")
+                            ppid_s = fields[1].decode("ascii", "replace")
+                            start_s = int(fields[19]) / _CLK_TCK
+                            etime_s = _fmt_etime(int(uptime - start_s)) if uptime > 0 else "00:00"
+                except (OSError, ValueError):
+                    pass
+                resumes = " --resume" if " --resume " in f" {cmd} " or " resume " in f" {cmd} " else ""
+                out.append(f"{pid_s} {ppid_s} {etime_s} {state_s} {prog}{resumes}{' (this chat)' if session in cmd else ''}")
+    except OSError:
+        return []
+    return out
+
+
+def _agent_ps_lines(session: str) -> list[str]:
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_agent_ps_lines(session)
+    ps = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,stat=,command="], capture_output=True, text=True, timeout=20).stdout
+    lines: list[str] = []
+    for ln in ps.splitlines():
+        cols = ln.split(None, 4)
+        if len(cols) < 5:
+            continue
+        prog = os.path.basename(cols[4].split()[0])
+        if _AGENT_PROG_RE.search(prog):
+            resumes = " --resume" if " --resume " in f" {cols[4]} " or " resume " in f" {cols[4]} " else ""
+            lines.append(f"{' '.join(cols[:4])} {prog}{resumes}{' (this chat)' if session in cols[4] else ''}")
+    return lines
+
+
+def _newest_jsonl(sessions: Path, limit: int = 5) -> list[tuple[Path, int]]:
+    items: list[tuple[int, str, int]] = []
+    stack = [os.fspath(sessions)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                        if not name.endswith(".jsonl"):
+                            continue
+                        st = entry.stat()
+                        items.append((st.st_mtime_ns, entry.path, st.st_size))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    items.sort(key=lambda row: (row[0], row[1]))
+    return [(Path(path), sz) for _, path, sz in items[-limit:]]
+
+
 def socket_call(path: str, method: str, params: dict, timeout: float = 15) -> dict | None:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -565,16 +687,9 @@ class Scenario:
         sessions that hold this chat's files under both homes (the step's and the account's), and the daemon's status."""
         lines: list[str] = []
         try:
-            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,stat=,command="], capture_output=True, text=True, timeout=20).stdout
+            agent_rows = _agent_ps_lines(self.session)
             lines.append("## agent processes (program name only: an argument may carry a secret)")
-            for ln in ps.splitlines():
-                cols = ln.split(None, 4)
-                if len(cols) < 5:
-                    continue
-                prog = os.path.basename(cols[4].split()[0])
-                if re.search(r"claude|codex|acpmux", prog):
-                    resumes = " --resume" if " --resume " in f" {cols[4]} " or " resume " in f" {cols[4]} " else ""
-                    lines.append(f"{' '.join(cols[:4])} {prog}{resumes}{' (this chat)' if self.session in cols[4] else ''}")
+            lines.extend(agent_rows)
         except (OSError, subprocess.SubprocessError) as e:
             lines.append(f"ps: {e}")
         homes = {os.path.expanduser("~")}
@@ -592,11 +707,16 @@ class Scenario:
                         st = f.stat()
                         lines.append(f"{d.name}/{f.name} {st.st_size} B mtime {int(st.st_mtime)}")
                     if d.name.endswith(self.folder.name):
-                        lines.append(f"{d.name}/ ({len(list(d.glob('*.jsonl')))} transcripts)")
+                        try:
+                            with os.scandir(d) as dit:
+                                n_jsonl = sum(1 for e in dit if e.name.endswith(".jsonl"))
+                        except OSError:
+                            n_jsonl = 0
+                        lines.append(f"{d.name}/ ({n_jsonl} transcripts)")
             sessions = Path(home) / ".codex" / "sessions"
             if sessions.is_dir():
-                hits = sorted(sessions.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime)[-5:]
-                lines += [f"## {sessions} (newest 5)"] + [f"{f.relative_to(sessions)} {f.stat().st_size} B" for f in hits]
+                hits = _newest_jsonl(sessions, limit=5)
+                lines += [f"## {sessions} (newest 5)"] + [f"{f.relative_to(sessions)} {sz} B" for f, sz in hits]
         try:
             lines.append(f"## realpath of the folder: {os.path.realpath(self.folder)}")
         except OSError:

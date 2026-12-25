@@ -79,7 +79,7 @@ pub fn fits_inline(sizes: &[u64], text: &str) -> bool {
     {
         return false;
     }
-    let text = serde_json::to_string(text).map_or(usize::MAX, |t| t.len());
+    let text = crate::hub::page_bytes::string_bytes(text);
     let base64 = usize::try_from(total.div_ceil(3) * 4).unwrap_or(usize::MAX);
     let wire = base64
         .saturating_add(text)

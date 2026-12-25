@@ -2788,104 +2788,14 @@ export function maySetextHeading(src: string): boolean {
   return false;
 }
 
-/// marked's tokenizer, with `lheading` asked only of text that may hold a setext heading. Under JavaScriptCore
-/// (WKWebView) its regex is quadratic in paragraph length when it fails (nearly always): the streaming reply's
-/// open paragraph, re-lexed per token (`lexIncrementally`), spent most of its estimate there
-/// (bench/markdown-estimate-lex.bench.ts). Tokens are unchanged.
-class EstimateTokenizer extends Tokenizer {
-  override lheading(src: string) {
-    return maySetextHeading(src) ? super.lheading(src) : undefined;
-  }
-}
-
-const sharedEstimateLexerOptions = { gfm: true, breaks: true, tokenizer: new EstimateTokenizer() };
-
-/// True when `source` is guaranteed to lex as a single plain paragraph token with identical `raw` and
-/// `measuredText` under GFM + `breaks: true` (no newlines, block markers, inline syntax, entities, or
-/// autolinks). Streaming prose tails spend most of `layoutConversation` re-lexing the open paragraph;
-/// bypassing `marked.lexer` for plain single-line tails keeps estimates identical at O(tail) char scan.
-function isPlainSingleParagraph(source: string): boolean {
-  const len = source.length;
-  if (len === 0) return false;
-  let firstNonSpace = -1;
-  for (let i = 0; i < len; i += 1) {
-    const c = source.charCodeAt(i);
-    if (c < 32 || c === 127 || c === 160) return false;
-    if (c >= 0x2000 && (c <= 0x200b || c === 0x2028 || c === 0x2029 || c === 0x3000 || c === 0xfeff)) return false;
-    if (c !== 32 && firstNonSpace === -1) {
-      firstNonSpace = i;
-      if (i >= 4) return false;
-      // Leading block markers: # > - * + = ~ ` < | ! or digit (ordered list).
-      if (
-        c === 35 ||
-        c === 62 ||
-        c === 45 ||
-        c === 42 ||
-        c === 43 ||
-        c === 61 ||
-        c === 126 ||
-        c === 96 ||
-        c === 60 ||
-        c === 124 ||
-        c === 33 ||
-        (c >= 48 && c <= 57)
-      ) {
-        return false;
-      }
-    }
-    // Intraword `_` between ASCII word characters cannot trigger GFM emphasis (`a_b_c`).
-    if (c === 95) {
-      const prev = i > 0 ? source.charCodeAt(i - 1) : 0;
-      const next = i + 1 < len ? source.charCodeAt(i + 1) : 0;
-      const prevWord = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122);
-      const nextWord = (next >= 48 && next <= 57) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122);
-      if (!prevWord || !nextWord) return false;
-      continue;
-    }
-    // Inline / autolink / entity markers: ` * ~ [ ] < > \ & ! : @ |
-    if (
-      c === 96 ||
-      c === 42 ||
-      c === 126 ||
-      c === 91 ||
-      c === 93 ||
-      c === 60 ||
-      c === 62 ||
-      c === 92 ||
-      c === 38 ||
-      c === 33 ||
-      c === 58 ||
-      c === 64 ||
-      c === 124
-    ) {
-      return false;
-    }
-    // GFM `www.` autolink (case-insensitive).
-    if (
-      (c === 119 || c === 87) &&
-      i + 3 < len &&
-      (source.charCodeAt(i + 1) === 119 || source.charCodeAt(i + 1) === 87) &&
-      (source.charCodeAt(i + 2) === 119 || source.charCodeAt(i + 2) === 87) &&
-      source.charCodeAt(i + 3) === 46
-    ) {
-      return false;
-    }
-  }
-  return firstNonSpace !== -1;
-}
+/// marked's tokenizer with an O(N) line-by-line GFM `lheading` override (`fastMarkedLex.ts`).
+/// Prevents JSC's quadratic regex backtracking on both non-setext and setext long paragraphs.
+const sharedEstimateLexerOptions = { gfm: true, breaks: true, tokenizer: new LinearLheadingTokenizer() };
 
 export function markdownBlocks(source: string): Token[] {
   if (!source) return [];
-  if (isPlainSingleParagraph(source)) {
-    return [
-      {
-        type: "paragraph",
-        raw: source,
-        text: source,
-        tokens: [{ type: "text", raw: source, text: source, escaped: false }],
-      } as Token,
-    ];
-  }
+  const fast = fastMarkdownBlocks(source);
+  if (fast !== null) return fast;
   try {
     return lexer(source, sharedEstimateLexerOptions).filter((token) => token.type !== "space");
   } catch {
@@ -5378,7 +5288,8 @@ export function scrollLeadRanges(
     );
   return mergeRowRanges(ranges);
 }
-import { lexer, Tokenizer, type Token, type Tokens } from "marked";
+import { lexer, type Token, type Tokens } from "marked";
+import { fastMarkdownBlocks, LinearLheadingTokenizer } from "./conversation/fastMarkedLex";
 import { runStretches, staysInSight, stretchStart, toolGroups, type ToolGroup } from "./conversation/toolGroups";
 import {
   callDisclosureKey,

@@ -188,7 +188,7 @@ pub(crate) fn stored_argv(argv: &[String]) -> Option<Vec<String>> {
     {
         return None;
     }
-    let size = serde_json::to_string(argv).map_or(usize::MAX, |json| json.len());
+    let size = crate::json_bytes::serialized_bytes(argv).unwrap_or(usize::MAX);
     (size <= ARGV_CAP).then(|| argv.to_vec())
 }
 

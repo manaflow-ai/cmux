@@ -1,5 +1,3 @@
-public import CmuxNextActions
-public import CmuxNextSettings
 public import CmuxNextCompat
 
 /// What the sidebar's Now Playing card (cx-ouoxo) shows and controls: the
@@ -26,21 +24,6 @@ public protocol NowPlayingCardTarget: AnyObject {
 }
 
 extension NowPlayingCardTarget {
-    /// Shows `source` on the Now Playing card while `sidebar.nowPlaying.enabled` is on (off by
-    /// default) and `dismissal` does not hide it, and on the New Tab page while
-    /// `tabs.newTabNowPlaying` is on (off by default), hidden card or not; the page's menu writes
-    /// that key and opens its row in Settings through `registry` (`NewTabNowPlaying.page`).
-    public func followNowPlaying(_ source: any NowPlayingSource, dismissal: NowPlayingCardDismissal? = nil,
-                                 settings: @escaping @MainActor () -> SettingsController?,
-                                 registry: ActionRegistry?,
-                                 player: NewTabNowPlayingPlayer = .none) -> Task<Void, Never> {
-        NewTabNowPlaying.page = NewTabNowPlaying.liveActions(settings: settings, registry: registry)
-        return followNowPlaying(source, dismissal: dismissal,
-                                enabled: { settings()?.snapshot.nowPlaying.enabled ?? NowPlayingSettings.enabledDefault },
-                                onNewTab: { settings()?.snapshot.nowPlaying.newTab ?? NowPlayingSettings.newTabDefault },
-                                player: player)
-    }
-
     /// Shows `source` on the Now Playing card while `enabled` and `dismissal` does not hide it,
     /// and on the New Tab page's player (`NewTabNowPlaying`) while `onNewTab`, each on its own:
     /// off on the New Tab page, the page gets nil, so it draws no player and keeps no space. The

@@ -522,11 +522,16 @@ const turnsByPrompt = new RowMemo<AcpmuxRow, { turn: MinimapTurn; sessionId: str
 
 /// Each turn's reply row, for the longer excerpt (`replyMore`) read when the pointer enters the card. Weak by turn, so entries go with it.
 const replyRows = new WeakMap<MinimapTurn, AcpmuxRow>();
+/// Secondary lookup by a turn's preview array (`turn.reply`), which `movedTurn` shares verbatim on older-page prepends so prepending a page never has to copy `replyRows` WeakMap entries for every kept turn.
+const replyRowsByPreview = new WeakMap<readonly ReplyBlock[], AcpmuxRow>();
 const moreOf = new WeakMap<AcpmuxRow, { text: string; blocks: readonly ReplyBlock[] }>();
+
+const replyRowFor = (turn: MinimapTurn): AcpmuxRow | undefined =>
+  replyRows.get(turn) ?? (turn.reply.length > 0 ? replyRowsByPreview.get(turn.reply) : undefined);
 
 /// The longer reply excerpt the expanded card shows: bounded (PREVIEW_MORE), read once per reply text, only for the hovered turn. A turn with no reply row (an earlier indexed prompt) keeps its own preview.
 export function replyMore(turn: MinimapTurn): readonly ReplyBlock[] {
-  const row = replyRows.get(turn);
+  const row = replyRowFor(turn);
   const text = row?.text;
   if (!row || !text) return turn.reply;
   const held = moreOf.get(row);
@@ -726,6 +731,8 @@ export function minimapTurns(
   // An older page landed above the rows (`olderPage`): read only its rows and the first kept turn's, then
   // take the later turns as they were, moved down by the page. O(page) rows, never the whole chat's.
   const page = from === 0 ? olderPage(reuse, rows) : undefined;
+  const old = reuse?.turns;
+  const oldTicks = reuse?.ticks;
   // Turns re-read, from `keep` on; the earlier ones are `reuse.turns`' own, never copied.
   const tail: MinimapTurn[] = [];
   let user: AcpmuxRow | undefined;
@@ -740,22 +747,49 @@ export function minimapTurns(
     forgetLeftCards(user, cardsRead);
     cardsRead = 0;
     const kept = turnsByPrompt.get(user);
-    const same = kept && kept.sessionId === sessionId && kept.turn.index === userIndex;
+    const sameSession = kept !== undefined && kept.sessionId === sessionId;
+    let priorTurn: MinimapTurn | undefined;
+    if (sameSession) {
+      if (kept.turn.index === userIndex) {
+        priorTurn = kept.turn;
+      } else if (old) {
+        // Older-page prepends shift kept turns via `movedTurn` without eagerly rewriting every
+        // `turnsByPrompt` entry; resolve the already-shifted turn at its current position if re-read.
+        const candidate = old[keep + tail.length];
+        if (
+          candidate &&
+          candidate.id === user.id &&
+          candidate.index === userIndex &&
+          candidate.key === kept.turn.key &&
+          candidate.prompt === kept.turn.prompt &&
+          candidate.from === kept.turn.from &&
+          candidate.others === kept.turn.others &&
+          candidate.reply === kept.turn.reply
+        ) {
+          priorTurn = candidate;
+        }
+      }
+    }
     const nextMetadata = details?.metadata;
+    let preview: ReplyBlock[] | undefined;
     const sameReply =
-      same &&
+      sameSession &&
       (kept.reply === reply ||
-        (reply?.text && kept.reply?.text && samePreview(kept.turn.reply, replyPreview(reply.text))));
+        Boolean(reply?.text && kept.reply?.text && samePreview(kept.turn.reply, (preview = replyPreview(reply.text)))));
     if (
       sameReply &&
-      kept.turn.metadata === nextMetadata &&
-      kept.turn.replyAt?.id === reply?.id &&
-      kept.turn.replyAt?.index === (reply ? replyIndex : undefined)
+      priorTurn &&
+      priorTurn.metadata === nextMetadata &&
+      priorTurn.replyAt?.id === reply?.id &&
+      priorTurn.replyAt?.index === (reply ? replyIndex : undefined)
     ) {
       // A reply streamed past its preview (replyPreview stops once full): the turn is the same, so the turn list can be too.
       kept.reply = reply;
-      if (reply) replyRows.set(kept.turn, reply);
-      tail.push(kept.turn);
+      if (reply) {
+        replyRows.set(priorTurn, reply);
+        if (priorTurn.reply.length > 0) replyRowsByPreview.set(priorTurn.reply, reply);
+      }
+      tail.push(priorTurn);
     } else {
       const turn: MinimapTurn = {
         index: userIndex,
@@ -764,12 +798,15 @@ export function minimapTurns(
         // Keep explicit prompt line breaks for the hover card; its CSS clamps the title, and white-space: pre-line normalizes spaces.
         prompt: promptText(user),
         ...withSender(user),
-        reply: sameReply ? kept.turn.reply : reply?.text ? replyPreview(reply.text) : [],
+        reply: sameReply ? kept.turn.reply : (preview ?? (reply?.text ? replyPreview(reply.text) : [])),
         metadata: nextMetadata,
         ...(reply && { replyAt: { index: replyIndex, id: reply.id } }),
       };
       turnsByPrompt.set(user, { turn, sessionId, reply });
-      if (reply) replyRows.set(turn, reply);
+      if (reply) {
+        replyRows.set(turn, reply);
+        if (turn.reply.length > 0) replyRowsByPreview.set(turn.reply, reply);
+      }
       tail.push(turn);
     }
     user = undefined;
@@ -827,8 +864,6 @@ export function minimapTurns(
     }
   }
   close();
-  const old = reuse?.turns;
-  const oldTicks = reuse?.ticks;
   const length = keep + tail.length;
   let sameTurns = old !== undefined && old.length === length;
   let sameTicks = oldTicks !== undefined && oldTicks.length === length;
@@ -873,25 +908,34 @@ export function minimapTurns(
     };
   };
   if (page?.reached && old && oldTicks) {
-    const list = tail.slice();
-    for (let at = 1; at < old.length; at += 1) list.push(movedTurn(old[at]!, page.by, rows, sessionId));
+    const tailLen = tail.length;
+    const oldLen = old.length;
+    const list: MinimapTurn[] = [];
+    list.length = tailLen + oldLen - 1;
+    for (let at = 0; at < tailLen; at += 1) list[at] = tail[at]!;
+    const by = page.by;
+    const offset = tailLen - 1;
+    for (let at = 1; at < oldLen; at += 1) list[offset + at] = movedTurn(old[at]!, by);
     // A page's turns go in front: the kept ticks sit `tail.length - 1` further on (the first kept turn was re-read as tail's last).
-    return withEarlier(list, ticksOf(list, oldTicks, tail.length - 1), old as MinimapTurn[]);
+    return withEarlier(list, ticksOfPrepend(list, oldTicks, tail), old as MinimapTurn[]);
   }
   if (!old) {
     const loaded = ticksOf(tail, oldTicks);
     return withEarlier(tail, loaded);
   }
-  if (sameTurns) return withEarlier(old, sameTicks ? oldTicks! : ticksOf(old, oldTicks), reuse!.spare);
-  const list = reuse!.spare ?? [];
-  const agreement = agreed.get(list);
-  for (let at = agreement?.list === old ? Math.min(agreement.same, keep) : 0; at < keep; at += 1) list[at] = old[at]!;
-  list.length = keep;
-  for (const turn of tail) list.push(turn);
+  if (sameTurns) return withEarlier(old, sameTicks ? oldTicks! : ticksOfTail(old, oldTicks, keep, tail), reuse!.spare);
+  const spare = reuse!.spare;
+  const list = spare ?? old.slice(0, keep);
+  if (spare) {
+    const agreement = agreed.get(list);
+    for (let at = agreement?.list === old ? Math.min(agreement.same, keep) : 0; at < keep; at += 1) list[at] = old[at]!;
+    list.length = keep;
+  }
+  for (let at = 0; at < tail.length; at += 1) list.push(tail[at]!);
   rewrites.set(list, rewritesOf(list) + 1);
   agreed.set(list, { list: old, same: keep, rewrites: rewritesOf(old) });
   agreed.set(old, { list, same: keep, rewrites: rewritesOf(list) });
-  const loaded = sameTicks ? oldTicks! : ticksOf(list, oldTicks);
+  const loaded = sameTicks ? oldTicks! : ticksOfTail(list, oldTicks, keep, tail);
   return withEarlier(list, loaded, old as MinimapTurn[]);
 }
 
@@ -905,26 +949,28 @@ function olderPage(
   const before = previous?.rows;
   const next = previous?.turns[1];
   if (!before || !next || next.index < 0) return undefined;
-  const by = rows.length - before.length;
+  const beforeLen = before.length;
+  const by = rows.length - beforeLen;
   if (by <= 0) return undefined;
   // Every kept row the same object one page further down. Pointer reads only: no row is read again.
-  for (let at = 0; at < before.length; at += 1) if (rows[at + by] !== before[at]) return undefined;
+  for (let at = 0; at < beforeLen; at += 1) if (rows[at + by] !== before[at]) return undefined;
   return { by, stop: next.index + by, next, reached: false };
 }
 
-/// A kept turn `by` rows further down, its memo entries with it, so a later token or page finds it there.
-function movedTurn(turn: MinimapTurn, by: number, rows: readonly AcpmuxRow[], sessionId: string): MinimapTurn {
+/// A kept turn `by` rows further down. Shares `turn.reply` verbatim so `replyMore` resolves via
+/// `replyRowsByPreview` without per-turn WeakMap writes, and leaves `turnsByPrompt` lazy until re-read.
+function movedTurn(turn: MinimapTurn, by: number): MinimapTurn {
   const moved: MinimapTurn = {
-    ...turn,
     index: turn.index + by,
-    ...(turn.replyAt && { replyAt: { index: turn.replyAt.index + by, id: turn.replyAt.id } }),
+    id: turn.id,
+    key: turn.key,
+    prompt: turn.prompt,
+    reply: turn.reply,
+    metadata: turn.metadata,
   };
-  const reply = replyRows.get(turn);
-  if (reply) replyRows.set(moved, reply);
-  const row = rows[moved.index];
-  const user = row?.foldedPrompt ?? row;
-  const kept = user && turnsByPrompt.get(user);
-  if (kept && kept.turn === turn) turnsByPrompt.set(user, { turn: moved, sessionId, reply: kept.reply });
+  if (turn.from !== undefined) moved.from = turn.from;
+  if (turn.others !== undefined) moved.others = turn.others;
+  if (turn.replyAt !== undefined) moved.replyAt = { index: turn.replyAt.index + by, id: turn.replyAt.id };
   return moved;
 }
 
@@ -977,44 +1023,276 @@ const repeatKey = (turn: Pick<MinimapTurn, "key" | "id">) => `${turn.key}#${turn
 /// focus/hover/card maps) and stable: two turns can share a key (a retried send beside acpmux's echo,
 /// one promptId); the one that had it first keeps it, the other keys on its row too. Built when ticks
 /// change (new prompt, older turns), never per token.
+type TickKeyDelta = {
+  child: TickKeyNode;
+  removedKeys: string[];
+  addedKeys: string[];
+  removedIds: string[];
+  addedIds: string[];
+};
+type TickKeyStore = {
+  keys: Set<string>;
+  ids: Set<string>;
+  uniqueIds: boolean;
+  head: TickKeyNode;
+};
+type TickKeyNode = {
+  store: TickKeyStore;
+  next?: TickKeyDelta;
+};
+
+const MAX_TICK_REWIND = 8;
+const tickKeyNodes = new WeakMap<readonly MinimapTick[], TickKeyNode>();
+
+function rewindTickStore(target: TickKeyNode): boolean {
+  const store = target.store;
+  if (!store.uniqueIds) return false;
+  if (store.head === target) return true;
+  const deltas: TickKeyDelta[] = [];
+  let cur: TickKeyNode = target;
+  while (cur !== store.head) {
+    const step = cur.next;
+    if (!step || deltas.length >= MAX_TICK_REWIND) return false;
+    deltas.push(step);
+    cur = step.child;
+  }
+  for (let i = deltas.length - 1; i >= 0; i -= 1) {
+    const d = deltas[i]!;
+    for (let j = 0; j < d.addedKeys.length; j += 1) store.keys.delete(d.addedKeys[j]!);
+    for (let j = 0; j < d.removedKeys.length; j += 1) store.keys.add(d.removedKeys[j]!);
+    for (let j = 0; j < d.addedIds.length; j += 1) store.ids.delete(d.addedIds[j]!);
+    for (let j = 0; j < d.removedIds.length; j += 1) store.ids.add(d.removedIds[j]!);
+  }
+  target.next = undefined;
+  store.head = target;
+  return true;
+}
+
+function makeTick(turn: MinimapTurn, key: string, previous: MinimapTick | undefined): MinimapTick {
+  if (
+    previous &&
+    previous.key === key &&
+    previous.prompt === turn.prompt &&
+    previous.id === turn.id &&
+    previous.from === turn.from &&
+    previous.others === turn.others
+  ) {
+    return previous;
+  }
+  const tick: MinimapTick = { key, id: turn.id, prompt: turn.prompt };
+  if (turn.from !== undefined) tick.from = turn.from;
+  if (turn.others) tick.others = turn.others;
+  return tick;
+}
+
+/// Incremental `ticksOf` when only turns from `keep` onward changed: reuses `oldTicks[0 .. keep - 1]`
+/// verbatim and checks duplicate keys against the undoable `TickKeyStore` in O(tail), avoiding an
+/// O(turns) Map + Set rebuild on every prompt edit or new prompt in a long chat.
+function ticksOfTail(
+  turns: readonly MinimapTurn[],
+  oldTicks: readonly MinimapTick[] | undefined,
+  keep: number,
+  tail: readonly MinimapTurn[],
+): MinimapTick[] {
+  if (!oldTicks) return ticksOf(turns, oldTicks);
+  const droppedCount = oldTicks.length - keep;
+  if (keep === 0 || droppedCount > 64 || tail.length > 256) return ticksOf(turns, oldTicks);
+  const node = tickKeyNodes.get(oldTicks);
+  if (!node || !rewindTickStore(node)) return ticksOf(turns, oldTicks);
+  const store = node.store;
+
+  const removedKeys: string[] = [];
+  const removedIds: string[] = [];
+  let droppedHad: Map<string, string> | undefined;
+  for (let i = keep; i < oldTicks.length; i += 1) {
+    const tick = oldTicks[i]!;
+    removedKeys.push(tick.key);
+    removedIds.push(tick.id);
+    store.keys.delete(tick.key);
+    store.ids.delete(tick.id);
+    (droppedHad ??= new Map()).set(tick.id, tick.key);
+  }
+
+  // Bail cleanly to full `ticksOf` if any tail turn duplicates an id from the kept prefix or within `tail`.
+  let collision = false;
+  const seenTailIds = tail.length > 1 ? new Set<string>() : undefined;
+  for (let j = 0; j < tail.length; j += 1) {
+    const id = tail[j]!.id;
+    if (store.ids.has(id) || (seenTailIds && seenTailIds.has(id))) {
+      collision = true;
+      break;
+    }
+    seenTailIds?.add(id);
+  }
+  if (collision) {
+    for (let i = 0; i < removedKeys.length; i += 1) store.keys.add(removedKeys[i]!);
+    for (let i = 0; i < removedIds.length; i += 1) store.ids.add(removedIds[i]!);
+    return ticksOf(turns, oldTicks);
+  }
+
+  const keys: (string | undefined)[] = [];
+  keys.length = tail.length;
+  const addedKeys: string[] = [];
+  const addedIds: string[] = [];
+  // Pass 1: preserve existing keys for tail turns whose ids were in the replaced tail slice.
+  if (droppedHad) {
+    for (let j = 0; j < tail.length; j += 1) {
+      const turn = tail[j]!;
+      const key = droppedHad.get(turn.id);
+      if (key === undefined || (key !== turn.key && key !== repeatKey(turn)) || store.keys.has(key)) continue;
+      keys[j] = key;
+      store.keys.add(key);
+      addedKeys.push(key);
+    }
+  }
+  // Pass 2: assign keys to remaining tail turns and build their ticks.
+  const nextTicks = oldTicks.slice(0, keep);
+  for (let j = 0; j < tail.length; j += 1) {
+    const turn = tail[j]!;
+    let key = keys[j];
+    if (key === undefined) {
+      key = store.keys.has(turn.key) ? repeatKey(turn) : turn.key;
+      store.keys.add(key);
+      addedKeys.push(key);
+    }
+    store.ids.add(turn.id);
+    addedIds.push(turn.id);
+    nextTicks.push(makeTick(turn, key, oldTicks[keep + j]));
+  }
+
+  const child: TickKeyNode = { store };
+  node.next = { child, removedKeys, addedKeys, removedIds, addedIds };
+  store.head = child;
+  tickKeyNodes.set(nextTicks, child);
+  return nextTicks;
+}
+
+/// Incremental `ticksOf` for an older-page prepend: `tail` holds the prepended page's turns plus the
+/// re-read first kept turn (`oldTicks[0]`), while `oldTicks[1 ..]` stay the exact same objects.
+function ticksOfPrepend(
+  turns: readonly MinimapTurn[],
+  oldTicks: readonly MinimapTick[],
+  tail: readonly MinimapTurn[],
+): MinimapTick[] {
+  const shift = tail.length - 1;
+  if (oldTicks.length < 2 || tail.length === 0) return ticksOf(turns, oldTicks, shift);
+  const node = tickKeyNodes.get(oldTicks);
+  if (!node || !rewindTickStore(node)) return ticksOf(turns, oldTicks, shift);
+  const store = node.store;
+
+  const firstOld = oldTicks[0]!;
+  const removedKeys = [firstOld.key];
+  const removedIds = [firstOld.id];
+  store.keys.delete(firstOld.key);
+  store.ids.delete(firstOld.id);
+
+  let collision = false;
+  const seenTailIds = tail.length > 1 ? new Set<string>() : undefined;
+  for (let j = 0; j < tail.length; j += 1) {
+    const id = tail[j]!.id;
+    if (store.ids.has(id) || (seenTailIds && seenTailIds.has(id))) {
+      collision = true;
+      break;
+    }
+    seenTailIds?.add(id);
+  }
+  if (collision) {
+    store.keys.add(firstOld.key);
+    store.ids.add(firstOld.id);
+    return ticksOf(turns, oldTicks, shift);
+  }
+
+  const keys: (string | undefined)[] = [];
+  keys.length = tail.length;
+  const addedKeys: string[] = [];
+  const addedIds: string[] = [];
+  // `oldTicks[1 ..]` already hold their keys in `store.keys`; only `firstOld` can be reclaimed in `tail`.
+  for (let j = 0; j < tail.length; j += 1) {
+    const turn = tail[j]!;
+    if (turn.id !== firstOld.id) continue;
+    const key = firstOld.key;
+    if ((key === turn.key || key === repeatKey(turn)) && !store.keys.has(key)) {
+      keys[j] = key;
+      store.keys.add(key);
+      addedKeys.push(key);
+    }
+    break;
+  }
+
+  const oldLen = oldTicks.length;
+  const nextTicks: MinimapTick[] = [];
+  nextTicks.length = tail.length + oldLen - 1;
+  for (let j = 0; j < tail.length; j += 1) {
+    const turn = tail[j]!;
+    let key = keys[j];
+    if (key === undefined) {
+      key = store.keys.has(turn.key) ? repeatKey(turn) : turn.key;
+      store.keys.add(key);
+      addedKeys.push(key);
+    }
+    store.ids.add(turn.id);
+    addedIds.push(turn.id);
+    nextTicks[j] = makeTick(turn, key, j >= shift ? oldTicks[j - shift] : undefined);
+  }
+  for (let at = 1; at < oldLen; at += 1) nextTicks[shift + at] = oldTicks[at]!;
+
+  const child: TickKeyNode = { store };
+  node.next = { child, removedKeys, addedKeys, removedIds, addedIds };
+  store.head = child;
+  tickKeyNodes.set(nextTicks, child);
+  return nextTicks;
+}
+
 function ticksOf(
   turns: readonly MinimapTurn[],
   previous: readonly MinimapTick[] = [],
   /// Where `previous` starts in `turns`: an older page's turns came in front of them.
   shift = 0,
 ): MinimapTick[] {
-  const had = new Map(previous.map((tick) => [tick.id, tick.key]));
+  const prevLen = previous.length;
+  const had = prevLen > 0 ? new Map<string, string>() : undefined;
+  if (had) {
+    for (let i = 0; i < prevLen; i += 1) {
+      const tick = previous[i]!;
+      had.set(tick.id, tick.key);
+    }
+  }
+  const len = turns.length;
   const keys: (string | undefined)[] = [];
+  keys.length = len;
   const taken = new Set<string>();
+  const ids = new Set<string>();
+  let uniqueIds = true;
   // The keys the ticks already had, first.
-  turns.forEach((turn, index) => {
-    const key = had.get(turn.id);
-    if (key === undefined || (key !== turn.key && key !== repeatKey(turn)) || taken.has(key)) return;
-    keys[index] = key;
-    taken.add(key);
-  });
-  return turns.map((turn, index) => {
+  if (had) {
+    for (let index = 0; index < len; index += 1) {
+      const turn = turns[index]!;
+      const key = had.get(turn.id);
+      if (key === undefined || (key !== turn.key && key !== repeatKey(turn)) || taken.has(key)) continue;
+      keys[index] = key;
+      taken.add(key);
+    }
+  }
+  const out: MinimapTick[] = [];
+  out.length = len;
+  for (let index = 0; index < len; index += 1) {
+    const turn = turns[index]!;
     let key = keys[index];
     if (key === undefined) {
       key = taken.has(turn.key) ? repeatKey(turn) : turn.key;
       taken.add(key);
     }
-    const tick = index >= shift ? previous[index - shift] : undefined;
-    return tick &&
-      tick.key === key &&
-      tick.prompt === turn.prompt &&
-      tick.id === turn.id &&
-      tick.from === turn.from &&
-      tick.others === turn.others
-      ? tick
-      : {
-          key,
-          id: turn.id,
-          prompt: turn.prompt,
-          ...(turn.from !== undefined ? { from: turn.from } : {}),
-          ...(turn.others ? { others: turn.others } : {}),
-        };
-  });
+    if (uniqueIds) {
+      if (ids.has(turn.id)) uniqueIds = false;
+      else ids.add(turn.id);
+    }
+    out[index] = makeTick(turn, key, index >= shift ? previous[index - shift] : undefined);
+  }
+  const store: TickKeyStore = { keys: taken, ids, uniqueIds, head: null as unknown as TickKeyNode };
+  const node: TickKeyNode = { store };
+  store.head = node;
+  tickKeyNodes.set(out, node);
+  return out;
 }
 
 /// The turn the reader is in: the last prompt above a third of the way down the viewport.
@@ -1531,7 +1809,7 @@ function foldedTurn(run: readonly MinimapTurn[]): MinimapTurn {
   const held = foldedTurns.get(first);
   const last = run.at(-1)!;
   // The run's card expands to its last message's reply (`replyMore`), which streams in place.
-  const lastReply = replyRows.get(last);
+  const lastReply = replyRowFor(last);
   if (held && held.run.length === run.length && held.run.every((turn, i) => turn === run[i])) {
     if (lastReply) replyRows.set(held.turn, lastReply);
     return held.turn;
