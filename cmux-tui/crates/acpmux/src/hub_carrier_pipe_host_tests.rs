@@ -719,9 +719,34 @@ async fn a_circuit_is_asked_only_of_a_daemon_that_serves_them() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("d.sock");
         let asked = listing_daemon(&socket, ids, serves);
-        let got = circuit(&Dial::new(socket, serde_json::json!({}))).await.map(|_| ());
+        let circuits = Circuits::new(Dial::new(socket, serde_json::json!({})));
+        let got = circuits.next().await.map(|_| ());
         assert_eq!(got, want.map_err(str::to_owned), "{name}");
         let circuits = asked.lock().unwrap().iter().filter(|m| *m == CIRCUIT).count();
         assert_eq!(circuits, usize::from(name != "no carrier"), "{name}");
     }
+}
+
+/// A break waits for no answer from a daemon that already said it serves circuits; one that said
+/// no is asked again, for it may have been updated since.
+#[tokio::test]
+async fn a_known_yes_is_not_asked_again_and_a_no_is() {
+    const CIRCUIT: &str = "_acpmux/remote.circuit";
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("yes.sock");
+    let asked = listing_daemon(&socket, Some(&["remote-circuit-v1"]), true);
+    let circuits = Circuits::new(Dial::new(socket, serde_json::json!({})));
+    assert_eq!(circuits.learn().await, Some(true));
+    for _ in 0..2 {
+        circuits.next().await.unwrap();
+    }
+    assert_eq!(*asked.lock().unwrap(), ["initialize", CIRCUIT, CIRCUIT]);
+
+    let socket = dir.path().join("no.sock");
+    listing_daemon(&socket, Some(&["acpmux-v1"]), false);
+    let circuits = Circuits::new(Dial::new(socket.clone(), serde_json::json!({})));
+    assert_eq!(circuits.learn().await, Some(false));
+    std::fs::remove_file(&socket).unwrap();
+    listing_daemon(&socket, Some(&["remote-circuit-v1"]), true);
+    circuits.next().await.unwrap();
 }
