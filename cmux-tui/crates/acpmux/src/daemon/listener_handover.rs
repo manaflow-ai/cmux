@@ -580,24 +580,36 @@ pub(super) struct Backlog {
 // A retained descriptor must not be able to hold startup here indefinitely.
 const MAX_ACCEPTS: usize = 8192;
 
+/// What the probe of the socket's path found.
+enum Probed {
+    /// The path leads to the handed listener.
+    Ours,
+    /// Neither yes nor no: the connect hung, or the queue stayed full.
+    Unanswered(anyhow::Error),
+}
+
 /// A staged listener's bound name alone identifies only its folder. Verify that a
 /// connection to this specific path arrives at the handed descriptor. Bind the client
 /// in the new private staging directory so it can be recognized without writing a byte.
+/// The connections accepted on the way go to `early`, whatever the answer.
+/// An error means the path leads elsewhere, or cannot be connected to at all.
 async fn verify_path(
     listener: &UnixListener,
     socket: &Path,
     probe: &Path,
-) -> anyhow::Result<Vec<UnixStream>> {
-    let mut early = Vec::new();
+    early: &mut Vec<UnixStream>,
+) -> anyhow::Result<Probed> {
     let deadline = tokio::time::Instant::now() + SIDE_WITHIN;
     // Debug builds only: a probe that gets no answer, for the take-over test
     // (`tests/durable_agents/handoff_gap.rs`): its connect hangs, or the queue stays full.
     #[cfg(debug_assertions)]
     if let Some(mode) = std::env::var_os("ACPMUX_TEST_HANDOVER_PROBE") {
         if mode == "hang" {
-            tokio::time::timeout_at(deadline, std::future::pending::<()>()).await?;
+            if let Err(e) = tokio::time::timeout_at(deadline, std::future::pending::<()>()).await {
+                return Ok(Probed::Unanswered(e.into()));
+            }
         }
-        return Err(io::Error::from(io::ErrorKind::WouldBlock).into());
+        return Ok(Probed::Unanswered(io::Error::from(io::ErrorKind::WouldBlock).into()));
     }
     let mut connected = None;
     let mut busy = None;
@@ -608,7 +620,7 @@ async fn verify_path(
                     && address.as_pathname() == Some(probe)
                     && peer_pid(&stream) == Some(std::process::id()) =>
             {
-                return Ok(early);
+                return Ok(Probed::Ours);
             }
             Ok((stream, _)) => {
                 early.push(stream);
@@ -618,11 +630,15 @@ async fn verify_path(
             // Retry a busy probe only if this listener has since yielded another client.
             Err(e) if e.kind() == io::ErrorKind::WouldBlock && connected.is_none() => {
                 if let Some(e) = busy {
-                    return Err(e);
+                    return refused_or_full(e);
                 }
                 let client = tokio::net::UnixSocket::new_stream()?;
                 client.bind(probe)?;
-                match tokio::time::timeout_at(deadline, client.connect(socket)).await? {
+                let answer = match tokio::time::timeout_at(deadline, client.connect(socket)).await {
+                    Ok(answer) => answer,
+                    Err(e) => return Ok(Probed::Unanswered(e.into())),
+                };
+                match answer {
                     Ok(stream) => connected = Some(stream),
                     Err(e)
                         if matches!(
@@ -631,7 +647,7 @@ async fn verify_path(
                         ) =>
                     {
                         crate::home_fs::remove_file(probe)?;
-                        busy = Some(e.into());
+                        busy = Some(e);
                     }
                     Err(e) => return Err(e.into()),
                 }
@@ -649,6 +665,15 @@ async fn verify_path(
         }
     }
     anyhow::bail!("{} is no longer the handed listener", socket.display())
+}
+
+/// A queue that is still full says nothing about whose it is. Linux refuses a connect only where
+/// nobody listens, so there a refusal is an answer: the path does not lead to our listener.
+fn refused_or_full(e: io::Error) -> anyhow::Result<Probed> {
+    if e.kind() == io::ErrorKind::ConnectionRefused && !cfg!(target_os = "macos") {
+        return Err(e.into());
+    }
+    Ok(Probed::Unanswered(e.into()))
 }
 
 /// A same-process exec already has the right kernel peer PID. Across processes the old
@@ -670,8 +695,25 @@ pub(super) async fn activate(
                     return Ok((tokio::net::UnixListener::from_std(old)?, None));
                 }
                 if let Some(stage) = crate::server::replace_daemon_unix(socket)? {
-                    let early = verify_path(&old, socket, &stage.probe()).await?;
-                    return Ok((stage.publish()?, Some(Backlog { early, listener: old })));
+                    let mut early = Vec::new();
+                    match verify_path(&old, socket, &stage.probe(), &mut early).await? {
+                        Probed::Ours => {
+                            return Ok((stage.publish()?, Some(Backlog { early, listener: old })));
+                        }
+                        // The daemon before this one has stopped: ending here would leave nobody
+                        // serving. Dials to the handed listener still name the process that made it.
+                        Probed::Unanswered(why) => {
+                            tracing::warn!(
+                                "the probe of {} got no answer ({why:#}); keeping the handed listener",
+                                socket.display()
+                            );
+                            let listener = old.try_clone()?;
+                            return Ok((
+                                tokio::net::UnixListener::from_std(old)?,
+                                Some(Backlog { early, listener }),
+                            ));
+                        }
+                    }
                 }
                 tracing::warn!(
                     "no room to stage {}, keeping the handed listener",
