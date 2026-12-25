@@ -38,6 +38,7 @@ const DEFAULT_PORT: u16 = 11434;
 const APP_CLI: &str = "/Applications/Ollama.app/Contents/Resources/ollama";
 /// The context a server started here gets: Ollama's floor for coding agents
 /// (docs.ollama.com/context-length). `OLLAMA_CONTEXT_LENGTH` wins.
+#[cfg(unix)]
 const CONTEXT_LENGTH: &str = "64000";
 /// The most one model answer may hold.
 const MAX_OUTPUT: u64 = 32_000;
@@ -49,8 +50,10 @@ const CLOUD_TIMEOUT: Duration = Duration::from_secs(6);
 // timeout: `ollama list` opens the Mac app and returns once its server answers.
 const APP_START_TIMEOUT: Duration = Duration::from_secs(20);
 // timeout: a server started here answers in about a second; past this its start failed.
+#[cfg(unix)]
 const SERVE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The pause between two looks at a server that is starting: Ollama announces no readiness.
+#[cfg(unix)]
 const SERVE_RETRY: Duration = Duration::from_millis(200);
 
 /// The `ollama` program here, on PATH or inside the Mac app.
@@ -365,35 +368,24 @@ async fn start(program: &Path, base: &str) -> Result<()> {
     if running(base).await {
         return Ok(());
     }
-    #[cfg(unix)]
-    let server = serve_detached(program)?;
+    // Elsewhere Ollama is only the app its CLI opens.
     #[cfg(not(unix))]
-    let mut server = {
-        use cmux_process::Stdio;
-        let mut serve = cmux_process::Command::new(program);
-        serve.arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        if std::env::var_os("OLLAMA_CONTEXT_LENGTH").is_none() {
-            serve.env("OLLAMA_CONTEXT_LENGTH", CONTEXT_LENGTH);
+    bail!("Ollama did not start at {base}: open the Ollama app");
+    #[cfg(unix)]
+    {
+        let server = serve_detached(program)?;
+        let deadline = tokio::time::Instant::now() + SERVE_TIMEOUT;
+        while tokio::time::Instant::now() < deadline {
+            if running(base).await {
+                return Ok(());
+            }
+            if !cmux_process::pid::alive(server) {
+                bail!("Ollama did not start: `ollama serve` ended");
+            }
+            tokio::time::sleep(SERVE_RETRY).await;
         }
-        let mut child = serve.spawn().map_err(|e| anyhow!("Ollama did not start: {e}"))?;
-        child.detach("the Ollama server outlives the chat that started it, for every other chat");
-        child
-    };
-    let deadline = tokio::time::Instant::now() + SERVE_TIMEOUT;
-    while tokio::time::Instant::now() < deadline {
-        if running(base).await {
-            return Ok(());
-        }
-        #[cfg(unix)]
-        let ended = !cmux_process::pid::alive(server);
-        #[cfg(not(unix))]
-        let ended = matches!(server.try_wait(), Ok(Some(_)));
-        if ended {
-            bail!("Ollama did not start: `ollama serve` ended");
-        }
-        tokio::time::sleep(SERVE_RETRY).await;
+        bail!("Ollama did not answer at {base} after it was started")
     }
-    bail!("Ollama did not answer at {base} after it was started")
 }
 
 /// Becomes `command`, which keeps this process's id and pipes.
