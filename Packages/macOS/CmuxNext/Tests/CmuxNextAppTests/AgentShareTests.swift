@@ -71,12 +71,25 @@ struct AgentShareTests {
         }
     }
 
-    @Test func aStartedChatsTabMenuOffersItAndOtherTabsDoNot() {
+    /// The short tab menu leaves both to the palette and the CLI (the menu redesign, #76346).
+    @Test func theTabMenuLeavesItToThePalette() throws {
         let f = Self.fixture()
         for id in [AgentShareActions.share, AgentShareActions.invite] {
-            #expect(Self.runs(Self.tabMenu(f.chat, f.services)).contains(id), "\(id)")
-            #expect(!Self.runs(Self.tabMenu(f.newChat, f.services)).contains(id), "\(id)")
-            #expect(!Self.runs(Self.tabMenu(f.terminal, f.services)).contains(id), "\(id)")
+            #expect(!Self.runs(Self.tabMenu(f.chat, f.services)).contains(id), "\(id)")
+            #expect(try #require(f.services.registry.descriptor(for: id)).isPaletteVisible, "\(id)")
+        }
+    }
+
+    /// A menu that lists it shows it on a started chat only.
+    @Test func itsRowShowsOnAStartedChatAndOnNoOtherTab() {
+        let f = Self.fixture()
+        for id in [AgentShareActions.share, AgentShareActions.invite] {
+            func shows(_ tab: TabModel) -> Bool {
+                Self.runs(f.services.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: tab.id), entries: [.action(id)])).contains(id)
+            }
+            #expect(shows(f.chat), "\(id)")
+            #expect(!shows(f.newChat), "\(id)")
+            #expect(!shows(f.terminal), "\(id)")
         }
     }
 
