@@ -146,7 +146,25 @@ test("the generated key pair is a valid OpenSSH key", async () => {
 
 const hasSshd = ["/usr/sbin/sshd", "/usr/bin/sshd", "/sbin/sshd"].some((p) => existsSync(p));
 
-test.skipIf(!hasSshd)("ssh and scp reach the machine through the control plane with a per-request key", async () => {
+// A service account's shell is `nologin` (a CI step's user often is one): sshd lets the key in, and that shell then says
+// so and ends. What is about the key is checked there too; what runs on the machine needs a user with a shell.
+const loginShell = () => Bun.spawnSync(["sh", "-c", "getent passwd $(id -u) | cut -d: -f7"]).stdout.toString().trim();
+const noLogin = hasSshd && process.platform === "linux" && /\/nologin$/.test(loginShell());
+const LET_IN = noLogin ? "This account is currently not available" : "in-2";
+
+test.skipIf(!hasSshd)("the user a machine names for ssh is the one it runs as, whatever $USER says", async () => {
+  const kept = process.env.USER;
+  process.env.USER = "somebody-else";
+  try {
+    const access = (await fetch(`${app.url}/v1/machines/${machineId}/ssh`, { method: "POST", body: "{}" }).then((r) => r.json())) as SshAccess;
+    expect(access.user).toBe(Bun.spawnSync(["id", "-un"]).stdout.toString().trim());
+  } finally {
+    if (kept === undefined) delete process.env.USER;
+    else process.env.USER = kept;
+  }
+}, 60_000);
+
+test.skipIf(!hasSshd || noLogin)("ssh and scp reach the machine through the control plane with a per-request key", async () => {
   const ssh = await run(["bun", TUNNEL, "ssh", machineId, "echo ssh-ok-$((20+2)); echo home=$HOME"]);
   expect(ssh.stderr).toBe("");
   expect(ssh.stdout).toContain("ssh-ok-22");
@@ -200,7 +218,7 @@ test.skipIf(!hasSshd)("an ssh key stops working when it expires, and a key that 
   const key = join(dir, "key");
   writeFileSync(key, access.privateKey!, { mode: 0o600 });
   const ok = await attempt(key);
-  expect(ok.stdout).toContain("in-2"); // the host key matched and the key was accepted
+  expect(ok.stdout).toContain(LET_IN); // the host key matched and the key was accepted
   const stranger = join(dir, "stranger");
   writeFileSync(stranger, (await generateSshKey("stranger")).privateKey, { mode: 0o600 });
   const no = await attempt(stranger);
@@ -219,5 +237,5 @@ test.skipIf(!hasSshd)("an ssh key stops working when it expires, and a key that 
   )) as SshAccess;
   expect(mine.privateKey).toBeUndefined();
   writeFileSync(key, own.privateKey, { mode: 0o600 });
-  expect((await attempt(key)).stdout).toContain("in-2");
+  expect((await attempt(key)).stdout).toContain(LET_IN);
 }, 60_000);

@@ -1,5 +1,5 @@
 package import AppKit
-import CmuxNextBrowser
+public import CmuxNextBrowserCore
 package import CmuxNextBrowserAutomation
 import CmuxNextWakeups
 package import WebKit

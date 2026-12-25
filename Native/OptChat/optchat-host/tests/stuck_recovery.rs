@@ -8,7 +8,7 @@
 //!   that runs out of tries is retried until the route works again, and the
 //!   status shows the latest error, not the first one from hours before.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-public import CmuxNextHomeEngine
+public import CmuxNextHomeModel
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextCompat

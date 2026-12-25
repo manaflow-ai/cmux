@@ -193,7 +193,7 @@ nonisolated final class MacScreenRdProcess: Sendable {
 
     /// Writes one JSON line to the process (dropped once it ended).
     func send(_ value: some Encodable) {
-        guard var line = try? JSONEncoder().encode(value) else { return }
+        guard var line = try? JSONCoders.encode(value) else { return }
         line.append(UInt8(ascii: "\n"))
         let handle = state.withLock { $0.stdin }
         guard let handle else { return }
