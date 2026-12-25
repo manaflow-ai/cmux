@@ -2102,6 +2102,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
     stopped = stop_stable_cmux_instances()
     if stopped:
         print(f"Stopped lab stable cmux / cmux-app processes: {stopped}")
+    only_copies: list[str] = []
     manifest_path = lab_dir / "backup" / "manifest.json"
     if manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -2147,9 +2148,15 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 print(f"Restored stable NEXT session: {orig}")
         for entry in manifest.get("next_state_made_since") or []:
             print(f"Not restored, made after the backup: {entry['original']} (copy: {entry['backup']})")
+            only_copies.append(entry["backup"])
     else:
         print("No backup manifest found to restore.")
 
+    only_copies = [path for path in only_copies if Path(path).exists()]
+    if args.clean and only_copies:
+        print(f"Kept lab directory: {lab_dir} holds the only copy of the state above. "
+              "Move or delete those copies, then run `restore --clean` again.")
+        return 1
     if args.clean and lab_dir.exists():
         shutil.rmtree(lab_dir)
         print(f"Removed lab directory: {lab_dir}")

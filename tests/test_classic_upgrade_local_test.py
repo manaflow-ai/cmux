@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import re
+import shutil
 import tempfile
 import unittest
 import uuid
@@ -512,6 +514,14 @@ class StaleBackupTests(unittest.TestCase):
             self.assertEqual((copies[str(ledger.parent)] / "ledger.json").read_text(), "later")
             self.assertEqual((copies[str(session.parent)] / "state.json").read_text(), "later")
             self.assertEqual(copies[str(prefs)].read_text(), "later")
+
+            # The lab holds the only copies: a clean restore keeps it until they are gone from there.
+            clean = argparse.Namespace(lab_dir=str(lab), clean=True)
+            self.assertEqual(mod.cmd_restore(clean), 1)
+            self.assertTrue(all(path.exists() for path in copies.values()))
+            shutil.rmtree(lab / "backup" / "made-since")
+            self.assertEqual(mod.cmd_restore(clean), 0)
+            self.assertFalse(lab.exists())
 
     def test_a_backup_that_fails_deletes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:

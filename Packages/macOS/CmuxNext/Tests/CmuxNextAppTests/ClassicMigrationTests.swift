@@ -483,13 +483,16 @@ struct ClassicMigrationTests {
             let daemon = services.daemon, store = daemon.store
             let made = try #require(try mac.readLedger().workspaces[ClassicTestHome.pinnedKey]?.nextWorkspace)
             let tab = try #require(store.workspace(id: made)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            let half = HalfMadeWorkspace(made, on: daemon)
             tab.applyState(nil, progress: nil, commandSinceMs: 1_000)
-            await UnusedWorkspaceClose.close(made, on: daemon)
-            _ = try await daemon.appliedThroughSyncBarrier()
+            await half.closeUnlessUsedOnceCaughtUp()
             #expect(store.workspace(id: made) != nil, "the workspace in use was closed")
             tab.applyState(nil, progress: nil)
-            await UnusedWorkspaceClose.close(made, on: daemon)
-            _ = try await daemon.appliedThroughSyncBarrier()
+            await half.closeUnlessUsedOnceCaughtUp()
+            let deadline = ContinuousClock.now + .seconds(5)
+            while store.workspace(id: made) != nil, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
             #expect(store.workspace(id: made) == nil, "the idle workspace stayed open")
         }
     }

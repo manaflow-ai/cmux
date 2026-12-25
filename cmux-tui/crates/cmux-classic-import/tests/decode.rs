@@ -841,7 +841,7 @@ fn a_normally_ended_claude_session_resumes_on_its_own_as_in_classic() {
 /// the workspace's tabs.
 #[test]
 fn a_typed_workspace_name_is_told_from_one_classic_chose() {
-    let named = |extra: serde_json::Value| {
+    let named = |extra: Value| {
         let mut value = json!({
             "stableId": "w", "currentDirectory": "/tmp",
             "panels": [terminal(PANEL_A, json!({}))],

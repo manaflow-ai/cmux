@@ -243,7 +243,7 @@ extension SettingsController {
         guard !marker.bool(forKey: Self.classicConfigImportedKey) else { return }
         let classic = classicURL ?? CmuxConfigFile.classicURL(environment: environment)
         let allEdits = try await file.missingClassicSettings(from: classic)
-        let edits = preserveNextSidebarRowDefaults ? allEdits.flatMap(ClassicRowDetails.withoutTurnedOn) : allEdits
+        let edits = preserveNextSidebarRowDefaults ? allEdits.flatMap(withoutRowDetailsTurnedOn) : allEdits
         if !edits.isEmpty {
             _ = try await file.setUnset(edits)
             await reloadAfterWrite()
@@ -256,21 +256,17 @@ extension SettingsController {
     static let classicConfigImportedKey = "classicConfigImported.1"
 }
 
-/// The sidebar row details an update from Classic leaves to NEXT's own default.
-private enum ClassicRowDetails {
-    /// The sidebar row details that are off in NEXT, under each name a Classic file can hold.
-    private static let paths: Set<[String]> = [
-        ["sidebar", "showBranchDirectory"], ["sidebar", "showPullRequests"], ["sidebar", "showPorts"],
-        ["sidebar", "showWorkspaceDirectory"], ["sidebar", "workspaceRow", "directory"], ["sidebar", "workspaceRow", "branch"],
-        ["sidebar", "workspaceRow", "pullRequest"], ["sidebar", "workspaceRow", "ports"],
-    ]
-
-    /// `edit` without the row details Classic had on: after the update a row is its name, until the person turns a
-    /// detail on. Off comes over. A missing `sidebar` arrives as one edit with the whole object, so it is split first.
-    static func withoutTurnedOn(_ edit: (path: [String], value: JSONValue)) -> [(path: [String], value: JSONValue)] {
-        if edit.path.first == "sidebar", case .object(let values) = edit.value, !values.isEmpty {
-            return values.flatMap { withoutTurnedOn((edit.path + [$0.key], $0.value)) }
-        }
-        return paths.contains(edit.path) && edit.value == .bool(true) ? [] : [edit]
+/// `edit` without the sidebar row details Classic had on (NEXT has them off): after the update a row is its name,
+/// until the person turns a detail on. Off comes over. A missing `sidebar` arrives as one edit with the whole object,
+/// so it is split first.
+private func withoutRowDetailsTurnedOn(_ edit: (path: [String], value: JSONValue)) -> [(path: [String], value: JSONValue)] {
+    guard edit.path.first == "sidebar" else { return [edit] }
+    if case .object(let values) = edit.value, !values.isEmpty {
+        return values.flatMap { withoutRowDetailsTurnedOn((edit.path + [$0.key], $0.value)) }
     }
+    let details = [
+        ["showBranchDirectory"], ["showPullRequests"], ["showPorts"], ["showWorkspaceDirectory"],
+        ["workspaceRow", "directory"], ["workspaceRow", "branch"], ["workspaceRow", "pullRequest"], ["workspaceRow", "ports"],
+    ]
+    return edit.value == .bool(true) && details.contains(Array(edit.path.dropFirst())) ? [] : [edit]
 }
