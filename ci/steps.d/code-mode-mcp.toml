@@ -1,0 +1,33 @@
+# Code-mode MCP cancellation regression test (migrated from cmux-tui-sdks.yml's code-mode job).
+# Exercises the real Bun + bubblewrap runner's cancellation and lifecycle cleanup on Linux.
+[step.code-mode-mcp]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 480
+title = "Code-mode MCP cancellation (Bun + bwrap)"
+about = "verify cancelled cmux_exec returns cleanly and leaves no sandboxed process behind"
+needs = []
+inputs = [
+  "ci/steps.d/code-mode-mcp.toml",
+  "cmux-tui/bindings/typescript/**",
+  "scripts/cmux-next/cmux-code-mode-*",
+  "tests/test_cmux_code_mode_mcp.py",
+  "scripts/ci/apt-ensure.sh",
+  "scripts/ci/ensure-bun.sh",
+  ".github/workflows/cmux-tui-sdks.yml",
+]
+run = '''
+set -euo pipefail
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+bash scripts/ci/apt-ensure.sh bubblewrap
+# The runner image grants bwrap userns via its scoped AppArmor profile.
+bwrap --unshare-all --ro-bind / / true
+python3 tests/test_cmux_code_mode_mcp.py
+'''
