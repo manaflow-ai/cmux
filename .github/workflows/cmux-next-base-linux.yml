@@ -146,6 +146,10 @@ jobs:
         with:
           path: tests
           what: tests
+      - name: Drill, only where the gate's job path exists (the cache key holds the path)
+        run: |
+          echo "drill: path $GITHUB_WORKSPACE, CARGO_HOME=${CARGO_HOME:-unset}"
+          [[ "$GITHUB_WORKSPACE" == /home/runner/work/* ]] || { echo "drill: wrong slot, stopped"; exit 1; }
       - name: Drill, cmux-infra#10445 and #10463 over the laid copy
         run: cp -R .github/drill/files/. scripts/ci/ && chmod +x scripts/ci/*.sh && git -C . status --short scripts/ci | head -20
       # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
