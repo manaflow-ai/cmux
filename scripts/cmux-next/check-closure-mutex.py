@@ -393,12 +393,35 @@ def _resolve_from_decls(per_file_decls, nominal, all_paths):
 
 def check(roots):
     paths = []
+    skip_dirs = frozenset({".build", ".git", "Tests", "UITests"})
     for root in roots:
-        for dirpath, dirnames, files in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in (".build", ".git", "Tests", "UITests")]
-            if os.sep + "Sources" + os.sep not in dirpath + os.sep or os.sep + ".build" in dirpath:
+        if not os.path.isdir(root):
+            continue
+        root_norm = os.fspath(root)
+        init_in_sources = (os.sep + "Sources" + os.sep in root_norm + os.sep) and (os.sep + ".build" not in root_norm)
+        stack = [(root_norm, init_in_sources)]
+        while stack:
+            cur, in_sources = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
                 continue
-            paths += [os.path.join(dirpath, name) for name in sorted(files) if name.endswith(".swift")]
+            subdirs, swifts = [], []
+            for entry in entries:
+                name = entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if name not in skip_dirs:
+                            subdirs.append((entry.path, in_sources or name == "Sources"))
+                    elif in_sources and name.endswith(".swift"):
+                        swifts.append(entry.path)
+                except OSError:
+                    pass
+            if swifts:
+                swifts.sort()
+                paths.extend(swifts)
+            stack.extend(reversed(subdirs))
     per_file_decls = {}
     nominal = set()
     lock_texts = {}
