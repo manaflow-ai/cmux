@@ -246,31 +246,35 @@ export function modelRoute(): ModelRouteFeature {
   };
   /** The machine a person's included call last came from: what the host vouches for when no account token is held. */
   const machineOf = new Map<string, string>(); // person -> machineId
+  /** person -> the hash of their account token the router refused last, until another one comes (setAccountToken). */
+  const refusedToken = new Map<string, string>();
+  /**
+   * The host's word for the machine's owner, for a call of `userId`. The word names the owner, whose plan pays. So a
+   * person whose own sign-in the router refused gets it only on a machine of their own, whichever chat it was refused
+   * in: on another person's machine that owner would pay for them. An owner that is not known is nobody's.
+   */
+  const wordFor = async (userId: string | null | undefined, machineId: string | undefined): Promise<string | undefined> => {
+    if (!machineId) return undefined;
+    if (refusedToken.has(personOf(userId))) {
+      const owner = ctx.control.machineOwner(machineId)?.ownerId;
+      if (!owner || owner !== userId) return undefined;
+    }
+    return includedVouch(machineId);
+  };
+  /** The router refused this account token (signed out, revoked): gone, and the person is marked until another comes. */
+  const refuseAccountToken = (userId: string | null | undefined, token: string) => {
+    if (accounts.get(personOf(userId))?.token !== token) return; // another one came meanwhile
+    accounts.delete(personOf(userId));
+    refusedToken.set(personOf(userId), hashOf(token));
+  };
   /**
    * The credential an included call of this person is sent with: their cmux account token while one is held, else
-   * the host's word for the owner of the machine that asked (upstream.ts includedVouch), else undefined.
+   * the host's word for the owner of the machine that asked (wordFor), else undefined.
    */
   const includedCredential = async (userId: string | null | undefined): Promise<string | undefined> => {
     const token = accountToken(userId);
     if (token) return token;
-    const machineId = machineOf.get(personOf(userId));
-    return machineId ? includedVouch(machineId) : undefined;
-  };
-  /**
-   * The host's word after the router refused `userId`'s own account token, only where the machine is that person's.
-   * The word names the machine's owner, whose plan pays: in a chat someone else started on that machine the owner
-   * would pay for a person whose sign-in was just refused. An owner that is not known is nobody's.
-   */
-  const ownVouch = async (userId: string | null | undefined, machineId: string | undefined): Promise<string | undefined> => {
-    const owner = machineId ? ctx.control.machineOwner(machineId)?.ownerId : undefined;
-    return machineId && owner && owner === userId ? includedVouch(machineId) : undefined;
-  };
-  /**
-   * The router refused this account token (signed out, revoked) and the host's word serves its person: it is not kept.
-   * Only then: with it gone, a later call would be sent on the word for whoever owns the machine.
-   */
-  const dropAccountToken = (userId: string | null | undefined, token: string) => {
-    if (accounts.get(personOf(userId))?.token === token) accounts.delete(personOf(userId));
+    return wordFor(userId, machineOf.get(personOf(userId)));
   };
   /** Keep a person's cmux account token (only a JWT that has not expired; its signature is the router's to check). */
   const setAccountToken = (userId: string | null | undefined, token: unknown): AccountTokenResult => {
@@ -279,6 +283,8 @@ export function modelRoute(): ModelRouteFeature {
     if (expiresAt === null) return { error: "token is not a cmux account token" };
     if (expiresAt <= Date.now()) return { error: "token has expired" };
     accounts.set(personOf(userId), { token, expiresAt });
+    // The refused one handed over again is no new sign-in: the mark stands.
+    if (refusedToken.get(personOf(userId)) !== hashOf(token)) refusedToken.delete(personOf(userId));
     return { ok: true, expiresAt };
   };
   const baseUrl = () => {
@@ -567,11 +573,9 @@ export function modelRoute(): ModelRouteFeature {
     try {
       let res = await send(token);
       if (res.status === 401) {
-        const other = accountToken(userId) === token ? await ownVouch(userId, machineOf.get(personOf(userId))) : undefined;
-        if (other) {
-          dropAccountToken(userId, token);
-          res = await send(other);
-        }
+        refuseAccountToken(userId, token);
+        const other = await includedCredential(userId);
+        if (other && other !== token) res = await send(other);
       }
       const body = (await res.json().catch(() => null)) as unknown;
       if (res.status >= 500 || body === null) return { reason: "upstream" };
@@ -642,6 +646,9 @@ export function modelRoute(): ModelRouteFeature {
     ctx.control.append(thread.id, { t: "error", message: refusal.message, code: refusal.code, details: { ...refusal.details, ...(limit ? { limit } : {}) } });
     ctx.control.cancel(thread.id);
   };
+
+  /** Why no word serves this chat's person: their token was refused, or none is held and no host vouched. */
+  const withoutWord = (thread: ThreadInfo): SignedOutReason => (refusedToken.has(personOf(thread.createdBy)) ? "token_refused" : "no_vouch");
 
   /**
    * The router takes nobody's word for this chat's person (no account token or a refused one, and no vouch): said on
@@ -765,7 +772,7 @@ export function modelRoute(): ModelRouteFeature {
         }
       }
       if ("error" in r) {
-        if (r.error === SIGNED_OUT && api.metered && thread) failSignedOut(thread, "no_vouch");
+        if (r.error === SIGNED_OUT && api.metered && thread) failSignedOut(thread, withoutWord(thread));
         return routeError(family, 401, "authentication_error", r.error);
       }
       let { cred } = r;
@@ -773,9 +780,9 @@ export function modelRoute(): ModelRouteFeature {
       if (source === "included") {
         if (thread?.createdBy !== undefined) machineOf.set(personOf(thread.createdBy), machine.id);
         if (!cred.secret) {
-          const vouched = await includedVouch(machine.id);
+          const vouched = await wordFor(thread?.createdBy, machine.id);
           if (!vouched) {
-            if (api.metered && thread) failSignedOut(thread, "no_vouch");
+            if (api.metered && thread) failSignedOut(thread, withoutWord(thread));
             return routeError(family, 401, "authentication_error", SIGNED_OUT);
           }
           cred = { ...cred, secret: vouched };
@@ -810,14 +817,14 @@ export function modelRoute(): ModelRouteFeature {
       let up: Response;
       try {
         up = await send();
-        // The router refused the account token held for the person: on their own machine the host's word serves the
-        // call (ownVouch). No model ran on the refused call, so it is sent again whole.
+        // The router refused the account token held for the person: one that came meanwhile, or on their own machine
+        // the host's word, serves the call (wordFor). No model ran on the refused call, so it is sent again whole.
         if (up.status === 401 && source === "included" && r.cred.secret) {
-          const vouched = await ownVouch(thread?.createdBy, machine.id);
-          if (vouched) {
-            dropAccountToken(thread?.createdBy, r.cred.secret);
+          refuseAccountToken(thread?.createdBy, r.cred.secret);
+          const next = accountToken(thread?.createdBy) ?? (await wordFor(thread?.createdBy, machine.id));
+          if (next) {
             void up.body?.cancel().catch(() => {});
-            cred = { ...cred, secret: vouched };
+            cred = { ...cred, secret: next };
             up = await send();
           }
         }
@@ -985,6 +992,7 @@ export function modelRoute(): ModelRouteFeature {
       sweeper = null;
       own.clear();
       accounts.clear();
+      refusedToken.clear();
     },
 
     machineEnv(machine) {

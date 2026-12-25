@@ -121,7 +121,7 @@ test("the owner of a machine never pays for another person whose sign-in was ref
   refused = await jwt({ sub: "ben", old: true });
   await ben.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: refused });
   const his = await chat(ben);
-  // Twice: the refused token is still his answer on the next call, so nobody's word takes its place then either.
+  // Twice: with the refused token gone, nobody's word takes its place on the next call either.
   for (let i = 0; i < 2; i++) {
     const t = await turnOf(ben, his.id);
     expect(t.state).toBe("failed");
@@ -139,6 +139,24 @@ test("the owner of a machine never pays for another person whose sign-in was ref
   const hers = await turnOf(ada, (await chat(ada)).id);
   expect(hers).toMatchObject({ state: "ended", reply: "ok" });
   expect(hers.calls.at(-1)).toBe("vouched");
+
+  // Refused on her own machine, Ada is not served on Ben's machine by his word: not though no token is held for her
+  // any more, and not when the refused one is handed over again.
+  const bens = await ben.createMachine("sm");
+  const guest = await ada.createThread({ agent: "claude", machineId: bens.id } as never);
+  vouchedFor.length = 0;
+  for (const again of [false, true]) {
+    if (again) await ada.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: refused });
+    const t = await turnOf(ada, guest.id);
+    expect(t.state).toBe("failed");
+    expect(t.calls).not.toContain("vouched");
+    expect(vouchedFor).toEqual([]);
+  }
+  const why = events(guest.id).find((e) => e.t === "error") as { code?: string; details?: unknown } | undefined;
+  expect([why?.code, why?.details]).toEqual(["auth.required", { reason: "token_refused" }]);
+  // A new token clears the mark: it serves her there.
+  await ada.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: await jwt({ sub: "ada", fresh: true }) });
+  expect(await turnOf(ada, guest.id)).toMatchObject({ state: "ended", reply: "ok" });
 });
 
 for (const [name, sub, held, reason] of [
