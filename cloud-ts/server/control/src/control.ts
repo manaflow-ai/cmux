@@ -798,8 +798,9 @@ export class Control {
   /** Machines whose provider create is in flight in this life of the plane (`createMachine`). */
   private making = new Set<string>();
 
-  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null): Machine | null {
-    const m = this.freeSpare(size);
+  /** `by`: the chat that starts, if it may hold a spare. */
+  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null, by?: string): Machine | null {
+    const m = this.freeSpare(size, by);
     if (!m) return null;
     // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
     this.setMachine(m, { pooled: false, held: undefined, name: this.nextMachineName(), teamId, ownerId });
@@ -829,19 +830,14 @@ export class Control {
   }
 
   /**
-   * Spares taken for a start that names them (`takeSpare`): that start says `pool`, as one that took the spare itself
-   * does, so whoever hands a spare over at a start (the host's plan, its meter) still does.
-   */
-  private startSpares = new Set<string>();
-
-  /**
    * The machine a chat that is about to start will run on, for who must ask that machine something first (a move asks
    * whether its harness answers, before the chat stops here). It is the one `place` would take: a waiting spare, else a
    * new one. A move that made its own waited for a whole machine while a spare stood by (production 2026-12-25: 30 and
    * 33 s of a 45 s move, where a start on a waiting spare takes 4 s).
    *
    * The spare is held for `by`, not taken: it stays the pool's (nobody's plan, its own expiry), no other start gets it
-   * for `spareHoldMs`, and `takeSpare` takes it. A chat that never starts leaves nothing to give back.
+   * for `spareHoldMs`, and the chat's own start (`createThread` with `by`) takes it where any start takes its spare, after
+   * every check of a start. A chat that never starts, or whose start is refused, leaves nothing to give back.
    */
   async machineForChat(
     o: { by: string; size?: MachineSize; agent: AgentKind; teamId: string | null; ownerId: string | null },
@@ -877,16 +873,6 @@ export class Control {
       }
     }
     return { machine: await this.createMachine({ size, teamId: o.teamId, ownerId: o.ownerId }), spare: false };
-  }
-
-  /** Take the spare held for `by`, for the start that names it next. False: it is gone, going to sleep, or another's by now. */
-  takeSpare(id: string, by: string, to: { teamId: string | null; ownerId: string | null }): boolean {
-    const m = this.machines.get(id);
-    if (!m?.pooled || m.held?.by !== by || m.state === "deleted" || m.state === "error" || m.state === "pausing") return false;
-    this.setMachine(m, { pooled: false, held: undefined, name: this.nextMachineName(), ...to });
-    this.startSpares.add(id);
-    this.poolChanged();
-    return true;
   }
 
   /** `by` will not start on the spare it holds: any start may take it now. */
@@ -1480,8 +1466,9 @@ export class Control {
    * The start path. Answers as soon as the thread exists (the page can render and subscribe),
    * then places the machine and starts the agent with the first prompt pipelined into the
    * same message, so no round trip separates "agent ready" from "prompt sent".
+   * `by`: who held a spare for this start (`machineForChat`); it gets that one first.
    */
-  createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
+  createThread(req: CreateThreadRequest, principal: Principal | null = null, by?: string): ThreadInfo {
     // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
     // retried a request whose answer it lost) answers the thread the first one made, and makes no second
     // machine. One that failed does not count: starting the chat again is how a person retries it.
@@ -1523,7 +1510,7 @@ export class Control {
     for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
     this.rt.waitUntil(
-      this.place(t, req, principal, promptId).catch((e) => {
+      this.place(t, req, principal, promptId, by).catch((e) => {
         // A start something already ended (a host's own limit on a start, say) has said why.
         if (t.status === "error") return;
         this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
@@ -1533,7 +1520,7 @@ export class Control {
     return t;
   }
 
-  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string) {
+  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string, by?: string) {
     const size = req.size ?? "sm";
     let m: Machine | null = null;
     let path: StartMarks["path"];
@@ -1553,9 +1540,9 @@ export class Control {
     } else if (req.machineId) {
       m = this.machines.get(req.machineId) ?? null;
       if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
-      path = this.startSpares.delete(m.id) ? "pool" : m.state === "paused" ? "resume" : "warm";
+      path = m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id, { timed: false });
-    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null))) {
+    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null, by))) {
       path = "pool";
     } else {
       m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });

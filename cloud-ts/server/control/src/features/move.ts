@@ -262,19 +262,24 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   }
 
   /**
-   * The machine a chat's start names. One its readiness step found is taken now if it is a spare still held for it; if
-   * it is gone, or another start has it, the start names none and gets what any start gets, not the other chat's machine.
+   * The machine a chat's start names. For a spare its readiness step holds it names none: the start takes that spare where
+   * any start takes one, after the same checks, or, if it is gone or another chat has it by now, what any start gets.
    */
   function startMachine(chat: Row, asked: string | undefined): string | undefined {
     const had = asked ? found(chat.id) : undefined;
     if (!asked || had?.machine_id !== asked) return asked;
-    if (!had.own) return ctx.control.takeSpare(asked, chat.id, { teamId: chat.team_id, ownerId: chat.owner_id }) ? asked : undefined;
-    const m = ctx.control.getMachine(asked);
+    const m = had.own ? ctx.control.getMachine(asked) : undefined;
     return m && m.state !== "deleted" && m.state !== "error" ? asked : undefined;
   }
 
+  /** The chat's thread, unless its start ended before it had a machine: nothing is there, and the next move starts anew. */
+  function threadOf(chat: Row): ThreadInfo | undefined {
+    const t = chat.thread_id ? ctx.control.getThread(chat.thread_id) : undefined;
+    return t?.status === "error" && !t.machineId ? undefined : t;
+  }
+
   async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null): Promise<ThreadInfo> {
-    let t = chat.thread_id ? ctx.control.getThread(chat.thread_id) : undefined;
+    let t = threadOf(chat);
     let pipelined = false;
     if (!t) {
       // First time in Cloud: a new thread. Its placement runs while `beforeSessionStart` below
@@ -291,13 +296,13 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           ...(req.prompt ? { prompt: req.prompt } : {}),
           ...(req.credentials ? { credentials: req.credentials } : {}),
         };
-        t = ctx.control.createThread(start, principal);
+        t = ctx.control.createThread(start, principal, chat.id);
       } finally {
         creating = null;
       }
+      if (chat.thread_id) ctx.control.deleteThread(chat.thread_id); // the start that got nowhere (`threadOf`)
       chat.thread_id = t.id;
       save(chat);
-      ctx.sql.run("DELETE FROM move_ready WHERE chat_id = ?", chat.id);
       // The first prompt rides with session.start. Returning while that start loads keeps the
       // move request bounded by transfer time instead of the cold machine and harness startup.
       pipelined = !!req.prompt;
@@ -440,7 +445,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       if (b.agent !== r.agent) return fail(400, "bad_request", "the readiness harness does not match the chat");
       try {
         let machineId: string;
-        const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
+        const t = threadOf(r);
         if (t) {
           machineId = await machineFor(t, b.size, r);
         } else if (b.machineId && b.machineId !== found(r.id)?.machine_id) {
@@ -650,6 +655,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       const f = firstRestore.get(thread.id);
       if (!f) return;
       firstRestore.delete(thread.id);
+      ctx.sql.run("DELETE FROM move_ready WHERE chat_id = ?", f.chatId); // the thread has its machine: a retry goes there
       const body: MachineRestoreRequest = { chatId: f.chatId, sessionId: thread.sessionId, manifest: f.manifest, skipUserTurns: 0 };
       const r = await ctx.requestMachine<MachineRestoreResponse>(machine.id, MOVE_NS, "restore", body, startTimeoutMs);
       return { cwd: r.cwd };

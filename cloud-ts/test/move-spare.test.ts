@@ -151,6 +151,43 @@ test("a move that does not follow gives its spare back: held for a while, then a
   expect(app.control.getThread(t.id)!.status).not.toBe("error");
 }, 90_000);
 
+test("a start that is refused takes no spare, and one that fails on its machine is tried again there: one machine", async () => {
+  // A limit reached between the readiness step and the start, asked where any start is asked.
+  let limit = false;
+  const cap: Feature = {
+    name: "test-cap",
+    async placeThread(req) {
+      expect(req.machineId).toBeUndefined(); // a start that names a machine is not asked for room for a new one
+      if (limit) throw new Error("machine limit reached (1 of 1)");
+      return null;
+    },
+  };
+  const { app, chat, linkedSpare, pooled } = await plane({ sm: 1 }, [cap]);
+  const c = await chat("again");
+  const spare = await linkedSpare();
+  const taken = () => app.control.listMachines(null).filter((m) => !m.pooled).map((m) => m.id);
+  expect((await c.ready()).machineId).toBe(spare.id);
+  limit = true;
+  await expect(c.move(spare.id)).rejects.toThrow("machine limit reached");
+  expect(taken()).toEqual([]);
+  expect(pooled()!.id).toBe(spare.id);
+  await expect(c.ready()).rejects.toThrow("machine limit reached");
+  limit = false;
+
+  // Taken, and then the machine does not answer.
+  expect((await c.ready()).machineId).toBe(spare.id);
+  const ask = app.control.ctx.requestMachine;
+  app.control.ctx.requestMachine = (async () => Promise.reject(new Error("the machine did not answer"))) as never;
+  await expect(c.move(spare.id)).rejects.toThrow("the machine did not answer");
+  app.control.ctx.requestMachine = ask;
+  expect(taken()).toEqual([spare.id]);
+  expect((await c.ready()).machineId).toBe(spare.id);
+  expect(await c.move(spare.id)).toMatchObject({ machineId: spare.id });
+  expect(taken()).toEqual([spare.id]);
+  // The start that got no machine left no chat behind.
+  expect(app.control.listThreads().filter((t) => t.status === "error")).toEqual([]);
+}, 90_000);
+
 test("a readiness step that fails gives its spare back at once", async () => {
   const { app, chat, linkedSpare, other } = await plane({ sm: 1 });
   const c = await chat("no");
