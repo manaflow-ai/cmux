@@ -257,10 +257,7 @@ static NEXT_ECHO_KEY: AtomicU64 = AtomicU64::new(0);
 /// more remain.
 pub(crate) fn bound_page(mut page: Value, newest_first: bool) -> Value {
     let Some(events) = page.get_mut("events").and_then(Value::as_array_mut) else { return page };
-    let sizes: Vec<usize> = events
-        .iter()
-        .map(|event| serde_json::to_string(event).map_or(0, |text| text.len()))
-        .collect();
+    let sizes: Vec<usize> = events.iter().map(crate::json_bytes::json_bytes).collect();
     let mut total: usize = sizes.iter().sum();
     if total <= MAX_PAGE_BYTES {
         return page;

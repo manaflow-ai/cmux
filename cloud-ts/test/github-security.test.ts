@@ -821,17 +821,20 @@ describe("security: PlatformEdge (CLOUD_TS_GITHUB_EDGE_URL) zero-token zero-expi
     });
     let envId = "";
     try {
-      const res = await fetch(`${app1.url}/v1/environments`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: "sqlite-sec-env",
-          setup: "",
-          env: { SECRET_API_KEY: "super-secret-env-val" },
-          gitToken: "ghp_NeverStoreThisInPlainSqlite123456",
-          build: false,
-        }),
-      });
+      const make = (env: Record<string, string>) =>
+        fetch(`${app1.url}/v1/environments`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "sqlite-sec-env", setup: "", env, gitToken: "ghp_NeverStoreThisInPlainSqlite123456", build: false }),
+        });
+      // A variable named like a secret is refused, its value not repeated, and nothing of it is kept.
+      const refused = await make({ SECRET_API_KEY: "super-secret-env-val" });
+      expect(refused.status).toBe(400);
+      expect(await refused.text()).not.toContain("super-secret-env-val");
+      expect(app1.control.ctx.sql.all("SELECT id FROM env_environments")).toEqual([]);
+
+      // One whose name does not say so may still hold one: its value is sealed as well.
+      const res = await make({ BUILD_FLAVOR: "super-secret-env-val" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as { environment: { id: string; hasGitToken: boolean } };
       envId = body.environment.id;

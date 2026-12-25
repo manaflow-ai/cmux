@@ -42,13 +42,13 @@ fn five_surfaces_preview_together_and_one_discard_undoes_them() {
     fs::write(&file, before).unwrap();
     let customize = Customize::open(Roots::under(dir.path()));
     customize
-        .begin("denser sidebar, particles, studio composer, card chrome, hide a section", "mcp", 1)
+        .begin("denser sidebar, particles, studio composer, shell chrome, hide a section", "mcp", 1)
         .unwrap();
 
     fs::write(
         &file,
         r#"{
-  "appearance": { "density": "compact", "chromeStyle": "card", "background": "live:particles" },
+  "appearance": { "density": "compact", "chromeStyle": "shell", "background": "live:particles" },
   "sidebar": { "density": "compact", "sections": { "hidden": ["recents"] } },
   "agentPane": { "composerLook": "studio" }
 }

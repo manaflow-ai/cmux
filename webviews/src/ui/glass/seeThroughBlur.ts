@@ -7,24 +7,40 @@
 // pixels inside the surface's rounded rect and leaves the rest of it untouched. The text under the glass is then blurred in place, as
 // WebKit's backdrop draws it, and the glass needs no underlay to hide it (glass.css drops the
 // underlay of a surface that carries data-glass-over). glass.css applies the filter only in a
-// see-through Chromium page outside the lens and Reduce Transparency; an opaque page's backdrop
-// already covers what is under it.
+// see-through Chromium page outside the lens and Reduce Transparency (or, for hover cards, on any
+// Chromium page outside the lens and Reduce Transparency); an opaque page's backdrop already covers
+// what is under other surfaces.
 //
-// Cost: nothing in WebKit (no listeners, no elements). In Chromium, while one surface is open: one
+// Cost: nothing in WebKit (no listeners, no elements), and dormant (zero <svg>, zero observers on
+// the surface or candidates, zero getBoundingClientRect/getComputedStyle, zero rAF/MessageChannel)
+// whenever glass.css does not apply the blur on this document (e.g., data-cmux-see-through is off
+// for non-hover-card surfaces, or data-glass-lens / data-reduce-transparency / data-glass="off"). A
+// single shared MutationObserver per document watches <html>'s glass attributes and activates or
+// tears down subscribed surfaces immediately when they toggle. In Chromium, while active: one
 // hidden <svg> with a filter per covered element, a ResizeObserver on the surface, its parent and
 // the candidates, a MutationObserver (direct children only, never the subtree) on the candidates'
 // parents and on the surface's own inline style, and a requestAnimationFrame loop that follows the
 // surface while its rect, opacity or visibility changes (its enter and exit, a resize, a move, a
-// banner or Find bar coming in) and stops after STABLE_FRAMES unchanged frames. Each frame reads every rect first and writes only what changed.
-// A change of the surface's own inline style alone (the rail's preview card moving to the next row by
-// its transform) measures once on the next frame, not the loop: the new place is final when written.
-// Closing the surface removes all of it. A window without those observers (a test DOM) gets nothing.
+// banner or Find bar coming in) and stops after STABLE_FRAMES unchanged frames. Each frame reads
+// every rect first and writes only what changed. A change of the surface's own inline style alone
+// (the rail's preview card moving to the next row by its transform) schedules a reusable
+// MessageChannel post from the next animation frame so `measure()` runs right after paint with
+// clean layout (zero forced synchronous layouts). Closing the surface removes all of it. A window
+// without those observers (a test DOM) gets nothing.
 import { type RefObject, useLayoutEffect } from "react";
+import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE } from "./glassState";
 import { REFRACTIONS, type Refraction, refractionNamed, rimMap } from "./rimRefraction";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** Unchanged frames before the follow loop stops. */
 const STABLE_FRAMES = 3;
+/** On <html> while the page is clear over the window's glass. */
+const SEE_THROUGH_ATTRIBUTE = "data-cmux-see-through";
+/** On <html> under the host's Reduce Transparency setting. */
+const REDUCE_TRANSPARENCY_ATTRIBUTE = "data-reduce-transparency";
+/** The owner word whose glass.css rule applies on opaque Chromium pages too (glass.css line 661). */
+const HOVER_CARD_OWNER = "hover-card";
+const ROOT_WATCH_ATTRIBUTES = [SEE_THROUGH_ATTRIBUTE, LENS_ATTRIBUTE, REDUCE_TRANSPARENCY_ATTRIBUTE, GLASS_ATTRIBUTE];
 /** On an element under a surface: glass.css gives it `filter: var(--glass-under-filter)`. */
 export const UNDER_ATTRIBUTE = "data-glass-under";
 /** The custom property holding the element's own filter, `url(#…)`. */
@@ -159,6 +175,29 @@ export function createHoleFilter(doc: Document, id: string): SVGFilterElement {
   return filter;
 }
 
+type FilterWriteState = {
+  boxW: string;
+  boxH: string;
+  x: string;
+  y: string;
+  w: string;
+  h: string;
+  blur: string;
+  maskKey: string;
+  mapKey: string;
+  mapHref: string;
+  scale: string;
+  bentBlur: string;
+};
+
+/** Last-written attribute values per filter so position-only moves touch only changed coordinates
+ * and never re-set unchanged feImage `href` data URLs (which forces Chromium to re-decode them). */
+const filterWriteState = new WeakMap<SVGFilterElement, FilterWriteState>();
+
+function setAttrIf(element: Element | undefined, key: string, value: string): void {
+  if (element) element.setAttribute(key, value);
+}
+
 /** Writes `hole` into a filter made by createHoleFilter, for an element whose box is `box`. The
  * filter region is the element's whole box, so everything outside the hole passes through. */
 export function writeHoleFilter(
@@ -166,23 +205,116 @@ export function writeHoleFilter(
   box: { width: number; height: number },
   hole: BlurHole,
 ): void {
-  const set = (element: Element | undefined, attributes: Record<string, string | number>) => {
-    for (const [key, value] of Object.entries(attributes)) element?.setAttribute(key, String(value));
-  };
-  const region = { x: hole.x, y: hole.y, width: hole.width, height: hole.height };
-  const [blur, image, map, bend, bentBlur] = [...filter.children];
+  const children = filter.children;
+  const blur = children[0];
+  const image = children[1];
+  const map = children[2];
+  const bend = children[3];
+  const bentBlur = children[4];
+
+  const prev = filterWriteState.get(filter);
+  const boxW = String(Math.max(1, box.width));
+  const boxH = String(Math.max(1, box.height));
+  if (!prev) {
+    filter.setAttribute("x", "0");
+    filter.setAttribute("y", "0");
+    filter.setAttribute("width", boxW);
+    filter.setAttribute("height", boxH);
+  } else {
+    if (prev.boxW !== boxW) filter.setAttribute("width", boxW);
+    if (prev.boxH !== boxH) filter.setAttribute("height", boxH);
+  }
+
+  const x = String(hole.x);
+  const y = String(hole.y);
+  const w = String(hole.width);
+  const h = String(hole.height);
+  if (!prev || prev.x !== x) {
+    setAttrIf(blur, "x", x);
+    setAttrIf(image, "x", x);
+    setAttrIf(map, "x", x);
+    setAttrIf(bend, "x", x);
+    setAttrIf(bentBlur, "x", x);
+  }
+  if (!prev || prev.y !== y) {
+    setAttrIf(blur, "y", y);
+    setAttrIf(image, "y", y);
+    setAttrIf(map, "y", y);
+    setAttrIf(bend, "y", y);
+    setAttrIf(bentBlur, "y", y);
+  }
+  if (!prev || prev.w !== w) {
+    setAttrIf(blur, "width", w);
+    setAttrIf(image, "width", w);
+    setAttrIf(map, "width", w);
+    setAttrIf(bend, "width", w);
+    setAttrIf(bentBlur, "width", w);
+  }
+  if (!prev || prev.h !== h) {
+    setAttrIf(blur, "height", h);
+    setAttrIf(image, "height", h);
+    setAttrIf(map, "height", h);
+    setAttrIf(bend, "height", h);
+    setAttrIf(bentBlur, "height", h);
+  }
+
+  const blurStd = String(hole.blur);
+  if (!prev || prev.blur !== blurStd) setAttrIf(blur, "stdDeviation", blurStd);
+
+  const maskKey = `${Math.max(1, Math.round(hole.width))}x${Math.max(1, Math.round(hole.height))}r${Math.max(0, Math.round(hole.radius))}`;
+  if (!prev || prev.maskKey !== maskKey) {
+    setAttrIf(image, "href", holeMask(hole.width, hole.height, hole.radius));
+  }
+
   const { refraction } = hole;
-  const href = rimMap(filter.ownerDocument, hole.width, hole.height, hole.radius, refraction);
-  set(filter, { x: 0, y: 0, width: Math.max(1, box.width), height: Math.max(1, box.height) });
-  set(blur, { ...region, stdDeviation: hole.blur });
-  set(image, { ...region, href: holeMask(hole.width, hole.height, hole.radius) });
+  const mapKey = `${hole.width}x${hole.height}r${hole.radius}b${refraction.band}s${refraction.shift}`;
+  let mapHref = prev ? prev.mapHref : "";
+  if (!prev || prev.mapKey !== mapKey) {
+    // An empty href would load the page itself as the map: no map is no href (an empty image).
+    const nextHref = rimMap(filter.ownerDocument, hole.width, hole.height, hole.radius, refraction);
+    if (!prev || nextHref !== mapHref) {
+      if (nextHref) setAttrIf(map, "href", nextHref);
+      else map?.removeAttribute("href");
+    }
+    mapHref = nextHref;
+  }
+
   // feDisplacementMap moves a pixel by scale (C - 0.5): the most, at the edge, is scale / 2.
-  // An empty href would load the page itself as the map: no map is no href (an empty image).
-  set(map, region);
-  if (href) map?.setAttribute("href", href);
-  else map?.removeAttribute("href");
-  set(bend, { ...region, scale: href ? refraction.shift * 2 : 0 });
-  set(bentBlur, { ...region, stdDeviation: href ? refraction.blur : 0 });
+  const scale = String(mapHref ? refraction.shift * 2 : 0);
+  if (!prev || prev.scale !== scale) setAttrIf(bend, "scale", scale);
+
+  const bentStd = String(mapHref ? refraction.blur : 0);
+  if (!prev || prev.bentBlur !== bentStd) setAttrIf(bentBlur, "stdDeviation", bentStd);
+
+  if (prev) {
+    prev.boxW = boxW;
+    prev.boxH = boxH;
+    prev.x = x;
+    prev.y = y;
+    prev.w = w;
+    prev.h = h;
+    prev.blur = blurStd;
+    prev.maskKey = maskKey;
+    prev.mapKey = mapKey;
+    prev.mapHref = mapHref;
+    prev.scale = scale;
+    prev.bentBlur = bentStd;
+  } else {
+    filterWriteState.set(filter, {
+      boxW,
+      boxH,
+      x,
+      y,
+      w,
+      h,
+      blur: blurStd,
+      maskKey,
+      mapKey,
+      mapHref,
+      scale,
+      bentBlur: bentStd,
+    });
+  }
 }
 
 /** Whether this engine draws a backdrop over the page's pixels (Chromium) rather than in their
@@ -193,6 +325,28 @@ export function drawsBackdropOver(view: Window): boolean {
   return !(view as unknown as typeof globalThis).CSS.supports("-webkit-backdrop-filter", "none");
 }
 
+/** Whether glass.css applies an in-place blur for `owner` on `doc` right now. Matches glass.css:
+ * - Never under Reduce Transparency (system or host), Liquid Glass off (`data-glass="off"`),
+ *   or while the WebGL lens draws (`data-glass-lens`).
+ * - Hover cards (`owner === "hover-card"`) blur in every Chromium page (glass.css line 661).
+ * - Every other surface blurs only in a see-through page (`data-cmux-see-through` on `<html>`). */
+export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", reduceTransparency?: boolean): boolean {
+  const root = doc.documentElement;
+  if (!root) return false;
+  if (owner !== HOVER_CARD_OWNER && !root.hasAttribute(SEE_THROUGH_ATTRIBUTE)) return false;
+  if (
+    root.hasAttribute(LENS_ATTRIBUTE) ||
+    root.hasAttribute(REDUCE_TRANSPARENCY_ATTRIBUTE) ||
+    root.getAttribute(GLASS_ATTRIBUTE) === GLASS_OFF
+  ) {
+    return false;
+  }
+  const reduced =
+    reduceTransparency ??
+    (typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-transparency: reduce)").matches);
+  return !reduced;
+}
+
 /** Whether the window has what the follow loop needs (a test DOM may lack them): without them the
  * surface keeps its underlay and nothing is attached. */
 function canFollow(view: Window): boolean {
@@ -200,6 +354,59 @@ function canFollow(view: Window): boolean {
   return ["ResizeObserver", "MutationObserver", "requestAnimationFrame", "cancelAnimationFrame"].every(
     (name) => typeof scope[name] === "function",
   );
+}
+
+type RootWatcher = {
+  listeners: Set<() => void>;
+  observer: MutationObserver;
+  media: MediaQueryList | null;
+  onMediaChange: () => void;
+};
+
+/** One shared watcher per Document on <html>'s glass attributes and system Reduce Transparency so
+ * dormant surfaces pay zero per-surface observer cost and activate instantaneously when toggled. */
+const rootWatchers = new WeakMap<Document, RootWatcher>();
+
+type BrowserView = Window & typeof globalThis;
+
+function watchDocumentGlass(
+  doc: Document,
+  view: BrowserView,
+  onChange: () => void,
+): { reducedTransparency: () => boolean; stop: () => void } {
+  let watcher = rootWatchers.get(doc);
+  if (!watcher) {
+    const listeners = new Set<() => void>();
+    const notify = () => {
+      for (const listener of listeners) listener();
+    };
+    const observer = new view.MutationObserver(notify);
+    if (doc.documentElement) {
+      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ROOT_WATCH_ATTRIBUTES });
+    }
+    const media =
+      typeof view.matchMedia === "function" ? view.matchMedia("(prefers-reduced-transparency: reduce)") : null;
+    if (media && typeof media.addEventListener === "function") {
+      media.addEventListener("change", notify);
+    }
+    watcher = { listeners, observer, media, onMediaChange: notify };
+    rootWatchers.set(doc, watcher);
+  }
+  watcher.listeners.add(onChange);
+  const current = watcher;
+  return {
+    reducedTransparency: () => current.media?.matches ?? false,
+    stop: () => {
+      current.listeners.delete(onChange);
+      if (current.listeners.size === 0) {
+        current.observer.disconnect();
+        if (current.media && typeof current.media.removeEventListener === "function") {
+          current.media.removeEventListener("change", current.onMediaChange);
+        }
+        if (rootWatchers.get(doc) === current) rootWatchers.delete(doc);
+      }
+    },
+  };
 }
 
 let nextId = 0;
@@ -244,18 +451,22 @@ export type SeeThroughOptions = {
   keepUnderlayOver?: CoveredCandidates;
 };
 
-/** Blurs, in place, what `surface` covers among `candidates` (its siblings by default) while it is
- * attached. Returns the detach. Does nothing (and returns a no-op) where the engine's backdrop
- * already does it. */
-export function attachSeeThroughBlur(
+type SurfaceLook = {
+  radius: number;
+  blur: number;
+  refraction: Refraction;
+  opacity: number;
+};
+
+function activateSeeThroughBlur(
   surface: HTMLElement,
-  candidates: CoveredCandidates = siblings,
-  { owner = "", keepUnderlayOver }: SeeThroughOptions = {},
+  doc: Document,
+  view: BrowserView,
+  parent: HTMLElement,
+  candidates: CoveredCandidates,
+  owner: string,
+  keepUnderlayOver: CoveredCandidates | undefined,
 ): () => void {
-  const doc = surface.ownerDocument;
-  const view = doc.defaultView;
-  const parent = surface.parentElement;
-  if (!view || !parent || !drawsBackdropOver(view) || !canFollow(view)) return () => {};
   const self = ++nextId;
   const svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("aria-hidden", "true");
@@ -265,11 +476,37 @@ export function attachSeeThroughBlur(
   doc.body.append(svg);
   const covered = new Map<HTMLElement, { filter: SVGFilterElement; key: string }>();
   let frame = 0;
+  let moveFrame = 0;
   let stable = 0;
   let last = "";
   /// Whether the frame asked for follows until STABLE_FRAMES unchanged frames (`kick`), or measures
   /// once (`moved`).
   let following = false;
+  let cachedLook: SurfaceLook | null = null;
+  let lookDirty = true;
+  let lastInlineOpacity = "";
+  let lastInlineRadius = "";
+  let lastInlineBackdrop = "";
+  let lastInlineRefract = "";
+
+  const syncInlineLookSnapshot = (): boolean => {
+    const inline = surface.style;
+    const opacity = inline.opacity;
+    const radius = inline.borderTopLeftRadius;
+    const backdrop = inline.backdropFilter;
+    const refract = inline.getPropertyValue("--glass-refract");
+    const changed =
+      opacity !== lastInlineOpacity ||
+      radius !== lastInlineRadius ||
+      backdrop !== lastInlineBackdrop ||
+      refract !== lastInlineRefract;
+    lastInlineOpacity = opacity;
+    lastInlineRadius = radius;
+    lastInlineBackdrop = backdrop;
+    lastInlineRefract = refract;
+    return changed;
+  };
+
   // Re-measure when anything the hole depends on changes: the surface (its size, its transitions),
   // each candidate's size, and the children of each candidate's parent (a banner or a Find bar
   // coming in moves the blocks, or hides the surface through a :has() rule, without resizing them).
@@ -282,7 +519,8 @@ export function attachSeeThroughBlur(
   // forced the transcript's style and layout (58 recalcs, 37 ms in a 1000-turn run).
   const resized = () => {
     if (following) return;
-    last = measure();
+    lookDirty = true;
+    last = measure(true);
   };
   const resize = new view.ResizeObserver(resized);
   const mutations = new view.MutationObserver(kickSoon);
@@ -303,17 +541,24 @@ export function attachSeeThroughBlur(
     covered.delete(target);
   };
 
-  // One pass: every rect and style read first, then only the changed writes.
-  const measure = (): string => {
+  // Two-phase pass: every rect and style read first, then only the changed writes.
+  const measure = (readLook: boolean): string => {
     const rect = surface.getBoundingClientRect();
-    const style = view.getComputedStyle(surface);
-    const look = {
-      radius: Number.parseFloat(style.borderTopLeftRadius) || 0,
-      blur: backdropBlurRadius(style.backdropFilter),
-      refraction: refractionNamed(style.getPropertyValue("--glass-refract")),
-      opacity: Number.parseFloat(style.opacity),
-    };
-    if (!Number.isFinite(look.opacity)) look.opacity = 1;
+    let look = cachedLook;
+    if (readLook || !look) {
+      const style = view.getComputedStyle(surface);
+      let opacity = Number.parseFloat(style.opacity);
+      if (!Number.isFinite(opacity)) opacity = 1;
+      look = {
+        radius: Number.parseFloat(style.borderTopLeftRadius) || 0,
+        blur: backdropBlurRadius(style.backdropFilter),
+        refraction: refractionNamed(style.getPropertyValue("--glass-refract")),
+        opacity,
+      };
+      cachedLook = look;
+      syncInlineLookSnapshot();
+      lookDirty = false;
+    }
     // A faded-out or empty surface covers nothing; any other covers in full. One CSS hides with visibility (the Summary card
     // under Find) keeps its holes, so they are right the moment it shows again with no event to see
     // it; the same CSS switches its blocks' filters off meanwhile (owner, summary.css).
@@ -334,90 +579,118 @@ export function attachSeeThroughBlur(
       under.push({ target: child, box, hole, key });
     }
     let unblurrable = false;
-    if (shown && keepUnderlayOver)
+    if (shown && keepUnderlayOver) {
       for (const element of keepUnderlayOver(surface)) {
         watch(element, false);
         // Only a composer that paints: a parked chat's dock (PaneBody.tsx PARKED_DOCK_STYLE) stays
         // mounted under New Tab, hidden at the pane's foot, and a long suggestions list over it
         // dropped the App's glass for the opaque underlay (Lucas, 2026-12-01).
-        if (overlaps(rect, element.getBoundingClientRect()) && paints(element, view)) unblurrable = true;
+        if (!unblurrable && overlaps(rect, element.getBoundingClientRect()) && paints(element, view)) {
+          unblurrable = true;
+        }
       }
+    }
     const over = blurrable && !unblurrable;
     if (surface.hasAttribute(OVER_ATTRIBUTE) !== over) surface.toggleAttribute(OVER_ATTRIBUTE, over);
     if (surface.hasAttribute(KEEPS_UNDERLAY_ATTRIBUTE) !== unblurrable) {
       surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);
     }
     if (covered.size > 0) {
-      const keep = new Set(under.map((entry) => entry.target));
-      for (const target of covered.keys()) if (!keep.has(target)) release(target);
+      if (under.length === 0) {
+        for (const target of covered.keys()) release(target);
+      } else if (!(covered.size === 1 && under.length === 1 && covered.has(under[0]!.target))) {
+        const keep = new Set<HTMLElement>();
+        for (let i = 0; i < under.length; i++) keep.add(under[i]!.target);
+        for (const target of covered.keys()) if (!keep.has(target)) release(target);
+      }
     }
-    for (const { target, box, hole, key } of under) {
+    for (let i = 0; i < under.length; i++) {
+      const { target, box, hole, key } = under[i]!;
       let entry = covered.get(target);
       if (!entry) {
         const filter = createHoleFilter(doc, `cmux-see-through-blur-${++nextId}`);
         svg.append(filter);
-        entry = { filter, key: "" };
+        writeHoleFilter(filter, box, hole);
+        entry = { filter, key };
         covered.set(target, entry);
         let holes = holesOn.get(target);
         if (!holes) holesOn.set(target, (holes = new Map()));
         holes.set(self, { owner, filter: filter.id });
         writeHoles(target);
-      }
-      if (entry.key !== key) {
+      } else if (entry.key !== key) {
         writeHoleFilter(entry.filter, box, hole);
         entry.key = key;
       }
     }
+    if (under.length === 0) return `${shown}|${blurrable}|${unblurrable}|`;
+    if (under.length === 1) return `${shown}|${blurrable}|${unblurrable}|${under[0]!.key}`;
     return `${shown}|${blurrable}|${unblurrable}|${under.map((entry) => entry.key).join("|")}`;
   };
 
   const tick = () => {
     frame = 0;
-    const key = measure();
+    const key = measure(true);
     stable = key === last ? stable + 1 : 0;
     last = key;
     if (following && stable < STABLE_FRAMES) frame = view.requestAnimationFrame(tick);
     else following = false;
   };
   const kick = () => {
+    if (moveFrame) {
+      view.cancelAnimationFrame(moveFrame);
+      moveFrame = 0;
+    }
+    lookDirty = true;
     following = true;
     stable = 0;
     if (!frame) frame = view.requestAnimationFrame(tick);
   };
   /// The surface's inline style changed (a transform written in place, the rail's card reaching the
-  /// next row): one measure on the next frame finds it where it draws. A move animates through CSS,
-  /// whose transitionrun follows it (`kick`), and a size change is the ResizeObserver's. The loop
-  /// restarted on every row a sweep crossed, about every 40 ms, so it never stopped: every frame of
-  /// the sweep re-read the surface's rect and style and each covered element's rect (Leo,
-  /// 2026-11-04: "hover previews kinda lag across me hovering over the sidebar stuff").
+  /// next row): one measure right after the next frame paints finds it where it draws. A move
+  /// animates through CSS, whose transitionrun follows it (`kick`), and a size change is the
+  /// ResizeObserver's. The loop restarted on every row a sweep crossed, about every 40 ms, so it
+  /// never stopped: every frame of the sweep re-read the surface's rect and style and each covered
+  /// element's rect (Leo, 2026-11-04: "hover previews kinda lag across me hovering over the sidebar
+  /// stuff").
   ///
-  /// That one measure runs right after the frame renders, not in its animation callbacks: there it
-  /// read the surface before the frame's style and layout, after a streaming reply had dirtied the
-  /// transcript, and forced both. The card's moves are written in a frame's callbacks or its resize
-  /// notifications, so a task posted then runs after that frame's paint, when the reads cost nothing;
-  /// the hole lands in the next frame, as it did from the next frame's callbacks. Without
-  /// MessageChannel, in the next frame.
+  /// That one measure must wait for BeginMainFrame before posting its MessageChannel task: when the
+  /// transform is written in an input/React commit task (PreviewCard's hover sweep), posting
+  /// directly from the MutationObserver microtask ran `afterRender()` BEFORE the frame's style and
+  /// layout, forcing a full synchronous layout on every row move. Posting from the animation frame
+  /// callback runs the task immediately after that frame's paint commit, when style and layout are
+  /// clean and reads cost nothing; a single MessageChannel is reused across moves. Without
+  /// MessageChannel, falls back to the next animation frame.
   let posted = false;
   let attached = true;
+  let channel: MessageChannel | null = null;
   const afterRender = () => {
     posted = false;
-    if (!attached || frame) return;
-    last = measure();
+    if (!attached || frame || moveFrame) return;
+    last = measure(lookDirty);
+  };
+  const ensureChannel = (): MessageChannel | null => {
+    if (channel) return channel;
+    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+    if (typeof Channel !== "function") return null;
+    const next = new Channel();
+    next.port1.onmessage = afterRender;
+    channel = next;
+    return next;
   };
   const moved = () => {
-    if (frame || posted) return;
-    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
-    if (typeof Channel !== "function") {
+    if (syncInlineLookSnapshot()) lookDirty = true;
+    if (frame || moveFrame || posted) return;
+    const ch = ensureChannel();
+    if (!ch) {
       frame = view.requestAnimationFrame(tick);
       return;
     }
-    posted = true;
-    const channel = new Channel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      afterRender();
-    };
-    channel.port2.postMessage(null);
+    moveFrame = view.requestAnimationFrame(() => {
+      moveFrame = 0;
+      if (!attached || frame || posted) return;
+      posted = true;
+      ch.port2.postMessage(null);
+    });
   };
   const restyled = new view.MutationObserver(moved);
 
@@ -428,7 +701,7 @@ export function attachSeeThroughBlur(
   restyled.observe(surface, { attributes: true, attributeFilter: ["style"] });
   // A popup is placed by its parent's inline style instead (Base UI's positioner, rewritten on scroll).
   restyled.observe(parent, { attributes: true, attributeFilter: ["style"] });
-  measure();
+  last = measure(true);
   kick();
   surface.addEventListener("transitionrun", kick);
   // The loop may stop mid-fade (opacity is not in its key once shown): the fade's end measures again.
@@ -439,6 +712,14 @@ export function attachSeeThroughBlur(
     attached = false;
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;
+    if (moveFrame) view.cancelAnimationFrame(moveFrame);
+    moveFrame = 0;
+    if (channel) {
+      channel.port1.onmessage = null;
+      channel.port1.close();
+      channel.port2.close?.();
+      channel = null;
+    }
     resize.disconnect();
     mutations.disconnect();
     restyled.disconnect();
@@ -450,6 +731,46 @@ export function attachSeeThroughBlur(
     surface.removeAttribute(OVER_ATTRIBUTE);
     surface.removeAttribute(KEEPS_UNDERLAY_ATTRIBUTE);
     svg.remove();
+  };
+}
+
+/** Blurs, in place, what `surface` covers among `candidates` (its siblings by default) while it is
+ * attached and glass.css applies the blur on its document. Returns the detach. Does nothing (and
+ * returns a no-op) where the engine's backdrop already does it, and stays dormant with zero layout
+ * or observer work while inactive, activating immediately if `data-cmux-see-through` or related
+ * root attributes toggle. */
+export function attachSeeThroughBlur(
+  surface: HTMLElement,
+  candidates: CoveredCandidates = siblings,
+  { owner = "", keepUnderlayOver }: SeeThroughOptions = {},
+): () => void {
+  const doc = surface.ownerDocument;
+  const view = doc.defaultView;
+  if (!view || !surface.parentElement || !drawsBackdropOver(view) || !canFollow(view)) return () => {};
+  let stopActive: (() => void) | null = null;
+  let disposed = false;
+  const sync = () => {
+    if (disposed) return;
+    const active = seeThroughBlurApplies(doc, view, owner, watcher.reducedTransparency());
+    if (active) {
+      const parent = surface.parentElement;
+      if (!stopActive && surface.isConnected && parent) {
+        stopActive = activateSeeThroughBlur(surface, doc, view, parent, candidates, owner, keepUnderlayOver);
+      }
+    } else if (stopActive) {
+      stopActive();
+      stopActive = null;
+    }
+  };
+  const watcher = watchDocumentGlass(doc, view, sync);
+  sync();
+  return () => {
+    disposed = true;
+    watcher.stop();
+    if (stopActive) {
+      stopActive();
+      stopActive = null;
+    }
   };
 }
 

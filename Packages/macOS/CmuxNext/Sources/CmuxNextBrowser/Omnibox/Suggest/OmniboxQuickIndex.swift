@@ -66,67 +66,68 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
         let brevity: Double
         /// `usage + brevity`: the part of the score fixed at index time.
         let fixed: Double
+        let hostASCII: Bool
+        let urlASCII: Bool
+        let titleASCII: Bool
 
         init(_ row: OmniboxHistoryRow) {
-            let display = BrowserURLDisplay.displayText(for: row.url)
-            let url = display.lowercased()
-            let bare = url.hasPrefix("http://") ? String(url.dropFirst(7)) : url
-            var host = row.url.host(percentEncoded: false)?.lowercased() ?? ""
-            if host.hasPrefix("www.") { host.removeFirst(4) }
-            let title = row.title?.lowercased() ?? ""
-            var seen = Set<String>()
+            let display: String
+            let host: String
+            let fastASCII: Bool
+            if let fast = BrowserURLDisplay.fastHTTPDisplayAndHost(row.url) {
+                (display, host) = fast
+                fastASCII = true
+            } else {
+                display = BrowserURLDisplay.displayText(for: row.url)
+                var h = OmniboxText.fastLowercased(row.url.host(percentEncoded: false) ?? "")
+                if h.hasPrefix("www.") { h.removeFirst(4) }
+                host = h
+                fastASCII = false
+            }
+            let url = OmniboxText.fastLowercased(display)
+            let urlASCII = fastASCII || OmniboxText.isSafeASCII(url)
+            let isHTTP = OmniboxText.fastHasPrefix(url, "http://", hayASCII: urlASCII, needleASCII: true)
+            let bare = isHTTP ? String(url.dropFirst(7)) : url
+            let title = row.title.map(OmniboxText.fastLowercased) ?? ""
             let usage = OmniboxQuickScore.usage(visitCount: row.visitCount, typedCount: row.typedCount)
-            let brevity = OmniboxQuickScore.brevity(urlLength: url.count)
+            let brevity = OmniboxQuickScore.brevity(urlLength: urlASCII ? url.utf8.count : url.count)
             self.row = row
             self.display = display
             self.url = url
             self.bare = bare
             // `BrowserHistoryRanker.dedupeKey`, without a second display pass.
-            key = bare.hasSuffix("/") ? String(bare.dropLast()) : bare
+            key = (urlASCII ? bare.utf8.last == 0x2F : bare.hasSuffix("/")) ? String(bare.dropLast()) : bare
             self.host = host
             titleSpaced = " " + title
             let urlWords = OmniboxText.words(bare)
             let titleWords = OmniboxText.words(title)
-            words = (urlWords + titleWords).filter { seen.insert($0).inserted }
+            var seen = Set<String>(minimumCapacity: urlWords.count + titleWords.count)
+            var uniqueWords: [String] = []
+            uniqueWords.reserveCapacity(urlWords.count + titleWords.count)
+            for w in urlWords where seen.insert(w).inserted { uniqueWords.append(w) }
+            for w in titleWords where seen.insert(w).inserted { uniqueWords.append(w) }
+            words = uniqueWords
             self.titleWords = titleWords
-            urlWord = OmniboxText.words(url).first
-            let lead = OmniboxText.words(host).first
+            urlWord = isHTTP ? OmniboxText.firstWord(url) : urlWords.first
+            let lead = OmniboxText.firstWord(host)
             hostWord = lead
             anyWordLeads = !host.isEmpty && !(lead.map { seen.contains($0) } ?? false)
             self.usage = usage
             self.brevity = brevity
             fixed = usage + brevity
+            hostASCII = fastASCII || OmniboxText.isSafeASCII(host)
+            self.urlASCII = urlASCII
+            titleASCII = OmniboxText.isSafeASCII(titleSpaced)
         }
 
         /// Whether a host-prefix match may reach this row through `word`.
         func leads(_ word: String) -> Bool { anyWordLeads || word == hostWord }
 
         /// Whether a host-prefix match may reach this row through a word starting with `prefix`.
-        func leadsPrefix(_ prefix: String) -> Bool { anyWordLeads || (hostWord?.hasPrefix(prefix) ?? false) }
-
-        /// The best first-token match term through a word starting with
-        /// `prefix`: 600 when it may start the host, 450 the URL, 300 a title
-        /// word, else 150 (a substring).
-        func cap(_ prefix: String) -> Double {
-            if leadsPrefix(prefix) { return OmniboxQuickScore.hostPrefix }
-            if urlWord?.hasPrefix(prefix) == true { return OmniboxQuickScore.urlPrefix }
-            if titleWords.contains(where: { $0.hasPrefix(prefix) }) { return OmniboxQuickScore.titleWord }
-            return OmniboxQuickScore.substring
-        }
-
-        /// The prefixes of its words up to `OmniboxQuickIndex.shortLength` characters (`shortLists` keys).
-        var shortPrefixes: Set<String> {
-            var result: Set<String> = []
-            result.reserveCapacity(words.count * OmniboxQuickIndex.shortLength)
-            for word in words {
-                var end = word.startIndex
-                for _ in 0..<OmniboxQuickIndex.shortLength {
-                    guard end < word.endIndex else { break }
-                    end = word.index(after: end)
-                    result.insert(String(word[..<end]))
-                }
-            }
-            return result
+        func leadsPrefix(_ prefix: String, prefixASCII: Bool = false) -> Bool {
+            if anyWordLeads { return true }
+            guard let hostWord else { return false }
+            return OmniboxText.fastHasPrefixUnknownHay(hostWord, prefix, needleASCII: prefixASCII)
         }
     }
 
@@ -182,37 +183,54 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
     /// Replaces every entry. Over `cap`, the rows with the lowest usage and
     /// recency stay out.
     public mutating func reset(_ rows: [OmniboxHistoryRow], now: Date) {
-        var unique: [String: Entry] = [:]
+        var unique = Dictionary<String, Entry>(minimumCapacity: min(rows.count, cap))
         for row in rows where admits(row, now: now) {
             let entry = Self.entry(row)
             if let existing = unique[entry.key], existing.row.lastVisit >= row.lastVisit { continue }
             unique[entry.key] = entry
         }
-        var kept = Array(unique.values)
-        if kept.count > cap {
-            kept.sort { Self.retention($0, now: now) > Self.retention($1, now: now) }
-            kept.removeLast(kept.count - cap)
+        var kept: [Entry]
+        if unique.count > cap {
+            var ranked = unique.values.map { ($0, Self.retention($0, now: now)) }
+            ranked.sort { $0.1 > $1.1 }
+            kept = ranked.prefix(cap).map(\.0)
+        } else {
+            kept = Array(unique.values)
         }
         entries = kept.map { Optional($0) }
         fixed = kept.map(\.fixed)
         freeIDs = []
-        ids = [:]
-        var pairs: [(word: String, id: Int32, startsHost: Bool)] = []
+        ids = Dictionary(minimumCapacity: kept.count)
+        var pairs: [(word: String, id: Int32, startsHost: Bool, rank: Double)] = []
+        pairs.reserveCapacity(kept.count * 6)
         for (index, entry) in kept.enumerated() {
-            ids[entry.key] = Int32(index)
-            pairs += entry.words.map { ($0, Int32(index), entry.leads($0)) }
+            let id = Int32(index)
+            ids[entry.key] = id
+            for word in entry.words {
+                let starts = entry.leads(word)
+                pairs.append((word, id, starts, entry.fixed + (starts ? OmniboxQuickScore.hostPrefix : 0)))
+            }
         }
-        pairs.sort { $0.word != $1.word ? $0.word < $1.word : $0.id < $1.id }
+        pairs.sort {
+            let cmp = OmniboxText.fastCompare($0.word, $1.word)
+            if cmp != 0 { return cmp < 0 }
+            return $0.rank != $1.rank ? $0.rank > $1.rank : $0.id < $1.id
+        }
         words = pairs.map(\.word)
         wordEntries = pairs.map(\.id)
         wordStartsHost = pairs.map(\.startsHost)
         var lists: [String: [ShortItem]] = [:]
+        var prefixCaps: [String: Double] = [:]
+        prefixCaps.reserveCapacity(32)
         for (index, entry) in kept.enumerated() {
-            for prefix in entry.shortPrefixes {
-                lists[prefix, default: []].append(ShortItem(id: Int32(index), key: entry.fixed + entry.cap(prefix)))
+            let id = Int32(index)
+            entry.shortPrefixCaps(into: &prefixCaps)
+            for (prefix, cap) in prefixCaps {
+                lists[prefix, default: []].append(ShortItem(id: id, key: entry.fixed + cap))
             }
         }
-        shortLists = lists.mapValues { $0.sorted { $0.precedes($1) } }
+        for idx in lists.indices { lists.values[idx].sort { $0.precedes($1) } }
+        shortLists = lists
     }
 
     /// Adds or replaces one URL; a row that is no longer admitted leaves.
@@ -304,8 +322,10 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
                 wordStartsHost.insert(entry.leads(word), at: index)
             }
         }
-        for prefix in entry.shortPrefixes {
-            Self.insert(ShortItem(id: id, key: entry.fixed + entry.cap(prefix)), into: &shortLists[prefix, default: []])
+        var prefixCaps: [String: Double] = [:]
+        entry.shortPrefixCaps(into: &prefixCaps)
+        for (prefix, cap) in prefixCaps {
+            Self.insert(ShortItem(id: id, key: entry.fixed + cap), into: &shortLists[prefix, default: []])
         }
     }
 
@@ -350,35 +370,13 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
                 }
             }
         }
-        for prefix in entry.shortPrefixes {
+        var prefixCaps: [String: Double] = [:]
+        entry.shortPrefixCaps(into: &prefixCaps)
+        for (prefix, cap) in prefixCaps {
             guard let index = shortLists.index(forKey: prefix) else { continue }
-            if Self.remove(id: id, key: entry.fixed + entry.cap(prefix), from: &shortLists.values[index]) {
+            if Self.remove(id: id, key: entry.fixed + cap, from: &shortLists.values[index]) {
                 shortLists.remove(at: index)
             }
         }
-    }
-
-    // MARK: Lookup
-
-    /// The first index whose word is not below `word`.
-    func lowerBound(_ word: String) -> Int {
-        var low = 0, high = words.count
-        while low < high {
-            let middle = (low + high) / 2
-            if words[middle] < word { low = middle + 1 } else { high = middle }
-        }
-        return low
-    }
-
-    /// The pairs whose word starts with `prefix`: words below the prefix come
-    /// first, then every word with the prefix, then the rest.
-    func prefixRange(_ prefix: String) -> Range<Int> {
-        let start = lowerBound(prefix)
-        var low = start, high = words.count
-        while low < high {
-            let middle = (low + high) / 2
-            if words[middle].hasPrefix(prefix) { low = middle + 1 } else { high = middle }
-        }
-        return start..<low
     }
 }

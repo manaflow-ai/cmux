@@ -15,6 +15,7 @@
 //! history starts over from that file as `before` (`History::restart`), so
 //! `off`, `undo` and `redo` never put back an older look over theirs.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use cmux_config::theme_file;
@@ -170,7 +171,7 @@ impl Store {
     /// pack's folder name.
     pub fn resolve(&self, spec: &str) -> PathBuf {
         let path = PathBuf::from(spec);
-        if path.join(load::MANIFEST).exists() || spec.contains('/') || spec.starts_with('.') {
+        if spec.contains('/') || spec.starts_with('.') || path.join(load::MANIFEST).exists() {
             return path;
         }
         self.folder().join(spec)
@@ -189,8 +190,8 @@ impl Store {
         let dir = std::path::absolute(dir)?;
         let dir = dir.as_path();
         let _lock = self.lock()?;
-        let previous = self.baseline();
-        let mut history = previous.clone();
+        let mut history = self.baseline();
+        let previous = self.pick.is_some().then(|| history.clone());
         let edits = match history.current() {
             Some(current) if live && current.dir == dir => current.edits.clone(),
             _ => Map::new(),
@@ -217,8 +218,8 @@ impl Store {
         context: &Context<'_>,
     ) -> Result<(Pack, Step), StoreError> {
         let _lock = self.lock()?;
-        let previous = self.baseline();
-        let mut history = previous.clone();
+        let mut history = self.baseline();
+        let previous = self.pick.is_some().then(|| history.clone());
         let current = history
             .current()
             .filter(|current| !current.is_off())
@@ -238,7 +239,12 @@ impl Store {
             edits.insert(dotted.clone(), value.clone());
         }
         let pack = load::load(&current.dir, &edits, context)?;
-        let set = |name: &str| flat.iter().any(|(dotted, _)| dotted == name);
+        let flat_set: Option<HashSet<&str>> =
+            (flat.len() > 8).then(|| flat.iter().map(|(dotted, _)| dotted.as_str()).collect());
+        let set = |name: &str| match &flat_set {
+            Some(s) => s.contains(name),
+            None => flat.iter().any(|(dotted, _)| dotted == name),
+        };
         let refused: Vec<PackDiagnostic> = pack
             .diagnostics
             .iter()
@@ -286,8 +292,8 @@ impl Store {
         none: StoreError,
     ) -> Result<Step, StoreError> {
         let _lock = self.lock()?;
-        let previous = self.baseline();
-        let mut history = previous.clone();
+        let mut history = self.baseline();
+        let previous = self.pick.is_some().then(|| history.clone());
         let step = motion(&mut history).ok_or(none)?;
         self.commit(previous, history, &step)?;
         Ok(step)
@@ -299,20 +305,24 @@ impl Store {
     /// knowing only the file it wrote, so that file is still bounded.
     fn commit(
         &self,
-        mut previous: History,
+        mut previous: Option<History>,
         mut history: History,
         step: &Step,
     ) -> Result<(), StoreError> {
         self.write_step(step)?;
         if let Step::Apply { theme, .. } = step {
             remember(&mut history.written, theme);
-            remember(&mut previous.written, theme);
+            if let Some(prev) = &mut previous {
+                remember(&mut prev.written, theme);
+            }
         }
         if let Some(pick) = &self.pick
             && let Err(status) = pick(self.in_use.as_deref(), step)
         {
-            self.prune(&mut previous);
-            previous.write(&self.history_path())?;
+            if let Some(mut prev) = previous {
+                self.prune(&mut prev);
+                prev.write(&self.history_path())?;
+            }
             return Err(StoreError::NotPicked(status));
         }
         self.prune(&mut history);
@@ -336,15 +346,23 @@ impl Store {
     /// its name; the file the setting picks now (`keeping`), `before` and
     /// any kept generation's file are always kept.
     fn prune(&self, history: &mut History) {
-        let keep = |name: &str| {
-            history.generations.iter().any(|g| g.theme == name)
-                || history.before.as_deref() == Some(name)
-                || self.in_use.as_deref() == Some(name)
-        };
         let mut excess = history.written.len().saturating_sub(MAXIMUM_WRITTEN);
+        if excess == 0 {
+            return;
+        }
+        let mut protected: HashSet<&str> = HashSet::with_capacity(history.generations.len() + 2);
+        for g in &history.generations {
+            protected.insert(g.theme.as_str());
+        }
+        if let Some(before) = history.before.as_deref() {
+            protected.insert(before);
+        }
+        if let Some(in_use) = self.in_use.as_deref() {
+            protected.insert(in_use);
+        }
         let mut still = Vec::with_capacity(history.written.len());
         for name in std::mem::take(&mut history.written) {
-            if excess == 0 || keep(&name) {
+            if excess == 0 || protected.contains(name.as_str()) {
                 still.push(name);
                 continue;
             }
@@ -362,13 +380,9 @@ impl Store {
 }
 
 fn generation(pack: &Pack, edits: Map<String, Value>) -> Generation {
-    Generation {
-        pack: pack.id.clone(),
-        dir: pack.dir.clone(),
-        theme: generation_name(pack),
-        text: pack.theme_text(),
-        edits,
-    }
+    let text = pack.theme_text();
+    let theme = generation_name(pack, &text);
+    Generation { pack: pack.id.clone(), dir: pack.dir.clone(), theme, text, edits }
 }
 
 /// Lists `theme` as written, most recent last (a rewrite moves it there).
@@ -383,8 +397,8 @@ fn remember(written: &mut Vec<String>, theme: &str) {
 /// history then brings back the look it had, not a later edit of it, for
 /// any of the `MAXIMUM_WRITTEN` most recently written files (`prune`
 /// removes only older ones, and never the one in use).
-fn generation_name(pack: &Pack) -> String {
-    let hash = pack.theme_text().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+fn generation_name(pack: &Pack, text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
     format!("{}-{:012x}", pack.theme_name(), hash & 0xffff_ffff_ffff)

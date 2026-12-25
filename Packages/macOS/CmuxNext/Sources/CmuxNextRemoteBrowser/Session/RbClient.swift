@@ -1,4 +1,5 @@
 import CCmuxRdFFI
+import CmuxNextCompat
 import CmuxNextRemoteView
 import Foundation
 
@@ -40,7 +41,7 @@ public nonisolated final class RbClient {
     /// Applies one input and returns its outcome. A refused input
     /// (`outcome.reject`) leaves the state unchanged.
     public func apply(_ input: RbClientInput) throws(RbClientError) -> RbClientOutcome {
-        guard let json = try? JSONEncoder().encode(input.json) else { throw .invalid }
+        guard let json = try? JSONCoders.encode(input.json) else { throw .invalid }
         var outcome: UnsafePointer<UInt8>?
         var length = 0
         let code = json.withUnsafeBytes { raw in

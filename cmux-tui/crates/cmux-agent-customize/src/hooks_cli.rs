@@ -91,7 +91,7 @@ pub fn run(args: &[String]) -> anyhow::Result<Value> {
 
 struct Options {
     pairs: Vec<(String, Option<String>)>,
-    positionals: Vec<String>,
+    positionals: std::collections::VecDeque<String>,
 }
 
 const FLAGS: &[&str] = &["--allow-cmux"];
@@ -99,7 +99,7 @@ const FLAGS: &[&str] = &["--allow-cmux"];
 impl Options {
     fn parse(args: &[String]) -> anyhow::Result<Self> {
         let mut pairs = Vec::new();
-        let mut positionals = Vec::new();
+        let mut positionals = std::collections::VecDeque::new();
         let mut iter = args.iter();
         while let Some(arg) = iter.next() {
             if let Some((name, value)) =
@@ -112,7 +112,7 @@ impl Options {
                 let value = iter.next().with_context(|| format!("{arg} needs a value"))?;
                 pairs.push((arg.clone(), Some(value.clone())));
             } else {
-                positionals.push(arg.clone());
+                positionals.push_back(arg.clone());
             }
         }
         Ok(Self { pairs, positionals })
@@ -134,17 +134,17 @@ impl Options {
     }
 
     fn positional(&mut self) -> anyhow::Result<String> {
-        if self.positionals.is_empty() {
+        let Some(value) = self.positionals.pop_front() else {
             bail!("this action needs a hook ID (from `cmux agent-config hooks list`)");
-        }
-        Ok(self.positionals.remove(0))
+        };
+        Ok(value)
     }
 
     fn finish(self) -> anyhow::Result<()> {
         if let Some((name, _)) = self.pairs.first() {
             bail!("unknown option {name}");
         }
-        if let Some(extra) = self.positionals.first() {
+        if let Some(extra) = self.positionals.front() {
             bail!("unexpected argument {extra:?}");
         }
         Ok(())

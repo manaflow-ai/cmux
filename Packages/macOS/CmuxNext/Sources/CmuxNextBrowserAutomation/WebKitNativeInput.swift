@@ -1,3 +1,4 @@
+import CmuxNextBrowserCore
 public import AppKit
 public import WebKit
 

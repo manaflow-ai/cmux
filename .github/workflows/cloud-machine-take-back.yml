@@ -5,8 +5,10 @@ name: Cloud machine take back
 #   gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux --ref feat-cmux-next -f revoke=BAD -f to=GOOD
 #   gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux --ref feat-cmux-next -f lift=true
 #
+#   gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux --ref feat-cmux-next -f ahead=COMMIT -f reason=WHY
+#
 # The first puts BAD on the machine channel's `revoked` list, names GOOD for the machines on it and holds the channel
-# there; the second ends the hold (scripts/cmux-next/cloud-machine-revoke.py; docs/cloud-guest-upgrades.md, "Runbook:
+# there; the second ends the hold; the third puts a build ahead of the one still on its way to the customers (scripts/cmux-next/cloud-machine-revoke.py; docs/cloud-guest-upgrades.md, "Runbook:
 # stop or take back a build"). Its own file, so it runs while the ring gate (cloud-machine-rollout-step.yml) is off.
 on:
   workflow_dispatch:
@@ -23,6 +25,14 @@ on:
         description: End the hold a revoke left; new builds move the channel again
         type: boolean
         default: false
+      ahead:
+        description: "Put this build on the channel now, without waiting for the one before it (a full commit)"
+        type: string
+        default: ""
+      reason:
+        description: "With ahead: why"
+        type: string
+        default: ""
       dry_run:
         description: Print the file, publish nothing
         type: boolean
@@ -81,6 +91,10 @@ jobs:
           REVOKE: ${{ inputs.revoke }}
           REVOKE_TO: ${{ inputs.to }}
           LIFT: ${{ inputs.lift }}
+          AHEAD: ${{ inputs.ahead }}
+          REASON: ${{ inputs.reason }}
+          FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
+          INTERNAL_FIRST_PCT: ${{ vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -91,6 +105,10 @@ jobs:
           common=(--current "$dir/current.json" --keys "$keys" --out "$dir/payload.json")
           if [[ "$LIFT" == true ]]; then
             python3 scripts/cmux-next/cloud-machine-revoke.py lift "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ -n "$AHEAD" ]]; then
+            python3 scripts/cmux-next/cloud-machine-revoke.py ahead "${common[@]}" --to "$AHEAD" --reason "$REASON" \
+              --first-pct "${FIRST_PCT:-0}" --internal-pct "${INTERNAL_FIRST_PCT:-10}" --work "$dir/builds" |
+              tee -a "$GITHUB_STEP_SUMMARY"
           else
             curl -fsS --retry 3 --max-time 60 -o "$dir/proven.json" "$files/cloud-machine-proven.json?take=$GITHUB_RUN_ID"
             read -r -a bad <<< "$REVOKE"
