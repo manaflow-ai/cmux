@@ -24,6 +24,7 @@ use std::thread::JoinHandle;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::agent_session_attach::agent_session_link::AcpmuxLink;
 use super::{MessageWriter, Response, send_response};
 use crate::mux::Mux;
 
@@ -329,6 +330,18 @@ fn answer_off_thread(
             Err(crate::apps::ApiError::new("operation.failed", error.to_string())),
         ),
     }
+}
+
+/// The Cloud op whose machine leaves acpmux's machine list ([`tell_cloud_deleted`]).
+const CLOUD_MACHINE_DELETE: &str = "cloud.machine.delete";
+
+/// Tells this machine's acpmux, on `socket`, that a Cloud machine was deleted, so its machine
+/// list drops it now. One that is not running, or too old to know, drops it by itself later.
+fn tell_cloud_deleted(socket: &std::path::Path) -> bool {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+    let Ok(link) = AcpmuxLink::connect(socket, |_| {}) else { return false };
+    link.call("initialize", json!({"protocolVersion": 1}), TIMEOUT).is_ok()
+        && link.call("_acpmux/peer_remove", json!({"cloudDeleted": true}), TIMEOUT).is_ok()
 }
 
 fn spawn_off_startup(job: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
@@ -673,6 +686,8 @@ pub(super) fn try_handle(
         }
         Command::Run { app, op, args, idempotency_key, gesture } => {
             let writer = writer.clone();
+            let deletes = op == CLOUD_MACHINE_DELETE;
+            let acpmux = mux.control_clients().agent_sessions.socket().filter(|_| deletes);
             supervisor.run(
                 crate::apps::RunRequest {
                     app,
@@ -687,7 +702,15 @@ pub(super) fn try_handle(
                     }),
                 },
                 Box::new(move |result| {
+                    let done = result.is_ok();
                     reply(&writer, id, result);
+                    if let Some(socket) = acpmux.filter(|_| done) {
+                        // The delete is answered: a thread that cannot start leaves the machine
+                        // to acpmux's next read of the hub.
+                        let _ = std::thread::Builder::new()
+                            .name("cmux-cloud-deleted".into())
+                            .spawn(move || tell_cloud_deleted(&socket));
+                    }
                 }),
             );
             return Some(true);

@@ -1026,6 +1026,21 @@ impl Hub {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).away.hosts()
     }
 
+    /// A Cloud machine was deleted from this computer: the hub's lists are read now, not at the
+    /// next heartbeat, so it leaves at once. Again a little later, as the platform takes the
+    /// machine off the hub just after it answers the delete.
+    pub(crate) fn cloud_machine_deleted(self: &Arc<Self>) {
+        let hub = self.clone();
+        self.scope.spawn_until_cancelled("cloud-machine-deleted", async move {
+            for wait_ms in [0, 1_000, 3_000] {
+                tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                if !hub.list_on_mesh_now(std::time::Duration::from_secs(2)).await {
+                    return;
+                }
+            }
+        });
+    }
+
     /// Takes sleeping machine `host` and its chats out of the lists, until the hub lists it again
     /// (`host rm`): whether it was one.
     pub(super) fn forget_away_machine(&self, host: &str) -> bool {

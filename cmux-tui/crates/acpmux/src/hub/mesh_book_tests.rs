@@ -1430,6 +1430,22 @@ async fn a_machine_in_neither_list_is_gone_at_once() {
     assert_eq!(read(&[]), ["signed-in-mac"]);
 }
 
+/// A Cloud machine deleted here leaves at once: the hub's lists are read then, and twice more
+/// within seconds, not at the next heartbeat.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_cloud_machine_deleted_here_has_the_hub_read_at_once() {
+    let hub = hub();
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    assert_eq!(beat.covers(), 0);
+    hub.cloud_machine_deleted();
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    assert_eq!(beat.covers(), 1, "at once");
+    tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+    assert_eq!(beat.covers(), 3, "and not for ever");
+}
+
 /// A hub that does not say who sleeps: a Cloud machine leaves when it falls silent, as one deleted
 /// would, and a person's own computer stays as offline.
 #[tokio::test]

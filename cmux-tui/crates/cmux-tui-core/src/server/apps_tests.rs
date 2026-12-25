@@ -411,3 +411,32 @@ fn the_app_supervisor_starts_off_the_daemon_startup_path() {
     let mux = Mux::new_for_test("apps-start-off-path", SurfaceOptions::default());
     start_apps_when_ready(&mux);
 }
+
+/// A deleted Cloud machine leaves the machine list now: this machine's acpmux is told. One that is
+/// not running is no error, and no other op tells it.
+#[test]
+fn a_deleted_cloud_machine_is_told_to_acpmux() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    assert!(!tell_cloud_deleted(&socket), "nothing listens");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let acpmux = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut asked = Vec::new();
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let request: Value = serde_json::from_str(&line).unwrap();
+            asked.push((request["method"].clone(), request["params"].clone()));
+            let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": {}});
+            writeln!(writer, "{reply}").unwrap();
+            if asked.len() == 2 {
+                break;
+            }
+        }
+        asked
+    });
+    assert!(tell_cloud_deleted(&socket));
+    let asked = acpmux.join().unwrap();
+    assert_eq!(asked[1], (json!("_acpmux/peer_remove"), json!({"cloudDeleted": true})));
+}
