@@ -210,6 +210,11 @@ gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux \
   --ref feat-cmux-next -f revoke=BAD -f to=GOOD    # -f dry_run=true prints the file only
 ```
 
+- Name every build with the fault, not only the channel's:
+  `-f revoke="BAD1 BAD2"`. Machine images roll on by themselves, so new
+  machines may already run a newer build with the same fault, and a build that
+  is not listed stays. The run's last step names the newer images' builds the
+  list leaves out.
 - A machine on BAD goes to GOOD at its next check, whatever the shares and
   even when GOOD is older. If it still holds GOOD, it downloads nothing.
 - Allow 30 minutes and more. While a turn runs a machine looks about every

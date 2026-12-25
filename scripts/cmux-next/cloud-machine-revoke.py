@@ -25,6 +25,8 @@ left out: it is often the same bytes in good builds.
 Run by .github/workflows/cloud-machine-take-back.yml; docs/cloud-guest-upgrades.md.
 """
 import argparse
+import concurrent.futures
+import glob
 import hashlib
 import json
 import os
@@ -173,6 +175,44 @@ def revoke(args):
           f"{len(listed)} entries on the list; held until lift")
 
 
+def images(args):
+    """The builds machine images brought that are newer than the one a take-back names and not on its list. A machine
+    from such an image keeps its build: a take-back moves only the machines of the builds it lists."""
+    with open(args.payload, encoding="utf-8") as f:
+        payload = json.load(f)
+    os.makedirs(args.work, exist_ok=True)
+    release = release_of(payload["commit"], args)
+    if release is None:
+        fail(f"{payload['commit'][:12]} has no signed release file, so newer images cannot be told from older ones")
+    good_at, listed, shipped = release["committed_at"], set(payload["revoked"]), set()
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(good_at))  # an image is rolled after its build's commit
+    for path in glob.glob(os.path.join(args.rolls, "*.json")):
+        with open(path, encoding="utf-8") as f:
+            roll = json.load(f)
+        if (roll.get("promotion") or {}).get("result") == "pushed" and roll.get("recorded_at", "") >= since \
+                and COMMIT.fullmatch(roll.get("cmux_tui") or ""):
+            shipped.add(roll["cmux_tui"])
+
+    def committed_at(commit):
+        try:
+            value = release_of(commit, args)
+        except SystemExit:  # one unreadable file must not hide the others
+            value = None
+        return value["committed_at"] if value else None
+    left = sorted(shipped - listed)
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        times = dict(zip(left, pool.map(committed_at, left)))
+    newer = sorted((c for c in left if times[c] is None or times[c] > good_at), key=lambda c: (times[c] or 0, c))
+    if not newer:
+        print(f"every machine image newer than {payload['commit'][:12]} is on the list")
+        return
+    print(f"NOT on the list: {len(newer)} newer builds that machine images brought. Machines on them stay where they "
+          f"are. If they have the fault too, run this again with them, oldest first:\n\n    -f revoke=\"{' '.join(newer)}\"")
+    unread = [c[:12] for c in newer if times[c] is None]
+    if unread:
+        print(f"\nNo readable release file, so maybe not newer: {', '.join(unread)}")
+
+
 def ahead(args):
     """A published build put on the channel now, past the one that is still on its way to the customers
     (web-ota-pointer.py waits_for). It starts at the first shares like any other build."""
@@ -224,6 +264,12 @@ def main(argv):
             c.add_argument("--first-pct", type=int, default=0)
             c.add_argument("--internal-pct", type=int, default=10)
             c.add_argument("--work", required=True, help="a scratch directory for downloads")
+    c = sub.add_parser("images")
+    c.set_defaults(run=images)
+    c.add_argument("--payload", required=True, help="the file `revoke` wrote")
+    c.add_argument("--rolls", required=True, help="the rolls/ directory of the cloud-image-rolls branch")
+    c.add_argument("--keys", required=True)
+    c.add_argument("--work", required=True, help="a scratch directory for downloads")
     args = p.parse_args(argv[1:])
     args.run(args)
 
