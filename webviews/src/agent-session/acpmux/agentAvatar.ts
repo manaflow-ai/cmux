@@ -12,6 +12,8 @@ import { useTranscriptReadOnly } from "./conversation/readOnly";
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 let call: Call = postNative;
 
+/// Bound retained base64 data URLs across long multi-session runs while keeping drawn sessions pinned.
+export const MAX_AVATARS = 256;
 /// Each session's avatar: a data URL, or null for none.
 const avatars = new Map<string, string | null>();
 const pending = new Map<string, Promise<string | null>>();
@@ -28,6 +30,18 @@ export function setAgentAvatarHost(next: Call | undefined): void {
   pending.clear();
   changes.clear();
   drawn.clear();
+}
+
+function rememberAvatar(sessionId: string, value: string | null): void {
+  avatars.delete(sessionId);
+  avatars.set(sessionId, value);
+  if (avatars.size <= MAX_AVATARS) return;
+  for (const key of avatars.keys()) {
+    if (avatars.size <= MAX_AVATARS) break;
+    if (key === sessionId || drawn.has(key) || pending.has(key)) continue;
+    avatars.delete(key);
+    changes.delete(key);
+  }
 }
 
 /// Tells every card and chip that an answer changed.
@@ -68,7 +82,7 @@ export function loadAgentAvatar(sessionId: string): Promise<string | null> {
       (reply) => {
         if ((changes.get(sessionId) ?? 0) !== asked) return avatars.get(sessionId) ?? null;
         const value = src(reply);
-        avatars.set(sessionId, value);
+        rememberAvatar(sessionId, value);
         notify();
         return value;
       },

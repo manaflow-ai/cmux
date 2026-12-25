@@ -15,6 +15,7 @@ let call: Call = postNative;
 /// What the page draws for a Chief: its name, and its picture or its text avatar.
 export type ChiefFace = { name?: string; src?: string; text?: string };
 
+export const MAX_CHIEF_FACES = 128;
 const faces = new Map<string, ChiefFace>();
 const pending = new Map<string, Promise<ChiefFace | undefined>>();
 const listeners = new Set<() => void>();
@@ -56,7 +57,9 @@ export function loadChiefFace(chief: string): Promise<ChiefFace | undefined> {
         // An empty answer (Home not read yet, a Chief this Mac does not know) is not kept: the next
         // line that draws the Chief asks again.
         if (Object.keys(value).length === 0) return undefined;
+        faces.delete(chief);
         faces.set(chief, value);
+        while (faces.size > MAX_CHIEF_FACES) faces.delete(faces.keys().next().value!);
         for (const listener of listeners) listener();
         return value;
       },
