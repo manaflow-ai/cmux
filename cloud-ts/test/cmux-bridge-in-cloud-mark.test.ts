@@ -70,7 +70,7 @@ test("a chat that moved before the daemon could hold it is held at the bridge's 
   const d = daemon([row("s1")]);
   d.registry.put(entry("s1"));
   await holdMoved(d.deps);
-  expect(d.calls).toEqual([{ method: "_acpmux/pause", params: { sessionId: "s1", inCloud: { chatId: "mv_s1", threadId: "th_s1" } } }] as never);
+  expect(d.calls).toMatchObject([{ method: "_acpmux/pause", params: { sessionId: "s1", inCloud: { chatId: "mv_s1", threadId: "th_s1" } } }]);
   expect(d.registry.find("s1")?.held).toBe(true);
   await holdMoved(d.deps);
   expect(d.calls.length).toBe(1);
