@@ -58,6 +58,7 @@ public final class BrowserEntry {
 
 extension BrowserEntry: BrowserLiveTabEntry {
     public var egressChromeState: any BrowserEgressChromeState { state }
+    public var renderChromeView: NSView? { chrome }
 }
 
 extension BrowserChromeTabState: BrowserEgressChromeState {}

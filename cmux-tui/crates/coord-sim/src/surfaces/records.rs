@@ -98,7 +98,7 @@ struct Writer<'a> {
     seq: u64,
     in_turn: u64,
     turns: u64,
-    open_calls: Vec<String>,
+    open_calls: std::collections::VecDeque<String>,
     calls: u64,
     tool_kinds: Vec<(String, u64)>,
 }
@@ -170,9 +170,9 @@ impl<'a> Writer<'a> {
                 let tk = self.tool_kinds.get(self.rng.weighted(&weights)).map(|(k, _)| k.clone());
                 let tail = self.text(bytes.saturating_sub(300).min(4000));
                 let command = format!("cmux-gh status pr {} {}", self.calls, tail);
-                self.open_calls.push(call.clone());
+                self.open_calls.push_back(call.clone());
                 if self.open_calls.len() > 8 {
-                    self.open_calls.remove(0);
+                    self.open_calls.pop_front();
                 }
                 Some(Self::update(json!({
                     "sessionUpdate": "tool_call", "toolCallId": call, "title": format!("cmux-gh status pr {}", self.calls),
@@ -180,7 +180,7 @@ impl<'a> Writer<'a> {
                 })))
             }
             ("in", "tool_call_update") => {
-                let call = match self.open_calls.last() {
+                let call = match self.open_calls.back() {
                     Some(c) => c.clone(),
                     None => {
                         self.calls += 1;
@@ -246,7 +246,7 @@ pub fn chats(shape: &Shape, plan: &Plan) -> Vec<Chat> {
                 seq: 0,
                 in_turn: 0,
                 turns: 0,
-                open_calls: vec![],
+                open_calls: std::collections::VecDeque::new(),
                 calls: 0,
                 tool_kinds: tool_kinds.clone(),
             };

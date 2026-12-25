@@ -165,31 +165,51 @@ pub(crate) enum Head<'a> {
 
 impl Op {
     pub(crate) fn head(&self) -> Head<'_> {
-        let prefix = match self {
-            Self::Rename { parent, .. }
-            | Self::Delete { parent, .. }
-            | Self::Insert { parent, .. } => parent,
-            Self::Convert { path, .. } => path,
-            Self::Move { lca, .. } => lca,
-        };
-        let Some(token) = prefix.first() else {
-            return Head::Local;
-        };
-        let mut rest = self.clone();
-        match &mut rest {
-            Self::Rename { parent, .. }
-            | Self::Delete { parent, .. }
-            | Self::Insert { parent, .. } => {
-                parent.remove(0);
-            }
-            Self::Convert { path, .. } => {
-                path.remove(0);
-            }
-            Self::Move { lca, .. } => {
-                lca.remove(0);
-            }
+        match self {
+            Self::Rename { parent, from, to } => match parent.split_first() {
+                Some((token, tail)) => Head::Descend {
+                    token,
+                    rest: Self::Rename {
+                        parent: tail.to_vec(),
+                        from: from.clone(),
+                        to: to.clone(),
+                    },
+                },
+                None => Head::Local,
+            },
+            Self::Delete { parent, key } => match parent.split_first() {
+                Some((token, tail)) => Head::Descend {
+                    token,
+                    rest: Self::Delete { parent: tail.to_vec(), key: key.clone() },
+                },
+                None => Head::Local,
+            },
+            Self::Insert { parent, key, value } => match parent.split_first() {
+                Some((token, tail)) => Head::Descend {
+                    token,
+                    rest: Self::Insert {
+                        parent: tail.to_vec(),
+                        key: key.clone(),
+                        value: value.clone(),
+                    },
+                },
+                None => Head::Local,
+            },
+            Self::Convert { path, conv } => match path.split_first() {
+                Some((token, tail)) => Head::Descend {
+                    token,
+                    rest: Self::Convert { path: tail.to_vec(), conv: conv.clone() },
+                },
+                None => Head::Local,
+            },
+            Self::Move { lca, from, to } => match lca.split_first() {
+                Some((token, tail)) => Head::Descend {
+                    token,
+                    rest: Self::Move { lca: tail.to_vec(), from: from.clone(), to: to.clone() },
+                },
+                None => Head::Local,
+            },
         }
-        Head::Descend { token, rest }
     }
 }
 
