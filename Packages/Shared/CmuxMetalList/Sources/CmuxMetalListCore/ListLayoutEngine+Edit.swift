@@ -228,7 +228,8 @@ extension ListLayoutEngine {
         for (index, section) in sections.enumerated() {
             if section.header != nil { flat += 1 }
             starts.append(flat)
-            flat += counts[index]
+            // A collapsed section's rows are not in `items` (`rowStarts(of:)`); an edit there is applied whole (above).
+            if !section.isCollapsed { flat += counts[index] }
         }
         let ordered = edit.inserted.sorted { ($0.section, $0.index) < ($1.section, $1.index) }
         for (offset, insert) in ordered.enumerated() {

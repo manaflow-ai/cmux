@@ -129,10 +129,10 @@ public final class ListLayoutEngine {
 
     public internal(set) var snapshot = ListSnapshot()
     public internal(set) var items: [ListItem] = []
-    internal(set) var indexByID = ListIDIndex()
+    var indexByID = ListIDIndex()
     /// Each section's first row's index in `items` (after its header): where a keyed update finds a row in `snapshot`.
     var sectionRowStarts: [Int] = []
-    internal(set) var geometry = Geometry()
+    var geometry = Geometry()
     private(set) var cache: [String: ListRowDisplay] = [:]
 
     public private(set) var width: CGFloat = 0
