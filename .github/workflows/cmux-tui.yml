@@ -1457,14 +1457,16 @@ jobs:
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
           # neovim: the OSC 7577 Neovim test (terminal_host_recovery program_resume).
-          if dpkg -s clang libclang-dev pkg-config bubblewrap neovim >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config bubblewrap neovim: already installed"
+          # zsh, fish: the shell_integration tests run each shell; CMUX_REQUIRE_SHELLS fails one whose shell is missing.
+          if dpkg -s clang libclang-dev pkg-config bubblewrap neovim zsh fish >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config bubblewrap neovim zsh fish: already installed"
           else
-            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap neovim
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap neovim zsh fish
           fi
           # The runner image grants bwrap userns via its scoped AppArmor profile.
           bwrap --unshare-all --ro-bind / / true
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
+          echo "CMUX_REQUIRE_SHELLS=1" >> "$GITHUB_ENV"
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh

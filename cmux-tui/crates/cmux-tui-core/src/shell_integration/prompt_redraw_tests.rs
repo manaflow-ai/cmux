@@ -8,7 +8,7 @@
 //! /bin/zsh and the pinned bash 5.3 and fish 4.9.3 on every host, so these
 //! tests never pass there without their shell. Elsewhere a shell that is not
 //! installed skips its test with a `PROMPT-REDRAW-SKIP` line, which the step
-//! log keeps.
+//! log keeps, or fails it under `CMUX_REQUIRE_SHELLS`.
 
 use super::test_pty::{self, TestPty, shell_path};
 use super::*;
@@ -29,15 +29,21 @@ const LINE_ONE_PIECES: [&str; 4] = ["LINE-ONE", "-OF-THE-", "EOL", "…"];
 /// draws it at `cols` columns. zsh and bash wrap a line wider than the
 /// terminal, so it shows whole. fish truncates it instead: an ellipsis, then
 /// the end of the line that fits (`…-OF-THE-PROMPT..............EOL` at 32
-/// columns).
+/// columns). That fills the row, and fish 3.7 then erases to the end of the
+/// line with the cursor still on the last column, which takes the last
+/// character with it (`…-OF-THE-PROMPT..............EO`). Only a row that was
+/// exactly full may miss it.
 fn line_one_start(shown: &str, cols: u16) -> Option<usize> {
     if shown.ends_with(LINE_ONE) {
         return Some(shown.len() - LINE_ONE.len());
     }
     let start = shown.rfind('…')?;
     let end = &shown[start + '…'.len_utf8()..];
-    (!end.is_empty() && end.chars().count() < usize::from(cols) && LINE_ONE.ends_with(end))
-        .then_some(start)
+    let (width, cols) = (1 + end.chars().count(), usize::from(cols));
+    let whole = !end.is_empty() && width <= cols && LINE_ONE.ends_with(end);
+    let last_cell_erased =
+        width + 1 == cols && LINE_ONE.strip_suffix('L').is_some_and(|line| line.ends_with(end));
+    (whole || last_cell_erased).then_some(start)
 }
 
 /// Checks that the screen ends with exactly one prompt (one copy of line 1,
@@ -47,14 +53,35 @@ fn line_one_start(shown: &str, cols: u16) -> Option<usize> {
 /// holds a piece of line 1, so the check fails on it.
 fn assert_one_prompt(term: &mut ghostty_vt::Terminal, cols: u16, what: &str) {
     let text = term.plain_text().unwrap();
+    assert!(
+        shows_one_prompt(&text, cols),
+        "{what}: not one prompt (line 1, then `> `) and no other piece of line 1:\n{text}"
+    );
+}
+
+fn shows_one_prompt(text: &str, cols: u16) -> bool {
     let shown: String = text.lines().map(str::trim_end).collect();
     let before = shown
         .strip_suffix('>')
         .and_then(|rest| line_one_start(rest, cols).map(|start| &rest[..start]));
-    assert!(
-        before.is_some_and(|before| LINE_ONE_PIECES.iter().all(|piece| !before.contains(piece))),
-        "{what}: not one prompt (line 1, then `> `) and no other piece of line 1:\n{text}"
-    );
+    before.is_some_and(|before| LINE_ONE_PIECES.iter().all(|piece| !before.contains(piece)))
+}
+
+#[test]
+fn one_prompt_accepts_an_erased_last_cell_and_no_leftover() {
+    let one = |text: &str, cols| shows_one_prompt(text, cols);
+    // The one prompt of zsh and bash, of fish 4, and of fish 3.7 at 32 and 26 columns.
+    assert!(one("LINE-ONE-OF-THE-PROMPT..........\n....EOL\n>", 32));
+    assert!(one("…-OF-THE-PROMPT..............EOL\n>", 32));
+    assert!(one("…-OF-THE-PROMPT..............EO\n>", 32));
+    assert!(one("…E-PROMPT..............EO\n>", 26));
+    // A leftover of the old prompt: its reflowed start, its end, or a whole second copy.
+    assert!(!one("LINE-ONE-OF-THE-PROMPT..........\n…-OF-THE-PROMPT..............EO\n>", 32));
+    assert!(!one("....EOL\n…-OF-THE-PROMPT..............EO\n>", 32));
+    assert!(!one("…-OF-THE-PROMPT..............EO\n…E-PROMPT..............EO\n>", 26));
+    // A row that was not full, or misses more than its last cell.
+    assert!(!one("…-OF-THE-PROMPT..............EO\n>", 33));
+    assert!(!one("…-OF-THE-PROMPT..............E\n>", 32));
 }
 
 fn temp_base(name: &str) -> PathBuf {
