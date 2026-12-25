@@ -179,6 +179,10 @@ cold_gib=$((10#$cold_gib))
 warm_cap_slots=2
 warm_cap_every=1800
 cap_owner=ios-live-disk-cap
+# The days a host stays warm after its last real use (used_lately). host.own.conf used_days=0: this host is always warm.
+used_days="${IOS_LIVE_USED_DAYS:-$(host_own used_days)}"; used_days="${used_days:-7}"
+[[ "$used_days" =~ ^[0-9]{1,3}$ ]] || { echo "ios-live: bad IOS_LIVE_USED_DAYS $used_days" >&2; exit 1; }
+used_days=$((10#$used_days))
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
 # AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
@@ -393,6 +397,35 @@ elif sub == "release":
 else:
     sys.exit("ios-live: lease show|take|beat|release")
 ' "$root/lease" "$1" "${2:-}" "${3:-20}" "$base_root" "${slot:-${person:+person/$person}}${pair:+pair/$pair}"
+}
+
+# used_lately: somebody took, renewed, beat or released a lease of this host in the last used_days days. Read from
+# leases.jsonl, which every host.sh version writes (lease_log_py), newest line first, so a host in use stops at one of its
+# last lines. A use is a lease of any owner but the supervisor's own two, ios-live-warm (warm_tick, fill_tick) and the
+# disk cap: an agent, a person, a pair, a proof run or a test step (ios-sim-run/..., ios-verify/...). The supervisor's own
+# looks (supervise-one, app_running, bootstatus) take no lease, so they never count. An `expired` line is written later,
+# at the lapsed lease's old end, so it is neither a use nor a time to stop at. Only a log that covers the whole window
+# with no use in it says no: a missing, unreadable or younger log is a host in use, as before.
+used_lately() {
+  local rc=0
+  (( used_days > 0 )) || return 0
+  python3 -I -c '
+import json, sys, time
+path, since, own = sys.argv[1], time.time() - 86400 * int(sys.argv[2]), set(sys.argv[3:])
+with open(path, "rb") as f:
+    f.seek(0, 2); end = f.tell(); tail = b""
+    while end > 0:
+        n = min(65536, end); end -= n; f.seek(end)
+        lines = (f.read(n) + tail).split(b"\n")
+        tail = lines.pop(0) if end else b""
+        for line in reversed(lines):
+            try: e = json.loads(line); ts = float(e["ts"]); owner = e["owner"]; event = e["event"]
+            except Exception: continue
+            if event == "expired": continue
+            if ts < since: sys.exit(10)
+            if owner not in own: sys.exit(0)
+' "$base_root/leases.jsonl" "$used_days" ios-live-warm "$cap_owner" 2>/dev/null || rc=$?
+  (( rc != 10 ))
 }
 
 # --- slots: take any free one, list them -----------------------------------------------------
@@ -1828,7 +1861,19 @@ supervise_all() {
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   pick_xcode
-  # Held slots stay up. Slots held by the disk cap, or unleased/expired slots above warm_cap_slots,
+  # A host nobody used for used_days days keeps no simulator up and builds nothing ahead (supervisor_version 17); the
+  # first real take is a use, so the next pass brings both back. Said once per change (logs/unused).
+  local unused=0
+  used_lately || unused=1
+  if (( unused )) && [[ ! -e "$base_root/logs/unused" ]]; then
+    touch "$base_root/logs/unused"
+    echo "ios-live supervise: $(date -u +%FT%TZ) nobody took a slot here for $used_days days: no warm build and no idle simulator until the next take"
+  elif (( ! unused )) && [[ -e "$base_root/logs/unused" ]]; then
+    rm -f "$base_root/logs/unused"
+    echo "ios-live supervise: $(date -u +%FT%TZ) a slot was taken here: warm again"
+  fi
+  # Held slots stay up. Slots held by the disk cap, or unleased/expired slots above warm_cap_slots (every one on an
+  # unused host),
   # have their idle booted simulators shut down so capped/unleased slots do not accumulate launchd_sim
   # trees for 20+ hours (macOS simulator hosts, 2026-12-05).
   for d in "$base_root"/slots/*/; do
@@ -1841,7 +1886,7 @@ if o.get("until", 0) <= time.time(): print("free")
 elif o.get("owner") == sys.argv[2]: print("cap")
 else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free)"
     if [[ "$slot_state" != held ]]; then
-      if [[ "$slot_state" == cap || "$n" -gt "$warm_cap_slots" ]] && [[ -d "$d/sims" ]]           && pgrep -f "$d/sims/" >/dev/null 2>&1           && ! lock_busy "$d/lease/drive.lock" && ! lock_busy "$d/lease/test.lock"; then
+      if [[ "$slot_state" == cap || "$n" -gt "$warm_cap_slots" || "$unused" == 1 ]] && [[ -d "$d/sims" ]]           && pgrep -f "$d/sims/" >/dev/null 2>&1           && ! lock_busy "$d/lease/drive.lock" && ! lock_busy "$d/lease/test.lock"; then
         (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" _shutdown-idle)           && echo "ios-live supervise: $(date -u +%FT%TZ) slot $n ($slot_state): shut down idle simulator" || true
       fi
       continue
@@ -1849,8 +1894,10 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
     disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
-  warm_tick
-  fill_tick
+  if (( ! unused )); then
+    warm_tick
+    fill_tick
+  fi
 }
 
 # --- the disk cap (supervisor_version 6) -----------------------------------------------------------------------------
@@ -2411,7 +2458,9 @@ plist_label=com.cmux.ios-live.supervise
 # itself when that copy's version is higher, so a host nobody takes no longer keeps an old supervisor (and its pairs'
 # keeper copies) for days.
 # 16: under the floor the disk trim also takes the cargo targets of a running pair last built over a day ago.
-supervisor_version=16
+# 17: a host nobody took a slot on for 7 days keeps no simulator up and builds nothing ahead until the next take
+# (used_lately): most warm builds were on hosts whose last take was over a week old.
+supervisor_version=17
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -2527,6 +2576,9 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     fi
     # A controller member's Mac (member_host) takes no slot at all, not even a renewal: nothing untrusted runs there.
     ! member_host || member_refuse "no slot here"
+    # A take that asks for a built slot goes on to the next host: this one's were built days ago (used_lately), and the
+    # first `up` there is a long build. The client's second pass, for any free slot, takes one here when no warm host has one.
+    [[ "${3:-}" != built ]] || used_lately || exit 3
     # Under the Data floor only your own slot renews; a new holder is turned away (exit 3, as "every slot is held").
     if below_floor; then
       rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own || rc=$?

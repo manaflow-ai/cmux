@@ -121,6 +121,13 @@ built slot on any host before a cold one (a cold slot is an FFI and app build: o
 2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below),
 and its builds take build slots like any other (below).
 
+Only a host somebody uses stays warm. When `leases.jsonl` shows no lease by anyone but the supervisor's own two owners
+(`ios-live-warm`, `ios-live-disk-cap`) for 7 days (`IOS_LIVE_USED_DAYS`, or `used_days` in `host.own.conf`; 0: always warm),
+the supervisor builds nothing ahead there and shuts its free slots' simulators down. Checkouts, DerivedData and the app
+cache stay. `lease take` asks the warm hosts for a built slot first and comes to such a host only when none has one free;
+that take counts as a use, so the slot's iPhone boots and the host is warm from then on. The first `up` there builds
+what changed since the host went quiet, which takes a real build, not seconds.
+
 ## App cache: one build per commit per host
 
 A plain `up` at a commit (no patch, not a pair) installs the app from `~/ios-live/app-cache/SHA.XCODEBUILD` when an
