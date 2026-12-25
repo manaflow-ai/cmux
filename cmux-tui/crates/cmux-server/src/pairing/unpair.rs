@@ -67,7 +67,8 @@ fn sign_out(record: &identity::Identity, transport: &dyn Transport) -> Result<Cl
     // limit) or a refused token mint (an old client, an SSO or team policy gate) says nothing about
     // the install, so it keeps the local record.
     let ids = json!({"user": paired.user, "install": paired.install});
-    match transport.backend_post(&record.api, "/v1/auth/challenge", &ids, None) {
+    let challenge = cmux_cloud_routes::auth_challenge().path;
+    match transport.backend_post(&record.api, &challenge, &ids, None) {
         Ok(_) => {}
         Err(error)
             if error.kind == crate::ExitKind::Rejected && error.message == CHALLENGE_REFUSED =>

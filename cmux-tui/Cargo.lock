@@ -3367,6 +3367,7 @@ dependencies = [
  "base64 0.22.1",
  "cmux-build-space",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-egress",
  "cmux-json",
  "cmux-link",
