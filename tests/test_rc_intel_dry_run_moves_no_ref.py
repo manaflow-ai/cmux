@@ -117,7 +117,7 @@ class RcIntelDryRunMovesNoRef(unittest.TestCase):
             self.assertIn("-f no_publish=true", line)
         # A tip whose workflow does not know the input is refused before the dispatch.
         check = text.split("gh workflow run cmux-tui-artifacts.yml", 1)[0]
-        self.assertIn('! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "inputs.no_publish != true"', check)
+        self.assertIn('! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "!inputs.no_publish"', check)
 
     def test_build_dispatches_nightly_on_feat_cmux_next_with_the_input(self) -> None:
         body = self.run_text("build")

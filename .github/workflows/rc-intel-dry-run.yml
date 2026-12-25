@@ -155,7 +155,7 @@ jobs:
             echo "::error title=RC dry run refused::nightly.yml or cmux-tui-artifacts.yml at $sha takes no rc_dry input. Nothing dispatched."
             exit 1
           fi
-          if ! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "inputs.no_publish != true"; then
+          if ! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "!inputs.no_publish"; then
             echo "::error title=RC dry run refused::cmux-tui-artifacts.yml at $sha takes no no_publish input, so the dry run would publish. Nothing dispatched."
             exit 1
           fi
