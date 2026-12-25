@@ -32,9 +32,11 @@ fn a_damaged_folder_is_written_again() {
     let state = tempfile::tempdir().unwrap();
     let dir = install(state.path(), "x", &files()).unwrap();
     let skill = dir.join("skills/a/SKILL.md");
-    let damages: [fn(&std::path::Path); 3] = [
+    let damages: [fn(&std::path::Path); 5] = [
         |file| std::fs::write(file, "").unwrap(),
         |file| std::fs::write(file, "#").unwrap(),
+        |file| std::fs::write(file, "\0\0\0").unwrap(),
+        |file| std::fs::write(file, "#\0A").unwrap(),
         |file| std::fs::remove_file(file).unwrap(),
     ];
     for damage in damages {
@@ -63,6 +65,56 @@ fn sessions_starting_together_all_get_the_folder() {
             scope.spawn(|| install(state.path(), "x", &files()).unwrap());
         }
     });
-    assert!(super::holds(&state.path().join("x"), &files()));
+    assert!(super::whole(&install(state.path(), "x", &files()).unwrap(), &files()));
     assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 1, "no copy stays behind");
+}
+
+/// An update of cmux changes the plugin's manifest and often no skill. The folder of the running
+/// sessions stays, whichever file differs.
+#[test]
+fn a_changed_file_gets_a_folder_of_its_own() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = install(state.path(), "x", &files()).unwrap();
+    std::fs::write(dir.join("mark"), "").unwrap();
+    for changed in 0..files().len() {
+        let mut next = files();
+        next[changed].1 = b"next".to_vec();
+        assert_ne!(install(state.path(), "x", &next).unwrap(), dir);
+    }
+    assert!(dir.join("mark").exists());
+    assert!(super::whole(&dir, &files()));
+}
+
+/// Each session that finds the folder damaged writes it again; none may end up without it.
+#[test]
+fn sessions_repairing_the_same_folder_all_get_it() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = install(state.path(), "x", &files()).unwrap();
+    for _ in 0..200 {
+        std::fs::write(dir.join("skills/a/SKILL.md"), "").unwrap();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    assert_eq!(install(state.path(), "x", &files()).unwrap(), dir);
+                });
+            }
+        });
+        assert!(super::whole(&dir, &files()));
+    }
+    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 1, "no copy stays behind");
+}
+
+/// The person may have changed a skill in the folder: it stays, longer, shorter or other text.
+#[test]
+fn a_skill_changed_by_hand_is_left_alone() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = install(state.path(), "x", &files()).unwrap();
+    let skill = dir.join("skills/a/SKILL.md");
+    for mine in ["# A, and more", "B", "# B"] {
+        std::fs::write(&skill, mine).unwrap();
+        assert_eq!(install(state.path(), "x", &files()).unwrap(), dir);
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), mine);
+    }
 }

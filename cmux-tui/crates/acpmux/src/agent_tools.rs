@@ -1791,14 +1791,6 @@ fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<
         .filter(|(p, _)| keep(skill_of(p)))
         .map(|(p, packed)| (*p, packed.inflate()))
         .collect();
-    let mut all = Vec::new();
-    for (path, text) in &skill_files {
-        all.extend_from_slice(path.as_bytes());
-        all.push(0);
-        all.extend_from_slice(text.as_bytes());
-        all.push(0);
-    }
-    let hash = crate::sha256::sha256_hex(&all);
     let manifest = json!({
         "name": PLUGIN_NAME,
         "description": "cmux browser and computer use skills for agents cmux starts",
@@ -1807,7 +1799,7 @@ fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<
     let mut files =
         vec![(".claude-plugin/plugin.json".to_owned(), manifest.to_string().into_bytes())];
     files.extend(skill_files.into_iter().map(|(p, t)| (format!("skills/{p}"), t.into_bytes())));
-    plugin_folder::install(state_dir, &hash[..16], &files)
+    plugin_folder::install(state_dir, "", &files)
 }
 
 /// `words` as single-quoted shell words.

@@ -366,16 +366,7 @@ fn materialize_within(
         "version": env!("CARGO_PKG_VERSION"),
     });
     files.push((".claude-plugin/plugin.json".to_owned(), manifest.to_string().into_bytes()));
-    let mut all = Vec::new();
-    for (path, bytes) in &files {
-        all.extend_from_slice(path.as_bytes());
-        all.push(0);
-        all.extend_from_slice(bytes);
-        all.push(0);
-    }
-    let hash = crate::sha256::sha256_hex(&all);
-    let name = format!("user-{}", hash.get(..16).unwrap_or(&hash));
-    crate::agent_tools::plugin_folder::install(state_dir, &name, &files).map(Some)
+    crate::agent_tools::plugin_folder::install(state_dir, "user-", &files).map(Some)
 }
 
 /// Regular files under `root/rel`, as paths relative to `root`; hidden entries and symlinks skipped.
