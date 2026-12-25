@@ -288,6 +288,65 @@ fn a_revoked_build_leaves_even_for_an_older_one_at_zero_pct() {
     assert!(matches!(out, Decision::Update(_)), "{out:?}");
 }
 
+/// The file scripts/cmux-next/cloud-machine-revoke.py publishes: the build before the bad one, both shares at 0, the bad
+/// build on the list, a commit time one second past the bad build's.
+#[test]
+fn a_build_taken_back_is_left_once_and_never_taken_again() {
+    let (bad_tui, bad_commit) = ("b".repeat(64), "f".repeat(40));
+    let mut file = payload_json(OLD_TUI, OLD_HOOK);
+    file["committed_at"] = json!(2_001);
+    file["rollout"] = json!({"pct": 0, "rings": {"internal": {"pct": 0}}});
+    file["revoked"] = json!([bad_commit, bad_tui]);
+    file["held"] = json!(true);
+    let back = channel::verify(&envelope(&file, "test"), &keys(), 5_000).unwrap();
+    let mut bad_file = payload_json(&bad_tui, OLD_HOOK);
+    bad_file["commit"] = json!(bad_commit);
+    bad_file["committed_at"] = json!(2_000);
+    let bad: Payload = serde_json::from_value(bad_file).unwrap();
+
+    // A machine that took the bad build goes back to the build before it, which it still holds, at once.
+    let dir = tempfile::tempdir().unwrap();
+    let paths = image(dir.path());
+    with_host_id(&paths, crate::config::MACHINE_ID_FILE, "machine-a");
+    store::build_profile(&paths, 1, 2, &[(OLD_TUI.to_owned(), bad_tui.clone())]).unwrap();
+    store::flip(&paths, 2).unwrap();
+    let on_bad = State {
+        applied_commit: Some(bad_commit.clone()),
+        applied_committed_at: 2_000,
+        ..State::default()
+    };
+    let Decision::Update(plan) = decide(&paths, &on_bad, &back, TARGET).unwrap() else {
+        panic!("a machine on the bad build stays there")
+    };
+    assert_eq!((plan.from, plan.to), (2, 3));
+    assert_eq!(plan.replacements(), vec![(bad_tui.clone(), OLD_TUI.to_owned())]);
+    store::build_profile(&paths, 2, 3, &plan.replacements()).unwrap();
+    store::flip(&paths, 3).unwrap();
+    let returned = State {
+        applied_commit: Some(plan.commit.clone()),
+        applied_committed_at: plan.committed_at,
+        ..State::default()
+    };
+    // It settles there, and the bad build, offered to every machine again, is not taken.
+    assert_eq!(decide(&paths, &returned, &back, TARGET).unwrap(), Decision::Current);
+    assert_eq!(decide(&paths, &returned, &bad, TARGET).unwrap(), Decision::Older);
+
+    // A machine whose image brought the bad build has applied nothing: its bytes are on the list.
+    store::flip(&paths, 2).unwrap();
+    let out = decide(&paths, &State::default(), &back, TARGET).unwrap();
+    assert!(matches!(out, Decision::Update(_)), "{out:?}");
+
+    // Machines on any other build stay where they are.
+    let dir = tempfile::tempdir().unwrap();
+    let paths = image(dir.path());
+    with_host_id(&paths, crate::config::MACHINE_ID_FILE, "machine-b");
+    assert_eq!(decide(&paths, &State::default(), &back, TARGET).unwrap(), Decision::Current);
+    store::build_profile(&paths, 1, 2, &[(OLD_TUI.to_owned(), "c".repeat(64))]).unwrap();
+    store::flip(&paths, 2).unwrap();
+    let out = decide(&paths, &State::default(), &back, TARGET).unwrap();
+    assert!(matches!(out, Decision::Staged(_)), "{out:?}");
+}
+
 #[test]
 fn a_channel_refuses_a_bad_rollout_or_revoking_its_own_build() {
     let verify = |edit: &dyn Fn(&mut serde_json::Value)| {
