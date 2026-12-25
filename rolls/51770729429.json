@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51770729429",
+  "recorded_at": "2026-12-25T10:39:57Z",
+  "reason": "cmux-tui 6a49aa83b85b changes the image's cmux-tui (pinned b854773921a1)",
+  "dry_run": false,
+  "cmux_tui": "6a49aa83b85bd85b5846c8cfac8a852f73f40d9c",
+  "fixes": [
+    {
+      "sha": "5d7ad13f32a49f7dedb7e1ad119906707b83f9e8",
+      "mergedAt": "2026-12-25T09:55:28Z",
+      "subject": "perf(cmux-tasks-core): zero-alloc search + top-k list, O(log N) prefix resolve_task, O(N) memoized acyclic check, and O(1) sort_key::digit (#88855)"
+    },
+    {
+      "sha": "43710382b6212b90661605f00dec86dd9140c5bd",
+      "mergedAt": "2026-12-25T09:46:56Z",
+      "subject": "list-workspaces: an older daemon no longer refuses a newer phone's extra field (#88775)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T10:39:57Z",
+    "snapshot_id": "sh-4dcfb7daaa7f4df49d3dbbedd812c4ce",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51770729429): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9a80893ff467700af83f2606ac8e9d2e2924b686",
+    "image": "cloud-native-auto-6a49aa83-51770729429-1",
+    "revision": "ci-51770729429-1",
+    "at": "2026-12-25T10:39:57Z"
+  },
+  "rolled_back": false
+}
