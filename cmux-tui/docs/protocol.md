@@ -130,6 +130,11 @@ Unread) on any tab, separate from notification markers. The daemon keeps it on
 the tab record until a frontend clears it, which the Mac app does when the tab
 comes into view.
 
+`tab-color-v1` adds `color` (one of the nine palette tokens, or null to
+clear) to `tab.update` and, while set, `color` to the tab's `extra`. The Mac
+app draws it as the tab's glass tint, the one a colored screen or workspace
+row draws.
+
 `tab-attention-v1` adds `attention` (a one-line reason, or null to clear) to
 `tab.update` and, while set, `attention: {reason, at_ms}` to the tab's `extra`.
 An agent sets it when the person must act in that tab (confirm, log in,
