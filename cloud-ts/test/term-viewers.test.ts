@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import type { Ext } from "@cloud-ts/protocol";
-import { TERM_NS, streamParse, type TermInfo } from "@cloud-ts/protocol/ext/index";
+import { ACK, DATA, TERM_NS, streamFrame, streamParse, type TermInfo } from "@cloud-ts/protocol/ext/index";
 import { termExt } from "../apps/machine/src/ext/term.ts";
 import type { MachineApi } from "../apps/machine/src/ext/types.ts";
 import { TermSession, type StreamClient } from "../packages/client/src/streams.ts";
@@ -27,6 +27,7 @@ const api = {
   sendBin(_ns: string, payload: Uint8Array) {
     const f = streamParse(payload)!;
     const v = viewers.get(f.chan);
+    if (v) v.heard++;
     // Handed over later, as a socket would.
     if (v?.there) queueMicrotask(() => v.there && v.frame({ ...f, data: f.data.slice() }));
     return true;
@@ -47,6 +48,8 @@ class Loop {
   there = true;
   connected = true;
   attaches = 0;
+  /** Frames the machine sent it. */
+  heard = 0;
   frame!: (f: NonNullable<ReturnType<typeof streamParse>>) => void;
   closed: (b: Record<string, unknown>) => void = () => {};
   channel(_ns: string, chan: number, h: { frame: Loop["frame"]; close: Loop["closed"] }) {
@@ -62,7 +65,12 @@ class Loop {
     if (type === "attach") this.attaches++;
     request(type, body, reply);
   }
-  ext = (_ns: string, type: string, body: unknown) => ask(type, body);
+  ext(_ns: string, type: string, body: unknown) {
+    if (type !== "detach") return ask(type, body);
+    // The control plane makes it the machine's `close` and answers itself (features/term.ts).
+    void termExt.handle!({ op: "ext", ns: TERM_NS, type: "close", body } as Ext, api);
+    return Promise.resolve({ ok: true });
+  }
   sendBin(_ns: string, payload: Uint8Array) {
     if (this.there) termExt.handleBin!(payload, api);
     return true;
@@ -190,4 +198,42 @@ test("a viewer cleared away that is there after all attaches again by itself, wi
   await until(() => v.out.includes("typed-8"), "its own line", 3_000);
   v.s.detach();
   other.s.detach();
+});
+
+test("a terminal closed by its viewer, or ended, stays closed when the viewer's last words arrive after that", async () => {
+  for (const [termId, ends] of [["t-closed", false], ["t-ended", true]] as const) {
+    const v = await unconfirmed(termId);
+    const { chan } = v.s;
+    const told: string[] = [];
+    if (ends) {
+      const closed = v.client.closed;
+      v.client.closed = (b) => {
+        told.push("ended");
+        closed(b);
+      };
+      await ask("kill", { machineId: "m", termId });
+      // Its end is told once all it printed is confirmed; asked again, the machine forgets it.
+      v.hold = false;
+      for (const d of v.held.splice(0)) d();
+      await until(() => told.length === 1, "the end of the terminal");
+      await ask("kill", { machineId: "m", termId });
+    } else {
+      v.s.detach();
+      expect(await count(termId)).toBe(0);
+    }
+    // The worst case: nothing between them drops what is for a closed channel, and the client still hears it.
+    viewers.set(chan, v.client);
+    const heard = v.client.heard;
+    termExt.handleBin!(streamFrame(ACK, chan, v.s.next), api);
+    termExt.handleBin!(streamFrame(DATA, chan, 0, new TextEncoder().encode("late")), api);
+    await Bun.sleep(60); // a client confirms within 30 ms
+    await runs(MINUTE);
+    await Bun.sleep(60);
+    // One answer to each, and no word back.
+    expect({ termId, heard: v.client.heard - heard, attaches: v.client.attaches }).toEqual({ termId, heard: 2, attaches: 1 });
+    const { terms } = await ask<{ terms: TermInfo[] }>("list", {});
+    expect(terms.find((t) => t.termId === termId)?.viewers).toBe(ends ? undefined : 0);
+    viewers.delete(chan);
+  }
+  open = open.filter((termId) => termId !== "t-ended");
 });
