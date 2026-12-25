@@ -71,7 +71,7 @@ struct ContextMenuStandardTests {
         }
     }
 
-    /// The tab bar's +: the kinds of tab (New Cloud Chat under New Agent Chat, #48202), then the ways to pick one. No Screen Sharing: it is
+    /// The tab bar's +: built-in kinds first, then profile/new-page choices, with Chief at the end. No Screen Sharing: it is
     /// palette-only (``ActionID/isPaletteOnly``, Lawrence 2026-12-07). No Point at Element: the + is not an object to point at
     /// (InspectElementScopeTests).
     @Test func newTabMenuListsTheKindsFirst() {
@@ -83,7 +83,7 @@ struct ContextMenuStandardTests {
             default: "?"
             }
         }
-        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "palette.newCloudChat", "home.tab", "—", "browserProfile.newTab", "newTab.page"])
+        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "palette.newCloudChat", "—", "browserProfile.newTab", "newTab.page", "home.tab"])
     }
 
     /// Delete, Remove and Forget rows (a trash icon) end their menu, after a separator.

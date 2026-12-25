@@ -57744,10 +57744,14 @@
           }
         },
         {
+          "kind" : "separator",
+          "order" : 4
+        },
+        {
           "enabled_when" : "can_perform",
-          "id" : "home.tab",
+          "id" : "browserProfile.newTab",
           "kind" : "action",
-          "order" : 4,
+          "order" : 5,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -57757,12 +57761,8 @@
           }
         },
         {
-          "kind" : "separator",
-          "order" : 5
-        },
-        {
           "enabled_when" : "can_perform",
-          "id" : "browserProfile.newTab",
+          "id" : "newTab.page",
           "kind" : "action",
           "order" : 6,
           "visible_when" : {
@@ -57775,7 +57775,7 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "newTab.page",
+          "id" : "home.tab",
           "kind" : "action",
           "order" : 7,
           "visible_when" : {

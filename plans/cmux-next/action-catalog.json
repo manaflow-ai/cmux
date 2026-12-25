@@ -31779,7 +31779,7 @@
             "group" : "create",
             "label" : "New Chief Tab",
             "parent" : null,
-            "rank" : 4,
+            "rank" : 102,
             "style" : "item"
           }
         ],
