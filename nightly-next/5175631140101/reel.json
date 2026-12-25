@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "build": "5175631140101",
+  "notes": "notes/5175631140101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85956,
+      "title": "ci: predeclare the extracted TUI library test gate",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88731,
+      "title": "CloudApprovalAnswerReadsTests: the calls go one after the other, so wait for none of them",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88755,
+      "title": "cmux-tui artifacts: the Linux retry builds the same profile as the first try",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88801,
+      "title": "test(cmux-tui): the build-profile check knows the two Intel build jobs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88772,
+      "title": "RC Intel supplement: chatmux-relay's manifest names the cmux-tui it publishes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88798,
+      "title": "perf(cmux-backdrop-gen): hoist 1D aurora/ribbon/hill/grass tables, zero-clone bloom, and parallel row shading",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88796,
+      "title": "ci: list the eight Rust test targets whose step runs none of their tests",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88797,
+      "title": "test(machine-channel): the alias release is signed now, so it cannot expire",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88761,
+      "title": "tests: the hibernated-tab test gives its tab a width",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88793,
+      "title": "perf(cmux-session-pack): reuse zstd contexts, zero per-line Events/slim Vecs, and cut store stats",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88736,
+      "title": "perf(webviews): rAF-coalesce railReorder drag & AskCard scroll and make hover/submenu pointermove passive",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88736/hv-d0c78df34076-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88780,
+      "title": "warm-sources.json is generated from the workflows",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88764,
+      "title": "tests: the packed libraries load as the page loads them",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88791,
+      "title": "perf(cmux-cookie-sync): zero-alloc SQLite host/candidate grouping, O(N) merge diff, SQL host filter, and streaming baseline JSON",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88762,
+      "title": "tests: the new-tab menu test expects the lit plate",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88763,
+      "title": "tests: the pinned divider's gaps are compared as laid out",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88785,
+      "title": "SDK schema checker: compare request fields by their wire name, and know `have`",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
