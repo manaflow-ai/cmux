@@ -116,6 +116,31 @@ fn method_not_found_returns_fallback_bytes_once() {
     assert_eq!(client.received(b"later"), 0);
 }
 
+/// The daemon tells every v1 connection of a catalog change, and a connection is v1 until its
+/// upgrade is read: a chat list opened just then was refused with "invalid upgrade reply".
+#[test]
+fn notifications_before_the_upgrade_reply_are_skipped() {
+    let notice = "{\"jsonrpc\":\"2.0\",\"method\":\"catalog.changed\",\"params\":{}}\n";
+    let granted = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"upgrade\":true}}\n";
+    let refused = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601}}\ntail";
+    for piece in [1, 7, usize::MAX] {
+        let upgraded = |answer: &str| {
+            let mut client = Client::<Value>::new(["list"]);
+            client.connected();
+            client.take_send().unwrap();
+            let sent = format!("{notice}{notice}{answer}");
+            for bytes in sent.as_bytes().chunks(piece.min(sent.len())) {
+                client.received(bytes);
+            }
+            client
+        };
+        let mut client = upgraded(granted);
+        assert_eq!(client.next_change(), None);
+        assert!(client.take_send().is_some(), "an accepted upgrade queues the hello");
+        assert!(upgraded(refused).is_fallback());
+    }
+}
+
 #[test]
 fn upgrade_requires_matching_id_and_true_result() {
     let mut client = Client::<Value>::new(["list"]);

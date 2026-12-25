@@ -487,7 +487,47 @@ where
         !self.changes.is_empty()
     }
 
+    /// Takes `bytes` read from the daemon; returns how many were taken.
     pub fn received(&mut self, bytes: &[u8]) -> usize {
+        let mut skipped: usize = 0;
+        loop {
+            let rest = bytes.get(skipped..).unwrap_or_default();
+            match self.notification_before_upgrade(rest) {
+                Some(line) => skipped = skipped.saturating_add(line),
+                None => return skipped.saturating_add(self.received_past_notifications(rest)),
+            }
+        }
+    }
+
+    /// The bytes of `bytes` that end a v1 notification standing before the upgrade's reply. The
+    /// daemon serves a connection as v1 until it reads the upgrade, and tells every v1 connection
+    /// that the model catalog changed (`catalog.changed`), asked or not. An
+    /// upgraded connection hears no v1 notification, so the caller misses nothing it waits for.
+    fn notification_before_upgrade(&mut self, bytes: &[u8]) -> Option<usize> {
+        if self.phase != Phase::Upgrade || !self.changes.is_empty() {
+            return None;
+        }
+        let line = bytes.iter().position(|b| *b == b'\n')?.saturating_add(1);
+        let end = bytes.get(..line)?;
+        if self.line.len().saturating_add(line) > wire::MAX_FRAME_BYTES {
+            return None;
+        }
+        let whole = [self.line.as_slice(), end].concat();
+        let value = serde_json::from_slice::<Value>(&whole).ok()?;
+        if !value.get("method").is_some_and(Value::is_string) || value.get("id").is_some() {
+            return None;
+        }
+        {
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/diag-skip.log") {
+                let _ = writeln!(f, "SKIPPED {}", value.get("method").and_then(Value::as_str).unwrap_or_default());
+            }
+        }
+        self.line.clear();
+        Some(line)
+    }
+
+    fn received_past_notifications(&mut self, bytes: &[u8]) -> usize {
         if matches!(self.phase, Phase::Fallback | Phase::Closed) || !self.changes.is_empty() {
             return 0;
         }

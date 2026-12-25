@@ -1,25 +1,19 @@
 diff --git a/cmux-tui/crates/cmux-tui/tests/thread_budget.rs b/cmux-tui/crates/cmux-tui/tests/thread_budget.rs
-index 743d07224f52..726471bd448e 100644
+index 743d07224f52..23536026fc7f 100644
 --- a/cmux-tui/crates/cmux-tui/tests/thread_budget.rs
 +++ b/cmux-tui/crates/cmux-tui/tests/thread_budget.rs
-@@ -71,7 +71,29 @@ impl Daemon {
-             assert!(Instant::now() < deadline, "daemon did not create {}", socket.display());
-             std::thread::sleep(Duration::from_millis(25));
-         }
--        Self { child, socket, state, dir }
-+        let daemon = Self { child, socket, state, dir };
-+        daemon.wait_until_started();
-+        daemon
-+    }
-+
-+    /// Waits until the daemon has started its own workers. The socket answers before that: a
-+    /// daemon still starting has up to 13 threads to go, which the budget below would count as
-+    /// the terminals' (2 a terminal, plus 13 / 23).
+@@ -74,6 +74,26 @@ impl Daemon {
+         Self { child, socket, state, dir }
+     }
+ 
++    /// Waits until the daemon has started its own workers. It runs terminals before that: a daemon
++    /// still starting has up to 13 threads to go, which the budget below would count as the
++    /// terminals' (2 a terminal, plus 13 / 23). Called once a terminal runs, so the session is
++    /// open and its many disk syncs, however slow the disk, are not in this wait.
 +    fn wait_until_started(&self) {
 +        let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
 +        let ready = || {
-+            let identity =
-+                request(&self.socket, serde_json::json!({"id": 1, "cmd": "identify"}));
++            let identity = request(&self.socket, serde_json::json!({"id": 1, "cmd": "identify"}));
 +            identity["lifecycle_ready"] == true && last_worker_runs(self.child.id())
 +        };
 +        while !ready() {
@@ -30,10 +24,12 @@ index 743d07224f52..726471bd448e 100644
 +            );
 +            std::thread::sleep(Duration::from_millis(25));
 +        }
-     }
- 
++    }
++
      fn host_pids(&self) -> Vec<u32> {
-@@ -169,6 +191,20 @@ fn thread_count(pid: u32) -> usize {
+         let root = cmux_tui_core::terminal_host_runtime::terminal_host_root(&self.state, "main");
+         fs::read_dir(root)
+@@ -169,6 +189,20 @@ fn thread_count(pid: u32) -> usize {
      fs::read_dir(format!("/proc/{pid}/task")).unwrap().count()
  }
  
@@ -54,3 +50,11 @@ index 743d07224f52..726471bd448e 100644
  /// Thread names with digits folded (`surface-N-host`), counted; Linux only.
  fn thread_names(pid: u32) -> String {
      let mut counts = std::collections::BTreeMap::<String, usize>::new();
+@@ -303,6 +337,7 @@ fn cmux_next_daemon_threads_do_not_grow_per_terminal() {
+     // The app's event subscription.
+     let events = open_stream(&daemon.socket, serde_json::json!({"id": 3, "cmd": "subscribe"}));
+     let _ = events.wait_for("\"ok\":true", test_timeout(Duration::from_secs(10)));
++    daemon.wait_until_started();
+     let baseline = settled_thread_count(pid);
+ 
+     for index in 1..TERMINALS {

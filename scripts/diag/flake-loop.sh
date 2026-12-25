@@ -32,6 +32,7 @@ for mode in ${DIAG_MODES:-quiet cpu sync300 sync1500}; do
     rm -f /tmp/diag-sync.$$.log; s=$(date +%s.%N)
     if timeout 900 ${pin[@]+"${pin[@]}"} ${pre[@]+"${pre[@]}"} "$bin" "$@" --nocapture > run.log 2>&1; then ok=$((ok+1)); r=ok; else bad=$((bad+1)); r=FAIL; fi
     echo "RUN $mode $i $r $(python3 -c "import time;print(round(time.time()-$s,1))")s load=$(cut -d' ' -f1 /proc/loadavg)"
+    [ -e /tmp/diag-skip.log ] && { sed "s/^/DIAG /" /tmp/diag-skip.log | sort | uniq -c; rm -f /tmp/diag-skip.log; }
     rm -rf "$ACPMUX_HOME"
     grep -E "DIAG|panicked|timeout: |assertion|threads grew|daemon threads:" run.log | cut -c1-900 | sort | uniq -c | head -${DIAG_LINES:-40}
     if [[ $mode == sync* && $i == 1 ]]; then echo "SYNCS $(wc -l < /tmp/diag-sync.$$.log)"; sed -E 's/[0-9a-f]{8}-[0-9a-f-]{27}/UUID/g' /tmp/diag-sync.$$.log | head -60; fi
