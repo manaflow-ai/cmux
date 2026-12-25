@@ -2,6 +2,7 @@ public import CmuxNextActions
 import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
+import CmuxNextCompat
 
 /// The App's entry points into the GitHub connection: the `accounts.githubConnect` action and the
 /// Accounts part of the Settings page. The App only binds them (code-quality.md SW14).
@@ -24,7 +25,7 @@ extension GitHubConnections {
     /// and the active team's shared agent keys under "agentKeys".
     /// `signIn`: the daemon's sign-in accounts under "signInAccounts" (SettingsHarnesses+AccountSignIn.swift).
     public func accountsPageState(_ accounts: AccountsModel, agentKeys: TeamAgentKeys? = nil, signIn: SettingsHarnesses? = nil) -> JSONValue {
-        guard let encoded = try? JSONValue.parse(JSONEncoder().encode(accounts.pageState)), case .object(var state) = encoded else { return .null }
+        guard let encoded = try? JSONValue.parse(JSONCoders.encode(accounts.pageState)), case .object(var state) = encoded else { return .null }
         let signInAccounts = signIn?.signInAccountsState
         // One GitHub list: the App's installations and gh's logins joined by identity (GitHubConnections+Identities.swift).
         state["github"] = pageState(joining: signInAccounts)

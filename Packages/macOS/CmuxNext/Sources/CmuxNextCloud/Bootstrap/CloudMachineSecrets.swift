@@ -179,7 +179,7 @@ public struct CloudMachineSecrets: Equatable, Sendable {
         /// The ledger in `file`; empty for one that is missing or cannot be read (the next delivery to
         /// each machine then happens again, which is safe).
         public init(file: LocalFile) {
-            guard case .bytes(let data) = file, let ledger = try? JSONDecoder().decode(Ledger.self, from: data) else {
+            guard case .bytes(let data) = file, let ledger = try? JSONCoders.decode(Ledger.self, from: data) else {
                 self.init()
                 return
             }
@@ -202,7 +202,7 @@ public struct CloudMachineSecrets: Equatable, Sendable {
             guard flock(lock, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             var ledger = Ledger(file: CloudMachineSecrets.read(url.path))
             ledger.record(items, on: machine)
-            try JSONEncoder().encode(ledger).blockingWrite(to: url, options: [.atomic])
+            try JSONCoders.encode(ledger).blockingWrite(to: url, options: [.atomic])
         }
 
         public mutating func record(_ items: [Item], on machine: String) {
