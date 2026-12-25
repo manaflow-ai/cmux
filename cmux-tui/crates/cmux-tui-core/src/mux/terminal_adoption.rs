@@ -711,6 +711,7 @@ impl Mux {
             self.persist_terminal_exit(terminal_id, Some(incarnation), &end)?;
             anyhow::bail!("terminal host exited during adoption");
         }
+        let saved = self.save_detached_terminal_id(terminal_id, incarnation, &surface)?;
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
         let terminal = registry
@@ -733,8 +734,7 @@ impl Mux {
 
         let before = state.clone();
         let restored_public_id = surface.terminal_public_id().cloned();
-        // Kept to publish the replayed reports once the terminal is live;
-        // `surface` itself moves into state below.
+        // `surface` moves into state below; this one publishes the replayed reports after it.
         let adopted = surface.clone();
         let has_restored_placements = restored_public_id.as_ref().is_some_and(|public_id| {
             !state.placements_of_content(&ContentPublicId::Terminal(public_id.clone())).is_empty()
@@ -810,7 +810,7 @@ impl Mux {
         // a reconnect does. An idle shell prints nothing that would.
         adopted.publish_pending_directory();
         adopted.publish_pending_progress();
-        self.publish_adopted_detached_terminal(terminal_id);
+        saved.keep();
         // Clients read tab liveness from the tree: an adopting tab is live now.
         if self.clear_adopted_terminal(terminal_id) {
             self.emit(MuxEvent::TreeChanged);

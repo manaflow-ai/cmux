@@ -199,33 +199,78 @@ impl Mux {
         terminal_runtime_index::register_terminal_runtime_checked(&mut state, &surface)
     }
 
-    /// Persist the public id of a detached terminal adopted after its daemon
-    /// died before the creating projection committed. A failure leaves it for
-    /// the next projection to persist.
+    /// Saves the public id of a detached terminal whose daemon died before the
+    /// creating projection committed, while its lifecycle still says adopting:
+    /// an app that reads it as running asks for that id at once, and took
+    /// "none" for a terminal the machine does not have. Its runtime enters the
+    /// catalog first, which the projection reads. Nothing to do for any other
+    /// terminal. An error leaves the terminal adopting, for the next try.
     #[cfg(any(unix, windows))]
-    pub(super) fn publish_adopted_detached_terminal(&self, terminal_id: &str) {
-        let unpublished = {
+    pub(super) fn save_detached_terminal_id<'a>(
+        &'a self,
+        terminal_id: &str,
+        incarnation: &str,
+        surface: &Arc<Surface>,
+    ) -> anyhow::Result<SavedDetachedTerminal<'a>> {
+        let mut saved = SavedDetachedTerminal { mux: self, public_id: None };
+        {
             let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
-            let detached = registry
-                .terminal_record(terminal_id)
-                .ok()
-                .flatten()
-                .is_some_and(|terminal| is_detached_key(&terminal.workspace_key));
-            detached && registry.terminal_resource_id(terminal_id).is_ok_and(|id| id.is_none())
-        };
-        if !unpublished {
-            return;
+            let unsaved = registry.terminal_record(terminal_id)?.is_some_and(|terminal| {
+                is_detached_key(&terminal.workspace_key)
+                    && terminal.lifecycle == TerminalLifecycle::Adopting
+                    && terminal.incarnation.as_deref() == Some(incarnation)
+            }) && registry.terminal_resource_id(terminal_id)?.is_none();
+            if !unsaved {
+                return Ok(saved);
+            }
+            let mut state =
+                self.lock_state_pinned(&registry).unwrap_or_else(PoisonError::into_inner);
+            insert_restored_terminal_runtime_checked(&mut state, surface.clone())?;
+            saved.public_id = surface.terminal_public_id().cloned();
         }
         let detail = serde_json::json!({"terminal_id": terminal_id, "detached": true});
-        if let Err(error) = self.commit_full_resource_projection_with_mutation(
+        self.commit_full_resource_projection_with_mutation(
             &WorkspaceMutation::daemon_local("cmux-tui-detached-adoption"),
             "raw.terminal.adopt_detached",
             &detail,
             detail.clone(),
-        ) {
-            eprintln!(
-                "cmux-tui: could not publish adopted detached terminal {terminal_id}: {error:#}"
-            );
+        )
+        .with_context(|| format!("save the public id of detached terminal {terminal_id}"))?;
+        Ok(saved)
+    }
+}
+
+/// A terminal [`Mux::save_detached_terminal_id`] put in the catalog before its
+/// adoption committed. Dropped without [`Self::keep`] (the adoption failed), it
+/// takes the runtime out again: the next try brings a new one under the same
+/// saved id.
+#[cfg(any(unix, windows))]
+#[must_use = "dropping it takes the terminal out of the catalog"]
+pub(super) struct SavedDetachedTerminal<'a> {
+    mux: &'a Mux,
+    public_id: Option<TerminalPublicId>,
+}
+
+#[cfg(any(unix, windows))]
+impl SavedDetachedTerminal<'_> {
+    /// The adoption committed: the terminal stays.
+    pub(super) fn keep(mut self) {
+        self.public_id = None;
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl Drop for SavedDetachedTerminal<'_> {
+    fn drop(&mut self) {
+        if let Some(public_id) = self.public_id.take() {
+            let mut state = self.mux.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let removed = remove_terminal_content_from_state(self.mux, &mut state, &public_id);
+            drop(state);
+            drop(removed);
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "detached_adoption_tests.rs"]
+mod adoption_tests;
