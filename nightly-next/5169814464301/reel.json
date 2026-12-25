@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "build": "5169814464301",
+  "notes": "notes/5169814464301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88605,
+      "title": "perf(cmux-projection): cut CACHEDIR.TAG openat storm, arena Manifest build/check, lockstep diff, O(log N) patched (Wave 13)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88466,
+      "title": "build(rust): drop xattr, chrono/plist bloat, and proc-macro feature edges across cmux-tui, cmux-app-ffi, and cmux-rd-host (wave 44)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88466/hv-28bdd43de593-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88596,
+      "title": "perf(cmux-migrate): eliminate laptop plan readlink, ENOENT statx, and JSONL Value-AST storms (Wave 11)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88594,
+      "title": "perf(acpmux): reuse mesh-read relay connection, forward _acpmux/info row/omitTimeBreakdown, and fit before RPC serialization",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88602,
+      "title": "perf(bundle): prune 5 unreferenced AppIcon imagesets from Assets.xcassets (-931 KiB in Assets.car)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88603,
+      "title": "perf(scripts): non-Rust syscall wave 3 (0-fork /proc, batched cat-file, scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88601,
+      "title": "perf(cmux-source-scan): parallelize syn scans (8.5x timing_ratio, 6.6x visible_only, -14s acpmux test_hooks) and cut rust_files statx 19,294x (Wave 12)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88363,
+      "title": "fix(settings): the Keep Running Count switch is in Settings, and its card stays under the row cap",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88575,
+      "title": "perf(acpmux-core,cmux-tui-core): eliminate 20Hz HistoryPermits and 4Hz BrowserProviderRegistry polling waits",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
