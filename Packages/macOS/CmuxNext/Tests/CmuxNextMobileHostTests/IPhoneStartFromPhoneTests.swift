@@ -4,6 +4,7 @@ import CmuxNextSettings
 @testable import CmuxNextMobileHost
 import CmuxNextWakeups
 import CmuxNextWakeupsTestSupport
+import Dispatch
 import Foundation
 import Observation
 import ServiceManagement
@@ -20,35 +21,63 @@ import Testing
         var startFromPhone = false
     }
 
-    /// The SMAppService calls the agent made, and the status it reports.
-    @MainActor final class Login {
+    /// The SMAppService calls the agent made (off the main thread), and the status it reports.
+    final class Login: Sendable {
         struct Refused: Error {}
-        var status: SMAppService.Status = .notRegistered
-        var calls: [String] = []
-        var registerStatus: SMAppService.Status = .enabled
+        private struct State {
+            var status: SMAppService.Status = .notRegistered
+            var calls: [String] = []
+            var registerStatus: SMAppService.Status = .enabled
+            var failures = 0
+        }
+        private let state = Mutex(State())
+        /// While set, macOS answers nothing; ``answer()`` lets every waiting call go.
+        private let stuck: DispatchSemaphore?
+
+        init(stuck: Bool = false) { self.stuck = stuck ? DispatchSemaphore(value: 0) : nil }
+
+        var status: SMAppService.Status { state.withLock { $0.status } }
+        var calls: [String] { state.withLock { $0.calls } }
+        var registerStatus: SMAppService.Status {
+            get { state.withLock { $0.registerStatus } }
+            set { state.withLock { $0.registerStatus = newValue } }
+        }
         /// How many registers throw before one succeeds (macOS refusing the login item).
-        var failures = 0
-        var agent: MobileStandbyAgent {
+        var failures: Int {
+            get { state.withLock { $0.failures } }
+            set { state.withLock { $0.failures = newValue } }
+        }
+
+        func answer() { stuck?.signal() }
+
+        func agent(call: SystemServiceCall = SystemServiceCall(owner: "test.standbyAgentCall")) -> MobileStandbyAgent {
             MobileStandbyAgent(isBundled: { true }, service: .init(
-                status: { self.status },
-                register: {
-                    self.calls.append("register")
-                    if self.failures > 0 { self.failures -= 1; throw Refused() }
-                    self.status = self.registerStatus
+                status: {
+                    // Once let go, macOS answers every later call at once.
+                    if let stuck = self.stuck { stuck.wait(); stuck.signal() }
+                    return self.status
                 },
-                unregister: { self.calls.append("unregister"); self.status = .notRegistered }))
+                register: {
+                    try self.state.withLock { state in
+                        state.calls.append("register")
+                        if state.failures > 0 { state.failures -= 1; throw Refused() }
+                        state.status = state.registerStatus
+                    }
+                },
+                unregister: { self.state.withLock { $0.calls.append("unregister"); $0.status = .notRegistered } }), call: call)
         }
     }
 
     static let account = IPhoneHostService.Account(userID: "user", teamID: "team", teamName: nil, email: "me@example.com")
 
-    static func host(login: Login, directory: URL) -> IPhoneHostService {
+    static func host(login: Login, directory: URL,
+                     call: SystemServiceCall = SystemServiceCall(owner: "test.standbyAgentCall")) -> IPhoneHostService {
         let host = IPhoneHostService(loginKeychain: LoginKeychain(), pairedStore: MobileHostPairedStore(seal: MobileHostMemoryPairingSeal()))
         host.dependencies = .init(executable: nil, baseURL: URL(string: "https://mobile.invalid")!, stackProjectID: "test",
                                   buildSpace: .nightly, stateDirectory: directory, accessToken: { _ in throw CancellationError() },
                                   daemonSocket: { throw CancellationError() }, acpmux: { nil }, fileRoots: { [] },
                                   computerName: { "Mac" },
-                                  standby: .init(directory: directory.appendingPathComponent("standby"), agent: login.agent))
+                                  standby: .init(directory: directory.appendingPathComponent("standby"), agent: login.agent(call: call)))
         host.setKeepAwake = { _ in }
         host.standby.wakeForNetworkAccess = { true }
         return host
@@ -70,29 +99,29 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        try await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false && host.standby.isAgentSettled }
         #expect(login.calls.isEmpty, "off: no login item")
         #expect(host.pageJSON["standby"]?["line"] == .null)
 
         switches.startFromPhone = true
-        try await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
         #expect(login.calls == ["register"])
         #expect(host.pageJSON["standby"]?["state"] == .string("on"))
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyOn))
 
         // Turning iPhone connections off takes the login item away; on again brings it back.
         switches.allowed = false
-        try await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false && host.standby.isAgentSettled }
         #expect(login.calls == ["register", "unregister"])
         switches.allowed = true
-        try await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
         // Signing out takes it away too.
         host.accountChanged(nil)
-        try await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false && host.standby.isAgentSettled }
         #expect(login.calls == ["register", "unregister", "register", "unregister"])
         // A quit leaves it as it is: the helper is what keeps the Mac listed after the app quits.
         host.accountChanged(Self.account)
-        try await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
         host.stop()
         #expect(login.status == .enabled)
     }
@@ -111,7 +140,7 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        try await Self.until { host.standby.applies == !explicitOff }
+        try await Self.until { host.standby.applies == !explicitOff && host.standby.isAgentSettled }
         #expect(login.calls == (explicitOff ? [] : ["register"]))
         #expect(host.pageJSON["standby"]?["line"] == (explicitOff ? .null : .string(IPhoneHostStrings.standbyOn)))
     }
@@ -130,11 +159,11 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        try await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
         #expect(login.calls == ["register"])
 
         switches.startFromPhone = read(.object(["mobile": .object(["startFromPhone": .bool(false)])]))
-        try await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false && host.standby.isAgentSettled }
         #expect(login.calls == ["register", "unregister"])
         #expect(login.status == .notRegistered)
     }
@@ -150,7 +179,7 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        try await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
         #expect(host.pageJSON["standby"]?["state"] == .string("needs_approval"))
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyNeedsApproval))
     }
@@ -170,7 +199,7 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        try await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
         #expect(login.calls == ["register"])
         #expect(host.pageJSON["standby"]?["state"] == .string("failed"))
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyFailed))
@@ -186,6 +215,99 @@ import Testing
         // No retry is left waiting once it worked.
         clock.advance(by: .seconds(600))
         #expect(login.calls.count == 3)
+    }
+
+    /// macOS's login item service can be stuck and never answer. Then nothing is registered or removed, Settings says
+    /// so instead of guessing, and cmux asks again later.
+    @Test func aLoginItemMacOSDoesNotAnswerForIsLeftAloneAndAskedAgain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(stuck: true), switches = Switches()
+        defer { login.answer() }
+        switches.startFromPhone = true
+        let limit = ManualClock(), retry = ManualClock()
+        let call = SystemServiceCall(owner: "test.standbyAgentCall", limit: .seconds(5), clock: limit)
+        let host = Self.host(login: login, directory: directory, call: call)
+        defer { host.stop() }
+        host.standby.agentRetry = DemandTimer(owner: "test.standbyAgentRetry", clock: retry)
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        try await Self.until { host.standby.applies == true }
+        #expect(host.standby.agentStatus == .checking)
+        #expect(host.pageJSON["standby"]?["line"] == .null, "nothing is claimed before macOS answered")
+        try await limit.waitForSleeper()
+        limit.advance(by: .seconds(5))
+        try await Self.until { host.standby.isAgentSettled }
+        #expect(host.standby.agentStatus == .unknown)
+        #expect(host.pageJSON["standby"]?["state"] == .string("unknown"))
+        #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyUnknown))
+        #expect(login.calls.isEmpty, "no answer: nothing registered or removed")
+        // Still stuck at the next look: no second call waits behind the first.
+        try await retry.waitForSleeper()
+        retry.advance(by: IPhoneHostStandby.agentUnknownRetryDelay)
+        try await retry.waitForSleeper()
+        #expect(host.standby.agentStatus == .unknown)
+        #expect(login.calls.isEmpty)
+        // macOS answers again: the first call returns, and a later look registers the login item. A look that comes
+        // before that call has returned finds it still out and asks once more after the same wait.
+        login.answer()
+        while host.standby.agentStatus != .on {
+            try await retry.waitForSleeper()
+            retry.advance(by: IPhoneHostStandby.agentUnknownRetryDelay)
+            try await Self.until { host.standby.isAgentSettled && (host.standby.agentStatus == .on || host.standby.agentRetry.isScheduled) }
+        }
+        #expect(login.calls == ["register"])
+        #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyOn))
+    }
+
+    /// The person's newest choice wins over the one macOS is still being asked about.
+    @Test func turningItOffWhileMacOSIsAskedLeavesItOff() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(stuck: true), switches = Switches()
+        defer { login.answer() }
+        switches.startFromPhone = true
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        try await Self.until { host.standby.applies == true }
+        switches.startFromPhone = false
+        try await Self.until { host.standby.applies == false }
+        login.answer()
+        try await Self.until { host.standby.isAgentSettled }
+        #expect(host.standby.agentStatus == .off)
+        #expect(login.status == .notRegistered)
+        #expect(host.pageJSON["standby"]?["line"] == .null)
+    }
+
+    /// A stop right before a new start, with no pause between: the stopped question neither takes the new start's
+    /// wish nor leaves the status unanswered, whether the choice changed meanwhile or not.
+    @Test(arguments: [true, false])
+    func aStopRightBeforeANewStartStillGetsAnAnswer(signsInAgain: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(), switches = Switches()
+        switches.startFromPhone = true
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        try await Self.until { host.standby.applies == true && host.standby.isAgentSettled }
+        #expect(host.standby.agentStatus == .on)
+        // No await from here to the new start: the first question's task has not run when it is stopped.
+        host.accountChanged(nil)
+        #expect(host.standby.applies == false)
+        #expect(!host.standby.isAgentSettled)
+        host.standby.stop()
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        if signsInAgain { host.accountChanged(Self.account) }
+        try await Self.until { host.standby.applies == signsInAgain && host.standby.isAgentSettled }
+        #expect(host.standby.agentStatus == (signsInAgain ? .on : .off))
+        #expect(login.calls == (signsInAgain ? ["register"] : ["register", "unregister"]))
     }
 
     @Test func theLastWakeIsNamed() {

@@ -177,6 +177,11 @@ enum IPhoneHostStrings {
         String(localized: "iphone.standby.failed", defaultValue: "Not working yet. cmux keeps trying while this setting is on.",
                table: "IPhone", bundle: .localizedModule)
     }
+    /// macOS did not answer whether the login item is there: said plainly, no guess.
+    static var standbyUnknown: String {
+        String(localized: "iphone.standby.unknown", defaultValue: "Can't be read right now. cmux will check again later.",
+               table: "IPhone", bundle: .localizedModule)
+    }
     /// A build without the login item or the helper (a bare dev build): nothing to retry.
     static var standbyUnsupported: String {
         String(localized: "iphone.standby.unsupported", defaultValue: "This copy of cmux can't be started from a phone.",
