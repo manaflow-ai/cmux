@@ -301,7 +301,8 @@ final class WorkspacesListBench: NSObject {
     private func fold(_ group: MacWorkspaceGroup, collapsed: Bool) {
         let current = shell.store.workspaces.first { $0.group?.id == group.id }?.group ?? group
         withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
-            shell.creator.setGroupCollapsed(current, on: ListBenchRows.macID, collapsed)
+            // The store's write and what it runs at once, in both lists (the list's own work follows in the update).
+            ListApplyProbe.shared.phase("bench.write") { shell.creator.setGroupCollapsed(current, on: ListBenchRows.macID, collapsed) }
         }
     }
 

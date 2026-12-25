@@ -1746,8 +1746,11 @@ struct WorkspacesListRows: View {
     var body: some View {
         #if DEBUG
         let _ = ListApplyProbe.shared.count("ws.rows.body")
-        #endif
+        // The whole body's ms (the inbox and the model are steps of it), for the list bench's busiest frames.
+        return ListApplyProbe.shared.phase("ws.body") { host.rows() }
+        #else
         host.rows()
+        #endif
     }
 }
 

@@ -46,6 +46,14 @@ struct WorkspacesMetalCollection: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WorkspacesMetalContainerView, context: Context) {
+        #if DEBUG
+        ListApplyProbe.shared.phase("ws.metal.ui") { updated(context) }
+        #else
+        updated(context)
+        #endif
+    }
+
+    private func updated(_ context: Context) {
         let animated = context.transaction.animation != nil && !context.transaction.disablesAnimations
         context.coordinator.update(model: model, actions: actions, metal: metal, animated: animated, membershipKey: membershipKey)
         context.coordinator.setBottomRoom(context.environment.cmuxMobileFloatingBottomRoom)
@@ -293,6 +301,15 @@ final class WorkspacesMetalController: NSObject {
                 }
             }
         }
+        #if DEBUG
+        // Every display-link tick's main-thread ms, drawn or not: a frame laid out alike to the one shown is not drawn
+        // and its stats read 0, so the list bench's busiest frames had no step for the layout of a fold off screen.
+        list.onTickCost = { ms in
+            MainActor.assumeIsolated {
+                if ListApplyProbe.shared.keepsFrameSteps { ListApplyProbe.shared.record("metal.tick", ms: ms) }
+            }
+        }
+        #endif
         let drawn = list.surface.onFrame
         list.surface.onFrame = { [weak self] frame in
             drawn?(frame)

@@ -53,6 +53,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public var onAccessibilityAction: ((_ rowID: String, _ action: String) -> Void)?
     /// Runs on every display-link tick before drawing (a bench drives scrolling and updates from it).
     public var onTick: ((CADisplayLink) -> Void)? { didSet { if onTick != nil { startLink() } } }
+    /// Each display-link tick's main-thread ms, drawn or not (a host's profiler).
+    public var onTickCost: ((Double) -> Void)?
     /// Whether a long press then a move lifts a draggable row, through the system's drag (`+SystemDrag`): the context
     /// menu shows for a still press.
     public var dragEnabled = true
@@ -311,6 +313,13 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     @objc private func tick(_ link: CADisplayLink) {
+        guard let onTickCost else { return ticked(link) }
+        let started = CACurrentMediaTime()
+        ticked(link)
+        onTickCost((CACurrentMediaTime() - started) * 1000)
+    }
+
+    private func ticked(_ link: CADisplayLink) {
         refreshInterval = link.targetTimestamp - link.timestamp
         let dt = lastTick > 0 ? min(0.05, link.targetTimestamp - lastTick) : refreshInterval
         lastTick = link.targetTimestamp
