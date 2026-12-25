@@ -217,10 +217,14 @@ function PendingQuestion({
   const [keyPendingFor, setKeyPendingFor] = useAnswerHold<string>(ANSWER_HOLD_MS, (askId) => {
     if (sending.current === askId) sending.current = undefined;
   });
-  // The last reply's refusal, shown until the next try: the card's sentence, then the pane's words for a known refusal (transportErrors.ts) or a message already localized. acpmux's English is for its CLI.
-  const [refused, setRefused] = useState<{ reason?: string } | undefined>();
-  // The row under the pointer: its preview shows while hovered, then the highlighted row's.
-  const [hovered, setHovered] = useState<{ item: string; row: number } | undefined>();
+  // The last reply's refusal, scoped to its ask id so switching questions or a late rejection from a prior ask never leaks onto a new card.
+  const [refused, setRefused] = useState<{ askId: string; reason?: string } | undefined>();
+  // The row under the pointer, scoped to its ask id so sequential item ids never carry a stale hover preview across questions.
+  const [hovered, setHovered] = useState<{ askId: string; item: string; row: number } | undefined>();
+  const currentAskId = useRef(question.id);
+  useLayoutEffect(() => {
+    currentAskId.current = question.id;
+  }, [question.id]);
   // Where the preview draws (previewLayout.experiment.ts); read once per card.
   const [layout] = useState<QuestionPreviewLayout>(() => experimentArm(questionPreviewLayout));
   // A new snapshot of the same ask keeps choices; another ask starts fresh.
@@ -230,6 +234,7 @@ function PendingQuestion({
     setStored(state);
   }
   const sent = sentFor === question.id;
+  const activeRefused = refused?.askId === question.id ? refused : undefined;
   const item = activeItem(state);
   const highlighted = highlightedRow(state, item);
 
@@ -238,16 +243,18 @@ function PendingQuestion({
       // The ask stays pending: say why and take input again.
       if (sending.current === askId) sending.current = undefined;
       setSentFor((current) => (current === askId ? undefined : current));
+      // A late rejection from an earlier question must not overwrite the current question's refusal state.
+      if (currentAskId.current !== askId) return;
       const known = knownRefusalText(error);
       if (known) {
-        setRefused({ reason: known });
+        setRefused({ askId, reason: known });
         return;
       }
       const reason = localizedMessage(error);
-      if (reason) setRefused({ reason });
+      if (reason) setRefused({ askId, reason });
       else {
         console.warn("agent pane: an answer was refused", error);
-        setRefused({});
+        setRefused({ askId });
       }
     },
     [setSentFor],
@@ -464,12 +471,12 @@ function PendingQuestion({
             {accept.detail && <span className="acpmux-question-scope">{inlineText(accept.detail)}</span>}
           </span>
         </legend>
-        {refused && (
+        {activeRefused && (
           <p className="acpmux-question-error" role="alert">
             {/* retry-prompt-ok: answering again re-sends the answer to the agent, the person chooses to */}
             {t("question.replyFailed")}
-            {refused.reason && " "}
-            {refused.reason && <span className="acpmux-question-error-reason">{refused.reason}</span>}
+            {activeRefused.reason && " "}
+            {activeRefused.reason && <span className="acpmux-question-error-reason">{activeRefused.reason}</span>}
           </p>
         )}
         <div className="acpmux-question-actions">
@@ -502,7 +509,7 @@ function PendingQuestion({
       </fieldset>
     );
   }
-  const hoveredRow = hovered?.item === item.id ? hovered.row : undefined;
+  const hoveredRow = hovered?.askId === question.id && hovered.item === item.id ? hovered.row : undefined;
   const previewOption = shownPreview(item.options, [hoveredRow, highlighted]);
   const showPreview = hasPreviews(item);
   const preview = showPreview && previewOption && (
@@ -535,7 +542,7 @@ function PendingQuestion({
       chosen={draft.trim() !== ""}
       disabled={sent}
       onChoose={() => dispatch({ type: "click", row: item.options.length })}
-      onHover={() => setHovered({ item: item.id, row: item.options.length })}
+      onHover={() => setHovered({ askId: question.id, item: item.id, row: item.options.length })}
       onText={(text) => dispatch({ type: "otherText", text })}
     />
   );
@@ -647,7 +654,7 @@ function PendingQuestion({
                       tabIndex={row === highlighted ? 0 : -1}
                       onClick={() => dispatch({ type: "click", row })}
                       onDoubleClick={() => dispatch({ type: "doubleClick", row })}
-                      onMouseEnter={() => setHovered({ item: item.id, row })}
+                      onMouseEnter={() => setHovered({ askId: question.id, item: item.id, row })}
                     >
                       {multi ? (
                         <ChoiceMark multi chosen={chosen} />
@@ -672,12 +679,12 @@ function PendingQuestion({
             <RowsSizer key={each.id} item={each} t={t} layout={layout} />
           ))}
         </div>
-        {refused && (
+        {activeRefused && (
           <p className="acpmux-question-error" role="alert">
             {/* retry-prompt-ok: answering again re-sends the answer to the agent, the person chooses to */}
             {t("question.replyFailed")}
-            {refused.reason && " "}
-            {refused.reason && <span className="acpmux-question-error-reason">{refused.reason}</span>}
+            {activeRefused.reason && " "}
+            {activeRefused.reason && <span className="acpmux-question-error-reason">{activeRefused.reason}</span>}
           </p>
         )}
         {/* Bare (no gap or hairline over it) only when no question of the ask has options, so a free-text
