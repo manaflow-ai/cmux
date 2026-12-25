@@ -243,6 +243,24 @@ impl Liveness {
     pub(crate) fn on_inbound(&mut self) {
         self.awaiting_since = None;
     }
+
+    /// Earliest instant [`Self::check`] needs to run in the absence of an OS wake.
+    ///
+    /// Keeps the exact [`CHECK_INTERVAL`] (1 s) cadence while young (`< YOUNG`), held for a VM
+    /// pause (`held_until`), or awaiting a Pong (`awaiting_since`). Once steady-state and idle,
+    /// sleeps straight to `last_ping + heartbeat` (capped below [`RELAY_RETIRES_SILENT`]),
+    /// avoiding 1 Hz idle polling wakeups.
+    pub(crate) fn next_check_at(&self, now: Instant) -> Instant {
+        if self.held_until.is_some() || self.awaiting_since.is_some() {
+            return now + CHECK_INTERVAL;
+        }
+        let young_end = self.ready_at + self.young;
+        if now < young_end {
+            return (now + CHECK_INTERVAL.min(self.heartbeat)).min(young_end);
+        }
+        let max_deadline = now + RELAY_RETIRES_SILENT.saturating_sub(CHECK_INTERVAL);
+        (self.last_ping + self.heartbeat).min(max_deadline).max(now)
+    }
 }
 
 /// Full-jitter exponential backoff between registrations.
