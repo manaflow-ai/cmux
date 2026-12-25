@@ -76,14 +76,14 @@ extension MacScreenPages {
             }
             return ["sent": .number(Double(events.count)), "sent_ms": .number((Date().timeIntervalSince1970 * 1000).rounded())]
         case "state":
-            systemShortcuts.refreshAccessibility()
+            await systemShortcuts.refreshAccessibility().value
             return [
                 "share": hostState,
                 "relay_only": .bool(relayOnly),
                 // Send System Shortcuts to the Remote Mac: the setting, the tap, and this Mac's Accessibility.
                 "system_shortcuts": .bool(systemShortcuts.enabled),
                 "system_shortcuts_tap": .bool(systemShortcuts.tapInstalled),
-                "accessibility": .bool(systemShortcuts.accessibilityGranted),
+                "accessibility": systemShortcuts.accessibility.map(JSONValue.bool) ?? .null,
                 "tabs": .array(tabs.map(row)),
             ]
         default:

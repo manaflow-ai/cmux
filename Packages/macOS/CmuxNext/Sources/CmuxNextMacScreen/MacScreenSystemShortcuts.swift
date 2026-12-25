@@ -1,7 +1,9 @@
 import AppKit
 import ApplicationServices
 import CmuxNextRemoteView
+import CmuxNextWakeups
 public import Observation
+import os
 
 /// "Send System Shortcuts to the Remote Mac" (`macScreen.systemShortcuts`):
 /// owns the app's one `RemoteSystemShortcutTap` and keeps it installed
@@ -29,13 +31,22 @@ public final class MacScreenSystemShortcuts {
         }
     }
     /// cmux is trusted for Accessibility (rechecked when the app becomes active).
-    public private(set) var accessibilityGranted = false
+    public var accessibilityGranted: Bool { accessibility == true }
+    /// macOS's answer about Accessibility; nil while it has not answered, which is no missing permission.
+    public private(set) var accessibility: Bool?
     /// The tap is installed now.
     public private(set) var tapInstalled = false
     /// Writes the setting (the toolbar's menu item); the app fills it in.
     @ObservationIgnored public var setEnabled: (Bool) -> Void = { _ in }
     /// Permission and app state checks; tests replace them.
-    @ObservationIgnored public var checkAccessibility: () -> Bool = { AXIsProcessTrusted() }
+    /// macOS answers the Accessibility check through its own service, which may never return: ``accessibilityCall``
+    /// asks off the main thread.
+    @ObservationIgnored public var checkAccessibility: @Sendable () -> Bool = { AXIsProcessTrusted() }
+    @ObservationIgnored var accessibilityCall = SystemServiceCall(owner: "mac-screen.accessibilityCall")
+    @ObservationIgnored private var accessibilityRead: Task<Void, Never>?
+    /// A check was asked for since the running one began.
+    @ObservationIgnored private var accessibilityAsked = false
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mac-screen.shortcuts")
     @ObservationIgnored public var isAppActive: () -> Bool = { NSApp.isActive }
     /// Also run when the app becomes active (cmux Remote's report of the app's own grants).
     @ObservationIgnored var onAppActive: () -> Void = {}
@@ -81,10 +92,34 @@ public final class MacScreenSystemShortcuts {
         refreshAccessibility()
     }
 
-    func refreshAccessibility() {
-        let granted = checkAccessibility()
-        guard granted != accessibilityGranted else { return }
-        accessibilityGranted = granted
+    /// Asks macOS again, one question at a time; the caller never waits, the returned task ends with the answer.
+    @discardableResult
+    func refreshAccessibility() -> Task<Void, Never> {
+        accessibilityAsked = true
+        if let accessibilityRead { return accessibilityRead }
+        // task-owner: `accessibilityRead`; ends when no newer question is left, each bounded by the call's limit
+        let read = Task { [weak self] in
+            while let self, takeAccessibilityQuestion() {
+                accessibilityAnswered(try? await accessibilityCall.ask(checkAccessibility))
+            }
+            self?.accessibilityRead = nil
+        }
+        accessibilityRead = read
+        return read
+    }
+
+    private func takeAccessibilityQuestion() -> Bool {
+        defer { accessibilityAsked = false }
+        return accessibilityAsked
+    }
+
+    /// Without an answer an earlier yes stays (macOS itself stops a tap it no longer allows) and an earlier no is
+    /// not repeated: nobody is asked for a permission that may be there.
+    private func accessibilityAnswered(_ answer: Bool?) {
+        if answer == nil { Self.logger.notice("macOS did not answer about Accessibility; asking again at the next activation") }
+        let now = answer ?? (accessibility == true ? true : nil)
+        guard now != accessibility else { return }
+        accessibility = now
         update()
     }
 
@@ -99,8 +134,8 @@ public final class MacScreenSystemShortcuts {
         }
     }
 
-    /// Whether the toggle is on but cannot work yet (no Accessibility).
-    public var needsAccessibility: Bool { enabled && !accessibilityGranted }
+    /// Whether the toggle is on but cannot work yet (macOS said no to Accessibility).
+    public var needsAccessibility: Bool { enabled && accessibility == false }
 
     /// The surface the tap serves under the conditions now, or nil when it must not run.
     private func target() -> RemoteInputSurface? {

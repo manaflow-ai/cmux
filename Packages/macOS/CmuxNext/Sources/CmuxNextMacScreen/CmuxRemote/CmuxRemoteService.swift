@@ -50,6 +50,12 @@ public final class CmuxRemoteService {
     private let configClock: any Clock<Duration>
     /// ``followAppPermissions(activation:)`` ran (once, at launch).
     private var followsAppPermissions = false
+    /// macOS answers these through its own service, which may never return: asked off the main thread.
+    var appPermissionsCall = SystemServiceCall(owner: "cmux-remote.appGrantsCall")
+    var readAppPermissions: @Sendable () -> RemoteHostConfigRequest.AppPermissions = { CmuxRemoteService.appPermissions() }
+    private var reportsAppPermissions = false
+    /// A report was asked for since the running one began (an activation, a new connection).
+    private var appPermissionsAsked = false
 
     public init(clock: any Clock<Duration> = ContinuousClock(), connection: @escaping @MainActor () -> DaemonConnection?) {
         configClock = clock
@@ -160,7 +166,7 @@ public final class CmuxRemoteService {
     // MARK: The app's own grants
 
     /// This app's own Screen Recording and Accessibility now (read only, never a prompt).
-    static func appPermissions() -> RemoteHostConfigRequest.AppPermissions {
+    nonisolated static func appPermissions() -> RemoteHostConfigRequest.AppPermissions {
         RemoteHostConfigRequest.AppPermissions(screenRecording: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted())
     }
 
@@ -170,10 +176,34 @@ public final class CmuxRemoteService {
     /// captures in the helper and its children (the cmux.rd/1 host and the iPhone viewer's WebRTC
     /// host), whose grants are the helper's (`MacScreenHelper.permissions`); this app's own matter
     /// for a build without the helper, and for the Accessibility tap of `MacScreenSystemShortcuts`.
+    /// One report at a time; one asked for meanwhile follows it. Without macOS's answer nothing is reported.
     public func reportAppPermissions() async {
+        appPermissionsAsked = true
+        guard !reportsAppPermissions else { return }
+        reportsAppPermissions = true
+        defer { reportsAppPermissions = false }
+        while takeAppPermissionsQuestion() { await reportAppPermissionsOnce() }
+    }
+
+    private func takeAppPermissionsQuestion() -> Bool {
+        defer { appPermissionsAsked = false }
+        return appPermissionsAsked
+    }
+
+    /// This app's grants, or nil when macOS does not answer.
+    func currentAppPermissions() async -> RemoteHostConfigRequest.AppPermissions? {
+        try? await appPermissionsCall.ask(readAppPermissions)
+    }
+
+    private func reportAppPermissionsOnce() async {
+        guard connection != nil else { return }
+        guard let permissions = await currentAppPermissions() else {
+            remoteLogger.notice("cmux Remote app grants not reported: macOS did not answer; asking again at the next activation")
+            return
+        }
         guard let connection else { return }
         do {
-            _ = try await connection.request(RemoteHostConfigRequest(appPermissions: Self.appPermissions()))
+            _ = try await connection.request(RemoteHostConfigRequest(appPermissions: permissions))
         } catch {
             remoteLogger.notice("cmux Remote app grants not reported: \(String(describing: error), privacy: .public)")
         }
