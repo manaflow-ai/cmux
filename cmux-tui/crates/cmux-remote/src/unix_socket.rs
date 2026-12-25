@@ -317,4 +317,4 @@ fn contextual_io(error: io::Error, context: String) -> UnixSocketError {
 
 #[cfg(test)]
 #[path = "unix_socket_tests.rs"]
-mod tests;
+pub(crate) mod tests;

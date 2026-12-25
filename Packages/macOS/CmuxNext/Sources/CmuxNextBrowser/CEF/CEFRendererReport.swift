@@ -1,5 +1,6 @@
 public import Foundation
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// Who owns a live Chromium page, as the app knows it: a browser tab, or the agent tab whose pane
 /// shows the page. `renderers.list` reports it beside the page.
@@ -56,9 +57,7 @@ public nonisolated struct CEFRendererReport: Sendable, Encodable {
 
     /// The wire form: snake_case keys.
     public static func encoded(_ report: CEFRendererReport) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return try encoder.encode(report)
+        return try JSONCoders.encodeSnakeCase(report)
     }
 }
 

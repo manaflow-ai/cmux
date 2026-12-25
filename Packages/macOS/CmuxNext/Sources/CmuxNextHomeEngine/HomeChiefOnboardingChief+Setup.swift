@@ -1,4 +1,4 @@
-import CmuxNextHome
+import CmuxNextHome; public import CmuxNextHomeModel
 import Foundation
 
 /// Meet Chief's harness setup (outputs/2026-12-09-chief-onboarding-harnesses, A Tiles): each offered harness's

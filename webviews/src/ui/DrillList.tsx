@@ -189,15 +189,69 @@ export function DrillList<T>(props: DrillListProps<T>) {
   const [view, setView] = useState({ top: 0, height: 0 });
   const [rowPx, setRowPx] = useState(0);
   const [headingPx, setHeadingPx] = useState(0);
+  // Latest section window inputs synced after commit so pixel-level scroll moves skip React
+  // re-renders whenever every section keeps the exact same mounted segments.
+  const latestWindow = useRef<{
+    sections: readonly DrillSection<T>[];
+    places: readonly { start: number; top: number }[];
+    current: number;
+    rowPitch: number;
+    segmentsBySection: readonly ({ start: number; end: number; before: number }[] | null)[];
+  } | null>(null);
+  const scrollFrame = useRef(0);
   const readView = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
-    setView((previous) =>
-      previous.top === node.scrollTop && previous.height === node.clientHeight
-        ? previous
-        : { top: node.scrollTop, height: node.clientHeight },
-    );
+    const top = node.scrollTop;
+    const height = node.clientHeight;
+    setView((previous) => {
+      if (previous.top === top && previous.height === height) return previous;
+      const win = latestWindow.current;
+      if (win && previous.height === height && height > 0) {
+        let unchanged = true;
+        for (let place = 0; place < win.sections.length; place++) {
+          const section = win.sections[place]!;
+          if (section.items.length === 0) continue;
+          const prevSegments = win.segmentsBySection[place];
+          if (!prevSegments) {
+            unchanged = false;
+            break;
+          }
+          const { start, top: sectionTop } = win.places[place]!;
+          const highlighted =
+            win.current >= start && win.current < start + section.items.length ? win.current - start : -1;
+          const nextSegments = drillSegments(section.items.length, highlighted, top - sectionTop, height, win.rowPitch);
+          if (nextSegments.length !== prevSegments.length) {
+            unchanged = false;
+            break;
+          }
+          for (let i = 0; i < nextSegments.length; i++) {
+            const a = prevSegments[i]!;
+            const b = nextSegments[i]!;
+            if (a.start !== b.start || a.end !== b.end || a.before !== b.before) {
+              unchanged = false;
+              break;
+            }
+          }
+          if (!unchanged) break;
+        }
+        if (unchanged) return previous;
+      }
+      return { top, height };
+    });
   }, []);
+  const scheduleReadView = useCallback(() => {
+    if (scrollFrame.current) return;
+    const win = scroller.current?.ownerDocument.defaultView;
+    if (win?.requestAnimationFrame) {
+      scrollFrame.current = win.requestAnimationFrame(() => {
+        scrollFrame.current = 0;
+        readView();
+      });
+    } else {
+      readView();
+    }
+  }, [readView]);
   const attachScroller = useCallback(
     (node: HTMLDivElement | null) => {
       scroller.current = node;
@@ -210,7 +264,14 @@ export function DrillList<T>(props: DrillListProps<T>) {
     readView();
     const node = scroller.current;
     if (!node) return;
-    return observeElementResize(node, readView);
+    const stopResize = observeElementResize(node, readView);
+    return () => {
+      stopResize();
+      if (scrollFrame.current) {
+        node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+        scrollFrame.current = 0;
+      }
+    };
   }, [windowed, readView]);
   useLayoutEffect(() => {
     if (!windowed) return;
@@ -293,6 +354,17 @@ export function DrillList<T>(props: DrillListProps<T>) {
     offset += section.items.length;
     rowsTop += section.items.length * rowPitch;
   }
+  const segmentsBySection = sections.map((section, place) => {
+    if (section.items.length === 0) return null;
+    const { start, top: sectionTop } = places[place]!;
+    const highlighted = current >= start && current < start + section.items.length ? current - start : -1;
+    return windowed
+      ? drillSegments(section.items.length, highlighted, view.top - sectionTop, view.height, rowPitch)
+      : [{ start: 0, end: section.items.length, before: 0 }];
+  });
+  useLayoutEffect(() => {
+    latestWindow.current = windowed ? { sections, places, current, rowPitch, segmentsBySection } : null;
+  });
   const list = (
     <div
       ref={attachScroller}
@@ -304,15 +376,12 @@ export function DrillList<T>(props: DrillListProps<T>) {
       aria-label={props.listLabel}
       tabIndex={listTakesKeys ? -1 : undefined}
       onKeyDown={onListKeyDown}
-      onScroll={windowed ? readView : undefined}
+      onScroll={windowed ? scheduleReadView : undefined}
     >
       {sections.map((section, place) => {
-        if (section.items.length === 0) return null;
-        const { start, top: sectionTop } = places[place]!;
-        const highlighted = current >= start && current < start + section.items.length ? current - start : -1;
-        const segments = windowed
-          ? drillSegments(section.items.length, highlighted, view.top - sectionTop, view.height, rowPitch)
-          : [{ start: 0, end: section.items.length, before: 0 }];
+        const segments = segmentsBySection[place];
+        if (!segments) return null;
+        const { start } = places[place]!;
         const rest = windowed ? (section.items.length - (segments.at(-1)?.end ?? 0)) * rowPitch : 0;
         // One flat keyed array: a row that moves between segments keeps its element.
         const items = [

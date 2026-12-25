@@ -3792,7 +3792,7 @@ tier = "push"
 # A clippy build of the reached packages (minutes cold); alone so it does not slow the job's fast steps.
 alone = true
 reuse = false
-timeout = 3000
+timeout = 2100
 title = "Rust panic ratchet on the base (names the merges over a row)"
 about = "on the feat-cmux-next tip, no cmux-tui crate reached since the last green tip is over its rust-panic-baseline.json row; a red names the merges that added the hits"
 needs = ["rust"]
@@ -3903,6 +3903,7 @@ inputs = [
   "cmux-tui/bindings/rust/tests/*",
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
+  "cmux-tui/bindings/rust/tests/it/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",

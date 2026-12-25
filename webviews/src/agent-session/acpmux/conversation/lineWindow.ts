@@ -23,6 +23,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject
 import { PREVIEW_LINES } from "./blockPartsModel";
 import { useT } from "../i18n";
 import { intl } from "../../../ui/intl";
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 
 /// Lines mounted and dropped together: one box of them.
 export const WINDOW_CHUNK = PREVIEW_LINES;
@@ -221,24 +222,40 @@ export function useLineWindow(
       pin.current = { from: start, to: Math.min(shown.total, end) };
       if (!was || was.from !== pin.current.from || was.to !== pin.current.to) measure();
     };
-    measure();
-    scroller.addEventListener("scroll", measure, { passive: true });
-    doc.addEventListener("selectionchange", onSelection);
     const view = doc.defaultView;
+    let frame = 0;
+    const scheduleMeasure = () => {
+      if (frame) return;
+      if (view?.requestAnimationFrame) {
+        frame = view.requestAnimationFrame(() => {
+          frame = 0;
+          measure();
+        });
+      } else {
+        measure();
+      }
+    };
+    measure();
+    scroller.addEventListener("scroll", scheduleMeasure, { passive: true });
+    doc.addEventListener("selectionchange", onSelection);
     // The box, for a width change, and the lines' parent, whose height changes when the same lines
     // take other rows (Wrap lines, the mono font loading) while the box keeps its height.
-    const resize = view?.ResizeObserver ? new view.ResizeObserver(measure) : undefined;
-    resize?.observe(scroller);
+    const targets: Element[] = [scroller];
     const lines = topNode.current?.parentElement;
-    if (lines && lines !== scroller) resize?.observe(lines);
+    if (lines && lines !== scroller) targets.push(lines);
+    const stopResize = observeElementsResize(targets, scheduleMeasure);
     return () => {
+      if (frame) {
+        view?.cancelAnimationFrame?.(frame);
+        frame = 0;
+      }
       // Off (Find opened the block whole, its command ran again): the next time it windows, it
       // measures what it then draws first.
       setRange((last) => (last.armed ? { ...last, armed: false } : last));
       scroller.removeAttribute(LINE_WINDOW_ATTRIBUTE);
-      scroller.removeEventListener("scroll", measure);
+      scroller.removeEventListener("scroll", scheduleMeasure);
       doc.removeEventListener("selectionchange", onSelection);
-      resize?.disconnect();
+      stopResize();
     };
   }, [box, on, measure]);
 

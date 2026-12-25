@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createSharedResizeObserver, hasDeliveredInitialResize } from "../../../ui/sharedResizeObserver";
 import { flushSync } from "react-dom";
 import { TAB_ROW_ACCESSORY } from "./tabRow";
 
@@ -94,7 +95,7 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
     const header = element?.closest<HTMLElement>(".acpmux-header");
     while (element && header && element.parentElement !== header) element = element.parentElement;
     const ids = key ? key.split(" ") : [];
-    let shrunk: { target: HTMLElement; px: number } | undefined;
+    let shrunk: { target: HTMLElement; px: number; base: number; step: number } | undefined;
     const unshrink = () => {
       if (!shrunk) return;
       shrunk.target.removeAttribute("data-header-shrink");
@@ -126,14 +127,14 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       // a button never folds to make room for one (Leo, 2026-11-22: "the icons on the top right have gotten
       // displaced due to putting things on a line").
       let width = row.getBoundingClientRect().width;
+      const gap = px(getComputedStyle(row).columnGap);
       for (const accessory of row.querySelectorAll<HTMLElement>(`[${TAB_ROW_ACCESSORY}]`)) {
         const box = accessory.getBoundingClientRect().width;
-        if (box > 0) width -= box + px(getComputedStyle(row).columnGap);
+        if (box > 0) width -= box + gap;
       }
       const pitch = tools.current ? measuredPitch(tools.current) : HEADER_TOOL_PITCH;
       // Each item's share as last drawn whole: the panel toggle can be wider than a quick action's square, and
       // counting it as one square brought it back into a row it did not fit, which folded it again a frame later.
-      const gap = px(getComputedStyle(row).columnGap);
       ids.forEach((id, index) => {
         if (index < folded.current) return;
         const item = tools.current ? foldTarget(tools.current, id) : null;
@@ -156,20 +157,38 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       // for nothing.
       const shrink = Math.round(plan.shrink * 4) / 4;
       const share = shares.get(ids[plan.fold]!) ?? { width: pitch - gap, step: pitch };
-      target.setAttribute("data-header-shrink", "");
+      if (
+        shrunk &&
+        shrunk.target === target &&
+        shrunk.px === shrink &&
+        shrunk.base === share.width &&
+        shrunk.step === share.step
+      ) {
+        return;
+      }
+      if (!target.hasAttribute("data-header-shrink")) target.setAttribute("data-header-shrink", "");
       target.style.setProperty("--acpmux-fold-base", `${share.width}px`);
       target.style.setProperty("--acpmux-fold-shrink", `${shrink}px`);
       target.style.setProperty("--acpmux-fold-left", `${Math.max(0, 1 - shrink / share.step)}`);
-      shrunk = { target, px: shrink };
+      shrunk = { target, px: shrink, base: share.width, step: share.step };
     };
     // No read in this layout effect. Here it forced a style and layout of the whole page in the
     // middle of a chat's first commit, before the transcript placed its rows (about 19 ms of an
     // attach, goal chat-attach-p95). The observer's first report, which observe() always sends,
     // comes after the browser's own layout of that frame, where these reads cost nothing extra.
-    const observer = new ResizeObserver(measure);
+    const alreadyDelivered = hasDeliveredInitialResize(header) && hasDeliveredInitialResize(row);
+    const observer = createSharedResizeObserver(measure);
     observer.observe(header);
     observer.observe(row);
+    let initFrame = 0;
+    if (alreadyDelivered && typeof requestAnimationFrame === "function") {
+      initFrame = requestAnimationFrame(() => {
+        initFrame = 0;
+        measure();
+      });
+    }
     return () => {
+      if (initFrame) cancelAnimationFrame(initFrame);
       observer.disconnect();
       unshrink();
     };

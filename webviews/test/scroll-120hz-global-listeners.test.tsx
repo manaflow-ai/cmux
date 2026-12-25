@@ -223,6 +223,7 @@ test("useOptionHeld: 240 pointermove events with unchanged altKey cause zero Rea
 
 test("seeThroughBlur: steady-state frames avoid redundant toggleAttribute DOM writes and JSON.stringify allocations", async () => {
   const { win, doc } = mountDom(`<div id="layer"><div id="rows"></div><div id="card"></div></div>`);
+  doc.documentElement.setAttribute("data-cmux-see-through", "");
   const queued = new Map<number, FrameRequestCallback>();
   let nextFrame = 0;
   Object.assign(win, {

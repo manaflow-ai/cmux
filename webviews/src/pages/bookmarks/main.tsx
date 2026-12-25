@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { focusSearchField } from "../shared/searchField";
 import { appPopupHost } from "../shared/pagePopupHost";
@@ -22,11 +23,17 @@ import "../../ui/ui.css";
 import "./styles.css";
 
 export function mountBookmarksPage(root: HTMLElement, client: PageClient | null = defaultClient()): BookmarksStore {
-  const strings = createStrings(table);
+  let currentStrings = createStrings(table);
   const store = new BookmarksStore(client, {
-    newFolderTitle: strings.t("folder.new"),
-    tooManyMessage: strings.t("page.tooMany"),
-    notListedMessage: strings.t("page.notListed"),
+    get newFolderTitle() {
+      return currentStrings.t("folder.new");
+    },
+    get tooManyMessage() {
+      return currentStrings.t("page.tooMany");
+    },
+    get notListedMessage() {
+      return currentStrings.t("page.notListed");
+    },
     onRevealed: () => history.replaceState(history.state, "", "#/"),
   });
   // A page opened to show one bookmark starts at `#/?reveal=<id>`: shown once the tree lands.
@@ -52,12 +59,18 @@ export function mountBookmarksPage(root: HTMLElement, client: PageClient | null 
       },
     });
   }
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("page.title");
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-      <BookmarksPage store={store} strings={strings} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    table,
+    (current) => {
+      currentStrings = current;
+      return (
+        <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(current.language)}>
+          <BookmarksPage store={store} strings={current} />
+        </UiProvider>
+      );
+    },
+    (current) => current.t("page.title"),
   );
   return store;
 }

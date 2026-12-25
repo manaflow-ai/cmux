@@ -241,7 +241,7 @@ impl WindowFrameRecord {
     pub(crate) fn stage_for<'a>(
         &self,
         active: &'a str,
-        recent: &[String],
+        recent: &std::collections::VecDeque<String>,
         order: &[&'a str],
     ) -> Option<&'a str> {
         if !self.is_docked(active) {
@@ -271,7 +271,7 @@ pub(crate) struct DockFrameState {
     /// Whether the record was read from the session (or there is none).
     pub(crate) loaded: bool,
     /// The stage's workspaces, oldest first, for W2's "most recently shown".
-    pub(crate) recent_stage: Vec<String>,
+    pub(crate) recent_stage: std::collections::VecDeque<String>,
     /// A Toggle on an empty edge asked for a new workspace: dock the first
     /// workspace that is not in `known` there.
     pub(crate) pending_edge: Option<(DockEdge, Vec<String>)>,
@@ -289,13 +289,13 @@ pub(crate) struct DockFrameState {
 impl DockFrameState {
     /// Remember `key` as the stage's newest workspace.
     pub(crate) fn note_stage(&mut self, key: &str) {
-        if self.recent_stage.last().is_some_and(|last| last == key) {
+        if self.recent_stage.back().is_some_and(|last| last == key) {
             return;
         }
         self.recent_stage.retain(|item| item != key);
-        self.recent_stage.push(key.to_string());
+        self.recent_stage.push_back(key.to_string());
         if self.recent_stage.len() > 16 {
-            self.recent_stage.remove(0);
+            self.recent_stage.pop_front();
         }
     }
 

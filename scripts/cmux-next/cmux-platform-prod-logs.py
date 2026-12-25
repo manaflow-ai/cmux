@@ -267,8 +267,19 @@ PLATFORM_MSGS = frozenset({
     # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
     # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
     # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    # A create refused for a taken key and what the key's first create left (CloudCore.ts createOnce); a lost create the
+    # Scaler's sweep asked again and was refused (Scaler.ts refusedForGood): fixed words and a count.
+    "cloud.create.conflict",
+    # A Cloud machine's refused edge sign-in: why, and whether its install key is refused too (MachineEdgeSigninRoute.ts).
+    "cloud.edge_signin.refused",
+    "machines.sweep.intent_refused",
+    # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
+    "cloud.v2.create_refused",
+    "cloud.v2.idle_pause",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
+    "cloud.v2.woken_not_told",
+    "cloud.v2.woken_unknown",
     "cloud.verify.slow",
     "cloud.wake_echo.note_failed",
     "cloud.wake_served.note_failed",
@@ -289,6 +300,8 @@ PLATFORM_MSGS = frozenset({
     "environment encryption configuration is invalid; secrets are refused",
     "environment.activity.failed",
     "error",
+    # One line per request the Worker answers (cmux-platform RequestLog.ts): its method, route shape and status.
+    "http.request",
     "extensions.crawl",
     "extensions.link_deferred",
     "grant check",
@@ -994,7 +1007,12 @@ def bind_probe(p):
 
 # cloud.idle.kept's reasons (IdleKept.ts idleKept, first match); anything else prints as "other".
 IDLE_KEPT_WHY = frozenset({"not_allowed", "changing", "no_report", "no_activity", "held", "sessions", "workload",
-                           "no_turns", "recent"})
+                           "no_turns", "recent", "owner_clock"})
+# With `owner_clock` (a Cloud chat's machine, paused only by its chat's own clock), what that clock last said keeps it
+# (AwakeWhy.ts AWAKE_REASONS): `turn` is a chat at work, an empty list is no word lately.
+IDLE_KEPT_CLOCK = frozenset("turn owner_window recent_activity standby state state_check changed woke rate_limited "
+                            "refused pause_failed sessions workload keep_warm person update rewoken not_allowed "
+                            "changing warm exec recent".split())
 # cmux#54889: every image since cmux#50074 (2026-11-22) installs cmux-chief-update.timer disabled, and the guest's
 # workload reader counted it as the person's work, so a machine whose only workload was that timer never paused idle.
 CHIEF_UPDATE_TIMERS = frozenset({"systemd:cmux-chief-update.timer", "cmux-chief-update.timer"})
@@ -1125,6 +1143,13 @@ def edge_dns_guest(g):
     return out
 
 
+# cloud.idle.kept's `rule` (whose idle window the machine has), `made` (what made it) and the owner window's bands.
+IDLE_KEPT_RULE = frozenset("never never_no_backstop owner_window deployment".split())
+IDLE_KEPT_MADE = frozenset(
+    "platform fleet standby unclaimed_spare claimed_spare workflow lane agent person app fork cloud_v2 unsaid".split())
+WINDOW_BANDS = ((900, "lt15m"), (3_601, "le1h"), (86_401, "le24h"))
+
+
 def idle_kept(j):
     """cloud.idle.kept's typed projection: why, a timer_only flag for `workload`, the daemon version and a running
     band. The line's team and machine are ids and its process, port and timer names are the guest's own words: only
@@ -1152,6 +1177,8 @@ def idle_kept(j):
             known = sorted({n for n in procs if isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES})[:8]
             out["names"] = known
             out["names_other"] = sum(1 for n in procs if not (isinstance(n, str) and n in KNOWN_WORKLOAD_NAMES))
+    if why == "owner_clock" and isinstance(j.get("clock"), list):
+        out["clock"] = [c if isinstance(c, str) and c in IDLE_KEPT_CLOCK else "other" for c in j["clock"][:4]]
     if why == "recent":
         at = j.get("active_at")
         if isinstance(at, str) and at in IDLE_ACTIVE_AT:
@@ -1159,6 +1186,12 @@ def idle_kept(j):
         a = j.get("active_s")
         if isinstance(a, int) and not isinstance(a, bool) and a >= 0:
             out["active"] = next((band for limit, band in ACTIVE_BANDS if a < limit), "ge1h")
+    for k, words in (("rule", IDLE_KEPT_RULE), ("made", IDLE_KEPT_MADE)):
+        if k in j:
+            out[k] = j[k] if isinstance(j[k], str) and j[k] in words else "other"
+    w = j.get("window_s")
+    if isinstance(w, int) and not isinstance(w, bool) and w > 0:
+        out["window"] = next((band for limit, band in WINDOW_BANDS if w < limit), "gt24h")
     d = j.get("daemon")
     if isinstance(d, str) and DAEMON_VERSION.match(d):
         out["daemon"] = base.tag(d) if base.ID_LIKE.search(d) else d
@@ -1641,6 +1674,9 @@ def cv2_event(j):
         v = base.typed(TOKEN, j.get(k))
         if v is not None:
             out[k] = v
+    # cv2.idle.paused of a machine a packet had woken, which the chat's own clock paused again (cmux-platform#4728).
+    if j.get("woken") is True:
+        out["woken"] = True
     why = j.get("why")
     if isinstance(why, str):
         words = [base.typed(TOKEN, w) for w in why.split(",")[:CV2_WHY_MAX]]
@@ -1656,6 +1692,96 @@ def cv2_event(j):
         v = j.get(k)
         if isinstance(v, str) and CV2_DIGITS.match(v):
             out[name] = int(v)
+    return out
+
+
+# RequestLog.ts routeOf: the platform's own route words, any other segment ":", and "…" past its last kept segment.
+HTTP_ROUTE = re.compile(r"/|(?:/(?:[a-z0-9_.-]{1,48}|:|…)){1,13}")
+
+
+def http_request(j):
+    """http.request's typed projection: the method, status and route shape of a refused or failed request (400 and up),
+    and only `ok` for any other, so an hour's rows stay few while the total still counts every request. `ms` differs on
+    every line and would split the counts; a route off the platform's shape, or one with an id in it, reads "other"."""
+    out = {"msg": "http.request"}
+    status = j.get("status")
+    if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+        return {**out, "refused": "unknown"}
+    if status < 400:
+        return {**out, "refused": "no"}
+    route, method = j.get("route"), j.get("method")
+    ok = isinstance(route, str) and HTTP_ROUTE.fullmatch(route) and not any(base.ID_LIKE.search(seg) for seg in route.split("/"))
+    out.update(refused="yes", http=str(status), method=method if method in base.METHODS else "OTHER",
+               route=route if ok else "other")
+    if j.get("threw") is True:
+        out["threw"] = True
+    return out
+
+
+# cloud.v2.create_refused's `code`: the refusals a machine's create answers (cmux-platform Refusals.ts CLOUD_REFUSALS),
+# the sign-in's, and the caller's own word for no answer.
+CREATE_REFUSED_CODES = frozenset("""
+    auth.required auth.unauthenticated auth.unauthorized auth.denied auth.forbidden auth.sso_required
+    team.not_member team.roles_required policy.denied
+    approval.denied approval.pending cloud.plan.required cloud.quota.exceeded cloud.quota.vm_limit cloud.rate_limited
+    cloud.size.locked cloud.spend_cap.reached cloud.member_budget.reached cloud.agent_budget.reached
+    cloud.intro.week_used cloud.intro.used cloud.intro.usage_unknown cloud.pool.used cloud.pool.week_used
+    cloud.no_snapshot_configured cloud.provider.image_withdrawn cloud.provider.refused cloud.provider.unavailable
+    cloud.machine.unavailable cloud.machine.create_in_flight cloud.capacity.unavailable machine.placement_unavailable
+    machine.provider_unavailable workspace_machine.machine_gone validation.invalid idempotency.conflict
+    mutation.indeterminate owner.unreachable platform.unreachable
+""".split())
+
+
+def create_refused(j):
+    """cloud.v2.create_refused's typed projection: what the machine was for and the refusal's code, each from a fixed
+    list ("other" for any other), and whether the platform called it retryable."""
+    out = {"msg": "cloud.v2.create_refused"}
+    for k, words in (("for", ("spare", "chat")), ("code", CREATE_REFUSED_CODES)):
+        out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    if isinstance(j.get("retryable"), bool):
+        out["retryable"] = j["retryable"]
+    return out
+
+
+# cloud.create.conflict's `left`: a machine row's status, "deleted" (its tombstone) or "none".
+CONFLICT_LEFT = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
+
+
+EDGE_SIGNIN_WHY = frozenset("""
+    no_token invalid expired team_off no_machine not_running not_bound no_edge no_grant token api unknown
+""".split())
+
+
+def edge_signin_refused(j):
+    """cloud.edge_signin.refused's typed projection: why, from a fixed list, whether the machine's install key is
+    refused too, and the machine as a hash (window_totals counts the distinct ones and prints none)."""
+    why = j.get("why")
+    out = {"msg": "cloud.edge_signin.refused",
+           "why": why if isinstance(why, str) and why in EDGE_SIGNIN_WHY else "other"}
+    if isinstance(j.get("key_refused"), bool):
+        out["key_refused"] = j["key_refused"]
+    if isinstance(j.get("machine"), str):
+        out["machine"] = base.tag(j["machine"])
+    return out
+
+
+def create_conflict(j):
+    """cloud.create.conflict's typed projection: who asked, why the key is taken and what its first create left, each
+    from a fixed list ("other" for any other)."""
+    out = {"msg": "cloud.create.conflict"}
+    for k, words in (("asked", ("platform", "client")), ("key", ("reused", "other_params")), ("left", CONFLICT_LEFT)):
+        out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    return out
+
+
+def sweep_refused(j):
+    """machines.sweep.intent_refused's typed projection: the refusal's code from a fixed list, and how many in a row."""
+    code = j.get("code")
+    out = {"msg": "machines.sweep.intent_refused",
+           "code": code if isinstance(code, str) and code in CREATE_REFUSED_CODES else "other"}
+    if type(j.get("refusals")) is int and 0 < j["refusals"] < 100_000:
+        out["refusals"] = j["refusals"]
     return out
 
 
@@ -1680,6 +1806,16 @@ def public_log(j):
         return None, "unlisted"
     if msg == "cloud.idle.kept":
         return idle_kept(j), None
+    if msg == "http.request":
+        return http_request(j), None
+    if msg == "cloud.v2.create_refused":
+        return create_refused(j), None
+    if msg == "cloud.edge_signin.refused":
+        return edge_signin_refused(j), None
+    if msg == "cloud.create.conflict":
+        return create_conflict(j), None
+    if msg == "machines.sweep.intent_refused":
+        return sweep_refused(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
@@ -1876,6 +2012,22 @@ VM_CAUSE_CLASSES = frozenset({
     "retryable", "other", "unknown",
 })
 
+# cloud-ts server/control/src/features/model-route.ts payerOf: whose plan paid an answered model call on the included
+# models. A plain text line with one fixed word and nothing else; only that whole line is read, only the word leaves.
+INCLUDED_PAID = "model route: included call paid by"
+INCLUDED_PAID_LINE = re.compile(re.escape(INCLUDED_PAID) + r": (own|owner's|unknown)")
+
+
+def included_paid(e):
+    """The included-call payer line's fields, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = INCLUDED_PAID_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if m:
+            return {"msg": INCLUDED_PAID, "paid_by": m.group(1)}
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -1920,6 +2072,10 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
+    paid = included_paid(e) if j is None else None
+    if paid is not None:
+        rec["log"] = paid
+        return rec
     text = vm_text_line(e) if j is None else None
     if j is not None or text is not None:
         log, why = public_log(j) if j is not None else vm_log(text)
@@ -2031,6 +2187,7 @@ def window_totals(events, needles):
     totals = {}
     cpu = {}
     shapes = {}
+    machines = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -2048,6 +2205,8 @@ def window_totals(events, needles):
         if log is not None:
             key["log"] = {k: v for k, v in log.items()
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
+            if isinstance(log.get("machine"), str):
+                machines.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["machine"])
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
         spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
@@ -2070,6 +2229,11 @@ def window_totals(events, needles):
     rows = [r for r in rows if base.matches(r, needles)]
     head = {"needles": [base.tag(n) for n in needles], "events_scanned": len(events), "kept_any": bool(rows),
             "rows_cut": len(rows) > MAX_ROWS, **counts}
+    # How many different machines each kind of line came from over the whole window: the number only.
+    distinct = [{"log": json.loads(k), "machines": len(v)} for k, v in sorted(machines.items())]
+    distinct = [r for r in distinct if base.matches(r, needles)]
+    if distinct:
+        head["distinct_machines"] = distinct[:MAX_ROWS]
     return head, rows[:MAX_ROWS]
 
 
@@ -2108,10 +2272,26 @@ COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5
 
 
+# Routes a count may ask for by name. A window leaves out the route of every call that worked (their number would hide
+# the refusals), so "does anyone still call this route" had no answer. Fixed route shapes only, never a caller's text.
+COUNT_ROUTES = frozenset({"/v1/homes"})
+
+
+def route_call(e, route):
+    """One http.request line of exactly this route as its method and status, or None for any other line."""
+    j = base.console_line(e)
+    if not isinstance(j, dict) or j.get("msg") != "http.request" or j.get("route") != route:
+        return None
+    method, status = j.get("method"), j.get("status")
+    known = isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599
+    return {"msg": "http.request", "route": route, "method": method if method in base.METHODS else "OTHER",
+            "http": str(status) if known else "unknown"}
+
+
 def count_needle_ok(needle):
-    """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
-    return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS)
+    """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
+    return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
+            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS or needle == INCLUDED_PAID)
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
@@ -2162,8 +2342,8 @@ def count_totals(by_needle, days):
                     continue
                 seen.add(eid)
             rec = line(e)
-            log = rec.get("log") or {}
-            if needle not in (log.get("msg"), log.get("event")):
+            log = (route_call(e, needle) if needle in COUNT_ROUTES else rec.get("log")) or {}
+            if needle not in (log.get("msg"), log.get("event"), log.get("route")):
                 # The needle matched another line's text (a longer msg that contains it): not this msg's event.
                 other += 1
                 continue

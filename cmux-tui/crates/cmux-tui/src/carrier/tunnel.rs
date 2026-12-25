@@ -18,6 +18,7 @@
 //!    that goes only to a `wg hub --config - --client-token-stdin` child on
 //!    its stdin: no file holds it. The hub serves SOCKS5 on the socket for
 //!    `cmux wg dial`; port 22 needs no hub token.
+//!    A hub that stops answering on that socket is ended and replaced.
 //! 3. **Refresh.** Every [`TunnelTiming::refresh_every`] the device reads its
 //!    tunnel straight from the VM API, `POST /v1/devices/{id}/signed/tunnel`
 //!    (install-key signed, purpose `tunnel`, no credential), at the origin
@@ -297,6 +298,10 @@ pub(crate) struct TunnelTiming {
     pub retry_ceiling: Duration,
     /// Consecutive failures (attach, refresh or hub start) before `Failed`.
     pub max_failures: u32,
+    /// How often the running hub is asked whether it still answers ([`hub_silent`]).
+    pub check_every: Duration,
+    /// How long one such answer may take.
+    pub answer_within: Duration,
 }
 
 impl Default for TunnelTiming {
@@ -311,6 +316,8 @@ impl Default for TunnelTiming {
             // a 60 s ceiling left the hub up to a minute behind the platform once it answered.
             retry_ceiling: Duration::from_secs(15),
             max_failures: 8,
+            check_every: Duration::from_secs(30),
+            answer_within: Duration::from_secs(10),
         }
     }
 }
@@ -686,10 +693,15 @@ impl Supervisor {
                     n => self.retry_delay(n).min(self.plan.timing.refresh_every),
                 };
                 let tick = tokio::time::sleep(wait);
+                let mut silent = false;
                 // `None` is the refresh tick.
                 let event = tokio::select! {
                     _ = self.stop.wait_for(|stop| *stop) => Some(None),
                     why = hub.exited() => Some(Some(why)),
+                    () = hub_silent(&self.plan.socket, &self.plan.timing) => {
+                        silent = true;
+                        Some(Some("it stopped answering".to_owned()))
+                    }
                     _ = tick => None,
                 };
                 match event {
@@ -699,6 +711,10 @@ impl Supervisor {
                     }
                     // A hub that ends by itself restarts on a fresh read.
                     Some(Some(why)) => {
+                        // One that no longer answers still holds the socket: it goes first.
+                        if silent {
+                            hub.stop().await;
+                        }
                         let why = format!("hub ended: {why}");
                         if let Some(end) = self.failed(&mut failures, why).await {
                             return HubEnd::Final(end);
@@ -743,6 +759,7 @@ impl Supervisor {
                     // not; the restarted hub publishes Ready.
                     Ok(fresh) => {
                         failures = 0;
+                        hub.stop().await;
                         break Some(fresh);
                     }
                     Err(Miss::Reattach(_) | Miss::NoMesh(_)) => {
@@ -769,10 +786,7 @@ impl Supervisor {
                 }
             };
             match next {
-                Some(fresh) => {
-                    hub.stop().await;
-                    tunnel = fresh;
-                }
+                Some(fresh) => tunnel = fresh,
                 // The hub ended: read the tunnel before starting another.
                 None => match {
                     let mut stop = self.stop.clone();
@@ -789,6 +803,26 @@ impl Supervisor {
             }
         }
     }
+}
+
+/// Resolves once the hub on `socket` has left two checks in a row unanswered. A hub can live on,
+/// hold the socket and serve nobody (#86948), which its exit never tells. Only silence counts: a
+/// hub that refuses or drops the check (all its slots taken) is at work.
+async fn hub_silent(socket: &Path, timing: &TunnelTiming) {
+    let mut missed = 0;
+    while missed < 2 {
+        tokio::time::sleep(timing.check_every).await;
+        let answer = tokio::time::timeout(timing.answer_within, greet_hub(socket)).await;
+        missed = if answer.is_err() { missed + 1 } else { 0 };
+    }
+}
+
+/// One SOCKS5 greeting (version 5, no authentication), until the hub answers or hangs up.
+async fn greet_hub(socket: &Path) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut stream = tokio::net::UnixStream::connect(socket).await?;
+    stream.write_all(&[5, 1, 0]).await?;
+    stream.read_exact(&mut [0; 2]).await.map(|_| ())
 }
 
 /// Resolves once a stop is asked (or its sender is gone), holding no

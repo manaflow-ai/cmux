@@ -368,7 +368,7 @@ mod calls {
             cmux_cloud_api::perform_with_diagnostics(request, key).await
         };
         let result = result.and_then(|body| {
-            let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
+            let size = crate::json_bytes::json_bytes(&body);
             if size <= MAX_REPLY_BYTES {
                 Ok(body)
             } else {

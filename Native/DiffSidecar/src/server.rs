@@ -27,7 +27,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 #[cfg(feature = "http-server")]
 use axum::{Json, Router};
-use fs2::FileExt;
 #[cfg(feature = "http-server")]
 use futures_util::StreamExt;
 #[cfg(feature = "http-server")]
@@ -1301,12 +1300,13 @@ fn session_lease_is_active(root: &Path, token: &str) -> bool {
     else {
         return false;
     };
-    match lock.try_lock_exclusive() {
+    match lock.try_lock() {
         Ok(()) => {
-            let _ = FileExt::unlock(&lock);
+            let _ = lock.unlock();
             false
         }
-        Err(error) => error.kind() == std::io::ErrorKind::WouldBlock,
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(std::fs::TryLockError::Error(_)) => false,
     }
 }
 
@@ -1460,7 +1460,7 @@ fn mutate_temp_index<T>(
         .write(true)
         .open(root.join(".diff-session-temp-index.lock"))
         .map_err(|error| error.to_string())?;
-    FileExt::lock_exclusive(&lock).map_err(|error| error.to_string())?;
+    lock.lock().map_err(|error| error.to_string())?;
     let index_path = root.join(".diff-session-temp-index");
     let contents = std::fs::read_to_string(&index_path).unwrap_or_default();
     let mut entries: Vec<String> = contents
@@ -1557,7 +1557,7 @@ fn mutate_manifest<T>(
         .write(true)
         .open(lock_path)
         .map_err(|error| error.to_string())?;
-    FileExt::lock_exclusive(&lock).map_err(|error| error.to_string())?;
+    lock.lock().map_err(|error| error.to_string())?;
     let manifest_path = root.join(format!(".manifest-{token}.json"));
     let bytes = std::fs::read(&manifest_path).map_err(|error| error.to_string())?;
     let mut manifest: Manifest =
@@ -2116,7 +2116,7 @@ mod tests {
     use crate::protocol::{DiffCommand, DiffRequest, DiffResult};
 
     use super::{
-        AllowedFile, DiffSource, FileExt, Manifest, OpenOptions, RpcRequestRead, SessionOpenError,
+        AllowedFile, DiffSource, Manifest, OpenOptions, RpcRequestRead, SessionOpenError,
         TemporaryPatchFile, UNTRUSTED_RPC_REQUEST_ID, Whitespace, git_generated_paths,
         handle_protocol_request, prune_orphaned_session_temp_files, read_rpc_request,
         register_session_temp, reserve_session_owner, run_git_patch_with_limit, valid_group_id,
@@ -2263,7 +2263,7 @@ mod tests {
             .write(true)
             .open(root.join(format!(".session-lease-{active_token}.lock")))
             .expect("open active lease");
-        FileExt::lock_shared(&active_lease).expect("hold active lease");
+        active_lease.lock_shared().expect("hold active lease");
         std::fs::write(&unrelated, b"keep").expect("write unrelated file");
 
         for _ in 0..6 {
@@ -2273,7 +2273,7 @@ mod tests {
         assert!(orphans.iter().all(|orphan| !orphan.exists()));
         assert!(!final_orphan.exists());
         assert!(active_final.exists());
-        FileExt::unlock(&active_lease).expect("release active lease");
+        active_lease.unlock().expect("release active lease");
         prune_orphaned_session_temp_files(&root, Duration::ZERO, Duration::ZERO, 16).await;
         assert!(!active_final.exists());
         assert!(unrelated.exists());

@@ -211,6 +211,29 @@ async fn a_report_of_an_ended_agent_is_not_counted() {
     );
 }
 
+/// An agent that cannot end its chat's turn and commands is ended all the same, and the chat says
+/// that something may run on; a chat of another kind of agent is asked nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn work_an_agent_could_not_end_is_said_in_the_chat() {
+    let (hub, codex, other) = two_chats_on(&[], false).await;
+    let argv = ["codex", "app-server"].map(str::to_owned).to_vec();
+    codex.meta.lock().unwrap().harness_argv = argv;
+    for chat in [&codex, &other] {
+        hub.child_for(chat).await.expect("an agent");
+        assert_eq!(hub.end_managed_full_access(chat).await, FullAccessEnd::Ended);
+    }
+    let left = |id: &str| -> Vec<Value> {
+        let events = hub.events(id, 0, 10_000).unwrap();
+        events.iter().filter(|e| e.kind == "host_notice").map(|e| e.msg.clone()).collect()
+    };
+    let said = left(&codex.id);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0]["text"].as_str().unwrap().contains("may still be running"), "{said:?}");
+    assert_eq!(said[0]["left"][0]["work"], "turns", "{said:?}");
+    assert_eq!(said[0]["left"][1]["work"], "commands", "{said:?}");
+    assert!(left(&other.id).is_empty());
+}
+
 /// Review 1 of #26034: an off push never waits without bound on a session whose spawn lock
 /// another operation holds (a start that cannot end its agent). That session's end is left
 /// pending for the next check, and the push returns.

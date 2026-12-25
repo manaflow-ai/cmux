@@ -275,7 +275,7 @@ impl Hub {
             idle_reaper: AtomicBool::new(false),
             resume_watch: resume::new_watch(),
             resumes: tokio::sync::watch::channel(0).0,
-            person_prompts: tokio::sync::watch::channel(0).0,
+            cloud_report: person_prompt_at::CloudReport::new(now_ms()),
             parked: crate::parked_wait::Parked::default(),
             paused_fs,
             stopping: AtomicBool::new(false),

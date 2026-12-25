@@ -1,4 +1,4 @@
-public import CmuxNextPages
+public import CmuxNextSettings
 import Foundation
 
 /// The change a click on the Updated card's list asks the What's New page to show (Leo,

@@ -2,7 +2,7 @@
 //! intent.py's functions of the same names.
 
 use crate::close::close_matches;
-use crate::repair::{CUTOFF, Candidate, Kind, MAX_SHOWN, Repair, norm_flag};
+use crate::repair::{CUTOFF, Candidate, Kind, MAX_SHOWN, Repair, dedup, norm_flag};
 use crate::report::{log, show_words};
 use crate::table::{Table, off};
 use std::io::Write;
@@ -48,19 +48,26 @@ pub fn word_to(
         cands = norm_flag(head).into_iter().filter(|c| known.contains(c)).take(1).collect();
     }
     if cands.is_empty() {
-        let pre: Vec<String> = known.iter().filter(|k| k.starts_with(tok)).cloned().collect();
-        cands = if pre.len() == 1 && tok.chars().count() >= 2 {
-            pre
+        let mut first: Option<&String> = None;
+        let mut unique = true;
+        if tok.char_indices().nth(1).is_some() {
+            for k in known {
+                if k.starts_with(tok) {
+                    if first.is_some() {
+                        unique = false;
+                        break;
+                    }
+                    first = Some(k);
+                }
+            }
+        }
+        cands = if unique && let Some(one) = first {
+            vec![one.clone()]
         } else {
             close_matches(head, known, MAX_SHOWN, CUTOFF)
         };
     }
-    let mut seen = Vec::new();
-    cands.retain(|c| {
-        let new = !seen.contains(c);
-        seen.push(c.clone());
-        new
-    });
+    cands = dedup(cands);
     let Some(first) = cands.first().cloned() else {
         return tok.to_owned();
     };
@@ -168,9 +175,11 @@ pub fn words_to(
             if word == "--" {
                 break;
             }
-            let name = word.split('=').next().unwrap_or_default().to_owned();
-            if word.starts_with("--") && word.len() > 2 && !known.contains(&name) {
-                *word = word_to(word, &known, prog, true, &[], tbl, err);
+            if word.starts_with("--") && word.len() > 2 {
+                let name = word.split('=').next().unwrap_or_default();
+                if !known.iter().any(|k| k == name) {
+                    *word = word_to(word, &known, prog, true, &[], tbl, err);
+                }
             }
         }
     }

@@ -153,8 +153,71 @@ def download(url, dest: Path):
 
 # ---- processes ------------------------------------------------------------------------------------------------
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+_BUNDLE_RE = re.compile(r"(/.+?\.app)/Contents/")
+try:
+    _CLK_TCK = float(os.sysconf("SC_CLK_TCK"))
+    _PAGE_KB = max(1, os.sysconf("SC_PAGE_SIZE") // 1024)
+except (AttributeError, ValueError, OSError):
+    _CLK_TCK = 100.0
+    _PAGE_KB = 4
+
+
+def _ps_is_system() -> bool:
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_read(p: str, max_bytes: int = 16384) -> bytes | None:
+    try:
+        fd = os.open(p, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        return os.read(fd, max_bytes)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def ps_rows():
     """[(pid, ppid, uid, cpu seconds, rss KiB, command)] of every process."""
+    if _USE_LINUX_PROC and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        rows = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    raw_stat = _proc_read(f"/proc/{name}/stat", 4096)
+                    if not raw_stat:
+                        continue
+                    lp = raw_stat.find(b"(")
+                    rp = raw_stat.rfind(b") ")
+                    if lp < 0 or rp <= lp:
+                        continue
+                    rest = raw_stat[rp + 2:].split()
+                    if len(rest) < 22:
+                        continue
+                    try:
+                        pid = int(name)
+                        ppid = int(rest[1])
+                        cpu_s = (int(rest[11]) + int(rest[12])) / _CLK_TCK
+                        rss_kb = int(rest[21]) * _PAGE_KB
+                        uid = entry.stat(follow_symlinks=False).st_uid
+                    except (ValueError, OSError):
+                        continue
+                    raw_cmd = _proc_read(f"/proc/{name}/cmdline", 65536)
+                    if raw_cmd:
+                        cmd = raw_cmd.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+                    else:
+                        cmd = "[" + raw_stat[lp + 1:rp].decode("utf-8", "replace") + "]"
+                    rows.append((pid, ppid, uid, cpu_s, rss_kb, cmd))
+            return rows
+        except OSError:
+            pass
     out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,uid=,time=,rss=,command="], capture_output=True,
                          text=True, timeout=30).stdout
     rows = []
@@ -177,7 +240,7 @@ def cpu_seconds(text):
 
 def bundle_of(command):
     """The .app bundle of a command line's executable, or None."""
-    match = re.match(r"(/.+?\.app)/Contents/", command)
+    match = _BUNDLE_RE.match(command)
     return match.group(1) if match else None
 
 
@@ -922,11 +985,29 @@ def is_fleet_acpmux_pipe_host(command: str, bundle=None, home=None) -> bool:
     return any(norm_sock == os.path.join(acpmux_dir, name) for name in CANONICAL_ACPMUX_PIPE_HOST_SOCKETS)
 
 
+def is_fleet_nightly_cloud_plugin(command: str, bundle=None) -> bool:
+    """Canonical stdio cloud plugin child spawned on demand by the fleet Computer Use headless daemon
+    (`cmux --headless --session cmux-app-nightly`, `cmux-tui/crates/cmux-tui/src/main.rs`): exact bare
+    `/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux-cloud-plugin` with no extra flags.
+    Serves stdio JSON-RPC for its parent headless daemon and never touches AppKit, WindowServer, defaults, or
+    private-HOME sockets. Ephemeral / non-canonical bundle copies and invocations with extra arguments are NOT
+    excluded."""
+    bundle = bundle_of(command) if bundle is None else bundle
+    if not bundle or os.path.normpath(bundle) != CANONICAL_NIGHTLY_APP:
+        return False
+    prefix = bundle + "/"
+    if not command.startswith(prefix):
+        return False
+    rel = command[len(prefix):]
+    return " ".join(rel.split()) == "Contents/Resources/bin/cmux-cloud-plugin"
+
+
 def is_non_interfering_bundled_daemon(command: str, bundle=None, home=None) -> bool:
     """Fleet-managed non-GUI bundled daemons that do not share WindowServer, defaults, or private-HOME sockets."""
     bundle = bundle_of(command) if bundle is None else bundle
     return (is_non_gui_bundled_cli(command, bundle)
             or is_fleet_nightly_cu_daemon(command, bundle)
+            or is_fleet_nightly_cloud_plugin(command, bundle)
             or is_fleet_acpmux_launch_agent(command, bundle)
             or is_fleet_acpmux_pipe_host(command, bundle, home=home))
 
@@ -1428,13 +1509,48 @@ def interaction_summary(rounds):
 
 def hang_files(home: Path, out: Path, since: float):
     kept = []
-    for folder in (home / "Library/Logs").glob("*"):
-        for path in folder.rglob("*"):
-            if path.is_file() and ("hang" in str(path).lower()) and path.stat().st_mtime >= since - 5:
-                dest = out / "hangs" / path.name
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, dest)
-                kept.append(str(path.relative_to(home)))
+    logs_root = home / "Library/Logs"
+    if not logs_root.is_dir():
+        return kept
+    cutoff = since - 5
+    home_str = str(home)
+    home_has_hang = "hang" in home_str.lower()
+    hangs_dir = out / "hangs"
+    hangs_made = False
+    stack = []
+    try:
+        with os.scandir(logs_root) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        rel = f"Library/Logs/{entry.name}"
+                        stack.append((entry.path, rel, home_has_hang or ("hang" in rel.lower())))
+                except OSError:
+                    pass
+    except OSError:
+        return kept
+    while stack:
+        cur_dir, rel_dir, dir_has_hang = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    rel = f"{rel_dir}/{name}"
+                    has_hang = dir_has_hang or ("hang" in name.lower())
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, rel, has_hang))
+                        elif has_hang and entry.is_file(follow_symlinks=True):
+                            if entry.stat(follow_symlinks=True).st_mtime >= cutoff:
+                                if not hangs_made:
+                                    hangs_dir.mkdir(parents=True, exist_ok=True)
+                                    hangs_made = True
+                                shutil.copyfile(entry.path, hangs_dir / name)
+                                kept.append(rel)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return kept
 
 

@@ -11,7 +11,7 @@ description = "Bounded launch record reader and atomic writer for cmux startup"
 [dependencies]
 
 [dev-dependencies]
-proptest = "1"
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [[bench]]
 name = "read"
