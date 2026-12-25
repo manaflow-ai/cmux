@@ -48,6 +48,7 @@ mod search_syntax;
 mod visit_stores;
 #[cfg(feature = "sqlite")]
 mod visits;
+mod wal;
 
 pub use entry::{ClosedKind, HistoryEntry, HistoryKind};
 pub use error::HistoryError;
