@@ -107,3 +107,54 @@ fn a_build_taken_back_is_left_once_and_never_taken_again() {
     let out = decide(&paths, &State::default(), &back, TARGET).unwrap();
     assert!(matches!(out, Decision::Staged(_)), "{out:?}");
 }
+
+/// A new machine the channel leaves on its image's build says so as every later check
+/// does, never as a failed update, at both of its first steps.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_machine_the_channel_leaves_on_its_image_reports_no_failure() {
+    let new = "a".repeat(64);
+    let held = staged(json!({"pct": 0}), &[]);
+    let all: Payload = serde_json::from_value(payload_json(&new, OLD_HOOK)).unwrap();
+    for (payload, outcome, reason, first_reason) in [
+        (held, "held", Some("rollout"), "rollout"),
+        (all.clone(), "older", None, "older"),
+        (all, "rolled-back-before", None, "rolled-back"),
+    ] {
+        for restored in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = image(dir.path());
+            with_host_id(&paths, crate::config::MACHINE_ID_FILE, "machine-a");
+            let mut state = load_state(&paths);
+            state.applied_committed_at =
+                if outcome == "older" { payload.committed_at + 1 } else { 0 };
+            if outcome == "rolled-back-before" {
+                state.rolled_back.push(new.clone());
+            }
+            save_state(&paths, &state).unwrap();
+            let mut io = FirstIo::serving(payload.clone(), Vec::new());
+            let deadline = std::time::Instant::now() + first_ready::RESTORE_BOUND;
+            let first = if restored {
+                first_ready::after_restore(
+                    &paths,
+                    TARGET,
+                    deadline,
+                    &mut io,
+                    || Ok(()),
+                    || panic!("{outcome}: restarted"),
+                )
+            } else {
+                first_ready::before_ready(&paths, TARGET, deadline, &mut io)
+            };
+            if restored {
+                role::save_outcome(&paths, &first.outcome().unwrap(), "");
+            }
+            let report = look::report(&paths).unwrap();
+            assert_eq!(report["outcome"], outcome, "restored {restored}: {report}");
+            assert_eq!(report["reason"].as_str(), reason, "restored {restored}: {report}");
+            assert_eq!(report["first_ready"]["outcome"], "on_image");
+            assert_eq!(report["first_ready"]["reason"], first_reason);
+            assert_eq!(store::current_generation(&paths).unwrap(), 1);
+        }
+    }
+}
