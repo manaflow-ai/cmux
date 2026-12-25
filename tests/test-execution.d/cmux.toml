@@ -336,6 +336,10 @@ path = "tests/test_cmux_next_media_tree_fallback.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_owner_link_commands.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_owner_live.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_owner_live.py"
