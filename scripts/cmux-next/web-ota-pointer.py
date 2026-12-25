@@ -657,11 +657,12 @@ def waits_for(new, current, now):
     publishes a build, and a new one starts again at the first share, so with a merge every few minutes no build ever
     reached the customers. A build keeps the channel until it is at every customer, or until its share has stood still
     for FINISH_FIRST_SECONDS (the ring gate holds it, or nothing steps). These do not wait: a file that says why it is
-    `urgent` (cloud-machine-revoke.py ahead), the first build after a lift, and a rollback, which is the build before
-    it retold one second past the current one (cmux-machine-channel.py rollback). A take-back never gets here."""
+    `urgent` (cloud-machine-revoke.py ahead), the first build after a lift, a file with no shares (the staged rollout is
+    turned off), and a rollback, which is the build before it retold one second past the current one
+    (cmux-machine-channel.py rollback). A take-back never gets here."""
     if new.get("purpose") != MACHINE_UPDATE or new.get("commit") == current.get("commit"):
         return None
-    if new.get("urgent") or current.get("held") is False or new["committed_at"] == current["committed_at"] + 1:
+    if "rollout" not in new or new.get("urgent") or current.get("held") is False or new["committed_at"] == current["committed_at"] + 1:
         return None
     share, still = rollout_pct(current), int(now - current["published_at"])
     if share >= 100 or still >= FINISH_FIRST_SECONDS:

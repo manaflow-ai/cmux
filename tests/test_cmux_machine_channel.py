@@ -1491,7 +1491,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
     """`step` (RFD 0224 phase 3, the ring gate): the channel's build moves 1 -> 10 -> 50 -> 100% only when the
     version inventory of that commit shows machines on it and no update-failed, and each share has stood its
     time; the point script publishes the wider file of the same build (web-ota-pointer.py widens) and never a
-    narrower one, and the next push's build still replaces it."""
+    narrower one, and the next push's build replaces it once it is at every customer."""
 
     point, served, verified, assert_ok = (LinuxReleasePoint.point, LinuxReleasePoint.served,
                                           LinuxReleasePoint.verified, LinuxReleasePoint.assert_ok)
@@ -1505,11 +1505,11 @@ class CloudMachineRolloutStep(unittest.TestCase):
         republish.Sandbox._exe(self.repo / "scripts/ci/protocol_skew_check.py",
                                "#!/usr/bin/env python3\nprint('protocol skew: 0 refusal(s) against base')\n")
 
-    def build(self, commit=BUILD, committed_at=COMMITTED_AT, key="1" * 64, pct=1):
+    def build(self, commit=BUILD, committed_at=COMMITTED_AT, key="1" * 64, pct=1, published_ago=3600):
         # published_at from the clock, not LinuxReleasePoint's fixed 1794208000: `step` stamps the wider file's
         # expiry from published_at, and the fixed one made it expired from 2026-12-09 on (1796801800).
         path = LinuxReleasePoint.payload(self, commit=commit, committed_at=committed_at,
-                                         published_at=int(time.time()) - 3600, purpose="cmux-cloud-machine-update")
+                                         published_at=int(time.time()) - published_ago, purpose="cmux-cloud-machine-update")
         value = json.loads(path.read_bytes()) | {"key": key}
         if pct is not None:
             value["rollout"] = {"pct": pct}
@@ -1592,7 +1592,9 @@ class CloudMachineRolloutStep(unittest.TestCase):
         result = self.point(self.build(), run_id="3")
         self.assert_ok(result)
         self.assertEqual(self.pct(), 10)
-        # The next push's build starts at its own first share.
+        # Every customer has it: the next push's build starts at its own first share.
+        for run_id in ("31", "32"):
+            self.assert_ok(self.point(self.step(self.ok())[1], run_id=run_id))
         self.assert_ok(self.point(self.build(commit="d" * 40, committed_at=COMMITTED_AT + 60, key="2" * 64), run_id="4"))
         value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
         self.assertEqual((value["commit"], pointer.rollout_pct(value)), ("d" * 40, 1))
@@ -1655,7 +1657,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
     def test_the_same_commit_keeps_its_own_share(self):
         """point-linux adds aarch64 to the commit point-x86_64 signed: it keeps that share, so the wider file of
         the same build is taken (completes), not refused as narrower."""
-        self.assert_ok(self.point(self.build(pct=10)))
+        self.assert_ok(self.point(self.build(pct=10, published_ago=pointer.FINISH_FIRST_SECONDS)))
         self.assertEqual(self.first(self.BUILD, first=1)[0], 10)
         # Inherited, the new build publishes over its predecessor at that share.
         self.assert_ok(self.point(self.build(commit="d" * 40, committed_at=COMMITTED_AT + 60, key="2" * 64,
