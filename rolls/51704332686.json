@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51704332686",
+  "recorded_at": "2026-12-25T02:03:01Z",
+  "reason": "cmux-tui 269d240932a7 changes the image's cmux-tui (pinned bf608ad54af9)",
+  "dry_run": false,
+  "cmux_tui": "269d240932a7eb8e12d1a7ac5ac8b8ac7f20da4e",
+  "fixes": [
+    {
+      "sha": "269d240932a7eb8e12d1a7ac5ac8b8ac7f20da4e",
+      "mergedAt": "2026-12-25T01:29:04Z",
+      "subject": "perf(cmux-install-import): O(N+M) keybindings merge, size-first streaming compare & 0-statx tree, fast-filter read_bundle plist (Wave 16) (#88623)"
+    },
+    {
+      "sha": "7fc6540d11b96e2cf259889aa6d8f41c54103778",
+      "mergedAt": "2026-12-25T01:20:16Z",
+      "subject": "perf(cmux-cas): cut dedup per-file alloc/statx, O(log N) patch pair/publish, 1x BLAKE3 Manifest::build, branchless cdc::cut (Wave 14) (#88613)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T02:03:01Z",
+    "snapshot_id": "sh-768bf7c535d64d09a4a4a62b27d2333c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51704332686): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cb081af812dbc517724b6e56612b741176fa0c13",
+    "image": "cloud-native-auto-269d2409-51704332686-1",
+    "revision": "ci-51704332686-1",
+    "at": "2026-12-25T02:03:01Z"
+  },
+  "rolled_back": false
+}
