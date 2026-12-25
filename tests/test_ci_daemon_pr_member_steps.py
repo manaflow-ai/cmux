@@ -138,8 +138,12 @@ class DaemonPrMemberSteps(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertTrue(tracked(member_dir))
                 missed = [f for f in files if not any(p.match(f) for p in named)]
-                self.assertEqual(missed, [], f"add these lines to [step.{name}] inputs in ci/steps.toml (sorted among "
-                                 f"its siblings):\n" + "\n".join(ci_steps.input_lines_to_add(step.inputs, missed)))
+                # One failure per file, its path in the failure's name: new_red_only.sh compares those names with the
+                # base's, so a red base excuses only the files it misses itself (ARedBaseHidesNoNewMiss).
+                for f in missed:
+                    with self.subTest(file=f):
+                        self.fail(f"add this line to [step.{name}] inputs in ci/steps.toml (sorted among its "
+                                  "siblings):\n" + "\n".join(ci_steps.input_lines_to_add(step.inputs, [f])))
 
     def test_the_fixture_scan_finds_the_known_reads(self) -> None:
         self.assertIn("cmux-tui/persisted-formats/agent-host-record", fixtures("cmux-tui/crates/acpmux"))
