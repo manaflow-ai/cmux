@@ -23,6 +23,8 @@ export type TeamConfig = {
   features?: Feature[];
   /** Default: `RemoteDriver` at CLOUD_TS_DRIVER_URL, else a driver that refuses to create. */
   driver?: (env: Vars) => MachineDriver;
+  /** `ControlOpts.signIn`: a mark of the sign-in of the request being served, for a driver that acts as the person. */
+  signIn?: () => string | undefined;
 };
 
 type Link = ReturnType<Control["onMachineOpen"]>;
@@ -135,6 +137,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         socketNames: true,
         // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
         localFetch: (req) => this.fetch(req),
+        ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);
@@ -276,7 +279,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
       if (!this.pooled && this.team && (this.origin || this.fixedPublicUrl || this.env.CLOUD_TS_PUBLIC_WS)) {
         this.pooled = true;
         this.control.refillPool();
-      }
+      } else this.control.poolAsked();
       this.rt.poke();
     }
 

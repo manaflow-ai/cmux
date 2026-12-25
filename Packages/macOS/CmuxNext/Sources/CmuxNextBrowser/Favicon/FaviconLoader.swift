@@ -103,6 +103,8 @@ public final class BrowserFaviconLoader: BrowserFaviconLoading {
     /// Decodes an icon file (PNG, ICO, SVG, ...) and redraws its best
     /// representation at most ``maximumPixels`` square. Single-frame raster icons
     /// larger than ``maximumPixels`` downsample via ImageIO first to avoid full-res bitmaps.
+    private nonisolated static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     nonisolated static func decode(_ data: Data) -> NSImage? {
         guard let best = decodeBestCGImage(data) else { return nil }
         let side = CGFloat(maximumPixels)
@@ -110,7 +112,7 @@ public final class BrowserFaviconLoader: BrowserFaviconLoading {
         let width = max(1, Int((CGFloat(best.width) * scale).rounded()))
         let height = max(1, Int((CGFloat(best.height) * scale).rounded()))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: Self.sRGBColorSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(best, in: CGRect(x: 0, y: 0, width: width, height: height))

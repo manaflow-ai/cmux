@@ -1,6 +1,7 @@
 # Rust test targets of the cmux-tui workspace that no CI step runs, as CRATE:TARGET.
 # "Changed test files run" (scripts/ci/rust_test_targets.py) reads this: a pull request that changes one of these files
 # passes, and a new target without a step does not. The list only gets shorter: give a target a step, then take it off.
+# A target a step builds without running one test in it is listed too, with the reason.
 acpmux-standalone:build_stamp
 acpmux-team-space:it
 acpmux:admission_redirect
@@ -313,6 +314,7 @@ cmux-live-sync:live
 cmux-mcp-connect:mcp_connect_rules
 cmux-message-preview:home_table
 cmux-message-preview:plain_preview
+cmux-mobile-core:read_first_r1  # a bench, #[ignore]d
 cmux-mobile-host-core:parity
 cmux-mobile-workspaces-list:pinned_parity
 cmux-mobile-workspaces-list:store
@@ -379,6 +381,7 @@ cmux-remote:switch_duplicate_e2e
 cmux-remote:wireguard_hub_control_e2e
 cmux-remote:wireguard_hub_e2e
 cmux-screen-stream:parity
+cmux-sdk:local_socket_windows  # Windows only; its automatic step runs on Linux
 cmux-server-core:it
 cmux-server-core:units_golden
 cmux-server:cli
@@ -426,6 +429,7 @@ cmux-terminal-prediction:prediction_break_delete
 cmux-terminal-prediction:prediction_break_engine
 cmux-terminal-prediction:prediction_break_render_race
 cmux-terminal-prediction:simulation
+cmux-terminal-projection:feed_throughput  # a bench, #[ignore]d
 cmux-theme-pack:it
 cmux-theme-tokens:load
 cmux-theme-tokens:scheme
@@ -478,3 +482,5 @@ cmux-window-rules:handlers_agentmisc
 cmux-worktree-care:care_bounds
 cmux-worktree-care:care_lifecycle
 cmux-worktree-care:care_rescan
+ghostty-vt:frame_build_bench  # a bench, #[ignore]d
+ghostty-vt:resize_reflow_bench  # a bench, #[ignore]d

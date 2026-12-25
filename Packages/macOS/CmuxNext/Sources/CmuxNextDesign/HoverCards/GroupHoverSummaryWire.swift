@@ -1,5 +1,6 @@
 internal import CCmuxLayoutReducerFFI
 import Foundation
+import CmuxNextCompat
 
 /// The wire of the `group_hover_summary` op of `cmux_layout_reducer_json` (the Rust structs' field names).
 nonisolated enum GroupHoverSummaryWire {
@@ -17,7 +18,7 @@ nonisolated enum GroupHoverSummaryWire {
 
     /// The op's reply, or nil when Rust refuses the request.
     static func call(_ request: Request) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        guard let data = try? JSONCoders.encode(request) else { return nil }
         var capacity = 4096
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity)
@@ -32,7 +33,7 @@ nonisolated enum GroupHoverSummaryWire {
             }
             if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, length > capacity { capacity = length; continue }
             guard code == CMUX_LAYOUT_REDUCER_OK, length <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
         }
         return nil
     }

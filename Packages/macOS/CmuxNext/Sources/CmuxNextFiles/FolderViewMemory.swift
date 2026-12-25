@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Each folder's view and sort order, as Finder keeps them per folder
 /// (Finder writes `.DS_Store`; Files keeps a capped list in defaults).
@@ -47,11 +48,11 @@ public struct FolderViewMemory {
         var list = load().filter { $0.path != path }
         list.insert(Stored(path: path, prefs: prefs), at: 0)
         if list.count > capacity { list.removeLast(list.count - capacity) }
-        if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: Self.key) }
+        if let data = try? JSONCoders.encode(list) { defaults.set(data, forKey: Self.key) }
     }
 
     private func load() -> [Stored] {
         guard let data = defaults.data(forKey: Self.key) else { return [] }
-        return (try? JSONDecoder().decode([Stored].self, from: data)) ?? []
+        return (try? JSONCoders.decode([Stored].self, from: data)) ?? []
     }
 }
