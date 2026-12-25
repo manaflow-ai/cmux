@@ -2320,9 +2320,13 @@ class SetupTest(unittest.TestCase):
         # web-tests-affected (cmux#63314) provisions bun lazily only when affected web tests are picked, so it declares
         # no eager tool dependency and does not force [tools.bun] on PRs that reach no web test.
         pr_tier_tool_steps = {"memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks", "wire-manifest-current", "acpmux-protocol-ir-landing"}  # acpmux-protocol-ir-landing: the protocol IR check on the PR that moves a JsonSchema type (#77179 merged a stale spec/acpmux-protocol.json); wire-manifest-current: the manifest snapshot tests on the PR that changes a protocol (#81431 merged a stale spec/wire/acpmux.json); #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        # The daemon gate runs these on each base commit (tests/test_ci_daemon_pr_member_steps.py OncePerBaseCommit).
+        gate_repeats = {"cmux-next-acpmux", "cmux-next-tui-core", "cmux-next-tui", "cmux-next-idle-wakeups",
+                        "cmux-next-daemon-tests"}
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
-                self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
+                want = "pr" if step.name in pr_tier_tool_steps else "full" if step.name in gate_repeats else "push"
+                self.assertEqual(step.tier, want, step.name)
         text = (ROOT / ".github/workflows/pr-pipeline.yml").read_text()
         self.assertIn('ci/run run --job linux --tier "$TIER"', text)
         self.assertIn("CI_PR_PIPELINE_TIER", text)
@@ -4746,7 +4750,7 @@ exit "$FIRST_CODE"
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 self.assertEqual("Flaky on the base" in result.stdout, flaky)
                 self.assertEqual(Path(tmp, "calls").read_text().splitlines(),
-                                 ["run --job linux", "run --job linux --only " + ("lint,tui" if first == mixed else "tui")])
+                                 ["run --job linux --tier push", "run --job linux --tier push --only " + ("lint,tui" if first == mixed else "tui")])
 
     def legs(self) -> list[dict]:
         wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())

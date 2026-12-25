@@ -260,7 +260,7 @@ jobs:
           start="$(date +%s)"
           set +e
           export CI_ALONE_DEADLINE=$(( start + 55 * 60 ))
-          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
+          ci/run run --job "$TABLE_JOB" --tier push ${PATHS_FILE:+--paths-file "$PATHS_FILE"} 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
           statuses=("${PIPESTATUS[@]}")
           first="${statuses[0]}"
           [[ "${statuses[1]}" -eq 0 ]] || exit 1
@@ -294,7 +294,7 @@ jobs:
           fi
           export CI_ALONE_DEADLINE=$(( start + 78 * 60 ))
           set +e
-          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}" 2>&1 | tee "$RUNNER_TEMP/linux-second.log"
+          ci/run run --job "$TABLE_JOB" --tier push ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}" 2>&1 | tee "$RUNNER_TEMP/linux-second.log"
           statuses=("${PIPESTATUS[@]}")
           second="${statuses[0]}"
           [[ "${statuses[1]}" -eq 0 ]] || exit 1

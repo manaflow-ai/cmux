@@ -205,7 +205,7 @@ jobs:
           CI_TOOLING_TESTS_PR_SCOPE: ${{ vars.CI_TOOLING_TESTS_PR_SCOPE || '1' }}
           TOOLING_TESTS_BASE_RED: ${{ steps.tooling-tests-base-red.outputs.base_red }}
           # The batch runs the full tier at the merged tip: the pull request's pr tier (#55022) leaves the rest to it.
-          TIER: full
+          TIER: push  # all but the steps only full-ci runs (ci/steps.toml `tier = "full"`)
           # guard-steps-reached (scripts/ci/guards_reached.sh) reads a red step's recorded base verdict from
           # feat-cmux-next's push run instead of re-running it on the base. On by default;
           # vars.CI_GUARDS_REACHED_BASE_VERDICTS=0 re-runs every red on the base, as before, and passes no token.
