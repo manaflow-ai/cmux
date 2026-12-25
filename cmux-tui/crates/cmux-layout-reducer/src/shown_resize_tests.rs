@@ -184,6 +184,105 @@ fn a_trade_places_as_its_step_on_a_strip_with_no_gap_at_its_ends() {
     );
 }
 
+/// One key press between the two columns of a strip, as the app makes it (`ShownResizeRange.trade`): the trade is
+/// asked from the columns as placed, and the first of its two pairs that, placed, moves the divider by the step and
+/// nothing else is what the columns keep. None when the press is refused. `offset` is where the camera rests and
+/// `shown_end` where the part of the strip the window shows ends (the strip's width with nothing over it).
+fn pressed(
+    shares: [f64; 2],
+    shell: (f64, f64, f64),
+    offset: f64,
+    shown_end: f64,
+    delta: f64,
+) -> Option<[f64; 2]> {
+    let (strip, gap, outer) = shell;
+    let scale = 2.0;
+    let before = placed(&shares, strip, gap, outer, scale);
+    let (left, right) = (before[0], before[1]);
+    let answer = trade(&TradeInput {
+        is_columns: true,
+        strip_width: strip,
+        gap,
+        outer_gap: outer,
+        scale,
+        delta,
+        left_min_x: left.0,
+        left_max_x: left.1,
+        left_width: left.1 - left.0,
+        right_min_x: right.0,
+        right_max_x: right.1,
+        right_width: right.1 - right.0,
+        left_minimum_width: 200.0,
+        right_minimum_width: 200.0,
+        left_fraction: shares[0],
+        right_fraction: shares[1],
+        strip_offset: Some(offset),
+        uncovered_min_x: 0.0,
+        uncovered_max_x: shown_end,
+        strip_min_x: 0.0,
+    })?;
+    let wanted = [(left.0, left.1 + answer.move_points), (right.0 + answer.move_points, right.1)];
+    [answer.first, answer.second]
+        .into_iter()
+        .map(|(l, r)| [l, r])
+        .find(|pair| same_frames(&placed(pair, strip, gap, outer, scale), &wanted))
+}
+
+/// The Shell style on a 1211 pt strip: 5 pt between two columns, none at the strip's ends.
+const SHELL: (f64, f64, f64) = (1211.0, 5.0, 0.0);
+
+/// A column as wide as the strip beside one of two thirds, as the daemon keeps the shares.
+fn full_and_two_thirds() -> [f64; 2] {
+    [1.0, f64::from((2.0_f64 / 3.0) as f32)]
+}
+
+#[test]
+fn a_press_left_then_right_puts_a_column_back_at_the_strips_width_with_no_gap_at_the_strips_ends() {
+    let (strip, gap, outer) = SHELL;
+    let start = full_and_two_thirds();
+    // The first column fills the 1211 pt the window shows; the second starts 5 pt past them.
+    assert_eq!(placed(&start, strip, gap, outer, 2.0), [(0.0, 1211.0), (1216.0, 2021.5)]);
+    // Left: one step of 61 pt (5 % of the strip's 1216 pt share unit, on whole pixels).
+    let narrowed = pressed(start, SHELL, 0.0, strip, -0.05).expect("a press left");
+    assert_eq!(placed(&narrowed, strip, gap, outer, 2.0), [(0.0, 1150.0), (1155.0, 2021.5)]);
+    // Right: the same 61 pt back. The column ends at the window's edge again, not 5 pt short of it.
+    let back = pressed(narrowed, SHELL, 0.0, strip, 0.05).expect("the press back");
+    assert_eq!(placed(&back, strip, gap, outer, 2.0), [(0.0, 1211.0), (1216.0, 2021.5)]);
+    // At the strip's width nothing is left to take: the next press right is refused.
+    assert_eq!(pressed(back, SHELL, 0.0, strip, 0.05), None);
+}
+
+#[test]
+fn the_last_column_grows_to_the_strips_width_with_no_gap_at_the_strips_ends() {
+    let (strip, gap, outer) = SHELL;
+    // The camera rests on the last column: its trailing edge (2021.5) at the window's, so the window shows from 810.5.
+    let offset = 2021.5 - strip;
+    let mut shares = full_and_two_thirds();
+    let mut presses = 0;
+    // The last column grows across its leading edge: the divider moves left, 61 pt a press.
+    while let Some(next) = pressed(shares, SHELL, offset, strip, -0.05) {
+        shares = next;
+        presses += 1;
+        assert!(presses <= 7, "press {presses} still moved the divider: {shares:?}");
+    }
+    // Six whole steps and the 39.5 pt left: the last column fills the 1211 pt the window shows, from 810.5 on.
+    assert_eq!(presses, 7);
+    assert_eq!(placed(&shares, strip, gap, outer, 2.0), [(0.0, 805.5), (810.5, 2021.5)]);
+}
+
+#[test]
+fn a_cover_over_the_strips_end_still_stops_the_next_columns_leading_edge() {
+    let (strip, gap, outer) = SHELL;
+    // 400 pt of cover at the window's trailing edge (a floating dock): the window shows the strip up to 811.
+    let start = [0.5, 0.5];
+    assert_eq!(placed(&start, strip, gap, outer, 2.0), [(0.0, 603.0), (608.0, 1211.0)]);
+    // The second column's leading edge (608) may go to the cover's edge, 203 pt, and no further: the gap between
+    // the two columns stays in view there, with or without a gap at the strip's ends.
+    let pushed = pressed(start, SHELL, 0.0, 811.0, 0.9).expect("the press that reaches the cover");
+    assert_eq!(placed(&pushed, strip, gap, outer, 2.0), [(0.0, 806.0), (811.0, 1211.0)]);
+    assert_eq!(pressed(pushed, SHELL, 0.0, 811.0, 0.05), None);
+}
+
 fn rows(
     heights: &[i64],
     minimums: &[f64],
