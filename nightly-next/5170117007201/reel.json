@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "build": "5170117007201",
+  "notes": "notes/5170117007201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88612,
+      "title": "perf(tests): fork-parallelize and cache 5 slow Linux Python test suites (Wave 3)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88608,
+      "title": "perf(webviews): replace hot JSON.stringify/parse dedups with structural equality (12.5x-32.0x)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88608/hv-1647c481e968-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
