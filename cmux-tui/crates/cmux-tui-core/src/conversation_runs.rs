@@ -377,7 +377,7 @@ fn validate_step(step: &StepInput) -> anyhow::Result<()> {
         invalid(tool.title.as_deref().is_none_or(|title| title.chars().count() <= 2000))?;
         invalid(tool.output.as_deref().is_none_or(|output| output.len() <= MAX_STEP_TEXT_BYTES))?;
         if let Some(input) = &tool.input {
-            invalid(serde_json::to_string(input)?.len() <= MAX_TOOL_INPUT_BYTES)?;
+            invalid(crate::json_bytes::json_bytes(input) <= MAX_TOOL_INPUT_BYTES)?;
         }
         invalid(tool.files.len() <= 64)?;
         let mut file_bytes = 0;
@@ -434,7 +434,7 @@ impl ConversationStore {
         for (index, step) in steps.iter().enumerate() {
             validate_step(step)?;
             invalid(!steps[..index].iter().any(|other| other.id == step.id))?;
-            bytes += serde_json::to_string(step)?.len();
+            bytes += crate::json_bytes::serialized_bytes(step)?;
         }
         invalid(bytes <= MAX_APPEND_BYTES)?;
         let now = crate::workspace_registry::unix_epoch_ms()?;

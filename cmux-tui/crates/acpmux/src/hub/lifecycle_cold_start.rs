@@ -776,12 +776,15 @@ impl Hub {
                 session.mark_rehydrate();
             }
         }
-        // A guarded relay import may retire the source ACP id when its native agent files are
+        // A guarded relay import retires the source ACP id when its native agent files are
         // absent. Its carried choices still need replaying after the fresh session/new, just as
-        // they do for an ordinary respawn or fork.
+        // they do for an ordinary respawn or fork. The retired id says so: the person's own move
+        // is not `remote_origin`, so without it their model, effort and mode went back to the
+        // agent's defaults on the new machine.
         // A transcript fork has no agent session yet, but its first agent still inherits
         // its parent's settings; the same applies to a fork of that fork.
         let replays = saved.agent_session_id.is_some()
+            || !saved.retired_agent_session_ids.is_empty()
             || saved.fork_before.is_some()
             || saved.remote_origin
             || forked_here

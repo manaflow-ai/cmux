@@ -20,7 +20,6 @@ cmux-tui/crates/acpmux-tui/src/render/composer.rs draw_controls walks=3 clones=0
 cmux-tui/crates/acpmux-tui/src/render/dialogs.rs draw_directory walks=1 clones=1 :: REAL: every entry of the directory dialog built into a row (names cloned) each frame
 cmux-tui/crates/acpmux-tui/src/render/dialogs.rs draw_help walks=1 clones=0 :: the fixed help rows
 cmux-tui/crates/acpmux-tui/src/render/dialogs.rs draw_new_session walks=1 clones=0 :: the new-session form's fields
-cmux-tui/crates/acpmux-tui/src/render/dialogs.rs draw_permission walks=1 clones=1 :: a permission request's options, a handful
 cmux-tui/crates/acpmux-tui/src/render/dialogs.rs draw_permission_card walks=1 clones=0 :: a permission request's options, a handful
 cmux-tui/crates/acpmux-tui/src/render/dialogs.rs draw_picker walks=0 clones=2 :: REAL: every visible picker row built and its label cloned each frame (session and harness pickers grow)
 cmux-tui/crates/acpmux-tui/src/render/mod.rs draw walks=2 clones=2 :: a pending permission's options, the host chips, and a hit test over the drawn sidebar rows (viewport-sized); the frame_work count of the pending-permission scan (cfg(test) only)

@@ -23,6 +23,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const viewport = useRef<HTMLDivElement>(null);
   const placeLatest = useRef(true);
+  const cancelScrollCheckFrame = useRef<(() => void) | null>(null);
   const [selected, select] = useState<TranscriptHit>();
   const turns = fixture?.turns ?? snapshot.turns;
   const title = fixture?.title || snapshot.title || strings.t("terminalHistory.tab");
@@ -34,6 +35,13 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
     placeLatest.current = false;
     viewport.current.scrollTop = viewport.current.scrollHeight;
   }, [fixture, snapshot.loading, turns]);
+  useLayoutEffect(
+    () => () => {
+      cancelScrollCheckFrame.current?.();
+      cancelScrollCheckFrame.current = null;
+    },
+    [],
+  );
 
   const loadOlder = async () => {
     const el = viewport.current;
@@ -106,7 +114,19 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
         ref={viewport}
         className="terminal-history-scroll"
         onScroll={() => {
-          if (viewport.current && viewport.current.scrollTop < 420) void loadOlder();
+          if (fixture || snapshot.before === null || snapshot.loadingOlder || cancelScrollCheckFrame.current) return;
+          const el = viewport.current;
+          if (!el) return;
+          const win = el.ownerDocument.defaultView;
+          if (win?.requestAnimationFrame) {
+            const id = win.requestAnimationFrame(() => {
+              cancelScrollCheckFrame.current = null;
+              if (el.isConnected && el.scrollTop < 420) void loadOlder();
+            });
+            cancelScrollCheckFrame.current = () => win.cancelAnimationFrame?.(id);
+          } else if (el.scrollTop < 420) {
+            void loadOlder();
+          }
         }}
       >
         {snapshot.before !== null && !fixture && (
