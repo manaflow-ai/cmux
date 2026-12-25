@@ -21,7 +21,7 @@ const machine = (lost = 0) => {
       },
     },
   });
-  const run = (through = server.port) => {
+  const run = (through = server.port, stderr: "ignore" | "pipe" = "ignore") => {
     const dir = mkdtempSync(join(tmpdir(), "first-dial-"));
     mkdirSync(join(dir, "boot"), { recursive: true });
     const bootFile = join(dir, "boot", "boot.json");
@@ -39,7 +39,7 @@ const machine = (lost = 0) => {
         CLOUD_TS_HELLO_WAIT_MS: "500",
       },
       stdout: "ignore",
-      stderr: "ignore",
+      stderr,
     });
   };
   return { hellos, server, run };
@@ -110,6 +110,39 @@ test("a hello that is never answered is a dead link: the machine dials again, an
     expect(await until(() => m.hellos.length === 2, 15_000)).toBe(true);
     await Bun.sleep(3_000);
     expect(m.hellos.length).toBe(2);
+  } finally {
+    proc.kill();
+    m.server.stop(true);
+  }
+}, 30_000);
+
+// No control plane takes a hello and stays silent, but one that did would keep its link, not lose it every few seconds.
+test("a control plane that never answers a hello is dialed at most three more times, then keeps its link", async () => {
+  const m = machine(Number.POSITIVE_INFINITY);
+  const proc = m.run();
+  try {
+    // 0.5, 1 and 2 s of waiting, each seen by a tick of 1 s.
+    expect(await until(() => m.hellos.length === 4, 20_000)).toBe(true);
+    await Bun.sleep(8_000);
+    expect(m.hellos.length).toBe(4);
+  } finally {
+    proc.kill();
+    m.server.stop(true);
+  }
+}, 45_000);
+
+// What a slow start's journal says: every step of every dial, and nothing that names or opens the machine.
+test("the agent's journal has each dial's steps, with no address and no token", async () => {
+  const m = machine(1);
+  const proc = m.run(undefined, "pipe");
+  try {
+    expect(await until(() => m.hellos.length === 2, 15_000)).toBe(true);
+    await Bun.sleep(300);
+    proc.kill();
+    const lines = (await new Response(proc.stderr as ReadableStream).text()).split("\n").filter((l) => l.startsWith("link "));
+    const steps = lines.map((l) => l.replace(/(\w+): .*$/, "$1").replace(/^link /, ""));
+    expect(steps).toEqual(["dial=1 try=1 start", "dial=1 try=1 opened", "dial=1 try=1 hello", "dial=1 unanswered", "dial=2 try=1 start", "dial=2 try=1 opened", "dial=2 try=1 hello", "dial=2 answered"]);
+    expect(lines.join("\n")).not.toMatch(/tok|ws:|127\.0\.0\.1|m_fd/);
   } finally {
     proc.kill();
     m.server.stop(true);
