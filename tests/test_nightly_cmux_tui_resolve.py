@@ -12,6 +12,7 @@ also runs) and records the tree and commit it used.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -528,6 +529,30 @@ def run_checks() -> None:
 
 
 
+def prebuilt_client_reads_no_tree() -> bool:
+    """Run the bundle script on a prebuilt app, plain and as an RC preparation, in a folder that holds nothing but that
+    app, with a PATH of `sed` and `head` alone: it keeps the app's client and starts no other program, so no tree read."""
+    script = ROOT / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh"
+    for rc_prepare in ("", "1" * 40):
+        with tempfile.TemporaryDirectory() as directory:
+            work, tools = Path(directory, "work"), Path(directory, "tools")
+            version = work / "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-tui.version"
+            version.parent.mkdir(parents=True)
+            version.write_text(f"commit={'a' * 40}\nkey=tree-key\n")
+            tools.mkdir()
+            for tool in ("sed", "head"):
+                (tools / tool).symlink_to(shutil.which(tool))
+            output = Path(directory, "output")
+            result = subprocess.run([shutil.which("bash"), str(script)], cwd=work, capture_output=True, text=True, timeout=30,
+                                    env={"PATH": str(tools), "GITHUB_OUTPUT": str(output), "CMUX_PREBUILT_APP": "1",
+                                         "CMUX_TUI_RC_PREPARE": rc_prepare, "GITHUB_JOB": "nightly-next-one"})
+            if (result.returncode or "command not found" in result.stderr or "No such file" in result.stderr
+                    or output.read_text().splitlines() != [f"commit={'a' * 40}", "key=tree-key", "tree=exact"]):
+                print(f"bundle script on a prebuilt app (rc_prepare={bool(rc_prepare)}): exit {result.returncode}\n{result.stderr[-800:]}")
+                return False
+    return True
+
+
 def check_tree_read_pool():
     workflow_jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
     readers = {"Resolve cmux-tui client commit", "Prefetch the cmux-tui client while the tree publishes",
@@ -553,13 +578,7 @@ def check_tree_read_pool():
                 # cmux#82009: the signer no longer compiles. It stops before this step when no prebuilt app
                 # arrived, and on a prebuilt app the bundle script re-emits the app's own client before any tree
                 # read, so the job reads no tree and selects no read pool.
-                bundle_script = (ROOT / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh").read_text()
-                prebuilt = bundle_script.find('if [[ "${CMUX_PREBUILT_APP:-}" == 1 ]]; then')
-                strict = bundle_script.find("set -euo pipefail\n")
-                before = bundle_script[strict + len("set -euo pipefail\n"):prebuilt] if 0 <= strict < prebuilt else "x"
-                check(names.index(no_compile) < i and pool_at == -1
-                      and all(not line.strip() or line.lstrip().startswith("#") for line in before.splitlines())
-                      and "  exit 0\nfi\n" in bundle_script[prebuilt:],
+                check(names.index(no_compile) < i and pool_at == -1 and prebuilt_client_reads_no_tree(),
                       f"{name}/{step_name} must read no tree: it follows the no-compile stop and keeps the prebuilt client")
             else:
                 check(0 <= pool_at < i, f"{name}/{step_name} must select the read pool first")

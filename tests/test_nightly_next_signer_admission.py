@@ -24,7 +24,7 @@ class MemoryStore:
         self.records = {}
         self.before_write = None
 
-    def read(self, key):
+    def read(self, key, *, timeout=None, attempts=None):
         return self.records.get(key, (None, b"", 0))
 
     def put(self, key, body, *, etag, **_kwargs):
@@ -257,7 +257,7 @@ class GithubJsonPagingTests(unittest.TestCase):
             jobs = [{"id": i} for i in range(sizes[len(calls) - 1])]
             return Mock(stdout=json.dumps({"total_count": 0, "jobs": jobs}).encode())
 
-        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission.subprocess, "run", fake_run):
+        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission, "run_bounded", fake_run):
             pages = admission.github_json(f"{REPO}/actions/runs/1/attempts/1/jobs?per_page=100", paginate=True)
         return calls, pages
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import os
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -82,7 +83,12 @@ class MintStep(unittest.TestCase):
 
     def test_submodules_try_local_objects_with_https_refused_first(self) -> None:
         script = step("nightly-next-one", WARM_STEP)["run"]
-        local = script.index("-c protocol.https.allow=never -c core.hooksPath=/dev/null submodule update --init --force --no-fetch")
+        # The first submodule update of the script: other git settings (a low-speed limit) may stand between.
+        first = re.search(r"git(?: -c \S+)+ submodule update [^\n]*", script)
+        self.assertIsNotNone(first)
+        for flag in ("-c protocol.https.allow=never ", "-c core.hooksPath=/dev/null ", " --init --force --no-fetch"):
+            self.assertIn(flag, first[0])
+        local = first.start()
         self.assertLess(local, script.index("submodule update --init --force --depth=1"))
         self.assertLess(script.index('elif [ -n "${FETCH_TOKEN:-}" ]; then'),
                         script.index("submodule update --init --force --depth=1"))

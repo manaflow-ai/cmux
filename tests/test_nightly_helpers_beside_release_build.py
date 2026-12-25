@@ -196,7 +196,7 @@ class WorkflowStructureTests(unittest.TestCase):
         # Our nightly-only Macs, never Blacksmith (nightlies run only on our runners).
         self.assertIsNotNone(resolved.runs_on_cells, f"{INPUTS_JOB}: runs-on has a matrix value nothing resolves")
         runs_on = "\n".join(resolved.runs_on_cells)
-        self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
+        self.assertTrue(runs_on.endswith("|| 'mac-nightly' }}"), runs_on)  # the plain label (cmux#85861)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("macos-", runs_on)
         self.assertEqual(workflow_jobs.secret_names(job), set())

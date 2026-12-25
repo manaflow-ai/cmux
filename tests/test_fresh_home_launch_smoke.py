@@ -91,9 +91,13 @@ resources = os.path.join(os.path.dirname(here), "Resources")
 if daemon.endswith("other"):
     daemon = daemon[:-len("other")].rstrip("-")
 else:
-    subprocess.Popen([os.path.join(resources, "bin", "cmux-tui"), "-c", "import time; time.sleep(600)", "--headless",
-                      "--session", open(os.path.join(resources, "session")).read(), "--socket", "s"],
-                     start_new_session=True)
+    own = subprocess.Popen([os.path.join(resources, "bin", "cmux-tui"), "-c", "import time; time.sleep(600)", "--headless",
+                            "--session", open(os.path.join(resources, "session")).read(), "--socket", "s"],
+                           start_new_session=True)
+    # Linux lets the parent go on before it sets the new program's command line, so /proc shows none for a moment and
+    # the smoke would read a "connected" app with no daemon of this launch. A real app connects to it much later.
+    while os.path.exists("/proc/self/cmdline") and own.poll() is None and not open(f"/proc/{own.pid}/cmdline", "rb").read():
+        time.sleep(0.001)
 # A terminal host, as the real app's are: detached, its command line never names the root, its cwd is /. Only its
 # record under HOME names it, so cleanup must stop it by that record's host_pid.
 host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "__terminal-host"], cwd="/",
