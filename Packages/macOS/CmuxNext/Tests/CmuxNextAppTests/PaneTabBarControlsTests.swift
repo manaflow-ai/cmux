@@ -206,7 +206,7 @@ import Testing
         let content = WorkspaceContentController(workspace: workspace, daemon: services.daemon, services: services, state: state)
         defer { withExtendedLifetime(services) { content.teardown() } }
 
-        state.focus.send(.focusTarget(.textField, source: .pointer))
+        state.focus.send(.focusTarget(.textField, source: .mouse))
         #expect(state.focus.state.target == .textField)
         content.screenBar.view.onRenameEnded?(false)
         #expect(state.focus.state.target == .textField, "ending rename by clicking outside must not overwrite focus")
