@@ -60,7 +60,7 @@
         "CmuxNextCloud",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
-        "CmuxNextDaemonService",
+        "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextHomeEngine",
         "CmuxNextIcons",
@@ -728,7 +728,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks",
       "targets": [
-        "CmuxNextBrowser",
+        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
@@ -826,7 +826,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserHistory",
       "targets": [
-        "CmuxNextBrowser",
+        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon"
       ],
@@ -1404,7 +1404,6 @@
         "CmuxNextAgentPane",
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
-        "CmuxNextDaemonService",
         "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -1434,7 +1433,6 @@
       "targets": [
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
-        "CmuxNextTabs",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -1798,7 +1796,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHostPressureUI",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDesign",
         "CmuxNextHostPressure",
         "CmuxNextHostPressureTunables"
       ],
@@ -2110,7 +2107,6 @@
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextSettings",
-        "CmuxNextSidebar",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -2309,7 +2305,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteBrowser",
       "targets": [
         "CCmuxAppFFI",
-        "CmuxNextBrowser",
+        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextMobile",
@@ -2384,7 +2380,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhostService",
       "targets": [
         "CmuxNextActions",
-        "CmuxNextBrowser",
+        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextRemoteLocalhost",
@@ -2720,7 +2716,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextTerminalComments",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextDiff",
         "CmuxNextTerminal"

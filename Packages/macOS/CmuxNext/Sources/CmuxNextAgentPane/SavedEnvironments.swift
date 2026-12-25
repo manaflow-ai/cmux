@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The New Tab page's saved environments (``AgentPaneEnvironment``), kept on this Mac in
 /// `environments.json` beside the app's sidebar snapshot (the tag's state): read once, written
@@ -77,7 +78,7 @@ public actor SavedEnvironments: AgentPaneEnvironmentStoring {
         var valid: [AgentPaneEnvironment] = []
         for entry in document?["environments"] as? [Any] ?? [] {
             let decoded = (try? JSONSerialization.data(withJSONObject: entry))
-                .flatMap { try? JSONDecoder().decode(AgentPaneEnvironment.self, from: $0) }?
+                .flatMap { try? JSONCoders.decode(AgentPaneEnvironment.self, from: $0) }?
                 .validated()
             if let decoded, decoded.id != nil { valid.append(decoded) } else { foreign.append(entry) }
         }
@@ -86,7 +87,7 @@ public actor SavedEnvironments: AgentPaneEnvironmentStoring {
     }
 
     private func write(_ all: [AgentPaneEnvironment]) throws {
-        let entries = try all.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } + foreign
+        let entries = try all.map { try JSONSerialization.jsonObject(with: JSONCoders.encode($0)) } + foreign
         let data = try JSONSerialization.data(withJSONObject: ["environments": entries], options: [.prettyPrinted, .sortedKeys])
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

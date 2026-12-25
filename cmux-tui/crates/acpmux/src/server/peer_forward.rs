@@ -663,22 +663,8 @@ async fn forward_inner(
         if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
             return Err(super::trust_gate::peer_unsupported(&peer.name));
         }
-        // A switch onto another harness goes only to a peer that takes one: an older build forks
-        // on the chat's own harness and the next message would reach the old provider (review of
-        // cmux#41030, F3).
-        if m == method::SESSION_FORK
-            && super::fork_through::asks_retarget(params)
-            && !peer.lists(super::fork_through::RETARGET_FEATURE)
-        {
-            return Err(super::fork_through::retarget_unsupported(&peer.name));
-        }
-        // A subagent's fork, or one in a picked mode or on a model of the chat's own harness, goes
-        // only to a peer that takes them: an older build would fork the whole chat as it is.
-        if m == method::SESSION_FORK
-            && super::fork_through::asks_start(params)
-            && !peer.lists(crate::hub::fork_subagent::FEATURE)
-        {
-            return Err(super::fork_through::start_unsupported(&peer.name));
+        if m == method::SESSION_FORK {
+            super::fork_through::check_peer(&peer.name, |feature| peer.lists(feature), params)?;
         }
         // A conditional stop runs only where the session lives: an older peer would ignore the
         // condition and stop it anyway (`hub/stop_if_idle.rs`).

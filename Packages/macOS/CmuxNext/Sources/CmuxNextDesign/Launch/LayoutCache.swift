@@ -1,5 +1,6 @@
 public import AppKit
 import CCmuxLayoutCacheFFI
+import CmuxNextCompat
 
 // Every window's last computed layout, kept across restarts so a launch draws it already placed
 // (Leo, 2026-11-24: "we're recalculating positionings of things. but they can be stored. we can
@@ -346,9 +347,7 @@ public nonisolated struct LayoutCacheFFI {
         return decoder
     }
 
-    public static func json(_ value: some Encodable) -> String? {
-        (try? encoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) }
-    }
+    public static func json(_ value: some Encodable) -> String? { (try? JSONCoders.encodeSnakeCase(value)).flatMap { String(data: $0, encoding: .utf8) } }
 
     /// A string the ABI returned, taken and freed.
     static func take(_ pointer: UnsafeMutablePointer<CChar>?) -> String? {
@@ -358,7 +357,7 @@ public nonisolated struct LayoutCacheFFI {
     }
 
     static func decode<T: Decodable>(_ type: T.Type, _ pointer: UnsafeMutablePointer<CChar>?) -> T? {
-        take(pointer).flatMap { try? decoder().decode(type, from: Data($0.utf8)) }
+        take(pointer).flatMap { try? JSONCoders.decodeSnakeCase(type, from: Data($0.utf8)) }
     }
 
     /// `<support>/layout-cache/v1.json`, the app's Application Support folder (beside launch-record.bin).
