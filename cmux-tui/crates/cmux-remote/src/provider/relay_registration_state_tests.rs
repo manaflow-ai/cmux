@@ -248,8 +248,9 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
     relay.abort();
 }
 
-/// Just before a VM pauses, the registration also drops its open Standby sockets so the relay
-/// cannot idle-close them mid-freeze and wake the VM (cmux#77188).
+/// Just before a VM pauses, the registration also closes its open Standby sockets so the relay
+/// cannot idle-close them mid-freeze and wake the VM (cmux#77188). The pause is told only once the
+/// relay has closed them too: its answer to a socket just dropped would reach the frozen VM.
 #[tokio::test(flavor = "current_thread")]
 async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
     use crate::identity::AuthDatabase;
@@ -258,7 +259,7 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (ready_tx, ready_rx) = oneshot::channel::<()>();
-    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel::<()>();
+    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel::<bool>();
     let (extra_tx, mut extra_rx) = mpsc::unbounded_channel::<()>();
     let relay = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -286,12 +287,15 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
             send_test_control(&mut ws, &RelayControl::Registered { lease_seconds: 30 }).await;
             let closed_tx = closed_tx.clone();
             standby_tasks.push(tokio::spawn(async move {
+                let mut asked = false;
                 while let Some(Ok(msg)) = ws.next().await {
                     if matches!(msg, Message::Close(_)) {
-                        break;
+                        asked = true;
+                        // A relay some way off: its own Close takes this long to arrive.
+                        tokio::time::sleep(Duration::from_millis(150)).await;
                     }
                 }
-                let _ = closed_tx.send(());
+                let _ = closed_tx.send(asked);
             }));
         }
         let _ = ready_tx.send(());
@@ -324,16 +328,60 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
     let own = |slot: &str| slot == "closes-standbys-slot";
     assert_eq!(registration_loop::announce_pausing_where(Duration::from_secs(2), own).await, 1);
     for _ in 0..standby::STANDBY_SOCKETS {
-        tokio::time::timeout(Duration::from_secs(2), closed_rx.recv())
-            .await
-            .expect("Standby socket closed on pause")
-            .unwrap();
+        let closed = closed_rx.try_recv();
+        assert_eq!(closed, Ok(true), "the pause was told before the relay closed every Standby");
     }
     let reopened = tokio::time::timeout(Duration::from_millis(400), extra_rx.recv()).await;
     assert!(reopened.is_err(), "Standby socket reopened during pause hold");
 
     registration.shutdown().await;
     relay.abort();
+}
+
+/// A relay that never answers the Close holds the pause up for [`standby::STANDBY_CLOSE_WAIT`] in
+/// all, and none of the closed Standbys is opened again.
+#[tokio::test(flavor = "current_thread")]
+async fn standbys_a_silent_relay_never_closes_end_after_the_bound() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (ready_tx, mut ready_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        for _ in 0..standby::STANDBY_SOCKETS {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut ws, _) = accept_with_authorization(stream).await;
+            let RelayControl::Standby { .. } = receive_test_control(&mut ws).await else {
+                panic!("expected Standby");
+            };
+            send_test_control(&mut ws, &RelayControl::Registered { lease_seconds: 30 }).await;
+            open.push(ws);
+        }
+        // Held open, never read again.
+        let _ = ready_tx.send(open);
+    });
+    let config = tests::standby_config(address);
+    let tls = RelayTls::default();
+    let ticket = standby::StandbyTicket {
+        credential: RelayCredential::parse("registration-ticket".to_owned()).unwrap(),
+        expires: None,
+    };
+    let mut standbys = standby::Standbys::new(&config, RelayCircuitFraming::Single, &tls, &ticket);
+    let _open = tokio::select! {
+        open = &mut ready_rx => open.unwrap(),
+        _ = standbys.next() => panic!("a Standby ended before the pause"),
+    };
+
+    tokio::time::pause();
+    let told = Instant::now();
+    standbys.pause();
+    while let Some(end) = standbys.next().await {
+        assert!(matches!(end, standby::StandbyEnd::Closed));
+        standbys.replace(&end, ticket.clone());
+    }
+    let took = told.elapsed();
+    let bound = standby::STANDBY_CLOSE_WAIT;
+    assert!(took >= bound && took < bound + Duration::from_millis(50), "took {took:?}");
+    assert!(standbys.is_empty() && standbys.is_paused());
 }
 
 /// The daemon config these tests register with.

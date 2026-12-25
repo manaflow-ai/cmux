@@ -292,7 +292,8 @@ fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PausingAck> {
 
 /// Tell every relay registration this process runs that its VM is about to pause
 /// (`_acpmux/watchdog_hold`, just before the pause): each sends one last Ping that says so and
-/// waits for its Pong, then sends nothing until the VM runs again. The relay then keeps the
+/// waits for its Pong, closes its Standbys and waits until the relay has closed them too, then
+/// sends nothing until the VM runs again. The relay then keeps the
 /// registration open past its 45 s idle close. Before, the registration pinged every 10-15 s, and
 /// the relay closed it 45 s after the last ping; a Pong or that close resumed the paused VM
 /// (census `resume_to_echo.wake_sockets`, `established:443:cmux:relay`,
@@ -384,9 +385,14 @@ async fn run_registration_once(
     let mut nonce = 0_u64;
     let far = || Instant::now() + Duration::from_secs(86_400);
     let mut pausing = listen_for_pausing(&config.slot);
-    // The pausing Ping's nonce and who waits for its Pong.
-    let mut pausing_ack: Option<(u64, PausingAck)> = None;
+    // The pausing Ping's nonce until its Pong, and who waits for it and for the Standbys to close.
+    let mut pausing_ack: Option<(Option<u64>, PausingAck)> = None;
     loop {
+        if standbys.is_empty()
+            && let Some((_, ack)) = pausing_ack.take_if(|(nonce, _)| nonce.is_none())
+        {
+            let _ = ack.send(());
+        }
         let next_check = liveness.next_check_at();
         if !check_armed || next_check != check_at {
             check_at = next_check;
@@ -398,7 +404,7 @@ async fn run_registration_once(
                 nonce = nonce.wrapping_add(1);
                 liveness.hold(Instant::now(), wall_now(), PAUSE_HOLD);
                 standbys.pause();
-                pausing_ack = Some((nonce, ack));
+                pausing_ack = Some((Some(nonce), ack));
                 match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: true }).await {
                     Ok(()) => continue,
                     Err(error) => Err(error),
@@ -550,10 +556,12 @@ async fn run_registration_once(
                         continue;
                     }
                     RelayControl::Pong { nonce: answered }
-                        if pausing_ack.as_ref().is_some_and(|(nonce, _)| *nonce == answered) =>
+                        if pausing_ack
+                            .as_ref()
+                            .is_some_and(|(nonce, _)| *nonce == Some(answered)) =>
                     {
-                        if let Some((_, ack)) = pausing_ack.take() {
-                            let _ = ack.send(());
+                        if let Some((nonce, _)) = &mut pausing_ack {
+                            *nonce = None;
                         }
                         continue;
                     }

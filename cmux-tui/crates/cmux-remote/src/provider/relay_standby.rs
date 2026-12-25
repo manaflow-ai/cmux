@@ -21,6 +21,7 @@ use std::time::Duration;
 use cmux_remote_protocol::{CircuitId, REMOTE_PROTOCOL_VERSION, RelayControl};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{
@@ -46,6 +47,8 @@ const STANDBY_PONG_WAIT: Duration = Duration::from_secs(5);
 const STANDBY_MARGIN: Duration = Duration::from_secs(30);
 const STANDBY_RETRY: Duration = Duration::from_secs(5);
 const STANDBY_RETRY_MAX: Duration = Duration::from_secs(60);
+/// How long a Standby closed for a pause waits for the relay to close its end too.
+pub(super) const STANDBY_CLOSE_WAIT: Duration = Duration::from_secs(1);
 /// After a relay refused `Standby` (it predates it).
 const STANDBY_UNSUPPORTED_WAIT: Duration = Duration::from_secs(600);
 
@@ -114,6 +117,8 @@ pub(super) enum StandbyEnd {
     Lapsed,
     Failed,
     Unsupported,
+    /// Closed because the VM pauses; [`Standbys::resume`] opens the next ones.
+    Closed,
 }
 
 type StandbyFuture<'a> = Pin<Box<dyn Future<Output = StandbyEnd> + Send + 'a>>;
@@ -135,6 +140,8 @@ pub(super) struct Standbys<'a> {
     pending: FuturesUnordered<StandbyFuture<'a>>,
     failures: u32,
     paused: bool,
+    /// Tells the open Standbys that the VM pauses. A new one with each [`Standbys::resume`].
+    pausing: watch::Sender<bool>,
 }
 
 impl<'a> Standbys<'a> {
@@ -151,6 +158,7 @@ impl<'a> Standbys<'a> {
             pending: FuturesUnordered::new(),
             failures: 0,
             paused: false,
+            pausing: watch::Sender::new(false),
         };
         // Both relays pair Standbys: the Durable Object and `cmux-relay` (`relay_inline.rs`). A
         // self-hosted relay older than that refuses `Standby` (`unexpected-control`), which is
@@ -168,6 +176,7 @@ impl<'a> Standbys<'a> {
             self.tls,
             ticket,
             wait,
+            self.pausing.subscribe(),
         )));
     }
 
@@ -180,10 +189,12 @@ impl<'a> Standbys<'a> {
     }
 
     /// Close every open or pending Standby socket while the VM pauses so the relay cannot
-    /// idle-close them mid-freeze and wake the VM (cmux#77188).
+    /// idle-close them mid-freeze and wake the VM (cmux#77188). Each ends as
+    /// [`StandbyEnd::Closed`] once the relay has closed its end as well: a socket only dropped
+    /// here leaves the relay's answer to arrive at a frozen VM, and any packet wakes it.
     pub(super) fn pause(&mut self) {
         self.paused = true;
-        self.pending = FuturesUnordered::new();
+        self.pausing.send_replace(true);
     }
 
     /// Re-open [`STANDBY_SOCKETS`] once the VM is awake again (or the pause hold expired).
@@ -193,6 +204,8 @@ impl<'a> Standbys<'a> {
         }
         self.paused = false;
         self.failures = 0;
+        // One still closing keeps the old word and is not told to stay open.
+        self.pausing = watch::Sender::new(false);
         for _ in 0..STANDBY_SOCKETS {
             self.open(ticket.clone(), Duration::ZERO);
         }
@@ -204,7 +217,7 @@ impl<'a> Standbys<'a> {
 
     /// Open the Standby that replaces one that ended as `end` did, with `ticket`.
     pub(super) fn replace(&mut self, end: &StandbyEnd, ticket: StandbyTicket) {
-        if self.paused {
+        if self.paused || matches!(end, StandbyEnd::Closed) {
             return;
         }
         let wait = match end {
@@ -217,9 +230,28 @@ impl<'a> Standbys<'a> {
                 STANDBY_RETRY.saturating_mul(1 << self.failures.min(4)).min(STANDBY_RETRY_MAX)
             }
             StandbyEnd::Unsupported => STANDBY_UNSUPPORTED_WAIT,
+            StandbyEnd::Closed => return,
         };
         self.open(ticket, wait);
     }
+}
+
+/// Waits until the VM is about to pause.
+async fn told(pausing: &mut watch::Receiver<bool>) {
+    if pausing.wait_for(|pausing| *pausing).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Close `socket` and wait, at most [`STANDBY_CLOSE_WAIT`], until the relay has closed it too.
+async fn close_confirmed(mut socket: RelaySocket) {
+    let _ = tokio::time::timeout(STANDBY_CLOSE_WAIT, async {
+        if socket.close(None).await.is_ok() {
+            // Reads the relay's Close, then the end of the connection.
+            while let Some(Ok(_)) = socket.next().await {}
+        }
+    })
+    .await;
 }
 
 async fn hold_standby(
@@ -228,36 +260,87 @@ async fn hold_standby(
     tls: &RelayTls,
     ticket: StandbyTicket,
     wait: Duration,
+    mut pausing: watch::Receiver<bool>,
 ) -> StandbyEnd {
-    tokio::time::sleep(wait).await;
     let lapse =
         ticket.expires.map(|expires| expires.checked_sub(STANDBY_MARGIN).unwrap_or(expires));
+    let mut socket = tokio::select! {
+        biased;
+        () = told(&mut pausing) => return StandbyEnd::Closed,
+        opened = open_standby(config, framing, tls, &ticket, lapse, wait) => match opened {
+            Some(socket) => socket,
+            None => return StandbyEnd::Failed,
+        },
+    };
+    let held = tokio::select! {
+        biased;
+        held = register_and_wait(config, &mut socket, &ticket, lapse) => held,
+        () = told(&mut pausing) => {
+            close_confirmed(socket).await;
+            return StandbyEnd::Closed;
+        }
+    };
+    match held {
+        Held::Paired(circuit) => StandbyEnd::Paired(
+            circuit,
+            Box::new(RelayCircuitLink::new_with_framing(
+                sanitized_route(&config.endpoint),
+                config.maximum_frame_bytes,
+                framing,
+                socket,
+            )),
+        ),
+        Held::Ended(end) => end,
+    }
+}
+
+/// The Standby's socket, open and upgraded, after `wait`.
+async fn open_standby(
+    config: &RelayDaemonConfig,
+    framing: RelayCircuitFraming,
+    tls: &RelayTls,
+    ticket: &StandbyTicket,
+    lapse: Option<Instant>,
+    wait: Duration,
+) -> Option<RelaySocket> {
+    tokio::time::sleep(wait).await;
     // A ticket this close to its end gets no Standby: the registration's renewal brings the next.
     if lapse.is_some_and(|lapse| lapse <= Instant::now() + STANDBY_MARGIN) {
-        return StandbyEnd::Failed;
+        return None;
     }
     let limit = framing.websocket_message_limit(config.maximum_frame_bytes);
-    let Ok(mut socket) =
-        connect_relay_socket_once(&config.endpoint, Some(&ticket.credential), limit, tls).await
-    else {
-        return StandbyEnd::Failed;
-    };
+    connect_relay_socket_once(&config.endpoint, Some(&ticket.credential), limit, tls).await.ok()
+}
+
+/// How an open Standby's wait ended, its socket still the caller's.
+enum Held {
+    Paired(CircuitId),
+    Ended(StandbyEnd),
+}
+
+/// Registers `socket` as a Standby and keeps it alive until the relay pairs it or it ends.
+async fn register_and_wait(
+    config: &RelayDaemonConfig,
+    socket: &mut RelaySocket,
+    ticket: &StandbyTicket,
+    lapse: Option<Instant>,
+) -> Held {
     let standby = RelayControl::Standby {
         protocol: REMOTE_PROTOCOL_VERSION,
         slot: config.slot.clone(),
         ticket: ticket.credential.expose().to_owned(),
     };
-    if send_control(&mut socket, &standby).await.is_err() {
-        return StandbyEnd::Failed;
+    if send_control(socket, &standby).await.is_err() {
+        return Held::Ended(StandbyEnd::Failed);
     }
-    match tokio::time::timeout(config.control_timeout, read_control(&mut socket)).await {
+    match tokio::time::timeout(config.control_timeout, read_control(socket)).await {
         Ok(Ok(RelayControl::Registered { .. })) => {}
         Ok(Ok(RelayControl::Error { code, retryable, .. }))
             if !retryable && !relay_authentication_error(&code) =>
         {
-            return StandbyEnd::Unsupported;
+            return Held::Ended(StandbyEnd::Unsupported);
         }
-        _ => return StandbyEnd::Failed,
+        _ => return Held::Ended(StandbyEnd::Failed),
     }
     let mut nonce = 0_u64;
     let mut pong_by: Option<Instant> = None;
@@ -265,40 +348,32 @@ async fn hold_standby(
         let now = Instant::now();
         let wake = [Some(now + STANDBY_PING), pong_by, lapse].into_iter().flatten().min();
         let wake = wake.unwrap_or(now + STANDBY_PING);
-        match tokio::time::timeout_at(wake, read_control(&mut socket)).await {
-            Ok(Ok(RelayControl::Ready { circuit, .. })) => {
-                let link = RelayCircuitLink::new_with_framing(
-                    sanitized_route(&config.endpoint),
-                    config.maximum_frame_bytes,
-                    framing,
-                    socket,
-                );
-                return StandbyEnd::Paired(circuit, Box::new(link));
-            }
+        match tokio::time::timeout_at(wake, read_control(socket)).await {
+            Ok(Ok(RelayControl::Ready { circuit, .. })) => return Held::Paired(circuit),
             Ok(Ok(RelayControl::Pong { nonce: answered })) if answered == nonce => pong_by = None,
             Ok(Ok(RelayControl::Ping { nonce, .. })) => {
-                if send_control(&mut socket, &RelayControl::Pong { nonce }).await.is_err() {
-                    return StandbyEnd::Failed;
+                if send_control(socket, &RelayControl::Pong { nonce }).await.is_err() {
+                    return Held::Ended(StandbyEnd::Failed);
                 }
             }
             Ok(Ok(_)) => {}
-            Ok(Err(_)) => return StandbyEnd::Failed,
+            Ok(Err(_)) => return Held::Ended(StandbyEnd::Failed),
             Err(_) => {
                 let now = Instant::now();
                 if pong_by.is_some_and(|by| by <= now) {
-                    return StandbyEnd::Failed;
+                    return Held::Ended(StandbyEnd::Failed);
                 }
                 if lapse.is_some_and(|lapse| lapse <= now) {
                     let _ = socket.close(None).await;
-                    return StandbyEnd::Lapsed;
+                    return Held::Ended(StandbyEnd::Lapsed);
                 }
                 if pong_by.is_none() {
                     nonce = nonce.wrapping_add(1);
-                    if send_control(&mut socket, &RelayControl::Ping { nonce, pausing: false })
+                    if send_control(socket, &RelayControl::Ping { nonce, pausing: false })
                         .await
                         .is_err()
                     {
-                        return StandbyEnd::Failed;
+                        return Held::Ended(StandbyEnd::Failed);
                     }
                     pong_by = Some(now + STANDBY_PONG_WAIT);
                 }
