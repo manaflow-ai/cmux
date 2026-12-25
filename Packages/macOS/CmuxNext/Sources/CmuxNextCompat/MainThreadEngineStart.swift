@@ -30,19 +30,49 @@ public final class MainThreadEngineStart: Sendable {
         var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
     }
 
+    /// A ``total`` read when a request started, with the clock it was read from: whoever gets the
+    /// mark counts the same time as the request's router (``ControlRouter/Configuration/uncountedMainThreadTime``).
+    public struct Mark: Sendable {
+        public let clock: MainThreadEngineStart
+        public let total: Duration
+
+        /// `deadline` moved out by the step time since this mark, at most the clock's ``credit``.
+        public func movedDeadline(_ deadline: ContinuousClock.Instant) -> ContinuousClock.Instant {
+            clock.movedDeadline(deadline, countingFrom: total)
+        }
+
+        /// ``MainThreadEngineStart/waitPast(_:countingFrom:)`` from this mark.
+        public func waitPast(_ deadline: ContinuousClock.Instant) async throws {
+            try await clock.waitPast(deadline, countingFrom: total)
+        }
+    }
+
     private let state = Mutex(State())
 
-    public init() {}
+    /// The most step time one request gets back from this clock.
+    public let credit: Duration
+
+    public init(credit: Duration = MainThreadEngineStart.maxCredit) {
+        self.credit = credit
+    }
+
+    /// ``total`` as of now, for a request that starts now.
+    public var mark: Mark { Mark(clock: self, total: total) }
 
     /// Runs `body`, a synchronous main-thread engine start step, and counts
     /// its time as step time.
     public func run<T, E: Error>(_ body: () throws(E) -> T) throws(E) -> T {
-        state.withLock { state in
-            if state.depth == 0 { state.activeSince = .now }
-            state.depth += 1
-        }
+        begin()
         defer { end() }
         return try body()
+    }
+
+    /// Counts the time until `body` returns as step time, for a body that waits instead of
+    /// holding the main thread itself.
+    public func counting(_ body: () async -> Void) async {
+        begin()
+        defer { end() }
+        await body()
     }
 
     /// Step time so far, a step that runs now included.
@@ -54,9 +84,9 @@ public final class MainThreadEngineStart: Sendable {
 
     public var isRunning: Bool { state.withLock { $0.activeSince != nil } }
 
-    /// `deadline` moved out by the step time since `mark`, at most ``maxCredit``.
+    /// `deadline` moved out by the step time since `mark`, at most ``credit``.
     public func movedDeadline(_ deadline: ContinuousClock.Instant, countingFrom mark: Duration) -> ContinuousClock.Instant {
-        deadline + min(max(total - mark, .zero), Self.maxCredit)
+        deadline + min(max(total - mark, .zero), credit)
     }
 
     /// Returns when no step runs (at once when none does), at `limit`, or
@@ -90,7 +120,7 @@ public final class MainThreadEngineStart: Sendable {
     }
 
     /// Sleeps until `deadline` moved out by the step time since `mark` (a
-    /// ``total`` read when the request started), at most ``maxCredit``.
+    /// ``total`` read when the request started), at most ``credit``.
     /// Throws `CancellationError` when the task is cancelled.
     public func waitPast(_ deadline: ContinuousClock.Instant, countingFrom mark: Duration) async throws {
         var target = deadline
@@ -98,11 +128,18 @@ public final class MainThreadEngineStart: Sendable {
         while true {
             // wakeup-allow: one-shot request deadline, cancelled when the request answers
             try await Task.sleep(until: target, clock: .continuous)
-            await waitUntilIdle(until: deadline + Self.maxCredit)
+            await waitUntilIdle(until: deadline + credit)
             try Task.checkCancellation()
             let moved = movedDeadline(deadline, countingFrom: mark)
             guard moved > .now else { return }
             target = moved
+        }
+    }
+
+    private func begin() {
+        state.withLock { state in
+            if state.depth == 0 { state.activeSince = .now }
+            state.depth += 1
         }
     }
 

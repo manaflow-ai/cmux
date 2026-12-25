@@ -14,14 +14,13 @@ public struct ControlDeadline: Sendable {
         method: String,
         deadline: ContinuousClock.Instant,
         startsTerminal: Bool = false,
-        countingFrom mark: Duration? = nil,
+        countingFrom mark: MainThreadEngineStart.Mark? = nil,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let limit = max(deadline - .now, .zero)
         let timeout = startsTerminal ? ControlError.terminalStartTimeout(method, after: limit) : ControlError.timeout(method, after: limit)
         // Main-thread time in Chromium's start after `mark` does not count (MainThreadEngineStart).
-        let engineStart = MainThreadEngineStart.shared
-        let mark = mark ?? engineStart.total
+        let mark = mark ?? MainThreadEngineStart.shared.mark
         let race = Race<T>()
         return try await withCheckedThrowingContinuation { continuation in
             race.begin(continuation)
@@ -34,7 +33,7 @@ public struct ControlDeadline: Sendable {
             }
             let timer = Task {
                 // wakeup-allow: one-shot request deadline, cancelled when the body answers
-                do { try await engineStart.waitPast(deadline, countingFrom: mark) } catch { return }
+                do { try await mark.waitPast(deadline) } catch { return }
                 if race.finish(.failure(timeout)) { work.cancel() }
             }
             race.onFinish { timer.cancel() }

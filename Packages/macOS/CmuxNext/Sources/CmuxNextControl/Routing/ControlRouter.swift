@@ -30,6 +30,9 @@ public final class ControlRouter: Sendable {
         public var allowsDebugMethods: Bool
         /// How long a method that acts on a pane waits for the launch layout (``ControlRouter/settledLayout(method:)``).
         public var layoutSettleDeadline: Duration
+        /// The main-thread time a request's limit does not count. The app's is Chromium's start; the package's
+        /// tests give the time their one main thread serves other tests.
+        public var uncountedMainThreadTime: MainThreadEngineStart = .shared
 
         public init(requestDeadline: Duration = .seconds(2), terminalStartDeadline: Duration = ControlRouter.terminalStartDeadline,
                     queueLimits: MainActorWorkQueue.Limits = MainActorWorkQueue.Limits(),
@@ -260,7 +263,8 @@ public final class ControlRouter: Sendable {
         var snapshot = await snapshots.fresh()
         let startsTerminal = method.startsTerminal(request, snapshot)
         let limit = method.limitOverride?(request, snapshot) ?? method.fixedLimit ?? (startsTerminal ? configuration.terminalStartDeadline : configuration.requestDeadline)
-        var (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
+        let uncounted = configuration.uncountedMainThreadTime
+        var (deadline, engineStartMark) = (ContinuousClock.now + limit, uncounted.mark)
         let progress = ControlCallProgress()
         do {
             // Read barrier (state-ownership.md 4.3): answer from a snapshot
@@ -270,12 +274,12 @@ public final class ControlRouter: Sendable {
                 snapshot = try await readBarrier(after, method: request.method, limit: limit)
                 // The request's own time starts once the barrier answered: a loaded daemon's
                 // late answer is not the method's time (#32724).
-                (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
+                (deadline, engineStartMark) = (ContinuousClock.now + limit, uncounted.mark)
             }
             // Launch barrier: a method that acts on a pane waits until no launch step can retire the pane it resolves.
             if snapshot.topology.isSettling, Self.layoutDependentMethods.contains(request.method) {
                 snapshot = try await settledLayout(method: request.method)
-                (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
+                (deadline, engineStartMark) = (ContinuousClock.now + limit, uncounted.mark)
             }
             var call = ControlCall(request: request, snapshot: snapshot, connection: connection,
                                    deadline: deadline, startsTerminal: startsTerminal, progress: progress, engineStartMark: engineStartMark)
