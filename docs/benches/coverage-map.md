@@ -251,7 +251,7 @@ whether it fails on a number.
 | `InstantPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/InstantPerfTests.swift` | `CMUX_INSTANT_PERF_STRICT` makes the small-case budget fail (else warns) | yes: small p95 frame within one frame |
 | `KeyRouterBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KeyRouterBench.swift` | `CMUX_BENCH` | no |
 | `LaunchRecordAtScaleTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LaunchRecordAtScaleTests.swift` | none | yes: 0 sidebar rows converted on main and no refused save at 200 and 1,600 workspaces |
-| `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
+| `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextLayoutTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
 | `LineTransportReaderBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LineTransportReaderBench.swift` | `CMUX_LINE_TRANSPORT_BENCH` | no (prints the daemon line readers' CPU per line and request p50/p95 at 150 connections under a replayed daemon stream, #70355) |
 | `LinkSmoothnessBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LinkSmoothnessBenchTests.swift` | none | yes |
 | `MachineWorkspaceResourceLookupBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MachineWorkspaceResourceLookupBenchTests.swift` | none | a lookup at 11,000 workspaces at most 4x one at 110 (#61663) |
@@ -295,7 +295,7 @@ whether it fails on a number.
 | `SidebarWorkspaceLookupCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarWorkspaceLookupCostTests.swift` | none | yes |
 | `SpaceSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SpaceSwitchBench.swift` | none | no |
 | `TabStripFollowsPaneTickBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabStripFollowsPaneTickBench.swift` | `CMUX_KEY_RESIZE_STRIP_BENCH` | no |
-| `TabStripSelectionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabStripSelectionBench.swift` | none | no |
+| `TabStripSelectionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextTabsTests/TabStripSelectionBench.swift` | none | no |
 | `TabSwitchCycleBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabSwitchCycleBench.swift` | none | no |
 | `TabSwitchPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabSwitchPathBench.swift` | none | no |
 | `TabSwitchViewSwapBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabSwitchViewSwapBench.swift` | `CMUX_TAB_SWITCH_BENCH` | no |
