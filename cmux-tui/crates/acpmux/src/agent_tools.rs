@@ -79,6 +79,7 @@ pub mod claude_plugin_dirs;
 mod cmux_mcp;
 mod codex_aliases;
 mod family_trim;
+pub(crate) mod plugin_folder;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
@@ -1782,7 +1783,7 @@ fn user_plugin(state_dir: &Path) -> Option<PathBuf> {
 }
 
 /// The plugin folder for the compiled-in skills, written once per content
-/// hash (to a temporary folder, then renamed, so a reader never sees half).
+/// hash (`plugin_folder`).
 /// `keep` picks the skills by name ([`AgentTools::fit_skills`] drops skills whose server is off).
 fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<PathBuf> {
     let skill_files: Vec<(&str, String)> = SKILL_FILES
@@ -1798,41 +1799,15 @@ fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<
         all.push(0);
     }
     let hash = crate::sha256::sha256_hex(&all);
-    let dir = state_dir.join(&hash[..16]);
-    if dir.join(".claude-plugin/plugin.json").is_file() {
-        return Ok(dir);
-    }
-    // Written through the folder this daemon holds (`home_fs`): a home replaced after the check
-    // never gets the plugin.
-    crate::config::refuse_lost_home(state_dir)?;
-    crate::home_fs::create_dir_all(state_dir, 0o777)?;
-    let tmp = state_dir.join(format!(".tmp-{}", uuid::Uuid::now_v7()));
     let manifest = json!({
         "name": PLUGIN_NAME,
         "description": "cmux browser and computer use skills for agents cmux starts",
         "version": env!("CARGO_PKG_VERSION"),
     });
-    let mut files = vec![(".claude-plugin/plugin.json".to_owned(), manifest.to_string())];
-    files.extend(skill_files.into_iter().map(|(p, t)| (format!("skills/{p}"), t)));
-    for (path, text) in files {
-        let file = tmp.join(path);
-        if let Some(parent) = file.parent() {
-            crate::home_fs::create_dir_all(parent, 0o777)?;
-        }
-        crate::home_fs::write_synced(&file, text.as_bytes())?;
-    }
-    match crate::home_fs::rename(&tmp, &dir) {
-        Ok(()) => Ok(dir),
-        // Another spawn wrote the same content first.
-        Err(_) if dir.join(".claude-plugin/plugin.json").is_file() => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Ok(dir)
-        }
-        Err(e) => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Err(e.into())
-        }
-    }
+    let mut files =
+        vec![(".claude-plugin/plugin.json".to_owned(), manifest.to_string().into_bytes())];
+    files.extend(skill_files.into_iter().map(|(p, t)| (format!("skills/{p}"), t.into_bytes())));
+    plugin_folder::install(state_dir, &hash[..16], &files)
 }
 
 /// `words` as single-quoted shell words.
