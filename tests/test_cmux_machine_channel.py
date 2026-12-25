@@ -26,6 +26,7 @@ Runs without network.
 import base64
 import contextlib
 import hashlib
+import http.server
 import sys
 import importlib.util
 import io
@@ -35,6 +36,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -50,6 +52,9 @@ SPEC.loader.exec_module(channel)
 POINTER_SPEC = importlib.util.spec_from_file_location("web_ota_pointer", ROOT / "scripts/cmux-next/web-ota-pointer.py")
 pointer = importlib.util.module_from_spec(POINTER_SPEC)
 POINTER_SPEC.loader.exec_module(pointer)
+REVOKE_SPEC = importlib.util.spec_from_file_location("cloud_machine_revoke", ROOT / "scripts/cmux-next/cloud-machine-revoke.py")
+revoker = importlib.util.module_from_spec(REVOKE_SPEC)
+REVOKE_SPEC.loader.exec_module(revoker)
 release = channel.helper_release  # scripts/ci/screen_sharing_helper_release.py, as the payload imports it
 
 COMMIT = "a" * 40
@@ -1218,6 +1223,123 @@ class CloudMachineRollback(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()) as err:
                 self.rollback(proven, over)
             self.assertIn(message, err.getvalue())
+
+
+class CloudMachineRevoke(unittest.TestCase):
+    """cloud-machine-revoke.py: a build is taken back. The channel lists it, names the build its machines go to and
+    offers that to nobody else, and neither the next merge's build nor the ring gate replaces the file until `lift`.
+    What a machine does with the file: cmux-host updater/tests/rollout.rs a_build_taken_back_is_left_once_and_never_taken_again."""
+
+    setUp, point, served, verified, assert_ok = (LinuxReleasePoint.setUp, LinuxReleasePoint.point,
+                                                 LinuxReleasePoint.served, LinuxReleasePoint.verified,
+                                                 LinuxReleasePoint.assert_ok)
+    CHANNEL = "cmux-tui/channels/cloud-machine.json"
+    GOOD, BAD, NEXT = "a" * 40, "b" * 40, "d" * 40
+    HOOK = "7" * 64  # the same hook in every build
+
+    def build(self, commit, committed_at, sha, purpose="cmux-cloud-machine-update", pct=100):
+        path = LinuxReleasePoint.payload(self, commit=commit, committed_at=committed_at, sha=sha,
+                                         published_at=int(time.time()) - 3600, purpose=purpose)
+        value = json.loads(path.read_bytes())
+        for files in value["targets"].values():
+            files["cmux-tui-hook"]["sha256"] = self.HOOK
+        if purpose == "cmux-cloud-machine-update":
+            value |= {"key": hashlib.sha256(sha.encode()).hexdigest(), "rollout": {"pct": pct}}
+        path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
+        return path
+
+    def now(self):
+        return self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
+
+    def run_tool(self, command, *extra):
+        current = self.tmp / f"current-{len(list(self.tmp.iterdir()))}.json"
+        current.write_bytes(self.served(self.CHANNEL))
+        out = self.tmp / f"{command}-{len(list(self.tmp.iterdir()))}.json"
+
+        def get(url, path):  # files.cmux.com is the fake R2
+            source = self.r2 / url.removeprefix("https://files.cmux.com/")
+            if source.is_file():
+                shutil.copyfile(source, path)
+            return source.is_file()
+        with mock.patch.object(revoker, "get", get), contextlib.redirect_stdout(io.StringIO()):
+            revoker.main(["cloud-machine-revoke.py", command, "--current", str(current), "--keys",
+                          str(self.repo / KEYS_PATH), "--out", str(out), *extra])
+        return out
+
+    def revoke(self, to=GOOD, bad=(BAD,), *extra):
+        return self.run_tool("revoke", "--to", to, *[f"--bad={b}" for b in bad], "--work", str(self.tmp / "work"), *extra)
+
+    def two_builds(self):
+        """GOOD then BAD, each with its signed release file and its channel file, BAD at every machine."""
+        for commit, at, sha in ((self.GOOD, COMMITTED_AT, "1" * 64), (self.BAD, COMMITTED_AT + 60, "2" * 64)):
+            self.assert_ok(self.point(self.build(commit, at, sha, purpose="cmux-linux-release"), run_id=commit[0]))
+            self.assert_ok(self.point(self.build(commit, at, sha), run_id=commit[0] + "c"))
+
+    def test_a_build_is_taken_back_and_the_channel_stays_there_until_the_lift(self):
+        self.two_builds()
+        copy = self.r2 / f"cmux-tui/{self.BAD}/machine/cmux-tui-aarch64-unknown-linux-musl"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(b"machine copy")
+        # The proven file is the bad build's own (it is recorded minutes after the point): GOOD comes from its release.
+        proven = self.tmp / "proven.json"
+        proven.write_bytes(self.served(self.CHANNEL))
+        self.assert_ok(self.point(self.revoke(self.GOOD, (self.BAD,), "--proven", str(proven)), run_id="3"))
+        value = self.now()
+        self.assertEqual((value["commit"], value["committed_at"], value["held"]), (self.GOOD, COMMITTED_AT + 61, True))
+        self.assertEqual(value["rollout"], {"pct": 0, "rings": {"internal": {"pct": 0}}})
+        self.assertEqual(value["targets"]["x86_64-unknown-linux-musl"]["cmux-tui"],
+                         {"url": f"https://files.cmux.com/cmux-tui/{self.GOOD}/cmux-tui-x86_64-unknown-linux-musl",
+                          "sha256": "1" * 64, "size": 5})
+        # The commit and cmux-tui's bytes, never the hook both builds share: the machine refuses a file that lists its own.
+        self.assertEqual(value["revoked"][:2], [self.BAD, "2" * 64])
+        self.assertNotIn(self.HOOK, value["revoked"])
+        # The next merge's build, the bad build's own late point and the ring gate's next share all leave it there.
+        wider = self.tmp / "wider.json"
+        wider.write_text(json.dumps(value | {"rollout": {"pct": 10}}))
+        for path in (self.build(self.NEXT, COMMITTED_AT + 600, "4" * 64), self.build(self.BAD, COMMITTED_AT + 60, "3" * 64), wider):
+            self.assert_ok(self.point(path, run_id="4"))
+            self.assertEqual(self.now(), value)
+        # A second bad build joins the list; the first stays on it.
+        self.assert_ok(self.point(self.build(self.NEXT, COMMITTED_AT + 600, "4" * 64, purpose="cmux-linux-release"), run_id="5"))
+        self.assert_ok(self.point(self.revoke(self.GOOD, (self.NEXT,)), run_id="6"))
+        self.assertEqual([r for r in self.now()["revoked"] if len(r) == 40], [self.BAD, self.NEXT])
+        # Lifted, the channel moves with the next build again.
+        self.assert_ok(self.point(self.run_tool("lift"), run_id="7"))
+        self.assertIs(self.now()["held"], False)
+        self.assert_ok(self.point(self.build("e" * 40, COMMITTED_AT + 900, "5" * 64), run_id="8"))
+        self.assertEqual(self.now()["commit"], "e" * 40)
+
+    def test_it_names_itself_to_the_file_server(self):
+        """files.cmux.com answers Python's default User-Agent with a 403, for a published file too."""
+        class Server(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                refused = self.headers["User-Agent"].startswith("Python-urllib")
+                self.send_response(403 if refused else 200 if self.path.startswith("/there") else 404)
+                self.end_headers()
+                self.wfile.write(b"file")
+
+            def log_message(self, *_args):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base, out = f"http://127.0.0.1:{server.server_port}", self.tmp / "got"
+        self.assertTrue(revoker.get(f"{base}/there", out))
+        self.assertEqual(out.read_bytes(), b"file")
+        self.assertFalse(revoker.get(f"{base}/gone", out))
+
+    def test_it_refuses_what_would_strand_machines(self):
+        self.two_builds()
+        for to, bad, message in ((self.BAD, (self.BAD,), "cannot be both"), ("c" * 40, (self.BAD,), "no signed release file"),
+                                 (self.GOOD, ("c" * 40,), "published no Linux build"), ("abc", (self.BAD,), "not a full commit")):
+            with self.subTest(message=message), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.revoke(to, bad)
+            self.assertIn(message, err.getvalue())
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.run_tool("lift")
+        self.assertIn("is not held", err.getvalue())
 
 
 class CloudMachineRolloutStep(unittest.TestCase):
