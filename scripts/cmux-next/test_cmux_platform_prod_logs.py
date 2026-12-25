@@ -1938,10 +1938,48 @@ class CountTests(unittest.TestCase):
         }, self.T0)
         self.assertEqual(hours, [
             {"hour": 0, "machines": 3, "pauses": 23, "inbound": 12, "rewoken": 10, "failed": 0,
+             "pause_failed": 0, "inbound_awake_s": 3240, "inbound_awake_p50_s": 30, "rewoken_awake_s": 270,
              "loop": 1, "loop_pauses": 12, "person_loop": 1, "person_loop_pauses": 10},
             {"hour": 1, "machines": 2, "pauses": 9, "inbound": 9, "rewoken": 0, "failed": 1,
+             "pause_failed": 0, "inbound_awake_s": 240, "inbound_awake_p50_s": 30, "rewoken_awake_s": 0,
              "loop": 0, "loop_pauses": 0, "person_loop": 0, "person_loop_pauses": 0}])
         self.assertEqual([r.get("told") for r in rows], [{"mac": 12, "other": 12}, {"none": 10}, {"none": 1}])
+
+    def test_gaps_counts_the_time_a_packet_kept_machines_awake_and_what_the_loop_was_before(self):
+        ids = iter(range(10_000))
+
+        def ev(s, msg, machine, **extra):
+            e = event({"msg": msg, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + s * 1000
+            e["$metadata"]["id"] = f"e{next(ids)}"
+            return e
+
+        told, woke, refused = ("cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger",
+                               "cloud provider call failed")
+
+        def run(machines):
+            # Hour 0: one packet at 3000 s keeps each machine awake until 3900 s. Hour 1: paused every 60 s from then
+            # on, and each pause but the last is over after 10 s.
+            pauses = [ev(s, told, m, sockets=0) for m in machines for s in [2990, *(3900 + 60 * n for n in range(12))]]
+            wakes = [ev(s, woke, m, paused_for_ms=10_000) for m in machines
+                     for s in [3000, *(3910 + 60 * n for n in range(11))]]
+            failed = [ev(4000, refused, machines[0], op="pause", code="cloud.provider.unavailable"),
+                      ev(4001, refused, machines[0], op="create", code="cloud.provider.unavailable")]
+            return logs.gap_rows({told: (pauses, 1, 0), woke: (wakes, 1, 0), refused: (failed, 1, 0)}, self.T0)
+
+        _, rows, hours = run([f"vm_{n}" for n in range(5)])
+        got = [{k: h[k] for k in ("pauses", "pause_failed", "inbound_awake_s", "inbound_awake_p50_s", "loop", "crest")}
+               for h in hours]
+        self.assertEqual(got, [
+            {"pauses": 5, "pause_failed": 0, "inbound_awake_s": 5 * 600, "inbound_awake_p50_s": 900, "loop": 0,
+             "crest": {"machines": 5, "pauses": 5, "inbound": 5, "inbound_awake_s": 5 * 600, "loop": 0}},
+            {"pauses": 60, "pause_failed": 1, "inbound_awake_s": 5 * (300 + 11 * 50), "inbound_awake_p50_s": 50, "loop": 5,
+             "crest": {"machines": 5, "pauses": 60, "inbound": 55, "inbound_awake_s": 5 * (300 + 11 * 50), "loop": 5}}])
+        # Workers Logs leaves out an empty `by`; the count of sockets says nobody heard it.
+        self.assertEqual({json.dumps(r["told"]) for r in rows}, {'{"none": 13}'})
+        self.assertNotIn("f", rows[0]["e"])
+        # Four machines are too few to follow without telling the hours of one.
+        self.assertNotIn("crest", run([f"vm_{n}" for n in range(4)])[2][0])
 
     def test_gaps_requires_its_fixed_needle(self):
         for needles in ("", "cloud.machine.pausing_told", "gaps,other"):
