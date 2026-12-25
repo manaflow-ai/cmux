@@ -299,7 +299,7 @@ def after_cut(shard: dict, text: str) -> tuple[dict, str, list[str]] | None:
         return None
     ran = sorted(done | set(open_suites))
     rest = dict(shard, name=f"{shard['name']} after {open_suites[-1]}", rest=True,
-                skip=[*shard.get("skip", []), r"[./](?:" + "|".join(ran) + ")/"])
+                skip=[*shard.get("skip", []), r"[./](" + "|".join(ran) + ")/"])
     return rest, "hung" if cut.group(1) == "the stall rule" else "crashed", open_suites
 
 
