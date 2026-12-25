@@ -2587,8 +2587,8 @@ jobs:
       - name: Seed the clippy target from the base's clippy build
         id: clippy-seed
         if: ${{ steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
-        # The slowest load that finished took 371 s, the median 1 min (74 runs, 2026-12-21 to 25). At 6 min 5 of 41 base
-        # runs were cut in the last seconds, and clippy then took a median 42 min instead of 15.
+        # Of 74 loads (2026-12-19 to 25) 69 finished: median 1 min, slowest 308 s. The other 5 were cut at 6 min, one with
+        # everything restored at 371 s, and clippy then took about 42 min instead of 15.
         timeout-minutes: 10
         continue-on-error: true
         run: |
