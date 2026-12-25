@@ -256,7 +256,7 @@ describe("edge: the features that were Bun only", () => {
       }, 20);
       try {
         // The start binds the folder to the thread's machine and asks the machine to mount it. Only a Linux
-        // machine can mount; this simulator's machines are local processes, so off Linux the start ends there
+        // machine can mount; this simulator's machines are local processes, so off Linux, and on a Linux kernel without 9p and NFSv4 (many a CI container), the start ends there
         // with the machine's own words. The relay under test is the control plane's either way.
         const t = await api.createThread({ prompt: "Reply with exactly: here", machineId, folder: { id: folderId, name: "work", projected: true } });
         const ended = await until(async () => {
@@ -264,7 +264,7 @@ describe("edge: the features that were Bun only", () => {
           return evs.some((e) => e.ev.t === "turn_end" || e.ev.t === "error") && evs;
         }, 60_000);
         const failed = ended.find((e) => e.ev.t === "error") as { ev: { message: string } } | undefined;
-        if (failed) expect(failed.ev.message).toContain("needs a Linux machine");
+        if (failed) expect(failed.ev.message).toMatch(/needs a Linux machine|mounts neither 9p nor NFSv4/);
         else expect(textOf(ended)).toBe("here");
         const before = await status();
         expect(before.sticky).toBeGreaterThanOrEqual(2); // the host and the folder registrations ride with the socket

@@ -1289,10 +1289,14 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         let file = home.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"] {
-            let payload = json!({"env":{(key):"fixture-override"}});
             if path.ends_with(".plist") {
-                plist::to_file_binary(&file, &payload).unwrap();
+                let mut env = plist::Dictionary::new();
+                env.insert(key.to_owned(), plist::Value::String("fixture-override".to_owned()));
+                let mut root = plist::Dictionary::new();
+                root.insert("env".to_owned(), plist::Value::Dictionary(env));
+                plist::Value::Dictionary(root).to_file_binary(&file).unwrap();
             } else {
+                let payload = json!({"env":{(key):"fixture-override"}});
                 std::fs::write(&file, payload.to_string()).unwrap();
             }
             let result = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;

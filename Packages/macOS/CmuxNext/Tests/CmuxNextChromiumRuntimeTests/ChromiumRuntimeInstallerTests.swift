@@ -38,6 +38,17 @@ struct ChromiumRuntimeInstallerTests {
         #expect(!names.contains { $0.hasPrefix(".staging-") })
     }
 
+    /// A line `tar` prints to standard error (the Swift runtime's in a test run, a locale or metadata warning) is no
+    /// entry of the pack: it refused a good pack as `unsafeEntry`.
+    @Test func aWarningFromTarIsNotAnEntryOfThePack() async throws {
+        let (data, pin) = try PackFixture.make(in: folder.url)
+        let tool = folder.url.appending(path: "warning-tar")
+        try Data("#!/bin/sh\necho 'tar: a warning, not an entry' >&2\nexec tar \"$@\"\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        let state = await installer(pin, downloader: MemoryDownloader(bytes: data), unpacker: TarChromiumRuntimeUnpacker(tool: tool)).run(.user)
+        #expect(state.name == "installed", "\(state)")
+    }
+
     @Test func anInstalledPackIsNotDownloadedAgain() async throws {
         let (data, pin) = try PackFixture.make(in: folder.url)
         _ = await installer(pin, downloader: MemoryDownloader(bytes: data)).run(.user)
@@ -74,7 +85,8 @@ struct ChromiumRuntimeInstallerTests {
         let installer = installer(pin, downloader: downloader, maxAttempts: 3)
         let states = await installer.states()
         let state = await installer.run(.user)
-        #expect(state.name == "installed")
+        // Required: the loop below ends on the installed state, so without it the test never ended.
+        try #require(state.name == "installed", "\(state)")
         #expect(await downloader.calls == 2)
         var seen: [ChromiumRuntimeInstallState] = []
         for await next in states {

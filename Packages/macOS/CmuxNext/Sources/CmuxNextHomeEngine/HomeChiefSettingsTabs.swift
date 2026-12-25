@@ -231,12 +231,12 @@ final class HomeChiefSettingsTabs: NSStackView {
                     layer?.backgroundColor = isChosen || isPressed ? Palette.hoverFill.cgColor : nil
                 }
                 let ink = isChosen || isHovering || isPressed ? Palette.textPrimary : Palette.textSecondary
-                let style = NSMutableParagraphStyle()
-                style.alignment = .center
-                attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+                attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
             }
             updateShadowPath()
         }
+
+        private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
 
         override func layout() {
             super.layout()

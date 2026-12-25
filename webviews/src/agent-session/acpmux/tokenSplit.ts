@@ -100,3 +100,85 @@ export function addSplit(sum: TurnTokenSplit, call: TurnTokenSplit): TurnTokenSp
 }
 
 export const NO_TOKENS: TurnTokenSplit = { output: 0, input: 0, cacheRead: 0, cacheWrite: 0 };
+
+const firstCount = (obj: Record<string, unknown>, keys: readonly string[]): number | undefined => {
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  }
+  return undefined;
+};
+
+/// Antigravity's per-turn usage object on a `usage_update` (`_meta.antigravity.turnUsage`, falling
+/// back to `_meta.antigravity.usage`, matching `hub/turn_usage.rs` `antigravity_turn_usage`).
+export function antigravityTurnUsage(update: any): Record<string, unknown> | undefined {
+  const ag = update?._meta?.antigravity;
+  if (!ag || typeof ag !== "object") return undefined;
+  const turn = ag.turnUsage;
+  if (turn && typeof turn === "object" && !Array.isArray(turn)) return turn;
+  const usage = ag.usage;
+  if (usage && typeof usage === "object" && !Array.isArray(usage)) return usage;
+  return undefined;
+}
+
+/// Output tokens reported in an Antigravity cumulative `turnUsage` / `usage` object
+/// (`outputTokens` / `output_tokens`, falling back to `totalTokens - inputTokens` as
+/// `hub/turn_usage.rs` `generic_usage` does).
+export function antigravityOutputTokens(ag: Record<string, unknown>): number | undefined {
+  const direct = firstCount(ag, ["outputTokens", "output_tokens"]);
+  if (direct !== undefined) return direct;
+  const total = firstCount(ag, ["totalTokens", "total_tokens"]);
+  const input = firstCount(ag, ["inputTokens", "promptTokens", "input_tokens"]);
+  return total !== undefined && input !== undefined ? Math.max(0, total - input) : undefined;
+}
+
+/// Cumulative turn token split from an Antigravity `usage_update` (`_meta.antigravity.turnUsage` /
+/// `_meta.antigravity.usage`), matching `hub/turn_usage.rs` `generic_usage`: input excludes cache
+/// only when explicitly marked or when `totalTokens` covers input + output + thought + cached.
+export function antigravityTokenSplit(
+  update: any,
+  ag: Record<string, unknown>,
+  output: number | undefined,
+): TurnTokenSplit | undefined {
+  if (output === undefined) return undefined;
+  const input = firstCount(ag, ["inputTokens", "promptTokens", "input_tokens"]);
+  if (input === undefined) return undefined;
+  const cacheRead =
+    firstCount(ag, ["cacheReadTokens", "cachedReadTokens", "cachedTokens", "cache_read_input_tokens"]) ?? 0;
+  const cacheWrite = firstCount(ag, ["cacheWriteTokens", "cachedWriteTokens", "cache_creation_input_tokens"]) ?? 0;
+  const cached = cacheRead + cacheWrite;
+  const total = firstCount(ag, ["totalTokens", "total_tokens"]);
+  const thought = firstCount(ag, ["thoughtTokens", "thoughtsTokens", "reasoningTokens"]) ?? 0;
+  const fresh =
+    ag.inputExcludesCache === true || (total !== undefined && cached > 0 && total >= input + output + thought + cached);
+  const context =
+    positive(firstCount(ag, ["contextTokens", "context_tokens", "used", "contextUsed"])) ??
+    positive(update?.used) ??
+    positive(input);
+  const calls = positive(firstCount(ag, ["modelCalls", "model_calls", "calls", "numCalls"]));
+  return {
+    output,
+    input: fresh ? input : Math.max(0, input - cached),
+    cacheRead,
+    cacheWrite,
+    ...(context !== undefined ? { context } : {}),
+    ...(calls !== undefined ? { calls } : {}),
+  };
+}
+
+/// Merges a cumulative per-turn split (Antigravity `turnUsage`) into the turn's running split
+/// using `Math.max` on cumulative counters so repeated updates never double-count, while taking
+/// the latest `context` occupancy.
+export function maxSplit(prev: TurnTokenSplit, next: TurnTokenSplit): TurnTokenSplit {
+  const context = next.context ?? prev.context;
+  const calls =
+    next.calls !== undefined || prev.calls !== undefined ? Math.max(prev.calls ?? 0, next.calls ?? 0) : undefined;
+  return {
+    output: Math.max(prev.output, next.output),
+    input: Math.max(prev.input, next.input),
+    cacheRead: Math.max(prev.cacheRead, next.cacheRead),
+    cacheWrite: Math.max(prev.cacheWrite, next.cacheWrite),
+    ...(context !== undefined ? { context } : {}),
+    ...(calls !== undefined && calls > 0 ? { calls } : {}),
+  };
+}

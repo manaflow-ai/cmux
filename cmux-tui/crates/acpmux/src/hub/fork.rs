@@ -961,7 +961,7 @@ impl Hub {
             opened_for_person: false,
             // A new chat: never its parent's native session ids (parent_id reaches its history).
             previous_agent_session_ids: Vec::new(),
-            retired_agent_session_ids: Vec::new(),
+            retired_agent_session_ids: std::collections::VecDeque::new(),
             // The id was produced by this fork's actual harness, not by the parent's creation
             // family (which can be stale after a profile switch).
             agent_session_family: new_sid
@@ -1110,7 +1110,7 @@ impl Hub {
             totals: None,
             pull_requests: vec![],
             pull_request_times: Default::default(),
-            closed_pull_requests: vec![],
+            closed_pull_requests: std::collections::VecDeque::new(),
             touched_files: vec![],
             taint: Default::default(),
             harness_cost_usd: if matches!(made, Made::ClaudeResume) {

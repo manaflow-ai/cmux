@@ -1,7 +1,7 @@
 import { fenceStep } from "./fenceRule";
 import { closesFence, fenceOpening } from "../slashCommands";
 import { normalizeMath } from "./mathDelimiters";
-import { decorateTimes } from "./timeHoverModel";
+import { decorateTimes, mayHaveTime } from "./timeHoverModel";
 
 export type Align = "left" | "center" | "right" | null;
 
@@ -39,13 +39,26 @@ const IMG_EXACT_RE = /^!\[([^\]]*)\]\((.+)\)$/;
 const LINK_TEXT_RE = /^\[([^\]]+)\]/;
 
 function firstNonWsIndex(line: string): number {
-  for (let i = 0; i < line.length; i++) {
+  const len = line.length;
+  if (len === 0) return -1;
+  const c0 = line.charCodeAt(0);
+  if (c0 > 32 && c0 < 160) return 0;
+  for (let i = 0; i < len; i++) {
     const code = line.charCodeAt(i);
     if (code === 32 || code === 9 || code === 11 || code === 12 || code === 13 || code === 10) continue;
     if (code >= 160) return NON_WS.exec(line)?.index ?? -1;
     return i;
   }
   return -1;
+}
+
+function trimFast(line: string): string {
+  const len = line.length;
+  if (len === 0) return line;
+  const first = line.charCodeAt(0);
+  const last = line.charCodeAt(len - 1);
+  if (first > 32 && first < 160 && last > 32 && last < 160) return line;
+  return line.trim();
 }
 
 function isBacktickFenceCloser(line: string, minTicks: number): boolean {
@@ -80,16 +93,107 @@ function joinParagraph(lines: string[]): string {
   return text;
 }
 
+type ParsedListLine = { indent: number; ordered: boolean; startNum: number; text: string };
+
+function isAsciiWs(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13);
+}
+
+function parseListLine(line: string): ParsedListLine | null {
+  const len = line.length;
+  let i = 0;
+  let indent = 0;
+  while (i < len) {
+    const code = line.charCodeAt(i);
+    if (code === 32) indent += 1;
+    else if (code === 9) indent += 4;
+    else if (code >= 10 && code <= 13) indent += 1;
+    else if (code >= 160) {
+      const m = LIST_RE.exec(line);
+      if (!m) return null;
+      const marker = m[2]!;
+      const ordered = marker.charCodeAt(0) >= 48 && marker.charCodeAt(0) <= 57;
+      return { indent: indentOf(line), ordered, startNum: ordered ? parseInt(marker, 10) : 1, text: m[3]! };
+    } else break;
+    i += 1;
+  }
+  if (i >= len) return null;
+  const ch = line.charCodeAt(i);
+  let ordered = false;
+  let startNum = 1;
+  if (ch === 45 || ch === 42 || ch === 43) {
+    i += 1;
+  } else if (ch >= 48 && ch <= 57) {
+    ordered = true;
+    const digitStart = i;
+    let value = 0;
+    while (i < len) {
+      const d = line.charCodeAt(i);
+      if (d < 48 || d > 57) break;
+      value = value * 10 + (d - 48);
+      i += 1;
+    }
+    if (i === digitStart || i >= len) return null;
+    const punct = line.charCodeAt(i);
+    if (punct !== 46 && punct !== 41) return null;
+    startNum = value;
+    i += 1;
+  } else {
+    return null;
+  }
+  if (i >= len) return null;
+  const wsStart = i;
+  while (i < len) {
+    const code = line.charCodeAt(i);
+    if (isAsciiWs(code)) i += 1;
+    else if (code >= 160) {
+      const m = LIST_RE.exec(line);
+      if (!m) return null;
+      const marker = m[2]!;
+      const ord = marker.charCodeAt(0) >= 48 && marker.charCodeAt(0) <= 57;
+      return { indent: indentOf(line), ordered: ord, startNum: ord ? parseInt(marker, 10) : 1, text: m[3]! };
+    } else break;
+  }
+  if (i === wsStart) return null;
+  return { indent, ordered, startNum, text: line.slice(i) };
+}
+
+function parseHeadingLine(line: string): { level: 1 | 2 | 3 | 4 | 5 | 6; text: string } | null {
+  const len = line.length;
+  let level = 0;
+  while (level < len && level < 6 && line.charCodeAt(level) === 35) level += 1;
+  if (level === 0 || level >= len || line.charCodeAt(level) === 35) return null;
+  let pos = level;
+  while (pos < len) {
+    const code = line.charCodeAt(pos);
+    if (isAsciiWs(code)) pos += 1;
+    else if (code >= 160) {
+      const m = HEADING_RE.exec(line);
+      return m ? { level: m[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, text: m[2]! } : null;
+    } else break;
+  }
+  if (pos === level) return null;
+  return { level: level as 1 | 2 | 3 | 4 | 5 | 6, text: line.slice(pos) };
+}
+
+function isHeadingStart(line: string): boolean {
+  const len = line.length;
+  let level = 0;
+  while (level < len && level < 6 && line.charCodeAt(level) === 35) level += 1;
+  if (level === 0 || level >= len) return false;
+  const code = line.charCodeAt(level);
+  if (isAsciiWs(code)) return true;
+  if (code >= 160) return HEADING_START_RE.test(line);
+  return false;
+}
+
 /// Whether a line starts a list inside a paragraph. A numbered line does so only from 1, as
 /// CommonMark and GitHub read it: a reply wrapped as "the cards (cmux#\n29613) and the fix" kept
 /// its text, where reading "29613)" as a list's number drew it bold over "and" (Leo 2026-10-31:
 /// "What happened with this" / "TEXT????").
 function interruptsParagraph(line: string): boolean {
-  const m = LIST_RE.exec(line);
-  if (!m) return false;
-  const marker = m[2]!;
-  const c0 = marker.charCodeAt(0);
-  return c0 < 48 || c0 > 57 || parseInt(marker, 10) === 1;
+  const parsed = parseListLine(line);
+  return parsed !== null && (!parsed.ordered || parsed.startNum === 1);
 }
 
 /// A table's delimiter row (`|---|---|`, `| :-- | --: |`, `---|---`).
@@ -144,40 +248,48 @@ export function parseMarkdown(src: string, options: { messageAt?: number; common
   const rawLines = normalized.split("\n");
   const lines = normalized.includes("\\[") ? normalizeMath(rawLines) : rawLines;
   const blocks = parseLines(lines, 0, options.commonmark === true);
-  return options.messageAt === undefined ? blocks : decorateBlocks(blocks, options.messageAt);
+  if (options.messageAt !== undefined && mayHaveTime(normalized)) {
+    decorateBlocksInPlace(blocks, options.messageAt);
+  }
+  return blocks;
 }
 
-function decorateBlocks(blocks: MdBlock[], messageAt?: number): MdBlock[] {
-  return blocks.map((block) => {
+function decorateBlocksInPlace(blocks: MdBlock[], messageAt: number): void {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
     switch (block.type) {
       case "heading":
       case "paragraph":
-        return { ...block, text: decorateTimes(block.text, messageAt) };
-      case "blockquote":
-        return { ...block, children: decorateBlocks(block.children, messageAt) };
-      case "list":
-        return {
-          ...block,
-          items: block.items.map((item) => ({
-            ...item,
-            text: decorateTimes(item.text, messageAt),
-            children: decorateBlocks(item.children, messageAt),
-          })),
-        };
-      case "table":
-        return {
-          ...block,
-          header: block.header.map((cell) => decorateTimes(cell, messageAt)),
-          rows: block.rows.map((row) => row.map((cell) => decorateTimes(cell, messageAt))),
-        };
       case "footnote":
-        return { ...block, text: decorateTimes(block.text, messageAt) };
+        block.text = decorateTimes(block.text, messageAt);
+        break;
+      case "blockquote":
+        decorateBlocksInPlace(block.children, messageAt);
+        break;
+      case "list":
+        for (let j = 0; j < block.items.length; j += 1) {
+          const item = block.items[j]!;
+          item.text = decorateTimes(item.text, messageAt);
+          if (item.children.length) decorateBlocksInPlace(item.children, messageAt);
+        }
+        break;
+      case "table":
+        for (let j = 0; j < block.header.length; j += 1) {
+          block.header[j] = decorateTimes(block.header[j]!, messageAt);
+        }
+        for (let r = 0; r < block.rows.length; r += 1) {
+          const row = block.rows[r]!;
+          for (let c = 0; c < row.length; c += 1) {
+            row[c] = decorateTimes(row[c]!, messageAt);
+          }
+        }
+        break;
       case "code":
       case "math":
       case "hr":
-        return block;
+        break;
     }
-  });
+  }
 }
 
 /// `depth`: how many quotes and lists hold these lines (MAX_NESTING).
@@ -240,9 +352,9 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
       out.push({ type: "footnote", id: note[1]!, text: text.join(" ").trim() });
       continue;
     }
-    const h = first === 0 && ch === 35 ? HEADING_RE.exec(line) : null;
+    const h = first === 0 && ch === 35 ? parseHeadingLine(line) : null;
     if (h) {
-      out.push({ type: "heading", level: h[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, text: h[2]! });
+      out.push({ type: "heading", level: h.level, text: h.text });
       i++;
       continue;
     }
@@ -276,21 +388,25 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
       out.push({ type: "table", align, header, rows });
       continue;
     }
-    if ((ch === 45 || ch === 42 || ch === 43 || (ch >= 48 && ch <= 57)) && LIST_RE.test(line)) {
-      const [block, next] = parseList(lines, i, depth, commonmark);
-      out.push(block);
-      i = next;
-      continue;
+    if (ch === 45 || ch === 42 || ch === 43 || (ch >= 48 && ch <= 57)) {
+      const firstList = parseListLine(line);
+      if (firstList) {
+        const [block, next] = parseList(lines, i, depth, commonmark, firstList);
+        out.push(block);
+        i = next;
+        continue;
+      }
     }
     // The first line is the paragraph's even when it opens like a block that did not parse
     // (a lone `$$`, a half-streamed fence), so the parser always advances.
-    const para: string[] = [lines[i++]!.trim()];
+    const firstPara = trimFast(lines[i++]!);
+    let para: string[] | null = null;
     while (i < lines.length) {
       const nextLine = lines[i]!;
       const nFirst = firstNonWsIndex(nextLine);
       if (nFirst < 0) break;
       const nch = nextLine.charCodeAt(nFirst);
-      if (nFirst === 0 && nch === 35 && HEADING_START_RE.test(nextLine)) break;
+      if (nFirst === 0 && nch === 35 && isHeadingStart(nextLine)) break;
       if (nFirst === 0 && nch === 91 && nextLine.charCodeAt(1) === 94 && FOOTNOTE_DEF.test(nextLine)) break;
       if (
         commonmark
@@ -302,10 +418,11 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
       if (nch === 62) break;
       if ((nch === 45 || nch === 42 || nch === 43 || (nch >= 48 && nch <= 57)) && interruptsParagraph(nextLine)) break;
       if (lines[i + 1]?.includes("|") && tableStarts(lines, i)) break;
-      para.push(nextLine.trim());
+      if (para === null) para = [firstPara];
+      para.push(trimFast(nextLine));
       i++;
     }
-    out.push({ type: "paragraph", text: joinParagraph(para) });
+    out.push({ type: "paragraph", text: para === null ? firstPara : joinParagraph(para) });
   }
   return out;
 }
@@ -340,6 +457,9 @@ function displayMath(lines: string[], start: number): { tex: string; next: numbe
 }
 
 function indentOf(l: string): number {
+  if (l.length === 0) return 0;
+  const c0 = l.charCodeAt(0);
+  if (c0 > 32 && c0 < 160) return 0;
   let indent = 0;
   for (let i = 0; i < l.length; i++) {
     const code = l.charCodeAt(i);
@@ -362,66 +482,93 @@ function nested(lines: string[], depth: number, commonmark = false): MdBlock[] {
   return text ? [{ type: "paragraph", text }] : [];
 }
 
-function parseList(lines: string[], start: number, depth: number, commonmark = false): [MdBlock, number] {
-  const first = lines[start].match(LIST_RE)!;
-  const base = indentOf(lines[start]);
-  const ordered = /\d/.test(first[2]);
+function parseList(
+  lines: string[],
+  start: number,
+  depth: number,
+  commonmark = false,
+  firstParsed?: ParsedListLine,
+): [MdBlock, number] {
+  const first = firstParsed ?? parseListLine(lines[start]!)!;
+  const base = first.indent;
+  const ordered = first.ordered;
   const items: MdListItem[] = [];
   let i = start;
+  let pending: ParsedListLine | null = first;
   while (i < lines.length) {
-    const l = lines[i];
-    if (!l.trim()) {
-      // A blank line ends the list unless the next line continues it.
-      const n = lines[i + 1];
-      if (n && LIST_RE.test(n) && indentOf(n) >= base) {
-        i++;
-        continue;
+    let m = pending;
+    pending = null;
+    if (!m) {
+      const l = lines[i]!;
+      if (firstNonWsIndex(l) < 0) {
+        // A blank line ends the list unless the next line continues it.
+        const n = lines[i + 1];
+        if (n) {
+          const nextParsed = parseListLine(n);
+          if (nextParsed && nextParsed.indent >= base) {
+            i++;
+            pending = nextParsed;
+            continue;
+          }
+        }
+        break;
       }
-      break;
+      m = parseListLine(l);
     }
-    const m = LIST_RE.exec(l);
-    const ind = indentOf(l);
-    if (m && ind === base && (m[2]!.charCodeAt(0) >= 48 && m[2]!.charCodeAt(0) <= 57) === ordered) {
-      const text = m[3]!;
+    if (m && m.indent === base && m.ordered === ordered) {
+      const text = m.text;
       const task = text.charCodeAt(0) === 91 ? TASK_RE.exec(text) : null;
       const item: MdListItem = task
-        ? { text: task[2], task: true, checked: task[1] !== " ", children: [] }
+        ? { text: task[2]!, task: true, checked: task[1] !== " ", children: [] }
         : { text, children: [] };
       i++;
       // Nested content: lines indented deeper than the marker, keeping blank lines when the next
       // non-blank line is still indented under this item (e.g. spaced sub-bullets or fenced code).
-      const inner: string[] = [];
+      let inner: string[] | null = null;
       while (i < lines.length) {
-        if (lines[i]!.trim()) {
-          if (indentOf(lines[i]!) > base) {
-            inner.push(lines[i++]!);
+        const cur = lines[i]!;
+        if (base === 0 && cur.length > 0) {
+          const c0 = cur.charCodeAt(0);
+          if (c0 > 32 && c0 < 160) break;
+        }
+        if (firstNonWsIndex(cur) >= 0) {
+          if (indentOf(cur) > base) {
+            (inner ??= []).push(cur);
+            i++;
             continue;
           }
           break;
         }
         let next = i + 1;
-        while (next < lines.length && !lines[next]!.trim()) next++;
+        while (next < lines.length && firstNonWsIndex(lines[next]!) < 0) next++;
         if (next < lines.length && indentOf(lines[next]!) > base) {
+          inner ??= [];
           while (i < next) inner.push(lines[i++]!);
           continue;
         }
         break;
       }
-      if (inner.length) {
-        const strip = Math.min(...inner.filter((n) => n.trim()).map(indentOf));
-        item.children = nested(
-          inner.map((n) => (n.trim() ? n.slice(strip) : "")),
-          depth + 1,
-          commonmark,
-        );
+      if (inner !== null) {
+        let strip = Infinity;
+        for (let k = 0; k < inner.length; k += 1) {
+          if (firstNonWsIndex(inner[k]!) >= 0) {
+            const ind = indentOf(inner[k]!);
+            if (ind < strip) strip = ind;
+          }
+        }
+        const stripped: string[] = [];
+        for (let k = 0; k < inner.length; k += 1) {
+          const row = inner[k]!;
+          stripped.push(firstNonWsIndex(row) >= 0 ? row.slice(strip) : "");
+        }
+        item.children = nested(stripped, depth + 1, commonmark);
       }
       items.push(item);
       continue;
     }
     break;
   }
-  const startNum = ordered ? parseInt(first[2], 10) : 1;
-  return [{ type: "list", ordered, start: startNum, items }, i];
+  return [{ type: "list", ordered, start: first.startNum, items }, i];
 }
 
 /// Footnotes are numbered in the order the reply first refers to them, so a number never

@@ -239,7 +239,7 @@ in which no case ran (the run ended before them, or each form is NOT RUN) has a 
 --letter-only with no --letter-cases, or a count below 0: NOT RUN (exit 3) before a launch.
 Run on a fleet GUI host (held-new-tab.sh), never on a Mac that someone works on.
 """
-import argparse, ctypes, importlib.util, json, os, re, select, signal, socket, subprocess, sys, tarfile, threading, time, traceback
+import argparse, ctypes, importlib.util, json, os, re, select, shutil, signal, socket, subprocess, sys, tarfile, threading, time, traceback
 from pathlib import Path
 
 NEXT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next")
@@ -943,8 +943,39 @@ def first_frame(signposts, ndjson, record, fates):
             "show_records": len(record.get("shows") or []), "paired": PAIRED, "limit": FRAME_LIMIT, "shown_limit": SHOWN_LIMIT}
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+
+
+def _pgrep_is_system():
+    return shutil.which("pgrep") in ("/bin/pgrep", "/usr/bin/pgrep")
+
+
 def bluetoothd():
-    return subprocess.run(["pgrep", "-x", "bluetoothd"], capture_output=True, text=True).stdout.split()
+    if _USE_LINUX_PROC and subprocess.run is _ORIG_SUBPROCESS_RUN and _pgrep_is_system():
+        pids = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"/proc/{name}/comm", os.O_RDONLY)
+                    except OSError:
+                        continue
+                    try:
+                        raw = os.read(fd, 64)
+                    except OSError:
+                        continue
+                    finally:
+                        os.close(fd)
+                    if raw.rstrip(b"\r\n") == b"bluetoothd":
+                        pids.append(name)
+            return pids
+        except OSError:
+            pass
+    return subprocess.run(["pgrep", "-x", "bluetoothd"], capture_output=True, text=True, timeout=10).stdout.split()
 
 
 def bluetoothd_starts(start, end):
@@ -1277,14 +1308,31 @@ def requests_between(before, after):
 def slow_records(roots, start, end):
     """The records of the daemon's slow request log between 2 wall times."""
     out = []
-    for file in (f for root in roots for f in Path(root).rglob("slow-requests.jsonl*")):
-        for line in file.read_text(errors="replace").splitlines():
+    lo = start * 1000
+    hi = end * 1000
+    for root in roots:
+        stack = [str(root)]
+        while stack:
+            cur = stack.pop()
             try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if start * 1000 <= record.get("at_ms", 0) <= end * 1000:
-                out.append({k: v for k, v in record.items() if k not in ("side", "at")})
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.name.startswith("slow-requests.jsonl"):
+                                with open(entry.path, encoding="utf-8", errors="replace") as fh:
+                                    for line in fh:
+                                        try:
+                                            record = json.loads(line)
+                                        except ValueError:
+                                            continue
+                                        if lo <= record.get("at_ms", 0) <= hi:
+                                            out.append({k: v for k, v in record.items() if k not in ("side", "at")})
+                        except OSError:
+                            pass
+            except OSError:
+                pass
     return out
 
 

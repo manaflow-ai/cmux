@@ -2,11 +2,15 @@
 //! payload, the signal URL, the frames, the SDP fingerprint and its `fpSig`.
 //! Signing stays in Swift (Secure Enclave); this side only verifies.
 
+use std::fmt;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::Value;
 
 /// The transport a host's `transport` frame names.
@@ -22,8 +26,8 @@ pub enum TicketError {
     BadTicket(String),
 }
 
-impl std::fmt::Display for TicketError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for TicketError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::FingerprintMismatch => {
                 f.write_str("the other device's DTLS fingerprint signature does not verify")
@@ -55,34 +59,150 @@ pub struct Ticket {
     pub expires: Option<f64>,
 }
 
+macro_rules! ignore_json_values {
+    ($out:expr, $($m:ident : $t:ty),* $(,)?) => {
+        $(
+            fn $m<E: de::Error>(self, _: $t) -> Result<Self::Value, E> {
+                Ok($out)
+            }
+        )*
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok($out)
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok($out)
+        }
+        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok($out)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok($out)
+        }
+    };
+}
+
+/// String claim that matches `Value::as_str`: any non-string JSON value reads as `None`.
+struct OptString(Option<String>);
+
+struct OptStringVisitor;
+
+impl<'de> Visitor<'de> for OptStringVisitor {
+    type Value = OptString;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any JSON value")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(OptString(Some(v.to_owned())))
+    }
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+        Ok(OptString(Some(v)))
+    }
+    ignore_json_values!(OptString(None), visit_bool: bool, visit_i64: i64, visit_u64: u64, visit_f64: f64);
+}
+
+impl<'de> Deserialize<'de> for OptString {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(OptStringVisitor)
+    }
+}
+
+/// Numeric-or-bool `exp` claim (matching `as? NSNumber`), ignoring any other JSON type.
+struct OptExp(Option<f64>);
+
+struct OptExpVisitor;
+
+impl<'de> Visitor<'de> for OptExpVisitor {
+    type Value = OptExp;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any JSON value")
+    }
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+        Ok(OptExp(Some(v as f64)))
+    }
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+        Ok(OptExp(Some(v as f64)))
+    }
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+        Ok(OptExp(v.is_finite().then_some(v)))
+    }
+    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Self::Value, E> {
+        Ok(OptExp(Some(if b { 1.0 } else { 0.0 })))
+    }
+    ignore_json_values!(OptExp(None), visit_str: &str);
+}
+
+impl<'de> Deserialize<'de> for OptExp {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(OptExpVisitor)
+    }
+}
+
+struct RawPayload {
+    sid: Option<String>,
+    role: Option<String>,
+    peer_key: Option<String>,
+    scope: Option<String>,
+    expires: Option<f64>,
+}
+
+struct RawPayloadVisitor;
+
+impl<'de> Visitor<'de> for RawPayloadVisitor {
+    type Value = RawPayload;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JWS payload JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut out =
+            RawPayload { sid: None, role: None, peer_key: None, scope: None, expires: None };
+        while let Some(key) = map.next_key::<&str>()? {
+            match key {
+                "sid" => out.sid = map.next_value::<OptString>()?.0,
+                "role" => out.role = map.next_value::<OptString>()?.0,
+                "peerKey" => out.peer_key = map.next_value::<OptString>()?.0,
+                "scope" => out.scope = map.next_value::<OptString>()?.0,
+                "exp" => out.expires = map.next_value::<OptExp>()?.0,
+                _ => {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl<'de> Deserialize<'de> for RawPayload {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_map(RawPayloadVisitor)
+    }
+}
+
 impl Ticket {
     /// Reads a compact JWS's payload.
     pub fn parse(jws: &str) -> Result<Self, TicketError> {
-        let parts: Vec<&str> = jws.split('.').collect();
+        let mut parts = jws.split('.');
         let not_jws = || TicketError::BadTicket("not a compact JWS".into());
-        let [_, payload_part, _] = parts.as_slice() else {
+        let (Some(_), Some(payload_part), Some(_), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return Err(not_jws());
         };
         let data = base64_url(payload_part).ok_or_else(not_jws)?;
-        let Ok(Value::Object(payload)) = serde_json::from_slice::<Value>(&data) else {
+        let Ok(payload) = serde_json::from_slice::<RawPayload>(&data) else {
             return Err(not_jws());
         };
-        let string = |key: &str| payload.get(key).and_then(Value::as_str).map(str::to_owned);
-        let (Some(sid), Some(role), Some(peer_key)) =
-            (string("sid"), string("role"), string("peerKey"))
+        let (Some(sid), Some(role), Some(peer_key)) = (payload.sid, payload.role, payload.peer_key)
         else {
             return Err(TicketError::BadTicket("no sid, role or peerKey".into()));
         };
         if role != "viewer" && role != "host" {
             return Err(TicketError::BadTicket("no sid, role or peerKey".into()));
         }
-        // `as? NSNumber` also takes a JSON boolean.
-        let expires = match payload.get("exp") {
-            Some(Value::Number(n)) => n.as_f64(),
-            Some(Value::Bool(b)) => Some(if *b { 1.0 } else { 0.0 }),
-            _ => None,
-        };
-        Ok(Self { session_id: sid, role, peer_key, scope: string("scope"), expires })
+        Ok(Self { session_id: sid, role, peer_key, scope: payload.scope, expires: payload.expires })
     }
 
     /// The other side's role.
@@ -93,10 +213,30 @@ impl Ticket {
 
 /// base64url, padded back to base64 (as Swift's `Ticket.base64URL`).
 fn base64_url(text: &str) -> Option<Vec<u8>> {
-    let mut base64 = text.replace('-', "+").replace('_', "/");
-    let pad = (4 - base64.len() % 4) % 4;
-    base64.push_str(&"=".repeat(pad));
-    STANDARD.decode(base64).ok()
+    let bytes = text.as_bytes();
+    let pad = (4 - bytes.len() % 4) % 4;
+    let total = bytes.len() + pad;
+    if total <= 512 {
+        let mut stack = [b'='; 512];
+        for (dst, &b) in stack.iter_mut().zip(bytes.iter()) {
+            *dst = match b {
+                b'-' => b'+',
+                b'_' => b'/',
+                _ => b,
+            };
+        }
+        return STANDARD.decode(stack.get(..total)?).ok();
+    }
+    let mut buf = Vec::with_capacity(total);
+    for &b in bytes {
+        buf.push(match b {
+            b'-' => b'+',
+            b'_' => b'/',
+            _ => b,
+        });
+    }
+    buf.resize(total, b'=');
+    STANDARD.decode(&buf).ok()
 }
 
 /// An ICE candidate (Swift's `ScreenICECandidate`).
@@ -173,7 +313,7 @@ impl Frame {
     pub fn to_swift_json(&self) -> String {
         let text = serde_json::to_string(self).unwrap_or_default();
         // `/` appears only inside JSON strings, so escaping it everywhere is safe.
-        text.replace('/', "\\/")
+        if text.as_bytes().contains(&b'/') { text.replace('/', "\\/") } else { text }
     }
 }
 
@@ -278,6 +418,42 @@ impl TicketSignaling {
     }
 }
 
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+/// Appends percent-encoded query item part directly to `out`.
+fn push_encoded_query_item(out: &mut String, text: &str, name: bool) {
+    for byte in text.bytes() {
+        let allowed = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'!'
+                    | b'$'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b':'
+                    | b'@'
+                    | b'/'
+                    | b'?'
+            )
+            || (byte == b'=' && !name);
+        if allowed {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push(HEX_UPPER.get((byte >> 4) as usize).copied().unwrap_or(b'0') as char);
+            out.push(HEX_UPPER.get((byte & 0x0f) as usize).copied().unwrap_or(b'0') as char);
+        }
+    }
+}
+
 /// `signal_url` with a `ticket` query item appended (as `URLComponents.queryItems`).
 pub fn signal_url_with_ticket(signal_url: &str, jws: &str) -> Result<String, TicketError> {
     let bad = || TicketError::BadTicket("bad signal URL".into());
@@ -296,21 +472,31 @@ pub fn signal_url_with_ticket(signal_url: &str, jws: &str) -> Result<String, Tic
         Some((base, query)) => (base, Some(query)),
         None => (rest, None),
     };
-    let mut items: Vec<String> = query
-        .into_iter()
-        .flat_map(|q| q.split('&'))
-        .filter(|item| !item.is_empty())
-        .map(|item| match item.split_once('=') {
-            Some((name, value)) => format!(
-                "{}={}",
-                encode_query_item(&percent_decode(name), true),
-                encode_query_item(&percent_decode(value), false)
-            ),
-            None => encode_query_item(&percent_decode(item), true),
-        })
-        .collect();
-    items.push(format!("ticket={}", encode_query_item(jws, false)));
-    let mut url = format!("{base}?{}", items.join("&"));
+    let mut url = String::with_capacity(signal_url.len() + jws.len() + 16);
+    url.push_str(base);
+    url.push('?');
+    let mut first = true;
+    if let Some(q) = query {
+        for item in q.split('&').filter(|item| !item.is_empty()) {
+            if !first {
+                url.push('&');
+            }
+            first = false;
+            match item.split_once('=') {
+                Some((name, value)) => {
+                    push_encoded_query_item(&mut url, &percent_decode(name), true);
+                    url.push('=');
+                    push_encoded_query_item(&mut url, &percent_decode(value), false);
+                }
+                None => push_encoded_query_item(&mut url, &percent_decode(item), true),
+            }
+        }
+    }
+    if !first {
+        url.push('&');
+    }
+    url.push_str("ticket=");
+    push_encoded_query_item(&mut url, jws, false);
     if let Some(fragment) = fragment {
         url.push('#');
         url.push_str(fragment);
@@ -318,25 +504,12 @@ pub fn signal_url_with_ticket(signal_url: &str, jws: &str) -> Result<String, Tic
     Ok(url)
 }
 
-/// Percent-encodes a query item part: the query's allowed set less `&` (and `=` in a name).
-fn encode_query_item(text: &str, name: bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        let allowed = byte.is_ascii_alphanumeric()
-            || b"-._~!$'()*+,;:@/?".contains(&byte)
-            || (byte == b'=' && !name);
-        if allowed {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 /// Decodes `%XX` escapes; a malformed escape stays as written.
-fn percent_decode(text: &str) -> String {
+fn percent_decode(text: &str) -> std::borrow::Cow<'_, str> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return std::borrow::Cow::Borrowed(text);
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while let Some(&current) = bytes.get(i) {
@@ -351,21 +524,31 @@ fn percent_decode(text: &str) -> String {
         out.push(current);
         i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+    match String::from_utf8(out) {
+        Ok(decoded) => std::borrow::Cow::Owned(decoded),
+        Err(_) => std::borrow::Cow::Borrowed(text),
+    }
 }
 
 /// The values of the SDP's `a=fingerprint:` lines, in order, joined with `,`;
 /// `None` when it has none.
 pub fn fingerprint(sdp: &str) -> Option<String> {
     const PREFIX: &str = "a=fingerprint:";
-    let values: Vec<&str> = sdp
-        .split(is_newline)
-        .filter_map(|line| {
-            let line = line.trim_matches(is_space);
-            line.strip_prefix(PREFIX).map(|value| value.trim_matches(is_space))
-        })
-        .collect();
-    if values.is_empty() { None } else { Some(values.join(",")) }
+    let mut out: Option<String> = None;
+    for line in sdp.split(is_newline) {
+        let trimmed = line.trim_matches(is_space);
+        if let Some(value) = trimmed.strip_prefix(PREFIX) {
+            let value = value.trim_matches(is_space);
+            match out.as_mut() {
+                None => out = Some(value.to_owned()),
+                Some(acc) => {
+                    acc.push(',');
+                    acc.push_str(value);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Swift's `Character.isNewline`.
@@ -384,7 +567,13 @@ fn is_space(c: char) -> bool {
 
 /// The text an `fpSig` signs: `"<sid>|<role>|<fingerprint>"`, `role` the signer's.
 pub fn fingerprint_message(session_id: &str, role: &str, fingerprint: &str) -> String {
-    format!("{session_id}|{role}|{fingerprint}")
+    let mut out = String::with_capacity(session_id.len() + role.len() + fingerprint.len() + 2);
+    out.push_str(session_id);
+    out.push('|');
+    out.push_str(role);
+    out.push('|');
+    out.push_str(fingerprint);
+    out
 }
 
 /// Whether `fp_sig` (base64 raw r||s) is `peer_key`'s (base64 X9.63) signature

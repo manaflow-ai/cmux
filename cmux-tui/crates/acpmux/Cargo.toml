@@ -228,7 +228,7 @@ cmux-computer-use.workspace = true
 # daemon socket itself (`cmux::local_socket`, AF_UNIX with its same-user checks).
 cmux-sdk = { path = "../../bindings/rust", default-features = false, features = ["local-socket"] }
 # The path selector (RTT with hysteresis) a peer link picks its carrier with (`peer_paths.rs`).
-cmux-transport = { path = "../cmux-transport" }
+cmux-transport = { path = "../cmux-transport", default-features = false }
 # Where the running cmux link registers its socket (`peer_carriers.rs`).
 cmux-tui-platform.workspace = true
 # SKILL.md frontmatter, read as YAML (`agent_guidance::frontmatter`), shared with `cmux agent-config skills`.
@@ -262,7 +262,7 @@ cmux-intent.workspace = true
 dirs = "6"
 # Read the containing app identity for DEV helper discovery and the app orphan exit
 # (src/daemon/app_orphan.rs).
-plist = "1.10"
+plist = { version = "1.10", default-features = false }
 # Production code only uses futures combinators/streams/sinks (not `futures::executor` or
 # `futures-macro` proc-macros like `select!`/`join!`); `[dev-dependencies]` enables
 # `executor` and `async-await` for unit tests (`block_on`, `poll!`).

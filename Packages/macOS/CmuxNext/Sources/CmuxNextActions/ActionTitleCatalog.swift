@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The localization key and English text behind each action title, read
 /// from the module's string catalogs (`*.xcstrings`), so the checked-in
@@ -24,7 +25,7 @@ public nonisolated struct ActionTitleCatalog: Sendable {
         var byTableKey: [String: Entry] = [:]
         var byEnglish: [String: [Entry]] = [:]
         for catalog in catalogs {
-            let file = try JSONDecoder().decode(StringCatalogFile.self, from: catalog.data)
+            let file = try JSONCoders.decode(StringCatalogFile.self, from: catalog.data)
             for (key, string) in file.strings {
                 let english = string.localizations?[file.sourceLanguage]?.stringUnit?.value ?? key
                 let entry = Entry(table: catalog.table, key: key, english: english)
