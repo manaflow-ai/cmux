@@ -10,6 +10,10 @@ use std::process::{Command, Output, Stdio};
 /// printed as this test's own.
 #[track_caller]
 pub fn runs_one_test(command: &mut Command) -> Output {
+    #[allow(
+        clippy::panic,
+        reason = "tests only: a test program that does not start fails the test"
+    )]
     let output = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

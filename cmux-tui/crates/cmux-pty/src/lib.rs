@@ -578,7 +578,7 @@ mod tests {
     fn close_range_seccomp_fallback_keeps_pty_spawn_working() {
         const CHILD_ENV: &str = "CMUX_PTY_CLOSE_RANGE_SECCOMP_CHILD";
         if std::env::var_os(CHILD_ENV).is_none() {
-            crate::one_test::runs_one_test(
+            one_test::runs_one_test(
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .arg("tests::close_range_seccomp_fallback_keeps_pty_spawn_working")
                     .arg("--exact")
