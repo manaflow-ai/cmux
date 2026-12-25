@@ -9,7 +9,7 @@ public final class RemoteTerminalNames {
     /// The terminal changes of each session with an ask open, by session.
     private var following: [String: (events: DaemonSideEvents, token: UInt64)] = [:]
     /// Keeps a terminal and names it (tests answer for it).
-    var keep: (DaemonConnection, TerminalID) async throws -> ResourceID? = { try await $0.keepTerminal($1) }
+    var keep: @MainActor (DaemonConnection, TerminalID) async throws -> ResourceID? = { try await $0.keepTerminal($1) }
     /// The machine cannot name a terminal, or does not have it; once for each.
     private let refused: () -> Void
     /// These terminals of a session have an answer, or may be asked for again.
