@@ -2,7 +2,7 @@ import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachi
 import { newId, parse } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
-import { Control, type Subscriber } from "../../control/src/control.ts";
+import { Control, type SentAgain, type Subscriber } from "../../control/src/control.ts";
 import { Store } from "../../control/src/db.ts";
 import { NoDriver, RemoteDriver } from "../../control/src/drivers/remote.ts";
 import type { MachineDriver } from "../../control/src/drivers/types.ts";
@@ -25,6 +25,8 @@ export type TeamConfig = {
   driver?: (env: Vars) => MachineDriver;
   /** `ControlOpts.signIn`: a mark of the sign-in of the request being served, for a driver that acts as the person. */
   signIn?: () => string | undefined;
+  /** `ControlOpts.onSentAgain`, for a host that counts them: the edge has no `log`. */
+  onSentAgain?: (what: SentAgain) => void;
 };
 
 type Link = ReturnType<Control["onMachineOpen"]>;
@@ -138,6 +140,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
         localFetch: (req) => this.fetch(req),
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
+        ...(cfg.onSentAgain ? { onSentAgain: cfg.onSentAgain } : {}),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);

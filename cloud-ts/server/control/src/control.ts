@@ -101,6 +101,8 @@ export type ControlOpts = {
   termQueueBytes?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
+  /** Something for a chat went out again on its machine's next link: what it was, and how often it has been sent now. */
+  onSentAgain?: (what: SentAgain) => void;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
   routeTag?: () => string;
   /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
@@ -147,6 +149,7 @@ export type ResumeSample = { at: number; machineId: string; threadId: string | n
 /** How long after it was sent a prompt no agent took is still sent again on the machine's next link. */
 const PROMPT_AGAIN_MS = 120_000;
 type NamedMessage = Extract<ToMachine, { mid?: string }>;
+export type SentAgain = { op: NamedMessage["op"] | "session.start"; sends: number };
 type Wake = { at: number; t0: number; via: ResumeVia; threadId: string | null; promptId?: string; marks: ResumeMarks };
 /** A wake not done in this long is not a resume time (the prompt failed, the machine never came back): dropped. */
 const WAKE_SAMPLE_MAX_MS = 10 * 60_000;
@@ -1694,6 +1697,7 @@ export class Control {
       if (p.sends >= 4) continue;
       p.sends++;
       this.log(`machine ${machineId} linked again before session ${t.sessionId} was ready: its start is sent again`);
+      this.o.onSentAgain?.({ op: "session.start", sends: p.sends });
       link.send(p.msg);
     }
   }
@@ -1721,6 +1725,7 @@ export class Control {
       if (p.sends > 0) this.log(`machine ${machineId} linked again before it had ${p.msg.op} ${mid}: sent again`);
       if (!link.takesOnce) this.unheard.delete(mid);
       p.sends++;
+      if (p.sends > 1) this.o.onSentAgain?.({ op: p.msg.op, sends: p.sends });
       p.on = link;
       link.send(p.msg);
     }

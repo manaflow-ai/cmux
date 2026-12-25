@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ControlOpts, SentAgain } from "../server/control/src/control.ts";
 import { compact } from "../server/control/src/db.ts";
 import { start } from "../server/control/src/main.ts";
 import { controlSuite } from "./control-suite.ts";
@@ -63,6 +64,8 @@ test("only an agent that takes a message once gets one twice, and a word neither
   const app = await start({ port: 0, dataDir: tempDir("test-control-named"), pool: {}, warmAgents: "", idlePauseMs: 0, development: false });
   try {
     const c = app.control;
+    const again: SentAgain[] = [];
+    (c as unknown as { o: ControlOpts }).o.onSentAgain = (what) => again.push(what);
     const t = c.createThread({ agent: "echo", prompt: "Reply with exactly: ok" });
     for (let i = 0; i < 300 && c.getThread(t.id)!.marks.turn_end === undefined; i++) await Bun.sleep(50);
     const machineId = c.getThread(t.id)!.machineId!;
@@ -87,6 +90,7 @@ test("only an agent that takes a message once gets one twice, and a word neither
     expect(b.prompts().map((m) => m.mid)).toEqual([id]);
     c.onMachineMessage(machineId, b.link, { op: "session.got", mid: id });
     expect(linked(true).prompts().length).toBe(0);
+    expect(again).toEqual([{ op: "session.prompt", sends: 2 }]); // told once, for the one that went twice
     // This is what an older control plane does with `session.got`: a word it does not know changes nothing.
     const seen = app.store.events(t.id).length;
     c.onMachineMessage(machineId, b.link, { op: "no.such.word", mid: id } as never);
