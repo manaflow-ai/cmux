@@ -1199,6 +1199,15 @@ pub mod method {
     /// metered against GitHub's secondary write limits (`server/github_write.rs`):
     /// `{args, env, cwd?}` -> `{exitCode, stdout, stderr, class}`.
     pub const MUX_GITHUB_WRITE: &str = "_acpmux/github/write";
+    /// The Review inbox (`server/review_inbox.rs`): `{repo?, base?, prs?, freshSecs?}` ->
+    /// `{inbox, repo, base, notes, readAt}`, the cards of the pull requests that need a decision.
+    pub const MUX_REVIEW_INBOX: &str = "_acpmux/review/inbox";
+    /// A decision on one card: `{repo?, pr, action: ship|try|comment|later, head?, text?, via?}`
+    /// -> `{ok, line}`.
+    pub const MUX_REVIEW_ACT: &str = "_acpmux/review/act";
+    /// One picture or video a Review inbox card shows, fetched by the daemon from GitHub's
+    /// attachment and raw hosts: `{url}` -> `{contentType, size, data}` (base64).
+    pub const MUX_REVIEW_MEDIA: &str = "_acpmux/review/media";
     /// Worktree cleanup (`server/worktrees.rs`).
     pub const MUX_WORKTREE_REPORT: &str = "_acpmux/worktree/report";
     pub const MUX_WORKTREE_CLEAN: &str = "_acpmux/worktree/clean";
