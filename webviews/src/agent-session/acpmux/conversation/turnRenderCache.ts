@@ -16,6 +16,7 @@
 
 import type { MdBlock } from "./markdownModel";
 import type { RowHeight } from "./keptLayouts";
+import { heightPasses } from "./heightChanges";
 import { keptPrefix } from "./prefixFlatMap";
 
 export const RENDER_CACHE_SCHEMA = "v1";
@@ -399,13 +400,13 @@ export class TurnRenderCache {
   private lastPut:
     | {
         rows: WeakRef<readonly CacheableRow[]>;
-        heights: WeakRef<WeakMap<object, RowHeight>>;
         width: number;
         scale: number;
         lookKey: string;
         drops: number;
         settledPrefix: number;
         lastTextIndex: number;
+        remeasured?: Set<number>;
       }
     | undefined;
   /// Bounded O(1) cursor for incremental `hydrateRows` passes (WeakRef avoids retaining old snapshots).
@@ -746,7 +747,7 @@ export class TurnRenderCache {
       prev !== undefined &&
       prevRows !== undefined &&
       rows !== prevRows &&
-      prev.heights.deref() === heights &&
+      heightPasses.get(heights) === prev &&
       prev.width === width &&
       prev.scale === scale &&
       prev.lookKey === lookKey &&
@@ -759,10 +760,21 @@ export class TurnRenderCache {
       // Refill them as before, including the newly exposed edge.
       if (reusable > 0 && (kept >= prev.settledPrefix || prev.settledPrefix <= this.l1MaxEntries)) {
         start = reusable;
+        // A resize can return to this width after the reader opens a message.
+        // The row is unchanged, but layoutConversation replaced its measurement.
+        if (prev.remeasured) {
+          for (const index of prev.remeasured) {
+            if (index < reusable) this.putSingleRowHeight(rows[index]!, heights, width, scale, lookKey);
+          }
+        }
         lastTextIndex = prev.lastTextIndex < reusable ? prev.lastTextIndex : -1;
         // A row appended or changed at `kept` can change the edge height of the last finished
         // text row immediately preceding it (e.g. a footer arriving after a reply): re-check it.
-        if (lastTextIndex >= 0 && (kept < rows.length || kept < prevRows.length)) {
+        if (
+          lastTextIndex >= 0 &&
+          !prev.remeasured?.has(lastTextIndex) &&
+          (kept < rows.length || kept < prevRows.length)
+        ) {
           this.putSingleRowHeight(rows[lastTextIndex]!, heights, width, scale, lookKey);
         }
       }
@@ -794,7 +806,6 @@ export class TurnRenderCache {
       this.drops === dropsBefore || settledPrefix > this.l1MaxEntries
         ? {
             rows: new WeakRef(rows),
-            heights: new WeakRef(heights),
             width,
             scale,
             lookKey,
@@ -803,6 +814,8 @@ export class TurnRenderCache {
             lastTextIndex,
           }
         : undefined;
+    if (this.lastPut) heightPasses.set(heights, this.lastPut);
+    else heightPasses.delete(heights);
   }
 
   /// Hydrates L1 from disk in a single batched transaction for any finished rows (both their
