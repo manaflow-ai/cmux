@@ -73,6 +73,36 @@ def shown_line(source, then):
     return line
 
 
+def app_line(app, source, then, log=lambda text: None):
+    """The macOrLinux line, put together from the strings of a built app, with `then` after its last command.
+
+    One piece is filled in from `source`, the file at the commit the app was built from: a string of 15 bytes or less
+    sits inside the code, not among the strings. The whole must be the line of that source."""
+    with open(os.path.join(app, "Contents/Frameworks/CmuxNextApp.framework/Versions/A/CmuxNextApp"), "rb") as f:
+        texts = {t.decode() for t in re.findall(rb"(?<=\0)[\x20-\x7e]{8,400}(?=\0)", f.read())}
+
+    def one(what, pattern):
+        found = [t for t in texts if re.fullmatch(pattern, t)]
+        if len(found) != 1:
+            raise Failed(f"the app has {len(found)} strings for {what}, not one: {found}")
+        return found[0]
+
+    url = one("the installer's address", r"https://cmux\.com/tui/install-static/[0-9a-f]{64}\.sh")
+    last = one("the last command", r"~/\.cmux/bin/cmux server pair")
+    saved, sha = one("the saved file", r' -o "\$d/install\.sh"'), url.rsplit("/", 1)[1][:-3]
+    written = shown_line(source, then)
+    missing = written.split(saved, 1)[-1].split(sha, 1)[0]
+    if not 0 < len(missing) <= 15:
+        raise Failed(f"the piece between the saved file and the sha256 is {len(missing)} bytes: {missing[:60]!r}")
+    log(f"filled in from the source of the app's own commit, not from the app: {missing!r}")
+    line = "".join((one("the start", r'\(d="\$\(mktemp -d\)" && curl -fsSL '), url, saved, missing, sha,
+                    one("the check", r'  \$d/install\.sh" \| .*sha256sum.*'),
+                    one("the install", r' && sh "\$d/install\.sh".* && '), f"{last} {then}".strip()))
+    if line != written:
+        raise Failed(f"the app's line is not the one of its source: {line}")
+    return line
+
+
 def phone_line(source, invite, then):
     """The line the iPhone shows for a new machine (MachineInvite.swift, installLine), with `then` after it."""
     sha = re.search(r'installStaticSHA256 = "([0-9a-f]{64})"', source)
@@ -237,7 +267,7 @@ def leftovers(root, before):
     return left + [f"service {name}" for name in sorted(services() - before)]
 
 
-def journey(app, computer, words, log, phone=False):
+def journey(app, computer, words, log, phone=False, built=None, built_source=None):
     began = time.monotonic()
     name = f"pair-e2e-{os.environ.get('GITHUB_RUN_ID') or uuid.uuid4().hex[:8]}"
     more = f"--name {name} --api-origin {API} --json"
@@ -257,6 +287,10 @@ def journey(app, computer, words, log, phone=False):
     if phone:  # the Mac mints the invite its QR carries; the phone that scans it shows the line
         minted = value("server.pair.invite", *app.op("server.pair.invite", {"team": team}))
         line = phone_line(source, minted.get("display"), more)
+    elif built:
+        with open(built_source) as f:
+            line = app_line(built, f.read(), more, log)
+        log(f"the line comes out of {os.path.basename(built)}: {line.replace(more, '').strip()}")
     else:
         line = shown_line(source, more)
     computer.add(line)
@@ -302,6 +336,14 @@ def journey(app, computer, words, log, phone=False):
         log(f"paired {time.monotonic() - approved:.0f} s after the approval, the same host on both ends "
             f"(machine credential: {machine.get('state', 'none')}{' ' + str(machine['code']) if machine.get('code') else ''})")
 
+        rows = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
+        serving = [os.path.basename(row.split()[1]) + " " + " ".join(row.split()[2:5]) for row in rows
+                   if f"{os.path.dirname(computer.home)}/" in row]
+        _, up = computer.run("server", "status")
+        log(f"right after pairing: {len(serving)} cmux processes on the new computer {serving}, new services "
+            f"{sorted(services() - computer.before)}, `server status` running={up.get('running')!r} "
+            f"service={str(up.get('service'))[:200]}")
+
         again = value("server.pair.approve again", *app.op("server.pair.approve", params, key))
         if again.get("host") != host:
             raise Failed("approving again made another host")
@@ -319,6 +361,8 @@ def journey(app, computer, words, log, phone=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--phone", action="store_true", help="the line the iPhone shows for a Mac's invite")
+    parser.add_argument("--app", help="take the line from this built app, not from the source")
+    parser.add_argument("--app-source", help="AddDevicePlatform.swift at the commit --app was built from")
     parser.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     args = parser.parse_args()
     lines = []
@@ -333,11 +377,12 @@ def main():
     root = tempfile.mkdtemp(prefix="pair-e2e-", dir="/tmp")  # short: a Mac's own temporary path is too long for a socket
     before = services()
     computer, failed = Computer(root), None
+    computer.before = before
     log(f"new computer: {platform.system()} {platform.machine()}")
     try:
         if not email or not password:
             raise Failed("CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD are not set: no test account to approve with")
-        journey(App(email, password), computer, words, log, args.phone)
+        journey(App(email, password), computer, words, log, args.phone, args.app, args.app_source)
     except (Failed, OSError, subprocess.SubprocessError) as error:
         failed = str(error)[:900]
     finally:

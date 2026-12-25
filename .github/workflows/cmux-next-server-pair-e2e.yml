@@ -34,6 +34,7 @@ env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
+  NIGHTLY: ''
 jobs:
   add-device:
     if: github.repository == 'manaflow-ai/cmux'
@@ -59,12 +60,38 @@ jobs:
             /cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MachineInvite.swift
             /cmux-tui/crates/cmux-server-core/src/pairing/bip39-english.txt
           sparse-checkout-cone-mode: false
+      - name: The Nightly this Mac gets
+        if: matrix.computer == 'mac' && env.NIGHTLY != ''
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          feed="$(curl -fsSL https://files-next.cmux.com/nightly-next/appcast-arm64.xml)"
+          python3 -I - "$feed" "$NIGHTLY" >> "$GITHUB_ENV" <<'PY'
+          import re, sys
+          for item in re.findall(r"<item>.*?</item>", sys.argv[1], re.S):
+              version = re.search(r"<sparkle:version>(\d+)", item)[1]
+              if version == sys.argv[2]:
+                  print("DMG=" + re.search(r'<enclosure url="([^"]+)"', item)[1])
+                  print("BUILT_FROM=" + re.search(r"<cmux:sourceCommit[^>]*>([0-9a-f]{40})", item)[1])
+                  break
+          else:
+              sys.exit("the feed no longer has " + sys.argv[2])
+          PY
+          . "$GITHUB_ENV"
+          curl -fsSL -o "$RUNNER_TEMP/n.dmg" "$DMG"
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/n.dmg" >/dev/null
+          app="$(ls -d "$RUNNER_TEMP"/dmg/*.app)"
+          spctl -a -vv "$app" 2>&1 | head -3
+          echo "Nightly $NIGHTLY, built from $BUILT_FROM, version in the app $(defaults read "$app/Contents/Info" CFBundleVersion)"
+          curl -fsSL -o "$RUNNER_TEMP/AddDevicePlatform.swift" "https://raw.githubusercontent.com/manaflow-ai/cmux/$BUILT_FROM/Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatform.swift"
+          echo "APP=$app" >> "$GITHUB_ENV"
       - name: The app's line, the code, the check words, the approval
         timeout-minutes: 9
         env: &account
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-        run: python3 -I scripts/cmux-next/server-pair-e2e.py
+        run: python3 -I scripts/cmux-next/server-pair-e2e.py ${APP:+--app "$APP" --app-source "$RUNNER_TEMP/AddDevicePlatform.swift"}
       - name: The iPhone's line for a Mac's invite, the same way
         if: ${{ !cancelled() }}
         timeout-minutes: 9
