@@ -856,6 +856,11 @@ impl TamperProxy {
     fn arm(&self, tamper: Tamper) {
         *self.armed.lock().unwrap() = Some(tamper);
     }
+
+    /// Whether the armed tampering met a record.
+    fn tampered(&self) -> bool {
+        self.armed.lock().unwrap().is_none()
+    }
 }
 
 /// One whole WebSocket frame a client sent: its opcode, its unmasked payload and its bytes.
@@ -895,7 +900,8 @@ async fn tamper_upstream(
     let mut chunk = vec![0u8; 16 * 1024];
     // Before the HTTP upgrade completes the bytes pass as they are.
     let mut upgraded = false;
-    // Only A's circuit (the connection that joins a circuit as its client) is tampered.
+    // Only A's circuit is tampered: the connection that joins a circuit as its client, or the one
+    // that asks for it (`connect`), which carries the stream itself when B has a parked join.
     let mut dialer = None;
     let mut held: Option<Vec<u8>> = None;
     loop {
@@ -916,7 +922,10 @@ async fn tamper_upstream(
             let frame: Vec<u8> = buf.drain(..size).collect();
             if opcode == 1 && dialer.is_none() {
                 let control = String::from_utf8_lossy(&payload);
-                dialer = Some(control.contains("\"join\"") && control.contains("\"client\""));
+                dialer = Some(
+                    control.contains("\"connect\"")
+                        || control.contains("\"join\"") && control.contains("\"client\""),
+                );
             }
             let mut out = vec![frame.clone()];
             if opcode == 2 && dialer == Some(true) {
@@ -1037,6 +1046,8 @@ async fn hub_carrier_a_replayed_or_reordered_record_closes_the_stream() {
             let _ = write.write_all(format!("request {n}\n").as_bytes()).await;
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
+        // Else nothing was replayed or reordered, and the rest proves nothing.
+        assert!(proxy.tampered(), "{tamper:?}: the relay never met one of A's records");
         // The stream ends: B closed the link at the bad record.
         let end = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
             .await
