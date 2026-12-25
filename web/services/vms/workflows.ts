@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import { eq } from "drizzle-orm";
 import { cloudDb } from "../../db/client";
 import { cloudVms } from "../../db/schema";
-import { hasProviderTlsRuleLimitCause, ProviderGuestUnresponsiveError, ProviderStateConflictError, type CreateOptions, type ProviderCustomer } from "./drivers/types";
+import { hasProviderTlsRuleLimitCause, providerAnswerOf, ProviderGuestUnresponsiveError, ProviderStateConflictError, type CreateOptions, type ProviderCustomer } from "./drivers/types";
 import { isVmProviderHang, VM_ROUTE_ANSWER_MARGIN_MS, withVmAnswerDeadline, withVmRouteDeadline, type VmRouteDeadline } from "./routeDeadline";
 import * as Layer from "effect/Layer";
 import type {
@@ -1491,7 +1491,7 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
             eventType: "vm.create.failed",
             provider: input.provider,
             imageId: input.image,
-            metadata: { operation: err.operation, message: errorMessage(err.cause) },
+            metadata: { operation: err.operation, message: errorMessage(err.cause), ...providerAnswerOf(err.cause) },
           }),
         ], { discard: true })), Effect.catchAll(() => Effect.void))
       ),
@@ -2005,7 +2005,7 @@ function finishBaseCreate(
             eventType: "vm.base.create.failed",
             provider: input.provider,
             imageId: input.image,
-            metadata: { operation: err.operation, message: errorMessage(err.cause), baseName: input.baseName ?? "base" },
+            metadata: { operation: err.operation, message: errorMessage(err.cause), baseName: input.baseName ?? "base", ...providerAnswerOf(err.cause) },
           }),
         ], { discard: true }).pipe(Effect.catchAll(() => Effect.void))
       ),
@@ -3164,7 +3164,7 @@ export function forkVm(input: {
               eventType: "vm.create.failed",
               provider: source.provider,
               imageId: source.imageId,
-              metadata: { operation: err.operation, message: errorMessage(err.cause), sourceProviderVmId: source.providerVmId },
+              metadata: { operation: err.operation, message: errorMessage(err.cause), sourceProviderVmId: source.providerVmId, ...providerAnswerOf(err.cause) },
             }),
           ], { discard: true }).pipe(Effect.catchAll(() => Effect.void))
         ),
