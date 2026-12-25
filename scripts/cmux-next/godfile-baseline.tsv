@@ -15,7 +15,7 @@ rust-file	cmux-tui/crates/acpmux/src/hub/mod.rs	1737	6
 rust-file	cmux-tui/crates/acpmux/src/hub/turns.rs	1638	8
 rust-file	cmux-tui/crates/acpmux/src/server/requests.rs	4205	44
 rust-file	cmux-tui/crates/acpmux/src/hub/hosts_tests.rs	1568	57
-rust-file	cmux-tui/crates/acpmux/src/store.rs	2367	204
+rust-file	cmux-tui/crates/acpmux/src/store.rs	2358	202
 rust-file	cmux-tui/crates/acpmux/src/store/journal_store.rs	1488	111
 rust-file	cmux-tui/crates/chatmux-relay/src/actions.rs	2863	100
 rust-file	cmux-tui/crates/chatmux-relay/src/journal_forwarder.rs	2274	94

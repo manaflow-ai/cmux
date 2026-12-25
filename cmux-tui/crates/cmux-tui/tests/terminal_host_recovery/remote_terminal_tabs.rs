@@ -334,3 +334,52 @@ fn cmux_next_detached_terminal_without_a_resource_row_is_adopted_kept_and_tables
         "the adopted terminal has a public id again: {kept}"
     );
 }
+
+/// A daemon that adopts a detached terminal saves its public id first and only then says running.
+/// One that dies between the two leaves the id with an "adopting" row: the next daemon adopts the
+/// living shell under that id.
+#[test]
+fn cmux_next_detached_terminal_left_adopting_with_its_id_is_adopted_under_it() {
+    const DETACHED: &str = "5e7a9b1c3d4f4a6b9c8d0e1f2a3b4c5d";
+    let mut harness = RecoveryHarness::start("detached-between");
+    let created = request(
+        &harness.socket,
+        serde_json::json!({
+            "id": 1, "cmd": "create-terminal", "detached": true, "keep": true,
+            "terminal_id": DETACHED, "origin": "recovery-test", "mutation_id": "detached-between-1",
+        }),
+    );
+    assert_eq!(created["key"], "detached", "{created}");
+    wait_for_host_records(&harness.host_root(), 1);
+    harness.sigkill();
+
+    let registry = walk_files(&harness.state)
+        .into_iter()
+        .find(|path| path.file_name().is_some_and(|name| name == "workspace-registry.sqlite3"))
+        .expect("workspace registry");
+    let saved: String = {
+        let connection = rusqlite::Connection::open(&registry).unwrap();
+        let rows = connection
+            .execute(
+                "UPDATE terminal_hosts SET lifecycle = 'adopting' WHERE terminal_id = ?1",
+                [DETACHED],
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
+        connection
+            .query_row(
+                "SELECT public_id FROM resource_terminals WHERE terminal_id = ?1",
+                [DETACHED],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+
+    harness.restart();
+    wait_for_terminal_lifecycle(&harness.socket, DETACHED, "running");
+    let kept = request(
+        &harness.socket,
+        serde_json::json!({"id": 4, "cmd": "set-terminal-keep", "terminal_id": DETACHED, "keep": true}),
+    );
+    assert_eq!(kept["terminal_resource_id"], saved.as_str(), "the same id: {kept}");
+}

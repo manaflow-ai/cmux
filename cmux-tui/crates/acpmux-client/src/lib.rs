@@ -5,6 +5,7 @@ pub mod ffi;
 pub mod page;
 pub mod sender_token;
 pub mod tokio_list;
+mod upgrade;
 pub mod wire;
 
 use acpmux_list_types::{OriginState, RowKey, Summary};
@@ -252,6 +253,8 @@ pub struct Client<T = Summary> {
     next_sid: u64,
     direct_v2: bool,
     upgrade_id: Option<Value>,
+    /// See [`Client::notifications_before_upgrade`].
+    notifications_before_upgrade: usize,
     skips: SkipCounters,
     chats: HashMap<String, chat::ChatSub>,
     blobs: VecDeque<chat::PendingBlob>,
@@ -308,6 +311,7 @@ where
             next_sid: 1,
             direct_v2: false,
             upgrade_id: None,
+            notifications_before_upgrade: 0,
             skips: SkipCounters::default(),
             chats: HashMap::new(),
             blobs: VecDeque::new(),
@@ -376,6 +380,7 @@ where
             let id = self.next_id;
             self.next_id += 1;
             self.upgrade_id = Some(Value::from(id));
+            self.notifications_before_upgrade = 0;
             let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"_acpmux/v2","params":{"protocol":wire::PROTOCOL,"minProtocol":wire::MIN_PROTOCOL,"surfaces":self.surfaces}});
             self.send.push_back(format!("{request}\n").into_bytes());
         }
@@ -492,54 +497,7 @@ where
             return 0;
         }
         if self.phase == Phase::Upgrade {
-            let Some(end) = bytes.iter().position(|b| *b == b'\n') else {
-                self.line.extend_from_slice(bytes);
-                if self.line.len() > wire::MAX_FRAME_BYTES {
-                    self.protocol_error("upgrade line too large");
-                }
-                return bytes.len();
-            };
-            self.line.extend_from_slice(bytes.get(..=end).unwrap_or(bytes));
-            let reply = std::mem::take(&mut self.line);
-            if reply.len() > wire::MAX_FRAME_BYTES {
-                self.protocol_error("upgrade line too large");
-                return bytes.len();
-            }
-            let Ok(value) = serde_json::from_slice::<Value>(&reply) else {
-                self.protocol_error("malformed upgrade reply");
-                return bytes.len();
-            };
-            if value.get("error").is_some_and(Value::is_object) {
-                self.phase = Phase::Fallback;
-                // Decision 225: each chat sub ends with one change before the fallback; the
-                // list's subs stay for the caller's v1 feed.
-                self.end_chats_surface_off();
-                let rest = bytes.get(end.saturating_add(1)..).unwrap_or_default().to_vec();
-                self.push_change(Change::Fallback(rest), None, 0, false);
-                return bytes.len();
-            }
-            let valid = value.get("id") == self.upgrade_id.as_ref()
-                && value.pointer("/result/upgrade").and_then(Value::as_bool) == Some(true);
-            if !valid {
-                self.protocol_error("invalid upgrade reply");
-                return bytes.len();
-            }
-            // Decision 223: the reply names the surfaces granted; an older daemon's names none,
-            // and it granted all the handle named.
-            let granted = value
-                .pointer("/result/surfaces")
-                .and_then(Value::as_array)
-                .map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                .unwrap_or_else(|| self.surfaces.clone());
-            self.granted = Some(granted);
-            self.end_subs_not_granted();
-            self.phase = Phase::Hello;
-            self.queue_hello();
-            let remainder = bytes.get(end.saturating_add(1)..).unwrap_or_default();
-            if !remainder.is_empty() {
-                return end.saturating_add(1).saturating_add(self.received(remainder));
-            }
-            return end.saturating_add(1);
+            return self.received_upgrade(bytes);
         }
         match self.take_frame(bytes) {
             Ok((Some(frame), consumed)) => {

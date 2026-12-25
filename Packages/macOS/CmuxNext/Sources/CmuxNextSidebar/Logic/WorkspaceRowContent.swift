@@ -73,6 +73,9 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     /// in every row mode): no line draws it any more (Leo 2026-10-30), so the row's accessibility label
     /// says it, whether or not the row draws a machine mark. Nil for this Mac and a grouped sidebar.
     public var machineLabel: String?
+    /// An expanded row's third line (`meta`) starts with ``machineLabel``, so the row's accessibility label, which
+    /// reads that line, does not say the computer again.
+    var metaNamesMachine = false
     /// The session tree (`sidebar.sessionTree`): 1 under the workspace whose agent started this one's.
     public var treeDepth = 0
     /// The session tree: the parent's title, when this row's own title is the same name. The row reads
@@ -193,6 +196,7 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
         expanded = true
         time = ws.rowAge.map { Self.ageText($0, now: now, ages: ages, relative: relative) }
         meta = reply?.meta
+        metaNamesMachine = meta != nil && machine?.isEmpty == false
     }
 
     /// The age of a change, short: a time today, else days (`3d`), weeks

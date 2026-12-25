@@ -124,7 +124,7 @@ export function trackHeldMenuRelease(
     doc.removeEventListener("pointerup", up, true);
     doc.removeEventListener("pointercancel", stop, true);
   }
-  doc.addEventListener("pointermove", move, true);
+  doc.addEventListener("pointermove", move, { capture: true, passive: true });
   doc.addEventListener("pointerup", up, true);
   doc.addEventListener("pointercancel", stop, true);
   return stop;
@@ -216,7 +216,7 @@ export function watchPress(
     for (const [type, handler] of handlers) view!.removeEventListener(type, handler, true);
     view!.removeEventListener("blur", blur);
   }
-  view.addEventListener(moveType, move, true);
+  view.addEventListener(moveType, move, { capture: true, passive: true });
   for (const [type, handler] of handlers) view.addEventListener(type, handler, true);
   view.addEventListener("blur", blur);
   return stop;
