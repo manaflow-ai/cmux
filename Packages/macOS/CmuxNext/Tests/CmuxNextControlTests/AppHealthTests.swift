@@ -11,13 +11,14 @@ import Testing
 struct AppHealthTests {
     static let linked = AppHealth().isModelLinked
 
-    /// Each repair the model asks for, in order; every repair "runs" (true).
+    /// Each repair the model asks for, in order. Every repair "runs" (true); the page's probe gets no answer (false:
+    /// to the model a probe that returns true is a page that is alive, and it never reloads that one).
     static func recording(_ health: AppHealth, _ kinds: [AppHealth.Kind]) -> AsyncStream<AppHealth.Action> {
         let (actions, record) = AsyncStream<AppHealth.Action>.makeStream()
         for kind in kinds {
             health.setRepair(kind) { action in
                 record.yield(action)
-                return true
+                return action.action != .probePage
             }
         }
         return actions
