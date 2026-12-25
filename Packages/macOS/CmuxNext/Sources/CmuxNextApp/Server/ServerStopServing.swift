@@ -22,7 +22,7 @@ struct ServerStopServing {
         /// Fixes are recorded but no helper is registered to restore them.
         case notRestored
 
-        var message: String {
+        @MainActor var message: String {
             switch self {
             case .notRestored:
                 RefusalStrings.text("refusal.server.notRestored",

@@ -18,7 +18,7 @@ enum ServerHandlers {
                 throw refusal(for: error)
             }
             registry.track(Task {
-                do { try await agent.register() } catch { return ActionWorkFailure(refusal(for: error).message) }
+                do throws(ServerLaunchAgent.Failure) { try await agent.register() } catch { return ActionWorkFailure(refusal(for: error).message) }
                 return nil
             })
         })
