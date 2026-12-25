@@ -22,13 +22,14 @@ struct AgentPaneTransportBudgets {
         Double(duration.components.seconds) * 1_000 + Double(duration.components.attoseconds) / 1e15
     }
 
-    /// The median of `runs` timings of `body`, in milliseconds.
+    /// The median of `runs` timings of `body`, in milliseconds of this thread's CPU time: a wall clock also counts the
+    /// turns a busy Mac gives to other work, which land on the longer 10n run and read as a cost that grows.
     static func median(_ runs: Int, _ body: () -> Void) -> Double {
         var samples: [Double] = []
         for _ in 0..<runs {
-            let start = ContinuousClock.now
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             body()
-            samples.append(milliseconds(start.duration(to: ContinuousClock.now)))
+            samples.append(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1_000_000)
         }
         return samples.sorted()[runs / 2]
     }
