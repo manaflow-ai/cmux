@@ -1,5 +1,15 @@
 import Foundation
 
+/// What a raw DevTools send did (`cmux_shim_devtools_send`).
+public nonisolated enum CEFDevToolsRawSend: Hashable, Sendable {
+    case sent
+    /// The tab has no Chromium browser (never shown, or closed).
+    case noBrowser
+    /// The shim refused the message (not a JSON object, an "id" below 2^30,
+    /// or Chromium refused it).
+    case refused
+}
+
 /// The DevTools message id rule of the shim (`cmux_cef_shim.h`): raw sends
 /// (`cmux_shim_devtools_send`) and shim-internal calls share one id space
 /// per browser. Raw sends use ids from 2^30 up to `Int32.max`; the shim
