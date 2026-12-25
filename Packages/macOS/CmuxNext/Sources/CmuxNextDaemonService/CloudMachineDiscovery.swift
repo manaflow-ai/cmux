@@ -90,7 +90,7 @@ public struct CloudMachineDiscovery {
                     return .failure(ActionWorkFailure(refusal: .notFound, reason: CloudStrings.noMachine))
                 }
                 var status = Self.status(machine, rules)
-                status.fields["awake"] = list.awake[machine.id]
+                status.fields["awake"] = list.said[machine.id]?["awake"]
                 if byPerson { show(CloudStrings.statusTitle, status.text, "") }
                 return .success(status.fields)
             }
@@ -150,14 +150,14 @@ public struct CloudMachineDiscovery {
             // task-owner: this read awaits each of them in turn, and ends them all when it ends.
             let reads = initial.teams.map { team in Task { try await pages(of: team, for: initial) } }
             defer { for read in reads { read.cancel() } }
-            var lists: [[CloudMachine]] = [], awake: [String: ActionResultValue] = [:]
+            var lists: [[CloudMachine]] = [], said = Inventory.Said()
             for read in reads {
                 let list = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
                 lists.append(list.machines)
-                awake.merge(list.awake) { $1 }
+                said.merge(list.said) { $1 }
             }
             guard scope() == initial else { throw CancellationError() }
-            return Inventory(scope: initial, lists: lists, awake: awake)
+            return Inventory(scope: initial, lists: lists, said: said)
         } catch {
             let current = scope()
             guard current == initial else { return Inventory(scope: current, error: CloudStrings.failedTitle) }
@@ -182,8 +182,8 @@ public struct CloudMachineDiscovery {
     @concurrent private nonisolated static func json(of value: CmuxNextDaemon.JSONValue) async throws -> Data { try JSONEncoder().encode(value) }
     @concurrent private nonisolated static func value(in data: Data) async -> CmuxNextDaemon.JSONValue? { try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data) }
 
-    private func pages(of team: Team, for initial: Scope) async throws -> (machines: [CloudMachine], awake: [String: ActionResultValue]) {
-        var machines: [CloudMachine] = [], awake: [String: ActionResultValue] = [:]
+    private func pages(of team: Team, for initial: Scope) async throws -> (machines: [CloudMachine], said: Inventory.Said) {
+        var machines: [CloudMachine] = [], said = Inventory.Said()
         var args: [String: CmuxNextDaemon.JSONValue] = ["limit": .number(100)]
         var cursors = Set<String>()
         for _ in 0..<100 {
@@ -196,10 +196,12 @@ public struct CloudMachineDiscovery {
                     throw CloudAPIError.decoding("machine")
                 }
                 machines.append(machine)
-                awake[machine.id] = row["awake"].map { CloudHandlerRules.result(CloudHandlerRules.any($0)) }
+                for key in ["awake", "workspace"] {
+                    said[machine.id, default: [:]][key] = row[key].map { CloudHandlerRules.result(CloudHandlerRules.any($0)) }
+                }
             }
             switch page["next_cursor"] {
-            case .null?: return (machines, awake)
+            case .null?: return (machines, said)
             case .string(let next)? where !next.isEmpty && next.count <= 512 && cursors.insert(next).inserted:
                 args["cursor"] = .string(next)
             default: throw CloudAPIError.decoding("next_cursor")
@@ -213,9 +215,11 @@ public struct CloudMachineDiscovery {
         /// Each of the scope's teams' machines, in that order. nil means no authoritative list. Only a complete, empty
         /// response means zero machines.
         var lists: [[CloudMachine]]?
-        /// Why each running machine is not paused, by its id, as the platform said it; null when it does not know. A
-        /// platform that does not say has no entry.
-        var awake: [String: ActionResultValue] = [:]
+        typealias Said = [String: [String: ActionResultValue]]
+        /// By machine id, what a row carries on as the platform said it: `awake`, why a running machine is not paused
+        /// (null when it does not know), and `workspace`, which names the chat machine of a Cloud v2 chat. A platform
+        /// that does not say has no entry.
+        var said = Said()
         var error: String?
 
         var machines: [CloudMachine]? { lists.map { $0.flatMap { $0 } } }
@@ -230,7 +234,7 @@ public struct CloudMachineDiscovery {
                 if all.isEmpty { all = part }
                 rows += listed.map { row in
                     guard case .object(var row) = row else { return row }
-                    if case .string(let id)? = row["machine_id"] { row["awake"] = awake[id] }
+                    if case .string(let id)? = row["machine_id"] { row.merge(said[id] ?? [:]) { $1 } }
                     if let id = team.id {
                         row["team_id"] = .string(id)
                         row["team"] = .string(team.name ?? id)

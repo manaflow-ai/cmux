@@ -58,6 +58,7 @@ use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
 pub(crate) mod cloud_token;
+mod cloud_v2;
 mod cloud_vm;
 mod fallback;
 mod local_repo;
@@ -1098,10 +1099,9 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
             Err(error) => usage_failure(&error, global.output),
         },
         // Leo, 2026-11-23: "start them all in parallel, in tandem": here at once, then Cloud.
-        Route::Cloud(machine) => match hybrid_start::start(global, &start, &machine) {
-            Some(code) => code,
-            None => cloud_start(global, &start, &machine),
-        },
+        Route::Cloud(machine) => cloud_v2::run_if_bundled(global, &start, &machine)
+            .or_else(|| hybrid_start::start(global, &start, &machine))
+            .unwrap_or_else(|| cloud_start(global, &start, &machine)),
         // As a chat here starts, with the peer named; its tab shows here.
         Route::Peer(peer) => match peer_words(&global_words(global), &start, &peer) {
             Ok(mut words) => {
