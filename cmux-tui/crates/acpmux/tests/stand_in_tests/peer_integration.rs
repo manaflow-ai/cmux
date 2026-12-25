@@ -5020,37 +5020,45 @@ async fn a_switch_of_a_peer_chat_needs_a_peer_that_takes_one() {
 /// old account and answered as if it had switched. A fork that asks for no account still goes.
 #[tokio::test]
 async fn an_account_switch_of_a_peer_chat_is_refused_and_never_an_ordinary_fork() {
-    let a = hub(config(PermissionPolicy::Ask)).await;
-    let says = Lying {
-        instance: json!("l-run"),
-        sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
-        features: vec!["sessionForkRetarget"],
-        answers: json!({"sessionId": "far-fork"}),
-        ..Lying::default()
-    };
-    let port = lying_peer(says).await;
-    a.add_peer("far", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
-        .await
-        .unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while a.resolve_remote("far/far").is_none() {
-        assert!(tokio::time::Instant::now() < deadline, "the peer's chat never arrived");
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    // A build from before account switches, and a current one.
+    for features in [vec![], vec!["sessionForkRetarget"]] {
+        let a = hub(config(PermissionPolicy::Ask)).await;
+        let says = Lying {
+            instance: json!("l-run"),
+            sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
+            features: features.clone(),
+            answers: json!({"sessionId": "far-fork"}),
+            ..Lying::default()
+        };
+        let port = lying_peer(says).await;
+        let url = format!("ws://127.0.0.1:{port}");
+        a.add_peer("studio", &url, Some("tok".into()), None, true).await.unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while a.resolve_remote("studio/far").is_none() {
+            assert!(tokio::time::Instant::now() < deadline, "the peer's chat never arrived");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut local = client(a.clone()).await;
+        for route in [json!("acct-2"), Value::Null] {
+            let live = json!({"sessionId": "studio/far", "live": true, "routeId": route});
+            let raw = json!({"sessionId": "studio/far", "cwd": std::env::temp_dir(),
+                             "mcpServers": [], "_meta": {"acpmux": {"routeId": route}}});
+            for (m, params) in [(method::ACP_SESSION_FORK, live), (method::SESSION_FORK, raw)] {
+                let reply = local.raw(m, params).await;
+                let error = &reply["error"];
+                assert_eq!(
+                    error["data"]["reason"], "peer.account_switch_unsupported",
+                    "{features:?} {m}: {reply}"
+                );
+                let says = error["message"].as_str().unwrap_or_default();
+                assert!(says.contains("open the chat on studio"), "what to do instead: {says}");
+            }
+        }
+        let plain = json!({"sessionId": "studio/far", "live": true});
+        let reply = local.raw(method::ACP_SESSION_FORK, plain).await;
+        assert!(reply.get("error").is_none(), "a fork on the same account still goes: {reply}");
+        a.peer_by_name("studio").unwrap().stop();
     }
-    let mut local = client(a.clone()).await;
-    for route in [json!("acct-2"), Value::Null] {
-        let live = json!({"sessionId": "far/far", "live": true, "routeId": route});
-        let reply = local.raw(method::ACP_SESSION_FORK, live).await;
-        assert_eq!(reply["error"]["data"]["reason"], "peer.account_switch_unsupported", "{reply}");
-        let raw = json!({"sessionId": "far/far", "cwd": std::env::temp_dir(), "mcpServers": [],
-                         "_meta": {"acpmux": {"routeId": route}}});
-        let reply = local.raw(method::SESSION_FORK, raw).await;
-        assert_eq!(reply["error"]["data"]["reason"], "peer.account_switch_unsupported", "{reply}");
-    }
-    let plain =
-        local.raw(method::ACP_SESSION_FORK, json!({"sessionId": "far/far", "live": true})).await;
-    assert!(plain.get("error").is_none(), "a fork on the same account still goes: {plain}");
-    a.peer_by_name("far").unwrap().stop();
 }
 
 /// A standing pre-grant (`cli/standing_grant.rs`; Leo, 2026-11-23: "you guys should simply

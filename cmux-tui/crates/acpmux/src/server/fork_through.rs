@@ -116,7 +116,7 @@ pub(super) fn asks_account(params: &Value) -> bool {
 /// old account without a word.
 pub(super) fn account_switch_unsupported(peer: &str) -> RpcError {
     RpcError::invalid_params(format!(
-        "this chat runs on {peer}: its account can be switched only on that computer"
+        "this chat runs on {peer} and stays on its account: to switch it, open the chat on {peer} and pick the account there, or start a new chat here on the account you want"
     ))
     .with_data(serde_json::json!({"reason": "peer.account_switch_unsupported", "peer": peer}))
 }
