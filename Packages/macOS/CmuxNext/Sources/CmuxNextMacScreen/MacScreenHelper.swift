@@ -210,7 +210,7 @@ public nonisolated final class MacScreenHelper: Sendable {
         case let .failure(error): return .failure(error)
         case let .success(data):
             guard let line = data.split(separator: UInt8(ascii: "\n")).first,
-                  let permissions = try? JSONDecoder().decode(Permissions.self, from: Data(line)) else {
+                  let permissions = try? JSONCoders.decode(Permissions.self, from: Data(line)) else {
                 return .failure(.init(.exited(status: 0)))
             }
             return .success(permissions)
@@ -254,7 +254,7 @@ public nonisolated final class MacScreenHelper: Sendable {
         struct Access: Decodable { let bookmarks: String; let history: String }
         guard Self.matchesSafariDirectory(directory),
               let data = try? await response(["__safari-import", "probe"]).get(),
-              let access = try? JSONDecoder().decode(Access.self, from: data),
+              let access = try? JSONCoders.decode(Access.self, from: data),
               [access.bookmarks, access.history].contains(where: { $0 == "readable" || $0 == "denied" }),
               let executable = staged.withLock({ $0 }) else { return nil }
         let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

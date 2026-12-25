@@ -247,6 +247,6 @@ nonisolated extension UpdaterStrings {
 
     /// The staged span's PRs as the Settings status's `prs` object.
     nonisolated static func pullRequestsJSON(_ prs: BuildPullRequests) -> JSONValue? {
-        try? JSONValue.parse(JSONEncoder().encode(prs))
+        try? JSONValue.parse(JSONCoders.encode(prs))
     }
 }

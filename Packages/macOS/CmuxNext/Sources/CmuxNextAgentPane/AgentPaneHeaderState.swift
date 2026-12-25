@@ -1,6 +1,7 @@
 public import CmuxNextDaemon
 import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// What the chat header shows from the chat's tab, read with `pane.tabState` and pushed as the
 /// `headerState` event when it changes (the page's header/headerState.ts): the pin the "..." menu's
@@ -78,8 +79,8 @@ public struct AgentPaneHeaderState: Equatable, Sendable {
          "topRightLayout": .string(topRightLayout.rawValue),
          "version": CmuxNextSettings.JSONValue(version),
          "pullRequest": pullRequest?.json ?? .null, "workspace": workspace?.json ?? .null,
-         "place": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
-         "evacuate": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
+         "place": placeData.flatMap { try? JSONCoders.decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
+         "evacuate": evacuateData.flatMap { try? JSONCoders.decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
     }
 }
 

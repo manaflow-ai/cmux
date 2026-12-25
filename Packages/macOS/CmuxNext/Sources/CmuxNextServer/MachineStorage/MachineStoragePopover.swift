@@ -2,6 +2,7 @@ public import AppKit
 public import CmuxNextActions
 import CmuxNextDesign
 public import Foundation
+import CmuxNextCompat
 
 /// This Mac's storage card, opened by Storage on This Mac (`machine.storage`): the native cmux
 /// dialog card over the window it was opened from. Opening it asks the local acpmux for a
@@ -82,7 +83,7 @@ public final class MachineStoragePopover {
         readVolume(source.volume)
         state.phase = .measuring
         work = run(source.report, refusal: source.refusal) { state, data in
-            state.measured(try JSONDecoder().decode(WorktreeCareReportReply.self, from: data))
+            state.measured(try JSONCoders.decode(WorktreeCareReportReply.self, from: data))
         }
     }
 
@@ -103,7 +104,7 @@ public final class MachineStoragePopover {
         state.freed = nil
         draw()
         work = run(source.clean, refusal: source.refusal) { state, data in
-            state.cleaned(try JSONDecoder().decode(WorktreeCareReport.self, from: data))
+            state.cleaned(try JSONCoders.decode(WorktreeCareReport.self, from: data))
         }
     }
 

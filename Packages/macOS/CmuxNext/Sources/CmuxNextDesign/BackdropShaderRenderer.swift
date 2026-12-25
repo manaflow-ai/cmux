@@ -152,9 +152,11 @@ public nonisolated final class BackdropShaderRenderer: Sendable {
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
-                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info, provider: provider, decode: nil,
+                       space: Self.deviceRGBColorSpace, bitmapInfo: info, provider: provider, decode: nil,
                        shouldInterpolate: true, intent: .defaultIntent)
     }
+
+    private nonisolated static let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
 
     private func encode(_ pipeline: any MTLRenderPipelineState, uniforms: BackdropShaderUniforms,
                         target: any MTLTexture, commands: any MTLCommandBuffer) {

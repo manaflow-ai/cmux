@@ -2,6 +2,7 @@ public import CmuxNextActions
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// The Settings page's Undo, Redo and Reset <card> on the daemon's durable settings history
 /// (`settings-history-v1`, cmux-tui `cmux-config` history.rs; webviews/src/pages/settings/durableHistory.ts).
@@ -44,7 +45,7 @@ public final class SettingsHistoryPage: PageProvider {
         guard Self.ops.contains(op) else { throw PageError.unknownOp(op) }
         if op == "cmux.settings.history" {
             guard let data = try await read() else { throw PageError.unknownOp(op) }
-            return try JSONDecoder().decode(JSONValue.self, from: data)
+            return try JSONCoders.decode(JSONValue.self, from: data)
         }
         let writer = self.writer(context)
         guard writer == .user else { throw personOnly }
@@ -68,12 +69,12 @@ public final class SettingsHistoryPage: PageProvider {
         let answer: Data?
         do {
             answer = try await write("settings." + op.dropFirst("cmux.settings.".count),
-                                    JSONEncoder().encode(JSONValue.object(fields)), key)
+                                    JSONCoders.encode(JSONValue.object(fields)), key)
         } catch {
             throw PageError.failed(error, code: "cmux.settings.history_refused")
         }
         guard let answer else { throw PageError.unknownOp(op) }
-        let written = try JSONDecoder().decode(JSONValue.self, from: answer)
+        let written = try JSONCoders.decode(JSONValue.self, from: answer)
         // The page reads the scope next; this load makes it current, as reset_all does.
         await settings.reload()
         return reply(keys: written["keys"] ?? .array([]), revision: written["history_revision"] ?? .null)
