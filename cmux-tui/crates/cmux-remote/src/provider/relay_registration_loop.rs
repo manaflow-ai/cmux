@@ -414,7 +414,6 @@ async fn run_registration_once(
                 if ack.is_closed() {
                     continue;
                 }
-                liveness.hold(Instant::now(), wall_now(), pause_close::PARKED_HOLD);
                 state.send_replace(RegistrationState::Registering);
                 drop(renewal.take());
                 let retired = async {
@@ -441,7 +440,7 @@ async fn run_registration_once(
                 }
                 let _ = ack.send(());
                 let ended =
-                    pause_close::parked(&mut liveness, &mut wake, &mut pausing, circuits, shutdown)
+                    pause_close::parked(&mut wake, &mut pausing, circuits, shutdown)
                         .await;
                 attempt.parked = true;
                 attempt.resumed = ended == pause_close::Parked::Outlived;

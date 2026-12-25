@@ -19,6 +19,13 @@ pub(super) const PAUSE_CLOSE_WAIT: Duration = Duration::from_millis(300);
 /// mark away either (the provider refused the pause).
 pub(super) const PARKED_HOLD: Duration = Duration::from_secs(10);
 
+/// How often a closed registration looks at the clocks, for at most [`PARKED_HOLD`]: whoever woke the
+/// VM waits for it to register.
+const PARKED_LOOK: Duration = Duration::from_millis(250);
+/// A gap between two looks, by either clock, past this is the VM having been frozen. The shortest
+/// pause is longer; a process that merely stood still this long only registers early.
+const FROZEN: Duration = Duration::from_secs(1);
+
 /// Close `socket` and wait, at most [`PAUSE_CLOSE_WAIT`], until the relay has closed it too: the
 /// controls it still sent.
 pub(super) async fn close_confirmed(mut socket: RelaySocket) -> Vec<RelayControl> {
@@ -49,40 +56,40 @@ pub(super) enum Parked {
     Shutdown,
 }
 
-/// Waits, with no connection open, until the VM ran again or no pause came. `liveness` is held
-/// ([`Liveness::hold`]) since the pause was announced.
+/// Waits, with no connection open, until the VM ran again or no pause came.
 pub(super) async fn parked(
-    liveness: &mut Liveness,
     wake: &mut relay_wake::ResumeWake,
     pausing: &mut mpsc::UnboundedReceiver<PauseWord>,
     circuits: &mut IncomingCircuitTasks,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Parked {
+    let mut clocks = ClockWatch::new(Instant::now(), wall_now());
+    let mut until = Instant::now() + PARKED_HOLD;
     loop {
         tokio::select! {
-            () = tokio::time::sleep_until(liveness.next_check_at()) => {}
+            () = tokio::time::sleep(PARKED_LOOK) => {}
             () = wake.woken() => {}
-            _ = circuits.join_next(), if !circuits.is_empty() => continue,
+            _ = circuits.join_next(), if !circuits.is_empty() => {}
             Some(word) = pausing.recv() => {
                 let PauseWord::Pausing(ack) = word else {
                     return Parked::Again;
                 };
                 // The next pause's mark, with nothing left to close.
-                liveness.hold(Instant::now(), wall_now(), PARKED_HOLD);
+                until = Instant::now() + PARKED_HOLD;
                 let _ = ack.send(());
-                continue;
             }
             changed = shutdown.changed() => {
                 if changed.is_err() || *shutdown.borrow() {
                     return Parked::Shutdown;
                 }
-                continue;
             }
         }
-        match liveness.check(Instant::now(), wall_now()) {
-            Check::Idle => {}
-            Check::Resumed => return Parked::Outlived,
-            _ => return Parked::Again,
+        let look = clocks.look(Instant::now(), wall_now());
+        if look.outlived_relay() {
+            return Parked::Outlived;
+        }
+        if look.wall_ahead > FROZEN || look.mono_step > FROZEN || Instant::now() >= until {
+            return Parked::Again;
         }
     }
 }

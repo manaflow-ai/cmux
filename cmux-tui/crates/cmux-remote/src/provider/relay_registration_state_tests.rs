@@ -347,23 +347,42 @@ async fn a_connect_handed_over_while_the_registration_closes_is_joined() {
     registration.shutdown().await;
 }
 
-/// A mark no pause follows (the platform refused it, or a start cancelled it): the registration is
-/// back after [`pause_close::PARKED_HOLD`].
-#[tokio::test(start_paused = true)]
-async fn a_registration_no_pause_follows_returns_after_its_hold() {
-    let mut liveness = Liveness::new(Duration::from_secs(10), Instant::now(), wall_now());
-    liveness.hold(Instant::now(), wall_now(), pause_close::PARKED_HOLD);
+/// Runs [`pause_close::parked`] with nothing left to close; how it ended.
+async fn park() -> pause_close::Parked {
     let (_told, mut pausing) = mpsc::unbounded_channel();
     let (_stop, mut shutdown) = watch::channel(false);
     let mut circuits = IncomingCircuitTasks::new(1);
     let mut wake = relay_wake::ResumeWake::start();
+    pause_close::parked(&mut wake, &mut pausing, &mut circuits, &mut shutdown).await
+}
+
+/// A mark no pause follows and nobody takes away (the provider refused the pause): the
+/// registration is back after [`pause_close::PARKED_HOLD`].
+#[tokio::test(start_paused = true)]
+async fn a_registration_no_pause_follows_returns_after_its_hold() {
     let began = Instant::now();
-    let ended =
-        pause_close::parked(&mut liveness, &mut wake, &mut pausing, &mut circuits, &mut shutdown)
-            .await;
-    assert_eq!(ended, pause_close::Parked::Again);
+    assert_eq!(park().await, pause_close::Parked::Again);
     let took = began.elapsed();
-    assert!(took >= pause_close::PARKED_HOLD && took <= pause_close::PARKED_HOLD + CHECK_INTERVAL);
+    assert!(took >= pause_close::PARKED_HOLD, "{took:?}");
+    assert!(took <= pause_close::PARKED_HOLD + Duration::from_millis(500), "{took:?}");
+}
+
+/// Someone who connects right after the pause wakes the VM after a second or two: that short a
+/// freeze already brings the registration back at once, and a long one also ends the old circuits.
+#[tokio::test(flavor = "current_thread")]
+async fn a_short_freeze_brings_the_registration_back_at_once() {
+    for (frozen, ended) in [
+        (Duration::from_millis(1_500), pause_close::Parked::Again),
+        (Duration::from_secs(600), pause_close::Parked::Outlived),
+    ] {
+        let began = Instant::now();
+        let (got, ()) = tokio::join!(park(), async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            test_wall::jump(frozen);
+        });
+        assert_eq!(got, ended);
+        assert!(began.elapsed() < Duration::from_millis(1_500), "{:?}", began.elapsed());
+    }
 }
 
 /// Just before a VM pauses, the registration also closes its open Standby sockets so the relay
