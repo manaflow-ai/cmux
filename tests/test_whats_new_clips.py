@@ -1208,6 +1208,74 @@ class IPhoneClipTests(unittest.TestCase):
                 kept = clips.write_tours(rows, Path(tmp, "t2"), root=repo)
             self.assertEqual([r["id"] for r in kept], ["mac-thing"])
 
+    # The end of step 843db19f650144b6d654b591 (2026-12-25): the before app of ios-workspace-subtitle.
+    NO_BUILD_LOG = """note: Run script build phase 'Voice purpose strings' will be run during every build
+** BUILD FAILED **
+
+
+The following build commands failed:
+\tSwiftCompile normal arm64 Compiling\\ TabsDataSource.swift,\\ TabsKitStatusBar.swift (in target 'CmuxTabsKit' from project 'CmuxTabsKit')
+\tBuilding project CmuxMobileApp with scheme CmuxMobileApp and configuration Demo
+(3 failures)
+- before: no app at %s: (3 failures)
+::endgroup::
+- before: no clip: no app at %s (see above)
+"""
+
+    def test_only_a_failed_compile_says_a_before_does_not_build(self):
+        sha, other = "a" * 40, "b" * 40
+        log = self.NO_BUILD_LOG % (sha, sha)
+        self.assertTrue(clips.does_not_compile(log, sha))
+        self.assertFalse(clips.does_not_compile(log, other), "another commit's failure")
+        self.assertFalse(clips.does_not_compile("- after: whats-new-clips/after/\n", sha), "no failure")
+        self.assertFalse(clips.does_not_compile(f"fatal: unable to access\n- before: no app at {sha}: x\n", sha), "no build ran")
+        self.assertFalse(clips.does_not_compile(log.replace("\tSwiftCompile normal", "\tCodeSign"), sha), "not a compile")
+        for fault in ("error: No space left on device", "clang: error: unable to spawn process", "Killed: 9"):
+            self.assertFalse(clips.does_not_compile(fault + "\n" + log, sha), fault)
+
+    def test_a_before_that_does_not_compile_is_built_once_and_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, base, head = self.repo(tmp)
+            put = {}
+            media = mock.Mock()
+            media.put_files.side_effect = lambda repo_, branch, files, message: put.update(
+                {path: json.loads(local.read_text()) for path, local in files.items()})
+
+            def plan(limit=4, exists=lambda url: "phone-better/clip-auto-after" in url):
+                out = io.StringIO()
+                with mock.patch("sys.stdout", out):
+                    rows = clips.plan(base, head, Path(tmp, "tours"), limit, exists=exists, root=repo, app="iphone",
+                                      marker=lambda url: put.get("whats-new/" + url.removeprefix(clips.URL_PREFIX)))
+                return [(r["id"], r["roles"]) for r in rows], out.getvalue()
+
+            # One slot: the before of phone-better takes it, and phone-new waits.
+            self.assertEqual(plan(limit=1)[0], [("phone-better", ["before"])])
+            rows = [{"id": "phone-better", "roles": ["before"], "before": base, "app": "iphone"}]
+            results = Path(tmp, "results")
+            results.mkdir()
+            with mock.patch.object(clips, "pr_media_module", return_value=media), mock.patch("sys.stdout", io.StringIO()):
+                # A step lost for another reason marks nothing.
+                clips.publish_auto(rows, results, Path(tmp), "c" * 40)
+                self.assertEqual(put, {})
+                (results / "no-build").mkdir()
+                (results / "no-build" / base).write_text(base + "\n")
+                problems = clips.publish_auto(rows, results, Path(tmp), "c" * 40)
+            self.assertEqual(put, {f"whats-new/no-build/{base}.json": {"tip": "c" * 40, "commit": base}})
+            self.assertIn(f"its app at {base[:12]} does not compile", problems[0])
+            # The next nightly names it, builds it no more, and the slot goes to the highlight that waited.
+            planned, said = plan(limit=1)
+            self.assertEqual(planned, [("phone-new", ["after"])])
+            self.assertIn(f"phone-better: no before; its app at {base[:12]} does not compile", said)
+            # Its clip of the new state is still recorded.
+            self.assertEqual(plan(exists=lambda url: False)[0], [("phone-better", ["after"]), ("phone-new", ["after"])])
+
+    def test_the_record_job_tells_the_publish_job_a_before_does_not_compile(self):
+        doc = _safe_load_yaml((SCRIPT.parents[3] / ".github/workflows/cmux-next-iphone-clips.yml").read_text())
+        run = next(s for s in doc["jobs"]["record"]["steps"] if s.get("id") == "record")["run"]
+        told = run.index('whats-new-clips.py no-build --log "$log" --commit "$before"')
+        self.assertLess(told, run.index('zip="$RUNNER_TEMP/iphone-$id.zip"'), "before the step without clips is skipped")
+        self.assertIn('"$out/no-build/$before" && count=$((count + 1))', run)
+
     def test_an_earlier_iphone_improvement_keeps_its_before_past_the_mac_extra_before_limit(self):
         # The Mac tour builds at most PLAN_EXTRA_BEFORES apps besides the previous tip's; an iPhone before builds
         # on its own simulator step, so it is never put off.
