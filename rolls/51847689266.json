@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51847689266",
+  "recorded_at": "2026-12-25T21:21:10Z",
+  "reason": "cmux-tui 4d48db6521ff changes the image's cmux-tui (pinned 769c3feea5ea)",
+  "dry_run": false,
+  "cmux_tui": "4d48db6521ffd66eaa721b18de1e7f0ff86ee05f",
+  "fixes": [
+    {
+      "sha": "4d48db6521ffd66eaa721b18de1e7f0ff86ee05f",
+      "mergedAt": "2026-12-25T12:39:14-08:00",
+      "subject": "fix(acpmux): replace slice indexing with peekable iterators in session_patch for panic ratchet (#89238)"
+    },
+    {
+      "sha": "8085f59e6482a632d0de1b8af94a29461cc9d560",
+      "mergedAt": "2026-12-25T20:17:41Z",
+      "subject": "perf(cmux-keymap): eliminate per-keystroke linear scans and allocations (#89228)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T21:21:10Z",
+    "snapshot_id": "sh-13094c7f8d294040817fbda2fcf99eae",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51847689266): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9248ae68dcbc89e07a30e951638d0de0aaa179a2",
+    "image": "cloud-native-auto-4d48db65-51847689266-1",
+    "revision": "ci-51847689266-1",
+    "at": "2026-12-25T21:21:10Z"
+  },
+  "rolled_back": false
+}
