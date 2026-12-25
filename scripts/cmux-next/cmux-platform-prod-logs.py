@@ -41,6 +41,7 @@ import json
 import math
 import os
 import re
+import statistics
 import sys
 import time
 import urllib.error
@@ -2545,32 +2546,86 @@ def gap_event(e, needle):
 TOLD_KINDS = frozenset({"mac", "ios", "web", "cli", "daemon", "session"})
 # A machine paused this often in one hour, at least half of its pauses ended by the same kind of wake, is in a loop.
 GAP_LOOP_PAUSES = 10
+GAP_CREST_MACHINES = 5
+HOUR_MS = 3_600_000
+
+
+def gap_pause_failed(e, needle):
+    """True for a line of the provider's failed pause call; the machine's own events leave it out."""
+    line = base.console_line(e)
+    ts = base.dig(e, "timestamp")
+    return (needle == "cloud provider call failed" and isinstance(line, dict) and line.get("msg") == needle
+            and line.get("op") == "pause" and isinstance(ts, (int, float)) and not isinstance(ts, bool)
+            and math.isfinite(ts) and ts >= 0)
 
 
 def gap_told(e):
     """The client kinds that heard one pause, `none` when nobody did; empty when the line does not say."""
-    by = (base.console_line(e) or {}).get("by")
+    line = base.console_line(e) or {}
+    by = line.get("by")
     if not isinstance(by, dict):
-        return set()
+        # Workers Logs hands a line back without its empty objects, so the pause nobody heard has no `by` (all 28,710
+        # pauses of one day, 2026-12-25): the line's own count of sockets says which it was.
+        sockets = line.get("sockets")
+        if not isinstance(sockets, int) or isinstance(sockets, bool):
+            return set()
+        return {"other"} if sockets > 0 else {"none"}
     heard = {k if k in TOLD_KINDS else "other" for k, n in by.items()
              if isinstance(n, int) and not isinstance(n, bool) and n > 0}
     return heard or {"none"}
 
 
-def gap_hours(timelines, frm):
+def gap_awake(evs, frm):
+    """(seconds each packet or put-back wake kept the machine awake, those seconds by hour) as {kind: [s]} and
+    {(hour, kind): s}. A machine not paused again in the run counts nowhere: nothing says when it stopped."""
+    lengths, by_hour, since = {}, {}, None
+    for ts, kind, _ in sorted(evs, key=lambda e: e[0]):
+        if kind == "p":
+            if since and since[1] in "ir":
+                a, woke = since
+                lengths.setdefault(woke, []).append((a, (ts - a) / 1000))
+                while a < ts:
+                    hour = (a - frm) // HOUR_MS
+                    end = min(ts, frm + (hour + 1) * HOUR_MS)
+                    by_hour[hour, woke] = by_hour.get((hour, woke), 0) + (end - a) / 1000
+                    a = end
+            since = None
+        elif kind in "ilekr" and since is None:
+            since = (ts, kind)
+    return lengths, by_hour
+
+
+def gap_hours(timelines, frm, pause_failed=()):
     """Totals per hour since `frm` over all machines, none of them named. `loop` counts the machines an inbound packet
-    woke again and again, `person_loop` those whose person's pause had to be put back again and again."""
-    hours = {}
+    woke again and again, `person_loop` those whose person's pause had to be put back again and again. `inbound_awake_s`
+    is the time machines ran in that hour because a packet woke them, `inbound_awake_p50_s` how long one such wake kept
+    its machine running, `pause_failed` the provider's failed pause calls. `crest` follows the machines that loop in the
+    run's worst hour through every other hour: what the same packets did to them before."""
+    hours, awake, stays = {}, {}, {}
     for machine, evs in timelines.items():
         for ts, kind, _ in evs:
             if ts >= frm:
-                kinds = hours.setdefault((ts - frm) // 3_600_000, {}).setdefault(machine, {})
+                kinds = hours.setdefault((ts - frm) // HOUR_MS, {}).setdefault(machine, {})
                 kinds[kind] = kinds.get(kind, 0) + 1
-    out = []
-    for hour, machines in sorted(hours.items()):
+        lengths, by_hour = gap_awake([e for e in evs if e[0] >= frm], frm)
+        for a, s in lengths.get("i", ()):
+            stays.setdefault((a - frm) // HOUR_MS, []).append(s)
+        for (hour, kind), s in by_hour.items():
+            awake.setdefault((hour, kind), {})[machine] = s
+    failed = {}
+    for ts in pause_failed:
+        if ts >= frm:
+            failed[(ts - frm) // HOUR_MS] = failed.get((ts - frm) // HOUR_MS, 0) + 1
+    out, looping = [], {}
+    for hour in sorted(set(hours) | set(failed) | {h for h, _ in awake}):
+        machines = hours.get(hour, {})
         row = {"hour": hour, "machines": len(machines), "pauses": 0, "inbound": 0, "rewoken": 0, "failed": 0,
+               "pause_failed": failed.get(hour, 0),
+               "inbound_awake_s": round(sum(awake.get((hour, "i"), {}).values())),
+               "inbound_awake_p50_s": round(statistics.median(stays[hour])) if hour in stays else None,
+               "rewoken_awake_s": round(sum(awake.get((hour, "r"), {}).values())),
                "loop": 0, "loop_pauses": 0, "person_loop": 0, "person_loop_pauses": 0}
-        for kinds in machines.values():
+        for machine, kinds in machines.items():
             pauses, inbound, rewoken = (kinds.get(k, 0) for k in ("p", "i", "r"))
             row["pauses"] += pauses
             row["inbound"] += inbound
@@ -2582,14 +2637,26 @@ def gap_hours(timelines, frm):
             if loop:
                 row[loop] += 1
                 row[f"{loop}_pauses"] += pauses
+            if loop == "loop":
+                looping.setdefault(hour, set()).add(machine)
         out.append(row)
+    crest = max(looping.values(), key=len, default=set())
+    # Fewer machines would tell the hours of single ones.
+    if len(crest) >= GAP_CREST_MACHINES:
+        for row in out:
+            seen = {m: k for m, k in hours.get(row["hour"], {}).items() if m in crest}
+            row["crest"] = {
+                "machines": len(seen), "pauses": sum(k.get("p", 0) for k in seen.values()),
+                "inbound": sum(k.get("i", 0) for k in seen.values()),
+                "inbound_awake_s": round(sum(s for m, s in awake.get((row["hour"], "i"), {}).items() if m in crest)),
+                "loop": len(crest & looping.get(row["hour"], set()))}
     return out
 
 
 def gap_rows(by_needle, frm=0):
     """(per-needle counts, rows, totals per hour since `frm`). A row is one machine's events in time order, as
     `<seconds since previous><kind>` tokens, and how many of its pauses each kind of client heard (`told`)."""
-    per, seen, timelines, told = {}, set(), {}, {}
+    per, seen, timelines, told, pause_failed = {}, set(), {}, {}, []
     for needle, (events, reads, cut) in by_needle.items():
         kept = 0
         for e in events:
@@ -2599,6 +2666,8 @@ def gap_rows(by_needle, frm=0):
                     continue
                 seen.add(eid)
             g = gap_event(e, needle)
+            if g is None and gap_pause_failed(e, needle):
+                pause_failed.append(int(e["timestamp"]))
             if g is None:
                 continue
             kept += 1
@@ -2620,7 +2689,7 @@ def gap_rows(by_needle, frm=0):
             rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW])})
             if part == 0 and told.get(machine):
                 rows[-1]["told"] = dict(sorted(told[machine].items()))
-    return per, rows, gap_hours(timelines, frm)
+    return per, rows, gap_hours(timelines, frm, pause_failed)
 
 
 def query(token, service, frm, to, offset=None, needle=None):
