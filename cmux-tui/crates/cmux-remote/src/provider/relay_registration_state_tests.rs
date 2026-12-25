@@ -292,7 +292,7 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
                     if matches!(msg, Message::Close(_)) {
                         asked = true;
                         // A relay some way off: its own Close takes this long to arrive.
-                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        tokio::time::sleep(Duration::from_millis(50)).await;
                     }
                 }
                 let _ = closed_tx.send(asked);

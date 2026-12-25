@@ -47,8 +47,10 @@ const STANDBY_PONG_WAIT: Duration = Duration::from_secs(5);
 const STANDBY_MARGIN: Duration = Duration::from_secs(30);
 const STANDBY_RETRY: Duration = Duration::from_secs(5);
 const STANDBY_RETRY_MAX: Duration = Duration::from_secs(60);
-/// How long a Standby closed for a pause waits for the relay to close its end too.
-pub(super) const STANDBY_CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// How long a Standby closed for a pause waits for the relay to close its end too. The platform
+/// asks for the pause 350 ms after its mark at the earliest and never waits for this; a relay that
+/// does not answer must not make the pause, or acpmux's hold before it, any longer than this.
+pub(super) const STANDBY_CLOSE_WAIT: Duration = Duration::from_millis(300);
 /// After a relay refused `Standby` (it predates it).
 const STANDBY_UNSUPPORTED_WAIT: Duration = Duration::from_secs(600);
 
