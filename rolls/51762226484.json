@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51762226484",
+  "recorded_at": "2026-12-25T09:37:53Z",
+  "reason": "cmux-tui b08fde37c140 changes the image's cmux-tui (pinned 79de7a70c7b7)",
+  "dry_run": false,
+  "cmux_tui": "b08fde37c140f6701482410a75733c2d9f3d5023",
+  "fixes": [
+    {
+      "sha": "b81b2d79a5fbdd80a952f6fd976142b5ef5ac455",
+      "mergedAt": "2026-12-25T09:02:53Z",
+      "subject": "perf(cmux-bundle): reuse zstd contexts + in-place AEAD, O(1) receiver accept, 4x-unrolled CDC, and DirStore statx cuts (#88832)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T09:37:53Z",
+    "snapshot_id": "sh-aed2c86a39dd43018a68657b30038f7b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51762226484): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b854773921a1d8ca9b3dee3ceabb27410decb1f4",
+    "image": "cloud-native-auto-b08fde37-51762226484-1",
+    "revision": "ci-51762226484-1",
+    "at": "2026-12-25T09:37:53Z"
+  },
+  "rolled_back": false
+}
