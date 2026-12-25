@@ -1,0 +1,86 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { join } from "node:path";
+import { cloudCommand } from "../apps/cmux-bridge/src/cli-cloud.ts";
+import { MoveRegistry, movePaths } from "../apps/cmux-bridge/src/moves.ts";
+import { LocalDriver } from "../server/control/src/drivers/local.ts";
+import type { MachineBoot } from "../server/control/src/drivers/types.ts";
+import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
+
+// `cmux chat send CHAT TEXT` to a chat that moved to Cloud, whose machine is paused: the words cmux gives the bridge
+// (cmux-tui cli/chat_send/cloud_v2.rs `bridge_words`), a control plane on the local driver, and each wake counted.
+
+class CountingDriver extends LocalDriver {
+  wakes = 0;
+  override async resume(providerId: string, boot: MachineBoot) {
+    this.wakes++;
+    return super.resume(providerId, boot);
+  }
+}
+
+const TOKEN = "tok-send-paused";
+const dir = tempDir("send-paused");
+const keptEcho = process.env.ECHO_TOKEN_MS;
+let app: Awaited<ReturnType<typeof start>>;
+let driver: CountingDriver;
+
+async function cloud(words: string[]) {
+  const out: string[] = [];
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    XDG_CONFIG_HOME: join(dir, "config"),
+    CMUX_CLOUD_V2_URL: app.url,
+    CMUX_CLOUD_V2_TOKEN: TOKEN,
+    CMUX_CLOUD_V2_AGENT: "echo",
+    CMUX_CLOUD_V2_STATE: join(dir, "computer"),
+    CMUX_CLOUD_V2_GITHUB_LOGIN: "off",
+  };
+  const code = await cloudCommand(words, { out: (l) => out.push(l), err: () => {}, env });
+  return { code, json: JSON.parse(out.join("\n") || "{}") as Record<string, any> };
+}
+
+const send = (text: string) => cloud(["send", "--no-model-login", "--json", "--wait", "--timeout", "60", "--", "acp:one", text]);
+
+beforeAll(async () => {
+  process.env.ECHO_TOKEN_MS = "1";
+  app = await start({
+    port: 0,
+    dataDir: join(dir, "control"),
+    pool: {},
+    warmAgents: "",
+    idlePauseMs: 0,
+    development: false,
+    apiToken: TOKEN,
+    driver: (dataDir: string) => (driver = new CountingDriver(`${dataDir}/machines`)),
+  });
+}, 120_000);
+afterAll(async () => {
+  await app.stop();
+  if (keptEcho === undefined) delete process.env.ECHO_TOKEN_MS;
+  else process.env.ECHO_TOKEN_MS = keptEcho;
+  removeDir(dir);
+});
+
+test("a message to a moved chat wakes its paused machine once, also when two come at the same time", async () => {
+  const thread = (await cloud(["start-chat", "--prompt", "hello", "--wait", "--timeout", "60", "--json"])).json.thread_id as string;
+  new MoveRegistry(movePaths(join(dir, "computer", "sessions.json")).registry).put({
+    chatId: "mv_1", agent: "claude", agentSessionId: "s", cwd: "/w", local: "acp:one", policy: "cloud", place: "cloud", threadId: thread, updatedAt: 1,
+  }); // prettier-ignore
+  const machine = app.control.getThread(thread)!.machineId!;
+  const heard = (text: string) => app.store.events(thread).filter((e) => e.ev.t === "user" && JSON.stringify(e.ev).includes(text)).length;
+
+  await app.control.pauseMachine(machine);
+  expect(app.control.getMachine(machine)!.state).toBe("paused");
+  let before = driver.wakes;
+  expect(await send("one message")).toMatchObject({ code: 0, json: { thread_id: thread, sent: true } });
+  expect(driver.wakes).toBe(before + 1);
+  expect(heard("one message")).toBe(1);
+
+  await app.control.pauseMachine(machine);
+  before = driver.wakes;
+  const both = await Promise.all([send("first of two"), send("second of two")]);
+  expect(both.map((r) => r.code)).toEqual([0, 0]);
+  expect(driver.wakes).toBe(before + 1);
+  expect([heard("first of two"), heard("second of two")]).toEqual([1, 1]);
+}, 120_000);

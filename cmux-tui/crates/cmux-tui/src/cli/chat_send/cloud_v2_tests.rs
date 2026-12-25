@@ -27,6 +27,15 @@ fn on_names_cloud_or_one_of_its_machines() {
 }
 
 #[test]
+fn a_cloud_threads_own_id_needs_no_flag() {
+    assert!(lives_there("th_1a2b", None));
+    assert!(lives_there("acp-1", Some("cloud")));
+    for (session, on) in [("acp-1", None), ("th_", None), ("th_1a2b", Some("here"))] {
+        assert!(!lives_there(session, on), "{session} {on:?}");
+    }
+}
+
+#[test]
 fn the_bridge_sends_without_a_second_login_and_waits_as_chat_send_does() {
     assert_eq!(
         bridge_words("th_1", "-n hi", false, None),

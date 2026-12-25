@@ -96,6 +96,11 @@ fn a_prompt_to_a_chat_in_cloud_goes_there_and_says_so() {
     assert_eq!(runs[0], plain);
     assert!(runs[1].contains(&"--wait".to_owned()), "{runs:?}");
     assert_eq!(runs[1].last().unwrap(), "and then");
+    // The copy here heard nothing and ran nothing.
+    let (_, read) = agents_chat(&at.daemon, None, &["read", &at.chat]);
+    let read = read.to_string();
+    assert!(read.contains("hello"), "{read}");
+    assert!(!read.contains("go on") && !read.contains("and then"), "{read}");
 }
 
 #[test]
@@ -130,13 +135,15 @@ fn bench_a_send_to_a_chat_here() {
         let (mut sends, mut starts) = (Vec::new(), Vec::new());
         for _ in 0..50 {
             let start = Instant::now();
-            assert_eq!(at.send(&["go on"]).0, Some(0));
+            let sent = at.send(&["go on"]);
             sends.push(start.elapsed());
+            assert_eq!(sent.0, Some(0), "{sent:?}");
             let start = Instant::now();
             assert!(Command::new(bin()).arg("--version").output().unwrap().status.success());
             starts.push(start.elapsed());
             // The chat is idle again before the next one.
-            assert_eq!(at.send(&["-w", "and then"]).0, Some(0));
+            let sent = at.send(&["-w", "and then"]);
+            assert_eq!(sent.0, Some(0), "{sent:?}");
         }
         eprintln!(
             "BENCH round {round}: send {:.1} ms, --version {:.1} ms",

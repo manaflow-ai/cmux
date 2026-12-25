@@ -29,6 +29,13 @@ pub(super) fn names_cloud(on: &str) -> bool {
     on == "cloud" || on.strip_prefix("vm:").is_some_and(|vm| !vm.is_empty() && vm != "new")
 }
 
+/// Whether the prompt goes to Cloud with no word from here: `--on` names Cloud, or the session is a
+/// Cloud thread's own id (`th_...`) and `--on` names nothing else.
+pub(super) fn lives_there(session: &str, on: Option<&str>) -> bool {
+    let thread = session.strip_prefix("th_").is_some_and(|id| !id.is_empty());
+    on.map_or(thread, names_cloud)
+}
+
 /// The bridge's words for the send. The chat keeps the model login it moved or started with, so
 /// none goes again (`--no-model-login`), and `--` keeps a prompt that starts with `-` a prompt.
 pub(super) fn bridge_words(

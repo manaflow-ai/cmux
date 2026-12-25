@@ -148,7 +148,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     {
         return Some(code);
     }
-    if send.on.as_deref().is_some_and(cloud_v2::names_cloud)
+    if cloud_v2::lives_there(&send.session, send.on.as_deref())
         && let Some(code) = cloud_v2::send(&global, &send)
     {
         return Some(code);
