@@ -57,19 +57,19 @@ it(`answers a burst of ${N} creates from one team with at most its share of ${M}
   const create = (index: number) => t.request("/v1/vms", { ...bearer(key), "idempotency-key": `burst-${index}` }, { method: "POST", body: { labels: { role: "burst" } } });
   const log = lines("vm_create");
   try {
-    const started = Date.now();
-    const answers = Array.from({ length: N }, (_, index) => create(index).then(async (response) => ({ index, status: response.status, body: await response.text(), ms: Date.now() - started })));
-    // Everything but the sent creates answers while those are still held by the provider.
-    const refused: Array<{ index: number; status: number; body: string; ms: number }> = [];
-    for (const answer of answers) void answer.then((done) => { refused.push(done); });
-    await vi.waitFor(() => { expect(refused.length).toBe(N - SHARE); }, { timeout: QUEUE_WAIT_MS * 10, interval: 20 });
+    const answers = Array.from({ length: N }, (_, index) => create(index).then(async (response) => ({ index, status: response.status, body: await response.text() })));
+    // Everything but the sent creates answers while those are still held by the provider (`open` comes after this), so
+    // none waited for it. No wall clock here: a busy runner took 45 s for this file's usual 1.4 s, and 26 of the 27 had
+    // answered at a 10 s bound. The queue's own timing runs on a hand-driven clock (test/node/create-admission.test.ts).
+    const refused: Array<{ index: number; status: number; body: string }> = [];
+    await new Promise<void>((resolve, reject) => {
+      for (const answer of answers) void answer.then((done) => { if (refused.push(done) === N - SHARE) resolve(); }, reject);
+    });
     expect(provider.peak).toBe(SHARE);
     expect(provider.hung).toBe(0);
     for (const answer of refused) {
       expect(answer.status).toBe(503);
       expect(JSON.parse(answer.body)).toMatchObject({ message: "The cmux VM service is temporarily unavailable (vm-provider.createQueueFull)" });
-      // At once, or at the end of the bounded wait: never the provider's 120 s.
-      expect(answer.ms).toBeLessThan(QUEUE_WAIT_MS + 5_000);
     }
     expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(SHARE);
     provider.open();
