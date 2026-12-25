@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "build": "5168636278501",
+  "notes": "notes/5168636278501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88574,
+      "title": "perf(macos): cache per-row UTType, workspace icon, and MIME lookups",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88552,
+      "title": "Keep the Mac app signed in for a year, not 30 days",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88002,
+      "title": "fix(agent-pane,policy): allowlist _acpmux/pick/next, toolUseId, painter and fix parity.rs base red",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88002/hv-13363d00818e-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
