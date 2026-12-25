@@ -104,6 +104,7 @@ extension TerminalSession {
 
     func handOffFilePaste(_ contents: TerminalPasteboardContents) -> Bool {
         guard io.uploadsPasteboardFiles else { return false }
+        defer { pastesChanged() }
         let payload: TerminalFilePaste
         if !contents.fileURLs.isEmpty {
             payload = TerminalFilePaste(files: contents.fileURLs.map(\.path))
@@ -115,13 +116,11 @@ extension TerminalSession {
             // waited seconds on page-ins on the main thread (hang-watch 3cbda935f7). One that fails reports as an
             // upload that failed (``filePasteFailed()``).
             input.pasteImageEncoding(contents)
-            pastesChanged()
             return true
         } else {
             return false
         }
         enqueueFilePaste(payload)
-        pastesChanged()
         return true
     }
 
@@ -129,9 +128,8 @@ extension TerminalSession {
     /// its file does not come: what was typed behind it and may still go out, for the new view, which then says so
     /// (``filePasteFailed()``).
     public func closeHandingOffPaste() -> [Data]? {
-        let text = input.pastes.any ? input.pastes.textWithoutPaste : nil
-        close()
-        return text
+        defer { close() }
+        return input.pastes.any ? input.pastes.textWithoutPaste : nil
     }
 
     /// Says that a paste did not arrive: now, or as soon as this view is in a window.
@@ -139,10 +137,17 @@ extension TerminalSession {
         guard !isClosed else { return }
         owesPasteNotice = surfaceView.window == nil
         guard !owesPasteNotice else { return }
+        TerminalPasteNotice.present(in: surfaceView)
+    }
+}
+
+/// The pane's word that a paste did not arrive.
+@MainActor enum TerminalPasteNotice {
+    static func present(in view: TerminalSurfaceView) {
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
             title: String(localized: "terminal.filePaste.failed.title", defaultValue: "Couldn’t paste the file", table: "TerminalFilePaste", bundle: .localizedModule),
             lines: [String(localized: "terminal.filePaste.failed.message", defaultValue: "The upload could not be confirmed. Check the terminal before pasting again.", table: "TerminalFilePaste", bundle: .localizedModule)],
             buttons: [.init(id: "ok", title: String(localized: "terminal.filePaste.failed.dismiss", defaultValue: "Close", table: "TerminalFilePaste", bundle: .localizedModule), role: .cancel)])
-        CmuxDialogCenter.shared.present(spec, in: .tab(surfaceView)) { _ in }
+        CmuxDialogCenter.shared.present(spec, in: .tab(view)) { _ in }
     }
 }

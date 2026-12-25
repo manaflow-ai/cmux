@@ -106,7 +106,7 @@ final class TerminalEntry {
     nonisolated deinit {}
 
     init(validity: String, session: TerminalSession, io: DaemonTerminalIO, store: DaemonStore,
-         surface: SurfaceID, gate: TerminalTargetGate? = nil) {
+         surface: SurfaceID, gate: TerminalTargetGate? = nil, taking handed: HandedOver = HandedOver()) {
         self.validity = validity
         self.session = session
         self.io = io
@@ -114,6 +114,7 @@ final class TerminalEntry {
         themeBinding = TerminalThemeBinding(scope: themeScope, session: session)
         themeScope.root(session.view)
         watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session)
+        if handed.pasteEnded { session.filePasteFailed() }
     }
 
     /// The daemon's tab replaced the provisional one: the same view and session attach to it,
@@ -129,20 +130,22 @@ final class TerminalEntry {
 
     /// What a view hands to the one replacing it (`TabContentCache`).
     struct HandedOver {
-        /// Keys queued before the view went live.
+        /// Keys queued before the view went live, and what was typed behind a paste that ends with it.
         var keys: [Data] = []
-        /// What was typed behind a paste that ends with this view; nil without one (``TerminalSession/closeHandingOffPaste()``).
-        var behindPaste: [Data]?
+        /// A paste ended with this view: the replacing one says that its file did not arrive, as after a failed one.
+        var pasteEnded = false
     }
 
-    /// `handingOffInput`: returns what goes on in its replacement (``HandedOver``).
-    @discardableResult func close(handingOffInput: Bool = false) -> HandedOver {
+    /// `identity`: the terminal that the view replacing this one shows, which gets ``HandedOver``. What waited behind
+    /// a paste goes only to the same terminal.
+    @discardableResult func close(handingOverTo identity: String? = nil) -> HandedOver {
         gate?.cancel()
         confirmation?.cancel()
         watch.stop()
         let behindPaste = session.closeHandingOffPaste()
-        let held = HandedOver(keys: io.close(handingOffInput: handingOffInput), behindPaste: behindPaste)
+        var keys = io.close(handingOffInput: identity != nil)
+        if let identity, session.terminalIdentity == identity { keys += behindPaste ?? [] }
         session.view.removeFromSuperview() // parked hidden in a pane until now
-        return held
+        return HandedOver(keys: keys, pasteEnded: behindPaste != nil)
     }
 }

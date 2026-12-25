@@ -753,9 +753,7 @@ public final class TerminalSurfaceView: NSView {
     public func performBindingAction(_ action: String) -> Bool {
         guard let surface else { return false }
         return clipboardRequests.asUserClipboardWrite {
-            action.withCString { pointer in
-                bridgeOwner.typing { ghostty_surface_binding_action(surface, pointer, UInt(action.utf8.count)) }
-            }
+            action.withCString { pointer in bridgeOwner.typing { ghostty_surface_binding_action(surface, pointer, UInt(action.utf8.count)) } }
         }
     }
 

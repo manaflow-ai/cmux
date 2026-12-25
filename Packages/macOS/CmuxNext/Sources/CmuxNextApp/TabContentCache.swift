@@ -160,9 +160,7 @@ final class TabContentCache {
             if let owner = ledger.remove(tab.id) { presenters[owner]?.value?.surfaceWasDisplaced(tab.id) }
             applyLifecycle(lifecycle.send(.removed(tab.id)))
             pendingMounts[tab.id] = nil
-            handed = stale.close(handingOffInput: true) // keys typed while it attached (a launch's snapshot view) go to the new view
-            // What waited behind a paste goes there too, unless the tab now shows another terminal.
-            if stale.session.terminalIdentity == identity { handed.keys += handed.behindPaste ?? [] }
+            handed = stale.close(handingOverTo: identity) // keys typed while it attached (a launch's snapshot view) go to the new view
         }
         // Paused (and not claiming geometry) until a visible pane presents it; a visible pane that waited for its surface attached it ahead (``attachAhead(_:daemon:)``).
         let render = ledger.isRendering(tab.id)
@@ -171,9 +169,8 @@ final class TabContentCache {
         io.carry(handed.keys)
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
-        if handed.behindPaste != nil { session.filePasteFailed() } // the paste ended with the old view: say so, as after a failed one
         let entry = TerminalEntry(validity: validity, session: session, io: io,
-                                  store: daemon.store, surface: tab.surface, gate: gate)
+                                  store: daemon.store, surface: tab.surface, gate: gate, taking: handed)
         terminals[tab.id] = entry
         // The delegate builds a machine-aware link filter. Install it only
         // after this session can be resolved back to its owning tab.
