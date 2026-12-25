@@ -174,7 +174,7 @@ impl Hub {
                     ModeWrite::Modes(mut v) => {
                         let family = crate::web_modes::family_of(&m);
                         super::start_mode::augment_standin_modes(&family, &mut v);
-                        m.modes = Some(v);
+                        m.modes = Some(v.into());
                     }
                     ModeWrite::CurrentMode(v) => {
                         let written = m
@@ -253,7 +253,8 @@ impl Hub {
                         // `models.currentModelId` in sync so restarts and forks do not replay
                         // the stale dropped model.
                         if let Some(current) = config_option_model_value(&v)
-                            && let Some(models) = m.models.as_mut().and_then(Value::as_object_mut)
+                            && let Some(models) =
+                                m.models.as_deref_mut().and_then(Value::as_object_mut)
                             && models.get("currentModelId").and_then(Value::as_str) != Some(current)
                         {
                             models.insert("currentModelId".into(), json!(current));

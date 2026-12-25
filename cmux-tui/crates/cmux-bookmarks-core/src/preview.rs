@@ -58,7 +58,7 @@ pub fn respond(request: Request) -> Response {
             },
         })
         .collect();
-    Response { tree: tree.listing(), results }
+    Response { tree: tree.into_listing(), results }
 }
 
 /// Well-formed bookmark ids from a seed (splitmix64), so a preview is
@@ -75,9 +75,22 @@ impl IdMint {
 
     /// `bm_` and 32 lowercase hex digits.
     pub fn next_id(&mut self) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let high = self.step();
         let low = self.step();
-        format!("bm_{high:016x}{low:016x}")
+        let mut buf = Vec::with_capacity(35);
+        buf.extend_from_slice(b"bm_");
+        for word in [high, low] {
+            for byte in word.to_be_bytes() {
+                if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+                    buf.push(hi);
+                }
+                if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+                    buf.push(lo);
+                }
+            }
+        }
+        String::from_utf8(buf).unwrap_or_default()
     }
 
     fn step(&mut self) -> u64 {

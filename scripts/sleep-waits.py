@@ -20,7 +20,7 @@ are not calls and are not counted). Shell: each `sleep N` command; inside while/
   python3 scripts/sleep-waits.py --list     # every wait, path:line and argument
   python3 scripts/sleep-waits.py --json     # every sleep with its kind
 """
-import ast, json, pathlib, re, sys
+import ast, json, os, pathlib, re, sys
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 root = pathlib.Path(args[0] if args else ".")
@@ -108,19 +108,47 @@ def marked(lines, lineno):
     return False
 
 
+def _is_shell_shebang(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(40)
+    except OSError:
+        return False
+    return head.startswith(b"#!") and b"sh" in head
+
+
 for d in dirs:
     base = root / d
-    if not base.exists():
+    if not base.is_dir():
         continue
-    for p in sorted(base.rglob("*")):
-        sp = str(p)
-        if not p.is_file() or any(x in sp for x in SKIP):
+    found_paths = []
+    stack = [os.fspath(base)]
+    while stack:
+        cur = stack.pop()
+        if any(x in cur for x in SKIP):
             continue
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    epath = entry.path
+                    if any(x in epath for x in SKIP):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(epath)
+                        elif entry.is_file(follow_symlinks=True):
+                            found_paths.append(pathlib.Path(epath))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found_paths.sort()
+    for p in found_paths:
         rel = str(p.relative_to(root))
         if p.suffix == ".py":
             text = p.read_text(errors="replace")
             hits = py_sleeps(p, text)
-        elif p.suffix in (".sh", ".bash") or (p.suffix == "" and p.read_bytes()[:40].startswith(b"#!") and b"sh" in p.read_bytes()[:40]):
+        elif p.suffix in (".sh", ".bash") or (p.suffix == "" and _is_shell_shebang(os.fspath(p))):
             text = p.read_text(errors="replace")
             hits = sh_sleeps(p, text)
         else:

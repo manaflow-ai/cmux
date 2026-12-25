@@ -736,7 +736,7 @@ fn build_harness_command(
     let chief = (chief_route || compactor).then_some(profile);
     crate::chat_secrets::apply_checked(&mut cmd, session_id, chief)?;
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
-    crate::antigravity_memory::apply_go_runtime_env(
+    crate::harness_memory::apply_runtime_memory_env(
         &mut cmd,
         name,
         profile,

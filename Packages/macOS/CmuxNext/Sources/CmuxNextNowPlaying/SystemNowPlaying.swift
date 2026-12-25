@@ -2,9 +2,8 @@ import AppKit
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
-import CmuxNextBrowser
 import CmuxNextWakeups
-public import CmuxNextSidebar
+public import CmuxNextCompat
 public import Foundation
 public import Observation
 
@@ -44,14 +43,6 @@ public final class SystemNowPlaying: NowPlayingSource {
         var mediaKey: String
     }
 
-    /// A source over `adapter` that leaves out reports from `ignored` (cmux's bundle
-    /// identifiers), with the browser media controls' titles.
-    public convenience init(adapter: (any SystemNowPlayingAdapter)?, ignoring ignored: Set<String>) {
-        self.init(adapter: adapter, ignoring: ignored,
-                  labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause,
-                                                   previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next))
-    }
-
     public init(adapter: (any SystemNowPlayingAdapter)?, ignoring ignored: Set<String>, labels: SidebarNowPlaying.Labels,
                 pendingWait: Duration = .seconds(3)) {
         self.adapter = adapter
@@ -77,8 +68,8 @@ public final class SystemNowPlaying: NowPlayingSource {
     }
 
     /// cmux's source for other apps: the bundled adapter, leaving out this app's own entries.
-    public static func bundled() -> SystemNowPlaying {
-        SystemNowPlaying(adapter: MediaRemoteAdapterProcess.bundled(), ignoring: Set([Bundle.main.bundleIdentifier].compactMap { $0 }))
+    public static func bundled(labels: SidebarNowPlaying.Labels) -> SystemNowPlaying {
+        SystemNowPlaying(adapter: MediaRemoteAdapterProcess.bundled(), ignoring: Set([Bundle.main.bundleIdentifier].compactMap { $0 }), labels: labels)
     }
 
     /// What another app plays, nil while nothing does or cmux itself plays.

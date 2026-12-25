@@ -568,6 +568,7 @@ experiments.glassToolbarGroups
 experiments.hoverLook
 experiments.introWalk
 experiments.jumpUp
+experiments.keepRunningCount
 experiments.lookDescriptions
 experiments.menuRowStates
 experiments.menuStyleV2

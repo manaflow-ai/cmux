@@ -1,9 +1,10 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
+import CmuxNextTestSupport
 import Testing
 
-@MainActor @Suite(.serialized) struct TabShadowPathTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct TabShadowPathTests {
     @Test func liftedTabCellSetsAndUpdatesShadowPathWithBounds() throws {
         let item = TabItem(id: TabID("tab-1"), title: "Terminal")
         let cell = TabCell(item: item)
@@ -28,6 +29,7 @@ import Testing
         let view = VerticalTabListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 400),
                               styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { window.closeAfterTest() }
         window.contentView = view
         view.isCollapsed = true
         view.expandsOnHover = true

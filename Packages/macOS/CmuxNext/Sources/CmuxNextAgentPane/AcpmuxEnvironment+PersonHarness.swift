@@ -41,7 +41,7 @@ extension AcpmuxEnvironment {
     }
 
     /// One harness operation over a proved-person connection, encoded off the main actor.
-    nonisolated func personHarness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable]) async throws -> Data {
+    @concurrent nonisolated func personHarness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable]) async throws -> Data {
         let box = try await personHarnessBox(method, params: params)
         return try JSONSerialization.data(withJSONObject: box.value)
     }

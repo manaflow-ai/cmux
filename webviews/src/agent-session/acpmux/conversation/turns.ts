@@ -68,7 +68,6 @@ import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
 import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
-import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
   backgroundTurnRowId,
@@ -103,6 +102,14 @@ import { oneRowPerCall } from "./oneRowPerCall.experiment";
 import { MEMORY_OFFER } from "./memoryInbox";
 import { PRESET_APPROVAL } from "./presetApproval";
 import { githubConnectNeed } from "./githubConnect";
+import {
+  captureLiveTurnIncrement,
+  continuationStart,
+  liveClock,
+  tryApplyLiveTurnIncrement,
+  type LiveTurnIncrement,
+} from "./liveTurnIncremental";
+export { continuationStart, liveClock };
 
 /// Row added by this pass: the "Worked for" disclosure of the turn opened by `turnId`.
 export const WORKED = "worked";
@@ -538,6 +545,8 @@ export type TurnView = {
   /// that ran before each boundary (`markFailureHarnesses`).
   harnessSwitches: HarnessSwitch[];
   rows: AcpmuxRow[];
+  /// Incremental tail state when the last turn is a clean running turn (liveTurnIncremental.ts).
+  _live?: LiveTurnIncrement;
 };
 
 type HarnessSwitch = { at: number; from: string };
@@ -722,6 +731,80 @@ export function turnViewFrom(
     firstDateUnchanged(previous, now)
   )
     return previous;
+  if (
+    previous?._live &&
+    working &&
+    previous.working &&
+    previous.expanded === expanded &&
+    previous.clockOffset === clockOffset &&
+    previous.turnStartedAtMs === turnStartedAtMs &&
+    previous.turnModelHeardAtMs === turnModelHeardAtMs &&
+    previous.agentFamily === agentFamily &&
+    previous.messageBreaks === messageBreaks &&
+    previous.waitingSteers === waitingSteers &&
+    previous.trayAgents === trayAgents &&
+    reuseAtMost >= previous.starts.length &&
+    firstDateUnchanged(previous, now)
+  ) {
+    const inc = tryApplyLiveTurnIncrement({
+      rows,
+      prevSource: previous.source,
+      prevOut: previous.rows,
+      prevLive: previous._live,
+      prevTimes: previous.times,
+      prevEnds: previous.ends,
+      clockOffset,
+      turnStartedAtMs,
+      turnModelHeardAtMs,
+      trayAgents,
+      workedKind: WORKED,
+      thinkingKind: THINKING,
+      liveThinkingId: LIVE_THINKING,
+      liveLineFrame,
+      liveWaitForLast: (last, heardAt) => liveWait([last], last, heardAt),
+      steadyRow: steadySingleLiveRow,
+      commitSteadyDrawn: commitSteadyLiveDrawn,
+      noteLazyLiveShape: (prompt, allRows, turnStart, outRows, headerOutIdx) =>
+        setLazyLiveShape(
+          prompt,
+          allRows,
+          turnStart,
+          outRows,
+          headerOutIdx,
+          [clockOffset, trayAgents, turnStartedAtMs, false, false, turnModelHeardAtMs],
+          drawnTurn(expanded, true),
+        ),
+    });
+    if (inc) {
+      return {
+        source: rows,
+        expanded,
+        clockOffset,
+        turnStartedAtMs,
+        turnModelHeardAtMs,
+        agentFamily,
+        working,
+        messageBreaks,
+        trayAgents,
+        reusedRows: inc.reusedRows,
+        ...(waitingSteers ? { waitingSteers } : {}),
+        pending: previous.pending,
+        lead: previous.lead,
+        retryAt: previous.retryAt,
+        starts: previous.starts,
+        times: inc.times,
+        dated: previous.dated,
+        firstVisible: previous.firstVisible,
+        foldedBackground: previous.foldedBackground,
+        ends: inc.ends,
+        nextSteps: previous.nextSteps,
+        failures: previous.failures,
+        harnessSwitches: previous.harnessSwitches,
+        rows: inc.out,
+        _live: inc.liveTurn,
+      };
+    }
+  }
   const retainedRows = retainVisibleReplies(rows, previous?.source, supersededReplyIds, heldFromAt);
   if (retainedRows !== rows)
     return turnViewFrom(
@@ -992,6 +1075,9 @@ export function turnViewFrom(
     );
   // Track where a kept suffix of `previous.rows` was spliced into `out` so we can publish `noteKeptSuffix`.
   let splicedSuffixOutStart = -1;
+  let lastTurnLive = false;
+  let lastTurnOutStart = 0;
+  let lastTurnFoldedEmpty = true;
   let splicedSuffixPrevStart = -1;
   const suffixRetryMatches =
     suffixTurnOffset >= 0 && (retryAt < 0 ? previous!.retryAt < 0 : retryAt === previous!.retryAt + suffixTurnOffset);
@@ -1065,6 +1151,11 @@ export function turnViewFrom(
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
     // A quiet background turn that draws work keeps its answer in sight (`foldedWithoutWork`).
     const turnFolded = foldedWithoutWork(rows, start + 1, end, foldedBackground);
+    if (last) {
+      lastTurnLive = live;
+      lastTurnOutStart = out.length;
+      lastTurnFoldedEmpty = turnFolded.size === 0;
+    }
     const shaped = shapedTurn(
       rows,
       start,
@@ -1229,6 +1320,29 @@ export function turnViewFrom(
     const suffixCount = out.length - keptStart;
     if (suffixCount > 0) noteKeptSuffix(out, previous.rows, suffixCount);
   }
+  const liveTurn = captureLiveTurnIncrement({
+    rows,
+    out,
+    expanded,
+    working,
+    clockOffset,
+    turnStartedAtMs,
+    starts,
+    times,
+    dated,
+    ends,
+    pending,
+    foldedBackground,
+    nextSteps,
+    failures,
+    lastTurnLive,
+    lastTurnOutStart,
+    lastTurnFoldedEmpty,
+    workedKind: WORKED,
+    thinkingKind: THINKING,
+    liveThinkingId: LIVE_THINKING,
+    turnHeaderId,
+  });
   return {
     source: rows,
     expanded,
@@ -1254,6 +1368,7 @@ export function turnViewFrom(
     failures,
     harnessSwitches,
     rows: out,
+    ...(liveTurn && { _live: liveTurn }),
   };
 }
 
@@ -1934,7 +2049,30 @@ function shapedTurn(
 /// A turn's drawn rows from its last shaping, by id. The running turn is reshaped on every record (`shapedTurn` doesn't cache it), and a finished one whenever its cache key moves; folds, groups, "Worked for" and footer
 /// come back as new objects even if unchanged. Everything downstream keys on row identity: layout (`layoutConversation`), the height cache (a WeakMap by row), and row re-renders. A coordinator's running turn holds
 /// thousands of rows, so each streamed token re-laid, re-measured and re-rendered all of them (Leo's long chat: 110% renderer CPU, frames every 283 ms). A row equal to its last drawn one keeps that object, so a token costs only changed rows.
-const drawnTurnRows = new WeakMap<AcpmuxRow, { byId: Map<string, AcpmuxRow>; drawn: readonly AcpmuxRow[] }>();
+const drawnTurnRows = new WeakMap<
+  AcpmuxRow,
+  { byId: Map<string, AcpmuxRow>; drawn: readonly AcpmuxRow[]; offset: number }
+>();
+
+function steadySingleLiveRow(user: AcpmuxRow, row: AcpmuxRow, turnOutLen: number): AcpmuxRow | undefined {
+  const entry = drawnTurnRows.get(user);
+  if (!entry) return undefined;
+  const byId = entry.byId;
+  const prior = byId.get(row.id);
+  if (prior === row) return row;
+  if (prior !== undefined && sameShape(prior, row, ROW_COMPARE_DEPTH)) return prior;
+  if (byId.size + 1 > 2 * turnOutLen + LIVE_ROWS_SLACK) return undefined;
+  byId.set(row.id, row);
+  return row;
+}
+
+function commitSteadyLiveDrawn(user: AcpmuxRow, out: readonly AcpmuxRow[], turnOutStart: number): void {
+  const entry = drawnTurnRows.get(user);
+  if (entry) {
+    entry.drawn = out;
+    entry.offset = turnOutStart;
+  }
+}
 
 function steadyRows(user: AcpmuxRow, shaped: AcpmuxRow[]): AcpmuxRow[] {
   const before = drawnTurnRows.get(user);
@@ -1944,10 +2082,11 @@ function steadyRows(user: AcpmuxRow, shaped: AcpmuxRow[]): AcpmuxRow[] {
   // ids outnumber the rows drawn (below).
   let byId = before?.byId ?? new Map<string, AcpmuxRow>();
   const drawn = before?.drawn;
+  const offset = before?.offset ?? 0;
   let out: AcpmuxRow[] | undefined;
   for (let at = 0; at < shaped.length; at += 1) {
     const row = shaped[at]!;
-    if (drawn?.[at] === row) continue;
+    if (drawn?.[at + offset] === row) continue;
     const prior = byId.get(row.id);
     if (prior === row) continue;
     const kept = prior !== undefined && sameShape(prior, row, ROW_COMPARE_DEPTH) ? prior : row;
@@ -1961,7 +2100,7 @@ function steadyRows(user: AcpmuxRow, shaped: AcpmuxRow[]): AcpmuxRow[] {
   // no row used (chat-100k-flat running_x1). Once the map holds twice the rows drawn it is rebuilt from them:
   // O(1) amortized a record, bounded at twice the held rows.
   if (byId.size > 2 * result.length + LIVE_ROWS_SLACK) byId = new Map(result.map((row) => [row.id, row]));
-  drawnTurnRows.set(user, { byId, drawn: result });
+  drawnTurnRows.set(user, { byId, drawn: result, offset: 0 });
   return result;
 }
 
@@ -2530,22 +2669,45 @@ function aroundReplies(
       return;
     }
     const work = all.flatMap(withoutDrafts);
-    const runs = work.filter(isRun);
-    if (!runs.length) return;
-    const from = work.indexOf(runs[0]!);
-    const to = work.lastIndexOf(runs.at(-1)!);
-    const received = work.filter(isReceivedLine);
-    const parts = work.slice(from, to + 1).filter((row) => isRun(row) || isShortNote(row));
+    let from = -1;
+    let to = -1;
+    let toolCount = 0;
+    for (let i = 0; i < work.length; i += 1) {
+      const row = work[i]!;
+      if (isRun(row)) {
+        if (from === -1) from = i;
+        to = i;
+        toolCount += row.toolCount ?? 0;
+      }
+    }
+    if (from === -1) return;
+    const receivedBefore: typeof work = [];
+    const receivedAfter: typeof work = [];
+    const parts: typeof work = [];
+    const joined: string[] = [];
+    let version = 0;
+    for (let i = 0; i < work.length; i += 1) {
+      const row = work[i]!;
+      if (i >= from && i <= to && (isRun(row) || isShortNote(row))) {
+        parts.push(row);
+        joined.push(row.id);
+        version = mixVersion(version, row.version);
+      }
+      if (isReceivedLine(row)) {
+        if (i < from) receivedBefore.push(row);
+        else if (i > from) receivedAfter.push(row);
+      }
+    }
     shaped.push(
-      ...received.filter((row) => work.indexOf(row) < from),
+      ...receivedBefore,
       line({
-        ...runs[0]!,
+        ...work[from]!,
         items: parts.flatMap((row) => (isRun(row) ? (row.items ?? []) : [{ kind: "note", text: row.text!.trim() }])),
-        toolCount: runs.reduce((n, run) => n + (run.toolCount ?? 0), 0),
-        joined: parts.map((row) => row.id),
-        version: parts.reduce((version, row) => mixVersion(version, row.version), 0),
+        toolCount,
+        joined,
+        version,
       }),
-      ...received.filter((row) => work.indexOf(row) > from),
+      ...receivedAfter,
     );
   };
   for (const row of rows) {
@@ -4203,6 +4365,30 @@ function notedLiveShape(
   return shaped;
 }
 
+function setLazyLiveShape(
+  user: AcpmuxRow,
+  rows: readonly AcpmuxRow[],
+  turnStart: number,
+  out: readonly AcpmuxRow[],
+  headerOutIdx: number,
+  args: LiveTurnArgs,
+  drawnOf: (shaped: AcpmuxRow[]) => AcpmuxRow[],
+): void {
+  let turnCopy: AcpmuxRow[] | undefined;
+  let drawnCopy: readonly AcpmuxRow[] | undefined;
+  liveShape = {
+    user,
+    get turn(): readonly AcpmuxRow[] {
+      return (turnCopy ??= rows.slice(turnStart + 1));
+    },
+    shapeOf: (nextTurn) => drawnOf(liveTurn(user, nextTurn, ...args)),
+    get shaped(): readonly AcpmuxRow[] {
+      return (drawnCopy ??= out.slice(headerOutIdx));
+    },
+    stamp: liveStamp,
+  };
+}
+
 /// For a chat shaped ahead whose last turn runs (pane/useTurnActions.ts `shapeAhead`): shapes its live
 /// turn once in the idle slot, keeping nothing, so the switch's first live pass runs warm code
 /// (settled-page bench, chat_switch stream: ~0.8 ms cold). Returns those rows for the caller to
@@ -4769,69 +4955,6 @@ export function turnClock(
     durationMs: start === opened ? Math.max(own, panelMs) : own,
     answered: false,
   };
-}
-
-/// When the live turn's current stretch began: `start`, or the latest notice (a prompt the person did
-/// not send) after an agent reply that was the agent's last step before it, which set it going again.
-/// A call after the reply means the agent was still working and the reply was commentary, so a notice
-/// then (acpmux who-else steers one in) set nothing going; a who-else notice 7 s before a 6m 44s
-/// turn's answer read "Worked for 7s". The call must start at or after the reply: a history page can
-/// place an earlier-started call later in the rows.
-type ContStartCache = {
-  rows: readonly AcpmuxRow[];
-  len: number;
-  start: number;
-  from: number;
-  replied: number | undefined;
-};
-let lastContStart: ContStartCache | undefined;
-
-export function continuationStart(rows: readonly AcpmuxRow[], start: number): number {
-  let from = start;
-  let replied: number | undefined;
-  let begin = 0;
-  const prev = lastContStart;
-  if (prev && prev.start === start && prev.len > 0 && rows.length >= prev.len) {
-    const prevRows = prev.rows;
-    const prevLen = prev.len;
-    if (rows[prevLen - 1] === prevRows[prevLen - 1] && rows[0] === prevRows[0]) {
-      let same = true;
-      for (let i = 1; i < prevLen - 1; i += 1) {
-        if (rows[i] !== prevRows[i]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) {
-        from = prev.from;
-        replied = prev.replied;
-        begin = prevLen;
-      }
-    }
-  }
-  for (let i = begin; i < rows.length; i += 1) {
-    const row = rows[i]!;
-    if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) replied = row.at;
-    else if (
-      replied !== undefined &&
-      row.kind === "activity" &&
-      row.at >= replied &&
-      row.items?.some((item) => item.tool)
-    )
-      replied = undefined;
-    else if (
-      row.kind === "user" &&
-      !sentByPerson(row) &&
-      replied !== undefined &&
-      hasTimestamp(row.at) &&
-      row.at > from
-    ) {
-      from = row.at;
-      replied = undefined;
-    }
-  }
-  if (rows.length > 0) lastContStart = { rows, len: rows.length, start, from, replied };
-  return from;
 }
 
 /// A turn footer holding only its buttons (copy, fork, pin, read aloud, time): no failure, stop,
@@ -5473,119 +5596,6 @@ export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
     if (ins !== undefined && !emptiedSlots.has((i << 1) | 1)) result.push(ins);
   }
   return result;
-}
-
-/// When a live turn's current stretch of thinking began and when the turn last heard anything, on
-/// this computer's clock. Every dated moment of the turn's rows is a sign of life: a row's start, a
-/// thought's first and latest chunk, a call's start and end. The stretch begins at the latest sign
-/// that is no thought (a call that ended, a reply, the prompt), or later at the first thought after
-/// a silence of SILENT_MS, which the line drew as "Waiting" (Thinking.tsx), so the time beside
-/// "Thinking" never counts a wait as thought.
-type LiveClockCache = {
-  rows: readonly AcpmuxRow[];
-  len: number;
-  start: number;
-  step: number;
-  heard: number;
-  thoughts: { from: number; to: number }[];
-};
-let lastLiveClock: LiveClockCache | undefined;
-
-export function liveClock(
-  rows: readonly AcpmuxRow[],
-  start: number,
-  clockOffset = 0,
-  modelHeardAtMs?: number,
-): { phaseAt: number; heardAt: number } {
-  let step = start;
-  let heard = start;
-  // A thought is one span, first chunk to latest: a streaming thought is never silent inside, so
-  // only a gap between spans can start a new stretch.
-  let thoughts: { from: number; to: number }[] = [];
-  let begin = 0;
-  const prev = lastLiveClock;
-  if (prev && prev.start === start && prev.len > 0 && rows.length >= prev.len) {
-    const prevRows = prev.rows;
-    const prevLen = prev.len;
-    if (rows[prevLen - 1] === prevRows[prevLen - 1] && rows[0] === prevRows[0]) {
-      let same = true;
-      for (let i = 1; i < prevLen - 1; i += 1) {
-        if (rows[i] !== prevRows[i]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) {
-        step = prev.step;
-        heard = prev.heard;
-        thoughts = prev.thoughts.length ? prev.thoughts.slice() : [];
-        begin = prevLen;
-      }
-    }
-  }
-  const dated = (at: number | undefined): at is number => at !== undefined && hasTimestamp(at);
-  const note = (at: number | undefined) => {
-    if (!dated(at)) return;
-    if (at > heard) heard = at;
-    if (at > step) step = at;
-  };
-  const think = (from: number | undefined, to: number | undefined) => {
-    const first = dated(from) ? from : dated(to) ? to : undefined;
-    if (first === undefined) return;
-    const last = dated(to) && to > first ? to : first;
-    if (last > heard) heard = last;
-    thoughts.push({ from: first, to: last });
-  };
-  for (let i = begin; i < rows.length; i += 1) {
-    const row = rows[i]!;
-    if (row.kind !== "activity") {
-      note(row.at);
-      continue;
-    }
-    const items = row.items;
-    if (!items || items.length === 0) {
-      note(row.at);
-      continue;
-    }
-    let allThought = true;
-    for (let j = 0; j < items.length; j += 1) {
-      if (!isThought(items[j]!)) {
-        allThought = false;
-        break;
-      }
-    }
-    // An activity row starts at its first item; a row of only thoughts is no step.
-    if (allThought) think(row.at, row.at);
-    else note(row.at);
-    for (let j = 0; j < items.length; j += 1) {
-      const item = items[j]!;
-      if (isThought(item)) think(item.startedAt, item.endedAt);
-      else {
-        note(item.startedAt);
-        note(item.endedAt);
-      }
-      const tool = item.tool;
-      if (tool) {
-        note(tool.startedAt);
-        note(tool.endedAt);
-      }
-    }
-  }
-  if (rows.length > 0) lastLiveClock = { rows, len: rows.length, start, step, heard, thoughts };
-  if (dated(modelHeardAtMs) && modelHeardAtMs > heard) heard = modelHeardAtMs;
-  let phase = step;
-  if (thoughts.length > 0) {
-    let last = step;
-    const afterStep = thoughts.filter((span) => span.to > step);
-    if (afterStep.length > 1) afterStep.sort((a, b) => a.from - b.from);
-    for (let i = 0; i < afterStep.length; i += 1) {
-      const span = afterStep[i]!;
-      const from = Math.max(span.from, step);
-      if (from - last >= SILENT_MS) phase = from;
-      if (span.to > last) last = span.to;
-    }
-  }
-  return { phaseAt: phase + clockOffset, heardAt: heard + clockOffset };
 }
 
 /// Foreground subagents still running in the latest prompt's turn, read from the rows before the

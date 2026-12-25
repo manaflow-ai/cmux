@@ -3,13 +3,14 @@ import AppKit
 import CmuxNextFocusUI
 @testable import CmuxNextHomeEngine
 import CmuxNextHostedChief
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// cmux issue 66881: after Take Over, the Chief's screen in the chat's popup is the computer's keyboard. Home's
 /// message box (the chat's primary input) took every printable key the screen had, since the screen was not a
 /// text input; while the person drives it owns the keys, and Paste types the Mac's clipboard there.
-@MainActor @Suite(.serialized) struct HomeChiefComputerTakeOverInputTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct HomeChiefComputerTakeOverInputTests {
     /// Home's message box, beside the screen in one window.
     private final class MessageBox: PrimaryInputTarget {
         let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))

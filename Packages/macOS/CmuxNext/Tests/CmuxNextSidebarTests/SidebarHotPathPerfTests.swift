@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 /// 1. Workspace row patches (`patchWorkspaces` -> `patchRowsNow`) with pinned blocks, session tree parents, and settleFinished.
 /// 2. Workspace switch / RenderState builds (`SidebarView.RenderState` + `SidebarView.renderNow` + `resolvedItemInfo`).
 /// 3. Pinned block in-place ticks (`SidebarListView.patchBlocks` + single-pass `blockLayouts`).
-@MainActor @Suite(.serialized) struct SidebarHotPathPerfTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarHotPathPerfTests {
     private static let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
 
     private static func makeBlocks(pinnedCount: Int = 6, tick: Int = 0) -> (SidebarListBlocks, [SidebarSection], SidebarLayoutDocument, [LayoutItemID: SidebarItemInfo]) {

@@ -58,8 +58,7 @@ nonisolated struct RemoteLayerHelperApprovalTests {
         process.arguments = ["30"]
         try process.run()
         defer {
-            process.terminate()
-            process.waitUntilExit()
+            process.endAndWait()
         }
         let running = try RemoteLayerCode.process(process.processIdentifier).get()
         #expect(running.signer.cdhashes == [running.signer.cdhash])  // the kernel's one build
@@ -228,8 +227,7 @@ nonisolated struct RemoteLayerHelperApprovalTests {
         sleep.arguments = ["30"]
         try sleep.run()
         defer {
-            sleep.terminate()
-            sleep.waitUntilExit()
+            sleep.endAndWait()
         }
         let running = RemoteLayerCode.process(sleep.processIdentifier)
         let approvals = RemoteLayerHelperApprovals(storage: .memory())

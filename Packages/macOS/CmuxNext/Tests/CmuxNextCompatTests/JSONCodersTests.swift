@@ -1,0 +1,152 @@
+import CmuxNextCompat
+import Foundation
+import Testing
+
+/// Verifies that `JSONCoders` cached thread-local encoders and decoders match fresh `JSONEncoder`
+/// and `JSONDecoder` byte-for-byte across every formatting/strategy variant, concurrent tasks,
+/// short-lived pthreads, and re-entrant custom `Encodable` implementations.
+nonisolated struct JSONCodersTests {
+    nonisolated private struct Sample: Codable, Equatable, Sendable {
+        let zetaKey: String
+        let alphaURL: String
+        let count: Int
+        let date: Date
+    }
+
+    nonisolated private struct FloatSample: Encodable, Sendable {
+        let pos: Double
+        let neg: Double
+        let nan: Double
+        let ok: Double
+    }
+
+    nonisolated private struct ReentrantEnvelope: Encodable, Sendable {
+        let rawInner: Data
+
+        func encode(to encoder: any Encoder) throws {
+            let decoded = try JSONCoders.decode([String: Int].self, from: rawInner)
+            let reencoded = try JSONCoders.encodeSorted(decoded)
+            var container = encoder.singleValueContainer()
+            try container.encode(String(decoding: reencoded, as: UTF8.self))
+        }
+    }
+
+    private static let fixedDate = Date(timeIntervalSince1970: 1_766_620_800)
+    private static let sample = Sample(
+        zetaKey: "hello",
+        alphaURL: "https://cmux.com/a/b",
+        count: 42,
+        date: fixedDate
+    )
+
+    @Test func defaultEncodeAndDecodeMatchFreshCoders() throws {
+        let expected = try JSONEncoder().encode(Self.sample)
+        let actual = try JSONCoders.encode(Self.sample)
+        #expect(try JSONDecoder().decode(Sample.self, from: actual) == Self.sample)
+        #expect(try JSONCoders.decode(Sample.self, from: expected) == Self.sample)
+        #expect(try JSONCoders.withDefaultDecoder { try $0.decode(Sample.self, from: expected) } == Self.sample)
+    }
+
+    @Test func formattingAndStrategyVariantsMatchFreshEncoders() throws {
+        func fresh(_ configure: (JSONEncoder) -> Void) throws -> Data {
+            let e = JSONEncoder()
+            configure(e)
+            return try e.encode(Self.sample)
+        }
+
+        #expect(try JSONCoders.encodeSorted(Self.sample) == fresh { $0.outputFormatting = [.sortedKeys] })
+        let noSlash = try JSONCoders.encodeWithoutEscapingSlashes(Self.sample)
+        let noSlashText = String(decoding: noSlash, as: UTF8.self)
+        #expect(noSlashText.contains("https://cmux.com/a/b"))
+        #expect(!noSlashText.contains(#"\/"#))
+        #expect(try JSONCoders.decode(Sample.self, from: noSlash) == Self.sample)
+
+        #expect(try JSONCoders.encodeSortedWithoutEscapingSlashes(Self.sample) == fresh {
+            $0.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        })
+        #expect(try JSONCoders.encodeSnakeSortedWithoutEscapingSlashes(Self.sample) == fresh {
+            $0.keyEncodingStrategy = .convertToSnakeCase
+            $0.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        })
+
+        let snake = try JSONCoders.encodeSnakeCase(Self.sample)
+        let snakeObj = try #require(JSONSerialization.jsonObject(with: snake) as? [String: Any])
+        #expect(Set(snakeObj.keys) == ["zeta_key", "alpha_url", "count", "date"])
+
+        let isoUnsorted = try JSONCoders.encodeISO8601(Self.sample)
+        #expect(String(decoding: isoUnsorted, as: UTF8.self).contains("2025-12-25T00:00:00Z"))
+        #expect(try JSONCoders.decodeISO8601(Sample.self, from: isoUnsorted) == Self.sample)
+        let isoSorted = try JSONCoders.encodeISO8601Sorted(Self.sample)
+        #expect(isoSorted == (try fresh {
+            $0.dateEncodingStrategy = .iso8601
+            $0.outputFormatting = [.sortedKeys]
+        }))
+        #expect(try JSONCoders.decodeISO8601(Sample.self, from: isoSorted) == Self.sample)
+
+        #expect(try JSONCoders.encodePrettySorted(Self.sample) == fresh {
+            $0.outputFormatting = [.sortedKeys, .prettyPrinted]
+        })
+        nonisolated struct SnakeSample: Codable, Equatable, Sendable {
+            let zetaKey: String
+            let alphaUrl: String
+            let count: Int
+        }
+        let snakeSample = SnakeSample(zetaKey: "hello", alphaUrl: "https://cmux.com/a/b", count: 42)
+        let snakeRoundtrip = try JSONCoders.encodeSnakeCase(snakeSample)
+        #expect(try JSONCoders.decodeSnakeCase(SnakeSample.self, from: snakeRoundtrip) == snakeSample)
+
+        let secData = try JSONCoders.encodeSecondsSince1970(Self.sample)
+        #expect(try JSONCoders.decodeSecondsSince1970(Sample.self, from: secData) == Self.sample)
+        let msData = try JSONCoders.encodeMillisecondsSince1970(Self.sample)
+        #expect(try JSONCoders.decodeMillisecondsSince1970(Sample.self, from: msData) == Self.sample)
+    }
+
+    @Test func nonConformingFloatsMatchDesignCoreEncoding() throws {
+        let floats = FloatSample(pos: .infinity, neg: -.infinity, nan: .nan, ok: 1.5)
+        let fresh = JSONEncoder()
+        fresh.outputFormatting = [.sortedKeys]
+        fresh.nonConformingFloatEncodingStrategy = .convertToString(
+            positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"
+        )
+        #expect(try JSONCoders.encodeSortedNonConformingFloats(floats) == fresh.encode(floats))
+    }
+
+    @Test func reentrantEncodeAndDecodeProduceExpectedOutput() throws {
+        let raw = Data(#"{"b":2,"a":1}"#.utf8)
+        let encoded = try JSONCoders.encode(ReentrantEnvelope(rawInner: raw))
+        let decoded = try JSONCoders.decode(String.self, from: encoded)
+        #expect(decoded == #"{"a":1,"b":2}"#)
+    }
+
+    @Test func concurrentTasksAndShortLivedThreadsProduceIdenticalResults() async throws {
+        let expected = try JSONCoders.encodeSnakeSortedWithoutEscapingSlashes(Self.sample)
+        try await withThrowingTaskGroup(of: Data.self) { group in
+            for _ in 0..<32 {
+                group.addTask {
+                    var last = Data()
+                    for _ in 0..<50 {
+                        last = try JSONCoders.encodeSnakeSortedWithoutEscapingSlashes(Self.sample)
+                        let iso = try JSONCoders.encodeISO8601Sorted(Self.sample)
+                        let back = try JSONCoders.decodeISO8601(Sample.self, from: iso)
+                        #expect(back == Self.sample)
+                    }
+                    return last
+                }
+            }
+            for try await result in group {
+                #expect(result == expected)
+            }
+        }
+
+        // Exercise pthread TLS destructor on thread exit across short-lived OS threads.
+        for _ in 0..<8 {
+            let matched = await withCheckedContinuation { continuation in
+                Thread.detachNewThread {
+                    let data = try? JSONCoders.encodeSnakeSortedWithoutEscapingSlashes(Self.sample)
+                    continuation.resume(returning: data == expected)
+                }
+            }
+            #expect(matched)
+        }
+    }
+}

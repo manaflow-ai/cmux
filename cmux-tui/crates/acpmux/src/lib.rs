@@ -53,6 +53,7 @@ pub fn manifest_path(suffix: &'static str) -> &'static str {
 
 pub mod abi_compat;
 pub mod abi_hello;
+pub(crate) mod fast_mutex;
 pub use acpmux_sandbox::accept_errors;
 pub mod account_lifecycle;
 pub(crate) mod acp_key_auth;
@@ -332,6 +333,7 @@ pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
 pub(crate) mod harness_magic_keys;
+pub(crate) mod harness_memory;
 #[path = "cli/harness_secret.rs"]
 pub mod harness_secret;
 pub(crate) mod harness_secret_ref;

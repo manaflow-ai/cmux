@@ -824,7 +824,7 @@ impl Arguments<'_> {
 /// large, `state` alone gives way, so the action, its result (the new ids)
 /// and the idempotency key survive.
 pub(super) fn fit_receipt(mut receipt: Value) -> Value {
-    let size = serde_json::to_vec(&receipt).map(|bytes| bytes.len()).unwrap_or(usize::MAX);
+    let size = cmux_tui_core::json_bytes::json_bytes(&receipt);
     if size > super::MAX_RESULT_BYTES {
         receipt.set("state", json!({"truncated": true, "hint": "call agents_snapshot"}));
     }

@@ -3,7 +3,7 @@
 //! Commands whose flags or programs can change their class live in
 //! [`crate::tools`], [`crate::net`] and [`crate::programs`].
 
-use crate::lex::{self, RedirectKind, Token, Word};
+use crate::lex::{self, RedirectKind, Token};
 use crate::{Classification, Classifier, CommandClass, Verdict, tools};
 
 use CommandClass::{FileRead, FileWrite, Machine, Network};
@@ -88,55 +88,73 @@ impl Classifier {
             return Classification::new(Machine, "unparsed");
         };
         let mut verdict = Verdict::default();
-        let mut words: Vec<Word> = Vec::new();
-        let mut redirects = Vec::new();
-        for token in tokens {
-            match token {
-                Token::Word(word) => words.push(word),
-                Token::Redirect { kind, op, target } => redirects.push((kind, op, target)),
-                Token::Separator | Token::Background => {
-                    self.simple(&words, &redirects, depth, &mut verdict);
-                    words.clear();
-                    redirects.clear();
-                    if matches!(token, Token::Background) {
-                        verdict.add(Machine, "&");
-                    }
+        let mut argv: Vec<&str> = Vec::with_capacity(8);
+        let mut seg_start = 0usize;
+        for (idx, token) in tokens.iter().enumerate() {
+            if matches!(token, Token::Separator | Token::Background) {
+                if let Some(seg) = tokens.get(seg_start..idx) {
+                    self.simple_segment(seg, depth, &mut argv, &mut verdict);
                 }
+                if matches!(token, Token::Background) {
+                    verdict.add(Machine, "&");
+                }
+                seg_start = idx.saturating_add(1);
             }
         }
-        self.simple(&words, &redirects, depth, &mut verdict);
+        if let Some(seg) = tokens.get(seg_start..) {
+            self.simple_segment(seg, depth, &mut argv, &mut verdict);
+        }
         verdict.finish()
     }
 
     /// One simple command: its words, its substitutions and its redirections.
-    fn simple(
+    fn simple_segment<'a>(
         &self,
-        words: &[Word],
-        redirects: &[(RedirectKind, &'static str, Word)],
+        segment: &'a [Token<'a>],
         depth: usize,
+        argv: &mut Vec<&'a str>,
         verdict: &mut Verdict,
     ) {
-        if !words.is_empty() {
-            let argv: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
-            verdict.merge(self.argv(&argv, depth));
+        if segment.is_empty() {
+            return;
         }
-        let targets = redirects.iter().map(|(_, _, target)| target);
-        for word in words.iter().chain(targets) {
-            for sub in &word.subs {
-                verdict.merge(self.classify_script(sub, depth.saturating_add(1)));
+        argv.clear();
+        for token in segment {
+            if let Token::Word(word) = token {
+                argv.push(word.text.as_ref());
             }
         }
-        for (kind, op, target) in redirects {
-            let writes = match kind {
-                RedirectKind::Write => true,
-                // `2>&1` copies a descriptor and `>&-` closes one.
-                RedirectKind::DupOrWrite => {
-                    target.text != "-" && !target.text.bytes().all(|b| b.is_ascii_digit())
+        if !argv.is_empty() {
+            verdict.merge(self.argv(argv, depth));
+        }
+        for token in segment {
+            if let Token::Word(word) = token {
+                for sub in &word.subs {
+                    verdict.merge(self.classify_script(sub.as_ref(), depth.saturating_add(1)));
                 }
-                RedirectKind::Read => false,
-            };
-            if writes && !is_sink(&target.text) {
-                verdict.add(FileWrite, *op);
+            }
+        }
+        for token in segment {
+            if let Token::Redirect { target, .. } = token {
+                for sub in &target.subs {
+                    verdict.merge(self.classify_script(sub.as_ref(), depth.saturating_add(1)));
+                }
+            }
+        }
+        for token in segment {
+            if let Token::Redirect { kind, op, target } = token {
+                let writes = match kind {
+                    RedirectKind::Write => true,
+                    // `2>&1` copies a descriptor and `>&-` closes one.
+                    RedirectKind::DupOrWrite => {
+                        target.text.as_ref() != "-"
+                            && !target.text.bytes().all(|b| b.is_ascii_digit())
+                    }
+                    RedirectKind::Read => false,
+                };
+                if writes && !is_sink(target.text.as_ref()) {
+                    verdict.add(FileWrite, *op);
+                }
             }
         }
     }

@@ -845,7 +845,7 @@ web_shared_paths() {
   return 0
 }
 merged_head_checks() {
-  local repo_dir tmp merged base_sha head_sha merged_tree status=0 output bun changed_path
+  local repo_dir tmp merged base_sha head_sha merged_tree status=0 output bun changed_path shallow_file deepen_flag mb_bases mb_count
   local swift_changed=0 web_changed=0
   local -a swift_file_args=()
   # The god-file checker supports repeatable --file arguments. Restrict the
@@ -892,6 +892,27 @@ merged_head_checks() {
   # full worktree here can block while Git lazily fetches unrelated history.
   # Compute the exact merged tree first, then archive only the trees checked
   # below. This preserves merge-conflict detection without the worktree stall.
+  # Deepen shallow clones until base_sha and head_sha share an unobstructed merge base before merge-tree,
+  # or git merge-tree aborts with "fatal: refusing to merge unrelated histories" on clean PRs.
+  if [ "$(git -C "$repo_dir" rev-parse --is-shallow-repository 2>/dev/null || echo false)" = true ]; then
+    shallow_file="$(git -C "$repo_dir" rev-parse --path-format=absolute --git-path shallow 2>/dev/null || true)"
+    for deepen_flag in --deepen=200 --deepen=1000 --unshallow; do
+      mb_bases="$(git -C "$repo_dir" merge-base --all "$base_sha" "$head_sha" 2>/dev/null || true)"
+      if [ -n "$mb_bases" ]; then
+        if [ -z "$shallow_file" ] || [ ! -s "$shallow_file" ]; then
+          break
+        fi
+        mb_count="$(printf '%s\n' "$mb_bases" | wc -l | tr -d ' ')"
+        if [ "$mb_count" -eq 1 ]; then
+          git -C "$repo_dir" rev-list "$base_sha" "$head_sha" --not "$mb_bases" 2>/dev/null | grep -qFxf "$shallow_file" || break
+        else
+          git -C "$repo_dir" rev-list "$base_sha" "$head_sha" 2>/dev/null | grep -qFxf "$shallow_file" || break
+        fi
+      fi
+      [ "$(git -C "$repo_dir" rev-parse --is-shallow-repository 2>/dev/null || echo false)" = true ] || break
+      git -C "$repo_dir" fetch --no-recurse-submodules --quiet --no-tags "$deepen_flag" origin         "+refs/heads/$base:refs/gh-merge-green/base" "+refs/pull/$num/head:refs/gh-merge-green/head" 2>/dev/null || true
+    done
+  fi
   if ! merged_tree=$(git -C "$repo_dir" merge-tree --write-tree "$base_sha" "$head_sha" 2>/dev/null); then
     refuse \
       "not merged: $ref does not merge cleanly into $base ($base_sha)" \

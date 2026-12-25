@@ -59,6 +59,30 @@ from state_wait import wait_until  # noqa: E402
 BUDGETS_FILE = os.path.join(HERE, "perf-budgets.json")
 BASELINE_DIR = os.path.join(HERE, "perf-budgets-baseline")
 REGRESSION = 0.10
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_pids_have_cpu(pids, proc="/proc"):
+    if not pids:
+        return True
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, str(int(pid)), "stat"), "rb") as fh:
+                raw = fh.read(512)
+        except OSError:
+            return False
+        rparen = raw.rfind(b")")
+        if rparen < 0:
+            return False
+        parts = raw[rparen + 1:].split()
+        if len(parts) < 13:
+            return False
+        try:
+            if int(parts[11]) + int(parts[12]) <= 0:
+                return False
+        except ValueError:
+            return False
+    return True
 
 BENCHES = ["new_surfaces", "panes", "tab_switch", "palette", "sidebar", "home", "acp", "idle", "anim"]
 # Benches that run only when --only names them: the default (all of BENCHES) is what stable-next's --gate step runs, and
@@ -199,9 +223,12 @@ def start_load(tier, scratch):
         dead = [a for p, a in zip(procs, argvs) if p.poll() is not None]
         if dead:
             raise SystemExit(f"a load worker exited at start: {dead[0]}")
-        times = subprocess.run(["ps", "-o", "time=", "-p", ",".join(map(str, spinners))],
-                               capture_output=True, text=True).stdout.split()
-        busy = len(times) == len(spinners) and all(any(c in t.replace("0", "") for c in "123456789") for t in times)
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN and os.path.isdir("/proc"):
+            busy = _linux_pids_have_cpu(spinners)
+        else:
+            times = subprocess.run(["ps", "-o", "time=", "-p", ",".join(map(str, spinners))],
+                                   capture_output=True, text=True, timeout=10).stdout.split()
+            busy = len(times) == len(spinners) and all(any(c in t.replace("0", "") for c in "123456789") for t in times)
         return busy and any(name.startswith("w") for name in os.listdir(scratch))
     wait_until(ramped, f"the {tier} load to ramp", timeout=30, interval=0.2)
     return procs

@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 public import AppKit
 
 /// One browser chrome per pane (#32909 step B, Chrome's model: one `BrowserView` and toolbar per window, the tab's
@@ -14,7 +15,9 @@ public final class BrowserPaneChrome {
         return chrome.tab.contentView
     }
 
-    public init() {}
+    private let makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
+
+    public init(makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)? = nil) { self.makePageInfoWebContent = makePageInfoWebContent }
 
     /// The pane's chrome, showing `tab` with its `state`: made with the pane's first browser tab, rebound for every later one.
     @discardableResult
@@ -24,6 +27,7 @@ public final class BrowserPaneChrome {
             return chrome
         }
         let chrome = BrowserChromeView(tab: tab, suggestionEngine: state.suggestionEngine ?? OmniboxSuggestionEngine())
+        chrome.makePageInfoWebContent = makePageInfoWebContent
         // Shortcuts route through the action registry (browser* actions).
         chrome.handlesDefaultShortcuts = false
         chrome.bind(tab, state: state)

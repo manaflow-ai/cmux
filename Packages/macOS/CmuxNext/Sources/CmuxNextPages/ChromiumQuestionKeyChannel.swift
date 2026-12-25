@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextSettings
 
 /// An immutable reply captured by the private CEF key-target channel. Only that channel can
 /// issue it. The native agent owner parses and validates `replyJSON`, then redeems this same

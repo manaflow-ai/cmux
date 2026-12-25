@@ -310,11 +310,11 @@ fn encode_after(
             let Some((kind, payload)) = tasks.get(i) else { break };
             let one = || -> Written {
                 let id = chunk_id(*kind, payload);
-                if store.has(&id) {
-                    return Ok((hex(&id), store.stored_len(&id)?, false));
+                if let Some(existing_len) = store.stored_len_if_present(&id)? {
+                    return Ok((hex(&id), existing_len, false));
                 }
                 let file = encode_chunk(*kind, payload, params.level)?;
-                store.put_stored(&id, &file)?;
+                store.put_stored_new(&id, &file)?;
                 Ok((hex(&id), file.len() as u64, true))
             };
             let r = one();

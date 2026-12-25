@@ -3,6 +3,7 @@ import type { ComposerAttachment } from "../attachments";
 import { appendAttachments } from "./attachmentIntakeModel";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { holdSwapReveal } from "../../../pages/shared/swapHandoff";
+import { sameJson } from "../sameJson";
 
 /// Where the host keeps each chat's unsent chips (AgentPaneDraftAttachments.swift), so reopening
 /// the chat, restoring it from the archive or relaunching after a crash brings them back with the
@@ -67,7 +68,14 @@ export function useKeptAttachments(
 ): boolean {
   const [readFor, setReadFor] = useState<string>();
   /// The chips' ids the host holds for the chat as last written, and which of them it has contents for.
-  const written = useRef<{ sessionId?: string; ids: string; stored: Set<string> }>({ ids: "", stored: new Set() });
+  const written = useRef<{
+    sessionId?: string;
+    chips?: readonly ComposerAttachment[];
+    refused?: boolean;
+    stored: Set<string>;
+  }>({
+    stored: new Set(),
+  });
   const pending = useRef<Pending | undefined>(undefined);
   /// The newest write: only its answer says what the host holds.
   const sequence = useRef(0);
@@ -100,7 +108,10 @@ export function useKeptAttachments(
       if (!shownChat || written.current.sessionId !== sessionId) return;
       written.current.stored = held;
       // A refused write holds nothing: the same chips coming back go again.
-      if (failed) written.current.ids = "\u0000refused";
+      if (failed) {
+        written.current.chips = undefined;
+        written.current.refused = true;
+      }
     };
     void store.write(sessionId, sent).then(
       (reply) => settle(new Set(Array.isArray(reply?.held) ? reply.held.filter((id) => typeof id === "string") : [])),
@@ -112,7 +123,7 @@ export function useKeptAttachments(
     // Only chips still here keep their "already sent": one sent, then put back, goes again in full.
     const had = written.current.sessionId === sessionId ? written.current.stored : new Set<string>();
     const stored = new Set(chips.filter((chip) => had.has(chip.id)).map((chip) => chip.id));
-    written.current = { sessionId, ids: signature(chips), stored };
+    written.current = { sessionId, chips, stored };
     const sent = chips.map((chip) => (chip.data && stored.has(chip.id) ? { ...chip, data: undefined } : chip));
     write(sessionId, chips, sent, true);
   };
@@ -144,12 +155,15 @@ export function useKeptAttachments(
       .then((kept) => {
         if (!current) return;
         const read = Array.isArray(kept) ? kept : [];
-        written.current = { sessionId, ids: signature(read), stored: new Set(read.map((chip) => chip.id)) };
+        written.current = { sessionId, chips: read, stored: new Set(read.map((chip) => chip.id)) };
         // This chat's last write was refused: what the page showed then comes back with it, and goes
         // again (the swap's hold resends a refused write) until the host keeps it.
         const unkept = refused.current.get(sessionId);
         const back = unkept ? [...read, ...unkept.filter((chip) => !read.some((k) => k.id === chip.id))] : read;
-        if (unkept) written.current.ids = "\u0000refused";
+        if (unkept) {
+          written.current.chips = undefined;
+          written.current.refused = true;
+        }
         const keep = keepHeld || !readOne.current;
         readOne.current = true;
         setAttachments((held) => {
@@ -169,12 +183,12 @@ export function useKeptAttachments(
     const chips = keptChips(attachments);
     // Back to what the host has (a chip pasted and sent or removed before it rested): a write still
     // resting would put back what is gone, so it is dropped.
-    if (written.current.sessionId === sessionId && written.current.ids === signature(chips)) {
+    if (written.current.sessionId === sessionId && sameChipSignature(written.current.chips, chips)) {
       if (pending.current) clearTimeout(pending.current.timer);
       pending.current = undefined;
       return;
     }
-    if (pending.current?.sessionId === sessionId && signature(pending.current.chips) === signature(chips)) return;
+    if (pending.current?.sessionId === sessionId && sameChipSignature(pending.current.chips, chips)) return;
     if (pending.current) clearTimeout(pending.current.timer);
     pending.current = {
       sessionId,
@@ -211,12 +225,12 @@ export function useKeptAttachments(
         const kept = written.current;
         const behind =
           kept.sessionId !== sessionId ||
-          kept.ids !== signature(chips) ||
+          !sameChipSignature(kept.chips, chips) ||
           chips.some((chip) => chip.data && !kept.stored.has(chip.id));
         if (!behind) return null;
         // The host refused the last write: it goes again now, once per ask, so a passing refusal
         // does not hold the update for good. (A host that keeps fewer bytes than shown holds it.)
-        if (kept.ids === "\u0000refused") sendNow.current(sessionId, chips);
+        if (kept.refused) sendNow.current(sessionId, chips);
         return "composer.attachments-unsaved";
       }),
     [],
@@ -258,5 +272,22 @@ export function useKeptAttachments(
 /// the chip appears (composer/attachmentSources.ts); and its paths, since a file's full-resolution
 /// original may finish uploading after the preview chip was already saved (SW-00). Only short
 /// metadata: image data and long pasted text still travel once, never on every render.
-const signature = (chips: readonly ComposerAttachment[]) =>
-  JSON.stringify(chips.map((chip) => [chip.id, chip.source ?? null, chip.path, chip.originalPath, chip.originalName]));
+function sameChipSignature(a: readonly ComposerAttachment[] | undefined, b: readonly ComposerAttachment[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  if (a === b) return true;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (left === right) continue;
+    if (
+      left.id !== right.id ||
+      left.path !== right.path ||
+      left.originalPath !== right.originalPath ||
+      left.originalName !== right.originalName ||
+      !sameJson(left.source ?? null, right.source ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}

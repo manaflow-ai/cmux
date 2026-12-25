@@ -37,7 +37,7 @@ impl Mux {
         op: &Value,
     ) -> anyhow::Result<StateCommit> {
         anyhow::ensure!(
-            serde_json::to_string(op)?.len() <= MAX_OP_BYTES,
+            crate::json_bytes::json_bytes(op) <= MAX_OP_BYTES,
             "bad request: op exceeds {MAX_OP_BYTES} bytes"
         );
         let parsed: Op = serde_json::from_value(op.clone())

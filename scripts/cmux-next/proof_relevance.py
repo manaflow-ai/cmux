@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import posixpath
 import re
 import struct
@@ -207,11 +208,24 @@ def discover_galleries(
         return []
 
     gallery_paths: list[str] = []
-    for gpath in sorted(src_root.rglob("*.gallery.ts*")):
-        if gpath.suffix not in (".ts", ".tsx"):
-            continue
-        rel = _norm(gpath.relative_to(repo_root).as_posix())
-        gallery_paths.append(rel)
+    stack: list[tuple[str, str]] = [(os.fspath(src_root), "webviews/src/")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in ("node_modules", ".git", "dist"):
+                                stack.append((entry.path, f"{rel_prefix}{name}/"))
+                        elif name.endswith((".gallery.ts", ".gallery.tsx")) and entry.is_file(follow_symlinks=True):
+                            gallery_paths.append(_norm(f"{rel_prefix}{name}"))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    gallery_paths.sort(key=lambda p: p.split("/"))
     if not gallery_paths:
         return []
 

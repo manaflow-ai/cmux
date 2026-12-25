@@ -35,16 +35,30 @@ def scan_dir(root):
 
 
 def sources(root):
-    root_prefix = root.rstrip(os.sep) + os.sep
-    prefix_len = len(root_prefix)
-    for base, dirs, files in os.walk(scan_dir(root)):
-        dirs[:] = [d for d in dirs if d not in ("node_modules", "generated")]
-        for name in files:
-            if not name.endswith(EXTENSIONS) or ".test." in name or name.endswith(".d.ts"):
-                continue
-            path = os.path.join(base, name)
-            rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
-            yield rel.replace(os.sep, "/"), path
+    top = scan_dir(root)
+    if not os.path.isdir(top):
+        return
+    init_rel = os.path.relpath(top, root).replace(os.sep, "/")
+    init_prefix = "" if init_rel == "." else f"{init_rel}/"
+    stack = [(top, init_prefix)]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in ("node_modules", "generated"):
+                                stack.append((entry.path, f"{rel_prefix}{name}/"))
+                            continue
+                    except OSError:
+                        continue
+                    if not name.endswith(EXTENSIONS) or ".test." in name or name.endswith(".d.ts"):
+                        continue
+                    yield f"{rel_prefix}{name}", entry.path
+        except OSError:
+            pass
 
 
 def count(text):

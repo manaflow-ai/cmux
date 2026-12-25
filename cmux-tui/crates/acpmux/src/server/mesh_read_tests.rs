@@ -304,7 +304,7 @@ async fn single_flight_concurrent_hub_reads_share_one_send() {
             method::MUX_INFO,
             &params,
         ));
-        assert!(futures::poll!(&mut caller).is_pending());
+        assert!(futures_util::poll!(&mut caller).is_pending());
         callers.push(caller);
     }
     assert_eq!(loopback.asks.load(std::sync::atomic::Ordering::SeqCst), 1);

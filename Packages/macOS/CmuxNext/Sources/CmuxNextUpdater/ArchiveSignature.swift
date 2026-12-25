@@ -74,7 +74,7 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
 
     /// Status-aware HTTPS fetch for `<dmg>.signature.json` distinguishing 404 (not published)
     /// from transport errors, 5xx responses, and non-200 status codes so callers can fail closed.
-    public nonisolated static func downloadSidecar(_ url: URL) async -> SidecarFetchResult {
+    @concurrent public nonisolated static func downloadSidecar(_ url: URL) async -> SidecarFetchResult {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         do {
@@ -105,7 +105,7 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
             return .failed(reason)
         case .data(let data):
             do {
-                return .found(try JSONDecoder().decode(ArchiveSignature.self, from: data))
+                return .found(try JSONCoders.decode(ArchiveSignature.self, from: data))
             } catch {
                 return .failed("invalid signature sidecar JSON: \(error.localizedDescription)")
             }
@@ -145,7 +145,7 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
     static func published(for archive: URL,
                           fetch: @Sendable (URL) async -> Data? = PulledBuildWatch.download) async -> ArchiveSignature? {
         guard let url = sidecar(for: archive), let data = await fetch(url) else { return nil }
-        return try? JSONDecoder().decode(ArchiveSignature.self, from: data)
+        return try? JSONCoders.decode(ArchiveSignature.self, from: data)
     }
 
     /// Nil when `file` holds the archive this signs under `publicKey` (`SUPublicEDKey`, raw base64)
