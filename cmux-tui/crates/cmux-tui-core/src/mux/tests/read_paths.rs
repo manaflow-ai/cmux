@@ -146,7 +146,11 @@ fn workspace_list_reads_only_workspace_tables() {
         listed = resource(&mux, "workspace.list", json!({"order": "session"}));
     });
 
-    assert_eq!(listed, expected, "workspace.list equals the snapshot's workspaces");
+    assert_eq!(
+        without_sidebar_fields(listed),
+        expected,
+        "workspace.list equals the snapshot's workspaces"
+    );
     let extra = NOT_A_WORKSPACE_TABLE
         .iter()
         .filter(|table| touched.read.contains(**table))
