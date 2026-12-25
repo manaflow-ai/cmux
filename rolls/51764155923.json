@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51764155923",
+  "recorded_at": "2026-12-25T09:50:13Z",
+  "reason": "cmux-tui 1304694d56fd changes the image's cmux-tui (pinned b08fde37c140)",
+  "dry_run": false,
+  "cmux_tui": "1304694d56fd2822b4a55cd2e93e23d41a82c0bd",
+  "fixes": [
+    {
+      "sha": "3ca6a3f7746a50c649fea2603a4e88e85cee06bb",
+      "mergedAt": "2026-12-25T09:08:39Z",
+      "subject": "SDK checks: the machine manifest tests run the script that writes it (#88833)"
+    },
+    {
+      "sha": "edd9ca6c52d7f0cd97093f100f969a5303cd15a0",
+      "mergedAt": "2026-12-25T09:08:21Z",
+      "subject": "test: idle_wakeups keeps the daemon's one-off timers out of its windows (#88783)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T09:50:13Z",
+    "snapshot_id": "sh-34e30d2d624349b0b49e7bb9babd1c9b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51764155923): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b096d70b607f65721778481b31d69c0119ed5763",
+    "image": "cloud-native-auto-1304694d-51764155923-1",
+    "revision": "ci-51764155923-1",
+    "at": "2026-12-25T09:50:13Z"
+  },
+  "rolled_back": false
+}
