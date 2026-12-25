@@ -256,3 +256,83 @@ fn read_picked_reads_place_segment_lines_from_cold_segment_and_stale_hot_path() 
         .expect("read_picked must fall back to cold segment for stale hot path");
     assert_eq!(from_stale, vec![keyed_record(5)]);
 }
+
+/// `kind_index::open_copy` must reject corrupted or truncated `SCHEMA_ZST` copies (bad seal,
+/// unpadded header, or chunk extents exceeding `file_len` such as a multi-GB `comp_len`) by
+/// returning `None` instead of allocating past EOF, and `scan_kinds_keyed` must fall back cleanly.
+#[test]
+fn open_copy_rejects_corrupt_or_truncated_zst_copy_and_falls_back_cleanly() {
+    let _reset = SettledReset;
+    let (_home, store) = chat_with_keyed_prompts(800);
+    store.scan_kinds(ID, &["user_message"], &mut |_| true).unwrap();
+    assert!(move_all(&store) >= 2, "expected sealed segments moved cold");
+
+    let (seg_idx, _cold_seg) =
+        store.segments(ID).unwrap().into_iter().next().expect("first segment present");
+    let copy_path = store.kind_index_path(ID, seg_idx);
+    let orig = std::fs::read(&copy_path).expect("cold copy exists");
+    let header_end = orig.iter().position(|b| *b == b'\n').expect("header newline");
+    assert_eq!(header_end + 1, kind_index::HEADER_WIDTH);
+    let orig_header: serde_json::Value = serde_json::from_slice(&orig[..header_end]).unwrap();
+    let lines_len = orig_header["linesLen"].as_u64().unwrap();
+    assert!(lines_len > 0);
+
+    // Helper to build a padded HEADER_WIDTH header line from a JSON object.
+    let pad_header = |val: &serde_json::Value| -> Vec<u8> {
+        let mut h = serde_json::to_vec(val).unwrap();
+        assert!(h.len() < kind_index::HEADER_WIDTH);
+        h.resize(kind_index::HEADER_WIDTH - 1, b' ');
+        h.push(b'\n');
+        h
+    };
+
+    // 1. Valid seal/kinds, but chunk table claims a 100 GiB compressed frame on a tiny file.
+    //    `table` is not in the header seal, so `Lines::open` MUST reject via `file_len`.
+    let huge_table = format!("[[{lines_len},107374182400]]").into_bytes();
+    let mut huge_header = orig_header.clone();
+    huge_header["table"] = serde_json::json!(huge_table.len() as u64);
+    let mut huge_bytes = pad_header(&huge_header);
+    huge_bytes.extend_from_slice(&huge_table);
+    std::fs::write(&copy_path, &huge_bytes).unwrap();
+    assert!(
+        kind_index::open_copy(&copy_path).is_none(),
+        "open_copy must reject a SCHEMA_ZST copy whose chunk comp_len exceeds file_len"
+    );
+
+    // 2. Truncated valid SCHEMA_ZST copy (missing final 4 bytes of compressed frame).
+    std::fs::write(&copy_path, &orig[..orig.len() - 4]).unwrap();
+    assert!(
+        kind_index::open_copy(&copy_path).is_none(),
+        "open_copy must reject a truncated SCHEMA_ZST copy"
+    );
+
+    // 3. Tampered header seal on otherwise valid SCHEMA_ZST copy.
+    let mut bad_seal_header = orig_header.clone();
+    bad_seal_header["seal"] = serde_json::json!(orig_header["seal"].as_u64().unwrap() ^ 1);
+    let mut bad_seal_bytes = pad_header(&bad_seal_header);
+    bad_seal_bytes.extend_from_slice(&orig[kind_index::HEADER_WIDTH..]);
+    std::fs::write(&copy_path, &bad_seal_bytes).unwrap();
+    assert!(
+        kind_index::open_copy(&copy_path).is_none(),
+        "open_copy must reject a copy with an invalid seal"
+    );
+
+    // 4. Unpadded short header line (`end + 1 < HEADER_WIDTH`) on SCHEMA_ZST.
+    let mut short_bytes = serde_json::to_vec(&orig_header).unwrap();
+    short_bytes.push(b'\n');
+    short_bytes.extend_from_slice(&orig[kind_index::HEADER_WIDTH..]);
+    std::fs::write(&copy_path, &short_bytes).unwrap();
+    assert!(
+        kind_index::open_copy(&copy_path).is_none(),
+        "open_copy must reject a SCHEMA_ZST copy whose header is not HEADER_WIDTH bytes"
+    );
+
+    // 5. End-to-end: restore original copy, cache SegmentHeads, then overwrite with the 100 GiB
+    //    corrupt SCHEMA_ZST copy and verify `scan_kinds_keyed` falls back cleanly to `keyed_whole`.
+    std::fs::write(&copy_path, &orig).unwrap();
+    SETTLED_FOR.with(|s| s.set(Some(std::time::Duration::ZERO)));
+    assert_eq!(scan_prompt_keyed(&store, "p-5"), vec![keyed_record(5)]);
+
+    std::fs::write(&copy_path, &huge_bytes).unwrap();
+    assert_eq!(scan_prompt_keyed(&store, "p-25"), vec![keyed_record(25)]);
+}
