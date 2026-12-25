@@ -248,6 +248,7 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     let client = ClientConnection::connect(
         group,
         ClientConnectionConfig /* struct-literal-ok: no Default; identity and auth have none */ {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
