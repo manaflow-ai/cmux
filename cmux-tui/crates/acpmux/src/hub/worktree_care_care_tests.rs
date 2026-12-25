@@ -88,7 +88,7 @@ fn care_each_removed_worktree_is_one_log_line_with_its_reason_idle_age_and_archi
 #[cfg(unix)]
 #[test]
 fn care_the_daemons_own_pass_keeps_a_worktree_made_by_hand() {
-    in_scratch_home(
+    in_own_scratch_home(
         "care_the_daemons_own_pass_keeps_a_worktree_made_by_hand",
         automatic_pass_in_scratch_home(),
     );
@@ -100,7 +100,7 @@ fn care_the_daemons_own_pass_keeps_a_worktree_made_by_hand() {
 #[cfg(unix)]
 #[test]
 fn care_the_daemons_own_pass_keeps_worktrees_made_by_hand_after_an_update() {
-    in_scratch_home(
+    in_own_scratch_home(
         "care_the_daemons_own_pass_keeps_worktrees_made_by_hand_after_an_update",
         automatic_pass_on_the_files_of_2_0_0(),
     );
@@ -110,7 +110,7 @@ fn care_the_daemons_own_pass_keeps_worktrees_made_by_hand_after_an_update() {
 /// every family but the worktrees off (they would act on this machine's `/tmp`, images and
 /// caches).
 #[cfg(unix)]
-fn in_scratch_home(name: &str, scenario: impl std::future::Future<Output = ()>) {
+fn in_own_scratch_home(name: &str, scenario: impl std::future::Future<Output = ()>) {
     const CHILD: &str = "ACPMUX_CARE_AUTOMATIC_TEST";
     if std::env::var_os(CHILD).is_some() {
         tokio::runtime::Runtime::new().unwrap().block_on(scenario);
