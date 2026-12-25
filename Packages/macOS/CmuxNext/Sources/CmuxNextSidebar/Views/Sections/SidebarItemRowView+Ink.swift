@@ -6,11 +6,15 @@ extension SidebarItemRowView {
     /// A `side` square whose drawn ink, not its square, sits in the icon column `column` and on the column's center line,
     /// on the device pixel grid: the ink centers in the rows' one optical glyph square (`SidebarOpticalGlyph`, #42431), so
     /// a wide glyph starts on the column's leading edge and a narrow one centers under it. Without measurable ink, the square itself takes the rule.
+    /// A favicon is a picture (`rowFaviconOptics`), centered on that square (Lawrence 2026-12-04), and so is an emoji: fitted
+    /// as a line glyph, a wide emoji ran up to 1.25 times past the square, its center 1.25 pt right of a dot's beside it.
     func inkColumnGlyphFrame(side: CGFloat, column: NSRect) -> NSRect {
         let scale = window?.backingScaleFactor ?? 2
+        var optics = info.favicon != nil ? SidebarStyle.rowFaviconOptics : SidebarStyle.rowGlyphOptics
+        if info.favicon == nil, info.emoji != nil { optics.fit = .picture }
         if let image = icon.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: glyphKey),
-           let frame = SidebarStyle.rowGlyphOptics.frame(imageSize: image.size, ink: ink, leading: column.minX,
-                                                         centerY: column.midY, flipped: isFlipped, scale: scale) {
+           let frame = optics.frame(imageSize: image.size, ink: ink, leading: column.minX + (SidebarStyle.rowGlyphOptics.target - optics.target) / 2,
+                                    centerY: column.midY, flipped: isFlipped, scale: scale) {
             return frame
         }
         let snap = { (value: CGFloat) in (value * scale).rounded() / scale }

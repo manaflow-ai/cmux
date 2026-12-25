@@ -16,10 +16,32 @@ nonisolated struct SidebarOpticalGlyph: Equatable, Sendable {
     var target: CGFloat
     /// The raster box used to prepare tab-sized favicon images before fitting their measured ink.
     var box: CGFloat?
+    /// How the ink fills `target`: by its height (a line glyph) or inside the square (a picture).
+    var fit: Fit
 
-    init(target: CGFloat, box: CGFloat? = nil) {
+    /// How an ink fills the `target` square.
+    enum Fit: Sendable {
+        /// A line glyph (Home's house, a pin, a symbol): its height fills the square, and a wide ink may run up to
+        /// ``SidebarOpticalGlyph/maxAspect`` past it (``SidebarOpticalGlyph/fittedExtent(_:)``).
+        case glyph
+        /// A picture (a page's favicon, a cmux page's own icon): its larger side fills the square and nothing runs past
+        /// it, as a tab draws its favicon in its icon box. Lawrence 2026-12-04 1:12 AM ("browser tab logo thing here does
+        /// not look good"): Gmail's M, fitted as a glyph, drew 19.5 pt wide past its 16.5 pt column, 2 pt from its title.
+        case picture
+    }
+
+    init(target: CGFloat, box: CGFloat? = nil, fit: Fit = .glyph) {
         self.target = target
         self.box = box
+        self.fit = fit
+    }
+
+    /// The ink side this fit holds to `target`.
+    func extent(of ink: CGSize) -> CGFloat {
+        switch fit {
+        case .glyph: Self.fittedExtent(ink)
+        case .picture: max(ink.width, ink.height)
+        }
     }
 
     /// The image frame that draws an image of `imageSize` points, whose ink is `ink` in its own coordinates, at the
@@ -28,13 +50,13 @@ nonisolated struct SidebarOpticalGlyph: Equatable, Sendable {
     /// pixels, and the size too, so a bitmap draws crisp (an off-grid size resamples every pixel). Nil for an empty
     /// image or ink.
     func frame(imageSize: CGSize, ink: CGRect, leading: CGFloat, centerY: CGFloat, flipped: Bool, scale: CGFloat) -> CGRect? {
-        let extent = Self.fittedExtent(ink.size)
+        let extent = extent(of: ink.size)
         guard imageSize.width > 0, imageSize.height > 0, extent > 0, target > 0 else { return nil }
         let snap = { (value: CGFloat) in (value * max(1, scale)).rounded() / max(1, scale) }
         // The scale that puts the image's width on the pixel grid, nearest the one that sizes the ink to `target`.
         let k = max(1 / max(1, scale), snap(imageSize.width * target / extent)) / imageSize.width
         // A narrow ink centers in the square; a wide one (Home's house, fitted by its height) starts on `leading` and runs
-        // past the square's trailing edge only, so every left edge shares the one line.
+        // past the square's trailing edge only, so every left edge shares the one line. A picture never runs past it.
         let x = leading + max(0, target - ink.width * k) / 2 - ink.minX * k
         let y = flipped ? centerY - ink.midY * k : centerY - (imageSize.height - ink.midY) * k
         return CGRect(x: snap(x), y: snap(y), width: snap(imageSize.width * k), height: snap(imageSize.height * k))
