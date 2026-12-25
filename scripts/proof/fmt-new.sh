@@ -18,6 +18,6 @@ for it_main in crates/*/tests/it/main.rs; do
   crate="${it_main%/tests/it/main.rs}"
   pkg="$(awk '/^\[/{p=($0=="[package]")} p&&/^name *=/{gsub(/^name *= *"|".*$/,"");print;exit}' "$crate/Cargo.toml")"
   [[ -n "$pkg" ]] || { echo "cmux-tui-fmt: no [package] name in $crate/Cargo.toml" >&2; exit 1; }
-  grep -qxF -- "$pkg" <<<"$members" || continue
+  case $'\n'"$members"$'\n' in *$'\n'"$pkg"$'\n'*) ;; *) continue ;; esac
   cargo fmt -p "$pkg" "$@" -- "$crate"/tests/*.rs
 done
