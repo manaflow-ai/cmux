@@ -141,7 +141,7 @@ fn the_backend_a_dev_build_asks_for_reaches_the_api_through_the_daemon() {
         (Auth::Worker, "vm.networks", json!({})),
         (Auth::Owner, "vm.agent_key_create", json!({"body": {"name": "k"}})),
     ] {
-        for backend in [Some("v3"), Some("v1"), None] {
+        for backend in [Some("v1"), None] {
             let mut request = request(&origin, auth, call, args.clone());
             request.team = Some("team_1".to_owned());
             request.cloud_backend = backend.map(str::to_owned);
@@ -149,6 +149,13 @@ fn the_backend_a_dev_build_asks_for_reaches_the_api_through_the_daemon() {
             let sent = seen.lock().unwrap().last().cloned().unwrap();
             assert_eq!(sent.header("x-cmux-cloud-backend").as_deref(), backend, "{call}: {sent:?}");
         }
+        // Cloud v3 has no route for these: the person is told, and no backend gets the call.
+        let before = seen.lock().unwrap().len();
+        let mut request = request(&origin, auth, call, args);
+        request.cloud_backend = Some("v3".to_owned());
+        let refused = go(&request, &[]).unwrap_err().to_string();
+        assert!(refused.contains("not available on Cloud v3 yet"), "{call}: {refused}");
+        assert_eq!(seen.lock().unwrap().len(), before, "{call}");
     }
 }
 

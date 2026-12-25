@@ -5,6 +5,7 @@ import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import { type BringBackResult, type MoveChat, type MoveStep, type MoveToCloudResult, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, readyForMove, registerChat, setPolicy, whereabouts } from "../../../packages/client/src/move.ts";
+import { EXIT, OpError } from "../../../packages/client/src/ops.ts";
 import type { LocalChats } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
@@ -74,6 +75,39 @@ export class MoveRegistry {
   /** By the chat's id, its thread, its local chat or the bridge chat that shows it. */
   find(id: string): MoveEntry | undefined {
     return this.all().find((e) => e.chatId === id || e.threadId === id || e.local === id || e.session === id || e.shown === id);
+  }
+  /**
+   * The Cloud thread a message for `id` goes to: the thread a moved chat is on now, else `id` itself (a thread, or a
+   * chat that started in Cloud). Unlike `find`, a record it cannot read is an error: read as "never moved", the
+   * message would go to another chat or nowhere.
+   */
+  threadOf(id: string): string {
+    if (id.startsWith("th_")) return id;
+    const unreadable = (what: string) =>
+      new OpError("chat.move_unreadable", `nothing was sent: ${what} in ${this.path}, so where this chat is now is not known; name its thread (th_…), or move the chat again`, EXIT.failed);
+    let text: string;
+    try {
+      text = readFileSync(this.path, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return id;
+      throw unreadable("the list of moved chats cannot be read");
+    }
+    let chats: unknown;
+    try {
+      chats = (JSON.parse(text) as Partial<RegistryFile> | null)?.chats;
+    } catch {}
+    if (!chats || typeof chats !== "object") throw unreadable("the list of moved chats is damaged");
+    const entries = Object.values(chats) as (Partial<MoveEntry> | null)[];
+    const whole = (e: Partial<MoveEntry> | null) => !!e && typeof e.chatId === "string" && (e.place === "local" || (e.place === "cloud" && typeof e.threadId === "string" && e.threadId !== ""));
+    const mine = entries.filter((e) => e && [e.chatId, e.local, e.session, e.shown].includes(id));
+    // A damaged entry may be this chat's, whatever ids are left in it.
+    if (mine.length ? !mine.every(whole) : !entries.every(whole)) throw unreadable("the entry of a moved chat is damaged");
+    if (!mine.length) return id;
+    if (mine.some((e) => e!.place === "local"))
+      throw new OpError("chat.not_in_cloud", "nothing was sent: this chat is on this computer, not in Cloud", EXIT.failed);
+    const threads = new Set(mine.map((e) => e!.threadId!));
+    if (threads.size > 1) throw new OpError("chat.ambiguous", `nothing was sent: ${id} is ${threads.size} chats in Cloud; name one by its thread: ${[...threads].join(", ")}`, EXIT.usage);
+    return [...threads][0]!;
   }
   put(e: MoveEntry): MoveEntry {
     const f = this.read();
