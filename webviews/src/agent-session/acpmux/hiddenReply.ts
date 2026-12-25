@@ -20,7 +20,7 @@ import { sameButRows } from "./liveToolOutput";
 import { streamingRowBlocked, textOnlyRow } from "./streamingRow";
 import { experimentArm } from "../../experiments/experiment";
 import { backgroundTurnLook, backgroundTurnsInline } from "./conversation/backgroundTurnLook.experiment";
-import { isQuietReply } from "./conversation/backgroundTurns";
+import { BACKGROUND_TURN, isQuietReply } from "./conversation/backgroundTurns";
 import { isVisiblyEmptyMessage } from "./conversation/visibleMessage";
 
 /// The rows the pane went around, by id: where the newest snapshot held each and its text there.
@@ -28,6 +28,32 @@ const ahead = new Map<string, { readonly index: number; readonly text: string }>
 /// The ids of the rows the transcript last drew, from its prompt-free end (`drewHiddenRows`).
 let drawnTail: ReadonlySet<string> | undefined;
 let flush: (() => void) | undefined;
+/// Cached quiet-check prefix for sibling replies in the same background turn on the current
+/// `drawn.rows` snapshot so streaming chunks stay O(1) without rescanning earlier rows.
+let siblingTextCache:
+  | { readonly rows: readonly AcpmuxRow[]; readonly bg: string; readonly rowId: string; readonly text: string }
+  | undefined;
+
+function priorBackgroundReplyText(rows: readonly AcpmuxRow[], at: number, bg: string, rowId: string): string {
+  if (
+    siblingTextCache &&
+    siblingTextCache.rows === rows &&
+    siblingTextCache.bg === bg &&
+    siblingTextCache.rowId === rowId
+  ) {
+    return siblingTextCache.text;
+  }
+  let text = "";
+  for (let index = at - 1; index >= 0; index -= 1) {
+    const r = rows[index]!;
+    if (r.kind === "user" || (r.kind === BACKGROUND_TURN && r.background?.id === bg)) break;
+    if (r.inBackground === bg && r.kind === "assistant" && !isVisiblyEmptyMessage(r)) {
+      text = (r.text ?? "") + text;
+    }
+  }
+  siblingTextCache = { rows, bg, rowId, text };
+  return text;
+}
 
 export const hiddenReply = {
   /// The pane kept its snapshot for `next.rows[index]`.
@@ -56,6 +82,7 @@ export const hiddenReply = {
   reset(): void {
     ahead.clear();
     drawnTail = undefined;
+    siblingTextCache = undefined;
     flush = undefined;
   },
 };
@@ -88,15 +115,8 @@ export function hiddenReplyOnly(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): nu
   const before = drawn.rows[at]!;
   if (before.inBackground === undefined || isVisiblyEmptyMessage(before) || drawnTail.has(before.id)) return -1;
   if (backgroundTurnsInline(experimentArm(backgroundTurnLook))) {
-    let joined = "";
-    for (let index = at; index >= 0; index -= 1) {
-      const r = next.rows[index]!;
-      if (r.kind === "user") break;
-      if (r.inBackground === before.inBackground && r.kind === "assistant" && !isVisiblyEmptyMessage(r)) {
-        joined = (r.text ?? "") + joined;
-      }
-    }
-    if (!isQuietReply(joined)) return -1;
+    const prior = priorBackgroundReplyText(drawn.rows, at, before.inBackground, before.id);
+    if (!isQuietReply(prior + (next.rows[at]!.text ?? ""))) return -1;
   }
   for (let index = next.rows.length - 1; index > at; index -= 1) if (next.rows[index]!.kind === "user") return -1;
   return at;

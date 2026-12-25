@@ -130,7 +130,7 @@ async fn antigravity_reactive_updates_do_not_open_an_unbounded_background_turn()
     });
     hub.background_turn_update(&session, &reply);
     assert!(hub.background_message(&session, &reply));
-    hub.end_trigger_background(&session, "completed");
+    hub.end_trigger_background(&session, "trig-1");
     let ended = marks(&hub, &session, seq2);
     assert_eq!(ended.len(), 2);
     assert_eq!(ended[0]["state"], "started");
