@@ -621,6 +621,7 @@ pub(crate) mod workflow_index;
 mod workflow_runs;
 mod workspace_roster;
 pub(crate) mod worktree_care;
+pub(crate) use worktree_care::scratch::{device_chat_name, is_device_chat_name};
 mod wrap_up_offer;
 mod xai;
 

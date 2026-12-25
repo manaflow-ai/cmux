@@ -1,5 +1,21 @@
 use super::*;
 
+/// A chat a paired device starts on a Cloud machine with no folder lasts across a reboot, in a
+/// folder of its own: never the name it asked for, which could be another chat's.
+#[test]
+fn a_device_chat_on_a_cloud_machine_gets_a_fresh_durable_folder() {
+    let of = |cloud_peer, cloud_vm| peer_folder("chat-1".into(), cloud_peer, cloud_vm);
+    let (PeerFolder::Chats(a), PeerFolder::Chats(b)) = (of(false, true), of(false, true)) else {
+        panic!("a device chat on a Cloud machine left ~/chats");
+    };
+    assert!(crate::hub::is_device_chat_name(&a), "{a}");
+    assert_ne!(a, b);
+    // A Cloud peer keeps its name, and any other machine its temporary folder.
+    assert_eq!(of(true, true), PeerFolder::Chats("chat-1".into()));
+    assert_eq!(peer_folder("7".into(), true, true), PeerFolder::Chats("peer-7".into()));
+    assert_eq!(of(false, false), PeerFolder::Temp("chat-1".into()));
+}
+
 #[test]
 fn cloud_peer_uses_a_durable_chat_folder() {
     let home = std::env::temp_dir().join(format!("cmux-cloud-peer-{}", std::process::id()));

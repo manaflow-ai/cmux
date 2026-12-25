@@ -1418,9 +1418,37 @@ fn folder_refused(field: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": CWD_MISSING, "field": field}))
 }
 
-/// The folder a proven peer's `session/new` with no `cwd` runs in. Cloud peers
-/// get the same durable per-chat location as the daemon start path,
-/// `~/chats/<id>`; other peers retain the owner-only temporary scratch root.
+/// Where a proven peer's chat with no folder runs.
+#[derive(Debug, PartialEq, Eq)]
+enum PeerFolder {
+    /// `~/chats/<name>`, which lasts across reboots.
+    Chats(String),
+    /// `<peer scratch root>/<name>` in the temporary folder.
+    Temp(String),
+}
+
+/// The folder for a chat `name`: a Cloud peer (`vm_boundary::asked`) keeps its own name below
+/// `~/chats`; any other peer of a Cloud machine (a paired device, held in the sandbox) gets a
+/// fresh name there (`scratch::device_chat_name`), never the one it asked for, so it can never
+/// name, and write in, the folder of a chat that runs with full access. On any other machine it
+/// stays in the temporary folder.
+fn peer_folder(name: String, cloud_peer: bool, cloud_vm: bool) -> PeerFolder {
+    if cloud_peer {
+        // Daemon starts use numeric surface ids. Keep a peer's numeric session
+        // name in its own namespace so the two paths cannot share a chat.
+        let numeric = name.parse::<u64>().is_ok();
+        PeerFolder::Chats(if numeric { format!("peer-{name}") } else { name })
+    } else if cloud_vm {
+        PeerFolder::Chats(crate::hub::device_chat_name())
+    } else {
+        PeerFolder::Temp(name)
+    }
+}
+
+/// The folder a proven peer's `session/new` with no `cwd` runs in (`peer_folder`). On a Cloud
+/// machine it is a durable per-chat location, `~/chats/<id>`: the temporary folder does not
+/// outlive a reboot, and a chat a device started there could not go on after one. Peers of other
+/// machines retain the owner-only temporary scratch root.
 async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcError> {
     let name = params
         .pointer("/_meta/acpmux/name")
@@ -1429,24 +1457,16 @@ async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcErr
         .map(scratch_name)
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| format!("session-{}", uuid::Uuid::now_v7().simple()));
-    let dir = if cloud_peer {
-        // Daemon starts use numeric surface ids. Keep a peer's numeric session
-        // name in its own namespace so the two paths cannot share a chat.
-        let folder_name = name
-            .parse::<u64>()
-            .ok()
-            .map(|_| format!("peer-{name}"))
-            .unwrap_or_else(|| name.clone());
-        cloud_chat_folder(&folder_name).await?
-    } else {
-        peer_scratch_root()?.join(name)
+    let (dir, temp) = match peer_folder(name, cloud_peer, crate::cloud_host::is_cloud_vm()) {
+        PeerFolder::Chats(name) => (cloud_chat_folder(&name).await?, false),
+        PeerFolder::Temp(name) => (peer_scratch_root()?.join(name), true),
     };
     let failed = |why: String| {
         RpcError::invalid_params(format!("the peer's scratch folder could not be made: {why}"))
     };
     // `cloud_chat_folder` creates the stable directory itself and retries
     // must reuse it. The legacy peer scratch path remains fresh per name.
-    if !cloud_peer {
+    if temp {
         let dir = dir.clone();
         let made = tokio::task::spawn_blocking(move || {
             crate::home_fs::create_dir_all(&dir, 0o700)?;

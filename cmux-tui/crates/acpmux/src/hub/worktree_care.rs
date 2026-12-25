@@ -520,13 +520,14 @@ impl Hub {
     /// file or directory`.
     async fn folder_ready(&self, session: &Arc<Session>) -> Result<(), RpcError> {
         let meta = session.meta();
-        // A proven peer's scratch folder in the temp dir, gone with it (a reboot): made again,
-        // so a restart's continuation of its cut turn runs (`worktree_care/scratch.rs`).
+        // The folder acpmux made for a peer's chat that named none, gone with the temp dir (a
+        // reboot): made again, so its next turn, or a restart's continuation of a cut one, runs
+        // (`worktree_care/scratch.rs`). A chat a paired device started (`remote_origin`) too: only
+        // the exact shape acpmux made is made, empty and owner-only, so the client names nothing.
         #[cfg(unix)]
-        if meta.worktree.is_none() && !meta.remote_origin {
+        if meta.worktree.is_none() {
             let cwd = meta.cwd.clone();
-            let made =
-                tokio::task::spawn_blocking(move || scratch::revive_peer_scratch(&cwd)).await;
+            let made = tokio::task::spawn_blocking(move || scratch::revive_peer_folder(&cwd)).await;
             match made {
                 Ok(Ok(true)) => {
                     gone::forget(&meta.cwd);
