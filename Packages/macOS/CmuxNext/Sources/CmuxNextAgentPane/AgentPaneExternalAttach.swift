@@ -1,7 +1,6 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextWakeups
-public import CmuxNextControl
 public import CmuxNextSettings
 public import Foundation
 import os
@@ -215,13 +214,6 @@ public final class AgentPaneExternalAttach {
 
     public nonisolated static let noComposer: JSONValue = .object(["session": .null, "attachments": .array([]), "text": .string("")])
 
-    /// The control method (`cmux app call chat.composer.get '{}'`), for tests and probes. `focused`:
-    /// the window's focused agent chat.
-    public func controlMethods(focused: @escaping @MainActor () -> AgentPaneView?) -> [ControlMethod] {
-        [.async("chat.composer.get") { [weak self] _ in
-            await self?.composerState(focused: focused()) ?? Self.noComposer
-        }]
-    }
 }
 
 extension AgentPaneDroppedPaths {

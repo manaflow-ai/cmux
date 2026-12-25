@@ -142,6 +142,11 @@ export function useTimelineWindow(
   const snapshot = useSyncExternalStore(metrics.subscribe, metrics.getSnapshot);
   const scroller = useRef<HTMLDivElement | null>(null);
   const { starts, total } = useMemo(() => layout(rows, snapshot.heights), [rows, snapshot.heights]);
+  const rowIndexByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) map.set(rows[i]!.key, i);
+    return map;
+  }, [rows]);
   const from = snapshot.scrollTop - OVERSCAN_PX;
   const to = snapshot.scrollTop + snapshot.viewport + OVERSCAN_PX;
   useEffect(() => () => metrics.dispose(), [metrics]);
@@ -198,7 +203,7 @@ export function useTimelineWindow(
       // The new rows re-render from estimates and re-measure; this effect runs again after that.
       if (!first) metrics.reset();
     }
-    const focusIndex = focus && focus !== state.focused ? rows.findIndex((row) => row.key === focus) : -1;
+    const focusIndex = focus && focus !== state.focused ? (rowIndexByKey.get(focus) ?? -1) : -1;
     if (focusIndex >= 0) {
       // Once per focus: the row's middle at the viewport's middle; then the anchor keeps it there.
       state.focused = focus;
@@ -208,7 +213,7 @@ export function useTimelineWindow(
     } else if (state.atBottom) {
       element.scrollTop = element.scrollHeight;
     } else if (state.anchor) {
-      const index = rows.findIndex((row) => row.key === state.anchor!.key);
+      const index = rowIndexByKey.get(state.anchor.key) ?? -1;
       if (index >= 0) {
         const wanted = starts[index]! + state.anchor.offset;
         if (Math.abs(element.scrollTop - wanted) >= 1) element.scrollTop = wanted;
@@ -217,7 +222,7 @@ export function useTimelineWindow(
     state.anchor = anchorFor(element);
     // Sync, before paint: the window renders the rows at the new position in the same frame.
     metrics.readScroll(element, true);
-  }, [rows, conversation, focus, starts, total, metrics, anchorFor]);
+  }, [rows, rowIndexByKey, conversation, focus, starts, total, metrics, anchorFor]);
 
   return {
     items,
