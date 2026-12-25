@@ -80,9 +80,11 @@ struct BrowserUIQuirksWave2Tests {
 
     // MARK: - Fix 2A: Browser toolbar GlassMenu focus restoration
 
-    @Test func toolbarGlassMenuDoesNotStealFocusOnOutsideClickOrLostKeysButRestoresOnEscapeAndToggle() {
+    @Test(.enabled(if: !NSScreen.screens.isEmpty)) func toolbarGlassMenuDoesNotStealFocusOnOutsideClickOrLostKeysButRestoresOnEscapeAndToggle() {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 640, height: 420), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
         defer { window.closeAfterTest() }
         let toolbar = BrowserToolbarButtonsView()
         let pageView = FocusableView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
@@ -134,9 +136,11 @@ struct BrowserUIQuirksWave2Tests {
 
     // MARK: - Fix 2B: PageInfoController focus restoration
 
-    @Test func pageInfoBubbleOnlyRestoresFocusOnEscapeToggleCloseOrReloadNeverOnOutsideClickLostKeysOrTabSwitch() {
+    @Test(.enabled(if: !NSScreen.screens.isEmpty)) func pageInfoBubbleOnlyRestoresFocusOnEscapeToggleCloseOrReloadNeverOnOutsideClickLostKeysOrTabSwitch() {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 640, height: 420), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
         defer { window.closeAfterTest() }
         let tab = FindSpyTab()
         tab.state.url = URL(string: "https://example.com")
@@ -310,6 +314,8 @@ struct BrowserUIQuirksWave2Tests {
     @Test func verificationSuggestionOnlyOwnsKeysTargetedAtThisTabsPage() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 640, height: 420), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
         defer { window.closeAfterTest() }
         let tab = FindSpyTab()
         let omnibar = FocusableView(frame: NSRect(x: 0, y: 380, width: 400, height: 32))
@@ -335,7 +341,9 @@ struct BrowserUIQuirksWave2Tests {
         // Child NSPanel (e.g. Command Palette / GlassMenu / PageInfo) -> NEVER owned!
         let palettePanel = NSPanel(contentRect: NSRect(x: 140, y: 140, width: 320, height: 220),
                                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        palettePanel.isReleasedWhenClosed = false
         window.addChildWindow(palettePanel, ordered: .above)
+        palettePanel.orderFrontRegardless()
         defer {
             window.removeChildWindow(palettePanel)
             palettePanel.closeAfterTest()

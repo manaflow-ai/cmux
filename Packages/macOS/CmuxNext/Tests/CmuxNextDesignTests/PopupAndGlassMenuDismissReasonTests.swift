@@ -24,10 +24,12 @@ struct PopupAndGlassMenuDismissReasonTests {
         #expect(!GlassMenuCloseReason.window.restoresPriorFocus)
     }
 
-    @Test func nativePopupHostRecordsDistinctDismissReasonsAndAppDeactivation() {
+    @Test(.enabled(if: !NSScreen.screens.isEmpty)) func nativePopupHostRecordsDistinctDismissReasonsAndAppDeactivation() {
         _ = NSApplication.shared
         let frame = NSRect(x: 100, y: 100, width: 420, height: 320)
         let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
         defer { window.closeAfterTest() }
         let center = NotificationCenter()
         let panel = NativePopupPanel(identifier: "test.popup")
@@ -59,10 +61,12 @@ struct PopupAndGlassMenuDismissReasonTests {
         #expect(reasons == [.escape, .outsideClick, .lostKeys, .window])
     }
 
-    @Test func glassMenuReportsCloseReasonForProgrammaticPickAndHostDismissals() throws {
+    @Test(.enabled(if: !NSScreen.screens.isEmpty)) func glassMenuReportsCloseReasonForProgrammaticPickAndHostDismissals() throws {
         _ = NSApplication.shared
         let frame = NSRect(x: 100, y: 100, width: 420, height: 320)
         let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
         let anchor = NSView(frame: NSRect(x: 20, y: 20, width: 28, height: 28))
         window.contentView?.addSubview(anchor)
         defer { window.closeAfterTest() }
