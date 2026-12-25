@@ -36,7 +36,7 @@ import Testing
     /// The omnibar's radius before the one-radius rule (a fixed 8 pt bar, Helium's tab corner).
     static let omnibarRadius: CGFloat = 8
 
-    /// Unset, in every density, the one corner radius is the omnibar's, and the omnibar draws it.
+    /// Unset, in every density, the one corner radius is the scaled 8 pt, and the omnibar draws 8 on 28 at its own height.
     @Test(arguments: DensityPreset.allCases)
     func theDefaultRadiusIsTheOmnibars(density: DensityPreset) {
         defer { reset() }
@@ -46,9 +46,11 @@ import Testing
         #expect(Metrics.cornerRadius == corner, "\(density): the default radius is \(Metrics.cornerRadius) pt")
         // Lawrence 2026-11-11, "same roundness as chrome": the bar takes the tab's radius, or at a browser density Helium's
         // 8 on 28 on its own bar, the same roundness at every density (Lucas 2026-11-14).
-        #expect(OmnibarStyle.barCornerRadius == corner,
-                "\(density): the omnibar is \(OmnibarStyle.barCornerRadius) pt, want \(corner) pt")
-        #expect(OmnibarGlassLook.standard.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight) == corner)
+        // Lucas 2026-11-17: the 28 pt bar has 8 pt corners, so the bar's radius follows its own height, not the default's.
+        let bar = OmnibarStyle.barHeight * 8 / 28
+        #expect(abs(OmnibarStyle.barCornerRadius - bar) <= 0.5,
+                "\(density): the omnibar is \(OmnibarStyle.barCornerRadius) pt on a \(OmnibarStyle.barHeight) pt bar, want \(bar) pt")
+        #expect(OmnibarGlassLook.standard.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight) == OmnibarStyle.barCornerRadius)
     }
 
     /// A set radius moves the omnibar with it.
