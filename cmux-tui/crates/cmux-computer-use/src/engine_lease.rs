@@ -47,7 +47,7 @@ impl Engine {
                 &ctx.session,
                 &ctx.label,
                 Duration::from_millis(wait),
-                || self.stops.is_stopped(&ctx.session),
+                || crate::stop::ended().is_some(),
             )
         };
         if let Claim::Held { label, idle } = claim {
@@ -84,7 +84,11 @@ impl Engine {
     /// lease left behind kept every other agent out for [`leases::IDLE`].
     pub fn revoke_sessions(&self) {
         crate::stop::zoe_sink("REVOKE");
+        // First the calls that run: none sends another event into a window that is free again.
+        self.stops.revoke_all();
         self.sessions.revoke_all(None);
+        // Again for a call that began in between and was let through on a grant that is gone now.
+        self.stops.revoke_all();
         self.cursor.end_where(|_| true);
         lock(&self.seen).clear();
         lock(&self.last_display).clear();
