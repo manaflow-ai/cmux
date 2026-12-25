@@ -102,6 +102,7 @@ export function MarkdownPage({
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [readingOpen, setReadingOpen] = useState(false);
   const readingAnchor = useRef<HTMLSpanElement | null>(null);
+  const fileSlotRef = useRef<HTMLDivElement | null>(null);
   const { t } = strings;
   // A lost link or a read that failed is read again on its own (Leo, 2026-11-22: a "try again" is a
   // vacuous decision), and at once when the link is back (`linkChanged`). A launch or a daemon restart
@@ -195,11 +196,12 @@ export function MarkdownPage({
               </ToolbarButton>
             </ToolbarGroup>
           ) : null}
-          <div className="md-file-slot">
+          <div ref={fileSlotRef} className="md-file-slot">
             {canRename && shownFileLabel ? (
               <InlineFileRename
                 name={shownFileLabel}
                 label={t(L.renameFile)}
+                slotRef={fileSlotRef}
                 onRename={(nextName) => store.rename(nextName)}
               />
             ) : (
@@ -308,19 +310,35 @@ export function MarkdownPage({
 function InlineFileRename({
   name,
   label,
+  slotRef,
   onRename,
 }: {
   name: string;
   label: string;
+  slotRef: { current: HTMLElement | null };
   onRename(nextName: string): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [prevName, setPrevName] = useState(name);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const generationRef = useRef(0);
+  const restoreButtonFocusRef = useRef(false);
+  const refocusInputRef = useRef(false);
+
+  // If the file changes while the inline rename input is open, drop the stale edit cleanly.
+  if (prevName !== name) {
+    setPrevName(name);
+    if (editing) setEditing(false);
+    setDraft(name);
+    setError(null);
+    setBusy(false);
+  }
 
   useEffect(() => {
+    generationRef.current += 1;
     if (!editing) {
       setDraft(name);
       setError(null);
@@ -335,35 +353,61 @@ function InlineFileRename({
     input.setSelectionRange(0, dot > 0 ? dot : name.length);
   }, [editing, name]);
 
-  const commit = async () => {
+  // Focus the input only after React re-enables it (`disabled={busy}` -> false); calling `.focus()`
+  // synchronously after `setBusy(false)` runs against a still-disabled input and drops focus to body.
+  useEffect(() => {
+    if (!editing || busy || !refocusInputRef.current) return;
+    refocusInputRef.current = false;
+    inputRef.current?.focus();
+  }, [editing, busy, error]);
+
+  useEffect(() => {
+    if (editing || !restoreButtonFocusRef.current) return;
+    restoreButtonFocusRef.current = false;
+    slotRef.current?.querySelector<HTMLButtonElement>(".md-file-button")?.focus();
+  }, [editing, slotRef]);
+
+  const cancelEdit = (restoreFocus: boolean) => {
+    generationRef.current += 1;
+    refocusInputRef.current = false;
+    restoreButtonFocusRef.current = restoreFocus;
+    setBusy(false);
+    setEditing(false);
+    setDraft(name);
+    setError(null);
+  };
+
+  const commit = async (restoreFocus: boolean) => {
     if (busy) return;
     const trimmed = draft.trim();
     if (!trimmed || trimmed === name) {
-      setEditing(false);
-      setError(null);
+      cancelEdit(restoreFocus);
       return;
     }
+    const gen = ++generationRef.current;
+    restoreButtonFocusRef.current = restoreFocus;
     setBusy(true);
     const result = await onRename(trimmed);
+    if (generationRef.current !== gen) return;
     setBusy(false);
     if (result.ok) {
       setEditing(false);
       setError(null);
     } else {
+      restoreButtonFocusRef.current = false;
+      refocusInputRef.current = true;
       setError(result.error);
-      inputRef.current?.focus();
     }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      void commit();
+      void commit(true);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      setEditing(false);
-      setDraft(name);
-      setError(null);
+      event.stopPropagation();
+      cancelEdit(true);
     }
   };
 
@@ -383,7 +427,10 @@ function InlineFileRename({
             if (error) setError(null);
           }}
           onKeyDown={onKeyDown}
-          onBlur={() => void commit()}
+          onBlur={() => {
+            if (error) cancelEdit(false);
+            else void commit(false);
+          }}
         />
         {error ? (
           <span className="md-file-error" role="alert">

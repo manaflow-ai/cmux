@@ -266,8 +266,11 @@ export function SettingsApp() {
   const submit = () => {
     const trimmed = query.trim();
     if (!trimmed) return;
-    const liveModel = shownQuery === query ? sidebarModel : buildSidebarSearch(query, store.getSnapshot());
-    const idx = activeIndex ?? liveModel.defaultActiveIndex;
+    const synced = shownQuery === query;
+    const liveModel = synced ? sidebarModel : buildSidebarSearch(query, store.getSnapshot());
+    // When `query` moved ahead of the deferred `shownQuery`, `activeIndex` still belongs to the
+    // previous query: land on the new model's default hit rather than clamping a stale index.
+    const idx = synced ? (activeIndex ?? liveModel.defaultActiveIndex) : liveModel.defaultActiveIndex;
     const chosen = liveModel.items[Math.min(idx, Math.max(0, liveModel.items.length - 1))];
     if (chosen) {
       activateSearchItem(chosen, Math.min(idx, liveModel.items.length - 1), true);

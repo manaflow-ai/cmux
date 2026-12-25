@@ -135,10 +135,22 @@ function TakeOver({ facts, onFork }: { facts: SubagentChipFacts; onFork?: Props[
   const [model, setModel] = useState<string>();
   const [mode, setMode] = useState<string>();
   if (!onFork || (facts.forkModels.length === 0 && facts.forkModes.length === 0)) return null;
+  // Drop stale selections when switching subagents or when the available fork options refresh.
+  const selectedModel = model && facts.forkModels.some((item) => item.id === model) ? model : undefined;
+  const selectedMode = mode && facts.forkModes.some((item) => item.id === mode) ? mode : undefined;
   return (
     <div className="acpmux-chips acpmux-subagent-chips" data-subagent-chips="takeover">
       <span className="acpmux-picker acpmux-model acpmux-chip-readonly">
-        <Menu open={open} onOpenChange={setOpen}>
+        <Menu
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) {
+              setModel(undefined);
+              setMode(undefined);
+            }
+          }}
+        >
           {/* tooltip-allow: what the subagent runs on now, which the fork can change */}
           <MenuButton
             className="acpmux-picker-button"
@@ -151,7 +163,7 @@ function TakeOver({ facts, onFork }: { facts: SubagentChipFacts; onFork?: Props[
           <MenuPopup side="top" align="start" className="acpmux-quick-menu acpmux-subagent-fork-menu">
             {facts.forkModels.length > 0 && (
               <MenuGroup label={t("picker.model")}>
-                <MenuRadioGroup value={model ?? ""} onValueChange={(value) => setModel(String(value))}>
+                <MenuRadioGroup value={selectedModel ?? ""} onValueChange={(value) => setModel(String(value))}>
                   {facts.forkModels.map((item) => (
                     <MenuRadioItem key={item.id} value={item.id}>
                       <span className="acpmux-menu-label">{item.name}</span>
@@ -162,7 +174,7 @@ function TakeOver({ facts, onFork }: { facts: SubagentChipFacts; onFork?: Props[
             )}
             {facts.forkModes.length > 0 && (
               <MenuGroup label={t("subagents.fork.modeHeading")}>
-                <MenuRadioGroup value={mode ?? ""} onValueChange={(value) => setMode(String(value))}>
+                <MenuRadioGroup value={selectedMode ?? ""} onValueChange={(value) => setMode(String(value))}>
                   {facts.forkModes.map((item) => (
                     <MenuRadioItem key={item.id} value={item.id}>
                       <span className="acpmux-menu-label">{item.name}</span>
@@ -172,7 +184,14 @@ function TakeOver({ facts, onFork }: { facts: SubagentChipFacts; onFork?: Props[
               </MenuGroup>
             )}
             <MenuSeparator />
-            <MenuItem onSelect={() => onFork({ ...(model ? { model } : {}), ...(mode ? { mode } : {}) })}>
+            <MenuItem
+              onSelect={() =>
+                onFork({
+                  ...(selectedModel ? { model: selectedModel } : {}),
+                  ...(selectedMode ? { mode: selectedMode } : {}),
+                })
+              }
+            >
               <span className="acpmux-menu-label">{t("subagents.fork.start")}</span>
             </MenuItem>
           </MenuPopup>

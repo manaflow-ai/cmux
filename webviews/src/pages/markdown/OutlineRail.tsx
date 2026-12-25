@@ -108,13 +108,20 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
         setOpen((current) => (current === "hover" ? null : current));
       }
     };
+    const onBlur = () => {
+      setDragging(false);
+      setOpen((current) => (current === "hover" ? null : current));
+    };
     // ui-allow: closes a hover outline after a scrollbar or pointer drag finishes outside it.
     window.addEventListener("pointerup", finish, true);
     // ui-allow: closes a hover outline if a drag is cancelled outside it.
     window.addEventListener("pointercancel", finish, true);
+    // ui-allow: closes a hover outline if the window loses focus mid-drag (pointerup never arrives).
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", finish, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [dragging, open]);
   const keys = useMemo(() => outlineHeadingKeys(headings), [headings]);
@@ -140,6 +147,7 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !open) return;
+    event.preventDefault();
     event.stopPropagation();
     close(true);
   };
