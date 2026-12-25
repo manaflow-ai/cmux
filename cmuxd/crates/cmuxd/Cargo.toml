@@ -1,0 +1,40 @@
+[package]
+name = "cmuxd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cross-platform unified cmuxd v2 microkernel daemon binary (Linux/Debian, macOS, Windows)"
+
+[lib]
+name = "cmuxd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cmuxd"
+path = "src/main.rs"
+
+[features]
+default = []
+ghostty = ["cmuxd-term/ghostty"]
+
+[dependencies]
+base64.workspace = true
+cmuxd-agent.workspace = true
+cmuxd-conversations.workspace = true
+cmuxd-kernel.workspace = true
+cmuxd-net.workspace = true
+cmuxd-proto.workspace = true
+cmuxd-rpc.workspace = true
+cmuxd-term.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true

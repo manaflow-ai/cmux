@@ -14,7 +14,7 @@ enum CloudAppLinks {
     /// them only to a connection that sent an `apps-` request, and a
     /// reconnected local connection is a new client.
     static func resubscribe(local: DaemonService) async {
-        guard let connection = local.connection else { return }
+        guard local.supports("apps-v1"), let connection = local.connection else { return }
         _ = try? await connection.request(AppsTerminalLinksRequest())
     }
 

@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cmuxd-proto",
+    "crates/cmuxd-rpc",
+    "crates/cmuxd-kernel",
+    "crates/cmuxd-term",
+    "crates/cmuxd-agent",
+    "crates/cmuxd-conversations",
+    "crates/cmuxd-net",
+    "crates/cmuxd",
+    "crates/cmuxd-cli",
+    "crates/cmuxd-lint",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.91"
+license = "Proprietary"
+publish = false
+
+[workspace.dependencies]
+base64 = "0.22"
+bytes = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+libc = "0.2"
+serde = { version = "1", default-features = false, features = ["std"] }
+serde_json = "1"
+sha2 = "0.11"
+snow = "0.10"
+tokio = { version = "1", default-features = false }
+
+cmuxd-proto = { path = "crates/cmuxd-proto" }
+cmuxd-rpc = { path = "crates/cmuxd-rpc" }
+cmuxd-kernel = { path = "crates/cmuxd-kernel" }
+cmuxd-term = { path = "crates/cmuxd-term" }
+cmuxd-agent = { path = "crates/cmuxd-agent" }
+cmuxd-conversations = { path = "crates/cmuxd-conversations" }
+cmuxd-net = { path = "crates/cmuxd-net" }
+
+[profile.ci-dev]
+inherits = "dev"
+debug = 0
+incremental = false
+opt-level = 1
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = false
+panic = "abort"
