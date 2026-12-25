@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "build": "5173778094301",
+  "notes": "notes/5173778094301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87856,
+      "title": "Helper panes: assistive apps read and drive the helper app's own elements",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87856/hv-d79e3375b8cf-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88699,
+      "title": "perf(swift): evict 117 isolated non-App tests from CmuxNextAppTests into 14 existing module test targets (wave 4)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88715,
+      "title": "perf(cmux-computer-use,mobile-host-core,message-preview): zero-alloc ASCII fast paths in policy, menus, pairing, and locale checks",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
