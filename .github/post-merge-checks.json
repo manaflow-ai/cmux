@@ -396,6 +396,10 @@
       "kind": "publish",
       "why": "steps the Cloud machine channel's staged rollout from the signed channel file (RFD 0224 phase 3); a push of its own file only registers it"
     },
+    "cloud-machine-take-back.yml": {
+      "kind": "publish",
+      "why": "takes a build back on the Cloud machine channel, by hand only; a push of its own file only registers it"
+    },
     "cmux-config-ring.yml": {
       "kind": "publish",
       "why": "signs and publishes the config rings from the base (RFD 0224)"

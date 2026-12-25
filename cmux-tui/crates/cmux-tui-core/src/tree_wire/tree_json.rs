@@ -351,7 +351,7 @@ pub(crate) fn workspaces_json_at(
         let mut row = workspace_json(state, workspace, *index, &short_ids, notifications);
         // Before it is measured: a page of smaller rows holds more of them.
         shape.apply(&mut row);
-        let size = serde_json::to_vec(&row).map_or(0, |line| line.len()) + 1;
+        let size = crate::json_bytes::json_bytes(&row) + 1;
         if !rows.is_empty() && bytes + size > budget {
             break;
         }

@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The user's agent pane customization: the files in the `agent-pane`
 /// directory next to `cmux-next.json` (`~/.config/cmux-next/agent-pane/`).
@@ -78,7 +79,7 @@ public nonisolated struct AgentPaneCustomization: Equatable, Sendable {
     func scripts() -> [String] {
         var scripts: [String] = []
         if let registryScript { scripts.append(registryScript) }
-        let theme = (try? JSONEncoder().encode(themeCSS ?? "")).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        let theme = (try? JSONCoders.encode(themeCSS ?? "")).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
         scripts.append(#"window.cmuxAcpmuxBridge?.applyCustomization({"themeCSS":\#(theme),"layout":\#(layoutJSON ?? "{}")});"#)
         return scripts
     }

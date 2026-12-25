@@ -1,5 +1,6 @@
 public import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// One repository the diff viewer opened (diff-host.md "Empty state",
 /// `cmux.diff.recents`): its top level, when, with which source kind, on
@@ -85,13 +86,13 @@ public final class DiffRecents {
         guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= 1024 * 1024,
               // concurrency-allow: @concurrent, one capped read of a small local file
               let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([DiffRecent].self, from: data) else { return [] }
+              let items = try? JSONCoders.decode([DiffRecent].self, from: data) else { return [] }
         return items.sorted { $0.openedAt > $1.openedAt }
     }
 
     @concurrent private static func write(_ items: [DiffRecent], to url: URL) async {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(items) else { return }
+        guard let data = try? JSONCoders.encode(items) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }

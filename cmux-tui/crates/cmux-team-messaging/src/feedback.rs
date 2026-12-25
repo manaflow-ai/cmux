@@ -5,7 +5,7 @@
 //! owner. The same feedback id arriving twice (a retry, a bridge echo) counts once, and a bridge
 //! author never casts a vote, so a Slack message never creates a second one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -37,12 +37,21 @@ pub struct VoteSummary {
     pub comments: u32,
 }
 
+#[derive(Debug, Clone, Default)]
+struct TargetFeedback {
+    /// Author id -> index into `VoteBoard::events` of their latest vote on this target.
+    current: HashMap<String, usize>,
+    /// Distinct agent author ids that cast a vote on this target, in sorted order.
+    agent_voters: BTreeSet<String>,
+    comments: u32,
+}
+
 /// The feedback log and current votes.
 #[derive(Debug, Clone, Default)]
 pub struct VoteBoard {
     events: Vec<Feedback>,
-    seen: BTreeSet<String>,
-    current: BTreeMap<(RefKey, String), Feedback>,
+    seen: HashSet<String>,
+    by_target: HashMap<RefKey, TargetFeedback>,
 }
 
 impl VoteBoard {
@@ -60,15 +69,25 @@ impl VoteBoard {
         if !self.seen.insert(f.id.clone()) {
             return Ok(false);
         }
-        if f.kind == FeedbackKind::Vote {
-            let key = (f.target_ref.key.clone(), f.author.id.clone());
-            // The latest vote is current, whatever order the events arrive in (ties: the larger id).
-            let newer = self
-                .current
-                .get(&key)
-                .is_none_or(|old| (f.created_at, &f.id) > (old.created_at, &old.id));
-            if newer {
-                self.current.insert(key, f.clone());
+        let idx = self.events.len();
+        let entry = self.by_target.entry(f.target_ref.key.clone()).or_default();
+        match f.kind {
+            FeedbackKind::Comment => {
+                entry.comments = entry.comments.saturating_add(1);
+            }
+            FeedbackKind::Vote => {
+                if f.author.kind == PrincipalKind::Agent {
+                    entry.agent_voters.insert(f.author.id.clone());
+                }
+                // The latest vote is current, whatever order the events arrive in (ties: the larger id).
+                let newer = entry
+                    .current
+                    .get(f.author.id.as_str())
+                    .and_then(|&old_idx| self.events.get(old_idx))
+                    .is_none_or(|old| (f.created_at, &f.id) > (old.created_at, &old.id));
+                if newer {
+                    entry.current.insert(f.author.id.clone(), idx);
+                }
             }
         }
         self.events.push(f);
@@ -82,15 +101,31 @@ impl VoteBoard {
 
     /// The author's current vote on `target`.
     pub fn current(&self, target: &RefKey, author: &str) -> Option<&Feedback> {
-        self.current.get(&(target.clone(), author.to_owned()))
+        let &idx = self.by_target.get(target)?.current.get(author)?;
+        self.events.get(idx)
+    }
+
+    /// Current votes of agents on `target`, ordered by agent id.
+    pub(crate) fn agent_votes(&self, target: &RefKey) -> Vec<&Feedback> {
+        let Some(entry) = self.by_target.get(target) else {
+            return Vec::new();
+        };
+        entry
+            .agent_voters
+            .iter()
+            .filter_map(|author| {
+                entry.current.get(author.as_str()).and_then(|&i| self.events.get(i))
+            })
+            .collect()
     }
 
     pub fn summary(&self, target: &RefKey) -> VoteSummary {
         let mut s = VoteSummary::default();
-        for ((t, _), f) in &self.current {
-            if t != target {
-                continue;
-            }
+        let Some(entry) = self.by_target.get(target) else {
+            return s;
+        };
+        for &idx in entry.current.values() {
+            let Some(f) = self.events.get(idx) else { continue };
             let Some(v) = f.value else { continue };
             let bucket = match f.author.kind {
                 PrincipalKind::Person => &mut s.people,
@@ -98,11 +133,7 @@ impl VoteBoard {
             };
             *bucket.entry(v).or_default() += 1;
         }
-        s.comments = self
-            .events
-            .iter()
-            .filter(|f| f.kind == FeedbackKind::Comment && &f.target_ref.key == target)
-            .count() as u32;
+        s.comments = entry.comments;
         s
     }
 }

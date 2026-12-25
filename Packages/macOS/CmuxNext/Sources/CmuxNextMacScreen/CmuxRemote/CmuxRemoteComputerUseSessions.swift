@@ -32,11 +32,12 @@ public final class CmuxRemoteComputerUseSessions: ComputerUseSessionControlling 
         do { try await remote.computerUseSession(.stop, session: id, label: label) } catch { throw refused(error) }
     }
 
-    /// Every listed session is stopped (its agent is told so), then every grant ends.
+    /// Every listed session is stopped (its agent is told so), then every grant ends and with it
+    /// every call that still runs, also of a session whose own stop failed (logged).
     public func stopAll() async throws {
         try ready()
         for session in remote.computerUse.sessions where !session.stopped {
-            _ = try? await remote.computerUseSession(.stop, session: session.id, label: session.agent)
+            await remote.stopComputerUseSession(session.id, label: session.agent)
         }
         do { try await remote.stopComputerUseSessions() } catch { throw refused(error) }
     }

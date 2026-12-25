@@ -856,7 +856,7 @@ pub(crate) struct UltraUnderlay {
     /// Parities still waiting for a member, with where they came from.
     pending: VecDeque<(Vec<u8>, Origin)>,
     /// Origins WireGuard authenticated a datagram from.
-    trusted: Vec<Origin>,
+    trusted: VecDeque<Origin>,
     /// Rebuilt datagrams for the tunnel, with where their parity came from.
     rebuilt: VecDeque<(Vec<u8>, Origin)>,
     /// The data datagram just handed to the tunnel: kept for rebuilding only
@@ -897,7 +897,7 @@ impl UltraUnderlay {
             bulk_credit: 0,
             received: Kept::default(),
             pending: VecDeque::new(),
-            trusted: Vec::new(),
+            trusted: VecDeque::new(),
             rebuilt: VecDeque::new(),
             staged: None,
             staged_bytes: Vec::new(),
@@ -1424,9 +1424,9 @@ impl Underlay for UltraUnderlay {
         }
         if !self.trusts(origin) {
             if self.trusted.len() >= TRUSTED {
-                self.trusted.remove(0);
+                self.trusted.pop_front();
             }
-            self.trusted.push(origin);
+            self.trusted.push_back(origin);
         }
         self.inner.authenticated(origin);
     }
