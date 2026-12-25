@@ -1963,7 +1963,8 @@ if node.start_mark.line == node.end_mark.line:
     print(f"{path}:{node.start_mark.line + 1}:")
 PYTHON
   nightly_bootstrap_line="$(python3 -c "$nightly_bootstrap_py" "$ROOT_DIR/.github/workflows/nightly.yml")" || return 1
-  local hits="" line content content_without_allowed
+  local hits="" line content file i matches
+  local -a lines=() values=() flagged=()
   # Inspect runner-selection lines only: runs-on:, matrix `os:`, and scalar list
   # items (`  - <label>`, which covers dispatch runner dropdowns and multi-line
   # `runs-on:` arrays). `- name:` / `- uses:` step entries have a colon and are
@@ -1972,31 +1973,55 @@ PYTHON
   # never match the bare `cmux` label.
   while IFS= read -r line; do
     [[ -n "$nightly_bootstrap_line" && "$line" == "$nightly_bootstrap_line"* ]] && continue
-    content="${line#*:*:}"
-    if [[ "$(basename "${line%%:*}")" == *nightly*.yml || "$(basename "${line%%:*}")" == *notarization*.yml ]]; then
-      content="$(printf '%s\n' "$content" | sed -E "s/$nightly_hosted//g")"
-    fi
-    if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-next-canary.yml" ||
-          "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-next-launch-smoke.yml" ]]; then
-      content="${content/"$nightly_slot_selector"/}"
-    fi
-    if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly.yml" ]]; then
-      content="${content/"$next_trusted_selector"/}"
-      content="${content/"$next_repository_guard"/}"
-    fi
-    content_without_allowed="$(printf '%s\n' "$content" | sed -E "s/$fork_branch//g; s/($allowed)//g")"
-    # GitHub matches runner labels without regard to case, so a fleet label
-    # is refused in any case; the bare self-hosted labels stay case-sensitive
-    # (see selfhosted above).
-    { printf '%s\n' "$content_without_allowed" | grep -Eiq "($fleet)" ||
-      printf '%s\n' "$content_without_allowed" | grep -Eq "($selfhosted)"; } || continue
+    lines+=("$line")
+    values+=("${line#*:*:}")
+  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+
+  # Keep the original lines for diagnostics. Apply the same substitutions in
+  # order, one sed per pass instead of a pipeline per runner-selection line.
+  if (( ${#lines[@]} )); then
+    i=0
+    while IFS= read -r content; do
+      line="${lines[i]}"
+      file="${line%%:*}"
+      if [[ "${file##*/}" != *nightly*.yml && "${file##*/}" != *notarization*.yml ]]; then
+        content="${values[i]}"
+      fi
+      if [[ "$file" == "$ROOT_DIR/.github/workflows/nightly-next-canary.yml" ||
+            "$file" == "$ROOT_DIR/.github/workflows/nightly-next-launch-smoke.yml" ]]; then
+        content="${content/"$nightly_slot_selector"/}"
+      fi
+      if [[ "$file" == "$ROOT_DIR/.github/workflows/nightly.yml" ]]; then
+        content="${content/"$next_trusted_selector"/}"
+        content="${content/"$next_repository_guard"/}"
+      fi
+      values[i]="$content"
+      i=$((i + 1))
+    done < <(printf '%s\n' "${values[@]}" | sed -E "s/$nightly_hosted//g")
+    (( i == ${#lines[@]} )) || { echo "FAIL: fleet runner scan lost lines"; return 1; }
+
+    # Match fleet labels case-insensitively and bare runner labels exactly.
+    # grep -n indexes the original rows. Report a row matching both just once.
+    local stripped
+    stripped="$(printf '%s\n' "${values[@]}" | sed -E "s/$fork_branch//g; s/($allowed)//g")" || return 1
+    matches="$(
+      grep -Ein "($fleet)" <<< "$stripped" || [[ $? == 1 ]] || exit 1
+      grep -En "($selfhosted)" <<< "$stripped" || [[ $? == 1 ]]
+    )" || return 1
+    while IFS=: read -r i _; do
+      [[ -n "$i" ]] && flagged[i - 1]=1
+    done <<< "$matches"
+  fi
+  for i in "${!lines[@]}"; do
+    [[ -n "${flagged[i]:-}" ]] || continue
+    line="${lines[i]}"
     local owned_line owned_option=0
     for owned_line in $e2e_owned_option_lines; do
       [[ "$line" == "$E2E_FILE:$owned_line:"* ]] && owned_option=1
     done
     [[ "$owned_option" == 1 ]] && continue
     hits+="$line"$'\n'
-  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+  done
   if [[ -n "$hits" ]]; then
     echo "FAIL: workflow references a self-hosted mac fleet label or bare self-hosted runner in a runner-selection position."
     echo "      Use a cloud label so required jobs never land on a mini that can't foreground a GUI app:"
