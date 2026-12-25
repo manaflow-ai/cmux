@@ -1,0 +1,24 @@
+# A Rust test file its crate's test binary does not name is never compiled, and nothing says so:
+# Native/OptChat/optchat-chief/tests/usage_limit_pause.rs (#87582) sat unrun from 2026-12-21. The crates' own test for
+# this lives in the binaries, which CI does not run for most of them. This reads every such crate in well under a second.
+[step.rust-unregistered-tests]
+job = "linux"
+# reads_diff = false: pure-tree read of tests/*.rs and Cargo.toml; never reads git diff or HEAD^1.
+reads_diff = false
+land_gate = true
+pr_scope = false
+timeout = 60
+title = "Rust test files: each is in a test binary"
+about = "scripts/cmux-next/unregistered-rust-tests.py: no tests/*.rs of a crate with autotests = false is missing from its test binaries"
+inputs = [
+  "ci/steps.d/rust-unregistered-tests.toml",
+  "**/tests/**/*.rs",
+  "**/Cargo.toml",
+  "scripts/cmux-next/unregistered-rust-tests.py",
+  "tests/test_unregistered_rust_tests.py",
+]
+run = '''
+set -euo pipefail
+python3 -I scripts/cmux-next/unregistered-rust-tests.py
+python3 -I tests/test_unregistered_rust_tests.py
+'''
