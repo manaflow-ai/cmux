@@ -3,10 +3,14 @@
 //! of one shard without parity is not padded.
 
 use cmux_rd_proto::{
-    DatagramHeader, DatagramKind, FrameBody, HEADER_LEN, MAX_FRAME_SHARDS, fec_blocks,
+    DatagramHeader, DatagramKind, FRAME_LTR_PREFIX_LEN, FRAME_PREFIX_LEN, FrameBody, HEADER_LEN,
+    MAX_FRAME_SHARDS, fec_blocks,
 };
 
 use crate::fec::{self, FecError, MAX_SHARDS};
+
+/// Top bit of `FrameBody`'s encoded `au_len` marking an inline LTR token.
+const TOKEN_FLAG: u32 = 1 << 31;
 
 /// Packetizer state for one display stream.
 #[derive(Debug, Clone)]
@@ -86,6 +90,10 @@ impl Packetizer {
     }
 
     /// Splits `body` into data shards plus `parity` parity shards.
+    ///
+    /// Writes `FrameBody` header and `access_unit` slices straight into output
+    /// datagrams and encodes FEC parity directly into parity datagrams (zero
+    /// intermediate `FrameBody::encode` or shard-copy allocations).
     pub fn packetize(
         &mut self,
         frame: u32,
@@ -93,9 +101,11 @@ impl Packetizer {
         body: &FrameBody,
         parity: usize,
     ) -> Result<PacketizedFrame, PacketizeError> {
-        let bytes = body.encode();
         let shard_len = self.shard_len();
-        let data_shards = bytes.len().div_ceil(shard_len).max(1);
+        let prefix_len =
+            if body.ltr_token.is_some() { FRAME_LTR_PREFIX_LEN } else { FRAME_PREFIX_LEN };
+        let encoded_len = prefix_len.saturating_add(body.access_unit.len());
+        let data_shards = encoded_len.div_ceil(shard_len).max(1);
         if data_shards > MAX_FRAME_SHARDS as usize {
             return Err(PacketizeError::FrameTooLarge);
         }
@@ -113,41 +123,94 @@ impl Packetizer {
             MAX_SHARDS.saturating_sub(data_shards)
         };
         let blocks = if parity == 0 { 1 } else { fec_blocks(data_shards as u16, parity as u16) };
-        let mut shards: Vec<Vec<u8>> = bytes.chunks(shard_len).map(<[u8]>::to_vec).collect();
-        if shards.is_empty() {
-            shards.push(Vec::new());
-        }
-        // Shards of one frame share one length (the reassembler refuses
-        // others, and parity needs it); a lone shard without parity keeps its
-        // own length, so a small frame (an Opus packet) costs its bytes only.
-        if (shards.len() > 1 || parity > 0)
-            && let Some(last) = shards.last_mut()
-        {
-            last.resize(shard_len, 0);
-        }
-        let parity_shards = if parity == 0 {
-            Vec::new()
-        } else {
-            let refs: Vec<&[u8]> = shards.iter().map(Vec::as_slice).collect();
-            fec::encode_blocks(&refs, parity, blocks).map_err(PacketizeError::Fec)?
-        };
+
         let count = data_shards as u16;
         let fec_count = parity as u16;
         let first_transport_seq = self.reserve_transport_seq(count + fec_count);
-        let datagrams = shards
-            .iter()
-            .chain(parity_shards.iter())
-            .enumerate()
-            .map(|(index, payload)| {
+        let data_kind = if self.upstream { DatagramKind::UpMedia } else { DatagramKind::Video };
+        let parity_kind = if self.upstream { DatagramKind::UpMedia } else { DatagramKind::Fec };
+        let pad_last = data_shards > 1 || parity > 0;
+
+        let mut prefix = [0u8; FRAME_LTR_PREFIX_LEN];
+        let mut raw_len =
+            u32::try_from(body.access_unit.len()).unwrap_or(u32::MAX).min(!TOKEN_FLAG);
+        if body.ltr_token.is_some() {
+            raw_len |= TOKEN_FLAG;
+        }
+        if let Some(dst) = prefix.get_mut(0..4) {
+            dst.copy_from_slice(&raw_len.to_le_bytes());
+        }
+        if let Some(dst) = prefix.get_mut(4..12) {
+            dst.copy_from_slice(&body.t_capture_us.to_le_bytes());
+        }
+        if let Some(dst) = prefix.get_mut(12..16) {
+            dst.copy_from_slice(&body.ref_frame.to_le_bytes());
+        }
+        if let Some(token) = body.ltr_token
+            && let Some(dst) = prefix.get_mut(16..24)
+        {
+            dst.copy_from_slice(&token.to_le_bytes());
+        }
+
+        let mut datagrams = Vec::with_capacity(data_shards + parity);
+        let au = body.access_unit.as_slice();
+
+        // Shard 0 carries the 16/24-byte FrameBody prefix plus the start of `access_unit`.
+        // `max_datagram >= 64` guarantees `shard_len >= 48 >= FRAME_LTR_PREFIX_LEN`.
+        {
+            let header = DatagramHeader {
+                flags,
+                kind: data_kind,
+                stream: self.stream,
+                frame,
+                index: 0,
+                count,
+                fec_count,
+                transport_seq: first_transport_seq,
+            };
+            let au_take = shard_len.saturating_sub(prefix_len).min(au.len());
+            let used = prefix_len + au_take;
+            let payload_len = if pad_last { shard_len } else { used };
+            let mut out = Vec::with_capacity(HEADER_LEN + payload_len);
+            header.encode_into(&mut out);
+            out.extend_from_slice(prefix.get(..prefix_len).unwrap_or_default());
+            out.extend_from_slice(au.get(..au_take).unwrap_or_default());
+            if pad_last && used < shard_len {
+                out.resize(HEADER_LEN + shard_len, 0);
+            }
+            datagrams.push(out);
+        }
+
+        // Remaining data shards slice `access_unit` directly with a single copy per datagram.
+        for index in 1..data_shards {
+            let header = DatagramHeader {
+                flags,
+                kind: data_kind,
+                stream: self.stream,
+                frame,
+                index: index as u16,
+                count,
+                fec_count,
+                transport_seq: first_transport_seq.wrapping_add(index as u16),
+            };
+            let au_start = index * shard_len - prefix_len;
+            let au_end = (au_start + shard_len).min(au.len());
+            let slice = au.get(au_start..au_end).unwrap_or_default();
+            let mut out = Vec::with_capacity(HEADER_LEN + shard_len);
+            header.encode_into(&mut out);
+            out.extend_from_slice(slice);
+            if slice.len() < shard_len {
+                out.resize(HEADER_LEN + shard_len, 0);
+            }
+            datagrams.push(out);
+        }
+
+        if parity > 0 {
+            for p in 0..parity {
+                let index = data_shards + p;
                 let header = DatagramHeader {
                     flags,
-                    kind: if self.upstream {
-                        DatagramKind::UpMedia
-                    } else if index < data_shards {
-                        DatagramKind::Video
-                    } else {
-                        DatagramKind::Fec
-                    },
+                    kind: parity_kind,
                     stream: self.stream,
                     frame,
                     index: index as u16,
@@ -155,12 +218,29 @@ impl Packetizer {
                     fec_count,
                     transport_seq: first_transport_seq.wrapping_add(index as u16),
                 };
-                let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
-                header.encode_into(&mut out);
-                out.extend_from_slice(payload);
-                out
-            })
-            .collect();
+                let mut out = vec![0u8; HEADER_LEN + shard_len];
+                if let Some(dst) = out.get_mut(..HEADER_LEN) {
+                    dst.copy_from_slice(&header.encode());
+                }
+                datagrams.push(out);
+            }
+            let (data_dgs, parity_dgs) = datagrams.split_at_mut(data_shards);
+            let mut data_refs: Vec<&[u8]> = Vec::with_capacity(data_shards);
+            for dg in data_dgs.iter() {
+                if let Some(payload) = dg.get(HEADER_LEN..) {
+                    data_refs.push(payload);
+                }
+            }
+            let mut parity_refs: Vec<&mut [u8]> = Vec::with_capacity(parity);
+            for dg in parity_dgs.iter_mut() {
+                if let Some(payload) = dg.get_mut(HEADER_LEN..) {
+                    parity_refs.push(payload);
+                }
+            }
+            fec::encode_blocks_into(&data_refs, &mut parity_refs, blocks)
+                .map_err(PacketizeError::Fec)?;
+        }
+
         Ok(PacketizedFrame {
             frame,
             datagrams,

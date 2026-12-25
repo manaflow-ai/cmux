@@ -41,3 +41,11 @@ pub(super) fn log_replaced(stderr: &[u8]) {
         }
     }
 }
+
+/// Whether the keeper gave up because files of the HOME kept changing.
+#[cfg(target_os = "linux")]
+pub(super) fn kept_changing(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .any(|line| line.ends_with(crate::linux_sandbox::keeper::KEPT_CHANGING))
+}
