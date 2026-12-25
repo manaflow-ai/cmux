@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51855090814",
+  "recorded_at": "2026-12-25T22:17:54Z",
+  "reason": "cmux-tui f6529c2c48cf changes the image's cmux-tui (pinned 7cf941b98729)",
+  "dry_run": false,
+  "cmux_tui": "f6529c2c48cff9f69ce69707ef9f9244bdfb554f",
+  "fixes": [
+    {
+      "sha": "6307caf402f7123c1f7c9d9627ecc67c4eeb8178",
+      "mergedAt": "2026-12-25T21:52:32Z",
+      "subject": "fix(cmux-tui-core): a phone keeps getting the sidebar's changed rows (#89227)"
+    },
+    {
+      "sha": "79b1876f6709443a71dc9d5fe6c90212350b012f",
+      "mergedAt": "2026-12-25T21:51:31Z",
+      "subject": "acpmux: count the starts a Cloud machine refuses to another device (#89274)"
+    },
+    {
+      "sha": "953bebda1bae2c976a468f6869fb24fbd337b798",
+      "mergedAt": "2026-12-25T21:51:27Z",
+      "subject": "ci: a change to the wire regenerates its files before it lands (#89231)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T22:17:54Z",
+    "snapshot_id": "sh-70a9175caec94ece8096bbe9f41f92ad",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51855090814): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bb3e97a5c13616680198ba1bfa3bfd57b12358b0",
+    "image": "cloud-native-auto-f6529c2c-51855090814-1",
+    "revision": "ci-51855090814-1",
+    "at": "2026-12-25T22:17:54Z"
+  },
+  "rolled_back": false
+}
