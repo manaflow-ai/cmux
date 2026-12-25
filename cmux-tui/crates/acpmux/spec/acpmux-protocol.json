@@ -6302,7 +6302,7 @@
         },
         {
           "const": "paused",
-          "description": "A Cloud machine that is paused; it resumes on use. Not sent by acpmux yet (the Cloud\ncarrier does not carry acpmux until carrier slice 3); a renderer draws it when sent.",
+          "description": "A Cloud machine that said it is pausing; nothing is sent to it, and it resumes on use.\nFolded to `connected` for an older app, as `idle` is: it must stay one a person can pick.",
           "type": "string"
         },
         {

@@ -20,7 +20,7 @@ struct Linked {
     rest: Arc<FarRest>,
     /// Every frame the machine got, and the requests among them.
     frames: Arc<AtomicUsize>,
-    asked: Arc<AtomicUsize>,
+    asked: Arc<StdMutex<Vec<String>>>,
     serving: tokio::task::JoinHandle<Result<LinkEnd, String>>,
     _tasks: [tokio::task::JoinHandle<()>; 2],
 }
@@ -36,7 +36,7 @@ async fn linked() -> Linked {
     let (ours, theirs) = tokio::io::duplex(1 << 16);
     let client = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
     let mut server = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
-    let (frames, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (frames, asked) = (Arc::new(AtomicUsize::new(0)), Arc::<StdMutex<Vec<String>>>::default());
     let (seen, requests) = (frames.clone(), asked.clone());
     let machine = tokio::spawn(async move {
         while let Some(Ok(frame)) = server.next().await {
@@ -44,7 +44,7 @@ async fn linked() -> Linked {
             let Frame::Text(text) = frame else { continue };
             let msg: Value = serde_json::from_str(&text).unwrap();
             let Some(id) = msg.get("id").cloned() else { continue };
-            requests.fetch_add(1, Ordering::SeqCst);
+            requests.lock_or_recover().push(msg["method"].as_str().unwrap_or("").to_owned());
             let result = if msg["method"] == method::MUX_WATCH {
                 json!({"sessions": [{"sessionId": "m1", "name": "lane", "updatedAt": 5}]})
             } else {
@@ -86,7 +86,7 @@ async fn an_open_link_to_a_paused_machine_sends_nothing_until_a_request_wakes_it
 
     link.rest.pausing();
     tokio::time::sleep(Duration::from_millis(1)).await;
-    let (before, asked) = (frames(), link.asked.load(Ordering::SeqCst));
+    let (before, asked) = (frames(), link.asked.lock_or_recover().len());
     tokio::time::sleep(PAUSE).await;
     assert_eq!(frames() - before, 0, "packets to a paused machine in 10 min");
     assert!(!link.serving.is_finished(), "its silence is not a dead link");
@@ -96,7 +96,8 @@ async fn an_open_link_to_a_paused_machine_sends_nothing_until_a_request_wakes_it
     let started = tokio::time::Instant::now();
     link.peer.request(method::MUX_BRIEFS, json!({})).await.unwrap();
     assert!(started.elapsed() < Duration::from_millis(50), "{:?}", started.elapsed());
-    assert_eq!(link.asked.load(Ordering::SeqCst) - asked, 1, "one request, one wake");
+    let sent = link.asked.lock_or_recover()[asked..].to_vec();
+    assert_eq!(sent, [method::MUX_BRIEFS], "one request, one wake");
     assert_eq!(link.peer.state(), PeerState::Connected);
     let before = frames();
     tokio::time::sleep(Duration::from_secs(60)).await;
