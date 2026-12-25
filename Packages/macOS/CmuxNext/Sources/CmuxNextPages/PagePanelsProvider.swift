@@ -7,7 +7,7 @@ public enum PagePanelsConstants {
 /// Page-level seam for app-panel providers (`AppsPanelsPageProvider` in `CmuxNextApps`), so
 /// `CmuxNextAgentPane` does not depend on `CmuxNextApps`.
 @MainActor
-public protocol PagePanelsProvider: PageProvider, PageDynamicResourceSource {
+public protocol PagePanelsProvider: PageProvider {
     var routes: [PageRoute] { get }
     var servesBundleImages: Bool { get set }
 }

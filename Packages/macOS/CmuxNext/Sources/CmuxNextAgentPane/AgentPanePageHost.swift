@@ -21,7 +21,7 @@ enum AgentPanePageHost {
         // The Customize bar's verbs (`cmux.customize.run`): the bundled CLI's, on this Mac.
         routes.append(PageRoute(prefix: CustomizeChatPage.namespace, provider: CustomizeChatPage.shared))
         // The app sections' bundle images (`__appbundle/`), for this page's own mounts.
-        if let resources, let panels = panelProvider as? any PagePanelsProvider {
+        if let resources, let panels = panelProvider as? any PagePanelsProvider & PageDynamicResourceSource {
             resources.appBundles = panels
             panels.servesBundleImages = true
         }

@@ -30,7 +30,7 @@ import UniformTypeIdentifiers
 /// again) and `widgets.health` carries this page's `apps-widget-health {mount_id, stale, reason?,
 /// retry_ms?}`.
 @MainActor
-public final class AppsPanelsPageProvider: PagePanelsProvider {
+public final class AppsPanelsPageProvider: PagePanelsProvider, PageDynamicResourceSource {
     public static let namespace = PagePanelsConstants.namespace
     /// The dynamic prefix a page lists to show its mounts' bundle images (``resource(for:)``).
     public nonisolated static let bundlePrefix = PagePanelsConstants.bundlePrefix

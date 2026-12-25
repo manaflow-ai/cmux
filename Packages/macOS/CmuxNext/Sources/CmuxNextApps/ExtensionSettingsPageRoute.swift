@@ -59,7 +59,7 @@ public final class ExtensionSettingsPageRoute: PageProvider {
                   let key = params["idempotency_key"]?.stringValue ?? context.opid else {
                 throw PageError.invalidParams("app, values and idempotency_key are required")
             }
-            let args = try DaemonPageValue.daemonParams([
+            let args = Self.daemonParams([
                 "app": .string(app), "values": values, "idempotency_key": .string(key),
             ])
             request = AppsStoreRequest(op: "apps.settings.set", args: .object(args))
@@ -68,9 +68,49 @@ public final class ExtensionSettingsPageRoute: PageProvider {
         }
         guard let connection = connection() else { throw PageError.closed }
         do {
-            return try DaemonPageValue.pageValue(try await connection.request(request))
+            return Self.pageValue(try await connection.request(request))
         } catch let error as DaemonError {
-            throw DaemonPageValue.pageError(error)
+            throw Self.pageError(error)
+        }
+    }
+
+    private static func daemonParams(_ members: [String: CmuxNextSettings.JSONValue]) -> [String: CmuxNextDaemon.JSONValue] {
+        members.mapValues(toDaemon)
+    }
+
+    private static func toDaemon(_ v: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+        switch v {
+        case .null: .null
+        case .bool(let b): .bool(b)
+        case .number(let n): .number(n)
+        case .string(let s): .string(s)
+        case .array(let a): .array(a.map(toDaemon))
+        case .object(let o): .object(o.mapValues(toDaemon))
+        }
+    }
+
+    private static func pageValue(_ v: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue {
+        switch v {
+        case .null: .null
+        case .bool(let b): .bool(b)
+        case .number(let n): .number(n)
+        case .string(let s): .string(s)
+        case .array(let a): .array(a.map(pageValue))
+        case .object(let o): .object(o.mapValues(pageValue))
+        }
+    }
+
+    private static func pageError(_ error: DaemonError) -> PageError {
+        switch error {
+        case .command(_, let message, let code, let details, let retryable):
+            let pageCode = code.map { $0.hasPrefix("cmux.") ? $0 : "cmux." + $0 } ?? "cmux.daemon.failed"
+            return PageError(code: pageCode, message: message, retryable: retryable ?? false, details: details.map(pageValue))
+        case .notConnected, .connectionClosed, .daemonShutdown:
+            return PageError(code: "cmux.protocol.closed", message: error.description, retryable: true)
+        case .timedOut:
+            return PageError(code: "cmux.protocol.timeout", message: error.description, retryable: true)
+        default:
+            return PageError(code: "cmux.daemon.failed", message: error.description)
         }
     }
 }
