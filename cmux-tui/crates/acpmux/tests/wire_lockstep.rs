@@ -292,11 +292,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ),
     ("method:_acpmux/machine_route_probe", "as _acpmux/machine_routes"),
     (
-        "method:_acpmux/remote.pipe",
-        "served only on a streamed transport (server/stream.rs:137), ungated: an in-process or \
-         channel connection answers -32601",
-    ),
-    (
         "method:_acpmux/subagent_stop",
         "an agent passthrough: without a sessionId the catch-all answers -32601, not -32602 \
          (server/requests.rs:4156), though subagent-stop-v1 lists it",
