@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextCompat
 import ObjectiveC
 
@@ -20,6 +20,7 @@ final class WindowKeyFamily {
     private let views = NSHashTable<WindowMaterialView>.weakObjects()
     /// Views told of each flip (``NSWindow/followKeyFamily(_:)``), held weakly.
     private let followers = NSHashTable<AnyObject>.weakObjects()
+    private var deactivateObservers: [UUID: @MainActor () -> Void] = [:]
     private var observers: [MainActorObservation] = []
     /// The keyboard left the window's family after the family held it.
     private(set) var isInactive = false
@@ -55,8 +56,20 @@ final class WindowKeyFamily {
         }
     }
 
-    /// Someone besides the one watcher reads the state: a material view, a follower, or the page key look.
-    private var hasReaders: Bool { !views.allObjects.isEmpty || !followers.allObjects.isEmpty || keepsPageKeyLook }
+    /// Someone besides the one watcher reads the state: a material view, a follower, a deactivate subscriber, or the page key look.
+    private var hasReaders: Bool { !views.allObjects.isEmpty || !followers.allObjects.isEmpty || !deactivateObservers.isEmpty || keepsPageKeyLook }
+
+    func addDeactivateObserver(_ handler: @escaping @MainActor () -> Void) -> UUID {
+        let id = UUID()
+        deactivateObservers[id] = handler
+        if observers.isEmpty { startObserving() }
+        return id
+    }
+
+    func removeDeactivateObserver(_ id: UUID) {
+        deactivateObservers.removeValue(forKey: id)
+        if onInactiveChange == nil, !hasReaders { observers.removeAll() }
+    }
 
     func follow(_ follower: any KeyFamilyFollowing) {
         followers.add(follower)
@@ -117,7 +130,12 @@ final class WindowKeyFamily {
         let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                      NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
                      NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
-        observers = names.map { name in MainActorObservation(name, center: environment.center) { [weak self] in self?.keyDidMove() } }
+        observers = names.map { name in
+            MainActorObservation(name, center: environment.center) { [weak self] in
+                if name == NSApplication.didResignActiveNotification { self?.notifyDeactivated() }
+                self?.keyDidMove()
+            }
+        }
         // Key changes while it did not observe: read where the keyboard is now.
         keyDidMove()
     }
@@ -182,11 +200,34 @@ final class WindowKeyFamily {
     /// takes or gives up the keys while it is not key (the page taking them from the window at a tab switch, the app
     /// coming back with a page key, a panel or another app taking them from a page): the window's views are told
     /// then, once per change.
+    private func notifyDeactivated() {
+        for handler in Array(deactivateObservers.values) { handler() }
+    }
+
     private func updatePageKeyLook(of window: NSWindow, key: NSWindow?) {
         guard keepsPageKeyLook else { return }
         let held = keepsKeyLookNow()
         guard held != pageHeldKey else { return }
         pageHeldKey = held
         if key !== window { environment.refresh(window) }
+    }
+}
+
+public extension NSWindow {
+    /// Subscribes to app deactivation via this window's shared `WindowKeyFamily` observer.
+    @MainActor
+    func addAppDeactivateObserver(_ handler: @escaping @MainActor () -> Void) -> UUID {
+        WindowKeyFamily.of(self).addDeactivateObserver(handler)
+    }
+
+    @MainActor
+    func removeAppDeactivateObserver(_ id: UUID) {
+        WindowKeyFamily.existing(of: self)?.removeDeactivateObserver(id)
+    }
+
+    /// Injects a test `NotificationCenter` for this window's key-family and app-deactivate observers.
+    @MainActor
+    func setAppDeactivateNotificationCenterForTesting(_ center: NotificationCenter) {
+        _ = WindowKeyFamily.of(self, environment: WindowKeyEnvironment(center: center))
     }
 }

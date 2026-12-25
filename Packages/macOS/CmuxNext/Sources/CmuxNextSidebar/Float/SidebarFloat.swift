@@ -29,12 +29,15 @@ public final class SidebarFloat {
     /// The float started or its slide out landed: the window pins its content to the window edge
     /// while ``SidebarContainerView/isFloatOverlay`` holds, so nothing beside the card moves.
     public var onOverlayChange: (@MainActor () -> Void)?
+    /// Additional sidebar-owned child panels open over this window (e.g. tests or custom panels).
+    public var ownedPanels: @MainActor () -> [NSWindow] = { [] }
     private let container: SidebarContainerView
     private let edgeReveal: HoverReveal
     private let panelReveal: HoverReveal
     private var menus: MenuTracking?
     private var menuDepth = 0
     private var events: SidebarFloatEvents?
+    private var windowObserverID: UUID?
 
     /// - Parameter container: The window's sidebar.
     /// - Parameter clock: Times the open and close delays (tests pass a manual clock).
@@ -55,6 +58,7 @@ public final class SidebarFloat {
             container.model.isHidden && !container.model.isFloating && !container.isFloatOverlay && container.onScreenShare > 0
         }
         container.onFloatOverlayChange = { [weak self] floating in self?.overlayDidChange(floating) }
+        container.sidebarView.list.groupEditor.onDidClose = { [weak self] in self?.reveal.reconcile() }
     }
 
     /// Adds the two zones to the window's root view (they take no clicks and draw nothing).
@@ -102,34 +106,57 @@ public final class SidebarFloat {
                 }
             }
             events = SidebarFloatEvents { [weak self] event in self?.saw(event) }
+            windowObserverID = PointerHover.addWindowKeyOrCloseSubscriber { [weak self] window in
+                guard let self, window is NSPanel || window === self.container.window else { return }
+                self.reveal.reconcile()
+            }
         } else if !floating {
             events?.stop()
-            (events, menus, menuDepth) = (nil, nil, 0)
+            if let id = windowObserverID { PointerHover.removeWindowKeyOrCloseSubscriber(id) }
+            (events, menus, menuDepth, windowObserverID) = (nil, nil, 0, nil)
         }
         panelZone.superview?.needsLayout = true
         onOverlayChange?()
     }
 
-    /// A press outside the card closes it at once (it was a glance; the press goes on to what it
-    /// hit). A release or key up may end a hold (a drag, a rename), so the close delay starts again.
-    private func saw(_ event: NSEvent) {
+    /// Visible or key child panels owned by the sidebar (Group Editor, Workspace Hover Card, Update Notes, Icon Picker).
+    private var ownedChildPanels: [NSWindow] {
+        var panels: [NSWindow] = []
+        if container.editingGroup != nil, let panel = container.sidebarView.list.groupEditor.surface?.presentedWindow { panels.append(panel) }
+        if container.sidebarView.list.hoverCard.isVisible, let panel = container.sidebarView.list.hoverCards.cardWindow { panels.append(panel) }
+        if let panel = container.sidebarView.updateCardView.notesPanel { panels.append(panel) }
+        for child in container.window?.childWindows ?? [] where child is any FloatingSidebarChildPanel {
+            if (child.isVisible && !child.ignoresMouseEvents) || child.isKeyWindow { panels.append(child) }
+        }
+        panels.append(contentsOf: ownedPanels())
+        return panels.filter { $0.isVisible || $0.isKeyWindow }
+    }
+
+    /// A press outside the card (and outside its owned child panels) closes it at once (it was a glance; the press
+    /// goes on to what it hit). A release or key up may end a hold (a drag, a rename), so the close delay starts again.
+    func saw(_ event: NSEvent) {
         guard reveal.isOpen else { return }
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             guard menuDepth == 0 else { return }
-            let inside = event.window === panelZone.window
+            let inCard = event.window === panelZone.window
                 && panelZone.bounds.contains(panelZone.convert(event.locationInWindow, from: nil))
-            if !inside { reveal.close() }
+            let inChild = event.window.map { window in
+                ownedChildPanels.contains { panel in
+                    (window === panel && panel.containsPopupCardClick(event)) || window.parent === panel
+                }
+            } ?? false
+            if !inCard, !inChild { reveal.close() }
         default:
             reveal.reconcile()
         }
     }
 
-    /// A menu, a held button (a drag) or the keyboard in one of the sidebar's fields (an inline
-    /// rename, the search field) keeps the float open. Not a row's focus: a click on a row must
-    /// not pin it.
-    private var isHeld: Bool {
-        if menuDepth > 0 || NSEvent.pressedMouseButtons != 0 { return true }
+    /// A menu, a held button (a drag), a visible/key sidebar-owned child panel, or the keyboard in one of the
+    /// sidebar's fields (an inline rename, the search field) keeps the float open. Not a row's focus: a click on a
+    /// row must not pin it.
+    var isHeld: Bool {
+        if menuDepth > 0 || NSEvent.pressedMouseButtons != 0 || container.editingGroup != nil || !ownedChildPanels.isEmpty { return true }
         guard let editor = container.window?.firstResponder as? NSTextView else { return false }
         let view = editor.isFieldEditor ? (editor.delegate as? NSView) ?? editor : editor
         return view.isDescendant(of: container)

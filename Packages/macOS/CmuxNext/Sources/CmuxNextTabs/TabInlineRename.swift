@@ -10,14 +10,23 @@ import CmuxNextDesign
     private(set) var field: NSTextField?
     private var tabID: TabID?
     private var delegate: InlineRenameDelegate?
+    /// Called when editing ends; `true` when Return, Escape or Tab ended it (not focus loss).
+    var onEnded: ((_ byKeyboard: Bool) -> Void)?
 
     init(strip: TabStripView) { self.strip = strip }
+
+    /// Delegates hit-testing inside the strip to the active rename field (and its field editor).
+    func hitTest(_ local: NSPoint) -> NSView? {
+        guard let strip, let field, let host = field.superview else { return nil }
+        let inHost = host.convert(local, from: strip)
+        return host.bounds.contains(inHost) ? field.hitTest(inHost) : nil
+    }
 
     /// Opens the editor over tab `id`, prefilled with its title and fully
     /// selected. Tabs the strip does not show are ignored.
     func begin(_ id: TabID) {
         guard let strip, let item = strip.model.tab(id), let cell = strip.cells[id] else { return }
-        cancel()
+        close(byKeyboard: false)
         strip.hoverCards.dismiss(.action)
         // Follows theme changes while open (ThemedTextField).
         let field = ThemedTextField(string: item.title)
@@ -44,23 +53,26 @@ import CmuxNextDesign
     }
 
     /// Sends `renameCommitted` with the trimmed text and closes the editor.
-    func commit() {
+    func commit(byKeyboard: Bool = false) {
         guard let field, let id = tabID else { return }
         let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        close()
-        guard let model = strip?.model else { return }
-        guard model.tab(id)?.title != name else { return }
-        // The editor already showed the new name: its echo swaps without the rename crossfade.
-        strip?.cells[id]?.directTitle = name
-        model.send(.renameCommitted(id, name: name))
+        close(byKeyboard: byKeyboard)
+        if let model = strip?.model, model.tab(id)?.title != name {
+            // The editor already showed the new name: its echo swaps without the rename crossfade.
+            strip?.cells[id]?.directTitle = name
+            model.send(.renameCommitted(id, name: name))
+        }
+        onEnded?(byKeyboard)
     }
 
     /// Closes the editor without a change.
-    func cancel() {
-        close()
+    func cancel(byKeyboard: Bool = false) {
+        guard field != nil else { return }
+        close(byKeyboard: byKeyboard)
+        onEnded?(byKeyboard)
     }
 
-    private func close() {
+    private func close(byKeyboard: Bool) {
         guard let field else { return }
         self.field = nil
         tabID = nil
@@ -68,7 +80,7 @@ import CmuxNextDesign
         field.delegate = nil
         let hadFocus = field.currentEditor() != nil
         field.removeFromSuperview()
-        if hadFocus { strip?.window?.makeFirstResponder(nil) }
+        if byKeyboard, hadFocus { strip?.window?.makeFirstResponder(nil) }
     }
 }
 
@@ -89,6 +101,11 @@ extension TabStripView {
     public func commitInlineRename() { inlineRename.commit() }
     /// Closes the editor without a change.
     public func cancelInlineRename() { inlineRename.cancel() }
+    /// Called when inline rename ends; `true` when Return, Escape or Tab ended it (not focus loss).
+    public var onRenameEnded: ((_ byKeyboard: Bool) -> Void)? {
+        get { inlineRename.onEnded }
+        set { inlineRename.onEnded = newValue }
+    }
 }
 
 /// Return and focus loss commit; Escape cancels.
@@ -100,10 +117,10 @@ extension TabStripView {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
-            rename?.commit()
+            rename?.commit(byKeyboard: true)
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            rename?.cancel()
+            rename?.cancel(byKeyboard: true)
             return true
         default:
             return false
@@ -111,6 +128,8 @@ extension TabStripView {
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        rename?.commit()
+        // Tab and Backtab end editing from the keyboard; `other` is focus loss.
+        let movement = (notification.userInfo?["NSTextMovement"] as? Int).flatMap(NSTextMovement.init(rawValue:))
+        rename?.commit(byKeyboard: movement == .tab || movement == .backtab || movement == .return)
     }
 }

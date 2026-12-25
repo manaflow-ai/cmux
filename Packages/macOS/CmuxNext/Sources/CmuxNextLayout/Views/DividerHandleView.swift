@@ -66,9 +66,11 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     var isDragging = false { didSet { applyColors() } }
     /// Hovered or dragged with a line shown.
     private var isActive: Bool { (isHovered || isDragging) && showsActiveLine }
-    /// Escape and modifier keys while a drag runs: this handle is never first responder, so it
-    /// would hear neither. Installed on the press, removed when the drag ends.
-    private var keyMonitor: Any?
+    /// Whether the left mouse button is held now (tests inject their own).
+    var leftButtonIsDown: () -> Bool = { (NSEvent.pressedMouseButtons & 1) != 0 }
+    /// Escape, modifier keys, orphaned release, and stale press while a drag runs (``DividerHandleView+DragCleanup``).
+    var keyMonitor: Any?
+    var deactivateToken: (window: NSWindow, id: UUID)?
 
     init(kind: Kind, axis: SplitAxis) {
         self.kind = kind
@@ -260,11 +262,12 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     /// so the drag state ends with the view (the screen ends the gesture).
     override func viewWillMove(toSuperview newSuperview: NSView?) {
         super.viewWillMove(toSuperview: newSuperview)
-        if newSuperview == nil {
-            isDragging = false
-            isHovered = false
-            stopKeyMonitor()
-        }
+        if newSuperview == nil { isDragging = false; isHovered = false; stopKeyMonitor() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { if isDragging { cancelOperation(nil) } else { stopKeyMonitor() } }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -274,6 +277,7 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
+        if isDragging { cancelOperation(nil) }
         // Every second click of a run is a double-click: a quick third press (clickCount 3) starts a drag, a fourth
         // equalizes again, so a person double-clicking twice in a row never gets a stray drag in place of the second.
         if event.clickCount >= 2, event.clickCount.isMultiple(of: 2) {
@@ -318,25 +322,6 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
         isDragging = false
         stopKeyMonitor()
         onDrag?(.cancelled)
-    }
-
-    private func startKeyMonitor() {
-        stopKeyMonitor()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
-            guard let self, self.isDragging else { return event }
-            if event.type == .flagsChanged {
-                self.flagsChanged(with: event)
-                return event
-            }
-            // Escape cancels the drag and goes no further; other keys go on as usual.
-            if event.keyCode == 53 { self.cancelOperation(nil) }
-            return event.keyCode == 53 ? nil : event
-        }
-    }
-
-    private func stopKeyMonitor() {
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
     }
 
     override func viewDidChangeEffectiveAppearance() {

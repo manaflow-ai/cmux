@@ -171,4 +171,28 @@ import Testing
         #expect(harness.intents.contains { if case .renameGroup(group, "Renamed") = $0 { true } else { false } })
         Self.expectSame(before, harness.rowFrames, "after renaming")
     }
+
+    @Test func clickingOutsideSidebarInlineRenameDoesNotStealFirstResponderBackToList() throws {
+        let harness = try Harness()
+        defer { harness.close() }
+        let list = harness.list
+        let id = try #require(list.workspaces.keys.first)
+        let otherField = NSTextField(frame: NSRect(x: 10, y: 10, width: 120, height: 22))
+        harness.window.contentView?.addSubview(otherField)
+
+        var endedByKeyboard: [Bool] = []
+        list.inlineRename.onEnded = { endedByKeyboard.append($0) }
+        list.inlineRename.begin(.workspace(id))
+        let renameField = try #require(harness.field)
+        renameField.stringValue = "Outside"
+
+        // Moving first responder to another field simulates clicking outside into another view.
+        harness.window.makeFirstResponder(otherField)
+        #expect(!list.inlineRename.isActive)
+        #expect(endedByKeyboard == [false])
+        let responder = harness.window.firstResponder
+        let keptOtherField = responder === otherField
+            || ((responder as? NSTextView)?.delegate as? NSView) === otherField
+        #expect(keptOtherField, "ending sidebar inline rename by clicking outside must not steal focus back to the list")
+    }
 }

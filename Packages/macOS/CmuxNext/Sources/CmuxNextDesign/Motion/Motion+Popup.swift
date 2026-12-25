@@ -134,6 +134,7 @@ public final class PopupFade {
         guard window.isVisible, !isClosing else { return }
         window.ignoresMouseEvents = true
         window.makeFirstResponder(nil)
+        PointerHover.notifyWindowKeyOrClose(window)
         if window.isKeyWindow, let parent = window.parent, parent.isVisible { parent.makeKey() }
         generation += 1
         isClosing = true

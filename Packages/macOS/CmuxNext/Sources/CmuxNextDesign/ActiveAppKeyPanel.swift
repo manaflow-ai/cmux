@@ -1,5 +1,9 @@
 public import AppKit
 
+/// A child panel presented by sidebar chrome that keeps a floating sidebar open while active.
+@MainActor
+public protocol FloatingSidebarChildPanel: NSWindow {}
+
 /// The one rule for app panels that take the keyboard (the palette, the tab
 /// group editor, the Page Info bubble).
 ///

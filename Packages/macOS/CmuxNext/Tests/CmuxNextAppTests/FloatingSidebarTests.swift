@@ -339,4 +339,155 @@ import Testing
         let reveal = FloatingSidebarReveal(model: model, clock: ManualClock())
         #expect(!reveal.canFloat)
     }
+
+    @Test func aSidebarOwnedChildPanelHoldsTheFloatTakesClicksAndReconcilesOnClose() async throws {
+        @MainActor final class TestChildPanel: NSPanel, FloatingSidebarChildPanel {}
+
+        try await withReducedMotion {
+            let clock = ManualClock()
+            let (window, root) = hiddenRoot(clock: clock)
+            defer { window.close() }
+            window.orderFrontRegardless()
+            root.sidebar.model.isFloating = true
+            root.sidebar.apply()
+            root.layoutSubtreeIfNeeded()
+
+            let panel = TestChildPanel(contentRect: NSRect(x: 320, y: 200, width: 240, height: 220),
+                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            window.addChildWindow(panel, ordered: .above)
+            panel.orderFront(nil)
+            defer {
+                window.removeChildWindow(panel)
+                panel.close()
+            }
+            #expect(root.sidebarFloat.isHeld, "a visible FloatingSidebarChildPanel holds the float open")
+
+            // Pointer leaves the sidebar card while the child panel is open: close delay fires, hold keeps it open.
+            root.sidebarFloat.reveal.setPanelEngaged(true)
+            root.sidebarFloat.reveal.setPanelEngaged(false)
+            try await clock.waitForSleeper()
+            clock.advance(by: FloatingSidebarReveal.closeDelay)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(root.sidebar.model.isFloating, "leaving the sidebar onto its child panel keeps the float open")
+
+            // Clicking inside the child panel counts as inside and does not collapse the float.
+            let inChild = try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: NSPoint(x: 40, y: 40), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            root.sidebarFloat.saw(inChild)
+            #expect(root.sidebar.model.isFloating, "a mouse-down inside a sidebar-owned child panel must not close the float")
+
+            // Closing the child panel reconciles the float so the close delay starts and closes it.
+            window.removeChildWindow(panel)
+            panel.close()
+            try await clock.waitForSleeper()
+            clock.advance(by: FloatingSidebarReveal.closeDelay)
+            try await until("closing the child panel lets the float close") { !root.sidebar.model.isFloating }
+        }
+    }
+
+    @Test func aClickOutsideSidebarAndOwnedPanelsStillClosesTheFloat() throws {
+        @MainActor final class TestChildPanel: NSPanel, FloatingSidebarChildPanel {}
+
+        try withReducedMotion {
+            let (window, root) = hiddenRoot()
+            defer { window.close() }
+            window.orderFrontRegardless()
+            root.sidebar.model.isFloating = true
+            root.sidebar.apply()
+            root.layoutSubtreeIfNeeded()
+
+            let panel = TestChildPanel(contentRect: NSRect(x: 320, y: 200, width: 240, height: 220),
+                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            window.addChildWindow(panel, ordered: .above)
+            panel.orderFront(nil)
+            defer {
+                window.removeChildWindow(panel)
+                panel.close()
+            }
+
+            let outside = try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: NSPoint(x: root.bounds.maxX - 40, y: root.bounds.midY), modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            root.sidebarFloat.saw(outside)
+            #expect(!root.sidebar.model.isFloating, "a click on the main window outside the float still closes it")
+        }
+    }
+
+    @Test func groupEditorHoldsFloatingSidebarOpenUntilClosed() async throws {
+        @MainActor final class StubGroupEditorSurface: SidebarGroupEditorSurface {
+            let panel: NSPanel
+            var onClose: (() -> Void)?
+            var isShown = false
+            var presentedWindow: NSWindow? { isShown ? panel : nil }
+            init(panel: NSPanel) { self.panel = panel }
+            func present(_ group: SidebarGroup, items: [[SidebarGroupEditorItem]], anchor: PopupAnchor, parent: NSWindow,
+                         themeAnchor: NSView, ordersFront: Bool, events: SidebarGroupEditorEvents) {
+                isShown = true
+                onClose = events.close
+                parent.addChildWindow(panel, ordered: .above)
+                panel.orderFront(nil)
+            }
+            func refresh(_ group: SidebarGroup) {}
+            func dismiss() {
+                isShown = false
+                panel.parent?.removeChildWindow(panel)
+                panel.orderOut(nil)
+                let close = onClose
+                onClose = nil
+                close?()
+            }
+            func prepare() {}
+        }
+
+        try await withReducedMotion {
+            let clock = ManualClock()
+            let (window, root) = hiddenRoot(clock: clock)
+            defer { window.close() }
+            window.orderFrontRegardless()
+            let ws = SidebarWorkspace(id: WorkspaceID("w1"), title: "One")
+            let group = SidebarGroup(id: GroupID("g1"), name: "Team", workspaces: [ws])
+            root.sidebar.sidebarView.list.update(groups: [group], animated: false)
+            root.sidebar.model.isFloating = true
+            root.sidebar.apply()
+            root.layoutSubtreeIfNeeded()
+
+            let panel = NSPanel(contentRect: NSRect(x: 280, y: 200, width: 240, height: 260),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            let surface = StubGroupEditorSurface(panel: panel)
+            root.sidebar.groupEditorSurface = surface
+            defer {
+                root.sidebar.sidebarView.list.groupEditor.hide()
+                panel.close()
+            }
+
+            root.sidebar.sidebarView.list.groupEditing.open(group.id)
+            #expect(root.sidebar.editingGroup == group.id, "group editor must open while the sidebar floats")
+            #expect(root.sidebarFloat.isHeld)
+
+            let inEditor = try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: NSPoint(x: 20, y: 20), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            root.sidebarFloat.saw(inEditor)
+            #expect(root.sidebar.model.isFloating, "clicking inside the group editor must keep the floating sidebar open")
+
+            root.sidebarFloat.reveal.setPanelEngaged(true)
+            root.sidebarFloat.reveal.setPanelEngaged(false)
+            try await clock.waitForSleeper()
+            clock.advance(by: FloatingSidebarReveal.closeDelay)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(root.sidebar.model.isFloating, "group editor holds the float open past the close delay")
+
+            root.sidebar.sidebarView.list.groupEditor.hide()
+            try await clock.waitForSleeper()
+            clock.advance(by: FloatingSidebarReveal.closeDelay)
+            try await until("closing the group editor reconciles and closes the float") { !root.sidebar.model.isFloating }
+        }
+    }
 }

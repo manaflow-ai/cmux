@@ -8,7 +8,7 @@ import CmuxNextDesign
 /// A panel, not an NSPopover: a transient popover closed itself when the app was
 /// not active (nxdog34), and `debug.popups` lists panels.
 @MainActor
-final class IconPickerPanel: ActiveAppKeyPanel {
+final class IconPickerPanel: ActiveAppKeyPanel, FloatingSidebarChildPanel {
     /// Closes the picker without a pick: the panel lost the keys or another window took them.
     var onDismiss: (() -> Void)?
 

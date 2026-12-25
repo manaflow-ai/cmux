@@ -467,7 +467,7 @@ public final class HoverCardCoordinator {
         case .hide:
             // The machine's own card: an owner's card in the window stays.
             guard owned == nil else { return }
-            panel?.dismiss()
+            if let panel { panel.dismiss(); PointerHover.notifyWindowKeyOrClose(panel) }
         }
     }
 

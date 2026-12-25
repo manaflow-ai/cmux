@@ -237,6 +237,8 @@ public final class PointerHover: NSObject {
 
     /// Becoming or resigning key changes whether key-window targets hover, and a key change to
     /// another window can cover the pointer.
+    static func ensureKeyObserver() { installKeyObserversIfNeeded() }
+
     private static func installKeyObserversIfNeeded() {
         guard keyObserver == nil else { return }
         keyObserver = KeyWindowObserver()

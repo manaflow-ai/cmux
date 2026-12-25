@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextTestSupport
 import Testing
@@ -75,5 +76,88 @@ struct DividerClickKeepsRatioTests {
         let ended = harness.ratios.filter { $0.1 == .ended }
         #expect(ended.count == 1)
         #expect((ended.first?.0 ?? 1) < 0.5)
+    }
+
+    @Test func appDeactivationMidDragCancelsGestureAndReleasesHold() throws {
+        final class Follower: NSView, PaneResizeGestureFollowing {
+            var activeChanges: [Bool] = []
+            var releasedCount = 0
+            override func viewWillMove(toWindow newWindow: NSWindow?) {
+                paneResizeGestureFollowerWillMove(toWindow: newWindow)
+                super.viewWillMove(toWindow: newWindow)
+            }
+            func paneResizeGestureDidChange(active: Bool) { activeChanges.append(active) }
+            func paneResizeGestureReleased() { releasedCount += 1 }
+        }
+        final class FollowerPanes: LayoutPaneContentProvider {
+            let follower = Follower()
+            func makeContentView(for pane: PaneID) -> NSView { pane == "p1" ? follower : NSView() }
+        }
+
+        _ = NSApplication.shared
+        let provider = FollowerPanes()
+        let columns = [LayoutColumn(id: "c0", width: 1, root: .split("x", axis: .horizontal, ratio: 0.5, a: .leaf("p1"), b: .leaf("p2")))]
+        let model = LayoutModel(screens: [LayoutScreen(id: "s", name: "s", layout: .columns(columns))], activeScreenID: "s", focusedPane: "p1")
+        let root = LayoutRootView(model: model, contentProvider: provider)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        let center = NotificationCenter()
+        window.setAppDeactivateNotificationCenterForTesting(center)
+        defer { window.closeAfterTest() }
+        window.contentView = root
+        root.layoutSubtreeIfNeeded()
+        let screen = try #require(root.screenViews["s"])
+        let handle = try #require(screen.dividerViews[.split("x")])
+        let start = handle.convert(CGPoint(x: handle.bounds.midX, y: handle.bounds.midY), to: nil)
+        let moved = CGPoint(x: start.x - 120, y: start.y)
+
+        handle.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: start, modifierFlags: [], timestamp: 0,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        handle.mouseDragged(with: NSEvent.mouseEvent(with: .leftMouseDragged, location: moved, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        #expect(handle.isDragging)
+        #expect(handle.hasDragMonitor)
+        #expect(model.isGestureActive)
+        #expect(screen.activeDrag != nil)
+        #expect(provider.follower.activeChanges == [true])
+
+        center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+
+        #expect(!handle.isDragging, "Cmd-Tab / app deactivation must end divider drag")
+        #expect(!handle.hasDragMonitor, "drag event monitor and deactivation observer must be removed")
+        #expect(!model.isGestureActive, "layout gesture mode must not stay stuck")
+        #expect(screen.activeDrag == nil)
+        #expect(provider.follower.releasedCount == 1, "resize gesture hold must be released on cancel")
+    }
+
+    @Test func orphanedMouseUpAndStaleMouseDownCancelDividerDrag() async throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let screen = try #require(harness.root.screenViews["s"])
+        let handle = try harness.handle
+        let start = try harness.center()
+        let moved = CGPoint(x: start.x - 100, y: start.y)
+
+        // 1. Orphaned mouse-up (dispatched elsewhere, never reaching handle.mouseUp) with button up cancels after one turn.
+        handle.leftButtonIsDown = { false }
+        handle.mouseDown(with: harness.event(.leftMouseDown, start))
+        handle.mouseDragged(with: harness.event(.leftMouseDragged, moved))
+        #expect(handle.isDragging && harness.model.isGestureActive)
+        _ = handle.dragMonitorSaw(harness.event(.leftMouseUp, moved))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!handle.isDragging, "orphaned mouse-up must cancel the drag")
+        #expect(!handle.hasDragMonitor)
+        #expect(!harness.model.isGestureActive)
+        #expect(screen.activeDrag == nil)
+
+        // 2. Stale mouse-down while still dragging cancels immediately.
+        handle.mouseDown(with: harness.event(.leftMouseDown, start))
+        handle.mouseDragged(with: harness.event(.leftMouseDragged, moved))
+        #expect(handle.isDragging && harness.model.isGestureActive)
+        _ = handle.dragMonitorSaw(harness.event(.leftMouseDown, start))
+        #expect(!handle.isDragging, "a new mouse-down while dragging must cancel the stale drag")
+        #expect(!handle.hasDragMonitor)
+        #expect(!harness.model.isGestureActive)
+        #expect(screen.activeDrag == nil)
     }
 }

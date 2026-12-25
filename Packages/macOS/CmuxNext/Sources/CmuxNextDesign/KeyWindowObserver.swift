@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextCompat
 
 /// What a key-window change does to hover (`PointerHover`).
@@ -56,6 +56,7 @@ final class KeyWindowObserver {
     /// parent, by the page window's identifier. It keeps no window alive, a window that closes
     /// leaves it, and each key change that sees the page with a parent writes the entry again.
     private var homes: [ObjectIdentifier: PageHome] = [:]
+    var subscribers: [UUID: @MainActor (NSWindow) -> Void] = [:]
 
     init() {
         let window: @MainActor (Notification) -> NSWindow? = { $0.object as? NSWindow }
@@ -83,6 +84,7 @@ final class KeyWindowObserver {
         // (a view that leaves a dying window can post its key notice).
         guard let window, !window.isBeingDeallocated else { return }
         PointerHover.keyChanged(in: window)
+        PointerHover.notifyWindowKeyOrClose(window)
         // A second resign with no become between them: the first window's key left the app's windows.
         if let earlier = resigned, earlier !== window { PointerHover.refresh(in: earlier) }
         resigned = window
@@ -98,6 +100,7 @@ final class KeyWindowObserver {
         (resigned, resignedHome) = (nil, nil)
         guard let window else { return }
         PointerHover.keyChanged(in: window)
+        PointerHover.notifyWindowKeyOrClose(window)
         let newHome = home(of: window)
         if let old {
             if let oldHome, oldHome === newHome { return movedInside(oldHome) }
@@ -165,6 +168,7 @@ final class KeyWindowObserver {
     /// `window` closes: as a page it leaves `homes`, and so do the pages that were its. A closed
     /// window has no hover left to recompute for a key change inside it.
     private func closed(_ window: NSWindow) {
+        PointerHover.notifyWindowKeyOrClose(window)
         homes[ObjectIdentifier(window)] = nil
         homes = homes.filter { $0.value.window !== window }
         if moved === window { moved = nil }
@@ -180,5 +184,24 @@ final class KeyWindowObserver {
         (resigned, resignedHome, moved) = (nil, nil, nil)
         if let family { PointerHover.refresh(in: family) }
         if let lone, family == nil || loneHome !== family { PointerHover.refresh(in: lone) }
+    }
+}
+
+extension PointerHover {
+    /// Subscribes to key-window changes, closes, and popup dismissals via the shared `KeyWindowObserver`.
+    public static func addWindowKeyOrCloseSubscriber(_ handler: @escaping @MainActor (NSWindow) -> Void) -> UUID {
+        ensureKeyObserver()
+        let id = UUID()
+        keyObserver?.subscribers[id] = handler
+        return id
+    }
+
+    public static func removeWindowKeyOrCloseSubscriber(_ id: UUID) {
+        keyObserver?.subscribers.removeValue(forKey: id)
+    }
+
+    public static func notifyWindowKeyOrClose(_ window: NSWindow) {
+        guard let observer = keyObserver else { return }
+        for handler in Array(observer.subscribers.values) { handler(window) }
     }
 }
