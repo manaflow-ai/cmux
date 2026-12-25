@@ -225,8 +225,8 @@ final class PaneCommitMotion {
         taken = nil
         if isRoundTrip(armed, batchHolds: batchHolds, on: screen) { return .roundTrip }
         guard let act = armed.act, moves(on: screen) else {
-            // Only an act gets a note: a change of no act is not a move that did not come, and a record has few places.
-            if let act = armed.act { MotionTrace.note("layout.commit: \(act) in one frame (the panes move at a commit: false)") }
+            // An act gets a note, and so does a motion in flight that a change of no act ends (`PaneMotionProbe`).
+            PaneMotionProbe(motion: self).noteOneFrame(armed.act)
             finish()
             return .none
         }
@@ -239,13 +239,14 @@ final class PaneCommitMotion {
                 coming.append(host)
             }
         }
-        var changes = staying.filter { $0.old != $0.new }
+        let stayed = PaneMotionStarts.stayed(among: staying, at: act) // a close's grower whose content does not ride
+        var changes = staying.filter { change in change.old != change.new && !stayed.contains { $0.host === change.host } }
         var riders = changes.map(\.host)
         // An unzoom's other panes show at their places from this frame, with no move: they need not ride.
         for host in act == .unzoom ? [] : coming {
             riders.append(host)
             let isFloating = screen.baseGeometry.floatingCards[host.pane] != nil
-            guard !isFloating, let new = host.layer?.frame, let old = Self.start(of: new, among: staying) else { continue }
+            guard !isFloating, let new = host.layer?.frame, let old = PaneMotionStarts.seamStart(of: new, among: staying) ?? Self.start(of: new, among: staying) else { continue }
             changes.append(Change(host: host, old: old, new: new, comes: true))
         }
         let time = Motion.panes.spring(act.spring).settlingTime(within: Self.rest)
@@ -261,12 +262,12 @@ final class PaneCommitMotion {
             && (last?.host === changes[0].host || changes[0].host.holdsContentForMove))
         guard !changes.isEmpty, time > 0, covered, closes, riders.allSatisfy({ $0.content.paneRidesCommitMotion }) else {
             MotionTrace.note("layout.commit: \(act) in one frame (panes that change: \(changes.count), time: \(time), covered: \(covered), "
-                + "closes: \(closes), \(Self.ride(of: riders)))")
+                + "closes: \(closes), \(Self.ride(of: riders + stayed.map { $0.host })))")
             finish()
             return .none
         }
         let endTime = max(remaining, time)
-        MotionTrace.note("layout.commit: \(act) moves \(changes.count) panes for \(time) s")
+        if MotionTrace.isEnabled { PaneMotionProbe(motion: self).noteMoves(act, changes, time: time, stayed: stayed.count, on: screen) }
         serial += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -281,7 +282,7 @@ final class PaneCommitMotion {
             let seen = Set(cutTargets.map(ObjectIdentifier.init))
             cutTargets.append(contentsOf: returning.filter { !seen.contains(ObjectIdentifier($0)) })
         }
-        cut(cutTargets, by: changes, act.spring)
+        cut(cutTargets, by: changes + stayed, act.spring)
         for change in changes {
             beginRiding(change.host, zooms: act == .zoom)
             guard let layer = change.host.layer else { continue }
@@ -338,7 +339,7 @@ final class PaneCommitMotion {
         guard remaining > 0 else { return }
         // A probe's count while `debug.motion` records: one sample for each frame tick with a move in flight (the
         // layout's springs give none in a move: no pane is on one), its value the animations on the layers.
-        if MotionTrace.isEnabled { MotionTrace.sample("layout.commit", Double(moved.count)) }
+        if MotionTrace.isEnabled { PaneMotionProbe(motion: self).traceStep() }
         if armed != nil, remaining - dt <= PaneZoomDim.spent, overtime <= ScreenContentView.commitBound {
             overtime += 1
             return

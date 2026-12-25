@@ -37,7 +37,7 @@ extension PaneController {
 private func beginDeferredPaneClose(for controller: PaneController, in workspace: WorkspaceContentController, sizedByDaemon: Bool) -> PendingPaneClose? {
     // The held topology, what this turn queued built while this pane still shows (else it lacks the pane and its moved tabs).
     let held = workspace.focus.currentState().topology
-    let focused = controller.isFocusedInWorkspace
+    let focused = controller.isFocusedInWorkspace, layoutHadIt = workspace.layoutModel.focusedPane == controller.layoutPaneID // the layout's stand-in pick goes to the keys' pane
     let generation = workspace.focus.state.generation
     let outer = workspace.layoutModel.closeFocus.beginDefer()
     let close = workspace.layoutModel.showPaneClose(controller.layoutPaneID, sizedByDaemon: sizedByDaemon)
@@ -57,8 +57,8 @@ private func beginDeferredPaneClose(for controller: PaneController, in workspace
             }
         }))
     }
-    // The layout shows the reducer's pick in this frame, with or without the window's applier.
-    if focused, let pane = workspace.focus.state.pane, pane != paneKey {
+    // The layout shows the reducer's pick in this frame, with or without the window's applier (also over its own pick for this pane).
+    if focused || layoutHadIt, let pane = workspace.focus.state.pane, pane != paneKey {
         workspace.layoutModel.focus(LayoutPaneID(pane), notify: false)
     }
     // The view's springs take the hidden pane now and the next frame tick presents it once (S1B, as a resize key);
