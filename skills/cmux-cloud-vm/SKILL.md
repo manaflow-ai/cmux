@@ -22,13 +22,13 @@ and the rest) was removed. What works now:
 ```sh
 cmux chat --on here --harness claude --prompt 'Summarize README.md' --wait --json   # reply and session_id
 cmux chat move SESSION_ID --on cloud --json                                         # answers `moved`
-cmux chat send SESSION_ID 'next prompt' --wait                                      # the reply
 cmux chat move SESSION_ID --on local                                                # back to this Mac
 ```
 
 The first command starts the chat in the folder you run it in. The move prepares a
-machine and takes the chat's folder along; the chat keeps its `session_id`. A person can
-also start one in the app: File > New Cloud Chat. If a step is refused, its message says
+machine and takes the chat's folder along; the same `session_id` brings it back.
+Once it is in Cloud, the person sends it more work in the cmux app: `cmux chat send` does
+not reach a chat in Cloud yet. A person can also start one in the app: File > New Cloud Chat. If a step is refused, its message says
 what is missing; `cmux cloud diagnostics` says more. `cmux chat --help` and
 `cmux chat move --help` have every flag.
 

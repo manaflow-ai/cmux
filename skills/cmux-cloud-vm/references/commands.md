@@ -16,9 +16,10 @@ API with an API key and no app; see [headless.md](headless.md).
 ```bash
 cmux chat --on here --harness claude --prompt '…' --wait --json   # start here; reply and session_id
 cmux chat move SESSION_ID --on cloud --json                       # move it to a Cloud machine
-cmux chat send SESSION_ID '…' --wait                              # more work, same chat
 cmux chat move SESSION_ID --on local                              # bring it back
 ```
+
+`cmux chat send` does not reach a chat in Cloud yet: the person sends it more work in the app.
 
 ## Account and diagnostics
 

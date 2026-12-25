@@ -7,7 +7,7 @@ A cloud machine is a remote computer that cmux sets up for you. Start a chat the
 ## Pick the level you need
 
 - One chat: use New Cloud Chat in the app or paste the setup prompt below into Chief. cmux prepares the machine and keeps the conversation in one place.
-- From a terminal or another agent: start a chat in a folder on this Mac, then move it with cmux chat move. It keeps its session_id, so a script or another agent can continue the same work.
+- From a terminal or another agent: start a chat in a folder on this Mac, then move it with cmux chat move. The same session_id brings it back.
 - Team and integration work: describe the checkout in .cmux/machine.toml, list secret names under [secrets], and store each value on your Mac with cmux cloud secret set (Secrets and the vault). Use MCP or acpmux when another client needs to drive the session.
 
 ## Paste this into your agent

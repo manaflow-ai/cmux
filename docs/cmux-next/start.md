@@ -20,7 +20,7 @@ This page takes you from nothing to an agent that works for you on a cmux Cloud 
 
 ## Know when you are ready
 
-You are set up when the same Cloud chat has a session_id, its first reply, and a second reply after you send more work. Save that session_id; it is the handle you use to return from the CLI, Chief, or your phone.
+You are set up when the chat runs in Cloud and answers the next message you send it there. Save its session_id: it moves the chat to Cloud and back.
 
 ## Point an agent at this page
 
@@ -39,7 +39,7 @@ A person asked you to set up cmux and cmux Cloud for them. Do these steps in ord
 3. Sign in. If `cmux whoami` shows no account, run `cmux login` and tell the person to finish it in the browser. Repeat `cmux whoami` every 10 seconds, for up to 5 minutes, until it names their account.
 4. Start an agent and move it to a Cloud machine. Tell the person first that a Cloud machine costs money while it runs, and wait for their OK. In the folder they started you in, run `cmux chat --on here --harness claude --prompt 'Say hello in one sentence.' --wait --json`: it prints the first reply and the chat's session_id. Then run `cmux chat move SESSION_ID --on cloud --json`: it prepares a machine, moves the chat there and answers `moved`.
 5. If a command is refused, tell the person what its message says is missing, wait for them to say it is done, and run the same command again. `cmux cloud diagnostics` says what is wrong when the message does not.
-6. Show it works. Give the person the reply text and the session_id, and tell them how many seconds each step took. More work goes to the same chat with `cmux chat send SESSION_ID '...' --wait`.
+6. Show it works. Give the person the reply text and the session_id, and tell them how many seconds each step took. More work goes to that chat in the cmux app, where the person opens it and types: `cmux chat send` does not reach a chat in Cloud yet.
 7. Say how to stop paying. The machine pauses by itself when it is idle, and a paused machine still pays for its disk. `cmux chat move SESSION_ID --on local` brings the chat back to this Mac. There is no Pause or Delete button for this machine yet: say so plainly. Only older machines have both, in Settings > Cloud > Machines.
 
 Rules for the agent: never type a password or a payment detail; never buy a plan or click a card that costs money for the person; if a step fails, show its error and the command to retry, and do not guess. `cmux setup list` names every other setup task, each with its own prompt.
@@ -70,10 +70,9 @@ If a command is refused, do the one thing its message names and run the same com
 cmux cloud diagnostics
 ```
 
-Send it more work, and bring the chat back to this Mac when you are done. The machine pauses by itself when it is idle:
+Send it more work in the cmux app: cmux chat send does not reach a chat in Cloud yet. The machine pauses by itself when it is idle. Bring the chat back to this Mac when you are done:
 
 ```bash
-cmux chat send SESSION_ID 'Now run the tests.' --wait
 cmux chat move SESSION_ID --on local
 ```
 
@@ -82,7 +81,7 @@ cmux chat move SESSION_ID --on local
 Open Home and paste this to Chief, with HARNESS changed to claude or codex. Chief runs each step, shows you the reply, and asks before anything that costs money.
 
 ```text
-Start me a chat on cmux Cloud and show me it works: run `cmux whoami`; if I am signed out, run `cmux login` and wait while I finish it in the browser. Then run `cmux chat --on here --harness HARNESS --prompt 'Say hello in one sentence.' --wait --json` (HARNESS is claude or codex) and show me its reply. Tell me a Cloud machine costs money while it runs and wait for my OK, then run `cmux chat move SESSION_ID --on cloud --json` with the answer's session_id, then `cmux chat send SESSION_ID 'Say it once more, shorter.' --wait`. If a step is refused for a model connection, run `cmux cloud connections`: when none of them serves Cloud, open `cmux://settings/cloud/claude` (Settings > Cloud; `/cloud/chatgpt` or `/cloud/api-key` for those), or use `cmux cloud connect chatgpt` (I open its link in a browser on this Mac); not `cmux accounts`, which is CodeRouter. Then run that step again. If it is refused for a Cloud plan or GitHub, tell me the one card or Settings page that fixes it and run it again once I have. Tell me how long each step took, that the machine pauses by itself when it is idle, and that `cmux chat move SESSION_ID --on local` brings the chat back.
+Start me a chat on cmux Cloud and show me it works: run `cmux whoami`; if I am signed out, run `cmux login` and wait while I finish it in the browser. Then run `cmux chat --on here --harness HARNESS --prompt 'Say hello in one sentence.' --wait --json` (HARNESS is claude or codex) and show me its reply. Tell me a Cloud machine costs money while it runs and wait for my OK, then run `cmux chat move SESSION_ID --on cloud --json` with the answer's session_id, and tell me to open that chat in the cmux app and send it one message: it answers from Cloud. If a step is refused for a model connection, run `cmux cloud connections`: when none of them serves Cloud, open `cmux://settings/cloud/claude` (Settings > Cloud; `/cloud/chatgpt` or `/cloud/api-key` for those), or use `cmux cloud connect chatgpt` (I open its link in a browser on this Mac); not `cmux accounts`, which is CodeRouter. Then run that step again. If it is refused for a Cloud plan or GitHub, tell me the one card or Settings page that fixes it and run it again once I have. Tell me how long each step took, that the machine pauses by itself when it is idle, and that `cmux chat move SESSION_ID --on local` brings the chat back.
 ```
 
 ## From your phone

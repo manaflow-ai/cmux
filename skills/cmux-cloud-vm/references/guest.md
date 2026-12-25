@@ -27,7 +27,7 @@ upstream credential management stay on the Mac; do not copy those tokens into a 
 
 | Where you are | What you address | Spelling |
 |---|---|---|
-| Mac | a chat on a machine | `cmux chat move SESSION_ID --on cloud`, then `cmux chat send SESSION_ID` |
+| Mac | a chat on a machine | `cmux chat move SESSION_ID --on cloud` |
 | Mac | the Mac's own session | the resource grammar (`cmux workspace list`, `cmux pane current split --right`) |
 | inside a machine | this machine's session | the same resource grammar; `current` is the session's active workspace, pane and terminal; `$CMUX_TUI_TERMINAL_ID` is the caller's |
 | inside a machine | the owner's machines | `cmux self peers`, or `cmux vm ls` where supported |
