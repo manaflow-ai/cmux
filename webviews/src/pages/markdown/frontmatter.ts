@@ -1,7 +1,8 @@
-// Front matter as a table (the rich view's metadata block): the YAML between the `---` fences read
-// into key and value rows. Only a view: the raw block keeps the text verbatim (sourceMap.ts), so a
-// save writes it back byte for byte. A small reader, not a YAML parser: top-level `key: value`
-// lines, with a nested map, a list or a block scalar under a key shown compactly on one row.
+// Front matter as a compact key and value table (the rich view's metadata block): the YAML between
+// the `---` fences read into rows, one per key, in file order. Only a view: the raw block keeps the
+// text verbatim (sourceMap.ts), so a save writes it back byte for byte. A small reader, not a YAML
+// parser: top-level `key: value` lines, with a nested map, a list or a block scalar under a key shown
+// compactly on one row.
 
 export interface FrontmatterRow {
   key: string;
@@ -92,26 +93,62 @@ function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
-/** The table for `rows`: a key column and a value column; a list's items as small chips. */
-export function frontmatterTable(rows: readonly FrontmatterRow[]): HTMLTableElement {
-  const table = document.createElement("table");
-  table.className = "md-frontmatter-table";
-  const body = table.createTBody();
+/** Keys whose value names the document: their row is the bold lead row (`title` before `name`). */
+const LEAD_KEYS = ["title", "name"];
+/** YAML 1.1 booleans, any case. */
+const TRUE_WORDS = new Set(["true", "yes", "on"]);
+const FALSE_WORDS = new Set(["false", "no", "off"]);
+
+export type FrontmatterValueKind = "text" | "number" | "bool" | "date" | "url" | "list" | "empty";
+
+/** How a value reads: the style sets numbers, dates, booleans and links in mono, lists as chips. */
+export function frontmatterValueKind(value: string | string[]): FrontmatterValueKind {
+  if (Array.isArray(value)) return value.length ? "list" : "empty";
+  if (!value) return "empty";
+  const word = value.toLowerCase();
+  if (TRUE_WORDS.has(word) || FALSE_WORDS.has(word)) return "bool";
+  if (/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(value)) return "date";
+  if (/^-?\d+(\.\d+)*$/.test(value)) return "number";
+  if (/^https?:\/\/\S+$/.test(value)) return "url";
+  return "text";
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/**
+ * The table for `rows`: one row per key, in file order, each value as written; the title or name row
+ * is the bold lead row, and a key with no value shows a dash. A grid of rows, not a `<table>`: a
+ * collapsed-border table does not clip its rounded corners. Null when every value is empty: the
+ * folded source and its label stay, so the block is never a table of dashes.
+ */
+export function frontmatterTable(rows: readonly FrontmatterRow[]): HTMLElement | null {
+  if (rows.every((row) => frontmatterValueKind(row.value) === "empty")) return null;
+  const lead = LEAD_KEYS.map((key) =>
+    rows.find((row) => row.key.toLowerCase() === key && typeof row.value === "string" && row.value),
+  ).find(Boolean);
+  const root = el("dl", "md-frontmatter");
   for (const row of rows) {
-    const tr = body.insertRow();
-    const key = document.createElement("th");
-    key.scope = "row";
-    key.textContent = row.key;
-    const value = tr.insertCell();
-    tr.prepend(key);
-    if (Array.isArray(row.value)) {
-      for (const item of row.value) {
-        const chip = document.createElement("span");
-        chip.className = "md-frontmatter-item";
-        chip.textContent = item;
-        value.append(chip);
-      }
-    } else value.textContent = row.value;
+    const kind = frontmatterValueKind(row.value);
+    const item = el("div", "md-frontmatter-row");
+    item.dataset.key = row.key;
+    item.dataset.kind = kind;
+    if (row === lead) item.dataset.lead = "";
+    const key = el("dt", "md-frontmatter-key", row.key);
+    key.title = row.key;
+    const value = el("dd", "md-frontmatter-value");
+    if (Array.isArray(row.value)) for (const part of row.value) value.append(el("span", "md-frontmatter-item", part));
+    else value.textContent = kind === "empty" ? "—" : row.value;
+    item.append(key, value);
+    root.append(item);
   }
-  return table;
+  return root;
 }
