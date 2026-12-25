@@ -199,100 +199,66 @@ async fn automatic_pass_in_scratch_home() {
     hub.shutdown_all().await;
 }
 
-/// Old Claude and Codex transcripts stay unless the person asked for them to go. The daemon's own
-/// first pass (`care_if_due`) in a process of its own on a scratch `$HOME`; every other family is
-/// off (they would act on this machine's `/tmp`, images and caches).
+/// The daemon's own first pass (`care_if_due`) in a process of its own on a scratch `$HOME` with
+/// `settings`: runs the test `name` again with `child` set to `expected`. Every family but `on` is
+/// switched off (they would act on this machine's `/tmp`, images and caches).
 #[cfg(unix)]
-#[test]
-fn care_old_transcripts_stay_unless_turned_on() {
-    use cmux_worktree_care::transcripts::FAMILIES;
-    const CHILD: &str = "ACPMUX_CARE_TRANSCRIPTS_TEST";
-    if let Ok(expected) = std::env::var(CHILD) {
-        tokio::runtime::Runtime::new()
-            .unwrap()
-            .block_on(automatic_pass_over_transcripts(expected == "go"));
-        return;
-    }
+fn in_scratch_home(
+    name: &str,
+    child: &str,
+    on: &[&str],
+    (case, worktrees, own, expected): (&str, Value, Value, &str),
+) {
+    let root = std::env::temp_dir().join(format!("acpmux-care-own-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(root.join(".acpmux")).unwrap();
+    let root = std::fs::canonicalize(root).unwrap();
+    let mut families: serde_json::Map<String, Value> = cmux_worktree_care::caches::family_names()
+        .into_iter()
+        .filter(|name| !on.contains(name))
+        .map(|name| (name.to_string(), json!(false)))
+        .collect();
+    families.extend(own.as_object().unwrap().clone());
+    let settings = root.join("settings.json");
+    let doc = json!({"worktrees": worktrees, "care": {"families": families}});
+    std::fs::write(&settings, doc.to_string()).unwrap();
     let module = module_path!().split_once("::").unwrap().1;
-    let name = format!("{module}::care_old_transcripts_stay_unless_turned_on");
-    let cases = [
-        ("default", json!({}), json!({}), "stay"),
-        ("caches-on", json!({"cleanBuildCaches": true}), json!({}), "stay"),
-        ("off", json!({"cleanOldTranscripts": false}), json!({}), "stay"),
-        ("on", json!({"cleanOldTranscripts": true}), json!({}), "go"),
-        (
-            "on-caches-off",
-            json!({"cleanOldTranscripts": true, "cleanBuildCaches": false}),
-            json!({}),
-            "go",
-        ),
-        (
-            "families-on",
-            json!({}),
-            json!({"claude-transcripts": true, "codex-transcripts": true}),
-            "go",
-        ),
-    ];
-    for (case, worktrees, own, expected) in cases {
-        let root = std::env::temp_dir().join(format!("acpmux-care-tr-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(root.join(".acpmux")).unwrap();
-        let root = std::fs::canonicalize(root).unwrap();
-        let mut families: serde_json::Map<String, Value> =
-            cmux_worktree_care::caches::family_names()
-                .into_iter()
-                .filter(|name| !FAMILIES.contains(name))
-                .map(|name| (name.to_string(), json!(false)))
-                .collect();
-        families.extend(own.as_object().unwrap().clone());
-        let settings = root.join("settings.json");
-        let doc = json!({"worktrees": worktrees, "care": {"families": families}});
-        std::fs::write(&settings, doc.to_string()).unwrap();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"])
-            .env(CHILD, expected)
-            .env("HOME", &root)
-            .env("ACPMUX_TEST_ACCOUNT_HOME", &root)
-            .env("ACPMUX_HOME", root.join(".acpmux"))
-            .env(crate::user_settings::CONFIG_OVERRIDE, &settings)
-            .env_remove("CMUX_NEXT_CHIEF_ROOT")
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CMUX_CARE_TRANSCRIPT_DAYS")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let _ = std::fs::remove_dir_all(&root);
-        assert!(
-            out.status.success() && stdout.contains("1 passed"),
-            "{case}: {stdout}\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    let name = format!("{module}::{name}");
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(child, expected)
+        .env("HOME", &root)
+        .env("ACPMUX_TEST_ACCOUNT_HOME", &root)
+        .env("ACPMUX_HOME", root.join(".acpmux"))
+        .env(crate::user_settings::CONFIG_OVERRIDE, &settings)
+        .env_remove("CMUX_NEXT_CHIEF_ROOT")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CMUX_CARE_TRANSCRIPT_DAYS")
+        .env_remove("CMUX_CARE_IMAGE_DAYS")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{case}: {stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
+/// Before anything runs: this home is the scratch one and no family but `on` may act.
 #[cfg(unix)]
-async fn automatic_pass_over_transcripts(go: bool) {
-    use cmux_worktree_care::transcripts::FAMILIES;
-    // Before anything runs: this home is the scratch one and no other family may act.
+fn scratch_home_with_only(on: &[&str]) -> std::path::PathBuf {
     let home = dirs::home_dir().unwrap();
     assert!(home.starts_with(std::fs::canonicalize(std::env::temp_dir()).unwrap()), "{home:?}");
     let off = crate::care_machine::families_off();
     for name in cmux_worktree_care::caches::family_names() {
-        assert!(FAMILIES.contains(&name) || off.iter().any(|f| f == name), "{name} is on");
+        assert!(on.contains(&name) || off.iter().any(|f| f == name), "{name} is on");
     }
+    home
+}
 
-    let write = |rel: &str, days: u64| {
-        let path = home.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, format!("{{\"at\":\"{rel}\"}}\n").repeat(50)).unwrap();
-        let then = std::time::SystemTime::now() - Duration::from_secs(days * 24 * 3600);
-        std::fs::File::options().write(true).open(&path).unwrap().set_modified(then).unwrap();
-        path
-    };
-    let claude = ".claude/projects/-w-app/aaaa.jsonl";
-    let codex = ".codex/sessions/2026/01/02/rollout-bbbb.jsonl";
-    let old = [write(claude, 200), write(codex, 200)];
-    let recent = write(".claude/projects/-w-app/cccc.jsonl", 5);
-
+#[cfg(unix)]
+async fn first_automatic_pass(home: &std::path::Path) -> Value {
     let mut cfg = crate::config::Config::default();
     cfg.store.mode = crate::config::StoreMode::Local;
     let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &home.join("st")).unwrap());
@@ -307,6 +273,60 @@ async fn automatic_pass_over_transcripts(go: bool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(report["applied"], json!(true), "no automatic pass ran: {report}");
+    hub.shutdown_all().await;
+    report
+}
+
+/// The settings a family of the person's own data is tried with: its switch is `key`.
+#[cfg(unix)]
+fn opt_in_cases(key: &str, families: [&str; 2]) -> Vec<(&'static str, Value, Value, &'static str)> {
+    let [a, b] = families;
+    vec![
+        ("default", json!({}), json!({}), "stay"),
+        ("caches-on", json!({"cleanBuildCaches": true}), json!({}), "stay"),
+        ("off", json!({key: false}), json!({}), "stay"),
+        ("on", json!({key: true}), json!({}), "go"),
+        ("on-caches-off", json!({key: true, "cleanBuildCaches": false}), json!({}), "go"),
+        ("families-on", json!({}), json!({a: true, b: true}), "go"),
+    ]
+}
+
+/// Old Claude and Codex transcripts stay unless the person asked for them to go.
+#[cfg(unix)]
+#[test]
+fn care_old_transcripts_stay_unless_turned_on() {
+    use cmux_worktree_care::transcripts::FAMILIES;
+    const CHILD: &str = "ACPMUX_CARE_TRANSCRIPTS_TEST";
+    if let Ok(expected) = std::env::var(CHILD) {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(automatic_pass_over_transcripts(expected == "go"));
+        return;
+    }
+    for case in opt_in_cases("cleanOldTranscripts", FAMILIES) {
+        in_scratch_home("care_old_transcripts_stay_unless_turned_on", CHILD, &FAMILIES, case);
+    }
+}
+
+#[cfg(unix)]
+async fn automatic_pass_over_transcripts(go: bool) {
+    use cmux_worktree_care::transcripts::FAMILIES;
+    let home = scratch_home_with_only(&FAMILIES);
+
+    let write = |rel: &str, days: u64| {
+        let path = home.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("{{\"at\":\"{rel}\"}}\n").repeat(50)).unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(days * 24 * 3600);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(then).unwrap();
+        path
+    };
+    let claude = ".claude/projects/-w-app/aaaa.jsonl";
+    let codex = ".codex/sessions/2026/01/02/rollout-bbbb.jsonl";
+    let old = [write(claude, 200), write(codex, 200)];
+    let recent = write(".claude/projects/-w-app/cccc.jsonl", 5);
+
+    let report = first_automatic_pass(&home).await;
     for path in &old {
         assert_eq!(path.exists(), !go, "{}: {report}", path.display());
     }
@@ -319,18 +339,75 @@ async fn automatic_pass_over_transcripts(go: bool) {
     for copy in &copies {
         assert_eq!(copy.exists(), go, "{}: {report}", copy.display());
     }
-    hub.shutdown_all().await;
 }
 
-/// With no settings file, or one that cannot be read, nobody asked: transcripts are off, and no
-/// other family changes.
+/// A person's own unused Tart and Lume machines stay unless they asked for them to go.
+#[cfg(unix)]
 #[test]
-fn care_transcripts_are_off_without_a_readable_settings_file() {
+fn care_unused_vms_stay_unless_turned_on() {
+    use cmux_worktree_care::vm_images::MACHINES;
+    const CHILD: &str = "ACPMUX_CARE_VMS_TEST";
+    if let Ok(expected) = std::env::var(CHILD) {
+        tokio::runtime::Runtime::new().unwrap().block_on(automatic_pass_over_vms(expected == "go"));
+        return;
+    }
+    // care looks here before the scratch home's stand-ins: a real program does not know them.
+    let real = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].iter().any(|dir| {
+        ["tart", "lume"].iter().any(|program| std::path::Path::new(dir).join(program).exists())
+    });
+    for case in opt_in_cases("cleanUnusedVMs", MACHINES) {
+        if real && case.3 == "go" {
+            eprintln!("{}: skipped, this machine has Tart or Lume", case.0);
+            continue;
+        }
+        in_scratch_home("care_unused_vms_stay_unless_turned_on", CHILD, &MACHINES, case);
+    }
+}
+
+#[cfg(unix)]
+async fn automatic_pass_over_vms(go: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = scratch_home_with_only(&cmux_worktree_care::vm_images::MACHINES);
+    let then = std::time::SystemTime::now() - Duration::from_secs(200 * 24 * 3600);
+    let machines = [home.join(".tart/vms/mine"), home.join(".lume/mine")];
+    for machine in &machines {
+        std::fs::create_dir_all(machine).unwrap();
+        for file in ["config.json", "disk.img"] {
+            std::fs::write(machine.join(file), "{}").unwrap();
+            let file = std::fs::File::options().write(true).open(machine.join(file)).unwrap();
+            file.set_modified(then).unwrap();
+        }
+        std::fs::File::open(machine).unwrap().set_modified(then).unwrap();
+    }
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for (program, list, folder) in [("tart", "list", ".tart/vms"), ("lume", "ls", ".lume")] {
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n{list}) echo '[{{\"name\":\"mine\",\"source\":\"local\",\"state\":\"stopped\"}}]';;\n\
+             delete) rm -rf \"$HOME/{folder}/$2\";;\nesac\n"
+        );
+        let path = bin.join(program);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let report = first_automatic_pass(&home).await;
+    for (machine, family) in machines.iter().zip(cmux_worktree_care::vm_images::MACHINES) {
+        assert_eq!(machine.exists(), !go, "{}: {report}", machine.display());
+        let copies = std::fs::read_dir(home.join(".cmux/worktree-archive/vms").join(family))
+            .map_or(0, |copies| copies.count());
+        assert_eq!(copies, usize::from(go), "{family}: {report}");
+    }
+}
+
+/// With no settings file, or one that cannot be read, nobody asked: the person's own
+/// transcripts and machines are off, and no other family changes.
+#[test]
+fn care_own_data_is_off_without_a_readable_settings_file() {
     use crate::user_settings::Settings;
     for settings in [Settings::Missing, Settings::Unreadable("broken".into())] {
         assert_eq!(
             crate::care_machine::families_off_in(&settings),
-            cmux_worktree_care::transcripts::FAMILIES
+            ["tart-vms", "lume-vms", "claude-transcripts", "codex-transcripts"]
         );
     }
     let hand = |worktrees: Value| {
@@ -338,9 +415,9 @@ fn care_transcripts_are_off_without_a_readable_settings_file() {
             json!({"worktrees": worktrees, "care": {"families": {"claude-transcripts": true}}});
         crate::care_machine::families_off_in(&Settings::Parsed(doc))
     };
-    assert_eq!(hand(json!({})), ["codex-transcripts"]);
+    assert_eq!(hand(json!({})), ["tart-vms", "lume-vms", "codex-transcripts"]);
     // As before: a family turned on by hand does nothing while the caches switch is off.
-    assert_eq!(hand(json!({"cleanBuildCaches": false})).len(), 2);
+    assert_eq!(hand(json!({"cleanBuildCaches": false})).len(), 4);
 }
 
 /// #54378: a care pass that panicked ended the daemon's one cleanup worker for good. The
