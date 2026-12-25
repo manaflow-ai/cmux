@@ -41,6 +41,13 @@ export function usePointerMenuPosition(
       return;
     }
     const view = popup.ownerDocument.defaultView ?? window;
+    let raf = 0;
+    let lastLeft = Number.NaN;
+    let lastTop = Number.NaN;
+    let lastSide: "top" | "bottom" | undefined;
+    let lastAnchorX = Number.NaN;
+    let lastAnchorY = Number.NaN;
+    let lastAnchorW = Number.NaN;
     const update = () => {
       const { left: x, top: y } = anchor.getBoundingClientRect();
       const size = popup.getBoundingClientRect();
@@ -57,21 +64,53 @@ export function usePointerMenuPosition(
       const bounds = container?.getBoundingClientRect();
       const scale = scaleFor(container, bounds);
       const above = side === "above";
+      const nextLeft = (left - (bounds?.left ?? 0)) / scale.x;
+      const nextTop = (top - (bounds?.top ?? 0)) / scale.y;
+      const nextSide: "top" | "bottom" = above ? "top" : "bottom";
+      const anchorY = above ? top + size.height : top;
+      if (
+        nextLeft === lastLeft &&
+        nextTop === lastTop &&
+        nextSide === lastSide &&
+        left === lastAnchorX &&
+        anchorY === lastAnchorY &&
+        size.width === lastAnchorW
+      ) {
+        return;
+      }
+      lastLeft = nextLeft;
+      lastTop = nextTop;
+      lastSide = nextSide;
+      lastAnchorX = left;
+      lastAnchorY = anchorY;
+      lastAnchorW = size.width;
       setPlace({
-        left: (left - (bounds?.left ?? 0)) / scale.x,
-        top: (top - (bounds?.top ?? 0)) / scale.y,
-        side: above ? "top" : "bottom",
-        anchor: pointerAnchor(left, above ? top + size.height : top, size.width),
+        left: nextLeft,
+        top: nextTop,
+        side: nextSide,
+        anchor: pointerAnchor(left, anchorY, size.width),
+      });
+    };
+    const schedule = () => {
+      if (raf) return;
+      if (typeof view.requestAnimationFrame !== "function") {
+        update();
+        return;
+      }
+      raf = view.requestAnimationFrame(() => {
+        raf = 0;
+        update();
       });
     };
     update();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     observer?.observe(popup);
     if (container) observer?.observe(container);
-    view.addEventListener("resize", update);
+    view.addEventListener("resize", schedule);
     return () => {
+      if (raf && typeof view.cancelAnimationFrame === "function") view.cancelAnimationFrame(raf);
       observer?.disconnect();
-      view.removeEventListener("resize", update);
+      view.removeEventListener("resize", schedule);
     };
   }, [container, popup, source, uiDirection]);
   return place;

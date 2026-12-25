@@ -164,16 +164,39 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
         if crate in OWNERS:
             continue
         top = os.path.join(base, crate)
-        for dirpath, dirnames, filenames in os.walk(top):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
-            for name in sorted(filenames):
-                if not name.endswith(".rs"):
-                    continue
-                path = os.path.join(dirpath, name)
-                if rtm.is_test_name(name):
-                    test_modules.add_file(path, b"")
-                else:
-                    work.append(path)
+        if not os.path.isdir(top):
+            continue
+        stack = [top]
+        while stack:
+            cur = stack.pop()
+            subdirs: list[tuple[str, str]] = []
+            rs_files: list[tuple[str, str]] = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS and not name.startswith("."):
+                                    subdirs.append((name, entry.path))
+                                continue
+                        except OSError:
+                            continue
+                        if name.endswith(".rs"):
+                            rs_files.append((name, entry.path))
+            except OSError:
+                continue
+            if rs_files:
+                rs_files.sort(key=lambda item: item[0])
+                for name, path in rs_files:
+                    if rtm.is_test_name(name):
+                        test_modules.add_file(path, b"")
+                    else:
+                        work.append(path)
+            if subdirs:
+                subdirs.sort(key=lambda item: item[0], reverse=True)
+                for _, dpath in subdirs:
+                    stack.append(dpath)
     candidates: list[tuple[str, list[tuple[int, str]]]] = []
     workers = min(os.cpu_count() or 1, 8)
     if (

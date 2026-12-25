@@ -66,19 +66,43 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     const node = bar.current;
     const scroller = node?.closest<HTMLElement>(".acpmux-scroll");
     if (!node || !scroller) return;
+    let lastX = "";
+    let lastY = "";
+    let lastW = "";
     const measure = () => {
       const box = node.getBoundingClientRect();
       const view = scroller.getBoundingClientRect();
-      scroller.style.setProperty("--acpmux-find-x", `${box.left - view.left}px`);
-      scroller.style.setProperty("--acpmux-find-y", `${box.top - view.top}px`);
-      scroller.style.setProperty("--acpmux-find-width", `${box.width}px`);
+      const x = `${box.left - view.left}px`;
+      const y = `${box.top - view.top}px`;
+      const w = `${box.width}px`;
+      if (x !== lastX) {
+        lastX = x;
+        scroller.style.setProperty("--acpmux-find-x", x);
+      }
+      if (y !== lastY) {
+        lastY = y;
+        scroller.style.setProperty("--acpmux-find-y", y);
+      }
+      if (w !== lastW) {
+        lastW = w;
+        scroller.style.setProperty("--acpmux-find-width", w);
+      }
+    };
+    let frame = 0;
+    const scheduleMeasure = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
     };
     measure();
     const stopResize = observeElementsResize([node, scroller], measure);
     const shell = scroller.closest(".acpmux-shell");
-    const moved = typeof MutationObserver === "function" ? new MutationObserver(measure) : undefined;
+    const moved = typeof MutationObserver === "function" ? new MutationObserver(scheduleMeasure) : undefined;
     if (shell) moved?.observe(shell, { attributes: true, attributeFilter: ["style"] });
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       stopResize();
       moved?.disconnect();
       scroller.style.removeProperty("--acpmux-find-x");

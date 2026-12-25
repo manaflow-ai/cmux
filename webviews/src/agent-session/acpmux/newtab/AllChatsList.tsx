@@ -5,7 +5,7 @@
 // When (ask-b75ea23533, Leo 2026-11-18: "recency is usually what's desired") writes `since:` into the search, which also takes acpmux's other operators (`harness:`, `in:`, `title:`, `before:`, `-word`, `"a phrase"`; chatQueryTerms.ts).
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ContextMenu } from "../../../ui/ContextMenu";
+import { ContextMenu, type ContextMenuOpening } from "../../../ui/ContextMenu";
 
 import { VirtualList } from "../../../ui/VirtualList";
 import { useT } from "../i18n";
@@ -53,19 +53,34 @@ const FILTER_STATES: Record<Exclude<ChatStatusFilter, "all">, ReadonlySet<Active
 };
 
 const ROW_HEIGHT = 30;
+const estimateRowHeight = () => ROW_HEIGHT;
+/// Above this many rows in a `scrollParent` list, live and lead sections virtualize like the
+/// indexed list below them so hundreds of active workspaces mount only the rows near the viewport.
+const VIRTUALIZE_LIVE_MIN = 24;
+const NO_ACTIVE: ActiveChat[] = [];
 
-/// One list row: a project header (Projects only) or a chat.
+/// One list row in Projects view: a project header or a chat.
 type ListEntry = { kind: "project"; project: ChatProject; open: boolean } | { kind: "chat"; row: AllChatsRow };
 
-function listEntries(rows: AllChatsRow[], view: "chats" | "projects", folded: ReadonlySet<string>): ListEntry[] {
-  if (view === "chats") return rows.map((row) => ({ kind: "chat", row }));
-  return projectGroups(rows).flatMap((project): ListEntry[] => {
+function projectListEntries(rows: AllChatsRow[], folded: ReadonlySet<string>): ListEntry[] {
+  const entries: ListEntry[] = [];
+  for (const project of projectGroups(rows)) {
     const open = !folded.has(project.key);
-    return [
-      { kind: "project", project, open },
-      ...(open ? project.rows.map((row): ListEntry => ({ kind: "chat", row })) : []),
-    ];
-  });
+    entries.push({ kind: "project", project, open });
+    if (open) {
+      for (const row of project.rows) entries.push({ kind: "chat", row });
+    }
+  }
+  return entries;
+}
+
+function projectNameOf(cwd: string | undefined): string | undefined {
+  if (!cwd) return undefined;
+  let end = cwd.length;
+  while (end > 0 && cwd.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return undefined;
+  const slash = cwd.lastIndexOf("/", end - 1);
+  return slash < 0 ? cwd.slice(0, end) : cwd.slice(slash + 1, end);
 }
 
 const NO_KEYS: string[] = [];
@@ -173,7 +188,7 @@ const ChatRow = memo(function ChatRow({
   const t = useT();
   const title = given ?? t("sidebar.newChat");
   // The project tells untitled chats apart ("New chat · cmux").
-  const project = cwd ? cwd.split("/").filter(Boolean).pop() : undefined;
+  const project = projectNameOf(cwd);
   const age = showAge && now !== undefined ? ageLabel(updatedAt, now, t) : undefined;
   return (
     <div
@@ -296,7 +311,7 @@ const PILL_TONE: Record<ActiveChat["state"], "running" | "input" | "done" | "fai
   idle: undefined,
 };
 
-/// A live chat's row, leaders too: right-click menu is Open, like its click (cx-2lm4). Takes the chat's values, not the chat, since the page rebuilds chat objects each render.
+/// A live chat's row, leaders too: right-click menu is Open, like its click (cx-2lm4), shared at the list level so mounting many live chats creates one ContextMenu instead of N. Takes the chat's values, not the chat, since the page rebuilds chat objects each render.
 const LiveChatRow = memo(function LiveChatRow({
   id,
   title,
@@ -306,7 +321,11 @@ const LiveChatRow = memo(function LiveChatRow({
   label,
   pill,
   labelIsState,
+  style,
+  index,
+  setSize,
   onOpen,
+  onMenu,
 }: {
   id: string;
   title: string;
@@ -318,30 +337,46 @@ const LiveChatRow = memo(function LiveChatRow({
   pill: boolean;
   /// The label says the state (live chat), so the pill replaces it. A leader's label ("13 reporting") stays, pill after.
   labelIsState: boolean;
+  style?: React.CSSProperties;
+  index?: number;
+  setSize?: number;
   onOpen(id: string): void;
+  onMenu(id: string): void;
 }) {
   const pillShown = pill && PILL_TONE[state] !== undefined;
-  const nt = useNt();
-  return (
-    <li>
-      <ContextMenu className="nt-row-host" items={[{ id: "open", label: nt("row.open"), onSelect: () => onOpen(id) }]}>
-        <button
-          type="button"
-          className="nt-all-row"
-          data-focus-ring="row"
-          data-state={state}
-          {...pressToOpen(() => onOpen(id))}
-        >
-          <span className="nt-all-glyph">
-            <AgentMark harness={harness} icon={icon} />
-          </span>
-          <span className="nt-all-title">{title}</span>
-          {pillShown && labelIsState ? null : <span className="nt-all-state">{label}</span>}
-          {pillShown && <ChatStatusPill state={state} />}
-        </button>
-      </ContextMenu>
-    </li>
+  const button = (
+    <button
+      type="button"
+      className="nt-all-row"
+      data-focus-ring="row"
+      data-state={state}
+      data-live-id={id}
+      {...pressToOpen(() => onOpen(id))}
+    >
+      <span className="nt-all-glyph">
+        <AgentMark harness={harness} icon={icon} />
+      </span>
+      <span className="nt-all-title">{title}</span>
+      {pillShown && labelIsState ? null : <span className="nt-all-state">{label}</span>}
+      {pillShown && <ChatStatusPill state={state} />}
+    </button>
   );
+  if (style) {
+    return (
+      <div
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a virtualized row (absolute, transformed), not a flow <li>
+        role="listitem"
+        className="nt-all-item"
+        style={style}
+        aria-posinset={index !== undefined ? index + 1 : undefined}
+        aria-setsize={setSize}
+        onContextMenuCapture={() => onMenu(id)}
+      >
+        {button}
+      </div>
+    );
+  }
+  return <li onContextMenuCapture={() => onMenu(id)}>{button}</li>;
 });
 
 export function AllChatsList({
@@ -403,19 +438,51 @@ export function AllChatsList({
   const indexed = filter === "all" || filter === "done";
   // A search hides live chats under All, as before; a live-only filter searches their titles. `since:` alone hides none: a live chat is in use now.
   const searched = withRecency(state.query.trim(), "any") !== "";
-  const activeShown =
-    filter === "all"
-      ? searched
-        ? []
-        : active
-      : active.filter(
-          (chat) => FILTER_STATES[filter].has(chat.state) && (indexed ? !searched : liveMatches(chat, state.query)),
-        );
+  const activeShown = useMemo(
+    () =>
+      filter === "all"
+        ? searched
+          ? NO_ACTIVE
+          : active
+        : active.filter(
+            (chat) => FILTER_STATES[filter].has(chat.state) && (indexed ? !searched : liveMatches(chat, state.query)),
+          ),
+    [active, filter, indexed, searched, state.query],
+  );
   // Leaders show under All with no search; a filter or search is about chats.
-  const leadsShown = filter === "all" && !searched ? leads : [];
+  const leadsShown = useMemo(() => (filter === "all" && !searched ? leads : NO_ACTIVE), [filter, leads, searched]);
   // Row callbacks keep their identity and read this render's values.
   const latest = useRef({ openFeedback, onOpenActive, onBring, selection: NO_KEYS as string[] });
   const openActive = useCallback((id: string) => latest.current.onOpenActive?.(id), []);
+  const liveMenuId = useRef<string | undefined>(undefined);
+  const [liveMenuTarget, setLiveMenuTarget] = useState<string | undefined>(undefined);
+  const liveMenu = useCallback((id: string) => {
+    liveMenuId.current = id;
+  }, []);
+  const clearLiveMenu = useCallback(() => {
+    liveMenuId.current = undefined;
+  }, []);
+  const openLiveMenu = useCallback((opening?: ContextMenuOpening) => {
+    const target = opening?.target;
+    const fromTarget =
+      target && typeof (target as Element).closest === "function"
+        ? (target as Element).closest<HTMLElement>("[data-live-id]")?.dataset.liveId
+        : undefined;
+    setLiveMenuTarget(fromTarget ?? liveMenuId.current);
+  }, []);
+  const liveMenuItems = useMemo(
+    () => [
+      {
+        id: "open",
+        label: nt("row.open"),
+        disabled: !liveMenuTarget,
+        onSelect: () => {
+          if (liveMenuTarget) latest.current.onOpenActive?.(liveMenuTarget);
+        },
+      },
+    ],
+    [nt, liveMenuTarget],
+  );
   const pills = useChatListStatusPills();
   const liveRow = (chat: ActiveChat, lead: boolean) => (
     <LiveChatRow
@@ -429,12 +496,78 @@ export function AllChatsList({
       pill={pills}
       labelIsState={!lead}
       onOpen={openActive}
+      onMenu={liveMenu}
     />
   );
+  const renderActiveRow = useCallback(
+    (index: number, style: React.CSSProperties) => {
+      const chat = activeShown[index];
+      if (!chat) return null;
+      return (
+        <LiveChatRow
+          key={chat.id}
+          id={chat.id}
+          title={chat.title}
+          harness={chat.harness}
+          icon={chat.icon}
+          state={chat.state}
+          label={chat.label}
+          pill={pills}
+          labelIsState
+          style={style}
+          index={index}
+          setSize={activeShown.length}
+          onOpen={openActive}
+          onMenu={liveMenu}
+        />
+      );
+    },
+    [activeShown, pills, openActive, liveMenu],
+  );
+  const renderLeadRow = useCallback(
+    (index: number, style: React.CSSProperties) => {
+      if (index === 0) {
+        return (
+          <div key="leads-head" className="nt-all-item nt-all-leads-head" style={style} aria-hidden="true">
+            <span className="nt-all-group-name">{nt("leads")}</span>
+            <span className="nt-all-group-count">{leadsShown.length}</span>
+          </div>
+        );
+      }
+      const chat = leadsShown[index - 1];
+      if (!chat) return null;
+      return (
+        <LiveChatRow
+          key={chat.id}
+          id={chat.id}
+          title={chat.title}
+          harness={chat.harness}
+          icon={chat.icon}
+          state={chat.state}
+          label={chat.label}
+          pill={pills}
+          labelIsState={false}
+          style={style}
+          index={index - 1}
+          setSize={leadsShown.length}
+          onOpen={openActive}
+          onMenu={liveMenu}
+        />
+      );
+    },
+    [leadsShown, nt, pills, openActive, liveMenu],
+  );
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  const entries = listEntries(rows, view, folded);
-  // A Shift-click range runs over chats as shown.
-  const shown = entries.flatMap((entry) => (entry.kind === "chat" ? [entry.row] : []));
+  const projectEntries = useMemo(
+    () => (view === "projects" ? projectListEntries(rows, folded) : null),
+    [rows, view, folded],
+  );
+  // A Shift-click range runs over chats as shown; in Chats view that is `rows` directly with no allocation.
+  const shown = useMemo(
+    () =>
+      projectEntries === null ? rows : projectEntries.flatMap((entry) => (entry.kind === "chat" ? [entry.row] : [])),
+    [projectEntries, rows],
+  );
   const selection = useSelection(shown, state.query);
   // The menu acts on the selection if the clicked row is in it, else on that row.
   const menuKeys = menuTarget ? (selection.has.has(menuTarget) ? selection.selected : [menuTarget]) : [];
@@ -498,69 +631,96 @@ export function AllChatsList({
     return () => document.removeEventListener("keydown", onKey);
   }, [onBring, selected, clear, openFeedback]);
   // With every project folded nothing scrolls the loader away: it would fetch page after page.
-  const pages = view === "chats" || entries.some((entry) => entry.kind === "chat");
-  const count = entries.length + (nextCursor && pages ? 1 : 0);
+  const entryCount = projectEntries === null ? rows.length : projectEntries.length;
+  const pages = projectEntries === null || shown.length > 0;
+  const count = entryCount + (nextCursor && pages ? 1 : 0);
   // aria-setsize: -1 (unknown, per ARIA) while another page may come, then the total. A count growing per page re-rendered every mounted row and was never the total.
-  const setSize = nextCursor && pages ? -1 : entries.length;
+  const setSize = nextCursor && pages ? -1 : entryCount;
   const loadMore = useCallback(
     (element: HTMLElement | null) => {
       if (element && nextCursor) fetchPage(state.query, nextCursor);
     },
     [fetchPage, nextCursor, state.query],
   );
-  const renderRow = (index: number, style: React.CSSProperties) => {
-    const entry = entries[index];
-    if (!entry) {
-      // The loader row stays while a failed page is retried (its ref fires once per mount, so it asks nothing more); a lasting failure becomes one quiet line, held through later asks (`stillTrying` spans attempts) until a page lands.
-      if (pageStillTrying) {
-        return (
-          <output key={`more-${nextCursor}`} className="nt-all-item nt-chats-failed" style={style}>
-            {nt("chatsStillLoading")}
-          </output>
-        );
+  const renderRow = useCallback(
+    (index: number, style: React.CSSProperties) => {
+      let row: AllChatsRow | undefined;
+      if (projectEntries === null) {
+        row = rows[index];
+      } else {
+        const entry = projectEntries[index];
+        if (entry?.kind === "project") {
+          const { project, open } = entry;
+          return (
+            <ProjectRow
+              key={`project-${project.key}`}
+              projectKey={project.key}
+              label={project.label}
+              chats={project.rows.length}
+              open={open}
+              index={index}
+              setSize={setSize}
+              style={style}
+              onToggle={toggleProject}
+            />
+          );
+        }
+        row = entry?.row;
       }
-      return <div key={`more-${nextCursor}`} ref={loadMore} className="nt-all-item is-loader" style={style} />;
-    }
-    if (entry.kind === "project") {
-      const { project, open } = entry;
+      if (!row) {
+        // The loader row stays while a failed page is retried (its ref fires once per mount, so it asks nothing more); a lasting failure becomes one quiet line, held through later asks (`stillTrying` spans attempts) until a page lands.
+        if (pageStillTrying) {
+          return (
+            <output key={`more-${nextCursor}`} className="nt-all-item nt-chats-failed" style={style}>
+              {nt("chatsStillLoading")}
+            </output>
+          );
+        }
+        return <div key={`more-${nextCursor}`} ref={loadMore} className="nt-all-item is-loader" style={style} />;
+      }
       return (
-        <ProjectRow
-          key={`project-${project.key}`}
-          projectKey={project.key}
-          label={project.label}
-          chats={project.rows.length}
-          open={open}
+        <ChatRow
+          key={row.key}
+          chatKey={row.key}
+          harness={row.harness}
+          title={row.title}
+          cwd={row.cwd}
+          updatedAt={row.updatedAt}
           index={index}
           setSize={setSize}
           style={style}
-          onToggle={toggleProject}
+          showProject={state.design !== "quiet" && view === "chats"}
+          showAge={state.design !== "quiet"}
+          now={fixedNow}
+          selected={selection.has.has(row.key)}
+          busy={openFeedback.opening === row.key}
+          onPress={pressChat}
+          onClickRow={clickChat}
+          deferPress={deferChatPress}
+          onMenu={chatMenu}
         />
       );
-    }
-    const row = entry.row;
-    return (
-      <ChatRow
-        key={row.key}
-        chatKey={row.key}
-        harness={row.harness}
-        title={row.title}
-        cwd={row.cwd}
-        updatedAt={row.updatedAt}
-        index={index}
-        setSize={setSize}
-        style={style}
-        showProject={state.design !== "quiet" && view === "chats"}
-        showAge={state.design !== "quiet"}
-        now={fixedNow}
-        selected={selection.has.has(row.key)}
-        busy={openFeedback.opening === row.key}
-        onPress={pressChat}
-        onClickRow={clickChat}
-        deferPress={deferChatPress}
-        onMenu={chatMenu}
-      />
-    );
-  };
+    },
+    [
+      projectEntries,
+      rows,
+      setSize,
+      toggleProject,
+      pageStillTrying,
+      nextCursor,
+      nt,
+      loadMore,
+      state.design,
+      view,
+      fixedNow,
+      selection.has,
+      openFeedback.opening,
+      pressChat,
+      clickChat,
+      deferChatPress,
+      chatMenu,
+    ],
+  );
   const items = [
     ...(onBring
       ? [
@@ -597,7 +757,7 @@ export function AllChatsList({
       : []),
   ];
   return (
-    <section className="nt-all" aria-label={nt("chats")}>
+    <section className="nt-all" aria-label={nt("chats")} onContextMenuCapture={clearLiveMenu}>
       <header className="nt-chats-head">
         {(["chats", "projects"] as const).map((choice) => (
           <button
@@ -660,19 +820,49 @@ export function AllChatsList({
           )}
         </div>
       )}
-      {leadsShown.length > 0 && (
-        <ul className="nt-all-active nt-all-leads" aria-label={nt("leads")}>
-          <li className="nt-all-leads-head" aria-hidden="true">
-            <span className="nt-all-group-name">{nt("leads")}</span>
-            <span className="nt-all-group-count">{leadsShown.length}</span>
-          </li>
-          {leadsShown.map((chat) => liveRow(chat, true))}
-        </ul>
-      )}
-      {activeShown.length > 0 && (
-        <ul className="nt-all-active" aria-label={t("sidebar.active")}>
-          {activeShown.map((chat) => liveRow(chat, false))}
-        </ul>
+      {(leadsShown.length > 0 || activeShown.length > 0) && (
+        <ContextMenu className="nt-row-host" ignore=".nt-all-leads-head" items={liveMenuItems} onOpen={openLiveMenu}>
+          {leadsShown.length > 0 &&
+            (scrollParent && leadsShown.length > VIRTUALIZE_LIVE_MIN ? (
+              <VirtualList
+                className="nt-all-active nt-all-leads"
+                scrollParent={scrollParent}
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- VirtualList's role prop, its scroller is a div
+                role="list"
+                label={nt("leads")}
+                count={leadsShown.length + 1}
+                estimateSize={estimateRowHeight}
+                overscan={10}
+                renderRow={renderLeadRow}
+              />
+            ) : (
+              <ul className="nt-all-active nt-all-leads" aria-label={nt("leads")}>
+                <li className="nt-all-leads-head" aria-hidden="true">
+                  <span className="nt-all-group-name">{nt("leads")}</span>
+                  <span className="nt-all-group-count">{leadsShown.length}</span>
+                </li>
+                {leadsShown.map((chat) => liveRow(chat, true))}
+              </ul>
+            ))}
+          {activeShown.length > 0 &&
+            (scrollParent && activeShown.length > VIRTUALIZE_LIVE_MIN ? (
+              <VirtualList
+                className="nt-all-active"
+                scrollParent={scrollParent}
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- VirtualList's role prop, its scroller is a div
+                role="list"
+                label={t("sidebar.active")}
+                count={activeShown.length}
+                estimateSize={estimateRowHeight}
+                overscan={10}
+                renderRow={renderActiveRow}
+              />
+            ) : (
+              <ul className="nt-all-active" aria-label={t("sidebar.active")}>
+                {activeShown.map((chat) => liveRow(chat, false))}
+              </ul>
+            ))}
+        </ContextMenu>
       )}
       {!indexed ? (
         activeShown.length === 0 && <p className="nt-chats-empty">{t("sidebar.noMatches")}</p>
@@ -694,7 +884,7 @@ export function AllChatsList({
               role="list"
               label={nt("allChats")}
               count={count}
-              estimateSize={() => ROW_HEIGHT}
+              estimateSize={estimateRowHeight}
               overscan={10}
               renderRow={renderRow}
             />

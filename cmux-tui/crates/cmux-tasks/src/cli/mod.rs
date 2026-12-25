@@ -52,13 +52,14 @@ fn help() -> String {
 
 /// Entry point. `args` excludes the program name and may start with `task`.
 pub fn run(args: &[String]) -> ExitCode {
-    let (global, mut words) = match args::split_global(args) {
+    let (global, raw_words) = match args::split_global(args) {
         Ok(split) => split,
         Err(e) => return fail(2, &e),
     };
-    if words.first().map(String::as_str) == Some("task") {
-        words.remove(0);
-    }
+    let mut words = std::borrow::Cow::Borrowed(match raw_words.split_first() {
+        Some((first, rest)) if first == "task" => rest,
+        _ => raw_words.as_slice(),
+    });
     if words.is_empty() {
         print!("{}", help());
         return if global.help { ExitCode::SUCCESS } else { ExitCode::from(2) };
@@ -78,11 +79,13 @@ pub fn run(args: &[String]) -> ExitCode {
         "serve" => return serve(&owner, &prefix),
         "catalog" => return print_catalog(&words[1..]),
         "mine" => {
-            words = [
-                vec!["list".to_owned(), "--mine".to_owned(), "--open".to_owned()],
-                words[1..].to_vec(),
-            ]
-            .concat();
+            words = std::borrow::Cow::Owned(
+                [
+                    vec!["list".to_owned(), "--mine".to_owned(), "--open".to_owned()],
+                    words[1..].to_vec(),
+                ]
+                .concat(),
+            );
         }
         "start" => return start(&owner, &prefix, &global, &words[1..]),
         _ => {}

@@ -48,7 +48,7 @@ pub struct RowPage {
 
 /// About what `row` adds to a page's JSON.
 fn row_bytes(row: &Row) -> usize {
-    serde_json::to_vec(row).map_or(usize::MAX, |json| json.len().saturating_add(1))
+    crate::hub::page_bytes::serialized_bytes(row).map_or(usize::MAX, |n| n.saturating_add(1))
 }
 
 /// `row` with its text cut so the row fits in `max` bytes, at a char boundary.

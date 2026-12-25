@@ -7,6 +7,7 @@
 //! is listed as differing and replaced only with consent. Writes go through
 //! `cmux_config::jsonc::set`, so the person's comments and order stay.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use cmux_config::jsonc;
@@ -27,33 +28,36 @@ const MAP_ROOTS: &[&[&str]] = &[&["shortcuts", "bindings"], &["agents", "harness
 /// Leaves of `value` below `path`: (key path, value).
 pub fn leaves(value: &Value, schema: &Schema) -> Members {
     let mut out = Vec::new();
+    let mut path = Vec::new();
     if let Value::Object(members) = value {
         for (key, child) in members {
             if FILE_KEYS.contains(&key.as_str()) {
                 continue;
             }
-            walk(vec![key.clone()], child, schema, &mut out);
+            path.push(key.clone());
+            walk(&mut path, child, schema, &mut out);
+            path.pop();
         }
     }
     out
 }
 
-fn walk(path: Vec<String>, value: &Value, schema: &Schema, out: &mut Members) {
+fn walk(path: &mut Vec<String>, value: &Value, schema: &Schema, out: &mut Members) {
     let parent_is_map = path.len() > 1
         && MAP_ROOTS.iter().any(|root| {
-            root.len() == path.len() - 1 && root.iter().zip(&path).all(|(a, b)| a == b)
+            root.len() == path.len() - 1 && root.iter().zip(path.iter()).all(|(a, b)| a == b)
         });
     match value {
         Value::Object(members)
-            if !parent_is_map && schema.row_at(&path).is_none() && !members.is_empty() =>
+            if !parent_is_map && schema.row_at(path).is_none() && !members.is_empty() =>
         {
             for (key, child) in members {
-                let mut next = path.clone();
-                next.push(key.clone());
-                walk(next, child, schema, out);
+                path.push(key.clone());
+                walk(path, child, schema, out);
+                path.pop();
             }
         }
-        _ => out.push((path, value.clone())),
+        _ => out.push((path.clone(), value.clone())),
     }
 }
 
@@ -76,14 +80,17 @@ fn lookup<'a>(root: &'a Value, path: &[String]) -> Result<Option<&'a Value>, usi
 /// The merge of `source`'s settings into `target`'s: (added, differing).
 pub fn merge_members(source: &Value, target: &Value, schema: &Schema) -> (Members, Members) {
     let (mut added, mut differing) = (Vec::new(), Vec::new());
+    let mut seen_prefixes: HashSet<Vec<String>> = HashSet::new();
     for (path, value) in leaves(source, schema) {
         match lookup(target, &path) {
             Ok(None) => added.push((path, value)),
             Ok(Some(existing)) if *existing == value => {}
             Ok(Some(_)) => differing.push((path, value)),
             Err(prefix) => {
-                let prefix = path[..prefix.max(1)].to_vec();
-                if !differing.iter().any(|(path, _)| *path == prefix) {
+                let prefix = path.get(..prefix.max(1)).unwrap_or(&path).to_vec();
+                if seen_prefixes.insert(prefix.clone())
+                    && !differing.iter().any(|(existing, _)| *existing == prefix)
+                {
                     let whole =
                         lookup(source, &prefix).ok().flatten().cloned().unwrap_or(Value::Null);
                     differing.push((prefix, whole));
@@ -153,17 +160,17 @@ pub fn plan_settings(from: &Path, to: &Path) -> Option<Item> {
     Some(item)
 }
 
-/// A binding's identity: its key chord and `when` clause.
-fn binding_slot(entry: &Value) -> Option<(String, String)> {
-    let key = entry.get("key")?.as_str()?.to_owned();
-    let when = entry.get("when").and_then(Value::as_str).unwrap_or_default().to_owned();
+/// A binding's borrowed identity: its key chord and `when` clause.
+fn binding_slot_ref(entry: &Value) -> Option<(&str, &str)> {
+    let key = entry.get("key")?.as_str()?;
+    let when = entry.get("when").and_then(Value::as_str).unwrap_or_default();
     Some((key, when))
 }
 
 fn binding_label(entry: &Value) -> String {
     let command = entry.get("command").and_then(Value::as_str).unwrap_or("?");
-    match binding_slot(entry) {
-        Some((key, when)) if when.is_empty() => format!("{key} → {command}"),
+    match binding_slot_ref(entry) {
+        Some((key, "")) => format!("{key} → {command}"),
         Some((key, when)) => format!("{key} → {command} (when {when})"),
         None => command.to_owned(),
     }
@@ -172,17 +179,29 @@ fn binding_label(entry: &Value) -> String {
 /// Bindings `source` has that `target` lacks, and ones whose key and
 /// `when` this build binds to another command (with the target's index).
 pub fn merge_entries(source: &[Value], target: &[Value]) -> (Vec<Value>, Vec<(usize, Value)>) {
+    let mut by_slot: HashMap<(&str, &str), (usize, Vec<&Value>)> =
+        HashMap::with_capacity(target.len());
+    let mut no_slot: Vec<&Value> = Vec::new();
+    for (index, entry) in target.iter().enumerate() {
+        if let Some(slot) = binding_slot_ref(entry) {
+            by_slot.entry(slot).or_insert_with(|| (index, Vec::new())).1.push(entry);
+        } else {
+            no_slot.push(entry);
+        }
+    }
     let (mut added, mut differing) = (Vec::new(), Vec::new());
     for entry in source {
-        if target.contains(entry) {
-            continue;
-        }
-        let slot = binding_slot(entry);
-        match slot.as_ref().and_then(|slot| {
-            target.iter().position(|other| binding_slot(other).as_ref() == Some(slot))
-        }) {
-            Some(index) => differing.push((index, entry.clone())),
-            None => added.push(entry.clone()),
+        if let Some(slot) = binding_slot_ref(entry) {
+            if let Some((first_index, existing)) = by_slot.get(&slot) {
+                if existing.contains(&entry) {
+                    continue;
+                }
+                differing.push((*first_index, entry.clone()));
+            } else {
+                added.push(entry.clone());
+            }
+        } else if !no_slot.contains(&entry) {
+            added.push(entry.clone());
         }
     }
     (added, differing)

@@ -256,7 +256,7 @@ public struct KeychainStall: Sendable, Equatable {
 enum BoundedKeychain {
     static func run<Value: Sendable>(service: String, account: String,
                                      _ call: @escaping @Sendable () -> Value) async throws -> Value {
-        let request = try JSONEncoder().encode(["service": service, "account": account])
+        let request = try JSONCoders.encode(["service": service, "account": account])
         let result = BoundedKeychainResult<Value>()
         return try await withCheckedThrowingContinuation { continuation in
             let pending = BoundedKeychainCall(work: { result.set(call()) }, finish: { refusal in
@@ -311,7 +311,7 @@ private let boundedKeychainDone: CmuxKeychainDone = { context, answered, refusal
     let call = Unmanaged<BoundedKeychainCall>.fromOpaque(context).takeUnretainedValue()
     guard answered == 0 else { return call.finish(nil) }
     let bytes = refusal.map { Data(bytes: $0, count: length) } ?? Data()
-    call.finish((try? JSONDecoder().decode(JSONValue.self, from: bytes)) ?? .object([:]))
+    call.finish((try? JSONCoders.decode(JSONValue.self, from: bytes)) ?? .object([:]))
 }
 
 private let boundedKeychainRelease: CmuxKeychainRelease = { context in

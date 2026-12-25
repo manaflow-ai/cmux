@@ -21,7 +21,7 @@ extension RemoteLayerPaneSession {
                 "shown_context_id": Int(view.contextID), "starts": starts, "exits": exits, "last_error": lastError ?? "",
                 "sent_seq": Int(sentSeq), "acked_seq": Int(ackedSeq), "route": source?.route ?? "", "picture_pinned_top": view.pinsPictureTop,
                 "text_accepts": view.textState.accepts, "marked": view.hasMarkedText(),
-                "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "focused": view.window?.firstResponder === view,
+                "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "ax_own_elements": view.ownElement != nil, "focused": view.window?.firstResponder === view,
                 "size": [view.bounds.width, view.bounds.height], "scale": view.window?.backingScaleFactor ?? 0,
                 "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
                 "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps,

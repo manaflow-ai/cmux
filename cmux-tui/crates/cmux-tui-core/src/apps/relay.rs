@@ -257,7 +257,7 @@ impl Supervisor {
         let Some(&client) = inner.providers.get(provider::family_of(op)) else {
             return Err(gone());
         };
-        if serde_json::to_vec(&params).map_or(usize::MAX, |b| b.len()) > MAX_PARAMS_BYTES {
+        if crate::json_bytes::json_bytes(&params) > MAX_PARAMS_BYTES {
             return Err(relay_error(
                 &id,
                 "validation.invalid",

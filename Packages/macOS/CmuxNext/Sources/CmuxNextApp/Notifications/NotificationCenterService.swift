@@ -703,7 +703,7 @@ final class NotificationCenterService {
 /// The app's half of the Needs you banners (``AttentionBanners``): its machines, windows and marked-tab list.
 extension NotificationCenterService: AttentionBannerHost {
     var attentionTabs: AgentPaneAttentionTabs? { services?.attentionTabs }
-    var attentionDaemons: [DaemonService] { services?.machines.daemons ?? [] }
+    var attentionDaemons: [AttentionDaemonRef] { (services?.machines.daemons ?? []).map { AttentionDaemonRef(machineID: $0.machineID, store: $0.store) } }
     func isIncognito(_ workspace: WorkspaceModel) -> Bool { services?.windows.isIncognito(workspace: workspace) == true }
 
     /// Tab `tabID` of machine `machine` is the focused content of the key window while cmux is

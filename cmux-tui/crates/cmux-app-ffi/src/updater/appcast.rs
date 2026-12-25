@@ -128,7 +128,7 @@ pub fn parse(xml: &str) -> Result<Vec<Value>, String> {
             _ => (None, None),
         };
         if let Some((e, _)) = start {
-            let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+            let name = e.name().as_ref().to_owned();
             text.clear();
             match name.as_str() {
                 "channel" => saw_channel = true,
@@ -147,10 +147,7 @@ pub fn parse(xml: &str) -> Result<Vec<Value>, String> {
                         let value = a
                             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                             .map_err(|e| e.to_string())?;
-                        attrs.insert(
-                            String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-                            value.into_owned(),
-                        );
+                        attrs.insert(a.key.as_ref().to_owned(), value.into_owned());
                     }
                     enclosure = Some(attrs);
                 }
@@ -158,7 +155,7 @@ pub fn parse(xml: &str) -> Result<Vec<Value>, String> {
             }
         }
         if let Some(name) = end {
-            let name = String::from_utf8_lossy(name.as_ref()).into_owned();
+            let name = name.as_ref().to_owned();
             let value = text.trim().to_owned();
             text.clear();
             match name.as_str() {
@@ -176,11 +173,11 @@ pub fn parse(xml: &str) -> Result<Vec<Value>, String> {
             }
         }
         match event {
-            Event::Text(t) => text.push_str(&t.decode().map_err(|e| e.to_string())?),
-            Event::CData(c) => text.push_str(&c.decode().map_err(|e| e.to_string())?),
+            Event::Text(t) => text.push_str(&t),
+            Event::CData(c) => text.push_str(&c),
             Event::GeneralRef(r) => match r.resolve_char_ref().map_err(|e| e.to_string())? {
                 Some(c) => text.push(c),
-                None => match &*String::from_utf8_lossy(&r) {
+                None => match &*r {
                     "lt" => text.push('<'),
                     "gt" => text.push('>'),
                     "amp" => text.push('&'),

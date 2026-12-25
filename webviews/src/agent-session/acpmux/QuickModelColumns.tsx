@@ -212,10 +212,31 @@ const ChevronRightIcon = () => (
 
 /// Marks a scrolling column with `data-fade-top`/`data-fade-bottom` for edges with more rows past them,
 /// so CSS fades that edge.
+function readFades(list: HTMLElement) {
+  const scrollHeight = list.scrollHeight;
+  const clientHeight = list.clientHeight;
+  const scrollTop = list.scrollTop;
+  const more = scrollHeight - clientHeight > 1;
+  return {
+    list,
+    top: more && scrollTop > 1,
+    bottom: more && scrollTop + clientHeight < scrollHeight - 1,
+  };
+}
+
+function writeFades(snap: { list: HTMLElement; top: boolean; bottom: boolean }) {
+  if (snap.list.hasAttribute("data-fade-top") !== snap.top) snap.list.toggleAttribute("data-fade-top", snap.top);
+  if (snap.list.hasAttribute("data-fade-bottom") !== snap.bottom)
+    snap.list.toggleAttribute("data-fade-bottom", snap.bottom);
+}
+
 function markFades(list: HTMLElement) {
-  const more = list.scrollHeight - list.clientHeight > 1;
-  list.toggleAttribute("data-fade-top", more && list.scrollTop > 1);
-  list.toggleAttribute("data-fade-bottom", more && list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  writeFades(readFades(list));
+}
+
+function markFadesAll(lists: HTMLElement[]) {
+  const snaps = lists.map(readFades);
+  for (const snap of snaps) writeFades(snap);
 }
 
 /// Keeps the rail's highlighted tab in view as the keyboard moves it. The models column keeps its own
@@ -557,23 +578,48 @@ function Columns({
   // Column fades follow scroll, size (menu grows, window shrinks) and rows (tab or search). Observers go
   // with the body on close.
   const fadeWatch = useRef<(() => void) | null>(null);
-  const bodyRef = useCallback((body: HTMLDivElement | null) => {
-    fadeWatch.current?.();
-    fadeWatch.current = null;
-    if (!body || typeof MutationObserver === "undefined") return;
-    const lists = [...body.querySelectorAll<HTMLElement>(".acpmux-cols-list, .acpmux-cols-tune-scroll")];
-    const all = () => lists.forEach(markFades);
-    const stopResize = observeElementsResize(lists, all);
-    const rows = new MutationObserver(all);
-    for (const list of lists) {
-      rows.observe(list, { childList: true });
+  const scrollFadeFrames = useRef(new Map<HTMLElement, number>());
+  const scheduleMarkFades = useCallback((list: HTMLElement) => {
+    if (scrollFadeFrames.current.has(list)) return;
+    const win = list.ownerDocument.defaultView;
+    if (win?.requestAnimationFrame) {
+      const id = win.requestAnimationFrame(() => {
+        scrollFadeFrames.current.delete(list);
+        if (list.isConnected) markFades(list);
+      });
+      scrollFadeFrames.current.set(list, id);
+    } else {
+      markFades(list);
     }
-    all();
-    fadeWatch.current = () => {
-      stopResize();
-      rows.disconnect();
-    };
   }, []);
+  const cancelScrollFades = useCallback(() => {
+    for (const [el, id] of scrollFadeFrames.current) {
+      el.ownerDocument.defaultView?.cancelAnimationFrame?.(id);
+    }
+    scrollFadeFrames.current.clear();
+  }, []);
+  const bodyRef = useCallback(
+    (body: HTMLDivElement | null) => {
+      fadeWatch.current?.();
+      fadeWatch.current = null;
+      cancelScrollFades();
+      if (!body || typeof MutationObserver === "undefined") return;
+      const lists = [...body.querySelectorAll<HTMLElement>(".acpmux-cols-list, .acpmux-cols-tune-scroll")];
+      const all = () => markFadesAll(lists);
+      const stopResize = observeElementsResize(lists, all);
+      const rows = new MutationObserver(all);
+      for (const list of lists) {
+        rows.observe(list, { childList: true });
+      }
+      all();
+      fadeWatch.current = () => {
+        stopResize();
+        rows.disconnect();
+        cancelScrollFades();
+      };
+    },
+    [cancelScrollFades],
+  );
   const frameRef = useCallback((frame: HTMLDivElement | null) => {
     sizeHold.current?.();
     sizeHold.current = null;
@@ -2654,7 +2700,7 @@ function Columns({
                     kind="tablist"
                     label={t("picker.harness")}
                     className="acpmux-cols-list acpmux-cols-rail"
-                    onScroll={(event) => markFades(event.currentTarget)}
+                    onScroll={(event) => scheduleMarkFades(event.currentTarget)}
                     data-col-focus={col === 0 && railKeys ? "" : undefined}
                   >
                     {tabs.map((entry, index) => {
@@ -2763,7 +2809,7 @@ function Columns({
                     className="acpmux-cols-list"
                     data-cmux-card-scroll=""
                     data-cmux-scroll-only=""
-                    onScroll={(event) => markFades(event.currentTarget)}
+                    onScroll={(event) => scheduleMarkFades(event.currentTarget)}
                     data-col-focus={col === 1 ? "" : undefined}
                     data-locked={locked ? "" : undefined}
                   >
@@ -2906,7 +2952,7 @@ function Columns({
                     className="acpmux-cols-tune-scroll"
                     data-cmux-card-scroll=""
                     data-cmux-scroll-only=""
-                    onScroll={(event) => markFades(event.currentTarget)}
+                    onScroll={(event) => scheduleMarkFades(event.currentTarget)}
                   >
                     {/* A model with no levels says None, also one whose harness names its levels only once a
                   chat runs it (OpenCode, before a chat). */}

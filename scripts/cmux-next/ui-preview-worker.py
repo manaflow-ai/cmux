@@ -906,17 +906,33 @@ class Gallery:
         *.gallery.ts(x), else the file's first)."""
         ids = set()
         root = self.tree / "webviews" / "src"
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d != "node_modules"]
-            for name in filenames:
-                if not re.search(r"\.gallery\.tsx?$", name):
-                    continue
-                with _suppress():
-                    text = (Path(dirpath) / name).read_text(errors="replace")
-                    at = text.find("export default")
-                    m = (ENTRY_ID.search(text[at:]) if at >= 0 else None) or ENTRY_ID.search(text)
-                    if m:
-                        ids.add(m.group(1))
+        if not root.is_dir():
+            return ids
+        stack = [os.fspath(root)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name != "node_modules":
+                                    stack.append(entry.path)
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith((".gallery.ts", ".gallery.tsx")):
+                            continue
+                        with _suppress():
+                            with open(entry.path, "r", encoding="utf-8", errors="replace") as fh:
+                                text = fh.read()
+                            at = text.find("export default")
+                            m = (ENTRY_ID.search(text[at:]) if at >= 0 else None) or ENTRY_ID.search(text)
+                            if m:
+                                ids.add(m.group(1))
+            except OSError:
+                pass
         return ids
 
     def install(self) -> bool:
@@ -2846,11 +2862,22 @@ def prune_transforms(folder: Path, cap_mb: int = TRANSFORM_CACHE_MB) -> int:
     if not folder.is_dir():
         return 0
     rows = []
-    for dirpath, _, filenames in os.walk(folder):
-        for name in filenames:
-            with _suppress():
-                st = (Path(dirpath) / name).stat()
-                rows.append((st.st_mtime, st.st_size, Path(dirpath) / name))
+    stack = [os.fspath(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                        st = entry.stat(follow_symlinks=True)
+                        rows.append((st.st_mtime, st.st_size, Path(entry.path)))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     total = sum(r[1] for r in rows)
     if total <= cap_mb << 20:
         return 0

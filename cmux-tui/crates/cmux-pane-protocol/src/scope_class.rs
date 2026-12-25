@@ -5,45 +5,49 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::RegexSet;
 use serde_json::Value;
 
 /// The table, read at build time. This crate never edits it.
 pub const TABLE: &str = include_str!("../../cmux-app-host/schema/v2/scope-classes.json");
 
-struct Rule {
-    pattern: Regex,
+struct RuleOutcome {
     class: String,
     server_only: bool,
 }
 
-static RULES: LazyLock<Result<Vec<Rule>, String>> = LazyLock::new(|| {
+struct CompiledRules {
+    set: RegexSet,
+    outcomes: Vec<RuleOutcome>,
+}
+
+static RULES: LazyLock<Result<CompiledRules, String>> = LazyLock::new(|| {
     let table: Value =
         serde_json::from_str(TABLE).map_err(|e| format!("scope-classes.json: {e}"))?;
     let rules =
         table.get("rules").and_then(Value::as_array).ok_or("scope-classes.json has no rules")?;
-    rules
-        .iter()
-        .map(|rule| {
-            let pattern =
-                rule.get("pattern").and_then(Value::as_str).ok_or("a rule has no pattern")?;
-            let class = rule.get("class").and_then(Value::as_str).ok_or("a rule has no class")?;
-            Ok(Rule {
-                pattern: Regex::new(pattern).map_err(|e| format!("rule {pattern:?}: {e}"))?,
-                class: class.to_owned(),
-                server_only: rule.get("serverOnly").and_then(Value::as_bool).unwrap_or(false),
-            })
-        })
-        .collect()
+    let mut patterns = Vec::with_capacity(rules.len());
+    let mut outcomes = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let pattern = rule.get("pattern").and_then(Value::as_str).ok_or("a rule has no pattern")?;
+        let class = rule.get("class").and_then(Value::as_str).ok_or("a rule has no class")?;
+        patterns.push(pattern);
+        outcomes.push(RuleOutcome {
+            class: class.to_owned(),
+            server_only: rule.get("serverOnly").and_then(Value::as_bool).unwrap_or(false),
+        });
+    }
+    let set = RegexSet::new(&patterns).map_err(|e| format!("scope-classes.json regex set: {e}"))?;
+    Ok(CompiledRules { set, outcomes })
 });
 
 /// The class of `scope` and whether its rule is server-only, or an error
 /// when no rule matches (or the table is broken).
 pub fn classify(scope: &str) -> Result<(String, bool), String> {
-    let rules = RULES.as_ref().map_err(Clone::clone)?;
-    rules
-        .iter()
-        .find(|rule| rule.pattern.is_match(scope))
-        .map(|rule| (rule.class.clone(), rule.server_only))
+    let compiled = RULES.as_ref().map_err(Clone::clone)?;
+    let first = compiled.set.matches(scope).into_iter().next();
+    first
+        .and_then(|idx| compiled.outcomes.get(idx))
+        .map(|outcome| (outcome.class.clone(), outcome.server_only))
         .ok_or_else(|| format!("scope {scope:?} matches no rule in scope-classes.json"))
 }

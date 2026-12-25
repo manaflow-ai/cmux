@@ -116,17 +116,28 @@ class Tree:
         self.covered(prefix)
         if self.rev is None:
             found = []
-            repo_str = str(self.repo)
-            repo_prefix = repo_str.rstrip(os.sep) + os.sep
-            prefix_len = len(repo_prefix)
-            for root, dirs, names in os.walk(os.path.join(repo_str, prefix)):
-                dirs[:] = [d for d in dirs if d not in ("node_modules", "dist")]
-                for n in names:
-                    full = os.path.join(root, n)
-                    rel = full[prefix_len:] if full.startswith(repo_prefix) else os.path.relpath(full, repo_str)
-                    if os.sep != "/":
-                        rel = rel.replace(os.sep, "/")
-                    found.append(rel)
+            base = os.path.join(str(self.repo), prefix)
+            if not os.path.isdir(base):
+                return found
+            pre_clean = prefix.rstrip("/")
+            init_prefix = f"{pre_clean}/" if pre_clean and pre_clean != "." else ""
+            stack = [(base, init_prefix)]
+            while stack:
+                cur, rel_prefix = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if name not in ("node_modules", "dist"):
+                                        stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                    continue
+                            except OSError:
+                                continue
+                            found.append(f"{rel_prefix}{name}")
+                except OSError:
+                    pass
             return sorted(found)
         out = subprocess.run(["git", "-C", str(self.repo), "ls-tree", "-r", "-z", self.rev, "--", prefix],
                              capture_output=True, timeout=60).stdout

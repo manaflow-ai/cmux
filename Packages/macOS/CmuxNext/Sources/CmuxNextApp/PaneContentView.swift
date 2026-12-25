@@ -61,7 +61,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let launchReveal: LaunchReveal
     var parked: [ParkedContent] = []
     var keepsClosedPage: ((NSView, _ paneLeaves: Bool) -> Bool)? // asked before a closed tab's page leaves the window; true: `NewTabSparePool.keepInWindow` has it (it waits here, hidden, for the pool's turn at rest; moved at once when the pane leaves)
-    let browserChrome = BrowserPaneChrome(), rowField = PaneTabRowFieldRow(), ownOmnibars = PaneOwnOmnibarStates() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`) and its per-tab state
+    let browserChrome = BrowserPaneChrome(makePageInfoWebContent: AppDelegate.makePageInfoWebContent), rowField = PaneTabRowFieldRow(), ownOmnibars = PaneOwnOmnibarStates() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`) and its per-tab state
 
     init(stripModel: TabStripModel, reveal: LaunchReveal = .shared) {
         stripView = TabStripView(model: stripModel)

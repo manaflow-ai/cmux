@@ -131,26 +131,41 @@ _RULE_NEEDLES_B = (
 
 def _candidate_swift_files(root: Path, present: list[str]) -> list[str]:
     root_str = str(root)
-    prefix = root_str.rstrip(os.sep) + os.sep
     candidates: list[str] = []
     for rel_root in present:
         base = os.path.join(root_str, rel_root)
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_PARTS and not d.endswith("Tests")]
-            for fname in filenames:
-                if not fname.endswith(".swift"):
-                    continue
-                full = os.path.join(dirpath, fname)
-                rel = full[len(prefix):].replace(os.sep, "/") if full.startswith(prefix) else os.path.relpath(full, root_str).replace(os.sep, "/")
-                if not in_scope(rel):
-                    continue
-                try:
-                    with open(full, "rb") as handle:
-                        raw_b = handle.read()
-                except OSError:
-                    continue
-                if any(needle in raw_b for needle in _RULE_NEEDLES_B):
-                    candidates.append(rel)
+        if not os.path.isdir(base):
+            continue
+        rr_clean = rel_root.strip("/")
+        init_prefix = "" if not rr_clean or rr_clean == "." else f"{rr_clean}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        fname = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if fname not in SKIP_PARTS and not fname.endswith("Tests"):
+                                    stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not fname.endswith(".swift"):
+                            continue
+                        rel = f"{rel_prefix}{fname}"
+                        if not in_scope(rel):
+                            continue
+                        try:
+                            with open(entry.path, "rb") as handle:
+                                raw_b = handle.read()
+                        except OSError:
+                            continue
+                        if any(needle in raw_b for needle in _RULE_NEEDLES_B):
+                            candidates.append(rel)
+            except OSError:
+                pass
     candidates.sort()
     return candidates
 

@@ -77,14 +77,37 @@ def rust_ops(root: str) -> set[str]:
     return names
 
 
+def _scandir_swift_files(root: str) -> list[tuple[str, str]]:
+    base = os.path.join(root, SWIFT)
+    if not os.path.isdir(base):
+        return []
+    swift_clean = SWIFT.rstrip("/")
+    init_prefix = f"{swift_clean}/" if swift_clean and swift_clean != "." else ""
+    work: list[tuple[str, str]] = []
+    stack = [(base, init_prefix)]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{name}/"))
+                        elif name.endswith(".swift"):
+                            work.append((entry.path, f"{rel_prefix}{name}"))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return work
+
+
 def swift_files(root: str) -> dict[str, str]:
     out = {}
-    for dirpath, _, files in os.walk(os.path.join(root, SWIFT)):
-        for name in files:
-            if name.endswith(".swift"):
-                path = os.path.join(dirpath, name)
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    out[os.path.relpath(path, root)] = f.read()
+    for path, rel in _scandir_swift_files(root):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            out[rel] = f.read()
     return out
 
 
@@ -305,17 +328,7 @@ def _home_rules_pass2_chunk(chunk: list[tuple[str, str]]) -> list[tuple[str, int
 
 def _fast_called_ops(root: str) -> list[tuple[str, int, str, str]]:
     global _PASS2_SPECS
-    base = os.path.join(root, SWIFT)
-    work: list[tuple[str, str]] = []
-    root_norm = os.path.normpath(root)
-    root_prefix = root_norm.rstrip(os.sep) + os.sep
-    prefix_len = len(root_prefix)
-    for dirpath, _, files in os.walk(base):
-        for name in files:
-            if name.endswith(".swift"):
-                full = os.path.join(dirpath, name)
-                rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root)
-                work.append((full, rel))
+    work = _scandir_swift_files(root)
 
     workers = min(os.cpu_count() or 1, 8)
     can_fork = (

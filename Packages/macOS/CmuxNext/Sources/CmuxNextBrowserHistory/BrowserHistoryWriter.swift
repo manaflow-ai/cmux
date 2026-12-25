@@ -1,5 +1,5 @@
 import AppKit
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation

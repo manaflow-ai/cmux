@@ -1,4 +1,5 @@
 import CmuxNextFiles
+import CmuxNextFilesUI
 @testable import CmuxNextApp
 import enum CmuxNextDaemon.DaemonError
 import struct CmuxNextDaemon.FileSystemReadRequest

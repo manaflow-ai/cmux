@@ -76,6 +76,7 @@ struct InteractiveCommandCountsAsRunningTests {
         let agent = try Self.reads(store, workspace, tab)
         #expect(agent.since == nil && !agent.activity && !agent.archive && !agent.parkInteractive,
                 "an idle agent counted as a running command: \(agent)")
+        #expect(tab.runsCommandOrAgent, "closing the tab unasked would lose the agent")
 
         // The agent exits without its end hook (its idle row stays), then vim starts after the agent's last report:
         // the row is not the program, so the vim counts everywhere and freeing keeps it (the daemon's
@@ -93,6 +94,10 @@ struct InteractiveCommandCountsAsRunningTests {
         // A report at the command's own start time is the agent's (the daemon's `>=`).
         tab.applyState(nil, progress: nil, inUseSinceMs: 2_500)
         #expect(tab.runsLiveAgent, "an agent that reported at its command's start was not the command")
+        tab.agent = nil
+        #expect(tab.runsCommandOrAgent && workspace.runsCommandOrAgent)
+        tab.applyState(nil, progress: nil)
+        #expect(!tab.runsCommandOrAgent && !workspace.runsCommandOrAgent, "a shell at its prompt has nothing to lose")
         tab.applyState(nil, progress: nil, inUseSinceMs: 2_000)
 
         // claude, /exit, then vim: the ended agent is not the program any more, so the vim counts everywhere, and

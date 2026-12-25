@@ -376,10 +376,49 @@ def bundle_executable(app):
     return found[0]
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _ps_is_system():
+    which = shutil.which("ps")
+    return which is not None and os.path.realpath(which) in ("/bin/ps", "/usr/bin/ps")
+
+
 def bundle_pids(app, inside="Contents/"):
     """PIDs of processes running an executable inside the bundle `app` (under `inside`), other than this one."""
-    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
     prefix = app.rstrip("/") + "/" + inside
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        prefix_b = prefix.encode("utf-8", "surrogateescape")
+        my_pid = os.getpid()
+        pids = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    pid = int(name)
+                    if pid == my_pid:
+                        continue
+                    fd = -1
+                    try:
+                        fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                        raw = os.read(fd, 65536)
+                    except OSError:
+                        continue
+                    finally:
+                        if fd >= 0:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                    if raw.startswith(prefix_b):
+                        pids.append(pid)
+        except OSError:
+            return []
+        pids.sort()
+        return pids
+    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=30).stdout
     pids = []
     for line in out.splitlines():
         pid, _, command = line.strip().partition(" ")

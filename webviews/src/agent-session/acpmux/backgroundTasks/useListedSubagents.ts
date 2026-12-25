@@ -31,7 +31,7 @@ export function useListedSubagents(
     let live = true;
     let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let last = "";
+    let last: SubagentListing | undefined;
     let shown: ListedSubagents | undefined;
     setState((was) => (was.sessionId === sessionId ? was : { sessionId, listed: { loading: true } }));
     const clearPending = () => {
@@ -43,9 +43,8 @@ export function useListedSubagents(
     const settle = (listing: SubagentListing | undefined) => {
       if (!live) return;
       // An unchanged list keeps its array, so the panel's groups are not derived again.
-      const key = listing ? JSON.stringify(listing) : "";
-      if (key !== last || shown === undefined) {
-        last = key;
+      if (shown === undefined || !sameSubagentListing(listing, last)) {
+        last = listing;
         shown = { list: listing ? [...listing.running, ...listing.ended] : undefined, loading: false };
         setState({ sessionId, listed: shown });
       }
@@ -82,4 +81,39 @@ export function useListedSubagents(
     };
   }, [read, open, sessionId]);
   return open && state.sessionId === sessionId ? state.listed : NONE;
+}
+
+function sameListedSubagents(a: readonly ListedSubagent[], b: readonly ListedSubagent[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const l = a[i];
+    const r = b[i];
+    if (l === r) continue;
+    if (
+      l.id !== r.id ||
+      l.parent !== r.parent ||
+      l.title !== r.title ||
+      l.state !== r.state ||
+      l.background !== r.background ||
+      l.kind !== r.kind ||
+      l.toolCallId !== r.toolCallId ||
+      l.startedAt !== r.startedAt ||
+      l.endedAt !== r.endedAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameSubagentListing(a: SubagentListing | undefined, b: SubagentListing | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.endedOmitted === b.endedOmitted &&
+    a.seen === b.seen &&
+    sameListedSubagents(a.running, b.running) &&
+    sameListedSubagents(a.ended, b.ended)
+  );
 }

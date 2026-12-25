@@ -383,4 +383,32 @@ impl Driver {
             keepalive.sent(now);
         }
     }
+
+    pub(super) fn register_handshake_waiter(
+        &mut self,
+        reply: tokio::sync::oneshot::Sender<Duration>,
+    ) {
+        if let Some(age) = self.tunn.time_since_last_handshake() {
+            let _ = reply.send(age);
+        } else {
+            self.handshake_waiters.retain(|tx| !tx.is_closed());
+            self.handshake_waiters.push(reply);
+        }
+    }
+
+    pub(super) fn note_handshake_state(
+        &mut self,
+        now: Instant,
+        waiting: bool,
+        handshake_age: Option<Duration>,
+    ) {
+        if let Some(age) = handshake_age {
+            self.handshake_retry.on_session();
+            for reply in self.handshake_waiters.drain(..) {
+                let _ = reply.send(age);
+            }
+        } else {
+            self.handshake_retry.set_waiting(now, waiting);
+        }
+    }
 }

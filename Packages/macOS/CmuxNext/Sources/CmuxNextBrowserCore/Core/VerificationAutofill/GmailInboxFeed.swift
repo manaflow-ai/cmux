@@ -36,10 +36,12 @@ public nonisolated struct GmailInboxFeed: Sendable, Hashable {
         return GmailInboxFeed(account: account, entries: entries)
     }
 
+    private static let emailAddressRegex = try? NSRegularExpression(pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
+
     /// The first email address in `text`, lowercased.
     static func address(in text: String) -> String? {
-        let pattern = #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#
-        guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+        guard let match = emailAddressRegex?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else { return nil }
         return text[range].lowercased()
     }
 

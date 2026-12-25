@@ -701,4 +701,39 @@ describe("turnRenderCache", () => {
       else delete scope.indexedDB;
     }
   });
+  test("trimL1 shrinks L1 to hidden bounds without dropping L2 disk records", async () => {
+    const store = new Map<string, DiskRecord>();
+    const backend: RenderCacheDiskBackend = {
+      async getMany(keys) {
+        return keys.flatMap((k) => {
+          const v = store.get(k);
+          return v ? [v] : [];
+        });
+      },
+      async putMany(records) {
+        for (const r of records) store.set(r.key, r);
+      },
+      async prune() {},
+    };
+    const cache = new TurnRenderCache({ backend });
+    for (let i = 0; i < 200; i += 1) {
+      const text = `turn-${i}-` + "a".repeat(4000);
+      cache.putMarkdownParse(text, undefined, {
+        closed: [{ key: `b-${i}`, block: { type: "paragraph", text } as any }],
+        closedEnd: text.length,
+        tail: [],
+        closedFences: 0,
+        fenceOpen: false,
+      });
+    }
+    await cache.flush();
+    expect(cache.l1Size).toBe(200);
+    expect(store.size).toBe(200);
+    expect(cache.l1ByteSize).toBeGreaterThan(512 * 1024);
+
+    cache.trimL1(128, 512 * 1024);
+    expect(cache.l1Size).toBeLessThanOrEqual(128);
+    expect(cache.l1ByteSize).toBeLessThanOrEqual(512 * 1024);
+    expect(store.size).toBe(200);
+  });
 });

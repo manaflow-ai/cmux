@@ -23,7 +23,10 @@ Exits 0 with a verdict (pass, fail, no-runtime); --strict exits 1 unless the ver
 from __future__ import annotations
 
 import argparse
+import atexit
 import glob
+import http.client
+import io
 import json
 import os
 import platform
@@ -34,6 +37,8 @@ import statistics
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -135,8 +140,84 @@ def _port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+_ORIG_URLOPEN = urllib.request.urlopen
+_HTTP_CONNS: dict[tuple[str, int], http.client.HTTPConnection] = {}
+
+
+def _close_http_conns() -> None:
+    for conn in list(_HTTP_CONNS.values()):
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _HTTP_CONNS.clear()
+
+
+atexit.register(_close_http_conns)
+
+
+def _has_proxy_env() -> bool:
+    return any(os.environ.get(k) for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+
+
+def _tune_tcp_sock(sock) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
 def _http(url: str, body: dict | None = None, timeout: float = 120):
     data = json.dumps(body).encode() if body is not None else None
+    parsed = urllib.parse.urlsplit(url)
+    if (
+        urllib.request.urlopen is _ORIG_URLOPEN
+        and parsed.scheme == "http"
+        and parsed.hostname
+        and not _has_proxy_env()
+    ):
+        key = (parsed.hostname, parsed.port or 80)
+        target = parsed.path or "/"
+        if parsed.query:
+            target = f"{target}?{parsed.query}"
+        method = "POST" if data is not None else "GET"
+        headers = {"Content-Type": "application/json", "Connection": "keep-alive"}
+        for attempt in range(2):
+            conn = _HTTP_CONNS.get(key)
+            if conn is None:
+                conn = http.client.HTTPConnection(key[0], key[1], timeout=timeout)
+                _HTTP_CONNS[key] = conn
+            else:
+                conn.timeout = timeout
+            try:
+                if conn.sock is None:
+                    conn.connect()
+                _tune_tcp_sock(conn.sock)
+                conn.request(method, target, body=data, headers=headers)
+                resp = conn.getresponse()
+                _tune_tcp_sock(conn.sock)
+                payload = resp.read()
+                if resp.will_close:
+                    conn.close()
+                    _HTTP_CONNS.pop(key, None)
+                if resp.status >= 400:
+                    raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, io.BytesIO(payload))
+                return io.BytesIO(payload)
+            except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                _HTTP_CONNS.pop(key, None)
+                if attempt == 1:
+                    raise
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     return urllib.request.urlopen(req, timeout=timeout)
 
@@ -286,8 +367,27 @@ def mlx_models() -> list[Path]:
     dirs = [Path(p) for p in glob.glob(str(hub / "models--mlx-community--*"))]
 
     def size(d: Path) -> int:
-        return sum(f.stat().st_size for f in d.rglob("*") if f.is_file() and not f.is_symlink()) or \
-            sum(f.resolve().stat().st_size for f in d.rglob("*.safetensors"))
+        reg_total = 0
+        st_total = 0
+        stack = [os.fspath(d)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                                continue
+                            if entry.is_file(follow_symlinks=False):
+                                reg_total += entry.stat(follow_symlinks=False).st_size
+                            elif entry.name.endswith(".safetensors"):
+                                st_total += entry.stat(follow_symlinks=True).st_size
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return reg_total or st_total
     return sorted(dirs, key=size)
 
 
