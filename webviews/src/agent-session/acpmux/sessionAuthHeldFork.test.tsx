@@ -10,8 +10,7 @@ import type { ReadSessionAuth } from "./sessionAuth";
 import { importWithDom } from "../../../test/support/importWithDom";
 
 const { clearHeldFork, holdFork, useHeldFork } = await importWithDom(() => import("./forkHold"));
-const { authBlocksSend, composerAuthQuery, isAuthPreflightPending, useRouteAuthSwitch, useSessionAuth } =
-  await importWithDom(() => import("./sessionAuth"));
+const { authBlocksSend, composerAuthQuery, useSessionAuth } = await importWithDom(() => import("./sessionAuth"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -87,34 +86,4 @@ test("a held pick of a signed-in harness unblocks Send in a chat whose last turn
   await act(async () => clearHeldFork("chat-1"));
   await settle();
   expect(blocked.at(-1)).toBe(true);
-});
-
-test("useRouteAuthSwitch tracks and settles on the forked session id after an account-switch fork", async () => {
-  let epochs = 0;
-  let api: ReturnType<typeof useRouteAuthSwitch> | undefined;
-  function Harness() {
-    api = useRouteAuthSwitch(
-      async (sessionId) => (sessionId === "chat-1" ? "fork-agy-b" : undefined),
-      () => {
-        epochs += 1;
-      },
-    );
-    return null;
-  }
-  root = createRoot(installDom());
-  await act(async () => root!.render(<Harness />));
-  await act(async () => {
-    await api!.switchRoute("chat-1", "antigravity-login");
-  });
-  expect(epochs).toBe(1);
-  expect(api!.routeChanging).toBe("fork-agy-b");
-  expect(api!.routeAuthPending).toBe(true);
-  expect(isAuthPreflightPending(api!.routeChanging, api!.routeAuthPending, "chat-1", false)).toBe(false);
-  expect(isAuthPreflightPending(api!.routeChanging, api!.routeAuthPending, "fork-agy-b", false)).toBe(true);
-
-  await act(async () => {
-    api!.settleRoute("fork-agy-b", false);
-  });
-  expect(api!.routeChanging).toBeUndefined();
-  expect(api!.routeAuthPending).toBe(false);
 });

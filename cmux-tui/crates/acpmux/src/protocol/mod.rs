@@ -22,7 +22,6 @@ pub mod presence;
 pub mod process;
 pub mod range;
 pub mod session;
-mod session_changes;
 pub mod signature;
 pub mod sync;
 /// Outbound extension for Codex and OpenCode. Never a client-callable hub method.
