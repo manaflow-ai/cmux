@@ -1,9 +1,19 @@
 // l10n-allow-file: recorded tool fixtures, not shipped UI.
 import { expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { artifactLiveSource, WrittenArtifactLive } from "../src/agent-session/acpmux/conversation/artifactLive";
+import {
+  artifactLiveSource,
+  mergeArtifactVersions,
+  WrittenArtifactLive,
+} from "../src/agent-session/acpmux/conversation/artifactLive";
 import { toolArtifacts } from "../src/agent-session/acpmux/conversation/artifactWrites";
-import { latestWrittenArtifacts } from "../src/agent-session/acpmux/conversation/writtenArtifactsModel";
+import {
+  latestWrittenArtifacts,
+  writtenArtifacts,
+  writtenArtifactVersions,
+} from "../src/agent-session/acpmux/conversation/writtenArtifactsModel";
+import { uniqueArtifacts } from "../src/agent-session/acpmux/conversation/artifactDedupe";
+import { noteKeptPrefix } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
 import { outputArtifacts } from "../src/agent-session/acpmux/session-info/outputsSectionModel";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -103,4 +113,82 @@ test("a disposed source stops following", () => {
   expect(live.read([row(first), row(write("w2", "Release ready", { endedAt: 20 }))]).artifact.code).toBe(
     doc("Preparing release"),
   );
+});
+
+test("written versions preserve transcript order and deduplication across paths, paging and reconnect", () => {
+  const first = row(write("versions-a", "First", { endedAt: 40 }));
+  const duplicate = row(write("versions-b", "First", { endedAt: 20 }));
+  const other = row(write("versions-other", "First", { diffs: [{ path: "other.html", newText: doc("First") }] }));
+  const pending = row(write("versions-pending", "Half", { status: "in_progress" }));
+  const failed = row(write("versions-failed", "Failed", { status: "failed" }));
+  const next = row(write("versions-c", "Second", { endedAt: 30 }));
+  const completed = row(write("versions-pending", "Finished"));
+  const tail = [first, duplicate, other, pending, failed, next];
+  const paged = [row(write("versions-older", "Older")), ...tail];
+  const updated = [first, duplicate, other, completed, failed, next];
+  const replay = [next];
+  for (const snapshot of [tail, paged, updated, replay, tail]) {
+    for (const path of ["release.html", "other.html", "absent.html"]) {
+      expect(writtenArtifactVersions(snapshot, path)).toEqual(
+        uniqueArtifacts(writtenArtifacts(snapshot).filter((artifact) => artifact.path === path)),
+      );
+    }
+  }
+  expect(writtenArtifactVersions(tail, "release.html").map((artifact) => artifact.code)).toEqual([
+    doc("First"),
+    doc("Second"),
+  ]);
+  expect(latestWrittenArtifacts(tail).get("release.html")!.artifact.code).toBe(doc("First"));
+});
+
+test("a non-write tail update reuses the version list without revisiting historical rows", () => {
+  let historicalReads = 0;
+  const history = Array.from({ length: 10000 }, (_, index) => {
+    const historical = row(write(`history-${index}`, "Recorded"));
+    const items = historical.items;
+    return Object.defineProperty(historical, "items", {
+      get: () => {
+        historicalReads += 1;
+        return items;
+      },
+    });
+  });
+  const firstTail = row(write("streaming", "Pending", { status: "in_progress" }));
+  const before = [...history, firstTail];
+  const versions = writtenArtifactVersions(before, "release.html");
+  expect(versions.map((artifact) => artifact.code)).toEqual([doc("Recorded")]);
+  historicalReads = 0;
+  const after = [...history, row(write("streaming", "Still pending", { status: "in_progress" }))];
+  noteKeptPrefix(after, before, history.length, true);
+  expect(writtenArtifactVersions(after, "release.html")).toBe(versions);
+  expect(historicalReads).toBe(0);
+
+  const finished = [...history, row(write("streaming", "Finished"))];
+  noteKeptPrefix(finished, after, history.length, true);
+  expect(writtenArtifactVersions(finished, "release.html").map((artifact) => artifact.code)).toEqual([
+    doc("Recorded"),
+    doc("Finished"),
+  ]);
+  expect(historicalReads).toBe(0);
+});
+
+test("a written artifact's version window reads only its bounded tail", () => {
+  const versions = Array.from({ length: 10_000 }, (_, index) => ({
+    kind: "html" as const,
+    lang: "html",
+    code: doc(String(index)),
+    path: "release.html",
+  }));
+  let reads = 0;
+  const tracked = new Proxy(versions, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const visible = mergeArtifactVersions([], tracked);
+  expect(visible).toEqual(versions.slice(-64));
+  expect(reads).toBe(64);
+  expect(mergeArtifactVersions([], versions.slice(0, 2))).toEqual(versions.slice(0, 2));
+  expect(mergeArtifactVersions(versions, versions)).toBe(versions);
 });

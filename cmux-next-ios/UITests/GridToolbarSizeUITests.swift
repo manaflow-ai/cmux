@@ -1,23 +1,20 @@
 import XCTest
 
-/// The tab grid's top controls (Workspaces back, More) are the same glass circles as its
-/// bottom bar (+ and Done): one toolbar size, top and bottom. They were 36 pt over a 48 pt
-/// bottom bar (person, 2026-11-05: "the top toolbar buttons ... are too small, they should
-/// match the sizes at the bottom"). Mock data, workspace `ws-cmux`.
+/// The page and its grid share the navigation bar. The trailing item keeps its
+/// size and the bottom controls keep their 48 pt height. Mock workspace `ws-cmux`.
 final class GridToolbarSizeUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testTopControlsMatchTheBottomBar() throws {
+    func testGridKeepsTheNavigationBarAndBottomControlSizes() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
 
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
@@ -26,6 +23,7 @@ final class GridToolbarSizeUITests: XCTestCase {
         XCTAssertTrue(tabsButton.waitForExistence(timeout: 15), "tabs button\n\(app.debugDescription)")
         let pageBar = tabsButton.frame
         tabsButton.tap()
+        XCTAssertTrue(app.staticTexts["workspace.grid.title"].waitForExistence(timeout: 15))
 
         // Several elements share these labels (the root tab bar's Workspaces, a parked page's
         // More): take the one on screen in the grid's top row or bottom bar.
@@ -52,12 +50,14 @@ final class GridToolbarSizeUITests: XCTestCase {
 
         let bottom = done.frame
         print("CMUX_MOBILE_UI_SIZES page-tabs=\(pageBar.size) back=\(back.frame.size) more=\(more.frame.size) done=\(bottom.size)")
-        // Height is the toolbar size (the bottom bar's Done reports its row's width, not its
-        // circle's, so widths are not compared across bars).
-        for (name, top) in [("Workspaces", back.frame), ("More", more.frame)] {
-            XCTAssertEqual(top.height, bottom.height, accuracy: 1, "\(name) is \(top.size), the bottom bar's Done is \(bottom.size)")
-            XCTAssertGreaterThanOrEqual(top.height, 44, "\(name) is under the 44 pt minimum hit target")
-        }
+        // Back is the system navigation control. The two trailing items (Tabs on the
+        // page and More in the grid) are native bar items and share a smaller visual
+        // frame. Done reports the bottom row's width on some OS releases.
+        XCTAssertEqual(bottom.height, 48, accuracy: 1, "Done lost its 48 pt target")
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44, "Back is under the 44 pt minimum hit target")
+        XCTAssertTrue(more.isHittable, "More must be reachable after opening the grid")
+        XCTAssertEqual(more.frame.height, pageBar.height, accuracy: 1, "More and Tabs have different heights")
+        XCTAssertEqual(more.frame.width, pageBar.width, accuracy: 1, "More and Tabs have different widths")
         // Back is a circle, as wide as it is tall.
         XCTAssertEqual(back.frame.width, back.frame.height, accuracy: 1, "Workspaces is \(back.frame.size)")
         // Back and More share one row.
@@ -65,10 +65,10 @@ final class GridToolbarSizeUITests: XCTestCase {
 
         // The same grid in the other appearance, for the before and after pictures.
         let appearance = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = appearance }
         XCUIDevice.shared.appearance = appearance == .dark ? .light : .dark
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         attach(app, appearance == .dark ? "grid-light" : "grid-dark")
-        XCUIDevice.shared.appearance = appearance
     }
 
     @MainActor

@@ -14,12 +14,20 @@ public nonisolated struct RemoteDecodedFrame: @unchecked Sendable {
     public let tCaptureMicros: UInt64
     /// `DispatchTime.now().uptimeNanoseconds` when decode finished.
     public let decodedAtNanos: UInt64
+    /// When the transport released the access unit (`RemoteAccessUnit.releasedAtNanos`), 0 when unknown.
+    public let releasedAtNanos: UInt64
+    /// Told the picture's on-glass time (`DispatchTime` uptime, µs) by a presenter that
+    /// knows it (Metal: the drawable's presented time): the viewer's Present stage.
+    public let onPresented: (@Sendable (UInt64) -> Void)?
 
-    public init(pixelBuffer: CVPixelBuffer, frame: UInt32, tCaptureMicros: UInt64, decodedAtNanos: UInt64) {
+    public init(pixelBuffer: CVPixelBuffer, frame: UInt32, tCaptureMicros: UInt64, decodedAtNanos: UInt64,
+                releasedAtNanos: UInt64 = 0, onPresented: (@Sendable (UInt64) -> Void)? = nil) {
         self.pixelBuffer = pixelBuffer
         self.frame = frame
         self.tCaptureMicros = tCaptureMicros
         self.decodedAtNanos = decodedAtNanos
+        self.releasedAtNanos = releasedAtNanos
+        self.onPresented = onPresented
     }
 
     public var pixelSize: CGSize {
@@ -43,6 +51,8 @@ nonisolated final class RemoteVideoDecoder {
 
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
+    private var cachedColorAttachments: [(key: CFString, value: CFTypeRef)] = []
+    private let output = DecodeOutput()
     private(set) var isHardware = false
 
     deinit {
@@ -51,44 +61,85 @@ nonisolated final class RemoteVideoDecoder {
 
     /// Decodes one access unit and returns its picture.
     func decode(_ unit: RemoteAccessUnit) throws(Failure) -> CVPixelBuffer {
-        let parsed = RemoteAnnexB().parse(unit.data, codec: unit.codec)
-        if !parsed.parameterSets.isEmpty {
-            guard let next = RemoteVideoFormat.formatDescription(codec: unit.codec, parameterSets: parsed.parameterSets) else {
+        let scanned = RemoteAnnexB().scan(unit.data, codec: unit.codec)
+        if !scanned.parameterSets.isEmpty {
+            guard let next = RemoteVideoFormat.formatDescription(codec: unit.codec, parameterSets: scanned.parameterSets) else {
                 throw .badParameterSets
             }
             try adopt(next)
         }
         guard let session, let format else { throw .noFormat }
-        guard let sample = RemoteVideoFormat.sampleBuffer(lengthPrefixed: parsed.lengthPrefixed, format: format) else {
+        guard let sample = RemoteVideoFormat.sampleBuffer(annexB: unit.data, scanned: scanned, format: format) else {
             throw .decode(-1)
         }
-        let output = DecodeOutput()
+        let output = self.output
+        output.reset()
         var info = VTDecodeInfoFlags()
         let status = VTDecompressionSessionDecodeFrame(
             session, sampleBuffer: sample, flags: [._1xRealTimePlayback], infoFlagsOut: &info
         ) { status, _, image, _, _ in
             output.set(status: status, image: image)
         }
-        guard status == noErr else { throw .decode(status) }
         let result = output.take()
+        guard status == noErr else { throw .decode(status) }
         guard result.status == noErr else { throw .decode(result.status) }
         guard let image = result.image else { throw .noImage }
+        if !cachedColorAttachments.isEmpty {
+            for (bufferKey, value) in cachedColorAttachments where CVBufferCopyAttachment(image, bufferKey, nil) == nil {
+                CVBufferSetAttachment(image, bufferKey, value, .shouldPropagate)
+            }
+        }
         return image
+    }
+
+    /// Gives `image` the stream's colour (YCbCr matrix, primaries, transfer from the SPS, as the
+    /// format description reads them) where the decoder left an attachment out, so the renderer
+    /// draws it in the stream's own colour. An untagged stream stays untagged.
+    static func tagColor(_ image: CVPixelBuffer, from format: CMVideoFormatDescription) {
+        let keys: [(CFString, CFString)] = [
+            (kCMFormatDescriptionExtension_YCbCrMatrix, kCVImageBufferYCbCrMatrixKey),
+            (kCMFormatDescriptionExtension_ColorPrimaries, kCVImageBufferColorPrimariesKey),
+            (kCMFormatDescriptionExtension_TransferFunction, kCVImageBufferTransferFunctionKey),
+        ]
+        for (formatKey, bufferKey) in keys where CVBufferCopyAttachment(image, bufferKey, nil) == nil {
+            if let value = CMFormatDescriptionGetExtension(format, extensionKey: formatKey) {
+                CVBufferSetAttachment(image, bufferKey, value, .shouldPropagate)
+            }
+        }
     }
 
     /// Keeps the session when it accepts the new format, else rebuilds it.
     private func adopt(_ next: CMVideoFormatDescription) throws(Failure) {
         if let session, VTDecompressionSessionCanAcceptFormatDescription(session, formatDescription: next) {
             format = next
+            cachedColorAttachments = Self.colorAttachments(from: next)
             return
         }
         if let session { VTDecompressionSessionInvalidate(session) }
         session = nil
         format = nil
+        cachedColorAttachments = []
         let (created, hardware) = try Self.makeSession(format: next)
         session = created
         format = next
+        cachedColorAttachments = Self.colorAttachments(from: next)
         isHardware = hardware
+    }
+
+    private static func colorAttachments(from format: CMVideoFormatDescription) -> [(key: CFString, value: CFTypeRef)] {
+        let keys: [(CFString, CFString)] = [
+            (kCMFormatDescriptionExtension_YCbCrMatrix, kCVImageBufferYCbCrMatrixKey),
+            (kCMFormatDescriptionExtension_ColorPrimaries, kCVImageBufferColorPrimariesKey),
+            (kCMFormatDescriptionExtension_TransferFunction, kCVImageBufferTransferFunctionKey),
+        ]
+        var cached: [(key: CFString, value: CFTypeRef)] = []
+        cached.reserveCapacity(keys.count)
+        for (formatKey, bufferKey) in keys {
+            if let value = CMFormatDescriptionGetExtension(format, extensionKey: formatKey) {
+                cached.append((key: bufferKey, value: value))
+            }
+        }
+        return cached
     }
 
     static func makeSession(format: CMVideoFormatDescription) throws(Failure) -> (VTDecompressionSession, Bool) {
@@ -173,11 +224,18 @@ private nonisolated final class DecodeOutput: Sendable {
 
     private let state = Mutex(Result())
 
+    func reset() {
+        state.withLock { $0 = Result() }
+    }
+
     func set(status: OSStatus, image: CVImageBuffer?) {
         state.withLock { $0 = Result(status: status, image: image) }
     }
 
     func take() -> (status: OSStatus, image: CVImageBuffer?) {
-        state.withLock { ($0.status, $0.image) }
+        state.withLock { state in
+            defer { state = Result() }
+            return (state.status, state.image)
+        }
     }
 }

@@ -69,6 +69,7 @@ const {
   inlinePreviewHtml,
   inlinePreviewKind,
   nativePassiveHtml,
+  svgPreviewHeight,
 } = await import("../src/agent-session/acpmux/conversation/previewDocument");
 
 async function show(source: string, streaming = false, page = PANE) {
@@ -127,6 +128,23 @@ test("in the app a closed svg fence draws in the native artifact frame, sandboxe
   expect(sent[0]!.html).toContain(SVG);
 });
 
+test("an svg preview holds its image's height before its frame reports one", () => {
+  // A viewBox alone fills the frame's width, less the body's 14 px margins; a px width draws at most
+  // that wide; the body's 12 px margins add to the height; the card's floor and cap clamp it.
+  expect(svgPreviewHeight(SVG, 48, 480)).toBe("clamp(48px, round((100cqw - 28px) * 1 + 24px, 1px), 480px)");
+  expect(svgPreviewHeight('<svg width="360" height="200" viewBox="0 0 360 200">', 48, 480)).toBe(
+    "clamp(48px, round(min(360px, 100cqw - 28px) * 0.5555555555555556 + 24px, 1px), 480px)",
+  );
+  // Width and height with no viewBox give the aspect too, in px or bare numbers.
+  expect(svgPreviewHeight("<svg width='200px' height='100px'>", 48, 480)).toBe(
+    "clamp(48px, round(min(200px, 100cqw - 28px) * 0.5 + 24px, 1px), 480px)",
+  );
+  // A size the card cannot resolve, or no aspect at all, holds nothing: the report sizes it.
+  expect(svgPreviewHeight('<svg width="10em" viewBox="0 0 10 10">', 48, 480)).toBeUndefined();
+  expect(svgPreviewHeight('<svg width="200">', 48, 480)).toBeUndefined();
+  expect(svgPreviewHeight("<p>no image</p>", 48, 480)).toBeUndefined();
+});
+
 test("the frame follows only its own height report, capped, and Expand lifts the cap", async () => {
   await show("```html\n<p>tall</p>\n```\n");
   const iframe = frame()!;
@@ -172,6 +190,19 @@ test("a page with no frame to draw in (the dev server) shows the source", async 
   await show("```svg\n" + SVG + "\n```\n", false, new URL("http://127.0.0.1:5173/"));
   expect(host.querySelector("iframe")).toBeNull();
   expect(host.querySelector(".cv-codeblock")).not.toBeNull();
+});
+
+test("gallery replay previews static render output but never runs the page", async () => {
+  await show("```cmux-render\n<title>Build times</title><p>Build report</p>\n```\n", false, GALLERY);
+  const preview = frame()!;
+  expect(host.querySelector(".acpmux-render-card-title")?.textContent).toBe("Build times");
+  expect(preview.getAttribute("srcdoc")).toContain("<p>Build report</p>");
+  expect(preview.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(button("Run")).toBeUndefined();
+
+  await show("```cmux-render\n<script>draw()</script>\n```\n", false, GALLERY);
+  expect(host.querySelector("iframe")).toBeNull();
+  expect(button("Run")).toBeUndefined();
 });
 
 test("in the gallery the document is srcdoc behind the policy, with only the nonce'd frame script", async () => {

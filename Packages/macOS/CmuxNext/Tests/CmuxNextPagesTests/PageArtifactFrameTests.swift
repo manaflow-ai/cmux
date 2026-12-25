@@ -16,7 +16,11 @@ struct PageArtifactFrameTests {
         #expect(reply.response.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("connect-src 'none'") == true)
         #expect(reply.response.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("frame-src 'none'") == true)
         #expect(reply.response.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("form-action 'none'") == true)
-        #expect(String(decoding: reply.body, as: UTF8.self).contains("cmux-render-ready"))
+        let html = String(decoding: reply.body, as: UTF8.self)
+        #expect(html.contains("cmux-render-ready"))
+        #expect(html.contains("data.measureHeight !== false"))
+        #expect(html.contains("requestAnimationFrame"))
+        #expect(html.contains("lastHeight"))
         #expect(await handler.reply(to: URL(string: "cmux-page://cmux.agent/__artifact?copy=1")!) == nil)
     }
 

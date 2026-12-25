@@ -500,6 +500,21 @@ import Testing
 
 @MainActor
 @Suite struct ConnectivityIncidentReporterTests {
+    /// Each shipping bundle names its configuration, cmux β's (the public TestFlight beta) included, so
+    /// its reports reach the team's channel instead of the test channel a `Debug` build's go to.
+    @Test(arguments: [
+        ("com.cmux.app", "AppStore"),
+        ("com.cmux.app.beta", "Beta"),
+        ("dev.cmux.app.internal", "TestFlight"),
+        ("dev.cmux.mobile.prod", "Production"),
+        ("dev.cmux.mobile", "Debug"),
+        ("dev.cmux.mobile.my-tag", "Debug"),
+        ("", "Debug"),
+    ])
+    func theConfigurationFollowsTheBundleID(bundleID: String, config: String) {
+        #expect(ConnectivityIncidentApp.config(bundleIdentifier: bundleID) == config)
+    }
+
     final class Sent: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [(ConnectivityIncidentDetector.Incident, [String])] = []
@@ -523,9 +538,15 @@ import Testing
         func advance(_ seconds: TimeInterval) { lock.withLock { value = value.addingTimeInterval(seconds) } }
     }
 
+    /// Set by the test while the reporter's send task reads it through `isTeam`.
     final class Flag: @unchecked Sendable {
-        var value: Bool
-        init(_ value: Bool) { self.value = value }
+        private let lock = NSLock()
+        private var stored: Bool
+        init(_ value: Bool) { stored = value }
+        var value: Bool {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
     }
 
     func reporter(team: Bool, sent: Sent, now: Now, file: URL? = nil, internet: Bool = true, teamFlag: Flag? = nil) -> ConnectivityIncidentReporter {
@@ -537,8 +558,8 @@ import Testing
     }
 
     func settle(until done: @escaping () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !done(), ContinuousClock.now < deadline {
+        var deadline = AwakeDeadline(.seconds(5))
+        while !done(), deadline.hasTimeLeft() {
             try? await Task.sleep(for: .milliseconds(5)) // test: waits for the reporter's send task
         }
     }
@@ -672,30 +693,27 @@ import Testing
 /// The link reports real drops, never deliberate redials, and the coordinator reads its phases.
 @MainActor
 @Suite struct ConnectivityIncidentLinkTests {
-    @Test func aLiveLinkThatDiesIsADropAndAResumeIsNot() async {
-        let controller = LinkController(transport: .webRTC, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+    @Test func aLiveLinkThatDiesIsADropAndAResumeIsNot() async throws {
+        // The test clock: no heartbeat or probe bound fires unless the test moves it.
+        let clock = LinkTestClock()
+        let controller = LinkController(transport: .webRTC, dialer: MockDialer(fail: false), clock: clock, beat: .off,
+                                        accessToken: { _ in "t" })
+        defer { controller.send(.target(nil)); clock.stop() }
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://api.example")!, teamID: "team-1", deviceID: "d", macDeviceID: $0) }
         var signals: [LinkController.LinkSignal] = []
         controller.onSignal = { signals.append($0) }
         controller.send(.target(LinkMachine.Target(macID: "mac-1", name: "Mac", isOnline: true)))
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !controller.phase.isConnected, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(5)) // test: waits for the mock dial
-        }
-        #expect(controller.phase.isConnected)
+        try await pollUntil { controller.phase.isConnected }
         // A deliberate redial (back from the background) is no drop.
         controller.send(.background)
         controller.send(.resume)
         #expect(!signals.contains { if case .dropped = $0 { true } else { false } })
-        while !controller.phase.isConnected, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(5)) // test: waits for the redial
-        }
+        try await pollUntil { controller.phase.isConnected }
         // A transport switch redials on purpose: no drop either.
         controller.send(.transport(.wireGuard))
         #expect(!signals.contains { if case .dropped = $0 { true } else { false } })
-        while !controller.phase.isConnected, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(5)) // test: waits for the redial on the new transport
-        }
+        try await pollUntil { controller.phase.isConnected }
+        #expect(!signals.contains { if case .dropped = $0 { true } else { false } })
         controller.send(.linkDropped(generation: controller.dialGeneration, reason: "stream ended"))
         #expect(signals.contains(.dropped(reason: "stream ended")))
         #expect(signals.contains { if case .phase(.connecting) = $0 { true } else { false } })

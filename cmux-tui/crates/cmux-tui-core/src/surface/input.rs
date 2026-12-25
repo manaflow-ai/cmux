@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "line_editor.rs"]
+mod line_editor;
+
 /// How long hosted input waits for a lost host connection to come back (a
 /// reconnect or an in-place replacement host, cx-6so.49) before it fails.
 #[cfg(any(unix, windows))]
@@ -25,6 +28,17 @@ pub(super) fn host_connection_lost(error: &std::io::Error) -> bool {
             | std::io::ErrorKind::ConnectionAborted
             | std::io::ErrorKind::NotConnected
     )
+}
+
+/// Bytes in their place in the terminal's input: written, or taken by its input port.
+#[cfg(any(unix, windows))]
+pub(super) struct InputTaken(Option<input_port::PendingWrite>);
+
+#[cfg(any(unix, windows))]
+impl InputTaken {
+    pub(super) fn written(self) -> std::io::Result<()> {
+        self.0.map_or(Ok(()), input_port::PendingWrite::wait)
+    }
 }
 
 impl Surface {
@@ -55,23 +69,81 @@ impl Surface {
         if let Some(result) = Self::send_hosted_input(pty, MessageKind::Input, bytes) {
             return result;
         }
-        // Not hosted: the daemon writes the PTY itself (the holder model's custody master). Marked
-        // before the runtime lock, so the mark never runs under it.
-        cmux_flow_trace::hop("daemon.pty.write", 0, pty.flow_terminal_id());
+        // Not hosted: the daemon writes the PTY itself (the holder model's custody master), through
+        // its paste pacer (`paste_pacing`).
+        if let Some(result) = Self::write_local_paced(pty, bytes) {
+            return result;
+        }
+        // Marked after the runtime lock, and only for bytes that reached the PTY.
         let mut runtime = pty.runtime.lock().unwrap();
-        match &mut *runtime {
+        let (result, wrote) = match &mut *runtime {
             PtyRuntime::Local { writer, master, .. } => {
                 let master = master.as_deref().map(|master| master as &dyn MasterPty);
-                crate::pty_input_room::write_input(master, writer.as_mut(), bytes).map(|_| ())
+                let result =
+                    crate::pty_input_room::write_input(master, writer.as_mut(), bytes).map(|_| ());
+                let wrote = result.is_ok();
+                (result, wrote)
             }
             #[cfg(any(unix, windows))]
-            PtyRuntime::Hosted(host) => host.send(MessageKind::Input, bytes),
+            PtyRuntime::Hosted(host) => (host.send(MessageKind::Input, bytes), false),
             // A keep-on-exit terminal outlives its child, so typing into the
             // dead PTY is an expected interaction: drop the bytes silently
             // instead of failing every keystroke on the final screen.
             #[cfg(any(unix, windows))]
-            PtyRuntime::ExitedHosted => Ok(()),
+            PtyRuntime::ExitedHosted => (Ok(()), false),
+        };
+        drop(runtime);
+        if wrote {
+            crate::pty_write_marks::daemon_wrote(pty.flow_terminal_id());
         }
+        result
+    }
+
+    /// The child's unread input on a local PTY (`pty_input_room::unread_input`).
+    fn local_unread_input(pty: &PtySurface) -> Option<usize> {
+        match &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+            PtyRuntime::Local { master, .. } => master
+                .as_deref()
+                .and_then(|master| crate::pty_input_room::unread_input(master as &dyn MasterPty)),
+            #[cfg(any(unix, windows))]
+            PtyRuntime::Hosted(_) | PtyRuntime::ExitedHosted => None,
+        }
+    }
+
+    /// Input to a local PTY, cut after each paste end and each piece written once the program read
+    /// the paste before it (`paste_pacing`). The runtime lock is taken for each piece, never while
+    /// the pacer waits. `None` when the runtime is not local (the caller writes as before).
+    fn write_local_paced(pty: &PtySurface, bytes: &[u8]) -> Option<std::io::Result<()>> {
+        if !matches!(
+            &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            PtyRuntime::Local { .. }
+        ) {
+            return None;
+        }
+        let mut pacer = pty.paste_pacer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let result = pacer.write(
+            bytes,
+            &mut || Self::local_unread_input(pty),
+            &mut crate::paste_pacing::SystemClock,
+            &mut |piece| {
+                let mut runtime =
+                    pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let PtyRuntime::Local { writer, master, .. } = &mut *runtime else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotConnected,
+                        "the terminal's PTY moved while its input was written",
+                    ));
+                };
+                let master = master.as_deref().map(|master| master as &dyn MasterPty);
+                let wrote = crate::pty_input_room::write_input(master, writer.as_mut(), piece)?;
+                drop(runtime);
+                if wrote {
+                    crate::pty_write_marks::daemon_wrote(pty.flow_terminal_id());
+                }
+                Ok(())
+            },
+        );
+        Some(result)
     }
 
     /// On the input lane (R-DAEMON-STATE stage S1 step 6): hands interactive input for a hosted terminal to the
@@ -85,32 +157,57 @@ impl Surface {
         bytes: &[u8],
         reply: InputReply,
     ) -> Option<std::io::Result<()>> {
-        if !pty.mux.upgrade().is_some_and(|mux| mux.control_clients.input_lane.on()) {
-            return None;
-        }
-        match pty.input_route.load().as_deref() {
-            None => None,
-            Some(input_port::InputRoute::Exited) => Some(Ok(())),
-            Some(input_port::InputRoute::Failed) => Some(Err(std::io::Error::new(
-                std::io::ErrorKind::NotConnected,
-                "the terminal's host connection failed; input not written",
-            ))),
-            // The reader ended: no host connection will come back, so the input is refused now, as the old path's
-            // write failed then (`cmux send` exits non-zero). `Failed` alone is not that: the reader keeps retrying,
-            // and it installs a live replacement before the state leaves `Failed` (#34544 review 2).
-            Some(input_port::InputRoute::Hosted(_)) if pty.reader_completion.is_complete() => {
-                Some(Err(std::io::Error::new(
-                    std::io::ErrorKind::NotConnected,
-                    "the terminal's host connection ended; input not written",
-                )))
-            }
-            Some(input_port::InputRoute::Hosted(_)) => Some(match reply {
+        Some(match Self::input_port_takes(pty)? {
+            Err(refused) => Err(refused),
+            Ok(false) => Ok(()),
+            Ok(true) => match reply {
                 InputReply::Accepted => {
                     pty.input_port.enqueue(&pty.terminal, kind, bytes).map_err(Into::into)
                 }
                 InputReply::Written => pty.input_port.write(&pty.terminal, kind, bytes),
-            }),
+            },
+        })
+    }
+
+    /// Whether `pty`'s input goes to its input port now: false drops it (an exited host's final screen), an error
+    /// refuses it, `None` when the lane is off or the terminal is not hosted.
+    #[cfg(any(unix, windows))]
+    fn input_port_takes(pty: &PtySurface) -> Option<std::io::Result<bool>> {
+        if !pty.mux.upgrade().is_some_and(|mux| mux.input_lane.on()) {
+            return None;
         }
+        match pty.input_route.load().as_deref() {
+            None => None,
+            Some(input_port::InputRoute::Exited) => Some(Ok(false)),
+            Some(input_port::InputRoute::Failed) => {
+                Some(Err(input_port::InputNotWritten::mark(std::io::Error::new(
+                    std::io::ErrorKind::NotConnected,
+                    "the terminal's host connection failed; input not written",
+                ))))
+            }
+            // The reader ended: no host connection will come back, so the input is refused now, as the old path's
+            // write failed then (`cmux send` exits non-zero). `Failed` alone is not that: the reader keeps retrying,
+            // and it installs a live replacement before the state leaves `Failed` (#34544 review 2).
+            Some(input_port::InputRoute::Hosted(_)) if pty.reader_completion.is_complete() => {
+                Some(Err(input_port::InputNotWritten::mark(std::io::Error::new(
+                    std::io::ErrorKind::NotConnected,
+                    "the terminal's host connection ended; input not written",
+                ))))
+            }
+            Some(input_port::InputRoute::Hosted(_)) => Some(Ok(true)),
+        }
+    }
+
+    /// [`Self::write_bytes`] up to where no later write can pass these bytes.
+    #[cfg(any(unix, windows))]
+    pub(super) fn take_bytes(&self, bytes: &[u8]) -> std::io::Result<InputTaken> {
+        if let Some(pty) = self.as_pty()
+            && let Some(Ok(true)) = Self::input_port_takes(pty)
+        {
+            let pending = pty.input_port.begin_write(&pty.terminal, MessageKind::Input, bytes)?;
+            return Ok(InputTaken(Some(pending)));
+        }
+        self.write_bytes(bytes).map(|()| InputTaken(None))
     }
 
     /// Send input to a hosted terminal's host, across a lost host
@@ -256,6 +353,10 @@ impl Surface {
         if let Some(result) = Self::send_hosted_input(pty, MessageKind::Paste, bytes) {
             return result;
         }
+        // Input before the paste waits for the paste before it, and input after it waits for this one
+        // (`paste_pacing`).
+        let mut pacer = pty.paste_pacer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pacer.settle(&mut || Self::local_unread_input(pty), &mut crate::paste_pacing::SystemClock);
         let bracketed = {
             let term = pty.term.lock().unwrap();
             term.mode(2004, false)
@@ -274,20 +375,26 @@ impl Surface {
         if bracketed {
             payload.extend_from_slice(b"\x1b[201~");
         }
-        #[cfg(unix)]
-        if let Some(timeout) = timeout
-            && let Some(fd) = master.as_ref().and_then(|master| master.as_raw_fd())
-        {
-            return crate::pty_write::write_bounded(
-                fd,
-                &payload,
-                timeout,
-                "PTY paste write timed out",
-            )
-            .map_err(|failure| failure.error);
-        }
-        writer.write_all(&payload)?;
-        writer.flush()
+        let result = (|| {
+            #[cfg(unix)]
+            if let Some(timeout) = timeout
+                && let Some(fd) = master.as_ref().and_then(|master| master.as_raw_fd())
+            {
+                return crate::pty_write::write_bounded(
+                    fd,
+                    &payload,
+                    timeout,
+                    "PTY paste write timed out",
+                )
+                .map_err(|failure| failure.error);
+            }
+            writer.write_all(&payload)?;
+            writer.flush()
+        })();
+        drop(runtime);
+        // Even a failed write may have written part of the paste: the input after it waits too.
+        pacer.paste_written(&crate::paste_pacing::SystemClock);
+        result
     }
 
     #[cfg(test)]

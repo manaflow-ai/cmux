@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "generate-nightly-deltas",
+  "step": "Admit this run's signing scripts by their digest (no checkout, no git token)",
+  "plumbing": true
+}

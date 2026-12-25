@@ -54,8 +54,12 @@ extension StateResourceClient {
     }
 
     /// Closes every member tab.
-    public func closeTabGroup(_ group: String) async throws {
-        try await stateMutation("tab_group.close", ["tab_group": .string(group)])
+    public func closeTabGroup(_ group: String, closeSizing: CloseSizingPolicy? = nil) async throws {
+        var params: [String: JSONValue] = ["tab_group": .string(group)]
+        if let closeSizing, await ExtraWire.supports(.closeSizingPolicy, on: connection) {
+            params["close_sizing"] = .object(["even": .bool(closeSizing.even), "fit_columns": .bool(closeSizing.fitColumns)])
+        }
+        try await stateMutation("tab_group.close", params)
     }
 
     // MARK: Screens
@@ -93,6 +97,12 @@ extension StateResourceClient {
         if let color { params["color"] = .string(color) }
         if let index { params["index"] = .number(Double(max(0, index))) }
         return try await stateMutation("workspace_group.create", params, as: CreatedGroup.self)
+    }
+
+    /// Gives a group just made for an imported one the look it had; one with no look of its own sends nothing.
+    public func restoreGroupLook(_ id: String, collapsed: Bool, icon: String?, pinned: Bool) async throws {
+        guard collapsed || icon != nil || pinned else { return }
+        try await updateWorkspaceGroup(id, collapsed: collapsed ? true : nil, icon: icon.map { .set($0) } ?? .unchanged, pinned: pinned ? true : nil)
     }
 
     /// `topIndex` (`personal-mixed-order-v1`): the personal row index the

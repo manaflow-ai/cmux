@@ -338,7 +338,7 @@ describe("pushUpCut", () => {
 
 // Under load the click's change reaches the transcript later than a hold timed from the click (Leo,
 // 2026-11-10, a recording at load ~260: "when things get slow this tool call expansion situatoin gets
-// insanely f***ed"). No placement pass ran between the click and the one that placed what opened, and
+// insanely broken"). No placement pass ran between the click and the one that placed what opened, and
 // that one found the hold over: it neither put the line back nor stopped following the latest row, and
 // the view jumped to the bottom with the clicked line gone from it. The hold now waits for its change
 // to be drawn and placed (`notePlacement`), then runs its span.
@@ -449,16 +449,24 @@ describe("a hold under a slow render", () => {
     expect(document.contains(anchor.toggle)).toBe(true);
   });
 
-  test("press, click, then the row's own ask after its change is drawn: the hold keeps the state from before", () => {
+  test("press, click, then the row's own ask after its change is drawn: the hold keeps the state and opening direction from before", () => {
     const { line } = transcript();
     const clicked = line();
     const pressed = holdFold(clicked, 1_000, clicked);
+    expect(pressed.opening).toBe(true);
     const click = clickFold(clicked, pressed, 1_050, clicked);
+    expect(click.opening).toBe(true);
     clicked.setAttribute("aria-expanded", "true");
     const asked = clickFold(clicked, click, 1_051, clicked);
     expect(asked.from).toBe("false");
+    expect(asked.opening).toBe(true);
     notePlacement(asked, false, 1_060);
     expect(asked.pending).toBe(false);
+    // Closing an already-open disclosure marks `opening: false`; a regroup hold leaves `opening` undefined.
+    const closing = clickFold(clicked, undefined, 2_000, clicked);
+    expect(closing.opening).toBe(false);
+    const regroup = holdFold(clicked, 2_050);
+    expect(regroup.opening).toBeUndefined();
   });
 
   test("a line that is gone for good lets go", () => {

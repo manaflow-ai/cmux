@@ -50,6 +50,8 @@ pub fn validate_catalog(manifest: &Value, catalog: &Value) -> Vec<Issue> {
     }
     let has_main = manifest.pointer("/runtime/main").is_some();
     crate::toolbar::check_ops(manifest, catalog, &mut out);
+    crate::menus::check_ops(manifest, catalog, &mut out);
+    crate::keybindings::check_ops(manifest, catalog, &mut out);
     check_open_ops(manifest, catalog, &mut out);
     if catalog.get("owner").and_then(Value::as_str).is_some_and(|o| o != owner) {
         out.push(Issue::error("/catalog/owner", "catalog.owner", format!("owner must be {owner}")));
@@ -67,7 +69,7 @@ pub fn validate_catalog(manifest: &Value, catalog: &Value) -> Vec<Issue> {
                 format!("owner must be {owner}"),
             ));
         }
-        if !name.starts_with(&format!("{family}.")) {
+        if !name.strip_prefix(family).is_some_and(|rest| rest.starts_with('.')) {
             out.push(Issue::error(
                 format!("{at}/name"),
                 "catalog.family",

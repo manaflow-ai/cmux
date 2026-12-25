@@ -20,7 +20,8 @@ struct SurfaceRoleTests {
         #expect(FloatingGlassStyle.dialog == FloatingGlassStyle(cornerDepth: 0, darkVeilAlpha: 0.48, lightVeilAlpha: 0.62,
                                                                 darkRim: (0.28, 0.05), lightRim: (0.85, 0.10), castsShadow: true))
         #expect(FloatingGlassStyle.card == FloatingGlassStyle(cornerDepth: 0, darkVeilAlpha: 0.42, lightVeilAlpha: 0.45,
-                                                              darkRim: (0.22, 0.04), lightRim: (0.80, 0.08), castsShadow: false))
+                                                              darkRim: (0.22, 0.04), lightRim: (0.80, 0.08), castsShadow: false,
+                                                              veilTakesThemeTint: true))
     }
 
     /// Each role names its glass: the toast, sheet and card the neutral glass, the rest the theme's.
@@ -33,9 +34,9 @@ struct SurfaceRoleTests {
             #expect(role.tone == .theme)
         }
         #expect(SurfaceRole.toast.tone == .neutral)
-        // Only the toast's veil is the theme's tint (Leo 2026-11-07); the sheet and card keep the gray.
-        #expect(FloatingGlassStyle.toast.veilTakesThemeTint)
-        #expect(!FloatingGlassStyle.dialog.veilTakesThemeTint && !FloatingGlassStyle.card.veilTakesThemeTint)
+        // The toast and card veils take the theme's tint (Leo 2026-11-07, 2026-12-19); the sheet keeps the dialog gray.
+        #expect(FloatingGlassStyle.toast.veilTakesThemeTint && FloatingGlassStyle.card.veilTakesThemeTint)
+        #expect(!FloatingGlassStyle.dialog.veilTakesThemeTint)
         #expect(!SurfaceRole.card.castsShadow)
         #expect(SurfaceRole.toast.cornerRadius == FloatingGlassStyle.toast.cornerRadius)
         // Every role is a level of the one corner radius: the surfaces are the outer radius, a tooltip two levels in.

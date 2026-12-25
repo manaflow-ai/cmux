@@ -27,8 +27,6 @@ pub enum RowKind {
     Thought,
     /// One tool call, from its start to its end.
     Tool,
-    /// The agent's checklist (a `plan` update), changed in place until the next prompt.
-    Plan,
     /// A compaction, running or ended.
     Compaction,
     /// Where a turn ended (`turn_result`): its status, and where a fork can start.
@@ -95,9 +93,6 @@ pub struct RowHead {
     /// A notice's record kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
-    /// A checklist's entries as the agent sent them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan: Option<Value>,
 }
 
 /// One row: its head and its text (a prompt's, reply's or thought's words, a tool call's output).
@@ -161,12 +156,45 @@ const NOTICE_KINDS: &[&str] = &[
     "forked",
     "fork_start_failed",
     "host_notice",
+    "moved",
+    // A model name read as its catalog id, or a turn retried under it (`hub/model_alias.rs`).
+    "model_rewrite",
+    "model_reroute",
+    // A sustained overload moved the chat to a smaller model, or back
+    // (`hub/auto_resume/capacity_failover.rs`).
+    "capacity_failover",
+    "capacity_restored",
+    // A capacity cut retrying the same model (`hub/auto_resume.rs` CAPACITY_RETRY_RECORD).
+    "capacity_retry",
     "policy_unenforced",
     "recap",
     "stopping",
     "stopped",
     "exited",
 ];
+
+/// Consumer of patches emitted while folding records into a [`RowTable`].
+pub(super) trait PatchSink {
+    fn wants_patches(&self) -> bool {
+        true
+    }
+    fn push(&mut self, patch: Patch);
+}
+
+impl PatchSink for Vec<Patch> {
+    fn push(&mut self, patch: Patch) {
+        Vec::push(self, patch);
+    }
+}
+
+struct DiscardPatches;
+
+impl PatchSink for DiscardPatches {
+    fn wants_patches(&self) -> bool {
+        false
+    }
+    fn push(&mut self, _patch: Patch) {}
+}
 
 /// The rows of one chat and what the fold needs to place the next record.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -186,8 +214,6 @@ pub struct RowTable {
     open_thought: Option<usize>,
     /// Each tool call's row by its call id.
     tools: HashMap<String, usize>,
-    /// The checklist row the next plan update changes.
-    plan: Option<usize>,
     /// The compaction row still running.
     compaction: Option<usize>,
     /// Each turn's prompt row, for its `forkable` at the turn's end.
@@ -251,13 +277,12 @@ impl RowTable {
         Self::default()
     }
 
-    /// `fold(events)`: the table of `records`, folded from empty.
+    /// `fold(events)`: the table of `records`, folded from empty without allocating patches.
     pub fn fold<'a>(records: impl IntoIterator<Item = &'a EventRecord>) -> Self {
         let mut table = Self::new();
-        let mut sink = Vec::new();
+        let mut sink = DiscardPatches;
         for rec in records {
-            table.apply(rec, &mut sink);
-            sink.clear();
+            table.apply_into(rec, &mut sink);
         }
         table
     }
@@ -281,6 +306,11 @@ impl RowTable {
     /// Folds one record, pushing the patches it makes onto `out`. A record at or before the
     /// newest folded one changes nothing (a page read twice, a live record also paged).
     pub fn apply(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+        self.apply_into(rec, out);
+    }
+
+    /// Folds one record, streaming any emitted patches into `out`.
+    pub(super) fn apply_into(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         if rec.seq <= self.last_seq && self.last_seq > 0 {
             return;
         }
@@ -292,9 +322,10 @@ impl RowTable {
         }
     }
 
-    fn agent(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn agent(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or(rec.kind.as_str());
-        if SEGMENT_QUIET_UPDATES.contains(&kind) {
+        // An old log's agent to-do list (`plan`) is read past: cmux shows none (`todo_tools.rs`).
+        if SEGMENT_QUIET_UPDATES.contains(&kind) || kind == "plan" {
             return;
         }
         if kind != "agent_message_chunk" {
@@ -307,13 +338,19 @@ impl RowTable {
             "agent_message_chunk" => self.reply(rec, update, out),
             "agent_thought_chunk" => self.thought(rec, update, out),
             "tool_call" | "tool_call_update" => self.tool(rec, update, kind == "tool_call", out),
-            "plan" => self.plan(rec, update, out),
             "compaction" => self.compaction(rec, update, out),
+            // A Stop hook sent the agent back (`claude_stdio` `stop_hook_feedback`): one notice line
+            // with its reason, so the reply after it reads as the hook's doing.
+            "stop_hook_feedback" => {
+                let text = owned(update, "text").unwrap_or_default();
+                let head = self.head(rec, format!("{kind}@{}", rec.seq), RowKind::Notice);
+                self.insert(RowHead { notice: Some(kind.to_owned()), ..head }, text, out);
+            }
             _ => {}
         }
     }
 
-    fn mux(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+    fn mux(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         let msg = &rec.msg;
         match rec.kind.as_str() {
             "user_message" => {
@@ -365,15 +402,11 @@ impl RowTable {
         self.segments = 0;
     }
 
-    fn prompt(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+    fn prompt(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         let msg = &rec.msg;
         let steer = msg.get("steer").and_then(Value::as_bool) == Some(true);
-        if !steer {
-            // A prompt starts a new checklist.
-            self.plan = None;
-            if let Some(turn) = owned(msg, "turnId") {
-                self.open_turn(turn);
-            }
+        if !steer && let Some(turn) = owned(msg, "turnId") {
+            self.open_turn(turn);
         }
         let prompt_id = owned(msg, "promptId");
         let text = msg.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -406,7 +439,7 @@ impl RowTable {
         }
     }
 
-    fn turn_end(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+    fn turn_end(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         let msg = &rec.msg;
         let turn = owned(msg, "turnId").or_else(|| self.turn.clone());
         let id =
@@ -429,7 +462,7 @@ impl RowTable {
         self.segments = 0;
     }
 
-    fn reply(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn reply(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let text = text_of(update.get("content"));
         if text.is_empty() {
             return;
@@ -439,28 +472,39 @@ impl RowTable {
             .pointer("/_meta/acpmux/segment")
             .or_else(|| rec.msg.pointer("/params/_meta/acpmux/segment"))
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
-        let goes_on = match (stamped, self.open_reply.as_ref()) {
+            .filter(|s| !s.is_empty())
+            .map(|segment| reply_row_key(segment, message_id.as_deref()));
+        let goes_on = match (stamped.as_deref(), self.open_reply.as_ref()) {
             // acpmux named the segment: its row, if that is the reply streaming now.
             (Some(segment), Some((open, _))) => {
                 self.by_id.get(&format!("reply:{segment}")).copied().filter(|at| at == open)
             }
-            (Some(_), None) => None,
+            // A record that draws no row came between (a hook run, a background task's note, a
+            // running call's update): acpmux kept the segment (`hub/stream.rs` `cuts_reply`), and
+            // the pane keeps the text in its row, so the reply's row takes it while it is still the
+            // last row and streams the same message. A segment id seen again after a row came
+            // between is another reply (a restart's count).
+            (Some(segment), None) => {
+                self.by_id.get(&format!("reply:{segment}")).copied().filter(|at| {
+                    at + 1 == self.rows.len()
+                        && self.rows.get(*at).is_some_and(|row| row.head.message_id == message_id)
+                })
+            }
             // Counted as `hub/stream.rs` does: the same message, nothing between.
             (None, Some((at, open))) if *open == message_id => Some(*at),
             (None, _) => None,
         };
         if let Some(at) = goes_on {
+            self.change(at, out, |h| !std::mem::replace(&mut h.streaming, true));
             self.open_reply = Some((at, message_id));
             self.append(at, &text, out);
             return;
         }
         self.end_reply(out);
         self.segments = self.segments.saturating_add(1);
-        let segment = stamped.map_or_else(
-            || format!("{}.{}", self.turn.as_deref().unwrap_or("-"), self.segments),
-            str::to_owned,
-        );
+        let segment = stamped.unwrap_or_else(|| {
+            format!("{}.{}", self.turn.as_deref().unwrap_or("-"), self.segments)
+        });
         let mut id = format!("reply:{segment}");
         if self.by_id.contains_key(&id) {
             // A segment id seen before (acpmux's count starts again after a restart).
@@ -478,7 +522,7 @@ impl RowTable {
         self.open_reply = Some((at, message_id));
     }
 
-    fn thought(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn thought(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let text = text_of(update.get("content"));
         if text.is_empty() {
             return;
@@ -491,7 +535,7 @@ impl RowTable {
         self.open_thought = Some(self.insert(RowHead { streaming: true, ..head }, text, out));
     }
 
-    fn tool(&mut self, rec: &EventRecord, update: &Value, starts: bool, out: &mut Vec<Patch>) {
+    fn tool(&mut self, rec: &EventRecord, update: &Value, starts: bool, out: &mut impl PatchSink) {
         let call = owned(update, "toolCallId").unwrap_or_else(|| format!("@{}", rec.seq));
         let status = owned(update, "status");
         let ended = |s: Option<&str>| matches!(s, Some("completed" | "failed"));
@@ -552,26 +596,7 @@ impl RowTable {
         }
     }
 
-    fn plan(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
-        let entries = update.get("entries").cloned().unwrap_or(Value::Null);
-        let cleared = entries.as_array().is_some_and(Vec::is_empty);
-        if let Some(at) = self.plan {
-            self.change(at, out, |h| {
-                let before = (h.plan.clone(), h.hidden);
-                h.plan = Some(entries);
-                h.hidden = cleared;
-                before != (h.plan.clone(), h.hidden)
-            });
-            return;
-        }
-        if cleared {
-            return;
-        }
-        let head = self.head(rec, format!("plan@{}", rec.seq), RowKind::Plan);
-        self.plan = Some(self.insert(RowHead { plan: Some(entries), ..head }, String::new(), out));
-    }
-
-    fn compaction(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn compaction(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let state = owned(update, "state").or_else(|| owned(update, "status"));
         let running = state.as_deref().is_none_or(|s| s == "running");
         if let Some(at) = self.compaction {
@@ -594,13 +619,13 @@ impl RowTable {
         }
     }
 
-    fn end_reply(&mut self, out: &mut Vec<Patch>) {
+    fn end_reply(&mut self, out: &mut impl PatchSink) {
         if let Some((at, _)) = self.open_reply.take() {
             self.change(at, out, |h| std::mem::replace(&mut h.streaming, false));
         }
     }
 
-    fn end_thought(&mut self, out: &mut Vec<Patch>) {
+    fn end_thought(&mut self, out: &mut impl PatchSink) {
         if let Some(at) = self.open_thought.take() {
             self.change(at, out, |h| std::mem::replace(&mut h.streaming, false));
         }
@@ -628,7 +653,6 @@ impl RowTable {
             tool_kind: None,
             status: None,
             notice: None,
-            plan: None,
         }
     }
 
@@ -637,47 +661,66 @@ impl RowTable {
         self.version
     }
 
-    fn insert(&mut self, head: RowHead, text: String, out: &mut Vec<Patch>) -> usize {
+    fn insert(&mut self, head: RowHead, text: String, out: &mut impl PatchSink) -> usize {
         let at = self.rows.len();
         self.by_id.insert(head.id.clone(), at);
         let row = Row { head, text };
         let v = self.next_version();
-        out.push(Patch::Insert { v, row: row.clone() });
+        if out.wants_patches() {
+            out.push(Patch::Insert { v, row: row.clone() });
+        }
         self.rows.push(row);
         at
     }
 
     /// Changes row `at`'s head with `edit`, which says whether it changed anything; a change is
     /// one `Head` patch.
-    fn change(&mut self, at: usize, out: &mut Vec<Patch>, edit: impl FnOnce(&mut RowHead) -> bool) {
+    fn change(
+        &mut self,
+        at: usize,
+        out: &mut impl PatchSink,
+        edit: impl FnOnce(&mut RowHead) -> bool,
+    ) {
         let Some(row) = self.rows.get_mut(at) else { return };
         let head = &mut row.head;
         if !edit(head) {
             return;
         }
         head.rev = head.rev.saturating_add(1);
-        let head = head.clone();
+        let head = out.wants_patches().then(|| head.clone());
         let v = self.next_version();
-        out.push(Patch::Head { v, head });
+        if let Some(head) = head {
+            out.push(Patch::Head { v, head });
+        }
     }
 
     /// `text` onto the end of row `at`'s text: costs `text`'s length, whatever the table holds.
-    fn append(&mut self, at: usize, text: &str, out: &mut Vec<Patch>) {
+    fn append(&mut self, at: usize, text: &str, out: &mut impl PatchSink) {
         let Some(row) = self.rows.get_mut(at) else { return };
         row.text.push_str(text);
         row.head.rev = row.head.rev.saturating_add(1);
         let (index, rev) = (row.head.index, row.head.rev);
         let v = self.next_version();
-        out.push(Patch::Append { v, index, rev, text: text.to_owned() });
+        if out.wants_patches() {
+            out.push(Patch::Append { v, index, rev, text: text.to_owned() });
+        }
     }
 
-    fn set_text(&mut self, at: usize, text: String, out: &mut Vec<Patch>) {
+    fn set_text(&mut self, at: usize, text: String, out: &mut impl PatchSink) {
         let Some(row) = self.rows.get_mut(at) else { return };
-        row.text.clone_from(&text);
         row.head.rev = row.head.rev.saturating_add(1);
         let (index, rev) = (row.head.index, row.head.rev);
+        let patch_text = if out.wants_patches() {
+            row.text.clone_from(&text);
+            Some(text)
+        } else {
+            row.text = text;
+            None
+        };
         let v = self.next_version();
-        out.push(Patch::Text { v, index, rev, text });
+        if let Some(text) = patch_text {
+            out.push(Patch::Text { v, index, rev, text });
+        }
     }
 }
 
@@ -737,5 +780,16 @@ impl RowMirror {
         }
         self.version = v;
         Ok(())
+    }
+}
+
+/// The key a reply's row is named by: its stamped segment, with its message id when the segment is
+/// of text between turns (`-.<boot>.<n>`), as the pane names it (webviews `replyRowKey.ts`).
+/// acpmux numbered such text from 1 again after every turn (`hub/stream.rs` before cmux#48659), so
+/// logs written then give one id to replies an hour apart; a message id tells them apart in any page.
+pub(super) fn reply_row_key(segment: &str, message_id: Option<&str>) -> String {
+    match message_id {
+        Some(id) if segment.starts_with("-.") => format!("{segment}~{id}"),
+        _ => segment.to_owned(),
     }
 }

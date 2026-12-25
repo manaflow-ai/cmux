@@ -9,7 +9,9 @@
 
 #[cfg(feature = "serde")]
 pub mod app_line;
+pub mod app_pane;
 mod bulk;
+pub mod clipboard;
 mod clock;
 #[cfg(feature = "serde")]
 pub mod control;
@@ -18,7 +20,9 @@ mod datagram;
 mod error;
 mod feedback;
 mod frame;
+mod frame_times;
 mod input;
+pub mod rd_doc;
 mod stream;
 
 pub use bulk::{BULK_PREFIX_LEN, BulkFrame, MAX_BULK_CHUNK};
@@ -28,14 +32,18 @@ pub use cursor::{
     cursor_seq_newer, shape_id,
 };
 pub use datagram::{
-    DatagramHeader, DatagramKind, HEADER_LEN, MAX_FEC_BLOCK, MAX_FRAME_SHARDS, VERSION, flags,
+    DatagramDeparture, DatagramHeader, DatagramKind, HEADER_LEN, MAX_DEPARTURE_RECEIPTS,
+    MAX_FEC_BLOCK, MAX_FRAME_SHARDS, VERSION, fec_block_of, fec_blocks, flags,
 };
 pub use error::DecodeError;
-pub use feedback::{Arrival, Feedback, MAX_ARRIVALS, MAX_NACK_FRAMES, MAX_NACK_INDEXES, Nack};
-pub use frame::{FRAME_PREFIX_LEN, FrameBody, REF_NONE};
+pub use feedback::{
+    Arrival, Feedback, MAX_ARRIVALS, MAX_LTR_TOKENS, MAX_NACK_FRAMES, MAX_NACK_INDEXES, Nack,
+};
+pub use frame::{FRAME_LTR_PREFIX_LEN, FRAME_PREFIX_LEN, FrameBody, REF_NONE};
+pub use frame_times::{FRAME_TIMES_LEN, FrameTimes};
 pub use input::{
     INPUT_PACKET_PREFIX_LEN, InputEvent, InputPacket, MAX_SERVICE_BYTES, MAX_TEXT_BYTES,
-    service_flags,
+    scroll_phase, service_flags,
 };
 pub use stream::{
     MAX_STREAM_FRAME, STREAM_BULK, STREAM_CONTROL, STREAM_DATAGRAM, STREAM_PREFIX_LEN,

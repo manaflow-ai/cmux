@@ -69,8 +69,10 @@ struct ChiefWire {
     }
 
     /// An `attachment` part as the model's attachment, rendered from `bytes`
-    /// (the owner serves bytes by hash, not by URL).
-    func attachment(_ part: [String: Any], bytes: Data?) -> ConversationAttachment? {
+    /// (the owner serves bytes by hash, not by URL). A video (`video/*`) is
+    /// drawn from its `poster` (the derived image's bytes, by its own hash)
+    /// with its `duration_ms`; its own bytes are read when it is played.
+    func attachment(_ part: [String: Any], bytes: Data?, poster: Data? = nil) -> ConversationAttachment? {
         guard part["type"] as? String == "attachment", let hash = part["hash"] as? String else { return nil }
         let mime = part["mime_type"] as? String ?? "application/octet-stream"
         let name = part["name"] as? String ?? "Attachment"
@@ -78,14 +80,29 @@ struct ChiefWire {
         let width = (part["width"] as? NSNumber)?.intValue ?? 0
         let height = (part["height"] as? NSNumber)?.intValue ?? 0
         let isImage = mime.hasPrefix("image/")
+        let file = isImage ? nil : ConversationFileInfo(name: name, mimeType: mime, byteCount: byteCount)
+        if mime.hasPrefix("video/") {
+            let durationMs = (part["duration_ms"] as? NSNumber)?.intValue ?? 0
+            return ConversationAttachment(
+                id: "att:\(hash)", kind: .video, width: width, height: height, url: nil, localData: bytes, file: file,
+                video: ConversationVideoInfo(durationMs: durationMs, width: width, height: height, poster: poster)
+            )
+        }
         return ConversationAttachment(
-            id: "att:\(hash)", kind: isImage ? .image : .file, width: width, height: height, url: nil, localData: bytes,
-            file: isImage ? nil : ConversationFileInfo(name: name, mimeType: mime, byteCount: byteCount)
+            id: "att:\(hash)", kind: isImage ? .image : .file, width: width, height: height, url: nil, localData: bytes, file: file
         )
     }
 
-    /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read.
-    func message(_ object: [String: Any], peerReadSeq: Int, bytes: [String: Data] = [:]) -> ConversationMessage? {
+    /// The hash of a video part's poster (`poster.hash`), nil without one.
+    static func posterHash(_ part: [String: Any]) -> String? {
+        (part["poster"] as? [String: Any])?["hash"] as? String
+    }
+
+    /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read. `movies`: the Mac's
+    /// recordings this message names, read to this phone by path (``ChiefLocalVideo``); each one's line
+    /// leaves the text and shows as a video bubble.
+    func message(_ object: [String: Any], peerReadSeq: Int, bytes: [String: Data] = [:],
+                 movies: [String: ChiefMacMovie] = [:]) -> ConversationMessage? {
         guard let id = object["id"] as? String, let seq = (object["seq"] as? NSNumber)?.intValue,
               let author = object["author"] as? String else { return nil }
         let parts = object["parts"] as? [[String: Any]] ?? []
@@ -100,9 +117,27 @@ struct ChiefWire {
         // diagnostics by the backend (``failure(_:)``).
         var shown = retracted == nil ? text(parts: parts) : ""
         if author == identity.chiefID, let failure = ChiefTurnFailure(text: shown) { shown = failure.displayText }
+        // Their recordings on lines of their own play as video bubbles; my own text stays as typed.
+        // A message with mentions keeps its lines (the mentions' offsets count them).
+        let shownMentions = retracted == nil ? mentions(parts: parts) : []
+        var videos: [ConversationAttachment] = []
+        if !mine, !movies.isEmpty {
+            var kept: [Substring] = []
+            for line in shown.split(separator: "\n", omittingEmptySubsequences: false) {
+                guard let path = ChiefLocalVideo.path(inLine: String(line)), let movie = movies[path] else {
+                    kept.append(line)
+                    continue
+                }
+                if !videos.contains(where: { $0.id == movie.attachment(path: path, messageID: id).id }) {
+                    videos.append(movie.attachment(path: path, messageID: id))
+                }
+            }
+            if !videos.isEmpty, shownMentions.isEmpty {
+                shown = kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
         // Chief and agents write Markdown links; the bubble shows each label as
         // a link. My own text stays as typed (Edit must get it back verbatim).
-        let shownMentions = retracted == nil ? mentions(parts: parts) : []
         // Their `**bold**` draws bold, as on the Mac (CMUX-20), after the links.
         let linked: (text: String, links: [ConversationTextLink], mentions: [ConversationMention]) = mine
             ? (shown, [], shownMentions)
@@ -122,12 +157,17 @@ struct ChiefWire {
             editedAt: date(object["edited_at"]),
             unsentAt: retracted,
             reactions: reactions,
-            attachments: retracted == nil ? parts.compactMap { attachment($0, bytes: ($0["hash"] as? String).flatMap { bytes[$0] }) } : [],
+            attachments: retracted == nil ? parts.compactMap { part in
+                attachment(part, bytes: (part["hash"] as? String).flatMap { bytes[$0] }, poster: Self.posterHash(part).flatMap { bytes[$0] })
+            } + videos : [],
             delivery: mine ? (seq <= peerReadSeq ? .read(nil) : .delivered) : nil,
             mentions: tabled?.mentions ?? styled.mentions,
             textRuns: tabled?.runs ?? styled.runs,
             links: tabled?.links ?? styled.links,
-            tables: tabled?.tables ?? []
+            tables: tabled?.tables ?? [],
+            // A reply's quote says their words, never their Markdown (a table by its
+            // titles, pictures counted); my own text quotes as typed.
+            previewText: mine ? nil : plainPreview(shown)
         )
     }
 

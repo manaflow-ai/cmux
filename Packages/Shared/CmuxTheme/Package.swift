@@ -14,15 +14,17 @@ let package = Package(
             targets: ["CmuxTheme"]
         ),
     ],
-    dependencies: [
-        .package(path: "../CMUXMobileCore"),
-    ],
     targets: [
         .target(
             name: "CmuxTheme",
-            dependencies: [
-                .product(name: "CMUXMobileCore", package: "CMUXMobileCore"),
-            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .enableUpcomingFeature("InternalImportsByDefault"),
+            ]
+        ),
+        .testTarget(
+            name: "CmuxThemeTests",
+            dependencies: ["CmuxTheme"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]

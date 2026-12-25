@@ -1,14 +1,16 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { AcpmuxActivity } from "../model";
 import { useT } from "../i18n";
 import { useFindReveal } from "./chatFind";
-import { Brain, ChevronRight } from "./icons";
-import { useAnchoredCollapse } from "./useAnchoredCollapse";
+import { Brain } from "./icons";
+import { useAnchoredCollapse, type AnchoredCollapse } from "./useAnchoredCollapse";
 import { useTranscriptViewContext } from "./transcriptDisclosureModel";
 import { formatDuration } from "./turns";
 import { isQuietThought, thoughtDuration, thoughtParts } from "./thoughts";
-import { THOUGHT_LIVE_PX, thoughtLayout, thoughtLine } from "./thoughtRowModel";
+import { THOUGHT_LIVE_PX, thoughtHead, thoughtLayout, thoughtName } from "./thoughtRowModel";
 import { thoughtChoices } from "./thoughtChoices";
+import { DisclosureChevron } from "./DisclosureChevron";
 /// The reader's open or closed, by thought, so a row the transcript unmounts and mounts again keeps it.
 const choices = thoughtChoices;
 
@@ -31,6 +33,285 @@ const ThoughtText = memo(function ThoughtText({ text }: { text: string }) {
     </span>
   );
 });
+
+/// A finished thought's folded row, for a thought on its own row and one in an opened group: the brain
+/// glyph and the thought's own first line, cut to one line with an ellipsis; opening leaves that line
+/// where it is, lets it wrap, and unfolds the rest of the text under it (Leo, 2026-11-22: "what if
+/// instead of Thought blah blah we simply... had the whole line be the line? then you expand and it
+/// simply shows you the rest. the brain, of course, stays."). No word is swapped, so the change is a
+/// morph: the line and the body grow or shrink over the fold's time ("i think we'd likely want a
+/// morphing animation to and from thought"). A leading heading is the line; a thought whose line
+/// holds all of it opens nothing and draws no chevron; a thought with no words to show reads
+/// "Thought". How long it took sits muted at the row's end once it is open or under the pointer.
+function FoldedThought({
+  text,
+  time,
+  fold,
+  className,
+  bodyClassName,
+}: {
+  text: string;
+  /// "12s", when the thought is dated and took a second or more.
+  time: string | undefined;
+  fold: AnchoredCollapse;
+  className: string;
+  bodyClassName: string;
+}) {
+  const t = useT();
+  const head = useMemo(() => thoughtHead(text), [text]);
+  const bodyId = useId();
+  const line = useRef<HTMLSpanElement>(null);
+  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
+  const { open, headerRef } = fold;
+  // Whether the closed line holds more words than it shows; kept while open (an open line is whole).
+  const [cut, setCut] = useState(false);
+  // A row that opens is a button and one that does not is not: the line is a new node when that
+  // flips, so the watch follows it.
+  const opens = head.rest !== "" || cut || open;
+  // Measure cut state and tighten the first-line box width in one shared per-window ResizeObserver
+  // (batched reads before writes, zero per-row observer allocations, zero forced layouts in commit).
+  // When `head.rest !== ""` the row is already an expandable button with its chevron, so tightening
+  // `maxWidth` updates the DOM directly without triggering a synchronous `flushSync` React re-render.
+  // Only single-line thoughts (`head.rest === ""`) need a state flip when overflow changes `opens`.
+  const hasRest = head.rest !== "";
+  useLayoutEffect(() => {
+    const node = line.current;
+    if (!node) return;
+    if (open) {
+      node.style.maxWidth = "";
+      return;
+    }
+    const view = node.ownerDocument.defaultView;
+    const Observer = view?.ResizeObserver;
+    if (!view || !Observer) {
+      const now = thoughtLayout.cut(node);
+      if (!hasRest) setCut(now);
+      if (now) {
+        node.style.maxWidth = "";
+        const width = firstLineWidth(node);
+        if (width !== null) node.style.maxWidth = `${Math.ceil(width) + 1}px`;
+      } else {
+        node.style.maxWidth = "";
+      }
+      return;
+    }
+    return watchFoldedThoughtLine(view, Observer, node, !hasRest ? setCut : undefined);
+  }, [head.line, hasRest, open, opens]);
+  // The line takes its open or closed height in one frame (no height is animated, cmuxterm-hq
+  // docs/design/transcript-motion-model.md rule 7): the transcript places the rows under it once.
+  const words = head.line || t("tools.thought");
+  const lineClass = `cv-tool__text cv-thought__preview${head.title ? " is-title" : ""}${open ? " is-open" : ""}`;
+  // Find counts the thought's words, not how long it took.
+  const meta = time && (
+    <span className="cv-tool__meta cv-thought__time" data-find-skip>
+      {time}
+    </span>
+  );
+  if (!opens)
+    return (
+      <div className={`${className} is-whole`}>
+        <span className="cv-tool__icon">
+          <Brain />
+        </span>
+        <span ref={line} className={`${lineClass} selectable`} dir="auto">
+          {words}
+        </span>
+        {meta}
+      </div>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        className={`${className} is-toggle${open ? " is-open" : ""}`}
+        aria-expanded={open}
+        aria-label={thoughtName(words)}
+        aria-controls={open && head.rest ? bodyId : undefined}
+        ref={headerRef}
+        onClick={(event) => {
+          fold.toggle(event);
+        }}
+      >
+        <span className="cv-tool__icon">
+          <Brain />
+        </span>
+        {/* The body holds the rest of the text, so Find counts the line here. */}
+        <span ref={line} className={lineClass} dir="auto">
+          {words}
+        </span>
+        <DisclosureChevron open={open} />
+        {meta}
+      </button>
+      {fold.present && head.rest && (
+        <div {...fold.bodyProps}>
+          <div
+            id={bodyId}
+            className={`cv-thought__text cv-thought__body ${bodyClassName}${head.gap ? " is-gap" : ""} selectable`}
+            dir="auto"
+          >
+            <ThoughtText text={head.rest} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+type ThoughtWatchEntry = {
+  node: HTMLSpanElement;
+  row: HTMLElement | null;
+  setCut: ((value: boolean) => void) | undefined;
+  wasCut: boolean | undefined;
+  lastRowWidth: number | undefined;
+  appliedMaxWidth: string;
+};
+
+type SharedThoughtObserver = {
+  ctor: typeof ResizeObserver;
+  observer: ResizeObserver;
+  byTarget: Map<Element, ThoughtWatchEntry>;
+};
+
+const sharedThoughtObservers = new WeakMap<Window, SharedThoughtObserver>();
+
+function getSharedThoughtObserver(view: Window, Observer: typeof ResizeObserver): SharedThoughtObserver {
+  let shared = sharedThoughtObservers.get(view);
+  if (shared && shared.ctor === Observer) return shared;
+  const byTarget = new Map<Element, ThoughtWatchEntry>();
+  const observer = new Observer((entries) => {
+    const affected = new Set<ThoughtWatchEntry>();
+    const rowWidths = new Map<ThoughtWatchEntry, number>();
+    if (!entries || entries.length === 0) {
+      for (const watch of byTarget.values()) {
+        if (watch.node.isConnected) affected.add(watch);
+      }
+    } else {
+      for (let i = 0; i < entries.length; i += 1) {
+        const roEntry = entries[i]!;
+        const watch = byTarget.get(roEntry.target);
+        if (!watch || !watch.node.isConnected) continue;
+        if (roEntry.target === watch.row) {
+          const w = roEntry.contentBoxSize?.[0]?.inlineSize ?? roEntry.contentRect?.width;
+          if (w === undefined) {
+            affected.add(watch);
+            continue;
+          }
+          if (watch.lastRowWidth !== undefined && Math.abs(w - watch.lastRowWidth) <= 0.5) continue;
+          rowWidths.set(watch, w);
+          affected.add(watch);
+        } else {
+          // Ignore self-triggered resizes caused solely by tightening `maxWidth` on the span itself.
+          if (watch.appliedMaxWidth !== "" && watch.wasCut !== undefined) continue;
+          affected.add(watch);
+        }
+      }
+    }
+    if (affected.size === 0) return;
+
+    // Sub-phase 1: clear stale maxWidth only for rows whose container width changed, all before reads.
+    for (const watch of affected) {
+      const nextRowWidth = rowWidths.get(watch);
+      if (nextRowWidth !== undefined) {
+        watch.lastRowWidth = nextRowWidth;
+        if (watch.appliedMaxWidth !== "") {
+          watch.node.style.maxWidth = "";
+          watch.appliedMaxWidth = "";
+        }
+      }
+    }
+
+    // Sub-phase 2: pure batched reads (no interleaved DOM writes).
+    const plan: Array<{ watch: ThoughtWatchEntry; nowCut: boolean; nextMaxWidth: string }> = [];
+    for (const watch of affected) {
+      const nowCut = thoughtLayout.cut(watch.node);
+      let nextMaxWidth = "";
+      if (nowCut) {
+        const width = firstLineWidth(watch.node);
+        if (width !== null) nextMaxWidth = `${Math.ceil(width) + 1}px`;
+      }
+      plan.push({ watch, nowCut, nextMaxWidth });
+    }
+
+    // Sub-phase 3: pure batched writes, plus at most one flushSync if any single-line thought flipped.
+    const flips: Array<() => void> = [];
+    for (let i = 0; i < plan.length; i += 1) {
+      const { watch, nowCut, nextMaxWidth } = plan[i]!;
+      if (watch.appliedMaxWidth !== nextMaxWidth) {
+        watch.node.style.maxWidth = nextMaxWidth;
+        watch.appliedMaxWidth = nextMaxWidth;
+      }
+      if (nowCut !== watch.wasCut) {
+        watch.wasCut = nowCut;
+        if (watch.setCut) {
+          const setCut = watch.setCut;
+          flips.push(() => setCut(nowCut));
+        }
+      }
+    }
+    if (flips.length > 0) {
+      flushSync(() => {
+        for (let i = 0; i < flips.length; i += 1) flips[i]!();
+      });
+    }
+  });
+  shared = { ctor: Observer, observer, byTarget };
+  sharedThoughtObservers.set(view, shared);
+  return shared;
+}
+
+function watchFoldedThoughtLine(
+  view: Window,
+  Observer: typeof ResizeObserver,
+  node: HTMLSpanElement,
+  setCut: ((value: boolean) => void) | undefined,
+): () => void {
+  const shared = getSharedThoughtObserver(view, Observer);
+  const row = node.parentElement;
+  // Reset any stale inline cap when text changes before the next layout pass observes it.
+  if (node.style.maxWidth !== "") node.style.maxWidth = "";
+  const entry: ThoughtWatchEntry = {
+    node,
+    row,
+    setCut,
+    wasCut: undefined,
+    lastRowWidth: undefined,
+    appliedMaxWidth: "",
+  };
+  shared.byTarget.set(node, entry);
+  shared.observer.observe(node);
+  if (row) {
+    shared.byTarget.set(row, entry);
+    shared.observer.observe(row);
+  }
+  return () => {
+    shared.observer.unobserve(node);
+    shared.byTarget.delete(node);
+    if (row) {
+      shared.observer.unobserve(row);
+      if (shared.byTarget.get(row) === entry) shared.byTarget.delete(row);
+    }
+  };
+}
+
+/// The width of a wrapped line's first line, from its words' own boxes (null when it draws none).
+function firstLineWidth(node: HTMLElement): number | null {
+  const range = node.ownerDocument.createRange();
+  range.selectNodeContents(node);
+  // A DOM with no layout (a unit test's) has no boxes to read.
+  if (typeof range.getClientRects !== "function") return null;
+  const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+  const first = rects[0];
+  if (!first) return null;
+  const line = rects.filter((rect) => Math.abs(rect.top - first.top) < first.height / 2);
+  return Math.max(...line.map((rect) => rect.right)) - Math.min(...line.map((rect) => rect.left));
+}
+
+/// A finished thought's time for its row's end: "12s" once dated and a second or more, unless the
+/// Debug choice `thoughtHeader` is "preview".
+function thoughtTime(item: AcpmuxActivity): string | undefined {
+  const ms = thoughtLayout.header() === "duration" ? thoughtDuration(item) : undefined;
+  return ms !== undefined && ms >= 1000 ? formatDuration(ms) : undefined;
+}
 
 /// A thought (the agent's reasoning) on its row. Once done it folds to one quiet line, the brain
 /// glyph and its words cut with an ellipsis, that opens to "Thought for 12s" over its text (an
@@ -69,7 +350,6 @@ export const ThoughtRow = memo(function ThoughtRow({
   }
   const full = useRef<HTMLSpanElement>(null);
   const toggled = useRef(false);
-  const bodyId = useId();
   const folds = !streaming && (long || threshold === "every");
   const liveViewport = streaming;
   const [tall, setTall] = useState(false);
@@ -125,42 +405,8 @@ export const ThoughtRow = memo(function ThoughtRow({
         </span>
       </div>
     );
-  const header = thoughtLayout.header();
-  const label = done(header === "duration" ? thoughtDuration(item) : undefined);
   return (
-    <>
-      <button
-        type="button"
-        className="cv-tool is-toggle cv-thought"
-        aria-expanded={open}
-        aria-controls={open ? bodyId : undefined}
-        ref={fold.headerRef}
-        onClick={fold.toggle}
-      >
-        {/* Codex parity (Lucas, 2026-11-06): the brain glyph on the tools' icon column, the
-            thought's own words on one line while closed, "Thought for 12s" once opened over them. */}
-        <span className="cv-tool__icon">
-          <Brain />
-        </span>
-        {open ? (
-          <span className="cv-tool__text cv-thought__label" data-find-skip>
-            {label}
-          </span>
-        ) : (
-          <span className="cv-tool__text cv-thought__preview" dir="auto" data-find-skip>
-            {thoughtLine(text)}
-          </span>
-        )}
-        <ChevronRight size={14} className={`cv-tool__chevron cv-rotor${open ? " is-open" : " is-hover"}`} />
-      </button>
-      {fold.present && (
-        <div {...fold.bodyProps}>
-          <div id={bodyId} className="cv-thought__text cv-thought__body selectable" dir="auto">
-            <ThoughtText text={text} />
-          </div>
-        </div>
-      )}
-    </>
+    <FoldedThought text={text} time={thoughtTime(item)} fold={fold} className="cv-tool cv-thought" bodyClassName="" />
   );
 });
 
@@ -174,7 +420,6 @@ export const ThoughtRow = memo(function ThoughtRow({
 /// so a thought that drew on its own keeps it once a call joins it to the group. Find in Chat opens
 /// one that holds its match.
 export function StepThought({ item, id, lead = false }: { item: AcpmuxActivity; id: string; lead?: boolean }) {
-  const t = useT();
   const text = item.text.trim();
   // The reader's choice for this `id` is state, so a click draws again under the React Compiler
   // (a render that only read the kept choices was memoized on `id` and never changed); a row React
@@ -185,7 +430,6 @@ export function StepThought({ item, id, lead = false }: { item: AcpmuxActivity; 
   // and Verbose, the views for reading the work, open the lead one, as before.
   const view = useTranscriptViewContext();
   const open = chosen?.id === id ? chosen.open : (choices.get(id) ?? (lead && view !== "normal"));
-  const bodyId = useId();
   const choose = (next: boolean) => {
     choices.set(id, next);
     setChosen({ id, open: next });
@@ -198,47 +442,13 @@ export function StepThought({ item, id, lead = false }: { item: AcpmuxActivity; 
   // the same spot closes it again (Lucas, 2026-11-06: the row slid away from the pointer), and the
   // text plays the transcript's fold as every other row's body does.
   const fold = useAnchoredCollapse({ open, onOpenChange: choose });
-  // One line of its words, its headings' marks left out (thoughtPreview), its breaks as spaces.
-  const line = useMemo(() => (open ? "" : thoughtLine(text)), [open, text]);
-  // A later thought's quiet label, as ThoughtRow's folded line reads; an opened lead thought reads
-  // the same, "Thought for 6s", with its chevron right after the words (design/chat-transcript.md,
-  // the chevron after its label), never parked at the row's far edge.
-  const ms = thoughtLayout.header() !== "duration" ? undefined : thoughtDuration(item);
-  const label =
-    ms !== undefined && ms >= 1000 ? t("tools.thoughtFor", { time: formatDuration(ms) }) : t("tools.thought");
   return (
-    <>
-      <button
-        type="button"
-        className={`cv-tool is-toggle cv-thought cv-step-thought${open && lead ? " is-open" : ""}`}
-        aria-expanded={open}
-        aria-controls={open ? bodyId : undefined}
-        aria-label={open && lead ? label : undefined}
-        ref={fold.headerRef}
-        onClick={fold.toggle}
-      >
-        {/* The brain glyph and the thought's words while closed, as ThoughtRow's. */}
-        <span className="cv-tool__icon">
-          <Brain />
-        </span>
-        {open ? (
-          <span className="cv-tool__text cv-thought__label" data-find-skip>
-            {label}
-          </span>
-        ) : (
-          <span className="cv-tool__text cv-thought__preview" dir="auto" data-find-skip>
-            {line}
-          </span>
-        )}
-        <ChevronRight size={14} className={`cv-tool__chevron cv-rotor${open ? " is-open" : " is-hover"}`} />
-      </button>
-      {fold.present && (
-        <div {...fold.bodyProps}>
-          <div id={bodyId} className="cv-thought__text cv-thought__body cv-step-thought__body selectable" dir="auto">
-            <ThoughtText text={text} />
-          </div>
-        </div>
-      )}
-    </>
+    <FoldedThought
+      text={text}
+      time={thoughtTime(item)}
+      fold={fold}
+      className={`cv-tool cv-thought cv-step-thought${lead ? " is-lead" : ""}`}
+      bodyClassName="cv-step-thought__body"
+    />
   );
 }

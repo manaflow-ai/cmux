@@ -1,5 +1,5 @@
 public import QuartzCore
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 extension Motion {
     /// Scale a floating panel opens from,

@@ -22,7 +22,7 @@
 //! - [`HiddenHistory`], the hides of journal entries that the append-only
 //!   journal cannot delete (Clear History, Remove from History). One writer:
 //!   the daemon module.
-//! - [`VisitStore`] and [`VisitStores`], the per browser profile SQLite page
+//! - `VisitStore` and `VisitStores` (`sqlite`), the per browser profile SQLite page
 //!   visit log. The app reports each finished main-frame navigation; this
 //!   store is the only writer of page history.
 //!
@@ -41,8 +41,12 @@ mod fold_command;
 mod hidden;
 mod journal;
 mod query;
+#[cfg(feature = "sqlite")]
 mod search_index;
+mod search_syntax;
+#[cfg(feature = "sqlite")]
 mod visit_stores;
+#[cfg(feature = "sqlite")]
 mod visits;
 
 pub use entry::{ClosedKind, HistoryEntry, HistoryKind};
@@ -55,9 +59,26 @@ pub use fold_agent::{
 pub use fold_command::{COMMAND_JOURNAL_KIND, TerminalCommand, TerminalCommandFold};
 pub use hidden::{HiddenHistory, HiddenRange, hidden_id};
 pub use journal::EntryContext;
-pub use query::{HistoryQuery, HistoryRange, apply, is_displayable, matches, search_text};
-pub use search_index::{
-    Backfill, BackfillStep, SearchDoc, SearchFeed, SearchHit, SearchIndex, SearchKind,
+pub use query::{
+    ActorFilter, HistoryQuery, HistoryRange, apply, is_displayable, matches, search_text,
 };
+#[cfg(feature = "sqlite")]
+pub use search_index::{
+    Backfill, BackfillStep, MAX_TEXT_BYTES, SearchDoc, SearchFeed, SearchHit, SearchIndex,
+    SearchKind,
+};
+pub use search_syntax::SearchFilter;
+#[cfg(feature = "sqlite")]
 pub use visit_stores::{Removal, VisitStores, profile_file_name, profile_from_file_name};
-pub use visits::{MAX_VISITS, NewVisit, RETENTION_MS, Visit, VisitStore, VisitSummary};
+#[cfg(feature = "sqlite")]
+pub use visits::{MAX_VISITS, NewVisit, RETENTION_MS, Visit, VisitActor, VisitStore, VisitSummary};
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn lean_query_fold_and_syntax_work_without_sqlite() {
+        assert_eq!(crate::fold("Café"), "cafe");
+        let filter = crate::SearchFilter::<crate::HistoryKind>::words(vec!["rust".into()]);
+        assert_eq!(filter.words, vec!["rust"]);
+    }
+}

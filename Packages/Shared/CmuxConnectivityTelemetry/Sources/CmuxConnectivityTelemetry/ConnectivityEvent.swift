@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// One connectivity step, as the code that saw it reports it. The policy decides what of it is
 /// kept for the device's ``ConnectivityAudience``.

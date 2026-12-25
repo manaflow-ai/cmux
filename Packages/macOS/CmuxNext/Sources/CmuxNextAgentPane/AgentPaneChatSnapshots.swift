@@ -1,6 +1,7 @@
+import struct CmuxNextCompat.LaunchMarkSink
 import CmuxNextPages
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// What each agent chat's page last drew, as markup: the next document of that chat draws it in its
 /// first frame, before its bundle runs, so a chat after a relaunch shows what it showed instead of
@@ -26,6 +27,27 @@ public final class AgentPaneChatSnapshots {
     nonisolated static let global = "__cmuxChatSnapshot"
     /// The page's global for the theme key it gets now (chatSnapshot/shared.ts `SNAPSHOT_THEME_GLOBAL`).
     nonisolated static let themeGlobal = "__cmuxChatSnapshotTheme"
+    /// The page's global for the pane theme values it gets now (chatSnapshot/shared.ts
+    /// `SNAPSHOT_AGENT_THEME_GLOBAL`): a copy drawn under another theme takes their `--agent-*` colors.
+    nonisolated static let agentThemeGlobal = "__cmuxChatSnapshotAgentTheme"
+    /// The page's global for the prompt its composer showed when the copy (or the miss) was written
+    /// (chatSnapshot/restoredDraft.ts `RESTORED_DRAFT`): the next document's composer holds it from
+    /// its first frame, whether or not a copy draws (Leo, 2026-11-22: "composer dips down then goes
+    /// back up").
+    nonisolated static let draftGlobal = "__cmuxRestoredDraft"
+    /// The page's global for the chat's retained event tail (restoredTail.ts `RESTORED_TAIL`):
+    /// served inline beside the HTML copy so React hydrates on its first render with no `chat.tail.get`
+    /// IPC round trip or empty-to-hydrated second render.
+    nonisolated static let tailGlobal = "__cmuxRestoredTail"
+    /// Most UTF-16 units of a prompt kept (chatSnapshot/restoredDraft.ts `SNAPSHOT_DRAFT_MAX_CHARS`);
+    /// a longer one is not kept, never cut.
+    nonisolated static let draftMaxUnits = 64 * 1024
+
+    /// The prompt `fields` carries, when it is one this keeps and serves.
+    nonisolated static func draft(_ fields: JSONValue?) -> String? {
+        guard let draft = fields?["draft"]?.stringValue, !draft.isEmpty, draft.utf16.count <= draftMaxUnits else { return nil }
+        return draft
+    }
     /// The dynamic prefix the document loads it from.
     nonisolated static let prefix = "__snapshot"
 
@@ -43,7 +65,10 @@ public final class AgentPaneChatSnapshots {
             configuredDisk = .some(disk)
             return disk
         }
-        set { configuredDisk = .some(newValue) }
+        set {
+            configuredDisk = .some(newValue)
+            memory.removeAll()
+        }
     }
     private var configuredDisk: AgentPaneTailDisk??
 
@@ -63,10 +88,33 @@ public final class AgentPaneChatSnapshots {
         if case .object(let fields) = kept, case .string? = fields["html"] { true } else { false }
     }
 
+    /// Bounded in-memory LRU of recent chat snapshots so `__snapshot/chat.js` answers synchronously
+    /// via `readyResource` without flushing the coalescing disk writer or re-decoding JSON from disk.
+    private static let memoryCapacity = 24
+    private var memory: [(sessionId: String, snapshot: JSONValue)] = []
+
+    /// Synchronous in-memory lookup of a chat's kept snapshot, or nil on a cold miss.
+    public func cachedSnapshot(for sessionId: String) -> JSONValue? {
+        guard disk != nil, AgentPaneTailCache.shared.acceptsTails else { return nil }
+        return memory.last { $0.sessionId == sessionId }?.snapshot
+    }
+
+    private func holdInMemory(_ snapshot: JSONValue?, for sessionId: String) {
+        memory.removeAll { $0.sessionId == sessionId }
+        if let snapshot {
+            memory.append((sessionId, snapshot))
+            if memory.count > Self.memoryCapacity {
+                memory.removeFirst(memory.count - Self.memoryCapacity)
+            }
+        }
+    }
+
     /// Keeps `snapshot` for chat `sessionId`; nil, or one this does not hold, forgets the one kept.
     public func remember(_ snapshot: JSONValue?, for sessionId: String) {
         guard AgentPaneTailCache.shared.acceptsTails else { return }
-        let held: JSONValue? = if let snapshot, Self.holds(snapshot) { snapshot } else { nil }
+        let held: JSONValue? = if let snapshot, Self.holds(snapshot), snapshot.compactText.utf8.count <= Self.bytes { snapshot } else { nil }
+        if disk != nil { holdInMemory(held, for: sessionId) }
+        else { holdInMemory(nil, for: sessionId) }
         disk?.write(held, for: sessionId)
     }
 
@@ -75,15 +123,19 @@ public final class AgentPaneChatSnapshots {
     public func snapshot(for sessionId: String) async -> JSONValue? {
         let cache = AgentPaneTailCache.shared
         guard let disk, cache.acceptsTails else { return nil }
+        if let hit = cachedSnapshot(for: sessionId) { return hit }
         let generation = cache.generation
         let read = await disk.read(sessionId)
         guard generation == cache.generation, cache.acceptsTails else { return nil }
+        if let hit = cachedSnapshot(for: sessionId) { return hit }
+        if let read { holdInMemory(read, for: sessionId) }
         return read
     }
 
     /// Forgets every copy (sign-out, with the tails).
     func clear() {
         newest.removeAll()
+        memory.removeAll()
         disk?.clear()
     }
 
@@ -124,7 +176,8 @@ public final class AgentPaneChatSnapshots {
         let kept: JSONValue? = if case .string? = body["html"] {
             .object(body)
         } else if case .string(let miss)? = body["miss"], !miss.isEmpty {
-            .object(["miss": .string(String(miss.prefix(200)))])
+            // The composer's prompt stays with the reason: the next document holds it with no copy too.
+            .object(["miss": .string(String(miss.prefix(200)))].merging(Self.draft(.object(body)).map { ["draft": .string($0)] } ?? [:]) { a, _ in a })
         } else {
             .none
         }
@@ -133,24 +186,41 @@ public final class AgentPaneChatSnapshots {
     }
 
     /// The script the document loads (async) beside its bundle: sets the page's global to chat
-    /// `sessionId`'s copy, or to null when there is none (or no chat, or it may not be kept), then
-    /// calls the page's boot, which draws it (chatSnapshot/boot.ts). `read` is that chat's copy
-    /// already being read (``AgentPageResources``), so the answer waits on no second read.
-    func script(for sessionId: String?, allowed: Bool, themeKey: String? = nil, read: Task<JSONValue?, Never>? = nil) async -> Data {
+    /// `sessionId`'s copy, or to null when there is none (or no chat, or it may not be kept), plus
+    /// its retained tail when present so React mounts straight into the restored chat on render 1,
+    /// then calls the page's boot, which draws it (chatSnapshot/boot.ts). `read` is that chat's copy
+    /// and tail already being read (``AgentPageResources``), so the answer waits on no second read.
+    func script(for sessionId: String?, allowed: Bool, themeKey: String? = nil, agentTheme: JSONValue? = nil,
+                read: Task<(kept: JSONValue?, tail: JSONValue?), Never>? = nil) async -> Data {
         var kept: JSONValue?
+        var tail: JSONValue?
         if allowed, let sessionId, !sessionId.isEmpty {
             let cache = AgentPaneTailCache.shared
             let generation = cache.generation
-            if let read { kept = await read.value } else { kept = await snapshot(for: sessionId) }
+            if let read {
+                let result = await read.value
+                kept = result.kept
+                tail = result.tail
+            } else {
+                async let keptRead = snapshot(for: sessionId)
+                let cachedTail = cache.tail(for: sessionId)
+                let tailValue: JSONValue? = if let cachedTail { cachedTail } else { await cache.diskTail(for: sessionId) }
+                kept = await keptRead
+                tail = tailValue
+            }
             // A sign-out while it read: what was read is no one's to serve.
-            if generation != cache.generation || !cache.acceptsTails { kept = nil }
+            if generation != cache.generation || !cache.acceptsTails {
+                kept = nil
+                tail = nil
+            }
         }
-        return script(for: sessionId, allowed: allowed, themeKey: themeKey, kept: kept)
+        return script(for: sessionId, allowed: allowed, themeKey: themeKey, agentTheme: agentTheme, kept: kept, tail: tail)
     }
 
-    /// ``script(for:allowed:themeKey:read:)`` once the chat's copy is read: `kept` is what the store
-    /// holds for it, nil for none.
-    func script(for sessionId: String?, allowed: Bool, themeKey: String?, kept: JSONValue?) -> Data {
+    /// ``script(for:allowed:themeKey:read:)`` once the chat's copy and tail are read: `kept` is what the store
+    /// holds for its HTML copy and `tail` its retained event tail, nil for none.
+    func script(for sessionId: String?, allowed: Bool, themeKey: String?, agentTheme: JSONValue? = nil,
+                kept: JSONValue?, tail: JSONValue? = nil) -> Data {
         var text = "self.\(Self.global)="
         // Why there is none, for the page's own record (chatSnapshot/live.ts `chatSnapshotReport`).
         var why = "kept"
@@ -170,6 +240,10 @@ public final class AgentPaneChatSnapshots {
         // The theme the page gets now: a copy drawn under another one is not drawn.
         text += ";self.\(Self.themeGlobal)="
         JSONValue.string(themeKey ?? "").appendCompactText(to: &text)
+        // Its colors too: the pane's own theme reaches the page only with the handshake, so a copy
+        // drawn under another theme of the same appearance would draw the old one's until the swap.
+        text += ";self.\(Self.agentThemeGlobal)="
+        (agentTheme ?? .null).appendCompactText(to: &text)
         // The page's boot (chatSnapshot/shared.ts `SNAPSHOT_BOOT_GLOBAL`), absent until it ran: it
         // then reads the globals itself.
         // The restored tab's identity is available before its daemon handshake. This is only
@@ -177,6 +251,18 @@ public final class AgentPaneChatSnapshots {
         text += ";self.__cmuxRestoredChat="
         if allowed, let sessionId, !sessionId.isEmpty { JSONValue.string(sessionId).appendCompactText(to: &text) }
         else { text += "null" }
+        // The prompt the chat's composer showed, set only when there is one (with or without a copy).
+        if allowed, sessionId?.isEmpty == false, let draft = Self.draft(kept) {
+            text += ";self.\(Self.draftGlobal)="
+            JSONValue.string(draft).appendCompactText(to: &text)
+        }
+        // The retained event tail, set only when present and valid (zero-IPC synchronous React hydration).
+        if allowed, sessionId?.isEmpty == false, let tail, AgentPaneTailCache.holds(tail) {
+            text += ";self.\(Self.tailGlobal)="
+            tail.appendCompactText(to: &text)
+        }
+        // A launch harness reads the launch marks: the page's settle watch (launchSettle.ts) runs only then.
+        if LaunchMarkSink.shared.isActive { text += ";self.__cmuxLaunchMeasured=true" }
         text += ";self.dispatchEvent(new Event('cmux-restored-chat'));self.\(Self.global)Boot?.();"
         return Data(text.utf8)
     }

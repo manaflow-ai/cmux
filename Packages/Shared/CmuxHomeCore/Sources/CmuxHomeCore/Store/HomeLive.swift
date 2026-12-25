@@ -92,13 +92,15 @@ public struct HomeLiveRunSnapshot: Hashable, Sendable {
         public var text: String
         /// A row's place in the run (the owner's `Step.seq`); nil for a live step.
         public var place: UInt64?
+        public var rowRevision: UInt64?
 
-        public init(step: String, isTalk: Bool, seq: UInt64, text: String, place: UInt64? = nil) {
+        public init(step: String, isTalk: Bool, seq: UInt64, text: String, place: UInt64? = nil, rowRevision: UInt64? = nil) {
             self.step = step
             self.isTalk = isTalk
             self.seq = seq
             self.text = text
             self.place = place
+            self.rowRevision = rowRevision
         }
     }
 
@@ -116,6 +118,26 @@ public struct HomeLiveRunSnapshot: Hashable, Sendable {
 }
 
 public struct HomeLiveRunChange: Hashable, Sendable {
+    /// A short final step can close before the owner sends its first
+    /// delta. Its saved row still tells us if a post can follow.
+    public struct TalkRow: Hashable, Sendable {
+        public var id: String
+        public var place: UInt64?
+        public var revision: UInt64?
+        public var silent: Bool
+        let replyText: String?
+
+        public init(id: String, place: UInt64?, revision: UInt64?, text: String?) {
+            self.id = id
+            self.place = place
+            self.revision = revision
+            self.replyText = text.flatMap(HomeLiveBook.replyText)
+            self.silent = replyText == "NO_REPLY"
+        }
+    }
+
+    public var talkRows: [TalkRow] = []
+
     public var conversation: ConversationID
     public var author: ParticipantID
     public var run: String
@@ -150,12 +172,4 @@ public struct HomeLiveRun: Hashable, Sendable {
     /// until the next thought; nil when there is none.
     /// Home's running indicator shows its headline as the Chief's progress narration.
     public var thought: String? = nil
-
-    /// The reply so far as HomeStore's running reply, so the view grows it as
-    /// it grows a `conversation-draft` and lands the posted reply in it.
-    public var turnDraft: HomeTurnDraft {
-        var draft = HomeTurnDraft(participant: participant, turn: turn)
-        draft.segments[0] = text
-        return draft
-    }
 }

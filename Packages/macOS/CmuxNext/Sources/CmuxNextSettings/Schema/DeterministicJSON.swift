@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A JSON writer whose output does not depend on the toolchain, for the files
 /// the exports check in (`schemas/settings/settings-schema.json`,

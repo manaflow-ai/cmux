@@ -191,7 +191,7 @@ fn empty_workspace_registry_has_stable_keys_revisions_and_close() {
 }
 
 #[test]
-fn empty_workspace_registry_enforces_count_and_string_limits() {
+fn empty_workspace_registry_enforces_string_limits_and_no_count_cap() {
     let mux = test_mux();
     let boundary_key = "k".repeat(WORKSPACE_KEY_MAX_BYTES);
     Mux::validate_workspace_key(&boundary_key).expect("boundary-sized workspace key");
@@ -231,12 +231,16 @@ fn empty_workspace_registry_enforces_count_and_string_limits() {
         assert_eq!(state.workspace_by_id(placement.workspace).unwrap().name, name);
     });
 
+    // No count cap: a workspace costs its entry and index rows, so a registry
+    // past the 4096 the daemon once refused at still takes another.
     let full_mux = test_mux();
+    let past_old_cap = 4_097;
     {
         let mut state = full_mux.state.lock().unwrap();
-        for index in 0..WORKSPACE_REGISTRY_LIMIT {
+        for index in 0..past_old_cap {
             state.push_workspace(Workspace {
-                id: index as u64 + 1,
+                // From the mux's own counter, as a real workspace's id is.
+                id: full_mux.next_id(),
                 public_id: WorkspacePublicId::random().unwrap(),
                 key: format!("key-{index}"),
                 name: format!("workspace-{index}"),
@@ -247,16 +251,11 @@ fn empty_workspace_registry_enforces_count_and_string_limits() {
             });
         }
     }
-    assert_eq!(
-        full_mux
-            .create_empty_workspace(None, None, None)
-            .expect_err("full registry must reject another workspace")
-            .to_string(),
-        format!("workspace limit reached ({WORKSPACE_REGISTRY_LIMIT})")
-    );
+    full_mux
+        .create_empty_workspace(None, None, None)
+        .expect("a large registry takes another workspace");
     full_mux.with_state(|state| {
-        assert_eq!(state.workspaces.len(), WORKSPACE_REGISTRY_LIMIT);
-        assert_eq!(state.workspace_revision, 0);
+        assert_eq!(state.workspaces.len(), past_old_cap + 1);
     });
 }
 
@@ -503,8 +502,7 @@ fn persistent_provider_managed_mux_keeps_registry_durable_and_lifecycle_guarded(
     });
     let error = recovered.close_workspace_at_revision(1, None).unwrap_err();
     assert!(error.to_string().contains("provider-managed workspace directly"));
-    recovered.shutdown();
-    drop(recovered);
+    stop_test_daemon(recovered);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -875,9 +873,203 @@ fn a_workspace_commit_prepared_before_another_lands_states_every_workspace() {
     let early = prepare(&moved, &base[30].key, "workspace-moved");
     for intent in [early, late] {
         registry
-            .commit_registry_intent(crate::workspace_registry::RegistryIntent::Workspace(intent))
+            .commit_registry_intent(crate::workspace_registry::RegistryIntent::Workspace(Box::new(
+                intent,
+            )))
             .unwrap();
     }
     drop(registry);
     assert_journal_states_the_rows(&mux);
+}
+
+fn put_dock_window_record(mux: &Mux, dock_key: &str, open: bool) {
+    mux.state_window_record(
+        &WorkspaceMutation::by_local_user("put-dock-window", "dock-workspace-test").unwrap(),
+        "window_record.put",
+        "install_dock_test",
+        "win_dock_test",
+        None,
+        crate::state::window_records::WindowRecordChange::Put {
+            record: serde_json::json!({
+                "open": open,
+                "docks": [{
+                    "edge": "right",
+                    "workspace_key": dock_key,
+                    "mode": "docked",
+                    "extent_permille": 300,
+                    "hidden": false,
+                }],
+            }),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn docked_workspace_stays_empty_when_last_pane_closes() {
+    let mux = test_mux();
+    let stage = mux.new_workspace(Some("Stage".into()), Some((80, 24))).unwrap();
+    let dock = mux.new_workspace(Some("Dock".into()), Some((80, 24))).unwrap();
+    let (dock_id, dock_key, dock_pane) = mux.with_state(|state| {
+        let pane = state.pane_of(dock.id).unwrap();
+        let (wi, _) = state.screen_of(pane).unwrap();
+        let ws = &state.workspaces[wi];
+        (ws.id, ws.key.clone(), pane)
+    });
+    put_dock_window_record(&mux, &dock_key, true);
+    let events = mux.subscribe();
+
+    assert!(mux.close_pane(dock_pane).unwrap());
+
+    mux.with_state(|state| {
+        let ws = state
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.id == dock_id)
+            .expect("docked workspace must stay alive when its last pane closes");
+        assert!(ws.screens.is_empty(), "docked workspace should be empty on its Dock page");
+    });
+    let mut saw_screen_closed = false;
+    for event in events.try_iter() {
+        if let MuxEvent::TreeDelta(delta) = event {
+            assert_ne!(
+                delta.kind,
+                TreeDeltaKind::WorkspaceClosed,
+                "closing a dock's last pane must not emit WorkspaceClosed"
+            );
+            if delta.kind == TreeDeltaKind::ScreenClosed && delta.workspace == dock_id {
+                saw_screen_closed = true;
+            }
+        }
+    }
+    assert!(saw_screen_closed, "closing a dock's last pane must emit ScreenClosed");
+    dock.kill();
+    stage.kill();
+}
+
+#[test]
+fn docked_workspace_stays_empty_when_last_tab_closes_by_surface_or_batch() {
+    for use_batch in [false, true] {
+        let mux = test_mux();
+        let stage = mux.new_workspace(Some("Stage".into()), Some((80, 24))).unwrap();
+        let dock = mux.new_workspace(Some("Dock".into()), Some((80, 24))).unwrap();
+        let (dock_id, dock_key) = mux.with_state(|state| {
+            let pane = state.pane_of(dock.id).unwrap();
+            let (wi, _) = state.screen_of(pane).unwrap();
+            let ws = &state.workspaces[wi];
+            (ws.id, ws.key.clone())
+        });
+        put_dock_window_record(&mux, &dock_key, true);
+
+        if use_batch {
+            let mutation = WorkspaceMutation::daemon_local("cmux-tui");
+            let outcome = mux.close_tabs(vec![dock.id], false, &mutation).unwrap();
+            assert_eq!(outcome.closed(), vec![dock.id]);
+        } else {
+            assert!(mux.close_surface(dock.id).unwrap());
+        }
+
+        mux.with_state(|state| {
+            let ws = state
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.id == dock_id)
+                .expect("docked workspace must stay alive when its last tab closes");
+            assert!(
+                ws.screens.is_empty(),
+                "docked workspace should be empty after last tab close (use_batch={use_batch})"
+            );
+        });
+        dock.kill();
+        stage.kill();
+    }
+}
+
+#[test]
+fn docked_workspace_in_closed_window_still_closes_when_last_pane_closes() {
+    let mux = test_mux();
+    let stage = mux.new_workspace(Some("Stage".into()), Some((80, 24))).unwrap();
+    let dock = mux.new_workspace(Some("Dock".into()), Some((80, 24))).unwrap();
+    let (dock_id, dock_key, dock_pane) = mux.with_state(|state| {
+        let pane = state.pane_of(dock.id).unwrap();
+        let (wi, _) = state.screen_of(pane).unwrap();
+        let ws = &state.workspaces[wi];
+        (ws.id, ws.key.clone(), pane)
+    });
+    put_dock_window_record(&mux, &dock_key, false);
+
+    assert!(mux.close_pane(dock_pane).unwrap());
+
+    mux.with_state(|state| {
+        assert!(
+            state.workspaces.iter().all(|workspace| workspace.id != dock_id),
+            "a closed window's dock must not keep a workspace alive"
+        );
+    });
+    dock.kill();
+    stage.kill();
+}
+
+#[test]
+fn docked_workspace_still_closes_on_explicit_close_workspace() {
+    let mux = test_mux();
+    let stage = mux.new_workspace(Some("Stage".into()), Some((80, 24))).unwrap();
+    let dock = mux.new_workspace(Some("Dock".into()), Some((80, 24))).unwrap();
+    let (dock_id, dock_key) = mux.with_state(|state| {
+        let pane = state.pane_of(dock.id).unwrap();
+        let (wi, _) = state.screen_of(pane).unwrap();
+        let ws = &state.workspaces[wi];
+        (ws.id, ws.key.clone())
+    });
+    put_dock_window_record(&mux, &dock_key, true);
+
+    assert!(mux.close_workspace(dock_id));
+
+    mux.with_state(|state| {
+        assert!(
+            state.workspaces.iter().all(|workspace| workspace.id != dock_id),
+            "explicit close_workspace must still close a docked workspace"
+        );
+    });
+    dock.kill();
+    stage.kill();
+}
+
+#[test]
+fn docked_workspace_still_closes_on_explicit_bulk_workspace_close() {
+    let mux = test_mux();
+    let stage = mux.new_workspace(Some("Stage".into()), Some((80, 24))).unwrap();
+    let dock = mux.new_workspace(Some("Dock".into()), Some((80, 24))).unwrap();
+    let (dock_id, dock_key) = mux.with_state(|state| {
+        let pane = state.pane_of(dock.id).unwrap();
+        let (wi, _) = state.screen_of(pane).unwrap();
+        let ws = &state.workspaces[wi];
+        (ws.id, ws.key.clone())
+    });
+    put_dock_window_record(&mux, &dock_key, true);
+
+    let mutation = WorkspaceMutation::daemon_local("cmux-tui");
+    let outcome = mux
+        .close_tabs_for_bulk(
+            vec![dock.id],
+            false,
+            "layout.bulk",
+            crate::resource::ResourceOperation::WorkspaceClose,
+            &serde_json::json!({ "op": "layout.bulk", "workspaces": [dock_id] }),
+            &mutation,
+            true,
+            serde_json::json!({ "workspace_ids": [dock_id] }),
+        )
+        .unwrap();
+    assert!(!outcome.replayed);
+    assert!(outcome.workspace_revision.is_some());
+
+    mux.with_state(|state| {
+        assert!(
+            state.workspaces.iter().all(|workspace| workspace.id != dock_id),
+            "explicit bulk workspace close must still close a docked workspace with tabs"
+        );
+    });
+    dock.kill();
+    stage.kill();
 }

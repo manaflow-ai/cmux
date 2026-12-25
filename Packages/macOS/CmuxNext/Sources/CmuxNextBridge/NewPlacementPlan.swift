@@ -1,5 +1,6 @@
 @_implementationOnly import CCmuxLayoutReducerFFI
 public import Foundation
+import CmuxNextCompat
 
 /// Where New ▸ Kind ▸ Placement opens its item and how it is made, asked of the layout reducer
 /// (`new_placement` of `cmux_layout_reducer_json`, cmux-layout-reducer new_placement.rs, with its
@@ -34,7 +35,7 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
     public init?(kind: String, place: String, tabSplit: Bool) {
         struct Request: Encodable { var kind: String, placement: String, tabSplit: Bool }
         struct Reply: Decodable { var op: String, edge: String?, left: Bool?, make: String }
-        guard let data = try? JSONEncoder().encode(Request(kind: kind, placement: place, tabSplit: tabSplit)) else { return nil }
+        guard let data = try? JSONCoders.encode(Request(kind: kind, placement: place, tabSplit: tabSplit)) else { return nil }
         var output = [UInt8](repeating: 0, count: 256), length = 0
         let code: Int32 = data.withUnsafeBytes { request in
             "new_placement".withCString { operation in
@@ -45,7 +46,7 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
             }
         }
         guard code == CMUX_LAYOUT_REDUCER_OK, length <= output.count,
-              let reply = try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length))) else { return nil }
+              let reply = try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length))) else { return nil }
         let op: Op
         switch reply.op {
         case "split": guard let edge = reply.edge else { return nil }; op = .split(edge: edge)
@@ -75,5 +76,31 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
         default: nil
         }
         return op.map { NewPlacementPlan(op: $0, madeInPlace: $0 == .tab) }
+    }
+}
+
+
+extension NewPlacementPlan {
+    /// Rust chooses the missing split frames and restores the single renderer's Cmd-T size last.
+    nonisolated public static func newTabPrefetch(parked: CGSize, splits: [CGSize], cached: [CGSize]) -> [CGSize] {
+        struct Size: Codable {
+            var width: Double, height: Double
+            init(_ size: CGSize) { width = size.width; height = size.height }
+            var size: CGSize { CGSize(width: width, height: height) }
+        }
+        struct Request: Encodable { var parked: Size, splits: [Size], cached: [Size] }
+        guard let data = try? JSONCoders.encode(Request(parked: Size(parked), splits: splits.map(Size.init), cached: cached.map(Size.init))) else { return [] }
+        var output = [UInt8](repeating: 0, count: 1024), length = 0
+        let code: Int32 = data.withUnsafeBytes { request in
+            "new_tab_prefetch".withCString { operation in
+                output.withUnsafeMutableBytes { buffer in
+                    cmux_layout_reducer_json(request.bindMemory(to: UInt8.self).baseAddress, data.count, operation,
+                                             buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &length)
+                }
+            }
+        }
+        guard code == CMUX_LAYOUT_REDUCER_OK, length <= output.count,
+              let sizes = try? JSONCoders.decode([Size].self, from: Data(output.prefix(length))) else { return [] }
+        return sizes.map(\.size)
     }
 }

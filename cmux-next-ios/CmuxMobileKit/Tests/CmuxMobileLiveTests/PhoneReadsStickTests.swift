@@ -62,28 +62,22 @@ import Testing
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let backend = LiveWorkspaceCreationBackend(sync: sync, link: controller)
         // Short spacings: a busy test runner must not stretch the real ones past the waits below.
-        backend.reads.pause = { _ in try? await Task.sleep(for: .milliseconds(10)) }
+        backend.reads.pause = { _ in try? await Task.sleep(for: .milliseconds(10)) } // test: the fake's retry spacing, short so the retries come at once
         return (backend, sync)
-    }
-
-    /// Waits up to `seconds` of real time for `condition` (a retry is spaced in real time).
-    static func waitUntil(seconds: Double = 15, _ condition: () -> Bool) async {
-        let end = ContinuousClock.now + .seconds(seconds)
-        while !condition(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     /// The daemon restarts under a write: its channel goes quiet and closes, and the Mac comes
     /// back on a new channel a moment later.
     func restart(_ mac: Mac, _ sync: WorkspaceSync, sent command: String) async throws {
-        await Self.waitUntil { mac.commands.contains(command) }
+        try await waitUntil("the write the restart cuts off") { mac.commands.contains(command) }
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "m")
-        try await Task.sleep(for: .milliseconds(300))
+        await sync.unbind()
+        try await Task.sleep(for: .milliseconds(300)) // test: the restart's gap, the Mac away before it comes back; any length must work
         mac.isQuiet = false
-        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
     }
 
     @Test func markAsReadMadeWhileTheDaemonRestartsReachesItOnceItIsBack() async throws {
@@ -114,7 +108,7 @@ import Testing
         #expect(try await read.value == 1)
 
         // The first ack went unanswered; the second reaches the Mac that came back.
-        await Self.waitUntil { mac.commands.filter { $0 == "ack-tab-notifications" }.count >= 2 }
+        try await waitUntil("the second ack") { mac.commands.filter { $0 == "ack-tab-notifications" }.count >= 2 }
         let acks = mac.mutations.filter { $0["cmd"] as? String == "ack-tab-notifications" }
         #expect(acks.count == 2)
         #expect(acks.allSatisfy { $0["surface"] as? Int == 5 })
@@ -126,11 +120,11 @@ import Testing
         let mac = Mac()
         let (backend, sync) = try await connected(mac)
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "m")
+        await sync.unbind()
         #expect(backend.canMarkAllNotificationsRead(on: "m"))
         #expect(try await backend.markAllNotificationsRead(on: "m") == 1)
-        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m")
-        await Self.waitUntil { mac.commands.contains("ack-tab-notifications") }
+        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        try await waitUntil("the ack") { mac.commands.contains("ack-tab-notifications") }
         #expect(mac.mutations.filter { $0["cmd"] as? String == "ack-tab-notifications" }.map { $0["surface"] as? Int } == [5])
     }
 

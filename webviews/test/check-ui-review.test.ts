@@ -11,6 +11,7 @@ import {
   findRedundantOpenButtons,
   findRepeatedLeadingLabels,
   loadAllowlist,
+  scanFile,
   scanTree,
   shrinkAllowlist,
   WEBVIEWS,
@@ -215,6 +216,59 @@ describe("cross-surface UI review lint", () => {
   test("today's tree passes the failing rules against the committed allowlist", () => {
     expect(failureCount(scanTree())).toBe(0);
   }, 120_000);
+
+  test("single-pass scanFile preserves exact rule order and pre-filter edge cases", () => {
+    const translations = new Map([
+      ["k.narrate", "Read after this turn"],
+      ["k.open", "Open"],
+      ["k.spaces", "Ran  2 commands"],
+      ["k.type", "Agent"],
+    ]);
+    const combined = `
+      function Widget({ items, open }: { items: string[]; open: () => void }) {
+        return (
+          <div className="agent-row" role="menu" onClick={open}>
+            <Icon name="agent.codex" />
+            <button>{t("k.open")}</button>
+            <span>{t("k.narrate")}</span>
+            <span>{t("k.spaces")}</span>
+            {items.map<JSX.Element>((item) => <div>{t("k.type")} {item}</div>)}
+          </div>
+        );
+      }
+    `;
+    const findings = scanFile(tsx, combined, translations);
+    expect(findings.map((item) => item.rule)).toEqual([
+      "narration",
+      "redundant-open",
+      "multi-space",
+      "repeated-leading-label",
+      "hard-coded-agent-icon",
+      "hand-set-role",
+    ]);
+
+    // Character escapes and escaped spaces must never be skipped by raw-source pre-filters.
+    expect(findNarration(tsx, String.raw`const msg = { label: "works in\u0020parallel" };`)).toHaveLength(1);
+    expect(findMultiSpace(tsx, String.raw`const msg = { label: "Ran \ 2 commands" };`)).toHaveLength(1);
+    expect(findMultiSpace(tsx, String.raw`const msg = { label: "Ran\x20\x20two" };`)).toHaveLength(1);
+    expect(findMultiSpace(tsx, String.raw`const msg = { label: "Ran\u00a0\u00a0two" };`)).toHaveLength(1);
+    expect(findMultiSpace(tsx, String.raw`const msg = { label: "Ran\u00a0two" };`)).toHaveLength(0);
+    expect(findHandSetRoles(tsx, String.raw`function P() { return <div role={"\u006denu"} />; }`)).toHaveLength(1);
+    expect(findRepeatedLeadingLabels(tsx, "const rows = items.map<string>((x) => `Agent ${x}`);")).toHaveLength(1);
+
+    // .xcstrings single-pass collects narration before multi-space.
+    const xc = join(WEBVIEWS, "src/Localizable.xcstrings");
+    const catalog = JSON.stringify(
+      {
+        strings: {
+          a: { localizations: { en: { stringUnit: { value: "Works in parallel  now" } } } },
+        },
+      },
+      null,
+      2,
+    );
+    expect(scanFile(xc, catalog, new Map()).map((item) => item.rule)).toEqual(["narration", "multi-space"]);
+  });
 
   test("keeps every existing exception owned and explained", () => {
     const entries = loadAllowlist();

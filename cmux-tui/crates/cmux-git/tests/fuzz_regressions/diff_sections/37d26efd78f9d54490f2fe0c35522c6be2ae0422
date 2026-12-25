@@ -1,0 +1,17 @@
+diff --git a/src/mod.rs b/src/mod.rs
+old mode 100644
+new mode 100755
+index 1111111..2222222 100755
+--me.txt" "b/dir/quote\040name.txt"
+new file mode 100644
+ig
+index 5555555..6666666 100644
+Binary files a/iff --git a/bin/pic.png b/bin/pic.png
+index 5555555..6666666 100644
+Binary files a/bin/pic.png and b/bin/pic.png differ
+diff --cc merge.rs
+index 7777777,8888888..9999999
+--- a/merge.rs
++++ b/merge.rs
+@@@ -1,1 -1,1 +1,1 @@@
+++merged

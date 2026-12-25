@@ -1,0 +1,18 @@
+name: Stage the unstripped RC helper
+description: Bind a fresh universal helper to its build inputs before the nightly strips its own copy.
+runs:
+  using: composite
+  steps:
+    - id: prepare
+      shell: bash
+      run: python3 -I scripts/cmux-next/release_ghostty_stage.py prepare
+    - id: attest
+      uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+      with:
+        subject-path: rc-ghostty-stage/manifest.json
+    - shell: bash
+      env:
+        BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+      run: |
+        cp "$BUNDLE" rc-ghostty-stage/proof.json
+        python3 -I scripts/cmux-next/release_ghostty_stage.py offer

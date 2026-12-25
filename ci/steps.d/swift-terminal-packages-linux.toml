@@ -1,0 +1,41 @@
+# cmux-next-terminal.yml's swift-terminal-linux job: runs the portable Linux SwiftPM test suites
+# for Packages/Shared/CmuxTerminalSizing and Packages/Shared/CmuxTerminalStream directly in the
+# step-table linux job and land gates so PRs get fast Linux Swift verification for both packages.
+[step.swift-terminal-packages-linux]
+job = "linux"
+# reads_diff = false: pure-tree SwiftPM tests over CmuxTerminalSizing and CmuxTerminalStream; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 900
+title = "Swift terminal packages (Linux)"
+about = "swift test for Packages/Shared/CmuxTerminalSizing and Packages/Shared/CmuxTerminalStream on Linux (cmux-next-terminal.yml swift-terminal-linux)"
+inputs = [
+  "ci/steps.d/swift-terminal-packages-linux.toml",
+  "Packages/Shared/CmuxTerminalSizing/**",
+  "Packages/Shared/CmuxTerminalStream/**",
+  "scripts/ci/ensure-swift.sh",
+  ".github/workflows/cmux-next-terminal.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS"
+swift_bin="$(flock "$CI_TOOLS/swift-setup.lock" bash scripts/ci/ensure-swift.sh | tail -n 1)"
+[ -n "$swift_bin" ] && [ -x "$swift_bin/swift" ] || {
+  echo "error: scripts/ci/ensure-swift.sh did not print an executable Swift bin dir (got: ${swift_bin:-empty})" >&2
+  exit 1
+}
+export PATH="${swift_bin}:${PATH}"
+status=0
+for package in CmuxTerminalSizing CmuxTerminalStream; do
+  echo "== swift test: Packages/Shared/$package"
+  swift test --package-path "Packages/Shared/$package" || {
+    echo "error: Packages/Shared/$package failed" >&2
+    status=1
+  }
+done
+exit "$status"
+'''

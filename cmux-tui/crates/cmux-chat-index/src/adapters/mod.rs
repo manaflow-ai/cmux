@@ -2,6 +2,7 @@
 //! `list` + `read`; database stores implement `read_store`.
 
 mod amp;
+mod antigravity;
 mod auggie;
 mod claude;
 mod claude_desktop;
@@ -26,13 +27,14 @@ mod pi;
 mod qwen;
 mod vscode_tasks;
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::entry::{AdapterKind, ChatEntry};
 use crate::scan::FileRead;
-use crate::stamp::{FileStamp, FileState};
+use crate::stamp::{FileStamp, FileState, KeptRead};
 
 /// Crush project data dirs listed in a global `projects.json`.
 pub(crate) fn crush_project_dirs(index: &Path) -> Vec<PathBuf> {
@@ -44,6 +46,21 @@ pub(crate) fn crush_project_dirs(index: &Path) -> Vec<PathBuf> {
 // `read(path, stamp) -> Option<ChatEntry>` (parsed whole). Database and
 // index stores: `read_store(root) -> Vec<ChatEntry>`. Every module has
 // `classify(parts)` over the path components below the root.
+
+pub(crate) struct ListedRoot {
+    pub files: Vec<PathBuf>,
+    /// Existing subdirectories under `<root>/<project>/` for Claude Code, allowing `scan_root`
+    /// to skip `stat` on absent `<session>/custom-title.json` sidecars.
+    pub sidecar_dirs: Option<HashSet<PathBuf>>,
+}
+
+pub(crate) fn list_root(kind: AdapterKind, root: &Path) -> io::Result<ListedRoot> {
+    if kind == AdapterKind::ClaudeCode {
+        let (files, sidecar_dirs) = claude::list_with_sidecar_dirs(root)?;
+        return Ok(ListedRoot { files, sidecar_dirs: Some(sidecar_dirs) });
+    }
+    Ok(ListedRoot { files: list_files(kind, root)?, sidecar_dirs: None })
+}
 
 pub(crate) fn list_files(kind: AdapterKind, root: &Path) -> io::Result<Vec<PathBuf>> {
     match kind {
@@ -70,18 +87,137 @@ pub(crate) fn list_files(kind: AdapterKind, root: &Path) -> io::Result<Vec<PathB
         | AdapterKind::KiloCode
         | AdapterKind::Crush
         | AdapterKind::Continue
-        | AdapterKind::Muse => Ok(Vec::new()),
+        | AdapterKind::Muse
+        | AdapterKind::Antigravity => Ok(Vec::new()),
     }
 }
 
+/// The inputs of a `kind` read of `path` beside the file itself, when they are all known.
+enum ReadInputs {
+    /// The read takes from other files too (a session folder, a workspace file): always read.
+    Unknown,
+    /// The read takes from the file alone.
+    File,
+    /// The file and this one other file.
+    FileAnd(PathBuf),
+}
+
+fn read_inputs(kind: AdapterKind, path: &Path) -> ReadInputs {
+    match kind {
+        AdapterKind::ClaudeCode => {
+            claude::sidecar_path(path).map_or(ReadInputs::File, ReadInputs::FileAnd)
+        }
+        AdapterKind::Codex | AdapterKind::Pi => ReadInputs::File,
+        _ => ReadInputs::Unknown,
+    }
+}
+
+/// Reads one session file. A file whose stamp (device, inode, size, mtime) and other input are
+/// as `prev` recorded them is not opened: its kept read is the answer. A rescan of an unchanged
+/// store (the daemon's start after its cache, a watcher's lost-events rescan) is then a stat per
+/// file, where it read every transcript's head and tail windows again (64 KiB each).
 pub(crate) fn read_file(
     kind: AdapterKind,
     path: &Path,
     prev: Option<&FileState>,
 ) -> io::Result<FileRead> {
-    let stamp = FileStamp::of(&fs::metadata(path)?);
+    read_file_with_event(kind, path, prev, false)
+}
+
+/// An explicit file event is authoritative even when the filesystem's timestamp did not
+/// advance. Keep incremental append state, but refold equal-size rewrites past the head print.
+pub(crate) fn read_changed_file(
+    kind: AdapterKind,
+    path: &Path,
+    prev: Option<&FileState>,
+) -> io::Result<FileRead> {
+    read_file_with_event(kind, path, prev, true)
+}
+
+/// Reads one session file whose [`FileStamp`] was already fetched by `scan_root`, avoiding a
+/// second `stat` syscall per file and skipping `stat` on sidecars whose directory was absent.
+pub(crate) fn read_file_stamped(
+    kind: AdapterKind,
+    path: &Path,
+    stamp: FileStamp,
+    prev: Option<&FileState>,
+    sidecar_dirs: Option<&HashSet<PathBuf>>,
+) -> io::Result<FileRead> {
+    read_file_inner(kind, path, stamp, prev, false, sidecar_dirs)
+}
+
+fn read_file_with_event(
+    kind: AdapterKind,
+    path: &Path,
+    prev: Option<&FileState>,
+    changed: bool,
+) -> io::Result<FileRead> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        // No session file remains at this path. Do not open directories, FIFOs, or devices:
+        // an explicit event removes their cached entry without blocking on a special file.
+        return Err(io::Error::new(io::ErrorKind::NotFound, "not a regular session file"));
+    }
+    let stamp = FileStamp::of(&metadata);
+    read_file_inner(kind, path, stamp, prev, changed, None)
+}
+
+fn read_file_inner(
+    kind: AdapterKind,
+    path: &Path,
+    stamp: FileStamp,
+    prev: Option<&FileState>,
+    changed: bool,
+    sidecar_dirs: Option<&HashSet<PathBuf>>,
+) -> io::Result<FileRead> {
+    let changed_prev = if changed {
+        prev.cloned().map(|mut prev| {
+            prev.kept = None;
+            if stamp.size <= prev.stamp.size {
+                prev.head = None;
+            }
+            prev
+        })
+    } else {
+        None
+    };
+    let prev = if changed { changed_prev.as_ref() } else { prev };
+    let side = match read_inputs(kind, path) {
+        ReadInputs::Unknown => None,
+        ReadInputs::File => Some(None),
+        ReadInputs::FileAnd(other) => {
+            if sidecar_dirs
+                .is_some_and(|dirs| other.parent().is_some_and(|dir| !dirs.contains(dir)))
+            {
+                Some(None)
+            } else {
+                Some(fs::metadata(other).ok().map(|meta| FileStamp::of(&meta)))
+            }
+        }
+    };
+    if let (Some(side), Some(prev)) = (side, prev)
+        && prev.stamp == stamp
+        && let Some(kept) = prev.kept.as_ref().filter(|kept| kept.side == side)
+    {
+        return Ok(FileRead { entry: kept.entry.clone(), state: prev.clone() });
+    }
+    let check_sidecar = !matches!(side, Some(None));
+    let mut read = read_uncached(kind, path, stamp, prev, check_sidecar)?;
+    if let Some(side) = side {
+        read.state.kept = Some(KeptRead { entry: read.entry.clone(), side });
+    }
+    Ok(read)
+}
+
+fn read_uncached(
+    kind: AdapterKind,
+    path: &Path,
+    stamp: FileStamp,
+    prev: Option<&FileState>,
+    check_sidecar: bool,
+) -> io::Result<FileRead> {
     match kind {
-        AdapterKind::ClaudeCode => claude::read(path, stamp, prev),
+        AdapterKind::ClaudeCode => claude::read(path, stamp, prev, check_sidecar),
         AdapterKind::Codex => codex::read(path, stamp, prev),
         AdapterKind::Pi => pi::read(path, stamp, prev),
         AdapterKind::Gemini => whole(gemini::read(path, stamp), stamp),
@@ -104,7 +240,8 @@ pub(crate) fn read_file(
         | AdapterKind::KiloCode
         | AdapterKind::Crush
         | AdapterKind::Continue
-        | AdapterKind::Muse => {
+        | AdapterKind::Muse
+        | AdapterKind::Antigravity => {
             Err(io::Error::new(io::ErrorKind::InvalidInput, "a database or index store"))
         }
     }
@@ -125,6 +262,7 @@ pub(crate) fn read_store(kind: AdapterKind, root: &Path) -> io::Result<Option<Ve
         AdapterKind::Crush => crush::read_store(root)?,
         AdapterKind::Continue => continue_dev::read_store(root)?,
         AdapterKind::Muse => muse::read_store(root)?,
+        AdapterKind::Antigravity => antigravity::read_store(root)?,
         _ => return Ok(None),
     };
     Ok(Some(entries))
@@ -210,6 +348,7 @@ pub fn classify_path(kind: AdapterKind, root: &Path, path: &Path) -> PathRole {
         AdapterKind::Continue => continue_dev::classify(&parts),
         AdapterKind::OpenHands => openhands::classify(&parts),
         AdapterKind::Muse => muse::classify(&parts),
+        AdapterKind::Antigravity => antigravity::classify(&parts),
     }
 }
 

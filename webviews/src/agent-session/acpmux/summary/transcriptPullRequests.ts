@@ -18,6 +18,8 @@
 // Changes lists the most recent first. A row's findings are kept per row object, so a transcript
 // that grows re-reads only its new and changed rows.
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import { LayeredMap } from "../conversation/layeredMap";
+import { noteKeptPrefix, notedKeptPrefix, PrefixFlatCache } from "../conversation/prefixFlatMap";
 import { shellCommands, isPullRequestCommand } from "./shellCommands";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -116,9 +118,14 @@ const urlOf = (repo: string, number: number) => `https://github.com/${repo}/pull
 const issueUrlOf = (repo: string, number: number) => `https://github.com/${repo}/issues/${number}`;
 /// Keep quoted targets available, and retain a harmless word for other quoted data so
 /// a nonempty loop iterable or command argument never disappears during sanitization.
+const QUOTED_PR_URL = new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`);
+const QUOTED_ISSUE_URL = new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`);
+const HASH_DIGIT = /#\d/;
+// Characters that cannot join with a following token to extend or alter a PR/issue URL, `#N`, or fence.
+const SAFE_BOUNDARY_END = /[\s,;!?)\]\n]$/;
 const quotedTarget = (value: string) =>
-  new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`).test(value) ||
-  new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`).test(value) ||
+  QUOTED_PR_URL.test(value) ||
+  QUOTED_ISSUE_URL.test(value) ||
   OWNER_REPO_REF.test(value) ||
   /^#?\d+$/.test(value) ||
   /^[\w.-]+\/[\w.-]+$/.test(value);
@@ -136,18 +143,22 @@ const callText = (command: string) =>
 export const pullRequestSourceCommand = (command: string): string => shellCommands(callText(command)).join("\n");
 
 /// Only explicit JSON title fields or a `.title` query are title evidence.
+const JQ_TITLE_RE = /(?:--jq|-q)(?:=|\s+)["']?\.title["']?(?=\s|$)/;
+
 function outputTitle(tool: Tool): string | undefined {
   const output = tool.output?.trim();
   if (!output) return undefined;
-  try {
-    const value: unknown = JSON.parse(output);
-    if (value && typeof value === "object" && typeof (value as { title?: unknown }).title === "string") {
-      return (value as { title: string }).title.trim() || undefined;
+  if (output.charCodeAt(0) === 123) {
+    try {
+      const value: unknown = JSON.parse(output);
+      if (value && typeof value === "object" && typeof (value as { title?: unknown }).title === "string") {
+        return (value as { title: string }).title.trim() || undefined;
+      }
+    } catch {
+      // `gh pr view --jq .title` emits a plain line rather than JSON.
     }
-  } catch {
-    // `gh pr view --jq .title` emits a plain line rather than JSON.
   }
-  if (/(?:--jq|-q)(?:=|\s+)["']?\.title["']?(?=\s|$)/.test(tool.command ?? "") && !output.includes("\n")) return output;
+  if (tool.command && JQ_TITLE_RE.test(tool.command) && output.indexOf("\n") < 0) return output;
   return undefined;
 }
 
@@ -179,9 +190,9 @@ function callTarget(rest: string): { ref: Ref; number: number } | undefined {
       if (!word.includes("=") && !SWITCHES.has(word)) index++;
       continue;
     }
-    const url = new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`).exec(word);
+    const url = QUOTED_PR_URL.exec(word);
     if (url) return { ref: { kind: "full", repo: url[1]! }, number: Number(url[2]) };
-    const issue = new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`).exec(word);
+    const issue = QUOTED_ISSUE_URL.exec(word);
     if (issue) return { ref: { kind: "full", repo: issue[1]! }, number: Number(issue[2]) };
     const ref = OWNER_REPO_REF.exec(word);
     if (ref) return { ref: { kind: "full", repo: `${ref[1]}/${ref[2]}` }, number: Number(ref[3]) };
@@ -193,8 +204,18 @@ function callTarget(rest: string): { ref: Ref; number: number } | undefined {
 }
 
 function toolFindings(tool: Tool): Finding[] {
-  if (!succeeded(tool)) return [];
+  if (!succeeded(tool)) return NO_FINDINGS;
   const command = tool.command ?? "";
+  if (!command) return NO_FINDINGS;
+  // Fast reject when no PR/issue command, GitHub URL, owner/repo#N ref, or backslash line
+  // continuation can exist in `command`: avoids 4 sanitization regexes + shell lexing on 99% of calls.
+  if (
+    !command.includes("gh") &&
+    !command.includes("github.com/") &&
+    !command.includes("#") &&
+    !command.includes("\\\n")
+  )
+    return NO_FINDINGS;
   // Strip body/title payloads before URL and shorthand scans; those are data, not activity.
   const scanPlain = pullRequestSourceCommand(command);
   const calls = scanPlain
@@ -298,40 +319,60 @@ function toolFindings(tool: Tool): Finding[] {
         });
     }
   }
-  for (const match of scanPlain.matchAll(PR_URL))
-    found.push({ how: "touched", ref: { kind: "full", repo: match[1]! }, number: Number(match[2]) });
-  for (const match of scanPlain.matchAll(REPO_REF))
-    found.push({
-      how: "mentioned",
-      ref: { kind: "full", repo: `${match[1]}/${match[2]}` },
-      number: Number(match[3]),
-    });
-  for (const match of scanPlain.matchAll(ISSUE_URL))
-    found.push({ how: "mentioned", ref: { kind: "full", repo: match[1]! }, number: Number(match[2]), kind: "issue" });
-  return found;
+  if (scanPlain.includes("/pull/")) {
+    for (const match of scanPlain.matchAll(PR_URL))
+      found.push({ how: "touched", ref: { kind: "full", repo: match[1]! }, number: Number(match[2]) });
+  }
+  if (scanPlain.includes("#")) {
+    for (const match of scanPlain.matchAll(REPO_REF))
+      found.push({
+        how: "mentioned",
+        ref: { kind: "full", repo: `${match[1]}/${match[2]}` },
+        number: Number(match[3]),
+      });
+  }
+  if (scanPlain.includes("/issues/")) {
+    for (const match of scanPlain.matchAll(ISSUE_URL))
+      found.push({ how: "mentioned", ref: { kind: "full", repo: match[1]! }, number: Number(match[2]), kind: "issue" });
+  }
+  return found.length === 0 ? NO_FINDINGS : found;
 }
 
 /// The pull requests a reply names: links, then `owner/repo#N`, then `repo #N`, then a bare `#N`.
 function replyFindings(text: string): Finding[] {
-  if (!text.includes("#") && !text.includes("/pull/") && !text.includes("/issues/")) return [];
+  const hasPull = text.includes("/pull/");
+  const hasIssues = text.includes("/issues/");
+  const hasHashDigit = HASH_DIGIT.test(text);
+  if (!hasPull && !hasIssues && !hasHashDigit) return NO_FINDINGS;
   const found: Finding[] = [];
   const mention = (ref: Ref, number: string, kind?: "pullRequest" | "issue") =>
     found.push({ how: "mentioned", ref, number: Number(number), kind });
   // Links and `owner/repo#N` first, then blanked so their numbers are not read again as `#N`.
-  let rest = text.replace(PR_URL, (_, repo: string, number: string) => {
-    mention({ kind: "full", repo }, number, "pullRequest");
-    return " ";
-  });
-  rest = rest.replace(ISSUE_URL, (_, repo: string, number: string) => {
-    mention({ kind: "full", repo }, number, "issue");
-    return " ";
-  });
-  rest = rest.replace(REPO_REF, (_, owner: string, name: string, number: string) => {
-    mention({ kind: "full", repo: `${owner}/${name}` }, number);
-    return " ";
-  });
+  let rest = text;
+  if (hasPull) {
+    rest = rest.replace(PR_URL, (_, repo: string, number: string) => {
+      mention({ kind: "full", repo }, number, "pullRequest");
+      return " ";
+    });
+  }
+  if (hasIssues) {
+    rest = rest.replace(ISSUE_URL, (_, repo: string, number: string) => {
+      mention({ kind: "full", repo }, number, "issue");
+      return " ";
+    });
+  }
+  if (!hasHashDigit) return found.length === 0 ? NO_FINDINGS : found;
+  if (rest.includes("/")) {
+    rest = rest.replace(REPO_REF, (_, owner: string, name: string, number: string) => {
+      mention({ kind: "full", repo: `${owner}/${name}` }, number);
+      return " ";
+    });
+  }
   // A code block's `#N` is code (a color, a fragment), not a pull request.
-  rest = rest.replace(FENCE, " ");
+  if (rest.includes("```")) {
+    rest = rest.replace(FENCE, " ");
+  }
+  if (!HASH_DIGIT.test(rest)) return found.length === 0 ? NO_FINDINGS : found;
   rest = rest.replace(NAMED_REF, (_, name: string, space: string, number: string) => {
     const word = name.toLowerCase();
     // `PR #5`, `PR#5`: the folder's.
@@ -339,24 +380,118 @@ function replyFindings(text: string): Finding[] {
     else mention({ kind: "name", name: word, orFolder: space === " " }, number);
     return " ";
   });
-  for (const match of rest.matchAll(BARE_REF)) mention({ kind: "folder" }, match[1]!);
-  return found;
+  if (HASH_DIGIT.test(rest)) {
+    for (const match of rest.matchAll(BARE_REF)) mention({ kind: "folder" }, match[1]!);
+  }
+  return found.length === 0 ? NO_FINDINGS : found;
 }
 
 /// Each row's findings, for the row object they were read from. A row's findings do not depend on
 /// the options (a reply is only read when `replies` asks), so readers with and without `replies`
 /// share them.
 const cache = new WeakMap<AcpmuxRow, Finding[]>();
+/// A tool call's findings, by call object. A running turn's activity row is a new object each time a
+/// call is added or settles, but the calls it kept are the same objects: each row write (``OrderedRows.set``)
+/// parsed every call of the row again, O(calls) per event and O(calls²) per turn. Calls are not
+/// changed in place, so a kept call's findings are the same.
+const toolCache = new WeakMap<Tool, Finding[]>();
+function cachedToolFindings(tool: Tool): Finding[] {
+  let kept = toolCache.get(tool);
+  if (kept === undefined) {
+    kept = toolFindings(tool);
+    toolCache.set(tool, kept);
+  }
+  return kept;
+}
 
-function rowFindings(row: AcpmuxRow, replies: boolean): Finding[] {
-  if (row.kind !== "activity" && !(replies && row.kind === "assistant")) return [];
-  if (row.kind === "assistant" && row.streaming) return [];
+// Shared by every row with none; frozen, since no reader may grow a row's list.
+const NO_FINDINGS = Object.freeze([]) as unknown as Finding[];
+/// Where an activity row's last call's findings start in its list, by row object (`activityFindings`).
+const lastCallAt = new WeakMap<AcpmuxRow, number>();
+
+/// An activity row's findings, from the same row's previous object when the new one kept its calls
+/// in order: a running turn's row gains a call, or settles its last, on each event, and walking every
+/// kept call through `toolCache` again was O(calls) WeakMap reads and a new array per event. Only the
+/// calls past what was kept are read; the result is the list a walk of every call gives.
+function activityFindings(row: AcpmuxRow, previous: AcpmuxRow | undefined): Finding[] {
+  const items = row.items ?? [];
+  let from = 0;
+  let findings: Finding[] = NO_FINDINGS;
+  const before = previous && previous !== row && previous.kind === "activity" ? previous.items : undefined;
+  const kept = before ? cache.get(previous!) : undefined;
+  if (before && kept && before.length > 0 && before.length <= items.length) {
+    const last = before.length - 1;
+    let same = true;
+    for (let at = 0; at < last; at += 1)
+      if (before[at]!.tool !== items[at]!.tool) {
+        same = false;
+        break;
+      }
+    if (same) {
+      if (before[last]!.tool === items[last]!.tool) {
+        from = before.length;
+        findings = kept;
+      } else {
+        // The previous last call changed (it settled): its findings are read again, the rest kept.
+        from = last;
+        const cut = lastCallAt.get(previous!) ?? kept.length;
+        findings = cut === kept.length ? kept : kept.slice(0, cut);
+      }
+    }
+  }
+  let own = false;
+  let lastAt = findings.length;
+  for (let at = from; at < items.length; at += 1) {
+    lastAt = findings.length;
+    const tool = items[at]!.tool;
+    if (!tool) continue;
+    const found = cachedToolFindings(tool);
+    if (found.length === 0) continue;
+    // A kept list is the previous row's own: copied once, never written.
+    if (own) findings.push(...found);
+    else {
+      findings = [...findings, ...found];
+      own = true;
+    }
+  }
+  lastCallAt.set(row, items.length > from ? lastAt : (lastCallAt.get(previous!) ?? findings.length));
+  return findings;
+}
+
+const replyCache = new WeakMap<AcpmuxRow, Finding[]>();
+
+function cachedReplyFindings(row: AcpmuxRow, previous?: AcpmuxRow): Finding[] {
+  const kept = replyCache.get(row);
+  if (kept !== undefined) return kept;
+  const text = row.text ?? "";
+  if (previous && previous.kind === "assistant") {
+    const prevFindings = replyCache.get(previous);
+    if (prevFindings !== undefined) {
+      const prevText = previous.text ?? "";
+      if (text === prevText) {
+        replyCache.set(row, prevFindings);
+        return prevFindings;
+      }
+      if (text.length > prevText.length && text.startsWith(prevText) && SAFE_BOUNDARY_END.test(prevText)) {
+        const delta = text.slice(prevText.length);
+        if (!delta.includes("#") && !delta.includes("/") && !delta.includes("`")) {
+          replyCache.set(row, prevFindings);
+          return prevFindings;
+        }
+      }
+    }
+  }
+  const findings = replyFindings(text);
+  replyCache.set(row, findings);
+  return findings;
+}
+
+function rowFindings(row: AcpmuxRow, replies: boolean, previous?: AcpmuxRow): Finding[] {
+  if (row.kind !== "activity" && !(replies && row.kind === "assistant")) return NO_FINDINGS;
+  if (row.kind === "assistant" && row.streaming) return NO_FINDINGS;
   const kept = cache.get(row);
   if (kept) return kept;
-  const findings =
-    row.kind === "activity"
-      ? (row.items ?? []).flatMap((item) => (item.tool ? toolFindings(item.tool) : []))
-      : replyFindings(row.text ?? "");
+  const findings = row.kind === "activity" ? activityFindings(row, previous) : cachedReplyFindings(row, previous);
   cache.set(row, findings);
   return findings;
 }
@@ -380,11 +515,16 @@ const fingerprints = new WeakMap<AcpmuxRow, string>();
 
 // The producer asks only about the row it changed. A reply chunk with the same PR references
 // leaves the revision alone; a new mention updates it without scanning historical replies.
-export function pullRequestRowKey(row: AcpmuxRow | undefined, replies = true): string {
+/// PREVIOUS, the same row's object before this one, lets an activity row read only its new calls.
+export function pullRequestRowKey(row: AcpmuxRow | undefined, replies = true, previous?: AcpmuxRow): string {
   if (!row) return "";
   // Streaming references may change the dock key, but settling identical text must change it too.
   const findings =
-    row.kind === "assistant" ? (replies ? replyFindings(row.text ?? "") : []) : rowFindings(row, replies);
+    row.kind === "assistant"
+      ? replies
+        ? cachedReplyFindings(row, previous)
+        : NO_FINDINGS
+      : rowFindings(row, replies, previous);
   if (findings.length === 0) return "";
   let fingerprint = fingerprints.get(row);
   if (fingerprint === undefined) {
@@ -415,102 +555,510 @@ export type TranscriptPullRequestOptions = {
   replies?: boolean;
 };
 
-/// The chat's pull requests in the order it first touched or named them.
-export function transcriptPullRequests(
-  rows: readonly AcpmuxRow[],
-  { folder, replies = false }: TranscriptPullRequestOptions = {},
-): SummaryPullRequest[] {
-  const perRow = rows.map((row) => rowFindings(row, replies));
+const EMPTY_BATCH: readonly (readonly Finding[])[] = Object.freeze([]);
+const EMPTY_PULL_REQUESTS: readonly SummaryPullRequest[] = Object.freeze([]);
+
+/// Guards `PrefixFlatCache` against callers/tests that mutate a `rows` array in place (`rows.push`):
+/// immutable snapshots hit an O(1) WeakMap length check; once an array's length changes in place,
+/// `mutatedRowArrays` marks it permanently so all summary readers bypass cached `PrefixFlat` entries.
+const trackedRowLengths = new WeakMap<readonly AcpmuxRow[], number>();
+const mutatedRowArrays = new WeakSet<readonly AcpmuxRow[]>();
+export function isMutatedSummaryRows(rows: readonly AcpmuxRow[]): boolean {
+  if (mutatedRowArrays.has(rows)) return true;
+  const prevLen = trackedRowLengths.get(rows);
+  if (prevLen === undefined) {
+    trackedRowLengths.set(rows, rows.length);
+    return false;
+  }
+  if (prevLen === rows.length) return false;
+  mutatedRowArrays.add(rows);
+  return true;
+}
+
+const prFindingRowsNoReplies = new PrefixFlatCache<AcpmuxRow, readonly Finding[]>((row) => {
+  const findings = rowFindings(row, false);
+  return findings.length > 0 ? [findings] : EMPTY_BATCH;
+});
+const prFindingRowsWithReplies = new PrefixFlatCache<AcpmuxRow, readonly Finding[]>((row) => {
+  const findings = rowFindings(row, true);
+  return findings.length > 0 ? [findings] : EMPTY_BATCH;
+});
+
+type PrFoldState = {
+  readonly itemsLen: number;
+  readonly fromRef: WeakRef<readonly number[]>;
+  readonly fromLen: number;
+  readonly firstRowIndex: number;
+  readonly lastRowIndex: number;
+  readonly folder: string | undefined;
+  readonly known: ReadonlyMap<string, string>;
+  readonly baseIndex: ReadonlyMap<string, number>;
+  readonly indexOverlay: LayeredMap<number>;
+  readonly list: readonly SummaryPullRequest[];
+  readonly hasNameRef: boolean;
+};
+
+const prStatesByItems = new WeakMap<readonly (readonly Finding[])[], Map<string | undefined, PrFoldState>>();
+const PR_RECENT_CAP = 4;
+let prRecentNoReplies: WeakRef<readonly (readonly Finding[])[]>[] = [];
+let prRecentWithReplies: WeakRef<readonly (readonly Finding[])[]>[] = [];
+
+function repoNameLower(repo: string): string | undefined {
+  const slash = repo.indexOf("/");
+  if (slash < 0) return undefined;
+  const nextSlash = repo.indexOf("/", slash + 1);
+  const seg = nextSlash < 0 ? repo.slice(slash + 1) : repo.slice(slash + 1, nextSlash);
+  return seg ? seg.toLowerCase() : undefined;
+}
+
+function resolveRef(ref: Ref, known: ReadonlyMap<string, string>, folder: string | undefined): string | undefined {
+  return ref.kind === "full"
+    ? ref.repo
+    : ref.kind === "name"
+      ? (known.get(ref.name) ?? (ref.orFolder ? folder : undefined))
+      : folder;
+}
+
+function storePrState(items: readonly (readonly Finding[])[], state: PrFoldState, replies: boolean): void {
+  let byItems = prStatesByItems.get(items);
+  if (!byItems) prStatesByItems.set(items, (byItems = new Map()));
+  byItems.set(state.folder, state);
+
+  const ring = replies ? prRecentWithReplies : prRecentNoReplies;
+  const live: WeakRef<readonly (readonly Finding[])[]>[] = [new WeakRef(items)];
+  for (let i = 0; i < ring.length && live.length < PR_RECENT_CAP; i += 1) {
+    const ref = ring[i]!;
+    const deref = ref.deref();
+    if (deref && deref !== items) live.push(ref);
+  }
+  if (replies) prRecentWithReplies = live;
+  else prRecentNoReplies = live;
+}
+
+function findPrTailPredecessor(
+  items: readonly (readonly Finding[])[],
+  from: readonly number[],
+  folder: string | undefined,
+  replies: boolean,
+): PrFoldState | undefined {
+  const ring = replies ? prRecentWithReplies : prRecentNoReplies;
+  let best: PrFoldState | undefined;
+  for (let i = 0; i < ring.length; i += 1) {
+    const prevItems = ring[i]!.deref();
+    if (!prevItems || prevItems.length === 0 || prevItems.length >= items.length) continue;
+    const prevState = prStatesByItems.get(prevItems)?.get(folder);
+    if (!prevState || prevState.fromLen !== prevItems.length) continue;
+    if (notedKeptPrefix(prevItems, items) !== prevItems.length) continue;
+    if (from[0] !== prevState.firstRowIndex || from[prevItems.length - 1] !== prevState.lastRowIndex) continue;
+    if (!best || prevItems.length > best.itemsLen) best = prevState;
+  }
+  return best;
+}
+
+function applyPrNote(
+  prior: SummaryPullRequest | undefined,
+  repo: string,
+  number: number,
+  how: "opened" | "touched" | "mentioned",
+  at: number,
+  title: string | undefined,
+  changed: boolean,
+  kind: "pullRequest" | "issue" | undefined,
+  encounter: number,
+  cloneOnMutate: boolean,
+): SummaryPullRequest {
+  if ((!kind && how !== "mentioned") || prior?.kind === "pullRequest") kind = "pullRequest";
+  if (!kind && prior?.kind) kind = prior.kind;
+  const url = kind === "issue" ? issueUrlOf(repo, number) : urlOf(repo, number);
+  if (!prior) {
+    return {
+      url,
+      repo,
+      number,
+      ...(kind ? { kind } : how !== "mentioned" ? { kind: "pullRequest" as const } : {}),
+      ...(title ? { title } : {}),
+      state: "open",
+      opened: how === "opened",
+      ...(changed || how === "opened" ? { changed: true } : {}),
+      ...(how === "mentioned" ? { mentioned: true } : {}),
+      firstTouched: encounter,
+      touched: at,
+    };
+  }
+  const pr = cloneOnMutate ? { ...prior } : prior;
+  pr.url = url;
+  pr.touched = at;
+  if (kind) pr.kind = kind;
+  else if (how !== "mentioned") pr.kind = "pullRequest";
+  if (how !== "mentioned") delete pr.mentioned;
+  if (how === "opened") pr.opened = true;
+  if (changed || how === "opened") pr.changed = true;
+  if (title) pr.title = title;
+  return pr;
+}
+
+function applyPrSettle(
+  pr: SummaryPullRequest,
+  state: PullRequestState,
+  at: number | undefined,
+  cloneOnMutate: boolean,
+): SummaryPullRequest {
+  const next = cloneOnMutate ? { ...pr } : pr;
+  next.state = state;
+  if (next.state === "closed" && at !== undefined) next.closedAt = at;
+  else if (next.state === "open") delete next.closedAt;
+  return next;
+}
+
+function extendPrState(
+  prev: PrFoldState,
+  items: readonly (readonly Finding[])[],
+  from: readonly number[],
+  folder: string | undefined,
+): PrFoldState | undefined {
+  const startBatch = prev.itemsLen;
+  let addedKnown: Map<string, string> | undefined;
+  for (let b = startBatch; b < items.length; b += 1) {
+    const findings = items[b]!;
+    for (let f = 0; f < findings.length; f += 1) {
+      const finding = findings[f]!;
+      const repo = finding.how === "opened" ? finding.repo : finding.ref.kind === "full" ? finding.ref.repo : undefined;
+      if (!repo) continue;
+      const name = repoNameLower(repo);
+      if (name && !prev.known.has(name) && !addedKnown?.has(name)) {
+        // A newly discovered repository can change how an earlier `repo #N` ref resolves.
+        if (prev.hasNameRef) return undefined;
+        addedKnown ??= new Map();
+        addedKnown.set(name, repo);
+      }
+    }
+  }
+  const known: ReadonlyMap<string, string> = addedKnown ? new Map([...prev.known, ...addedKnown]) : prev.known;
+  const baseLen = prev.list.length;
+  let nextList: SummaryPullRequest[] | undefined;
+  let mutated: Set<number> | undefined;
+  const appended: SummaryPullRequest[] = [];
+  const indexUpdates = new Map<string, number>();
+  let hasNameRef = prev.hasNameRef;
+
+  const readAt = (idx: number): SummaryPullRequest =>
+    idx >= baseLen ? appended[idx - baseLen]! : nextList ? nextList[idx]! : prev.list[idx]!;
+  const isMutable = (idx: number): boolean => idx >= baseLen || (mutated !== undefined && mutated.has(idx));
+  const writeAt = (idx: number, pr: SummaryPullRequest): void => {
+    if (idx >= baseLen) {
+      appended[idx - baseLen] = pr;
+      return;
+    }
+    if (!nextList) nextList = prev.list.slice();
+    nextList[idx] = pr;
+    (mutated ??= new Set()).add(idx);
+  };
+
+  for (let b = startBatch; b < items.length; b += 1) {
+    const findings = items[b]!;
+    const index = from[b]!;
+    const at = index + 1;
+    for (let f = 0; f < findings.length; f += 1) {
+      const finding = findings[f]!;
+      const encounter = index + f / 1000;
+      if (finding.how === "opened") {
+        if (finding.number <= 0) continue;
+        const identity = `${finding.repo.toLowerCase()}#${finding.number}`;
+        const idx =
+          indexUpdates.get(identity) ??
+          (prev.indexOverlay.size > 0 ? prev.indexOverlay.get(identity) : undefined) ??
+          prev.baseIndex.get(identity);
+        if (idx === undefined) {
+          const created = applyPrNote(
+            undefined,
+            finding.repo,
+            finding.number,
+            "opened",
+            at,
+            finding.title,
+            true,
+            finding.kind,
+            encounter,
+            false,
+          );
+          indexUpdates.set(identity, baseLen + appended.length);
+          appended.push(created);
+        } else {
+          const updated = applyPrNote(
+            readAt(idx),
+            finding.repo,
+            finding.number,
+            "opened",
+            at,
+            finding.title,
+            true,
+            finding.kind,
+            encounter,
+            !isMutable(idx),
+          );
+          writeAt(idx, updated);
+        }
+        continue;
+      }
+      if (finding.ref.kind === "name") hasNameRef = true;
+      const repo = resolveRef(finding.ref, known, folder);
+      if (finding.how !== "settle") {
+        if (!repo || finding.number <= 0) continue;
+        const identity = `${repo.toLowerCase()}#${finding.number}`;
+        const idx =
+          indexUpdates.get(identity) ??
+          (prev.indexOverlay.size > 0 ? prev.indexOverlay.get(identity) : undefined) ??
+          prev.baseIndex.get(identity);
+        if (idx === undefined) {
+          const created = applyPrNote(
+            undefined,
+            repo,
+            finding.number,
+            finding.how,
+            at,
+            finding.title,
+            finding.changed === true,
+            finding.kind,
+            encounter,
+            false,
+          );
+          indexUpdates.set(identity, baseLen + appended.length);
+          appended.push(created);
+        } else {
+          const updated = applyPrNote(
+            readAt(idx),
+            repo,
+            finding.number,
+            finding.how,
+            at,
+            finding.title,
+            finding.changed === true,
+            finding.kind,
+            encounter,
+            !isMutable(idx),
+          );
+          writeAt(idx, updated);
+        }
+        continue;
+      }
+      if (repo) {
+        const identity = `${repo.toLowerCase()}#${finding.number}`;
+        const idx =
+          indexUpdates.get(identity) ??
+          (prev.indexOverlay.size > 0 ? prev.indexOverlay.get(identity) : undefined) ??
+          prev.baseIndex.get(identity);
+        if (idx !== undefined) {
+          writeAt(idx, applyPrSettle(readAt(idx), finding.state, finding.at, !isMutable(idx)));
+        }
+      } else {
+        const total = baseLen + appended.length;
+        for (let idx = 0; idx < total; idx += 1) {
+          const pr = readAt(idx);
+          if (pr.number === finding.number) {
+            writeAt(idx, applyPrSettle(pr, finding.state, finding.at, !isMutable(idx)));
+          }
+        }
+      }
+    }
+  }
+
+  let finalList: readonly SummaryPullRequest[];
+  if (nextList) {
+    for (let i = 0; i < appended.length; i += 1) nextList.push(appended[i]!);
+    finalList = nextList;
+  } else if (appended.length > 0) {
+    finalList = prev.list.concat(appended);
+    noteKeptPrefix(finalList, prev.list, prev.list.length);
+  } else {
+    finalList = prev.list;
+  }
+  const indexOverlay = indexUpdates.size > 0 ? prev.indexOverlay.with(indexUpdates) : prev.indexOverlay;
+  return {
+    itemsLen: items.length,
+    fromRef: new WeakRef(from),
+    fromLen: from.length,
+    firstRowIndex: from[0]!,
+    lastRowIndex: from[from.length - 1]!,
+    folder,
+    known,
+    baseIndex: prev.baseIndex,
+    indexOverlay,
+    list: finalList,
+    hasNameRef,
+  };
+}
+
+function foldPrStateFull(
+  items: readonly (readonly Finding[])[],
+  from: readonly number[],
+  folder: string | undefined,
+): PrFoldState {
   // Every repository the transcript names, by its name, for `repo #N`.
   const known = new Map<string, string>();
   const learn = (repo: string) => {
-    const name = repo.split("/")[1]?.toLowerCase();
+    const name = repoNameLower(repo);
     if (name && !known.has(name)) known.set(name, repo);
   };
   if (folder) learn(folder);
-  for (const findings of perRow)
-    for (const finding of findings)
+  for (let b = 0; b < items.length; b += 1) {
+    const findings = items[b]!;
+    for (let f = 0; f < findings.length; f += 1) {
+      const finding = findings[f]!;
       if (finding.how === "opened") learn(finding.repo);
-      else if (finding.ref?.kind === "full") learn(finding.ref.repo);
-  const resolve = (ref: Ref): string | undefined =>
-    ref.kind === "full"
-      ? ref.repo
-      : ref.kind === "name"
-        ? (known.get(ref.name) ?? (ref.orFolder ? folder : undefined))
-        : folder;
+      else if (finding.ref.kind === "full") learn(finding.ref.repo);
+    }
+  }
 
   // Issues and pull requests share a number space. Keep one record per repository/number so an
   // `/issues/N` mention and a later (or earlier) PR reference cannot leave duplicate Sources.
-  const found = new Map<string, SummaryPullRequest>();
-  const note = (
-    repo: string,
-    number: number,
-    how: "opened" | "touched" | "mentioned",
-    at: number,
-    title?: string,
-    changed = false,
-    kind?: "pullRequest" | "issue",
-    encounter = at,
-  ) => {
-    if (number <= 0) return;
-    const prUrl = urlOf(repo, number),
-      issueUrl = issueUrlOf(repo, number),
-      identity = `${repo.toLowerCase()}#${number}`;
-    // GitHub issues and PRs share a number space; /issues/N may redirect to a proven PR. Once a
-    // record has been proven as a PR, later issue evidence (including comment fragments) reuses it.
-    const prior = found.get(identity);
-    if ((!kind && how !== "mentioned") || prior?.kind === "pullRequest") kind = "pullRequest";
-    if (!kind && prior?.kind) kind = prior.kind;
-    const url = kind === "issue" ? issueUrl : prUrl;
-    const pr = prior;
-    if (pr) {
-      pr.url = url;
-    }
-    if (!pr) {
-      found.set(identity, {
-        url,
-        repo,
-        number,
-        ...(kind ? { kind } : how !== "mentioned" ? { kind: "pullRequest" as const } : {}),
-        ...(title ? { title } : {}),
-        state: "open",
-        opened: how === "opened",
-        ...(changed || how === "opened" ? { changed: true } : {}),
-        ...(how === "mentioned" ? { mentioned: true } : {}),
-        firstTouched: encounter,
-        touched: at,
-      });
-      return;
-    }
-    pr.touched = at;
-    if (kind) pr.kind = kind;
-    else if (how !== "mentioned") pr.kind = "pullRequest";
-    if (how !== "mentioned") delete pr.mentioned;
-    if (how === "opened") pr.opened = true;
-    if (changed || how === "opened") pr.changed = true;
-    if (title) pr.title = title;
-  };
-  perRow.forEach((findings, index) => {
+  const indexMap = new Map<string, number>();
+  const list: SummaryPullRequest[] = [];
+  let hasNameRef = false;
+
+  for (let b = 0; b < items.length; b += 1) {
+    const findings = items[b]!;
+    const index = from[b]!;
     const at = index + 1;
-    findings.forEach((finding, findingIndex) => {
-      const encounter = index + findingIndex / 1000;
+    for (let f = 0; f < findings.length; f += 1) {
+      const finding = findings[f]!;
+      const encounter = index + f / 1000;
       if (finding.how === "opened") {
-        note(finding.repo, finding.number, "opened", at, finding.title, true, finding.kind, encounter);
-        return;
-      }
-      const repo = resolve(finding.ref);
-      if (finding.how !== "settle") {
-        if (repo) note(repo, finding.number, finding.how, at, finding.title, finding.changed, finding.kind, encounter);
-        return;
-      }
-      // Without a repository (no `-R`, no folder), a merge names every one with its number.
-      for (const pr of found.values())
-        if (pr.number === finding.number && (!repo || repo.toLowerCase() === pr.repo.toLowerCase())) {
-          pr.state = finding.state;
-          if (pr.state === "closed" && finding.at !== undefined) pr.closedAt = finding.at;
-          else if (pr.state === "open") delete pr.closedAt;
+        if (finding.number <= 0) continue;
+        const identity = `${finding.repo.toLowerCase()}#${finding.number}`;
+        const idx = indexMap.get(identity);
+        if (idx === undefined) {
+          indexMap.set(identity, list.length);
+          list.push(
+            applyPrNote(
+              undefined,
+              finding.repo,
+              finding.number,
+              "opened",
+              at,
+              finding.title,
+              true,
+              finding.kind,
+              encounter,
+              false,
+            ),
+          );
+        } else {
+          applyPrNote(
+            list[idx]!,
+            finding.repo,
+            finding.number,
+            "opened",
+            at,
+            finding.title,
+            true,
+            finding.kind,
+            encounter,
+            false,
+          );
         }
-    });
-  });
-  return [...found.values()];
+        continue;
+      }
+      if (finding.ref.kind === "name") hasNameRef = true;
+      const repo = resolveRef(finding.ref, known, folder);
+      if (finding.how !== "settle") {
+        if (!repo || finding.number <= 0) continue;
+        const identity = `${repo.toLowerCase()}#${finding.number}`;
+        const idx = indexMap.get(identity);
+        if (idx === undefined) {
+          indexMap.set(identity, list.length);
+          list.push(
+            applyPrNote(
+              undefined,
+              repo,
+              finding.number,
+              finding.how,
+              at,
+              finding.title,
+              finding.changed === true,
+              finding.kind,
+              encounter,
+              false,
+            ),
+          );
+        } else {
+          applyPrNote(
+            list[idx]!,
+            repo,
+            finding.number,
+            finding.how,
+            at,
+            finding.title,
+            finding.changed === true,
+            finding.kind,
+            encounter,
+            false,
+          );
+        }
+        continue;
+      }
+      if (repo) {
+        const identity = `${repo.toLowerCase()}#${finding.number}`;
+        const idx = indexMap.get(identity);
+        if (idx !== undefined) applyPrSettle(list[idx]!, finding.state, finding.at, false);
+      } else {
+        // Without a repository (no `-R`, no folder), a merge names every one with its number.
+        for (let idx = 0; idx < list.length; idx += 1) {
+          const pr = list[idx]!;
+          if (pr.number === finding.number) applyPrSettle(pr, finding.state, finding.at, false);
+        }
+      }
+    }
+  }
+  return {
+    itemsLen: items.length,
+    fromRef: new WeakRef(from),
+    fromLen: from.length,
+    firstRowIndex: from[0]!,
+    lastRowIndex: from[from.length - 1]!,
+    folder,
+    known,
+    baseIndex: indexMap,
+    indexOverlay: LayeredMap.empty<number>(),
+    list,
+    hasNameRef,
+  };
+}
+
+/// Cached read-only view of the chat's pull requests for internal summary consumers that never
+/// mutate the returned array (e.g. `sessionSummary.ts`).
+export function transcriptPullRequestsCached(
+  rows: readonly AcpmuxRow[],
+  { folder, replies = false }: TranscriptPullRequestOptions = {},
+): readonly SummaryPullRequest[] {
+  if (isMutatedSummaryRows(rows)) {
+    const items: (readonly Finding[])[] = [];
+    const from: number[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const findings = rowFindings(rows[i]!, replies);
+      if (findings.length > 0) {
+        items.push(findings);
+        from.push(i);
+      }
+    }
+    if (items.length === 0) return EMPTY_PULL_REQUESTS;
+    return foldPrStateFull(items, from, folder).list;
+  }
+  const read = (replies ? prFindingRowsWithReplies : prFindingRowsNoReplies).read(rows);
+  if (read.items.length === 0) return EMPTY_PULL_REQUESTS;
+  const cached = prStatesByItems.get(read.items)?.get(folder);
+  if (cached && cached.fromRef.deref() === read.from) return cached.list;
+  const predecessor = findPrTailPredecessor(read.items, read.from, folder, replies);
+  const state =
+    (predecessor ? extendPrState(predecessor, read.items, read.from, folder) : undefined) ??
+    foldPrStateFull(read.items, read.from, folder);
+  storePrState(read.items, state, replies);
+  return state.list;
+}
+
+/// The chat's pull requests in the order it first touched or named them.
+export function transcriptPullRequests(
+  rows: readonly AcpmuxRow[],
+  options: TranscriptPullRequestOptions = {},
+): SummaryPullRequest[] {
+  return transcriptPullRequestsCached(rows, options).slice();
 }

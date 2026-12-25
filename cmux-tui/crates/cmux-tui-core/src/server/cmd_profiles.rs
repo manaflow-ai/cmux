@@ -8,8 +8,11 @@ use crate::Mux;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(super) fn list_personal(mux: &Arc<Mux>) -> anyhow::Result<Value> {
-    personal::list(mux)
+pub(super) fn list_personal(
+    mux: &Arc<Mux>,
+    known: Option<&personal::KnownPersonal>,
+) -> anyhow::Result<Value> {
+    personal::list(mux, known)
 }
 
 #[allow(clippy::too_many_arguments)]

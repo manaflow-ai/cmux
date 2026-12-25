@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # Copyright 2026 Manaflow, Inc.
 # SPDX-License-Identifier: GPL-3.0-or-later
+# reads-submodule: ghostty-next (toolchains.json ghostty_sources; scripts/ci/shell_guards_reading_changes.py initializes it)
 """Notices for the Rust and Zig standard libraries that bundled binaries link.
 
   toolchain_notices.py check-repo [--repo DIR]   texts match toolchains.json;
                                                  the toolchain pins match it
   toolchain_notices.py install --resources DIR   copy the texts to
                                                  DIR/toolchain-licenses/
+                                                 (Rust's gzip-compressed)
 
 Every Rust binary statically links the standard library (std, core, alloc,
 compiler_builtins and their vendored dependencies) of the rustc that built
@@ -30,6 +32,11 @@ stored text (texts/<file>), its sha256 and where it came from:
         of the shipped binaries. An entry with no sources is a reviewed Zig
         that CI may still install (the classic Ghostty's, or the next one
         before the ghostty-next gitlink moves to it); its LICENSE is bundled too.
+The bundle carries each Zig LICENSE as is and each Rust COPYRIGHT-library.html
+gzip-compressed (<file>.gz, `gzip -9 -n` bytes): the four Rust texts are 2.6 MB
+of HTML that nothing in the app reads and compress about 30 to 1, while every
+byte of each text stays in the app (gunzip or zcat reads it, any browser opens
+the result). The checks compare the decompressed bytes with the reviewed sha256.
 check-repo fails when a pin moves, so a toolchain bump stops until the new
 text is reviewed and recorded. A missing build.zig.zon fails (initialize the
 submodule); nothing is skipped.
@@ -45,12 +52,15 @@ Python 3.9+ standard library only: the Xcode phase may run /usr/bin/python3.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import zlib
 from typing import List, Optional
 
 HERE = Path(__file__).resolve().parent
@@ -68,6 +78,8 @@ class ManifestError(RuntimeError):
 
 class Text:
     KEYS = {"version", "file", "sha256", "source", "binaries"}
+    # Bundled as <file>.gz (gzip -9, no name or mtime) instead of <file>.
+    COMPRESSED = False
 
     def __init__(self, data: dict, texts: Path, extra: set):
         unknown = set(data) - self.KEYS - extra
@@ -93,8 +105,20 @@ class Text:
             return f"{self.file}: stored text does not match its sha256 in toolchains.json"
         return None
 
+    @property
+    def bundled_file(self) -> str:
+        """The path under the bundle's toolchain-licenses directory."""
+        return f"{self.file}.gz" if self.COMPRESSED else self.file
+
+    def bundled_bytes(self) -> bytes:
+        """The bytes install writes: the stored text, gzip-compressed when COMPRESSED."""
+        data = self.path.read_bytes()
+        return gzip.compress(data, compresslevel=9, mtime=0) if self.COMPRESSED else data
+
 
 class RustToolchain(Text):
+    COMPRESSED = True
+
     def __init__(self, data: dict, texts: Path):
         super().__init__(data, texts, {"rustc_commit", "toolchain_files"})
         if not re.fullmatch(r"[0-9a-f]{40}", data["rustc_commit"]):
@@ -206,28 +230,88 @@ def repo_problems(manifest: Manifest, root: Path) -> List[str]:
 # Bundle ---------------------------------------------------------------------------
 
 
+def _target_matches(dest: Path, target: Path, text: Text) -> bool:
+    if not target.is_file() or target.is_symlink():
+        return False
+    # Never follow a symlink in any parent component under dest.
+    cur = target.parent
+    while cur != dest and cur != cur.parent:
+        if cur.is_symlink():
+            return False
+        cur = cur.parent
+    try:
+        data = target.read_bytes()
+        if text.COMPRESSED:
+            data = gzip.decompress(data)
+    except (OSError, EOFError, zlib.error):
+        return False
+    return hashlib.sha256(data).hexdigest() == text.sha256
+
+
+def _prune_unexpected(dest: Path, expected_rel: set) -> None:
+    expected_dirs = set()
+    for rel in expected_rel:
+        parent = Path(rel).parent
+        while str(parent) not in ("", "."):
+            expected_dirs.add(parent.as_posix())
+            parent = parent.parent
+    for root, dirs, files in os.walk(dest, topdown=False, followlinks=False):
+        root_path = Path(root)
+        for name in files:
+            p = root_path / name
+            rel = p.relative_to(dest).as_posix()
+            if rel not in expected_rel or p.is_symlink():
+                p.unlink()
+        for name in dirs:
+            p = root_path / name
+            rel = p.relative_to(dest).as_posix()
+            if p.is_symlink():
+                p.unlink()
+            elif rel not in expected_dirs:
+                shutil.rmtree(p)
+
+
 def install(manifest: Manifest, resources: Path) -> Path:
-    """Copy every stored text to <resources>/toolchain-licenses (replaced)."""
+    """Copy every stored text to <resources>/toolchain-licenses (pruning stale
+    entries and reusing unchanged notices so warm builds skip gzip -9);
+    Rust texts go in gzip-compressed as <file>.gz."""
     problems = text_problems(manifest)
     if problems:
         raise ManifestError("; ".join(problems))
     dest = resources / Path(manifest.bundle_dir).name
-    if dest.exists():
-        shutil.rmtree(dest)
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        dest.unlink()
+    expected_rel = {Path(text.bundled_file).as_posix() for text in manifest.texts()}
+    if dest.is_dir():
+        _prune_unexpected(dest, expected_rel)
+    else:
+        dest.mkdir(parents=True, exist_ok=True)
     for text in manifest.texts():
-        target = dest / text.file
+        target = dest / text.bundled_file
+        if _target_matches(dest, target, text):
+            continue
+        if target.is_symlink() or (target.exists() and not target.is_dir()):
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(text.path, target)
+        target.write_bytes(text.bundled_bytes())
     return dest
 
 
 def _bundled_problem(manifest: Manifest, app: Path, text: Text) -> Optional[str]:
-    rel = f"{manifest.bundle_dir}/{text.file}"
+    rel = f"{manifest.bundle_dir}/{text.bundled_file}"
     path = app / rel
     if not path.is_file():
         return f"{rel} is not bundled"
-    if hashlib.sha256(path.read_bytes()).hexdigest() != text.sha256:
-        return f"{rel} differs from the reviewed text"
+    data = path.read_bytes()
+    if text.COMPRESSED:
+        try:
+            data = gzip.decompress(data)
+        except (OSError, EOFError) as error:
+            return f"{rel} is not a readable gzip file ({error})"
+    if hashlib.sha256(data).hexdigest() != text.sha256:
+        return f"{rel} differs from the reviewed text" + (" (compared decompressed)" if text.COMPRESSED else "")
     return None
 
 

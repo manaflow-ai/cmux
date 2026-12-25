@@ -128,6 +128,10 @@ pub enum ResourceOperation {
     ChiefEngineSet,
     #[serde(rename = "chief.stop")]
     ChiefStop,
+    #[serde(rename = "chief.automation.list")]
+    ChiefAutomationList,
+    #[serde(rename = "chief.automation.update")]
+    ChiefAutomationUpdate,
     #[serde(rename = "chief.continue")]
     ChiefContinue,
     #[serde(rename = "chief.retry")]
@@ -186,8 +190,16 @@ pub enum ResourceOperation {
     DiffCommentsSave,
     #[serde(rename = "diff.comments.send")]
     DiffCommentsSend,
+    #[serde(rename = "diff.comments.thread")]
+    DiffCommentsThread,
     #[serde(rename = "git.branches")]
     GitBranches,
+    #[serde(rename = "git.review.comment")]
+    GitReviewComment,
+    #[serde(rename = "git.review.post")]
+    GitReviewPost,
+    #[serde(rename = "git.review.start")]
+    GitReviewStart,
     #[serde(rename = "git.commit")]
     GitCommit,
     #[serde(rename = "git.diff")]
@@ -210,6 +222,8 @@ pub enum ResourceOperation {
     GitWorktreeRemove,
     #[serde(rename = "git.worktree.setup")]
     GitWorktreeSetup,
+    #[serde(rename = "git.worktree.setup.run")]
+    GitWorktreeSetupRun,
     #[serde(rename = "history.entries.list")]
     HistoryEntriesList,
     #[serde(rename = "history.entries.remove")]
@@ -442,6 +456,8 @@ pub enum ResourceOperation {
     OriginConfirmationIssue,
     #[serde(rename = "closed.list")]
     ClosedList,
+    #[serde(rename = "closed.lookup")]
+    ClosedLookup,
     #[serde(rename = "closed.delete")]
     ClosedDelete,
     #[serde(rename = "closed.reopen")]
@@ -462,6 +478,14 @@ pub enum ResourceOperation {
     SettingsResetAll,
     #[serde(rename = "settings.edit")]
     SettingsEdit,
+    #[serde(rename = "settings.history")]
+    SettingsHistory,
+    #[serde(rename = "settings.undo")]
+    SettingsUndo,
+    #[serde(rename = "settings.restore")]
+    SettingsRestore,
+    #[serde(rename = "settings.reset_group")]
+    SettingsResetGroup,
     #[serde(rename = "keybindings.get")]
     KeybindingsGet,
     #[serde(rename = "keybindings.set")]
@@ -470,6 +494,8 @@ pub enum ResourceOperation {
     KeybindingsRemove,
     #[serde(rename = "keybindings.reset")]
     KeybindingsReset,
+    #[serde(rename = "language_packs.ensure")]
+    LanguagePacksEnsure,
     #[serde(rename = "window_record.list")]
     WindowRecordList,
     #[serde(rename = "window_record.put")]
@@ -518,6 +544,8 @@ pub enum ResourceOperation {
     SidebarReset,
     #[serde(rename = "project.list")]
     ProjectList,
+    #[serde(rename = "project.actions.list")]
+    ProjectActionsList,
     #[serde(rename = "project.observe")]
     ProjectObserve,
     #[serde(rename = "project.add")]
@@ -566,6 +594,8 @@ pub enum ResourceOperation {
     ThemeSchemeExport,
     #[serde(rename = "theme.scheme.from_image")]
     ThemeSchemeFromImage,
+    #[serde(rename = "theme.slots.resolve")]
+    ThemeSlotsResolve,
     #[serde(rename = "stash.create")]
     StashCreate,
     #[serde(rename = "stash.list")]
@@ -618,6 +648,8 @@ pub enum ResourceOperation {
     CloudVmPublicationApiKeys,
     #[serde(rename = "cloud.vm.revoke_publication_api_key")]
     CloudVmRevokePublicationApiKey,
+    #[serde(rename = "cloud.vm.agent_key_create")]
+    CloudVmAgentKeyCreate,
     #[serde(rename = "cloud.runs.create")]
     CloudRunsCreate,
     #[serde(rename = "cloud.runs.start")]
@@ -646,6 +678,26 @@ pub enum ResourceOperation {
     CloudOwnerHarnessLoginCopy,
     #[serde(rename = "cloud.owner.github_app")]
     CloudOwnerGithubApp,
+    #[serde(rename = "cloud.owner.github_repos")]
+    CloudOwnerGithubRepos,
+    #[serde(rename = "cloud.owner.github_connect")]
+    CloudOwnerGithubConnect,
+    #[serde(rename = "cloud.owner.op")]
+    CloudOwnerOp,
+    #[serde(rename = "cloud.owner.github_complete")]
+    CloudOwnerGithubComplete,
+    #[serde(rename = "cloud.owner.github_list")]
+    CloudOwnerGithubList,
+    #[serde(rename = "cloud.owner.github_clone_token")]
+    CloudOwnerGithubCloneToken,
+    #[serde(rename = "cloud.owner.slack")]
+    CloudOwnerSlack,
+    #[serde(rename = "cloud.owner.slack_awake")]
+    CloudOwnerSlackAwake,
+    #[serde(rename = "cloud.owner.account")]
+    CloudOwnerAccount,
+    #[serde(rename = "cloud.owner.flags")]
+    CloudOwnerFlags,
     #[serde(rename = "cloud.owner.turn_checkpoint")]
     CloudOwnerTurnCheckpoint,
     #[serde(rename = "cloud.owner.turn_rewind")]
@@ -658,12 +710,24 @@ pub enum ResourceOperation {
     CloudPreviewsCreateLink,
     #[serde(rename = "cloud.previews.revoke_link")]
     CloudPreviewsRevokeLink,
+    #[serde(rename = "cloud.artifacts.read")]
+    CloudArtifactsRead,
     #[serde(rename = "cloud.machine.io")]
     CloudMachineIo,
     #[serde(rename = "cloud.machine.chat_access")]
     CloudMachineChatAccess,
     #[serde(rename = "cloud.machine.share_chat")]
     CloudMachineShareChat,
+    #[serde(rename = "cloud.machine.chat_secrets")]
+    CloudMachineChatSecrets,
+    #[serde(rename = "cloud.machine.chief_start")]
+    CloudMachineChiefStart,
+    #[serde(rename = "cloud.machine.chief_resize")]
+    CloudMachineChiefResize,
+    #[serde(rename = "cloud.machine.setup_desktop")]
+    CloudMachineSetupDesktop,
+    #[serde(rename = "cloud.machine.fork")]
+    CloudMachineFork,
     #[serde(rename = "room.create")]
     RoomCreate,
     #[serde(rename = "room.delete")]
@@ -822,6 +886,7 @@ pub use name_index::{PublicSlotIndexes, resolve_name};
 #[path = "resource/wire_name_tests.rs"]
 mod resource_operation_wire_name_tests;
 mod scope;
+mod tab_identity;
 mod wire_decimal;
 mod wire_name;
 
@@ -831,6 +896,7 @@ pub use envelope::{
 };
 use hex::encode_hex;
 pub use journal::{ResourceDelta, ResourceDeltaBatch, ResourceJournal};
+pub use tab_identity::TabResourceIdentity;
 pub use wire_decimal::WireDecimal;
 
 macro_rules! public_id {
@@ -913,39 +979,6 @@ public_id!(FrontendProjectionPublicId, "projection");
 public_id!(PairingRequestPublicId, "pairing");
 public_id!(SidebarViewPublicId, "sidebar_view");
 public_id!(SidebarPluginPublicId, "sidebar_plugin");
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TabResourceIdentity {
-    pub tab_id: TabPublicId,
-    pub content_id: ContentPublicId,
-}
-
-impl TabResourceIdentity {
-    pub fn new(tab_id: TabPublicId, content_id: ContentPublicId) -> Self {
-        Self { tab_id, content_id }
-    }
-
-    pub fn persisted_terminal(tab_id: TabPublicId, terminal_id: TerminalPublicId) -> Self {
-        Self::new(tab_id, ContentPublicId::Terminal(terminal_id))
-    }
-
-    pub fn persisted_browser(tab_id: TabPublicId, browser_id: BrowserPublicId) -> Self {
-        Self::new(tab_id, ContentPublicId::Browser(browser_id))
-    }
-
-    pub fn terminal(terminal_id: Option<TerminalPublicId>) -> Result<Self, ResourceError> {
-        let terminal_id = match terminal_id {
-            Some(terminal_id) => terminal_id,
-            None => TerminalPublicId::random()?,
-        };
-        Ok(Self::persisted_terminal(TabPublicId::random()?, terminal_id))
-    }
-
-    pub fn browser() -> Result<Self, ResourceError> {
-        Ok(Self::persisted_browser(TabPublicId::random()?, BrowserPublicId::random()?))
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "lowercase")]

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::network::{NetworkNode, NetworkStatus};
 use cmux_device_kind::DeviceKind;
-use cmux_device_kind::screen::{self, Screen};
+use cmux_device_kind::screen::{self, NoScreen, Screen};
 
 /// What the stores said, as their own `--json` printed it.
 #[derive(Clone, Debug, Default)]
@@ -114,10 +114,19 @@ pub(crate) struct Device {
     /// may run chats here in Full access. None for every other row, which has no such setting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_access: Option<bool>,
+    /// An acpmux peer down a day or more (acpmux `parked`): offline, retried hourly. The CLI
+    /// adds how to remove it (`print_listing`); `detail` itself stays plain for every surface.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub parked: bool,
     /// What the Screen Sharing page offers for it (`cmux_device_kind::screen::offer`): View, or
     /// nothing with the reason. None for a row that is not a machine (a person's login).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<Screen>,
+    /// The device hub's id of this machine's screen host, when the hub lists one: what a viewer
+    /// opens (`cmux tab new-mac-screen --device`), so a row that offers View names the screen it
+    /// opens. None when the hub lists none or was not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub_device: Option<String>,
 }
 
 /// Where an available computer was found.
@@ -148,6 +157,10 @@ pub(crate) struct Available {
     /// a host the person's own ssh config names.
     pub mine: bool,
     pub found: Found,
+    /// Whether ssh answers on it from here (`reach.rs`): set before `cmux device list` prints,
+    /// and with `--json --probe`; absent when nothing probed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<super::reach::SshReach>,
 }
 
 /// Hosts a person reaches with ssh that are never a computer to add: git
@@ -192,6 +205,9 @@ pub(crate) struct Pool {
 pub(crate) struct Listing {
     pub network: NetworkStatus,
     pub devices: Vec<Device>,
+    /// Settings also reads the device hub directly. Exclude the same screen hosts there.
+    #[serde(rename = "cloudHubDeviceIDs", skip_serializing_if = "Vec::is_empty")]
+    pub cloud_hub_device_ids: Vec<String>,
     pub available: Vec<Available>,
     /// Network computers left out of `available` as members of a short-lived pool.
     pub pools: Vec<Pool>,
@@ -237,11 +253,22 @@ fn fold_pools(available: Vec<(bool, Available)>) -> (Vec<(bool, Available)>, Vec
     (kept, counts.into_iter().map(|(stem, count)| Pool { stem, count }).collect())
 }
 
-/// What a peer down for over a day says: it is not failing now, it is gone.
-fn parked_detail(name: &str) -> String {
-    format!(
-        "Not reachable for over a day; tried again hourly. If it is gone for good: cmux device remove {name}"
-    )
+/// What a peer down for over a day says: it is not failing now, it is gone quiet, and the last
+/// reason it failed stays visible, since a failure that lasted a day may be one to fix. Plain
+/// for every surface: the CLI adds its own remove hint (`print_listing`).
+fn parked_detail(error: Option<&str>) -> String {
+    let base = "Not reachable for over a day; tried again hourly.";
+    match error.filter(|e| !acpmux_parking_line(e)) {
+        Some(reason) => format!("{base} Last error: {reason}"),
+        None => base.to_owned(),
+    }
+}
+
+/// acpmux's own words for a parked link (this build's, and an older build's frozen
+/// countdown), not a reason the link failed.
+fn acpmux_parking_line(error: &str) -> bool {
+    error.starts_with("peer unreachable for over a day")
+        || error.starts_with("peer unavailable; next automatic retry")
 }
 
 /// The person's ssh config alias for network computer `node`: one whose
@@ -284,7 +311,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         let url = text(peer, "url").unwrap_or_default();
         // A peer joined over the mesh has no URL: its name is the only key to its node.
         let node = match url_host(&url) {
-            Some(host) => nodes.iter().find(|n| n.answers_to(&host)),
+            Some(host) => nodes.iter().find(|n| n.answers_to(host)),
             None => node_named(nodes, &name),
         };
         let error = text(peer, "error").filter(|e| !e.is_empty());
@@ -301,7 +328,15 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         } else {
             State::Offline
         };
-        let device = peer_device(peer, &url, node);
+        let hub = hub_screen(peer);
+        let device = peer_device(peer, &url, node, hub.as_ref());
+        let os = node
+            .map(|n| n.os.clone())
+            .filter(|os| !os.is_empty())
+            .or_else(|| hub.as_ref().and_then(HubScreen::platform).map(str::to_owned));
+        let screen = hub_refusal(hub.as_ref(), device).map(|reason| Screen::None {
+            reason: if connected { reason } else { NoScreen::Offline },
+        });
         devices.push(Device {
             id: format!("peer:{name}"),
             name: name.clone(),
@@ -310,19 +345,21 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             symbol: device.symbol(),
             roles: vec![Role::RunsAgents],
             state,
-            os: node.map(|n| n.os.clone()).filter(|os| !os.is_empty()),
+            os,
             reach: node.map(|n| reach_of(n, net_name)),
             via: vec![Via::Peer { name: name.clone() }],
             added_at: None,
             detail: if parked {
-                Some(parked_detail(&name))
+                Some(parked_detail(error.as_deref()))
             } else if state == State::Error {
                 error
             } else {
                 None
             },
             full_access: None,
-            screen: None,
+            parked,
+            screen,
+            hub_device: hub.as_ref().and_then(HubScreen::id).map(str::to_owned),
         });
     }
     for paired in array(&sources.pairing, "devices") {
@@ -365,7 +402,9 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             detail: None,
             full_access: matches!(role.as_str(), "client" | "phone")
                 .then(|| paired["full_access"] == true),
+            parked: false,
             screen: None,
+            hub_device: None,
         });
     }
     for row in sources.joined.as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -393,7 +432,9 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             added_at: text(row, "createdAt"),
             detail: None,
             full_access: None,
+            parked: false,
             screen: None,
+            hub_device: None,
         });
     }
     if sources.remote["enabled"].as_bool() == Some(true) {
@@ -438,13 +479,11 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             ));
         }
     }
-    for d in &mut devices {
+    for d in devices.iter_mut().filter(|d| d.screen.is_none()) {
         d.screen = screen_of(d);
     }
     devices.sort_by(|a, b| {
-        rank(a.state)
-            .cmp(&rank(b.state))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        rank(a.state).cmp(&rank(b.state)).then_with(|| cmp_case_insensitive(&a.name, &b.name))
     });
 
     let taken = |n: &NetworkNode| {
@@ -462,6 +501,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
                     os: n.os.clone(),
                     mine: n.mine,
                     found: Found::Network,
+                    ssh: None,
                 },
             )
         })
@@ -469,22 +509,25 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
     let (mut available, pools) = fold_pools(available);
     available.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
     let known = |host: &str| {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = host.trim_end_matches('.');
         let by_peer = array(&sources.peers, "peers").iter().any(|p| {
-            let url = text(p, "url").unwrap_or_default();
-            text(p, "name").is_some_and(|n| n.eq_ignore_ascii_case(&host))
-                || url_host(&url).is_some_and(|h| h == host)
+            p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(host))
+                || p["url"]
+                    .as_str()
+                    .and_then(url_host)
+                    .is_some_and(|h| h.eq_ignore_ascii_case(host))
         });
         let by_device = devices.iter().any(|d| {
-            d.name.eq_ignore_ascii_case(&host)
-                || d.reach
-                    .as_ref()
-                    .is_some_and(|r| r.address.eq_ignore_ascii_case(&host) || r.ips.contains(&host))
+            d.name.eq_ignore_ascii_case(host)
+                || d.reach.as_ref().is_some_and(|r| {
+                    r.address.eq_ignore_ascii_case(host)
+                        || r.ips.iter().any(|ip| ip.eq_ignore_ascii_case(host))
+                })
         });
         by_peer
             || by_device
-            || nodes.iter().any(|n| n.answers_to(&host))
-            || NOT_COMPUTERS.contains(&host.as_str())
+            || nodes.iter().any(|n| n.answers_to(host))
+            || NOT_COMPUTERS.iter().any(|nc| nc.eq_ignore_ascii_case(host))
     };
     // An alias whose HostName is a device, a peer, a tailnet node or a forge is that machine.
     let mut ssh: Vec<Available> = sources
@@ -497,9 +540,10 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             os: String::new(),
             mine: true,
             found: Found::SshConfig,
+            ssh: None,
         })
         .collect();
-    ssh.sort_by_key(|a| a.name.to_ascii_lowercase());
+    ssh.sort_by(|a, b| cmp_ascii_case_insensitive(&a.name, &b.name));
 
     let invites = array(&sources.pairing, "tickets")
         .iter()
@@ -513,7 +557,20 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             })
         })
         .collect();
+    // Keep Cloud peers through pairing and network deduplication: otherwise their daemon
+    // pairing or network address could put them straight back into Devices.
+    let mut cloud_hub_device_ids = Vec::new();
+    devices.retain(|row| {
+        if row.device != DeviceKind::Cloud {
+            return true;
+        }
+        if let Some(id) = &row.hub_device {
+            cloud_hub_device_ids.push(id.clone());
+        }
+        false
+    });
     Listing {
+        cloud_hub_device_ids,
         network,
         devices,
         available: available.into_iter().map(|(_, a)| a).chain(ssh).collect(),
@@ -545,7 +602,9 @@ fn login_row(
         added_at,
         detail,
         full_access: None,
+        parked: false,
         screen: None,
+        hub_device: None,
     }
 }
 
@@ -575,14 +634,102 @@ fn reported(record: &Value) -> Option<DeviceKind> {
 }
 
 /// An acpmux peer's kind: a Cloud machine (a `ws://`/`wss://` peer, as the app's location picker
-/// tells them apart) by its source; else what the peer reported in its health; else its OS.
-fn peer_device(peer: &Value, url: &str, node: Option<&NetworkNode>) -> DeviceKind {
-    if url.starts_with("ws://") || url.starts_with("wss://") {
+/// tells them apart) by its source; else what the peer reported in its health; else, for a
+/// machine only the mesh hub reaches (no health), what the device hub says of it (a Linux one
+/// sharing its screen is a Linux desktop); else its OS.
+fn peer_device(
+    peer: &Value,
+    url: &str,
+    node: Option<&NetworkNode>,
+    hub: Option<&HubScreen>,
+) -> DeviceKind {
+    // The mesh book marks Cloud hosts explicitly. They have no URL and may report
+    // a Linux desktop just like a physical computer. Older Cloud peers use WebSockets.
+    if peer["where"] == "cloud" || url.starts_with("ws://") || url.starts_with("wss://") {
         return DeviceKind::Cloud;
     }
     reported(&peer["health"])
         .or_else(|| reported(peer))
+        .or_else(|| match hub {
+            Some(HubScreen::Listed { platform, shared: true, .. })
+                if platform.eq_ignore_ascii_case("linux") =>
+            {
+                Some(DeviceKind::LinuxDesktop)
+            }
+            _ => None,
+        })
         .unwrap_or_else(|| node.map_or(DeviceKind::Generic, |n| DeviceKind::from_os(&n.os)))
+}
+
+/// What the device hub says of the screen of a machine only the mesh hub reaches: acpmux's
+/// `deviceHub` on its `peers` row, read from the hub's device list (`GET /v1/devices`) by the
+/// share host. Absent when nothing read that list (no share host runs here).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HubScreen {
+    /// No device hub record has its name: no screen host signed in for it.
+    Absent,
+    /// Its record: its hub id (empty from an acpmux before it sent one), the platform it
+    /// registered as, whether it shares its screen, and whether its screen host holds the hub's
+    /// socket (`online`; true from an acpmux before it sent one). A screen host the hub lists
+    /// offline refuses a View with `host_offline` (the tab's "Is Offline"), however the mesh
+    /// reaches the machine.
+    Listed { id: String, platform: String, shared: bool, online: bool },
+}
+
+impl HubScreen {
+    fn platform(&self) -> Option<&str> {
+        match self {
+            HubScreen::Listed { platform, .. } if !platform.is_empty() => Some(platform),
+            _ => None,
+        }
+    }
+
+    fn id(&self) -> Option<&str> {
+        match self {
+            HubScreen::Listed { id, .. } if !id.is_empty() => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// A peer row's [`HubScreen`]: a mesh host's (`via: "hub"`) or, from an acpmux that sends it,
+/// an ssh peer's. None for a row with no `deviceHub` (no share host read the hub's list).
+fn hub_screen(peer: &Value) -> Option<HubScreen> {
+    let hub = &peer["deviceHub"];
+    match hub["listed"].as_bool()? {
+        false => Some(HubScreen::Absent),
+        true => Some(HubScreen::Listed {
+            id: text(hub, "id").unwrap_or_default(),
+            platform: text(hub, "platform").unwrap_or_default(),
+            shared: hub["screenShared"].as_bool() == Some(true),
+            online: hub["online"].as_bool() != Some(false),
+        }),
+    }
+}
+
+/// Why a machine whose kind says nothing, or a Linux desktop, has no screen to view, when the
+/// device hub tells: no screen host signed in, or a Linux one with sharing off. None leaves it
+/// to its kind and OS (`screen::offer`). A Linux desktop's View opens only the screen host the hub
+/// lists (`macScreen.open` refuses any other), so a row the hub lists none for says why instead
+/// of offering a View that opens nothing (a Linux desktop read "view" while no share could open it,
+/// 2026-11-23). A Mac keeps its View: cmux Remote's screen worker there may register under
+/// another name than the peer's.
+fn hub_refusal(hub: Option<&HubScreen>, device: DeviceKind) -> Option<NoScreen> {
+    if !matches!(device, DeviceKind::Generic | DeviceKind::LinuxDesktop) {
+        return None;
+    }
+    match hub? {
+        HubScreen::Absent => Some(NoScreen::NoScreenHost),
+        // The machine answers the mesh, but its screen host is not on the hub: a View would
+        // open a tab that says it is offline (2026-11-26: listed online, tab "Is Offline").
+        HubScreen::Listed { online: false, .. } => Some(NoScreen::Offline),
+        HubScreen::Listed { platform, shared: false, .. }
+            if platform.eq_ignore_ascii_case("linux") =>
+        {
+            Some(NoScreen::SharingOff)
+        }
+        HubScreen::Listed { .. } => None,
+    }
 }
 
 /// A pairing's kind: what the device reported, else its OS, else an iPhone for a phone pairing.
@@ -609,10 +756,27 @@ fn reach_of(n: &NetworkNode, network: &'static str) -> Reach {
     }
 }
 
+fn cmp_ascii_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+}
+
+fn cmp_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        cmp_ascii_case_insensitive(a, b)
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
 fn kind_of(os: Option<&str>) -> Kind {
-    match os.map(str::to_ascii_lowercase).as_deref() {
-        Some("ios" | "android" | "ipados") => Kind::Phone,
-        _ => Kind::Computer,
+    if os.is_some_and(|s| {
+        s.eq_ignore_ascii_case("ios")
+            || s.eq_ignore_ascii_case("android")
+            || s.eq_ignore_ascii_case("ipados")
+    }) {
+        Kind::Phone
+    } else {
+        Kind::Computer
     }
 }
 
@@ -624,8 +788,8 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v[key].as_str().map(str::to_owned)
 }
 
-/// The host of a peer URL (`ssh://[user@]host[:port]`, `ws://host:port/…`), lowercased.
-fn url_host(url: &str) -> Option<String> {
+/// The host of a peer URL (`ssh://[user@]host[:port]`, `ws://host:port/…`), without trailing dots.
+fn url_host(url: &str) -> Option<&str> {
     let (_, rest) = url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     let hostport = authority.rsplit('@').next()?;
@@ -633,25 +797,27 @@ fn url_host(url: &str) -> Option<String> {
         Some(v6) => v6.split(']').next()?,
         None => hostport.split(':').next()?,
     };
-    (!host.is_empty()).then(|| host.trim_end_matches('.').to_ascii_lowercase())
+    let host = host.trim_end_matches('.');
+    (!host.is_empty()).then_some(host)
 }
 
 /// The device `key` names: its id, its name, or its network address, case-insensitive.
 pub(crate) fn find<'a>(listing: &'a Listing, key: &str) -> Option<&'a Device> {
     let key = key.trim();
-    let lower = key.to_ascii_lowercase();
     listing
         .devices
         .iter()
         .find(|d| d.id == key)
-        .or_else(|| listing.devices.iter().find(|d| d.name.to_ascii_lowercase() == lower))
+        .or_else(|| listing.devices.iter().find(|d| d.name.eq_ignore_ascii_case(key)))
         .or_else(|| {
             listing.devices.iter().find(|d| {
                 d.reach.as_ref().is_some_and(|r| {
-                    let addr = r.address.to_ascii_lowercase();
-                    addr == lower
-                        || addr.split('.').next() == Some(lower.as_str())
-                        || r.ips.contains(&lower)
+                    r.address.eq_ignore_ascii_case(key)
+                        || r.address
+                            .split('.')
+                            .next()
+                            .is_some_and(|label| label.eq_ignore_ascii_case(key))
+                        || r.ips.iter().any(|ip| ip.eq_ignore_ascii_case(key))
                 })
             })
         })

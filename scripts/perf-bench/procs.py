@@ -22,10 +22,14 @@ import ctypes
 import os
 import re
 import subprocess
+import sys
 import time
 
-_libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
-_libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next"))
+import macos_libs  # noqa: E402  (scripts/cmux-next: a stand-in off a Mac, so this imports anywhere)
+
+_libproc = macos_libs.library("/usr/lib/libproc.dylib")
+_libsystem = macos_libs.library("/usr/lib/libSystem.B.dylib")
 try:
     _responsible = _libsystem.responsibility_get_pid_responsible_for_pid
     _responsible.restype = ctypes.c_int
@@ -38,8 +42,7 @@ class _Timebase(ctypes.Structure):
     _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
 
 
-_timebase = _Timebase()
-_libsystem.mach_timebase_info(ctypes.byref(_timebase))
+_timebase = macos_libs.timebase_of(_libsystem, _Timebase())
 MB = 1048576.0
 
 
@@ -86,8 +89,94 @@ def _delta32(last: int, first: int) -> int:
     return (last - first) & 0xFFFFFFFF
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+try:
+    _PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024
+except (AttributeError, OSError, ValueError):
+    _PAGE_KIB = 4
+
+
+def _linux_process_table(proc: str = "/proc") -> list[tuple[int, int, str]] | None:
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    rows: list[tuple[int, int, str]] = []
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            pdir = entry.path
+            try:
+                with open(os.path.join(pdir, "stat"), "rb") as fh:
+                    raw_stat = fh.read(512)
+            except OSError:
+                continue
+            lparen = raw_stat.find(b"(")
+            rparen = raw_stat.rfind(b")")
+            if lparen < 0 or rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 2:
+                continue
+            try:
+                ppid = int(parts[1])
+            except ValueError:
+                continue
+            cmd = ""
+            try:
+                with open(os.path.join(pdir, "cmdline"), "rb") as fh:
+                    raw_cmd = fh.read()
+                if raw_cmd:
+                    cmd = raw_cmd.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "surrogateescape").strip()
+            except OSError:
+                pass
+            if not cmd:
+                comm = raw_stat[lparen + 1:rparen].decode("utf-8", "surrogateescape")
+                cmd = f"[{comm}]" if comm else ""
+            if cmd:
+                rows.append((int(name), ppid, cmd))
+    return rows
+
+
+def _linux_resident_mb(proc: str = "/proc") -> dict[int, float] | None:
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    found: dict[int, float] = {}
+    page_kib = _PAGE_KIB
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            try:
+                with open(os.path.join(entry.path, "stat"), "rb") as fh:
+                    raw_stat = fh.read(1024)
+            except OSError:
+                continue
+            rparen = raw_stat.rfind(b")")
+            if rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 22:
+                continue
+            try:
+                rss_pages = int(parts[21])
+            except ValueError:
+                continue
+            found[int(name)] = round((rss_pages * page_kib) / 1024, 1)
+    return found
+
+
 def process_table():
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        rows = _linux_process_table()
+        if rows is not None:
+            return rows
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
     rows = []
     for line in out.splitlines():
         parts = line.strip().split(None, 2)
@@ -97,8 +186,12 @@ def process_table():
 
 
 def resident_mb() -> dict[int, float]:
-    """RSS in MB per pid, from one `ps` call (phys_footprint is the budgeted number; RSS is context)."""
-    out = subprocess.run(["ps", "-axo", "pid=,rss="], capture_output=True, text=True).stdout
+    """RSS in MB per pid, from /proc (Linux) or one `ps` call (macOS)."""
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        found = _linux_resident_mb()
+        if found is not None:
+            return found
+    out = subprocess.run(["ps", "-axo", "pid=,rss="], capture_output=True, text=True, timeout=10).stdout
     found = {}
     for line in out.splitlines():
         parts = line.split()
@@ -225,7 +318,7 @@ class Instance:
         if during:
             during(seconds)
         else:
-            time.sleep(seconds)  # bench: the measured window
+            time.sleep(seconds)  # sleep-ok: the measured window
         elapsed = time.monotonic() - began
         kinds: dict[str, dict] = {}
         totals = {"mw": 0.0, "cpu_pct": 0.0, "wakeups_per_s": 0.0, "disk_kb_per_s": 0.0,

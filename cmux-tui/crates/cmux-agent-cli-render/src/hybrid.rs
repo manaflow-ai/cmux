@@ -9,7 +9,11 @@
 //! cells to show as the real ones, and spans whose override goes because the records now draw
 //! them right. Each delta names the record seq it was computed against.
 
-use crate::{Cell, Color, Grid, Style};
+use crate::wire::{Reader, put, put_shift, put_style, put_text};
+use crate::{Cell, Color, Grid, INVERSE, Style};
+
+// The v1 empty cell marker is the v2 run marker.
+const EMPTY: u8 = 2;
 
 /// One change to an [`Overlay`] row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,10 +45,12 @@ pub struct Overlay {
     cells: Vec<Vec<Option<Cell>>>,
 }
 
-enum Change {
+#[derive(Clone, Copy)]
+enum CellChange {
     Keep,
     Clear,
-    Set(Cell),
+    Set,
+    SetRightHalf,
 }
 
 fn cell_at(grid: &Grid, y: usize, x: usize) -> Option<&Cell> {
@@ -84,45 +90,57 @@ impl Overlay {
     /// stays as it is, one the records draw right loses its override, and any other is set to
     /// the real cell.
     pub fn diff(&self, drawn: &Grid, real: &Grid) -> Vec<Span> {
-        let blank = Cell::default();
         let mut spans = Vec::new();
+        let mut changes = Vec::with_capacity(usize::from(self.cols));
         for (y, row) in self.cells.iter().enumerate() {
             let Ok(row_no) = u16::try_from(y) else { break };
-            let mut open: Option<Span> = None;
+            changes.clear();
             for (x, over) in row.iter().enumerate() {
-                let Ok(col) = u16::try_from(x) else { break };
-                let want = cell_at(real, y, x).unwrap_or(&blank);
-                let under = cell_at(drawn, y, x).unwrap_or(&blank);
+                let want = cell_at(real, y, x).unwrap_or(&BLANK);
+                let under = cell_at(drawn, y, x).unwrap_or(&BLANK);
                 let shown = over.as_ref().unwrap_or(under);
                 let change = if shown.looks_same(want) {
-                    Change::Keep
+                    CellChange::Keep
                 } else if under.looks_same(want) {
-                    Change::Clear
+                    CellChange::Clear
                 } else {
-                    Change::Set(want.clone())
+                    CellChange::Set
                 };
-                match (change, &mut open) {
-                    (Change::Clear, Some(Span::Clear { len, .. })) => *len += 1,
-                    (Change::Set(cell), Some(Span::Set { cells, .. }))
-                        if cells.first().is_some_and(|first| first.style == cell.style) =>
-                    {
-                        cells.push(cell);
-                    }
-                    (change, open) => {
-                        spans.extend(open.take());
-                        *open = match change {
-                            Change::Keep => None,
-                            Change::Clear => Some(Span::Clear { row: row_no, col, len: 1 }),
-                            Change::Set(cell) => {
-                                Some(Span::Set { row: row_no, col, cells: vec![cell] })
-                            }
-                        };
-                    }
-                }
+                changes.push(change);
             }
-            spans.extend(open);
+            row_spans(|x| cell_at(real, y, x), row_no, &mut changes, &mut spans);
         }
         spans
+    }
+
+    /// Keyframe delta of this overlay over a blank drawn screen (shift is always 0, since
+    /// scrolling a blank overlay over a blank screen is a no-op).
+    pub(crate) fn keyframe_delta_over_blank(&self, seq: u64, at_ms: u64) -> Delta {
+        let mut spans = Vec::new();
+        let mut changes = Vec::with_capacity(usize::from(self.cols));
+        for (y, row) in self.cells.iter().enumerate() {
+            let Ok(row_no) = u16::try_from(y) else { break };
+            changes.clear();
+            let mut any_change = false;
+            for over in row {
+                let want = over.as_ref().unwrap_or(&BLANK);
+                if BLANK.looks_same(want) {
+                    changes.push(CellChange::Keep);
+                } else {
+                    changes.push(CellChange::Set);
+                    any_change = true;
+                }
+            }
+            if any_change {
+                row_spans(
+                    |x| row.get(x).map(|slot| slot.as_ref().unwrap_or(&BLANK)),
+                    row_no,
+                    &mut changes,
+                    &mut spans,
+                );
+            }
+        }
+        Delta { seq, at_ms, shift: 0, spans }
     }
 
     /// Scroll the shown screen up by `by` rows (down when negative), blank rows coming in. A
@@ -170,6 +188,159 @@ impl Overlay {
         best
     }
 
+    /// [`Overlay::scroll`] over a blank drawn screen. An override there never looks blank (a
+    /// diff over blank sets only cells that do not), so the rows just move: no compose, no
+    /// clone of a cell.
+    pub fn scroll_over_blank(&mut self, by: i16) {
+        let rows = self.cells.len();
+        let n = usize::from(by.unsigned_abs()).min(rows);
+        if n == 0 {
+            return;
+        }
+        let incoming = if by > 0 {
+            self.cells.rotate_left(n);
+            rows - n..rows
+        } else {
+            self.cells.rotate_right(n);
+            0..n
+        };
+        for row in self.cells.get_mut(incoming).into_iter().flatten() {
+            row.fill(None);
+        }
+    }
+
+    /// [`Overlay::apply_delta`] over a blank drawn screen.
+    pub fn apply_delta_over_blank(&mut self, delta: &Delta) {
+        self.scroll_over_blank(delta.shift);
+        self.apply(&delta.spans);
+    }
+
+    /// Each row's [`row_hash`] as shown over a blank drawn screen, into `out`.
+    pub fn row_hashes_over_blank(&self, out: &mut Vec<u64>) {
+        let blank = Cell::default();
+        out.clear();
+        out.extend(
+            self.cells
+                .iter()
+                .map(|row| row_hash(row.iter().map(|over| over.as_ref().unwrap_or(&blank)))),
+        );
+    }
+
+    /// [`Overlay::delta`] over a blank drawn screen, from the rows that changed. `shown` are the
+    /// overlay's row hashes, `real` `real`'s ([`row_hash`]); a row whose hash matches after a
+    /// shift is not diffed. Shifts are ranked by how many rows they line up, and only the best
+    /// `SHIFT_TRIES` are diffed and encoded, against no shift; the smallest wins, as in
+    /// [`Overlay::delta`]. `None`: the screen already shows `real`.
+    pub fn delta_over_blank(
+        &self,
+        real: &Grid,
+        shown: &[u64],
+        real_hashes: &[u64],
+        seq: u64,
+        at_ms: u64,
+        scratch: &mut Vec<u8>,
+    ) -> Option<Delta> {
+        self.delta_over_blank_encoded(real, shown, real_hashes, seq, at_ms, scratch)
+            .map(|(delta, _)| delta)
+    }
+
+    /// Like [`Overlay::delta_over_blank`], also returning the winning delta's encoded bytes so
+    /// [`crate::stream::HybridStream::update`] does not encode it a second time.
+    pub(crate) fn delta_over_blank_encoded(
+        &self,
+        real: &Grid,
+        shown: &[u64],
+        real_hashes: &[u64],
+        seq: u64,
+        at_ms: u64,
+        scratch: &mut Vec<u8>,
+    ) -> Option<(Delta, Vec<u8>)> {
+        if shown == real_hashes {
+            return None;
+        }
+        let rows = shown.len();
+        let blank_row = row_hash((0..self.cols).map(|_| &BLANK));
+        let from = |by: i16, y: usize| -> Option<usize> {
+            let n = usize::from(by.unsigned_abs());
+            if by >= 0 { y.checked_add(n).filter(|from| *from < rows) } else { y.checked_sub(n) }
+        };
+        let shifted = |by: i16, y: usize| from(by, y).and_then(|y| shown.get(y)).copied();
+        let lined_up = |by: i16| {
+            real_hashes
+                .iter()
+                .enumerate()
+                .filter(|(y, want)| shifted(by, *y).unwrap_or(blank_row) == **want)
+                .count()
+        };
+        let base_score = lined_up(0);
+        let mut tries = [(0i16, base_score); SHIFT_TRIES + 1];
+        let limit = i16::try_from(self.rows).unwrap_or(i16::MAX);
+        for by in (-(limit / 4)..limit).filter(|by| *by != 0) {
+            let score = lined_up(by);
+            // Kept best first; a later shift needs strictly more rows to displace one.
+            let Some((_, kept)) = tries.split_first_mut() else { continue };
+            let Some(at) = kept.iter().position(|(_, best)| score > *best) else { continue };
+            if let Some(tail) = kept.get_mut(at..) {
+                tail.rotate_right(1);
+                if let Some(slot) = tail.first_mut() {
+                    *slot = (by, score);
+                }
+            }
+        }
+        let mut best: Option<(Delta, Vec<u8>)> = None;
+        let mut changes = Vec::with_capacity(usize::from(self.cols));
+        for (by, score) in tries {
+            if best.is_some() && score <= base_score {
+                continue;
+            }
+            let mut spans = Vec::new();
+            for (y, want) in real_hashes.iter().enumerate() {
+                if shifted(by, y).unwrap_or(blank_row) == *want {
+                    continue;
+                }
+                let source = from(by, y).and_then(|y| self.cells.get(y));
+                self.diff_row_over_blank(y, source, real, &mut changes, &mut spans);
+            }
+            let candidate = Delta { seq, at_ms, shift: by, spans };
+            scratch.clear();
+            candidate.encode_into(scratch);
+            if best.as_ref().is_none_or(|(_, bytes)| scratch.len() < bytes.len()) {
+                let mut encoded = Vec::with_capacity(scratch.len());
+                encoded.extend_from_slice(scratch);
+                best = Some((candidate, encoded));
+            }
+        }
+        best
+    }
+
+    /// [`Overlay::diff`]'s spans for row `y`, its overrides `source` (a shifted row, `None`
+    /// for a row scrolled in blank), over a blank drawn screen.
+    fn diff_row_over_blank(
+        &self,
+        y: usize,
+        source: Option<&Vec<Option<Cell>>>,
+        real: &Grid,
+        changes: &mut Vec<CellChange>,
+        spans: &mut Vec<Span>,
+    ) {
+        let Ok(row_no) = u16::try_from(y) else { return };
+        changes.clear();
+        for x in 0..usize::from(self.cols) {
+            let want = cell_at(real, y, x).unwrap_or(&BLANK);
+            let shown =
+                source.and_then(|row| row.get(x)).and_then(Option::as_ref).unwrap_or(&BLANK);
+            let change = if shown.looks_same(want) {
+                CellChange::Keep
+            } else if BLANK.looks_same(want) {
+                CellChange::Clear
+            } else {
+                CellChange::Set
+            };
+            changes.push(change);
+        }
+        row_spans(|x| cell_at(real, y, x), row_no, changes, spans);
+    }
+
     /// Apply a delta: its scroll, then its spans.
     pub fn apply_delta(&mut self, delta: &Delta, drawn: &Grid) {
         self.scroll(drawn, delta.shift);
@@ -200,144 +371,217 @@ impl Overlay {
     }
 }
 
-fn put(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let low = (value & 0x7f) as u8;
-        value >>= 7;
-        if value == 0 {
-            out.push(low);
-            return;
+/// One row's spans from its per-cell `changes` against `cell_fn`: a wide glyph's right half
+/// that changes goes as its own set, ahead of the glyph's, and runs of one style are one span.
+fn row_spans<'a>(
+    cell_fn: impl Fn(usize) -> Option<&'a Cell>,
+    row_no: u16,
+    changes: &mut [CellChange],
+    spans: &mut Vec<Span>,
+) {
+    // A glyph that is not one ASCII character and the empty cell right of it (the right
+    // half of a wide glyph): a blank written or erased over the right half erases the
+    // glyph in the viewer's terminal (a right half that looks blank, as one with only a
+    // foreground does, would otherwise go as a clear). So a right half that changes goes
+    // as a set, and its glyph is set with it. A glyph set over a right half that already
+    // looks right needs nothing more.
+    // The right half of a wide glyph has the glyph's style when the daemon's grid gives
+    // it, so the two go in one span. A right half of another style (a blank right of a
+    // narrow glyph, or a wide glyph's spacer the grid left plain) goes as its own span
+    // before the glyph's, so the glyph is written over it and stays.
+    for x in 0..changes.len().saturating_sub(1) {
+        let (Some(glyph), Some(right)) = (cell_fn(x), cell_fn(x + 1)) else {
+            break;
+        };
+        let paired = right.text.is_empty()
+            && !glyph.text.is_empty()
+            && !matches!(glyph.text.as_bytes(), [b] if (0x20..=0x7e).contains(b));
+        if paired
+            && let [this, next, ..] = changes.get_mut(x..).unwrap_or_default()
+            && !matches!(next, CellChange::Keep)
+        {
+            *this = CellChange::Set;
+            *next = CellChange::SetRightHalf;
         }
-        out.push(low | 0x80);
     }
+    let mut open: Option<Span> = None;
+    for (x, &change) in changes.iter().enumerate() {
+        let Ok(col) = u16::try_from(x) else { break };
+        if matches!(change, CellChange::SetRightHalf)
+            && let Some(Span::Set { cells, .. }) = &mut open
+        {
+            let cell = cell_fn(x).unwrap_or(&BLANK);
+            if cells.first().is_some_and(|first| first.style != cell.style) {
+                let glyph: Vec<Cell> = cells.pop().into_iter().collect();
+                if cells.is_empty() {
+                    // The glyph was the span's only cell: nothing is left of it to send.
+                    open = None;
+                } else {
+                    spans.extend(open.take());
+                }
+                spans.push(Span::Set { row: row_no, col, cells: vec![cell.clone()] });
+                // The glyph's span ends here: it starts left of this cell, so the next cell
+                // cannot join it.
+                spans.push(Span::Set { row: row_no, col: col.saturating_sub(1), cells: glyph });
+                continue;
+            }
+        }
+        match (change, &mut open) {
+            (CellChange::Clear, Some(Span::Clear { len, .. })) => *len += 1,
+            (CellChange::Set | CellChange::SetRightHalf, Some(Span::Set { cells, .. }))
+                if cells
+                    .first()
+                    .is_some_and(|first| first.style == cell_fn(x).unwrap_or(&BLANK).style) =>
+            {
+                cells.push(cell_fn(x).unwrap_or(&BLANK).clone());
+            }
+            (change, open) => {
+                spans.extend(open.take());
+                *open = match change {
+                    CellChange::Keep => None,
+                    CellChange::Clear => Some(Span::Clear { row: row_no, col, len: 1 }),
+                    CellChange::Set | CellChange::SetRightHalf => Some(Span::Set {
+                        row: row_no,
+                        col,
+                        cells: vec![cell_fn(x).unwrap_or(&BLANK).clone()],
+                    }),
+                };
+            }
+        }
+    }
+    spans.extend(open);
 }
 
-fn put_color(out: &mut Vec<u8>, color: Color) {
+/// How many shifts besides none [`Overlay::delta_over_blank`] diffs and encodes.
+const SHIFT_TRIES: usize = 2;
+
+static BLANK: Cell = Cell { text: String::new(), style: Style::PLAIN };
+
+#[inline]
+fn pack_color(color: Color) -> u32 {
     match color {
-        Color::Default => out.push(0),
-        Color::Palette(index) => out.extend([1, index]),
-        Color::Rgb(r, g, b) => out.extend([2, r, g, b]),
-    }
-}
-
-/// A cell's text: a printable ASCII byte as itself, an empty cell as 2, anything else as 1,
-/// its length and its UTF-8 bytes.
-fn put_text(out: &mut Vec<u8>, text: &str) {
-    match text.as_bytes() {
-        [byte @ 0x20..=0x7e] => out.push(*byte),
-        [] => out.push(2),
-        bytes => {
-            out.push(1);
-            put(out, bytes.len() as u64);
-            out.extend_from_slice(bytes);
+        Color::Default => 0,
+        Color::Palette(i) => (1 << 24) | u32::from(i),
+        Color::Rgb(r, g, b) => {
+            (2 << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
         }
     }
 }
 
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+#[inline]
+fn fx_mix(h: u64, v: u64) -> u64 {
+    (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95)
 }
 
-impl<'a> Reader<'a> {
-    fn byte(&mut self) -> Option<u8> {
-        let byte = *self.bytes.get(self.pos)?;
-        self.pos += 1;
-        Some(byte)
-    }
-
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
-        let end = self.pos.checked_add(len)?;
-        let bytes = self.bytes.get(self.pos..end)?;
-        self.pos = end;
-        Some(bytes)
-    }
-
-    fn varint(&mut self) -> Option<u64> {
-        let mut value = 0u64;
-        let mut shift = 0;
-        loop {
-            let byte = self.byte()?;
-            value |= u64::from(byte & 0x7f).checked_shl(shift)?;
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-            shift += 7;
-            if shift > 63 {
-                return None;
+/// A row's hash, equal for rows whose cells [`Cell::looks_same`]: a cell that draws no glyph
+/// hashes as one blank, its foreground only under inverse.
+pub fn row_hash<'a>(cells: impl Iterator<Item = &'a Cell>) -> u64 {
+    let mut h = 0x9e37_79b9_7f4a_7c15u64;
+    for cell in cells {
+        let style = cell.style;
+        let bg = pack_color(style.bg);
+        let attrs = u64::from(style.attrs);
+        if cell.is_blank() {
+            let fg = if style.attrs & INVERSE != 0 { pack_color(style.fg) } else { 0 };
+            h = fx_mix(h, (u64::from(fg) << 32) | u64::from(bg));
+            h = fx_mix(h, attrs);
+        } else {
+            let fg = pack_color(style.fg);
+            h = fx_mix(h, (u64::from(fg) << 32) | u64::from(bg));
+            let bytes = cell.text.as_bytes();
+            match bytes {
+                [b] => {
+                    h = fx_mix(h, (1u64 << 63) | (attrs << 8) | u64::from(*b));
+                }
+                _ => {
+                    h = fx_mix(h, (1u64 << 62) | (attrs << 16) | (bytes.len() as u64));
+                    let mut chunks = bytes.chunks_exact(8);
+                    for chunk in &mut chunks {
+                        let word = u64::from_le_bytes([
+                            chunk.first().copied().unwrap_or(0),
+                            chunk.get(1).copied().unwrap_or(0),
+                            chunk.get(2).copied().unwrap_or(0),
+                            chunk.get(3).copied().unwrap_or(0),
+                            chunk.get(4).copied().unwrap_or(0),
+                            chunk.get(5).copied().unwrap_or(0),
+                            chunk.get(6).copied().unwrap_or(0),
+                            chunk.get(7).copied().unwrap_or(0),
+                        ]);
+                        h = fx_mix(h, word);
+                    }
+                    let rem = chunks.remainder();
+                    if !rem.is_empty() {
+                        let mut tail = 0u64;
+                        for (idx, &b) in rem.iter().enumerate() {
+                            tail |= u64::from(b) << (idx * 8);
+                        }
+                        h = fx_mix(h, tail);
+                    }
+                }
             }
         }
     }
+    // SplitMix64 final avalanche.
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
+}
 
-    fn u16(&mut self) -> Option<u16> {
-        u16::try_from(self.varint()?).ok()
-    }
-
-    fn color(&mut self) -> Option<Color> {
-        Some(match self.byte()? {
-            0 => Color::Default,
-            1 => Color::Palette(self.byte()?),
-            2 => Color::Rgb(self.byte()?, self.byte()?, self.byte()?),
-            _ => return None,
-        })
-    }
-
-    fn text(&mut self) -> Option<String> {
-        Some(match self.byte()? {
-            byte @ 0x20..=0x7e => char::from(byte).to_string(),
-            2 => String::new(),
-            1 => {
-                let len = usize::try_from(self.varint()?).ok()?;
-                String::from_utf8(self.take(len)?.to_vec()).ok()?
-            }
-            _ => return None,
-        })
-    }
+/// [`row_hash`] of each of `grid`'s rows, `cols` cells each (a missing cell is blank), into `out`.
+pub fn grid_row_hashes(grid: &Grid, cols: u16, rows: u16, out: &mut Vec<u64>) {
+    out.clear();
+    out.extend(
+        (0..usize::from(rows)).map(|y| {
+            row_hash((0..usize::from(cols)).map(|x| cell_at(grid, y, x).unwrap_or(&BLANK)))
+        }),
+    );
 }
 
 impl Delta {
     /// The delta on the wire: varints for numbers, a span's style once, then its cells' text.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        put(&mut out, self.seq);
-        put(&mut out, self.at_ms);
-        // Zigzag, so a small scroll either way is one byte.
-        let shift = i32::from(self.shift);
-        put(&mut out, ((shift << 1) ^ (shift >> 31)) as u64);
-        put(&mut out, self.spans.len() as u64);
+        self.encode_into(&mut out);
+        out
+    }
+
+    /// [`Delta::encode`], appended to `out`.
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        put(out, self.seq);
+        put(out, self.at_ms);
+        put_shift(out, self.shift);
+        put(out, self.spans.len() as u64);
         for span in &self.spans {
             match span {
                 Span::Set { row, col, cells } => {
-                    put(&mut out, u64::from(*row));
-                    put(&mut out, u64::from(*col));
-                    put(&mut out, ((cells.len() as u64) << 1) | 1);
+                    put(out, u64::from(*row));
+                    put(out, u64::from(*col));
+                    put(out, ((cells.len() as u64) << 1) | 1);
                     let style = cells.first().map(|cell| cell.style).unwrap_or_default();
-                    put_color(&mut out, style.fg);
-                    put_color(&mut out, style.bg);
-                    put(&mut out, u64::from(style.attrs));
+                    put_style(out, style);
                     for cell in cells {
-                        put_text(&mut out, &cell.text);
+                        put_text(out, &cell.text, EMPTY);
                     }
                 }
                 Span::Clear { row, col, len } => {
-                    put(&mut out, u64::from(*row));
-                    put(&mut out, u64::from(*col));
-                    put(&mut out, u64::from(*len) << 1);
+                    put(out, u64::from(*row));
+                    put(out, u64::from(*col));
+                    put(out, u64::from(*len) << 1);
                 }
             }
         }
-        out
     }
 
     /// A delta [`Delta::encode`] wrote, or `None` when the bytes aren't one.
     pub fn decode(bytes: &[u8]) -> Option<Delta> {
-        let mut r = Reader { bytes, pos: 0 };
+        let mut r = Reader::new(bytes);
         let seq = r.varint()?;
         let at_ms = r.varint()?;
-        let zigzag = r.u16()?;
-        let shift = ((zigzag >> 1) as i16) ^ -((zigzag & 1) as i16);
+        let shift = r.shift()?;
         let count = r.varint()?;
-        let mut spans = Vec::new();
+        let mut spans = Vec::with_capacity(usize::try_from(count).unwrap_or(0).min(1024));
         for _ in 0..count {
             let row = r.u16()?;
             let col = r.u16()?;
@@ -347,114 +591,16 @@ impl Delta {
                 spans.push(Span::Clear { row, col, len: n });
                 continue;
             }
-            let style = Style { fg: r.color()?, bg: r.color()?, attrs: r.u16()? };
-            let cells =
-                (0..n).map(|_| Some(Cell { text: r.text()?, style })).collect::<Option<_>>()?;
+            let style = r.style()?;
+            let cells = (0..n)
+                .map(|_| Some(Cell { text: r.text(EMPTY)?, style }))
+                .collect::<Option<_>>()?;
             spans.push(Span::Set { row, col, cells });
         }
-        (r.pos == bytes.len()).then_some(Delta { seq, at_ms, shift, spans })
+        r.is_at_end().then_some(Delta { seq, at_ms, shift, spans })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{BOLD, Line};
-
-    fn grid(rows: &[&[(&str, Style)]]) -> Grid {
-        let mut grid = Grid::blank(20, 4);
-        for (slot, parts) in grid.cells.iter_mut().zip(rows) {
-            let mut line = Line::new();
-            for (text, style) in *parts {
-                line.push(text, *style);
-            }
-            *slot = line.into_row(20);
-        }
-        grid
-    }
-
-    #[test]
-    fn a_delta_turns_the_drawn_screen_into_the_real_one() {
-        let drawn = grid(&[&[("> hi", Style::PLAIN)], &[("hello", Style::fg(174))]]);
-        let real = grid(&[
-            &[("> hi", Style::PLAIN)],
-            &[("hello", Style::fg(174))],
-            &[("Do you want", Style::PLAIN.with(BOLD))],
-            &[("✻ Misting…", Style::fg(174))],
-        ]);
-        let mut overlay = Overlay::new(20, 4);
-        let spans = overlay.diff(&drawn, &real);
-        // Only the two rows the records lack. The space after the spinner draws the same pixels
-        // as the drawn blank, so it splits that row's span in two.
-        let at: Vec<(u16, u16)> = spans
-            .iter()
-            .map(|s| match s {
-                Span::Set { row, col, .. } | Span::Clear { row, col, .. } => (*row, *col),
-            })
-            .collect();
-        assert_eq!(at, [(2, 0), (3, 0), (3, 2)]);
-        overlay.apply(&spans);
-        assert_eq!(real.parity(&overlay.compose(&drawn)), (80, 80));
-        assert!(overlay.diff(&drawn, &real).is_empty());
-    }
-
-    #[test]
-    fn an_override_goes_when_the_screen_moves_on_to_what_the_records_draw() {
-        let drawn = grid(&[&[("> hi", Style::PLAIN)]]);
-        let dialog = grid(&[&[("Allow? y/n", Style::PLAIN)]]);
-        let mut overlay = Overlay::new(20, 4);
-        overlay.apply(&overlay.diff(&drawn, &dialog));
-        assert!(overlay.overrides() > 0);
-        // The dialog closes and the screen is what the records draw again.
-        let spans = overlay.diff(&drawn, &drawn);
-        assert!(spans.iter().all(|s| matches!(s, Span::Clear { row: 0, .. })), "{spans:?}");
-        overlay.apply(&spans);
-        assert_eq!(drawn.parity(&overlay.compose(&drawn)), (80, 80));
-    }
-
-    #[test]
-    fn a_scrolled_screen_moves_the_overlay_instead_of_resending_it() {
-        let drawn = Grid::blank(20, 4);
-        let line = |text| (text, Style::fg(246));
-        let before = grid(&[&[line("one")], &[line("two")], &[line("three")], &[line("four")]]);
-        let after = grid(&[&[line("three")], &[line("four")], &[line("five")], &[line("six")]]);
-        let mut overlay = Overlay::new(20, 4);
-        overlay.apply_delta(&overlay.delta(&drawn, &before, 1, 0), &drawn);
-        let delta = overlay.delta(&drawn, &after, 1, 10);
-        // Two lines printed: a scroll of two and the two new rows, nothing else.
-        assert_eq!(delta.shift, 2);
-        assert!(delta.spans.iter().all(|s| matches!(s, Span::Set { row: 2 | 3, .. })), "{delta:?}");
-        overlay.apply_delta(&delta, &drawn);
-        assert_eq!(after.parity(&overlay.compose(&drawn)), (80, 80));
-    }
-
-    #[test]
-    fn a_delta_round_trips_through_its_bytes() {
-        let delta = Delta {
-            seq: 300,
-            at_ms: 25_000,
-            shift: -3,
-            spans: vec![
-                Span::Set {
-                    row: 3,
-                    col: 7,
-                    cells: ["✻", "a", "", "字", " "]
-                        .into_iter()
-                        .map(|text| Cell {
-                            text: text.into(),
-                            style: Style {
-                                fg: Color::Rgb(1, 2, 3),
-                                bg: Color::Palette(237),
-                                attrs: BOLD,
-                            },
-                        })
-                        .collect(),
-                },
-                Span::Clear { row: 31, col: 99, len: 1 },
-            ],
-        };
-        let bytes = delta.encode();
-        assert_eq!(Delta::decode(&bytes), Some(delta));
-        assert_eq!(Delta::decode(&bytes[..bytes.len() - 1]), None);
-    }
-}
+#[path = "hybrid_tests.rs"]
+mod tests;

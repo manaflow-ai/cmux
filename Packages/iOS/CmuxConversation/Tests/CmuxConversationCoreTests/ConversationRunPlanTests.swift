@@ -103,6 +103,19 @@ import Testing
         #expect(plan.entries.map(\.isLastInRun) == [true, true, true])
     }
 
+    @Test func aTapbackNobodySeesLeavesTheRunAlone() {
+        // The iPhone shows no tapbacks (`ConversationFeatures.iOSTapbacks`): the
+        // same three messages run together, with one tail at the end.
+        var reacted = message(2, "me", minute: 1)
+        reacted.reactions = [ConversationReactionMark(participantID: "a", reaction: .heart)]
+        let messages = [message(1, "me", minute: 0), reacted, message(3, "me", minute: 2)]
+        let plan = ConversationRunPlan(messages: messages, meID: "me", tapbacksSplitRuns: false)
+        #expect(plan.entries.map(\.isFirstInRun) == [true, false, false])
+        #expect(plan.entries.map(\.isLastInRun) == [false, false, true])
+        let tail = ConversationRunPlan(messages: messages, meID: "me", range: 1..<3, tapbacksSplitRuns: false)
+        #expect(tail.entries == Array(plan.entries[1...]))
+    }
+
     @Test func typingFromTheSameSenderKeepsTheRunOpen() {
         let plan = ConversationRunPlan(messages: [message(1, "a", minute: 0)], meID: "me", typingParticipantIDs: ["a"])
         #expect(!plan.entries[0].isLastInRun)

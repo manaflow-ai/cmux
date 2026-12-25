@@ -1,5 +1,6 @@
 @testable import CmuxNextCloud
 @testable import CmuxNextRemote
+import CmuxNextCompat
 import Foundation
 import Testing
 
@@ -36,7 +37,7 @@ struct SSHMachineSecretsTests {
         let home = try Self.scratchHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let ticket = CloudMachineSecrets.ticket(nonce: "ab12", key: "cd34", names: ["API_KEY"])
-        let script = SSHMachineSecrets.installScript(ticket: ticket, word: "w0rd")
+        let script = SSHMachineSecrets.installScript(ticket: ticket, word: "w0rd", receiver: CloudMachineSecrets.receiver)
         let ran = try Self.shell(script, home: home)
         #expect(ran == 0)
         let folder = home.appendingPathComponent(".cmux/machine-config")
@@ -56,7 +57,7 @@ struct SSHMachineSecretsTests {
         let ssh = try Self.standInSSH(in: home)
         let link = SSHMachineSecrets.link(to: try SSHDestination(parsing: "ann@own-machine"),
                                           environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"],
-                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "a1b2")
+                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "a1b2", receiver: CloudMachineSecrets.receiver)
         let values = [(name: "API_KEY", value: "sk-live-1'23"), (name: "DATABASE_URL", value: "postgres://u:p@db/app")]
         let count = try await CloudMachineSecrets.deliver(values, over: link, receiverAt: SSHMachineSecrets.receiverPath,
                                                           ticketAt: SSHMachineSecrets.ticketPath("a1b2"))
@@ -75,7 +76,7 @@ struct SSHMachineSecretsTests {
         let ssh = try Self.standInSSH(in: home)
         let link = SSHMachineSecrets.link(to: try SSHDestination(parsing: "ann@own-machine"),
                                           environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"],
-                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "e5f6")
+                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "e5f6", receiver: CloudMachineSecrets.receiver)
         let values = (0..<70).map { (name: "SECRET_\($0)", value: String(repeating: "'", count: 16 * 1024)) }
         let count = try await CloudMachineSecrets.deliver(values, over: link, receiverAt: SSHMachineSecrets.receiverPath,
                                                           ticketAt: SSHMachineSecrets.ticketPath("e5f6"))
@@ -97,7 +98,7 @@ struct SSHMachineSecretsTests {
         try "#!/bin/sh\necho 'ssh: connect to host own-machine port 22: Connection refused' >&2\nexit 255\n".write(to: ssh, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
         let link = SSHMachineSecrets.link(to: try SSHDestination(parsing: "own-machine"), environment: ["HOME": home.path],
-                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "c3d4")
+                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "c3d4", receiver: CloudMachineSecrets.receiver)
         await #expect(throws: SSHMachineSecrets.Unreachable(message: "ssh: connect to host own-machine port 22: Connection refused")) {
             _ = try await CloudMachineSecrets.deliver([(name: "API_KEY", value: "sk-live-123")], over: link,
                                                       receiverAt: SSHMachineSecrets.receiverPath, ticketAt: SSHMachineSecrets.ticketPath("c3d4"))
@@ -171,6 +172,35 @@ struct SSHMachineSecretsTests {
         }
         await stopping.value
         #expect(!pty.isRunning)
+    }
+
+    /// ssh's exit closes the run's two pipes with no stop, even while a grandchild (a ControlPersist master)
+    /// still holds ssh's stdout: 100 runs a delivery never closed leave the app's pipe count where it was
+    /// (cmuxterm-hq#8747). Before the fix each run kept its stdin write end and stdout read end: 200 pipes.
+    @Test func sshsExitClosesTheRunsPipesWithoutAStop() async throws {
+        let baseline = try #require(OpenDescriptors.current())
+        var runs: [SSHPTYRun] = []
+        var homes: [URL] = []
+        defer { for home in homes { try? FileManager.default.removeItem(at: home) } }
+        for _ in 0..<100 {
+            let run = try Self.standIn("sleep 20 &\necho ready\n")
+            runs.append(run.run)
+            homes.append(run.home)
+            _ = try await run.run.waitFor("ready", seconds: 10)
+        }
+        // The drain grace after each exit, then at most 10 s for the closes to land.
+        let deadline = ContinuousClock.now + .seconds(12)
+        var left = Int.max
+        while ContinuousClock.now < deadline {
+            left = (OpenDescriptors.current()?.pipes ?? Int.max) - baseline.pipes
+            if left <= 0 { break }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        print("SSHMachineSecretsTests: SSHPTYRun x100 never stopped: \(left) pipes left open (baseline \(baseline.pipes))")
+        #expect(left <= 60, "100 ssh runs that exited left \(left) pipes open")
+        // A stop after the exit closed the ends returns at once and closes nothing twice.
+        for run in runs { await run.stop() }
+        #expect(runs.allSatisfy { !$0.isRunning })
     }
 
     // MARK: Helpers

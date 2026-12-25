@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_mac_fallback_row.py"
+lane = "linux-guard"

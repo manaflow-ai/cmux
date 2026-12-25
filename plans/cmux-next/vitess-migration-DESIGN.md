@@ -104,8 +104,8 @@ Each slice is test-first (red commit, then green) and lands on `feat-cmux-next`.
    also gets the hourly full verify. It deploys with the next production promote.
 6. **Contract**: after 3 clean days on MySQL in production, remove `projection.ts` Postgres paths,
    `home-search.ts` Postgres query, `HYPERDRIVE`/`HYPERDRIVE_RO`, `db/migrate.ts`, `test-pg/`, the
-   Postgres CI steps and `pg`. The Postgres `cmux-next` database is kept (read only) until Lawrence
-   approves its deletion.
+   Postgres CI steps and `pg`. The Postgres `cmux-next` database is kept (read only) until its deletion lands as its own PR
+   with a receipt.
 7. **Cloud VMs separate**: make `.appServer` (CloudDO) the cmux-next app's default Cloud path once
    CloudDO is open to all teams on staging; `/api/vm` stays only for showing classic machines.
    `#26078` should create through CloudDO, not `/api/vm`.

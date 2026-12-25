@@ -9,7 +9,7 @@ ratchet, build_class, gate-plan, the test-determinism scan, codebase-health and 
 gate and the web lint run by hand take the same push_range.manual_range). Each test builds one fixture: the topic
 adds own files and merges a base that has base-only files, while the clone's origin/feat-cmux-next stays old.
 
-Not in CI (tests/test-execution.d/other.toml: manual; no new CI tests, Lawrence 2026-10-23): run
+Not in CI (tests/test-execution.d/other.toml: manual; no new CI tests, Lawrence 2026-10-23, lifted 2026-11-18): run
 `python3 -I tests/test_stale_base_readers.py` after changing one of these tools (a few seconds, no build).
 """
 
@@ -19,8 +19,12 @@ import contextlib
 import importlib.util
 import io
 import json
+import multiprocessing
+import multiprocessing.util
 import os
+import pathlib
 import shutil
+import threading
 import signal
 import subprocess
 import sys
@@ -29,6 +33,7 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _git_fixture_spec = importlib.util.spec_from_file_location(
@@ -41,12 +46,83 @@ ROOT = Path(__file__).resolve().parents[1]
 CLEARED = ("GITHUB_ACTIONS", "GITHUB_BASE_REF", "CI", "CMUX_PREPUSH_RUN")
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def load(name: str, relative: str):
     spec = importlib.util.spec_from_file_location(name, ROOT / relative)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses resolve their module through sys.modules
     spec.loader.exec_module(module)
     return module
+
+
+_STALE_BASE_TEMPLATE = None
+
+
+def _tpl_git(repo: Path, *args: str, env: dict) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=fixture",
+         "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", *args],
+        check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env, timeout=60,
+    ).stdout.strip()
+
+
+def _tpl_write(repo: Path, relative: str, text: str) -> None:
+    path = repo / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _tpl_commit(repo: Path, message: str, env: dict) -> str:
+    _tpl_git(repo, "add", "-A", env=env)
+    _tpl_git(repo, "commit", "--quiet", "-m", message, env=env)
+    return _tpl_git(repo, "rev-parse", "HEAD", env=env)
+
+
+def _get_stale_base_template():
+    global _STALE_BASE_TEMPLATE
+    if _STALE_BASE_TEMPLATE is not None:
+        return _STALE_BASE_TEMPLATE
+    base = Path(tempfile.mkdtemp(prefix="cmux-stale-base-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=base, pid=owner_pid: shutil.rmtree(p, ignore_errors=True) if os.getpid() == pid else None,
+        exitpriority=0,
+    )
+    clean_env = git_fixture_env.fixture_env(
+        {k: v for k, v in os.environ.items() if k not in CLEARED and not k.startswith("GIT_")}
+    )
+    with unittest.mock.patch.dict(os.environ, clean_env, clear=True):
+        origin = git_fixture_env.init_repo(base / "origin.git", "--bare", "-b", "feat-cmux-next")
+        seed = git_fixture_env.init_repo(base / "seed", "-b", "feat-cmux-next")
+        _tpl_git(seed, "remote", "add", "origin", str(origin), env=clean_env)
+        _tpl_write(seed, "README.md", "base\n")
+        _tpl_commit(seed, "base", env=clean_env)
+        _tpl_git(seed, "push", "--quiet", "origin", "feat-cmux-next", env=clean_env)
+
+        work = git_fixture_env.clone_repo(origin, base / "work")
+        _tpl_git(work, "checkout", "--quiet", "-b", "topic", "origin/feat-cmux-next", env=clean_env)
+        for path in StaleBaseFixture.OWN:
+            _tpl_write(work, path, "own\n")
+        _tpl_commit(work, "the branch's own change", env=clean_env)
+
+        for path in StaleBaseFixture.BASE:
+            _tpl_write(seed, path, "base\n")
+        fresh_base = _tpl_commit(seed, "a base change this clone never fetched", env=clean_env)
+        _tpl_git(seed, "push", "--quiet", "origin", "feat-cmux-next", "feat-cmux-next:lane/parent", env=clean_env)
+        stale_base = _tpl_git(work, "rev-parse", "origin/feat-cmux-next", env=clean_env)
+        _tpl_git(work, "fetch", "--quiet", "origin", "lane/parent", env=clean_env)
+        _tpl_git(work, "merge", "--quiet", "--no-edit", "--no-ff", "origin/lane/parent", env=clean_env)
+    _STALE_BASE_TEMPLATE = (origin, seed, work, fresh_base, stale_base)
+    return _STALE_BASE_TEMPLATE
 
 
 class StaleBaseFixture(unittest.TestCase):
@@ -63,27 +139,19 @@ class StaleBaseFixture(unittest.TestCase):
         patcher = unittest.mock.patch.dict(os.environ, git_fixture_env.fixture_env(env), clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
-        origin = git_fixture_env.init_repo(self.tmp / "origin.git", "--bare", "-b", "feat-cmux-next")
-        seed = self.seed = git_fixture_env.init_repo(self.tmp / "seed", "-b", "feat-cmux-next")
-        self.git(seed, "remote", "add", "origin", str(origin))
-        self.write(seed, "README.md", "base\n")
-        self.commit(seed, "base")
-        self.git(seed, "push", "--quiet", "origin", "feat-cmux-next")
-
-        self.work = git_fixture_env.clone_repo(origin, self.tmp / "work")
-        self.git(self.work, "checkout", "--quiet", "-b", "topic", "origin/feat-cmux-next")
-        for path in self.OWN:
-            self.write(self.work, path, "own\n")
-        self.commit(self.work, "the branch's own change")
-
-        # feat-cmux-next moves on; the stacked parent merges it; this clone fetches only the parent.
-        for path in self.BASE:
-            self.write(seed, path, "base\n")
-        self.fresh_base = self.commit(seed, "a base change this clone never fetched")
-        self.git(seed, "push", "--quiet", "origin", "feat-cmux-next", "feat-cmux-next:lane/parent")
-        self.stale_base = self.git(self.work, "rev-parse", "origin/feat-cmux-next")
-        self.git(self.work, "fetch", "--quiet", "origin", "lane/parent")
-        self.git(self.work, "merge", "--quiet", "--no-edit", "--no-ff", "origin/lane/parent")
+        tpl_origin, tpl_seed, tpl_work, self.fresh_base, self.stale_base = _get_stale_base_template()
+        origin = self.tmp / "origin.git"
+        self.seed = self.tmp / "seed"
+        self.work = self.tmp / "work"
+        shutil.copytree(tpl_origin, origin, symlinks=True)
+        shutil.copytree(tpl_seed, self.seed, symlinks=True)
+        shutil.copytree(tpl_work, self.work, symlinks=True)
+        for repo in (self.seed, self.work):
+            cfg = repo / ".git" / "config"
+            raw = cfg.read_text(encoding="utf-8")
+            updated = raw.replace(str(tpl_origin), str(origin))
+            assert updated != raw, f"failed to rewrite origin URL in {cfg}"
+            cfg.write_text(updated, encoding="utf-8")
         self.assertNotEqual(self.stale_base, self.fresh_base)
         self.assertEqual(self.git(self.work, "rev-parse", "origin/feat-cmux-next"), self.stale_base)
 
@@ -550,22 +618,8 @@ class BaseFetchFailsOnceAndNeverPrompts(StaleBaseFixture):
 
     def assert_fetch_gone(self, started: list[int], why: str) -> None:
         """Every ssh in STARTED exits within 5 s (one the test started itself and finds alive is then killed)."""
-        def alive(pid: int) -> bool:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return False
-            except PermissionError:
-                return True
-            try:  # an orphan its reaper has not collected yet is gone too
-                return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-            except (OSError, IndexError):
-                return True
-
-        deadline = time.monotonic() + 5
-        while any(alive(pid) for pid in started) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        left = [pid for pid in started if alive(pid)]
+        deadline = time.monotonic() + 5  # one deadline for all of them; an unreaped orphan counts as gone
+        left = [pid for pid in started if not process_gone.died(pid, within=max(0.0, deadline - time.monotonic()))]
         for pid in left:
             os.kill(pid, 9)
         self.assertEqual(left, [], why)
@@ -574,9 +628,18 @@ class BaseFetchFailsOnceAndNeverPrompts(StaleBaseFixture):
         stamp = Path(self.git(self.work, "rev-parse", "--path-format=absolute", "--git-common-dir")) / \
             "cmux-guardrails" / self.push_range.UPSTREAM_REFRESH_FILE
         self.assertTrue(stamp.exists(), "the cancelled fetch is stamped for its hook run")
+        self.assertIn(self.push_range.MID_FETCH, stamp.read_text())
+        # 2026-12-19: the next checker took the cancelled fetch's stamp as the run's answer, so the gate (with no
+        # 4 s limit) never fetched and judged over the stale copy; on a loaded Mac a feat fetch outlasts the fast
+        # tier's 4 s every time. It fetches again, and that answer (here a fast failure) holds for the rest of the run.
+        os.environ["GIT_SSH_COMMAND"] = str(self.fake("ssh"))
         note = self.finish(self.checker("run-1"))
         self.assertIn("could not be fetched", note)
-        self.assertEqual(len(self.ssh_started()), 1, "the next checker of the run did not fetch again")
+        self.assertNotIn(self.push_range.MID_FETCH, note, "the next checker fetched itself")
+        self.assertEqual(len(self.calls()), 1, f"the next checker fetched again once: {self.calls()}")
+        self.assertEqual(len(self.ssh_started()), 1, "the cancelled fetch was not resumed")
+        self.finish(self.checker("run-1"))
+        self.assertEqual(len(self.calls()), 1, "a finished fetch's answer holds for the rest of the run")
 
     def test_the_fast_tier_s_cancel_ends_the_fetch_and_stamps_the_attempt(self):
         """prepush_fast_tier.py kills its worker's process group with SIGKILL after 4 s. The fetch ran in a session
@@ -675,20 +738,7 @@ class FetchGuardCancelRace(unittest.TestCase):
         self.assertTrue(pid_file.exists(), "the fetch started")
         pid = int(pid_file.read_text())
 
-        def alive() -> bool:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return False
-            try:  # killed but not yet reaped by the keeper is gone too
-                return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-            except (OSError, IndexError):
-                return True
-
-        deadline = time.monotonic() + 10
-        while alive() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        left = alive()
+        left = not process_gone.died(pid, within=10)  # killed but not yet reaped by the keeper is gone too
         if left:
             os.kill(pid, signal.SIGKILL)
         self.assertFalse(left, "the fetch outlived a guard whose reader closed before the deadline")
@@ -732,5 +782,142 @@ class SshBatchModeWins(StaleBaseFixture):
         self.assertEqual(self.batchmode(), "yes")
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    unexpected = [str(t) for t in result.unexpectedSuccesses]
+    return (result.testsRun, len(result.skipped), len(result.expectedFailures), failures, errors, unexpected)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_STALE_BASE_READERS_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    _get_stale_base_template()
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    total_expected_failures = 0
+    all_failures = []
+    all_errors = []
+    all_unexpected = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, exp_fail, failures, errors, unexpected in pool.imap_unordered(
+            _run_case_worker, work, chunksize=1
+        ):
+            total_run += tests_run
+            total_skipped += skipped
+            total_expected_failures += exp_fail
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+            all_unexpected.extend(unexpected)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    for test_id in all_unexpected:
+        sys.stderr.write("=" * 70 + "\n")
+        sys.stderr.write(f"UNEXPECTED SUCCESS: {test_id}\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors or all_unexpected:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        if total_expected_failures:
+            parts.append(f"expected failures={total_expected_failures}")
+        if all_unexpected:
+            parts.append(f"unexpected successes={len(all_unexpected)}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    infos = []
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_expected_failures:
+        infos.append(f"expected failures={total_expected_failures}")
+    if infos:
+        sys.stderr.write(f"OK ({', '.join(infos)})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

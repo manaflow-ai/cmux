@@ -1,5 +1,5 @@
+public import CmuxEgress
 public import Foundation
-public import CmuxNextCloud
 
 /// The app account behind an Accounts operation, independently of provider credentials.
 @MainActor public protocol CodeRouterAccountSource: Sendable {
@@ -12,20 +12,13 @@ public import CmuxNextCloud
     func tokens() async throws -> (access: String, refresh: String)
 }
 
-extension CloudAuth: CodeRouterAccountSource {
-    public var codeRouterAccountID: String? { isSignedIn ? user?.id : nil }
-    public var codeRouterScopeVersion: (session: UInt64, team: UInt64) {
-        (session: coordinator.authSessionGeneration, team: coordinator.authTeamScopeGeneration)
-    }
-}
-
 extension CodeRouterClient {
     /// Pins the operation's account and team before local credential acquisition starts.
     /// Token refresh may suspend: validate before and after it and once more
     /// before transport. Submitted requests keep the pinned credentials and team;
     /// switching accounts cannot reroute a request that has already been sent.
     @MainActor public init(baseURL: URL, account: any CodeRouterAccountSource, labeler: @escaping Labeler,
-                           session: URLSession = .shared, timeout: Duration = .seconds(15)) {
+                           session: URLSession = CmuxEgress.shared(site: "CmuxNextCodeRouter.CodeRouterAccountSource"), timeout: Duration = .seconds(15)) {
         let userID = account.codeRouterAccountID
         let teamID = account.teamID
         let scopeVersion = account.codeRouterScopeVersion

@@ -1,6 +1,7 @@
 // Boots the changelog page (`cmux-page://cmux.changelog/`). In the app the host installs the
 // `cmuxPage` bridge; in the browser dev loop (`/changelog/?mock`) the mock provider stands in.
 import "../shared/desktop";
+import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { createStrings } from "../shared/i18n";
@@ -30,8 +31,7 @@ import "./styles.css";
 export function mountChangelogPage(root: HTMLElement, client: PageClient | null = defaultClient()): ChangelogStore {
   const store = new ChangelogStore(client);
   routeChipHost(client);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
+  let strings = createStrings(table);
   document.title = strings.t("changelog.page.title");
   const react = createRoot(root);
   const render = () =>
@@ -59,6 +59,13 @@ export function mountChangelogPage(root: HTMLElement, client: PageClient | null 
   window.addEventListener("hashchange", () => {
     render();
     void store.setSpan(parseSpan(location.hash));
+  });
+  globalThis.document?.defaultView?.addEventListener("languagechange", () => {
+    const next = createStrings(table);
+    if (next.language === strings.language) return;
+    strings = next;
+    document.title = strings.t("changelog.page.title");
+    render();
   });
   return store;
 }

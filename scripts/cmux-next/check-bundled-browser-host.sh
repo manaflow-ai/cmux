@@ -92,19 +92,37 @@ if [[ -n "$recorded" && "$recorded" != "$sha256" ]]; then
   fail "$host has sha256 $sha256, but $version_file records $recorded"
 fi
 
-/usr/bin/codesign --verify --strict --verbose=2 "$host" 2>&1 | sed 's/^/codesign: /'
-/usr/bin/codesign --verify --strict "$host" || fail "codesign --verify failed on $host"
-sign_info() { /usr/bin/codesign -d --verbose=2 "$1" 2>&1 | grep -E '^(CodeDirectory|Signature|Authority|TeamIdentifier)' | sed 's/hashes=.*//' || true; }
-echo "browser host signature: $(sign_info "$host" | tr '\n' ';')"
-echo "daemon signature:       $(sign_info "$daemon" | tr '\n' ';')"
+# Verify and inspect signatures once each (avoid running codesign --verify
+# twice and codesign -d four times). Read codesign's output whole before
+# matching so grep -m1 / piping cannot trigger SIGPIPE (141) under pipefail.
+verify_rc=0
+verify_out="$(/usr/bin/codesign --verify --strict --verbose=2 "$host" 2>&1)" || verify_rc=$?
+if [[ -n "$verify_out" ]]; then
+  while IFS= read -r line; do
+    printf 'codesign: %s\n' "$line"
+  done < <(printf '%s\n' "$verify_out")
+fi
+(( verify_rc == 0 )) || fail "codesign --verify failed on $host"
+
+host_sig="$(/usr/bin/codesign -d --verbose=2 "$host" 2>&1 || true)"
+daemon_sig="$(/usr/bin/codesign -d --verbose=2 "$daemon" 2>&1 || true)"
+format_sign_info() {
+  local sig="$1" line out=""
+  while IFS= read -r line; do
+    case "$line" in
+      CodeDirectory*|Signature*|Authority*|TeamIdentifier*)
+        out+="${line%%hashes=*};"
+        ;;
+    esac
+  done < <(printf '%s\n' "$sig")
+  printf '%s' "$out"
+}
+echo "browser host signature: $(format_sign_info "$host_sig")"
+echo "daemon signature:       $(format_sign_info "$daemon_sig")"
 if (( hardened )); then
-  # Read codesign's output whole before matching: `codesign | grep -q` let grep exit at its first
-  # match, codesign died of SIGPIPE (141), and pipefail turned a hardened host into a failure.
-  host_sig="$(/usr/bin/codesign -d --verbose=2 "$host" 2>&1 || true)"
-  daemon_sig="$(/usr/bin/codesign -d --verbose=2 "$daemon" 2>&1 || true)"
   [[ "$host_sig" =~ flags=[^$'\n']*runtime ]] || fail "$host is not signed with the hardened runtime"
-  host_authority="$(grep -m1 '^Authority=' <<<"$host_sig" || true)"
-  daemon_authority="$(grep -m1 '^Authority=' <<<"$daemon_sig" || true)"
+  host_authority="$(grep -m1 '^Authority=' < <(printf '%s\n' "$host_sig") || true)"
+  daemon_authority="$(grep -m1 '^Authority=' < <(printf '%s\n' "$daemon_sig") || true)"
   if [[ "$host_sig" == *$'\nSignature=adhoc'* && "$daemon_sig" == *$'\nSignature=adhoc'* ]]; then
     # An ad-hoc dry run (sign-cmux-bundle.sh with identity "-") has no authority to compare.
     echo "browser host and bin/cmux are both ad-hoc signed"
@@ -115,7 +133,7 @@ if (( hardened )); then
 fi
 
 machine="$(uname -m)"
-if lipo "$host" -verify_arch "$machine" 2>/dev/null; then
+if [[ " $host_archs " == *" $machine "* ]]; then
   version="$("$host" version 2>&1 | head -n 1)" || fail "$host version failed: $version"
   [[ "$version" == "cmux-browser-host "* ]] || fail "$host version printed '$version'"
   echo "browser host version: $version"

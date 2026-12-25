@@ -7,7 +7,8 @@ import Testing
 /// AppKit's, a window of its own. Opening it took the keys from the bubble, and the host read
 /// that key loss as a dismiss: a click on the picker closed the bubble. A menu opened from inside
 /// a popup is part of it: a click, Escape or a pick closes only the menu, and the popup stays.
-@MainActor @Suite(.serialized, .closesItsWindows) struct NativePopupHostChildMenuTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .enabled("no screen: the popup opens on its window's screen") { await TestScreen.testsRun })
+struct NativePopupHostChildMenuTests {
     /// The notices this test posts go here only (a fresh center per test).
     private let center = NotificationCenter()
 
@@ -78,11 +79,13 @@ import Testing
         #expect(dismissed == 1)
     }
 
-    /// A press in the popup at its window (the event AppKit is handling when the panel resigns).
+    /// A press inside the popup's card (the event AppKit is handling when the panel resigns).
     private static func press(in panel: NSPanel) throws -> NSEvent {
-        try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 20, y: 20), modifierFlags: [],
-                                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let card = panel.popupCardFrame
+        let location = panel.convertPoint(fromScreen: CGPoint(x: card.midX, y: card.midY))
+        return try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
     /// The main queue gets a turn (the check a key loss during a press schedules).

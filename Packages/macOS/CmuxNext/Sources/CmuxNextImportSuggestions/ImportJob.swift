@@ -1,5 +1,6 @@
 public import CmuxNextBrowserImport
 public import Foundation
+import os
 
 /// One import a card started, kept on disk after every step so it survives
 /// a quit or crash: a browser import is one step per profile; the other
@@ -61,6 +62,10 @@ public nonisolated struct ImportJob: Codable, Sendable, Equatable, Identifiable 
     public var counts = ImportCounts()
     /// The workspaces a cmux Classic or Conductor import opened (nil for other sources, and until it is done).
     public var opened: Int?
+    /// Another cmux install's import that also takes its differing values (Replace Differing…); nil otherwise.
+    public var replace: Bool?
+    /// Another cmux install's name ("cmux NIGHTLY"), for its card once no scan lists it.
+    public var sourceName: String?
     public var startedAt: Date
     public var updatedAt: Date
 
@@ -156,6 +161,29 @@ public nonisolated struct ImportJobLedger: Codable, Sendable, Equatable {
         self.jobs = jobs
     }
 
+    /// Each job alone: one this build cannot read (a source it no longer has, as AutoCloud after #76577) is
+    /// dropped, never the whole ledger with every other job's progress.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try container.decode(Int.self, forKey: .schema)
+        jobs = try container.decode([Readable].self, forKey: .jobs).compactMap(\.job)
+    }
+
+    private enum CodingKeys: String, CodingKey { case schema, jobs }
+
+    private struct Readable: Decodable {
+        let job: ImportJob?
+        init(from decoder: any Decoder) throws {
+            do {
+                job = try ImportJob(from: decoder)
+            } catch {
+                job = nil
+                Logger(subsystem: "com.cmuxterm.app.next", category: "import")
+                    .error("import ledger: dropped a job it cannot read: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
     public func job(_ id: String) -> ImportJob? { jobs.first { $0.id == id } }
 
     /// Adds `job`, replacing an earlier job of the same card.
@@ -228,6 +256,14 @@ extension ImportJob {
         }
         self.init(id: finding.id, kind: finding.kind, browser: finding.browser,
                   steps: finding.kind == .browser ? steps : [], now: now)
+        if finding.kind == .cmuxInstall { sourceName = finding.name }
+    }
+
+    /// Another cmux install's import (`cmux import --from KEY --apply`), `replace` adding `--replace --yes`.
+    public init(install key: String, name: String, replace: Bool, now: Date) {
+        self.init(id: ImportFinding.installID(key), kind: .cmuxInstall, steps: [], now: now)
+        self.replace = replace ? true : nil
+        sourceName = name
     }
 
     /// A Chief request's job: that site's cookies from the browser's first profile, into the default profile.

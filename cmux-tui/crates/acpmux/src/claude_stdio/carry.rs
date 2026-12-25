@@ -1,6 +1,6 @@
-//! A turn ends when Claude Code ends it (Leo, 2026-10-29: "why the fuck are you still depicted as
+//! A turn ends when Claude Code ends it (Leo, 2026-10-29: "why are you still depicted as
 //! thinking for 11 hours? This feels like we're not reading the data correctly. Because you're,
-//! like, you clearly just ended some fucking turns, and it still fucking shows this.").
+//! like, you clearly just ended some turns, and it still shows this.").
 //!
 //! Claude Code reads a steered line at its next tool boundary. A line it has not read when its
 //! turn ends (`result`) it runs next, as a turn of its own. That turn used to stay part of the
@@ -72,6 +72,18 @@ impl Carry {
         self.owed += 1;
     }
 
+    /// A turn no carry of this process left is owed its prompt (`resume_cut.rs`): a number of its
+    /// own, so the reader holds for it once.
+    pub(super) fn owe_new(&mut self) {
+        self.seq += 1;
+        self.owed += 1;
+    }
+
+    /// What `carry_owed` holds now: the turns owed their prompt, and the newest carry's number.
+    pub(super) fn owed_now(&self) -> (usize, u64) {
+        (self.owed, self.seq)
+    }
+
     /// Answers were lost (`fail_pending`): each carried turn whose prompt has not come yet ends
     /// with `message` when it comes, never as a success.
     pub(super) fn fail_owed(&mut self, message: &str) {
@@ -124,6 +136,13 @@ impl Translator {
             prompt_ids.extend(prompt);
         }
         json!({"seq": seq, "promptIds": prompt_ids})
+    }
+
+    /// Adoption unblocks stdout. Only the matching replay echo
+    /// proves that the carried input has actually reached Claude.
+    pub(super) async fn unread_carry(&self) -> bool {
+        let carry = self.carry.lock().await;
+        carry.current.is_some_and(|seq| carry.steers.values().any(|&n| n == seq))
     }
 
     /// The carry whose turn a steer read now is in, if any (its `steered` answer names it): the

@@ -1,8 +1,17 @@
 // The page's thin store for a chat's rows, fed hand-written change strings of the shapes the
 // client core gives (acpmux-client chat.rs `ChatChange`, its shape tests in chat/tests.rs) through
-// the host client, as the host's event carries them.
+// the document's receiver, as the host's event carries them.
 import { describe, expect, test } from "bun:test";
-import { ChatRowsHost, CHAT_ROWS_LOST, CHAT_ROWS_OFF, chatRowsNamer } from "./host";
+import { chatRowsFeed } from "../../../../test/support/chatRowsFeed";
+import {
+  ChatRowsHost,
+  CHAT_ROWS_LOST,
+  CHAT_ROWS_OFF,
+  CHAT_ROWS_OTHER_SID,
+  type ChatRowsPost,
+  chatRowsNamer,
+} from "./host";
+import { adaptChat } from "./adapter";
 import { STORE_MAX_BYTES, STORE_MAX_ROWS, type ChatFall, ChatRowStore, type ChatRowsSnapshot } from "./store";
 import type { ChatRow } from "./wire";
 
@@ -26,23 +35,17 @@ function harness(answer: (call: Call) => unknown = echo) {
   const calls: Call[] = [];
   const falls: ChatFall[] = [];
   const store = new ChatRowStore({ onFall: (fall) => falls.push(fall) });
-  const host = new ChatRowsHost(
-    async (method, params) => {
-      const call = { method, params };
-      calls.push(call);
-      const value = await answer(call);
-      if (value instanceof Error) throw value;
-      return value;
-    },
-    store,
-    testNamer(),
-  );
-  let batch = 0;
+  const post: ChatRowsPost = async (method, params) => {
+    const call = { method, params };
+    calls.push(call);
+    const value = await answer(call);
+    if (value instanceof Error) throw value;
+    return value;
+  };
+  const host = new ChatRowsHost(post, store, testNamer());
+  const feed = chatRowsFeed(host, post);
   const send = (...changes: unknown[]) =>
-    host.receive({
-      batch: ++batch,
-      changes: changes.map((change) => (typeof change === "string" ? change : JSON.stringify(change))),
-    });
+    feed(changes.map((change) => (typeof change === "string" ? change : JSON.stringify(change))));
   return { calls, falls, store, host, send };
 }
 
@@ -316,6 +319,102 @@ describe("a resume", () => {
 });
 
 describe("chatPage", () => {
+  test("contiguous pagination and queue updates never inspect retained row gap flags", () => {
+    const store = new ChatRowStore();
+    store.open("c");
+    store.applyBatch([
+      {
+        kind: "chatWindow",
+        replaces: true,
+        window: {
+          sid: "c",
+          cursor: 10,
+          edition: 1,
+          rows: range(1_024),
+          hasBefore: false,
+          hasAfter: false,
+        },
+      },
+    ]);
+    const held = store.snapshot("c")!.rows;
+    let gapReads = 0;
+    for (const entry of held) {
+      const gap = entry.gapBefore;
+      Object.defineProperty(entry, "gapBefore", {
+        configurable: true,
+        get() {
+          gapReads += 1;
+          return gap;
+        },
+      });
+    }
+    for (let i = 0; i < 20; i += 1) {
+      store.setAnchor("c", "end");
+      expect(store.edge("c", "before")).toBe(1);
+      store.applyBatch([{ kind: "chatOp", sid: "c", replay: false, op: { op: "queue", seq: 11 + i, count: i + 1 } }]);
+      expect(store.snapshot("c")!.canLoadOlder).toBe(false);
+      store.setAnchor("c", { rowId: 1, side: "around" });
+      expect(store.edge("c", "after")).toBe(1_024);
+    }
+    expect(gapReads).toBe(0);
+    expect(store.snapshot("c")!.rows).toBe(held);
+  });
+
+  test("indexed pagination edges agree with a row scan through gaps, patches, pages and replacements", async () => {
+    const { send, store, host } = await opened();
+    const check = () => {
+      const rows = store.snapshot("c")!.rows;
+      for (let id = 0; id <= 46; id += 1) {
+        store.setAnchor("c", { rowId: id, side: "around" });
+        let at = rows.findIndex((entry) => entry.id >= id);
+        if (at < 0) at = rows.length - 1;
+        let before = at;
+        let after = at;
+        while (before > 0 && !rows[before]!.gapBefore) before -= 1;
+        while (after + 1 < rows.length && !rows[after + 1]!.gapBefore) after += 1;
+        expect(store.edge("c", "before")).toBe(rows[before]?.id ?? null);
+        expect(store.edge("c", "after")).toBe(rows[after]?.id ?? null);
+      }
+      store.setAnchor("c", "end");
+    };
+    send(window(range(5)));
+    check();
+    send(window(range(5, 20), { hasBefore: true }, false));
+    send(window(range(5, 40), { hasBefore: true }, false));
+    expect(
+      store
+        .snapshot("c")!
+        .rows.filter((entry) => entry.gapBefore)
+        .map((entry) => entry.id),
+    ).toEqual([20, 40]);
+    check();
+    send(op({ op: "patch", row: row(20, { rev: 2 }) }));
+    check();
+    expect(host.page("c", "before")).toBe(true);
+    send({
+      kind: "chatPage",
+      page: { sid: "c", edition: 1, rows: range(15, 25), hasBefore: true, hasAfter: true },
+    });
+    check();
+    expect(
+      store
+        .snapshot("c")!
+        .rows.filter((entry) => entry.gapBefore)
+        .map((entry) => entry.id),
+    ).toEqual([20, 25]);
+    expect(host.page("c", "before")).toBe(true);
+    send({
+      kind: "chatPage",
+      page: { sid: "c", edition: 1, rows: range(24), hasBefore: false, hasAfter: true },
+    });
+    check();
+    expect(store.snapshot("c")!.rows.some((entry) => entry.gapBefore)).toBe(false);
+    send(window(range(4, 10)));
+    check();
+    send(window([]));
+    check();
+  });
+
   test("a page merges at the edge it was asked from, refused rows stay holes", async () => {
     const { send, store, host, calls } = await opened();
     send(window(range(3, 10), { hasBefore: true }));
@@ -377,6 +476,7 @@ describe("chatPage", () => {
     send(window(range(3, 20), { hasBefore: true }, false));
     let rows = store.snapshot("c")!.rows;
     expect(rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([20]);
+    expect(adaptChat(store.snapshot("c")!, { sessionId: "c" }).canLoadOlder).toBe(true);
     // The stretch that holds the anchor (the end) pages from its own first row.
     expect(store.edge("c", "before")).toBe(20);
     expect(host.page("c", "before")).toBe(true);
@@ -385,6 +485,7 @@ describe("chatPage", () => {
     rows = store.snapshot("c")!.rows;
     expect(rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([15]);
     expect(store.snapshot("c")!.hasBefore).toBe(false);
+    expect(adaptChat(store.snapshot("c")!, { sessionId: "c" }).canLoadOlder).toBe(true);
     expect(host.page("c", "before")).toBe(true);
     expect(calls.at(-1)!.params).toEqual({ sid: "c", before: 15 });
     // This page reaches the rows the store held: the gap is closed.
@@ -392,6 +493,7 @@ describe("chatPage", () => {
     rows = store.snapshot("c")!.rows;
     expect(rows.map((entry) => entry.id)).toEqual(range(22).map((r) => r.id));
     expect(rows.some((entry) => entry.gapBefore || entry.unconfirmed)).toBe(false);
+    expect(adaptChat(store.snapshot("c")!, { sessionId: "c" }).canLoadOlder).toBe(false);
   });
 
   test("a page asks from the row it is given", async () => {
@@ -515,9 +617,15 @@ describe("the fall to v1", () => {
       expect(store.has("c")).toBe(false);
     });
 
-  test("an open answered with another sid is a host without the operation", async () => {
-    const { host, store } = harness((call) => (call.method === "chat.rows.open" ? { sid: "theirs" } : {}));
+  test("an open answered with no sid is a host without the operation", async () => {
+    const { host, store } = harness(() => ({}));
     expect(await host.open("chat-1")).toEqual({ fallen: CHAT_ROWS_OFF });
+    expect(store.has("c")).toBe(false);
+  });
+
+  test("an open answered with another sid falls that chat only", async () => {
+    const { host, store } = harness((call) => (call.method === "chat.rows.open" ? { sid: "theirs" } : {}));
+    expect(await host.open("chat-1")).toEqual({ fallen: CHAT_ROWS_OTHER_SID });
     expect(store.has("c")).toBe(false);
     expect(store.has("theirs")).toBe(false);
   });

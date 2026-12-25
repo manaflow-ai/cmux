@@ -361,6 +361,7 @@ try {
     // Fifty lines fold under the prompt's one Show more.
     expect(body().classList.contains("is-clamped")).toBe(true);
     expect(toggle()?.textContent).toBe(MORE);
+    // The one fold.
     expect(host.querySelectorAll("[aria-expanded]")).toHaveLength(1);
     copied.length = 0;
     await act(async () => {
@@ -429,7 +430,10 @@ try {
     }
   });
 
-  test("a prompt mount does not read animation styles until the person toggles its fold", () => {
+  // No prompt fold animates its height (#60630, transcript-motion-model rule 7: the bubble takes its
+  // new height in one frame), so neither a mount nor a toggle reads the fold's motion styles; those
+  // computed-style reads would flush the cold send layout.
+  test("a prompt reads no animation styles on mount or when the person toggles its fold", () => {
     resetTranscriptDisclosure();
     const duration = foldMotion.duration;
     const reducedMotion = foldMotion.reducedMotion;
@@ -451,7 +455,7 @@ try {
       expect(durationReads).toBe(0);
       click(toggle()!);
       expect(body().classList.contains("is-clamped")).toBe(false);
-      expect(durationReads).toBe(1);
+      expect(durationReads).toBe(0);
     } finally {
       foldMotion.duration = duration;
       foldMotion.reducedMotion = reducedMotion;
@@ -491,6 +495,81 @@ try {
       expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
     } finally {
       scope.ResizeObserver = observer;
+      Object.assign(dom.window, { getComputedStyle: computed });
+      undoLayout();
+    }
+  });
+
+  test("multiple mounted PromptText instances share a single ResizeObserver per window", () => {
+    act(() => root.unmount());
+    resetTranscriptDisclosure();
+    root = createRoot(host);
+    const computed = dom.window.getComputedStyle;
+    const savedRO = scope.ResizeObserver;
+    let observerCount = 0;
+    let callback: ((entries: ResizeObserverEntry[]) => void) | undefined;
+    const observed = new Set<Element>();
+    let unobserved = 0;
+    const undoLayout = laidOut(() => 480);
+    Object.assign(dom.window, { getComputedStyle: () => ({ lineHeight: "20px" }) });
+    scope.ResizeObserver = class {
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) {
+        observerCount += 1;
+        callback = cb;
+      }
+      observe(target: Element) {
+        observed.add(target);
+      }
+      unobserve(target: Element) {
+        observed.delete(target);
+        unobserved += 1;
+      }
+      disconnect() {
+        observed.clear();
+      }
+    };
+    const show = (text: string) => text;
+    try {
+      act(() =>
+        root.render(
+          <>
+            <div className="cv-user__bubble" data-b="1">
+              <PromptText rowId="shared-ro-1" text="short one" show={show} />
+            </div>
+            <div className="cv-user__bubble" data-b="2">
+              <PromptText rowId="shared-ro-2" text="short two" show={show} />
+            </div>
+            <div className="cv-user__bubble" data-b="3">
+              <PromptText rowId="shared-ro-3" text="short three" show={show} />
+            </div>
+          </>,
+        ),
+      );
+      expect(observerCount).toBe(1);
+      expect(observed.size).toBe(3);
+
+      // Deliver one batched ResizeObserver notification for all 3 bubbles: all 3 disagree with their
+      // short guess and clamp together via a single batched flushSync.
+      const entries = [...observed].map(
+        (target) =>
+          ({
+            target,
+            borderBoxSize: [{ inlineSize: 320, blockSize: 480 }],
+            contentRect: { width: 320, height: 480 },
+          }) as unknown as ResizeObserverEntry,
+      );
+      act(() => callback?.(entries));
+      expect(host.querySelectorAll(".cv-user__text.is-clamped").length).toBe(3);
+      expect(observerCount).toBe(1);
+      expect(observed.size).toBe(3);
+
+      const unobservedBeforeUnmount = unobserved;
+      act(() => root.unmount());
+      expect(unobserved - unobservedBeforeUnmount).toBe(3);
+      expect(observed.size).toBe(0);
+      root = createRoot(host);
+    } finally {
+      scope.ResizeObserver = savedRO;
       Object.assign(dom.window, { getComputedStyle: computed });
       undoLayout();
     }

@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "79bcfc4e75695f64971f2921ecfa0cf4a5bdf9af0d0e4a3438cb3cb37f757362";
+inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -48,9 +48,14 @@ struct ClientInfo;
 struct ClientSize;
 enum class ClientTransport;
 enum class CloseReason;
+struct CloseSizingPolicy;
 struct CloseTerminalResult;
 struct CloudConversationPresenceParticipant;
 struct ColorHex;
+struct ColumnDock;
+enum class ColumnDockEdge;
+enum class ColumnDockMode;
+enum class ColumnDockRole;
 enum class ColumnMoveDirection;
 struct ColumnPin;
 enum class ColumnSide;
@@ -80,6 +85,7 @@ enum class DetachReason;
 struct EmptyResult;
 struct ExportLayoutResult;
 struct ExportedPane;
+struct FloatingPane;
 struct FocusDirectionResult;
 enum class FrontendFocusTarget;
 struct FrontendJournalEvent;
@@ -101,12 +107,15 @@ struct HostSizePolicy;
 struct HostSizePolicyRequest;
 struct Id;
 struct IdMapping;
+struct IdentifyRestore;
 struct IdentifyResult;
 struct IdsResult;
 struct JsonValue;
 struct KittyGraphicsState;
 struct KittyImageAlias;
 struct Layout;
+struct LayoutColumnNode;
+struct LayoutRowNode;
 struct LayoutSizePaneWidth;
 struct LayoutSizeSplitRatio;
 struct LayoutSizeValue;
@@ -114,8 +123,12 @@ struct LayoutUndoConfirmationRequired;
 struct LayoutUndoResult;
 struct LayoutUndoUndone;
 struct ListAgentsResult;
+struct ListPersonalKnown;
 struct ListTerminalsResult;
+struct ListWorkspacesHave;
 struct ListWorkspacesKnown;
+struct ListWorkspacesSince;
+struct ListWorkspacesSnapshot;
 struct LivePane;
 struct MachineListeningTcpResult;
 struct MachinePlatform;
@@ -136,13 +149,18 @@ enum class PaneKind;
 struct PaneNeighborResult;
 struct PaneRef;
 struct PaneSurfaceResult;
+struct PhoneLinkOfferResult;
 struct PingResult;
 struct ProcessInfoResult;
+struct ProgramResumeRecord;
+struct ProgramResumeRecordsResult;
 enum class ProgramStatusState;
 struct ProviderWorkspaceMutationResult;
 struct ReadScreenResult;
 struct ReadScrollbackResult;
 struct ReattachViewResult;
+struct ReleaseWorkspaceNamesResult;
+struct RemoteHostAppPermissions;
 struct RemoteHostAppResult;
 struct RenderCursor;
 enum class RenderGraphicFormat;
@@ -163,6 +181,7 @@ struct RunResult;
 struct SavedTabGroupMember;
 struct SavedTabGroupRecord;
 struct Screen;
+struct ScreenGroupRun;
 struct SelectionPane;
 struct SelectionScreen;
 struct SendExpectAgent;
@@ -171,6 +190,7 @@ struct ServerStatsCommandRow;
 struct ServerStatsCommands;
 struct ServerStatsConnections;
 struct ServerStatsDisk;
+struct ServerStatsDiskCheckpoints;
 struct ServerStatsDiskFile;
 struct ServerStatsDiskJournal;
 struct ServerStatsDiskJournalKind;
@@ -194,6 +214,7 @@ struct ServerStatsResult;
 struct ServerStatsWritePath;
 enum class ServerStatsWriterPhase;
 struct SetCellPixelsResult;
+struct SetClientInfoResult;
 struct SetHostSizePolicyResult;
 struct SetSizeCountsResult;
 struct SetSizePolicyResult;
@@ -216,8 +237,10 @@ struct SnapshotRequestHave;
 struct SnapshotRequestResult;
 enum class SplitDirection;
 struct SplitRespawn;
+enum class SplitSizingPolicy;
 struct SurfaceResult;
 struct Tab;
+struct TabAttention;
 struct TabGroupEndedTerminal;
 struct TabGroupOutcome;
 struct TabGroupRecord;
@@ -264,15 +287,20 @@ struct TerminalResumeCommandResult;
 struct Tree;
 enum class ViewAttachmentOutcome;
 struct ViewportPaneWidthResult;
+struct ViewportSplitWidth;
 struct VtStateResult;
 struct WaitForResult;
 struct Workspace;
 struct WorkspaceFirstTab;
+struct WorkspaceGroup;
 struct WorkspaceMutationResult;
 struct ZoomPaneResult;
 struct AckTabNotificationsRequest;
 struct AddScreensToScreenGroupRequest;
 struct AddTabsToTabGroupRequest;
+struct ApiDescribeRequest;
+struct ApiListRequest;
+struct ApiLlmsRequest;
 struct ApplyLayoutRequest;
 struct AttachSurfaceRequest;
 struct BindConversationTabSessionRequest;
@@ -345,6 +373,9 @@ struct CloudSelfhostInfoRequest;
 struct CloudSessionClearRequest;
 struct CloudSessionSetRequest;
 struct CloudSessionStatusRequest;
+struct ComputerUseApprovalsRequest;
+struct ComputerUseConfigRequest;
+struct ComputerUseEndpointRequest;
 struct ConversationAgentTokenRequest;
 struct ConversationAgentTokenResult;
 struct ConversationAttachmentLinkRequest;
@@ -380,6 +411,10 @@ struct ConversationRunAppendRequest;
 struct ConversationRunAppendResult;
 struct ConversationRunsRequest;
 struct ConversationRunsResult;
+struct ConversationScheduledListRequest;
+struct ConversationScheduledListResult;
+struct ConversationScheduledOpRequest;
+struct ConversationScheduledOpResult;
 struct ConversationSearchRequest;
 struct ConversationSearchResult;
 struct ConversationSnapshotRequest;
@@ -408,6 +443,7 @@ struct DeleteSavedTabGroupRequest;
 struct DeleteSavedTabGroupResult;
 struct DeleteTerminalCommandsRequest;
 struct DeleteWorkspaceGroupRequest;
+struct DescribeApiRequest;
 struct DetachAttachedViewRequest;
 struct DetachClientRequest;
 struct DeviceSetupRequest;
@@ -418,6 +454,8 @@ struct FeedLocalHandoffDoneRequest;
 struct FeedLocalListRequest;
 struct FeedLocalReadRequest;
 struct FloatPaneRequest;
+struct FlushLaunchSnapshotRequest;
+struct FlushLaunchSnapshotResult;
 struct FocusDirectionRequest;
 struct FocusPaneRequest;
 struct ForgetSessionRequest;
@@ -455,6 +493,7 @@ struct ListTerminalCommandsRequest;
 struct ListTerminalsRequest;
 struct ListWorkspaceGroupsRequest;
 struct ListWorkspacesRequest;
+struct LiveAutoRequest;
 struct MachineListeningTcpRequest;
 struct MachineUsageRequest;
 struct MarkWorkspacesProviderManagedRequest;
@@ -493,6 +532,7 @@ struct NewTabRequest;
 struct NewWorkspaceRequest;
 struct NoteSizeActivityRequest;
 struct NotifyRequest;
+struct OfferLinkToPhoneRequest;
 struct PageCredentialRequest;
 struct PairingResponseRequest;
 struct PaneNeighborRequest;
@@ -501,16 +541,21 @@ struct PasteImageRequest;
 struct PasteImageResult;
 struct PinWorkspaceRequest;
 struct PingRequest;
+struct ProcessCensusRequest;
 struct ProcessInfoRequest;
+struct ProgramResumeRecordsRequest;
 struct PutBlobRequest;
 struct PutFrontendProjectionRequest;
 struct PutSessionRequest;
+struct QuickTerminalRequest;
 struct ReadScreenRequest;
 struct ReadScrollbackRequest;
 struct ReattachViewRequest;
+struct RecordNotificationDeliveryRequest;
 struct RegisterBrowserProviderRequest;
 struct ReleaseAttachedViewSizeRequest;
 struct ReleaseSurfaceSizeRequest;
+struct ReleaseWorkspaceNamesRequest;
 struct ReloadConfigRequest;
 struct ReloadConfigResult;
 struct RemoteHostAppRequest;
@@ -575,6 +620,7 @@ struct SetTerminalKeepRequest;
 struct SetTerminalTailPinRequest;
 struct SetViewportPaneWidthRequest;
 struct SetWindowTitleRequest;
+struct SetWorkspaceLabelRequest;
 struct SetWorkspaceMetadataRequest;
 struct ShellReadRequest;
 struct ShellRunRequest;
@@ -590,6 +636,7 @@ struct TerminalClipboardReplyRequest;
 struct TerminalClipboardSubscribeRequest;
 struct TerminalCommandContextRequest;
 struct TerminalEventsRequest;
+struct TerminalFindRequest;
 struct TerminalHistoryRequest;
 struct TerminalLastCommandRequest;
 struct TerminalPortsRequest;
@@ -618,6 +665,7 @@ struct UrlOpenRequest;
 struct UrlOpenClaimRequest;
 struct UrlOpenResultRequest;
 struct UrlOpenSubscribeRequest;
+struct VaultEnvRequest;
 struct VtStateRequest;
 struct WaitForRequest;
 struct WsListenRequest;
@@ -629,6 +677,8 @@ struct AgentCliLeanEvent;
 struct AgentInventoryChangedEvent;
 struct AgentInventoryWatchEndedEvent;
 struct AgentPresenceChangedEvent;
+struct AgentSessionShareChangedEvent;
+struct AppsCloudMachineEvent;
 struct BellEvent;
 struct BookmarksChangedEvent;
 struct BrowserStateEvent;
@@ -636,6 +686,7 @@ struct ChiefChangedEvent;
 struct ClientAttachedEvent;
 struct ClientChangedEvent;
 struct ClientDetachedEvent;
+struct ClientDisconnectedByEvent;
 struct ClientListInvalidatedEvent;
 struct CloudConversationChangedEvent;
 struct CloudConversationLiveEvent;
@@ -657,6 +708,7 @@ struct ConversationDraftEvent;
 struct ConversationInboxChangedEvent;
 struct ConversationLiveEvent;
 struct ConversationRunChangedEvent;
+struct ConversationScheduledChangedEvent;
 struct ConversationTypingEvent;
 struct DaemonShutdownEvent;
 struct DetachedEvent;
@@ -680,6 +732,7 @@ struct PaneAddedEvent;
 struct PaneClosedEvent;
 struct ParticipantAvatarChangedEvent;
 struct PersonalChangedEvent;
+struct PhoneOpenLinkEvent;
 struct ProgramStatusChangedEvent;
 struct RenderDeltaEvent;
 struct RenderStateEvent;
@@ -692,6 +745,7 @@ struct ScreenRenamedEvent;
 struct ScrollChangedEvent;
 struct SelectionChangedEvent;
 struct SettingsChangedEvent;
+struct SidebarDocChangedEvent;
 struct SizeStateEvent;
 struct StashChangedEvent;
 struct StatusEvent;
@@ -733,12 +787,14 @@ struct LayoutLeaf;
 struct LayoutSplit;
 struct LayoutStack;
 enum class SnapshotRequestResultStatus;
+enum class TabBrowserRenderer;
 enum class TabBrowserSource;
 enum class TabBrowserStatus;
 enum class TabKind;
 struct TerminalExitOutcomeExit;
 struct TerminalExitOutcomeSignal;
 struct TerminalExitOutcomeUnknown;
+enum class WorkspaceKind;
 struct WorkspaceFirstTabBrowser;
 enum class AttachSurfaceRequestMode;
 enum class BrowserKeyRequestKind;
@@ -750,6 +806,7 @@ enum class CopyRequestMode;
 enum class IdsRequestKind;
 enum class SubscribeRequestTreeEvents;
 enum class ZoomPaneRequestMode;
+enum class AppsCloudMachineEventKind;
 enum class BrowserStateEventStatus;
 enum class ChiefChangedEventChange;
 enum class ClientAttachedEventTransport;
@@ -773,7 +830,10 @@ struct AckTabNotificationsRequest {
 
 struct ActivitySnapshot {
     std::uint32_t attached_clients{};
+    Field<std::uint64_t> echo_at_ms{};
+    Field<std::uint64_t> echo_input_at_ms{};
     std::optional<std::uint64_t> last_agent_action_at_ms{};
+    Field<std::uint64_t> last_person_attach_at_ms{};
     std::optional<std::uint64_t> last_user_input_at_ms{};
     std::uint32_t live_agents{};
     friend bool operator==(const ActivitySnapshot&, const ActivitySnapshot&) = default;
@@ -832,6 +892,7 @@ struct AgentChangedEvent {
     AgentSource source{};
     AgentState state{};
     Id surface{};
+    std::optional<std::string> terminal_id{};
     std::uint64_t updated_at_ms{};
     friend bool operator==(const AgentChangedEvent&, const AgentChangedEvent&) = default;
 };
@@ -907,6 +968,7 @@ struct AgentRecord {
     AgentState state{};
     Field<AgentState> status{};
     Id surface{};
+    std::optional<std::string> terminal_id{};
     std::uint64_t updated_at_ms{};
     friend bool operator==(const AgentRecord&, const AgentRecord&) = default;
 };
@@ -916,12 +978,30 @@ enum class AgentReportSource {
     hook,
 };
 
+struct AgentSessionShareChangedEvent {
+    std::string session{};
+    friend bool operator==(const AgentSessionShareChangedEvent&, const AgentSessionShareChangedEvent&) = default;
+};
+
 struct AgentSessionSource {
     Field<std::string> harness{};
     std::string host{};
     Field<std::string> host_name{};
     Field<std::string> session{};
     friend bool operator==(const AgentSessionSource&, const AgentSessionSource&) = default;
+};
+
+struct ApiDescribeRequest {
+    std::string method{};
+    friend bool operator==(const ApiDescribeRequest&, const ApiDescribeRequest&) = default;
+};
+
+struct ApiListRequest {
+    friend bool operator==(const ApiListRequest&, const ApiListRequest&) = default;
+};
+
+struct ApiLlmsRequest {
+    friend bool operator==(const ApiLlmsRequest&, const ApiLlmsRequest&) = default;
 };
 
 struct AppliedPane {
@@ -976,6 +1056,24 @@ struct ApplyLayoutResult {
     friend bool operator==(const ApplyLayoutResult&, const ApplyLayoutResult&) = default;
 };
 
+enum class AppsCloudMachineEventKind {
+    record,
+    live,
+    lost,
+};
+
+struct JsonValue {
+    Json value{};
+    friend bool operator==(const JsonValue&, const JsonValue&) = default;
+};
+
+struct AppsCloudMachineEvent {
+    AppsCloudMachineEventKind kind{};
+    std::string machine{};
+    std::optional<JsonValue> record{};
+    friend bool operator==(const AppsCloudMachineEvent&, const AppsCloudMachineEvent&) = default;
+};
+
 enum class AttachSurfaceRequestMode {
     bytes,
     render,
@@ -991,6 +1089,9 @@ struct AttachSurfaceRequest {
     Field<std::uint32_t> output_coalesce_ms{};
     Field<std::uint32_t> replay_history_rows{};
     Field<std::uint64_t> replay_history_start{};
+    Field<std::string> resume_generation{};
+    Field<std::uint64_t> resume_max_bytes{};
+    Field<std::uint64_t> resume_offset{};
     Field<std::uint16_t> rows{};
     Field<std::string> snapshot{};
     std::optional<bool> snapshot_images{};
@@ -1326,11 +1427,6 @@ struct ChiefInspectRequest {
     friend bool operator==(const ChiefInspectRequest&, const ChiefInspectRequest&) = default;
 };
 
-struct JsonValue {
-    Json value{};
-    friend bool operator==(const JsonValue&, const JsonValue&) = default;
-};
-
 struct ChiefInspectResult {
     Field<JsonValue> body{};
     Field<std::string> error{};
@@ -1569,6 +1665,18 @@ struct ClientDetachedEvent {
     friend bool operator==(const ClientDetachedEvent&, const ClientDetachedEvent&) = default;
 };
 
+struct SizeDetachActor {
+    Field<std::string> device_name{};
+    Field<std::string> display_name{};
+    Field<std::string> user_id{};
+    friend bool operator==(const SizeDetachActor&, const SizeDetachActor&) = default;
+};
+
+struct ClientDisconnectedByEvent {
+    std::optional<SizeDetachActor> by{};
+    friend bool operator==(const ClientDisconnectedByEvent&, const ClientDisconnectedByEvent&) = default;
+};
+
 struct ClientFocusRequest {
     std::string client_id{};
     friend bool operator==(const ClientFocusRequest&, const ClientFocusRequest&) = default;
@@ -1596,6 +1704,7 @@ enum class ClientTransport {
 
 struct ClientInfo {
     std::vector<Id> attached{};
+    std::optional<std::vector<std::string>> capabilities{};
     std::uint64_t client{};
     std::uint64_t connected_seconds{};
     std::optional<std::string> kind{};
@@ -1610,7 +1719,14 @@ struct ClientListInvalidatedEvent {
     friend bool operator==(const ClientListInvalidatedEvent&, const ClientListInvalidatedEvent&) = default;
 };
 
+struct CloseSizingPolicy {
+    std::optional<bool> even{};
+    std::optional<bool> fit_columns{};
+    friend bool operator==(const CloseSizingPolicy&, const CloseSizingPolicy&) = default;
+};
+
 struct ClosePaneRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     std::optional<bool> end_terminals{};
     Id pane{};
     friend bool operator==(const ClosePaneRequest&, const ClosePaneRequest&) = default;
@@ -1640,11 +1756,13 @@ struct CloseScreenRequest {
 };
 
 struct CloseSurfaceRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     Id surface{};
     friend bool operator==(const CloseSurfaceRequest&, const CloseSurfaceRequest&) = default;
 };
 
 struct CloseTabGroupRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     std::optional<bool> end_terminals{};
     std::string group{};
     friend bool operator==(const CloseTabGroupRequest&, const CloseTabGroupRequest&) = default;
@@ -1666,6 +1784,7 @@ struct CloseTabGroupResult {
 };
 
 struct CloseTabsRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     std::optional<bool> end_terminals{};
     Field<std::string> expected_generation{};
     Field<std::uint64_t> expected_revision{};
@@ -1682,7 +1801,8 @@ struct CloseTerminalRequest {
     Field<std::uint64_t> expected_revision{};
     Field<std::string> mutation_id{};
     Field<std::string> origin{};
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     Field<std::string> terminal_incarnation{};
     friend bool operator==(const CloseTerminalRequest&, const CloseTerminalRequest&) = default;
 };
@@ -2097,6 +2217,33 @@ struct ColorsChangedEvent {
     friend bool operator==(const ColorsChangedEvent&, const ColorsChangedEvent&) = default;
 };
 
+enum class ColumnDockEdge {
+    left,
+    right,
+    top,
+    bottom,
+};
+
+enum class ColumnDockMode {
+    docked,
+    overlay,
+};
+
+enum class ColumnDockRole {
+    agent_chat,
+};
+
+struct ColumnDock {
+    std::optional<bool> allow_tabs{};
+    ColumnDockEdge edge{};
+    ColumnDockMode mode{};
+    std::optional<bool> permanent{};
+    std::optional<bool> pinned{};
+    std::optional<ColumnDockRole> role{};
+    Json::Object additional_properties{};
+    friend bool operator==(const ColumnDock&, const ColumnDock&) = default;
+};
+
 enum class ColumnMoveDirection {
     left,
     right,
@@ -2112,6 +2259,23 @@ struct ColumnPin {
 enum class ColumnSide {
     left,
     right,
+};
+
+struct ComputerUseApprovalsRequest {
+    std::string action{};
+    Field<std::string> answer{};
+    Field<std::string> app_id{};
+    Field<std::uint64_t> id{};
+    friend bool operator==(const ComputerUseApprovalsRequest&, const ComputerUseApprovalsRequest&) = default;
+};
+
+struct ComputerUseConfigRequest {
+    std::optional<JsonValue> config{};
+    friend bool operator==(const ComputerUseConfigRequest&, const ComputerUseConfigRequest&) = default;
+};
+
+struct ComputerUseEndpointRequest {
+    friend bool operator==(const ComputerUseEndpointRequest&, const ComputerUseEndpointRequest&) = default;
 };
 
 struct ConfigReloadRequestedEvent {
@@ -2447,6 +2611,7 @@ struct ConversationInboxChangedEvent {
 struct ConversationInboxOpRequest {
     std::string conversation{};
     std::optional<JsonValue> op{};
+    Field<std::string> op_id{};
     friend bool operator==(const ConversationInboxOpRequest&, const ConversationInboxOpRequest&) = default;
 };
 
@@ -2574,6 +2739,38 @@ struct ConversationRunsResult {
     friend bool operator==(const ConversationRunsResult&, const ConversationRunsResult&) = default;
 };
 
+struct ConversationScheduledChangedEvent {
+    std::string conversation{};
+    std::string participant{};
+    std::optional<JsonValue> removed{};
+    std::optional<JsonValue> scheduled{};
+    friend bool operator==(const ConversationScheduledChangedEvent&, const ConversationScheduledChangedEvent&) = default;
+};
+
+struct ConversationScheduledListRequest {
+    Field<std::string> conversation{};
+    friend bool operator==(const ConversationScheduledListRequest&, const ConversationScheduledListRequest&) = default;
+};
+
+struct ConversationScheduledListResult {
+    std::vector<JsonValue> scheduled{};
+    friend bool operator==(const ConversationScheduledListResult&, const ConversationScheduledListResult&) = default;
+};
+
+struct ConversationScheduledOpRequest {
+    std::optional<JsonValue> op{};
+    friend bool operator==(const ConversationScheduledOpRequest&, const ConversationScheduledOpRequest&) = default;
+};
+
+struct ConversationScheduledOpResult {
+    std::optional<JsonValue> change{};
+    std::optional<JsonValue> removed{};
+    std::optional<bool> replayed{};
+    std::optional<std::uint64_t> rev{};
+    Field<JsonValue> scheduled{};
+    friend bool operator==(const ConversationScheduledOpResult&, const ConversationScheduledOpResult&) = default;
+};
+
 struct ConversationSearchHit {
     std::string author{};
     std::string conversation{};
@@ -2609,10 +2806,16 @@ struct ConversationSnapshotResult {
     friend bool operator==(const ConversationSnapshotResult&, const ConversationSnapshotResult&) = default;
 };
 
+enum class SplitSizingPolicy {
+    even,
+    halve,
+};
+
 struct ConversationTabSplit {
     Field<Id> around{};
     std::string direction{};
     Field<std::string> pane_id{};
+    Field<SplitSizingPolicy> sizing{};
     Field<std::string> split_id{};
     friend bool operator==(const ConversationTabSplit&, const ConversationTabSplit&) = default;
 };
@@ -2807,6 +3010,11 @@ struct CreateWorkspaceGroupRequest {
     friend bool operator==(const CreateWorkspaceGroupRequest&, const CreateWorkspaceGroupRequest&) = default;
 };
 
+enum class NameSource {
+    user,
+    auto_,
+};
+
 struct WorkspaceFirstTabBrowser {
     std::optional<bool> activate{};
     Field<std::uint16_t> cols{};
@@ -2834,6 +3042,7 @@ struct CreateWorkspaceRequest {
     Field<std::string> key{};
     Field<std::string> mutation_id{};
     Field<std::string> name{};
+    Field<NameSource> name_source{};
     Field<std::string> origin{};
     friend bool operator==(const CreateWorkspaceRequest&, const CreateWorkspaceRequest&) = default;
 };
@@ -2907,6 +3116,10 @@ struct DeleteWorkspaceGroupRequest {
     friend bool operator==(const DeleteWorkspaceGroupRequest&, const DeleteWorkspaceGroupRequest&) = default;
 };
 
+struct DescribeApiRequest {
+    friend bool operator==(const DescribeApiRequest&, const DescribeApiRequest&) = default;
+};
+
 struct DetachAttachedViewRequest {
     Field<std::string> lease{};
     Id surface{};
@@ -2917,13 +3130,6 @@ struct DetachAttachedViewRequest {
 struct DetachClientTarget {
     Json value{};
     friend bool operator==(const DetachClientTarget&, const DetachClientTarget&) = default;
-};
-
-struct SizeDetachActor {
-    Field<std::string> device_name{};
-    Field<std::string> display_name{};
-    Field<std::string> user_id{};
-    friend bool operator==(const SizeDetachActor&, const SizeDetachActor&) = default;
 };
 
 struct DetachClientRequest {
@@ -3066,6 +3272,24 @@ struct FloatPaneRequest {
     Field<double> x{};
     Field<double> y{};
     friend bool operator==(const FloatPaneRequest&, const FloatPaneRequest&) = default;
+};
+
+struct FloatingPane {
+    double h{};
+    Id pane{};
+    double w{};
+    double x{};
+    double y{};
+    friend bool operator==(const FloatingPane&, const FloatingPane&) = default;
+};
+
+struct FlushLaunchSnapshotRequest {
+    friend bool operator==(const FlushLaunchSnapshotRequest&, const FlushLaunchSnapshotRequest&) = default;
+};
+
+struct FlushLaunchSnapshotResult {
+    bool flushed{};
+    friend bool operator==(const FlushLaunchSnapshotResult&, const FlushLaunchSnapshotResult&) = default;
 };
 
 enum class PaneDirection {
@@ -3400,7 +3624,12 @@ enum class HomeInboxKind {
 };
 
 struct HomeInboxRequest {
+    Field<std::vector<std::string>> ids{};
+    Field<std::uint64_t> limit{};
+    Field<std::uint64_t> offset{};
     Field<std::vector<std::string>> owners{};
+    Field<std::string> scope{};
+    Field<std::uint64_t> since{};
     friend bool operator==(const HomeInboxRequest&, const HomeInboxRequest&) = default;
 };
 
@@ -3409,6 +3638,7 @@ struct HomeInboxRow {
     std::optional<std::string> chief{};
     std::optional<HomeChiefState> chief_state{};
     std::string id{};
+    std::optional<std::uint64_t> index{};
     HomeInboxKind kind{};
     std::optional<std::string> last_author{};
     bool marked_unread{};
@@ -3424,8 +3654,15 @@ struct HomeInboxRow {
 
 struct HomeInboxResult {
     std::string cloud{};
+    std::optional<bool> full{};
     std::string me{};
+    std::optional<std::uint64_t> offset{};
+    std::optional<std::string> order{};
+    std::optional<std::vector<std::string>> removed{};
+    std::optional<std::uint64_t> revision{};
     std::vector<HomeInboxRow> rows{};
+    std::optional<std::uint64_t> total{};
+    std::optional<bool> window{};
     friend bool operator==(const HomeInboxResult&, const HomeInboxResult&) = default;
 };
 
@@ -3451,8 +3688,18 @@ struct IdMapping {
 
 struct IdentifyRequest {
     std::optional<bool> machine_metadata{};
+    std::optional<bool> restore_progress{};
     std::optional<bool> revisions{};
     friend bool operator==(const IdentifyRequest&, const IdentifyRequest&) = default;
+};
+
+struct IdentifyRestore {
+    std::optional<std::uint64_t> done{};
+    std::uint64_t elapsed_ms{};
+    std::uint64_t last_advance_ms{};
+    std::string phase{};
+    std::optional<std::uint64_t> total{};
+    friend bool operator==(const IdentifyRestore&, const IdentifyRestore&) = default;
 };
 
 struct MachinePlatform {
@@ -3463,6 +3710,7 @@ struct MachinePlatform {
 
 struct IdentifyResult {
     Field<std::uint32_t> api_revision{};
+    Field<std::string> api_version{};
     Field<std::string> build_commit{};
     Field<std::string> build_id{};
     Field<std::uint64_t> build_time{};
@@ -3481,9 +3729,11 @@ struct IdentifyResult {
     std::optional<MachinePlatform> machine_platform{};
     std::optional<std::string> machine_symbol{};
     Field<std::uint32_t> min_api_revision{};
+    Field<std::string> min_api_version{};
     std::uint32_t pid{};
     std::uint32_t protocol{};
     std::string registry_id{};
+    std::optional<IdentifyRestore> restore{};
     Field<std::string> screen_device_id{};
     std::string session{};
     std::optional<std::string> session_id{};
@@ -3585,11 +3835,28 @@ struct KittyImageAlias {
 struct LayoutChangedEvent {
     std::optional<Id> active_pane{};
     std::optional<Layout> layout{};
+    std::optional<std::uint64_t> layout_revision{};
     Id screen{};
     std::optional<std::string> transaction{};
     std::optional<Id> workspace{};
     Field<Id> zoomed_pane{};
     friend bool operator==(const LayoutChangedEvent&, const LayoutChangedEvent&) = default;
+};
+
+struct LayoutRowNode {
+    std::uint64_t height{};
+    Id id{};
+    Layout layout{};
+    friend bool operator==(const LayoutRowNode&, const LayoutRowNode&) = default;
+};
+
+struct LayoutColumnNode {
+    std::optional<ColumnDock> dock{};
+    Id id{};
+    Layout layout{};
+    std::optional<std::vector<LayoutRowNode>> rows{};
+    double width{};
+    friend bool operator==(const LayoutColumnNode&, const LayoutColumnNode&) = default;
 };
 
 struct LayoutSizePaneWidth {
@@ -3664,10 +3931,18 @@ struct ListClientsResult {
 
 struct ListNotificationsRequest {
     Field<std::uint64_t> limit{};
+    std::optional<bool> stats{};
     friend bool operator==(const ListNotificationsRequest&, const ListNotificationsRequest&) = default;
 };
 
+struct ListPersonalKnown {
+    Field<std::uint64_t> personal_revision{};
+    Field<std::string> registry_id{};
+    friend bool operator==(const ListPersonalKnown&, const ListPersonalKnown&) = default;
+};
+
 struct ListPersonalRequest {
+    Field<ListPersonalKnown> known{};
     friend bool operator==(const ListPersonalRequest&, const ListPersonalRequest&) = default;
 };
 
@@ -3716,6 +3991,7 @@ struct TabGroupRun {
     bool collapsed{};
     std::string color{};
     std::uint64_t count{};
+    Field<std::string> icon{};
     std::string id{};
     std::string name{};
     std::optional<Id> pane{};
@@ -3800,6 +4076,12 @@ struct ListWorkspaceGroupsRequest {
     friend bool operator==(const ListWorkspaceGroupsRequest&, const ListWorkspaceGroupsRequest&) = default;
 };
 
+struct ListWorkspacesHave {
+    std::string digests{};
+    std::vector<Id> ids{};
+    friend bool operator==(const ListWorkspacesHave&, const ListWorkspacesHave&) = default;
+};
+
 struct ListWorkspacesKnown {
     Field<std::string> generation{};
     Field<std::uint64_t> pane_revision{};
@@ -3810,10 +4092,31 @@ struct ListWorkspacesKnown {
     friend bool operator==(const ListWorkspacesKnown&, const ListWorkspacesKnown&) = default;
 };
 
+struct ListWorkspacesSince {
+    std::string epoch{};
+    std::uint64_t seq{};
+    friend bool operator==(const ListWorkspacesSince&, const ListWorkspacesSince&) = default;
+};
+
+struct ListWorkspacesSnapshot {
+    Json value{};
+    friend bool operator==(const ListWorkspacesSnapshot&, const ListWorkspacesSnapshot&) = default;
+};
+
 struct ListWorkspacesRequest {
+    Field<std::uint64_t> after{};
+    Field<ListWorkspacesHave> have{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
+    Field<ListWorkspacesSince> since{};
+    Field<ListWorkspacesSnapshot> snapshot{};
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
+};
+
+struct LiveAutoRequest {
+    std::string op{};
+    Field<std::string> worktree{};
+    friend bool operator==(const LiveAutoRequest&, const LiveAutoRequest&) = default;
 };
 
 enum class NotificationLevel {
@@ -3850,6 +4153,17 @@ struct ShownProgramStatus {
     friend bool operator==(const ShownProgramStatus&, const ShownProgramStatus&) = default;
 };
 
+struct TabAttention {
+    std::uint64_t at_ms{};
+    std::string reason{};
+    friend bool operator==(const TabAttention&, const TabAttention&) = default;
+};
+
+enum class TabBrowserRenderer {
+    daemon,
+    frontend,
+};
+
 enum class TabBrowserSource {
     external,
     launched,
@@ -3865,29 +4179,52 @@ enum class TabKind {
     pty,
     browser,
     conversation,
+    remote_terminal,
 };
 
 struct Tab {
+    std::optional<JsonValue> app{};
+    Field<TabAttention> attention{};
+    Field<std::string> browser_engine{};
     Field<std::string> browser_error{};
     Field<bool> browser_frames_stalled{};
+    Field<std::string> browser_owner{};
+    Field<std::string> browser_profile_id{};
+    Field<TabBrowserRenderer> browser_renderer{};
     std::optional<TabBrowserSource> browser_source{};
     Field<TabBrowserStatus> browser_status{};
+    Field<std::string> content_resource_id{};
+    Field<ConversationTabRecord> conversation{};
+    Field<std::string> cwd{};
     bool dead{};
+    Field<JsonValue> end{};
+    Field<std::string> favicon_url{};
+    Field<std::string> git_branch{};
+    std::optional<bool> git_detached{};
+    Field<std::string> group{};
+    Field<std::uint64_t> host_record_version{};
     TabKind kind{};
     std::optional<std::string> name{};
     Field<NotificationMarker> notification{};
+    std::optional<bool> pinned{};
+    Field<std::string> pinned_url{};
     Field<ShownProgramStatus> program_status{};
+    Field<JsonValue> relaunch{};
+    std::optional<JsonValue> remote{};
     std::optional<std::string> short_id{};
     std::optional<Size> size{};
     std::optional<bool> supports_clear_history_key_fallback{};
     Id surface{};
+    Field<std::string> tab_resource_id{};
     Field<std::string> terminal_host_fallback{};
     Field<std::string> terminal_id{};
     Field<std::string> terminal_incarnation{};
     Field<std::string> terminal_resource_id{};
+    Field<std::string> terminal_state{};
     std::string title{};
     Field<std::string> title_activity{};
     std::optional<std::string> title_text{};
+    Field<std::string> url{};
     friend bool operator==(const Tab&, const Tab&) = default;
 };
 
@@ -3896,7 +4233,9 @@ struct LivePane {
     std::optional<std::uint64_t> focused_at{};
     Id id{};
     std::optional<std::string> name{};
+    Field<std::string> resource_id{};
     std::optional<std::string> short_id{};
+    std::optional<std::vector<TabGroupRun>> tab_groups{};
     std::vector<Tab> tabs{};
     friend bool operator==(const LivePane&, const LivePane&) = default;
 };
@@ -4047,6 +4386,7 @@ struct MoveTabGroupToSplitRequest {
     std::string group{};
     PaneRef pane{};
     Field<float> ratio{};
+    Field<SplitSizingPolicy> sizing{};
     Field<std::string> transaction{};
     friend bool operator==(const MoveTabGroupToSplitRequest&, const MoveTabGroupToSplitRequest&) = default;
 };
@@ -4098,8 +4438,10 @@ struct MoveTabToSplitRequest {
     std::string edge{};
     std::optional<bool> keep_focus{};
     Id pane{};
+    Field<std::string> pane_id{};
     Field<float> ratio{};
     Field<SplitRespawn> respawn{};
+    Field<SplitSizingPolicy> sizing{};
     Id surface{};
     Field<std::string> transaction{};
     friend bool operator==(const MoveTabToSplitRequest&, const MoveTabToSplitRequest&) = default;
@@ -4172,11 +4514,6 @@ struct MoveWorkspaceToGroupRequest {
     Field<std::string> origin{};
     Field<Id> workspace{};
     friend bool operator==(const MoveWorkspaceToGroupRequest&, const MoveWorkspaceToGroupRequest&) = default;
-};
-
-enum class NameSource {
-    user,
-    auto_,
 };
 
 struct NewBrowserTabRequest {
@@ -4398,6 +4735,12 @@ struct NotifyResult {
     friend bool operator==(const NotifyResult&, const NotifyResult&) = default;
 };
 
+struct OfferLinkToPhoneRequest {
+    std::string terminal_id{};
+    std::string url{};
+    friend bool operator==(const OfferLinkToPhoneRequest&, const OfferLinkToPhoneRequest&) = default;
+};
+
 struct TerminalColors {
     std::optional<ColorHex> bg{};
     Field<ColorHex> cursor{};
@@ -4529,7 +4872,21 @@ struct PasteImageResult {
 
 struct PersonalChangedEvent {
     std::uint64_t personal_revision{};
+    std::optional<JsonValue> pins{};
+    std::optional<std::uint64_t> previous_revision{};
+    std::optional<JsonValue> workspaces{};
     friend bool operator==(const PersonalChangedEvent&, const PersonalChangedEvent&) = default;
+};
+
+struct PhoneLinkOfferResult {
+    bool offered{};
+    friend bool operator==(const PhoneLinkOfferResult&, const PhoneLinkOfferResult&) = default;
+};
+
+struct PhoneOpenLinkEvent {
+    std::string terminal_id{};
+    std::string url{};
+    friend bool operator==(const PhoneOpenLinkEvent&, const PhoneOpenLinkEvent&) = default;
 };
 
 struct PinWorkspaceRequest {
@@ -4551,6 +4908,10 @@ struct PingResult {
     friend bool operator==(const PingResult&, const PingResult&) = default;
 };
 
+struct ProcessCensusRequest {
+    friend bool operator==(const ProcessCensusRequest&, const ProcessCensusRequest&) = default;
+};
+
 struct ProcessInfoRequest {
     Id surface{};
     friend bool operator==(const ProcessInfoRequest&, const ProcessInfoRequest&) = default;
@@ -4563,6 +4924,28 @@ struct ProcessInfoResult {
     Field<std::string> foreground_executable{};
     std::optional<std::uint32_t> pid{};
     friend bool operator==(const ProcessInfoResult&, const ProcessInfoResult&) = default;
+};
+
+struct ProgramResumeRecord {
+    std::uint64_t accepted_at_ms{};
+    std::vector<std::string> argv{};
+    std::optional<std::string> cwd{};
+    bool cwd_from_key{};
+    std::optional<std::uint64_t> exited_at_ms{};
+    std::uint32_t owner_pid{};
+    std::string state{};
+    std::string terminal_id{};
+    friend bool operator==(const ProgramResumeRecord&, const ProgramResumeRecord&) = default;
+};
+
+struct ProgramResumeRecordsRequest {
+    Field<std::string> terminal_id{};
+    friend bool operator==(const ProgramResumeRecordsRequest&, const ProgramResumeRecordsRequest&) = default;
+};
+
+struct ProgramResumeRecordsResult {
+    std::vector<ProgramResumeRecord> records{};
+    friend bool operator==(const ProgramResumeRecordsResult&, const ProgramResumeRecordsResult&) = default;
 };
 
 struct ProgramStatusChangedEvent {
@@ -4606,6 +4989,16 @@ struct PutSessionRequest {
     Field<std::string> session_name{};
     std::optional<JsonValue> transport{};
     friend bool operator==(const PutSessionRequest&, const PutSessionRequest&) = default;
+};
+
+struct QuickTerminalRequest {
+    Field<double> h{};
+    Field<std::string> mode{};
+    Id screen{};
+    Field<double> w{};
+    Field<double> x{};
+    Field<double> y{};
+    friend bool operator==(const QuickTerminalRequest&, const QuickTerminalRequest&) = default;
 };
 
 struct ReadScreenRequest {
@@ -4669,6 +5062,13 @@ struct ReattachViewResult {
     friend bool operator==(const ReattachViewResult&, const ReattachViewResult&) = default;
 };
 
+struct RecordNotificationDeliveryRequest {
+    std::string desktop{};
+    std::uint64_t notification{};
+    Field<std::string> reason{};
+    friend bool operator==(const RecordNotificationDeliveryRequest&, const RecordNotificationDeliveryRequest&) = default;
+};
+
 struct RegisterBrowserProviderRequest {
     BrowserProviderAuthentication authentication{};
     Field<std::string> bearer_token{};
@@ -4691,6 +5091,16 @@ struct ReleaseSurfaceSizeRequest {
     friend bool operator==(const ReleaseSurfaceSizeRequest&, const ReleaseSurfaceSizeRequest&) = default;
 };
 
+struct ReleaseWorkspaceNamesRequest {
+    friend bool operator==(const ReleaseWorkspaceNamesRequest&, const ReleaseWorkspaceNamesRequest&) = default;
+};
+
+struct ReleaseWorkspaceNamesResult {
+    std::uint64_t released{};
+    std::uint64_t still_pinned{};
+    friend bool operator==(const ReleaseWorkspaceNamesResult&, const ReleaseWorkspaceNamesResult&) = default;
+};
+
 struct ReloadConfigRequest {
     friend bool operator==(const ReloadConfigRequest&, const ReloadConfigRequest&) = default;
 };
@@ -4698,6 +5108,12 @@ struct ReloadConfigRequest {
 struct ReloadConfigResult {
     std::optional<std::string> path{};
     friend bool operator==(const ReloadConfigResult&, const ReloadConfigResult&) = default;
+};
+
+struct RemoteHostAppPermissions {
+    Field<bool> accessibility{};
+    Field<bool> screen_recording{};
+    friend bool operator==(const RemoteHostAppPermissions&, const RemoteHostAppPermissions&) = default;
 };
 
 struct RemoteHostAppRequest {
@@ -4718,6 +5134,7 @@ struct RemoteHostCallRequest {
 };
 
 struct RemoteHostConfigRequest {
+    Field<RemoteHostAppPermissions> app_permissions{};
     Field<bool> computer_use{};
     Field<bool> headless{};
     Field<bool> screen_sharing{};
@@ -4966,7 +5383,8 @@ struct ResizedEvent {
 };
 
 struct ResolveTerminalRequest {
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     friend bool operator==(const ResolveTerminalRequest&, const ResolveTerminalRequest&) = default;
 };
 
@@ -4980,6 +5398,7 @@ struct ResolveTerminalResult {
     std::optional<std::string> screen_id{};
     std::optional<Id> surface{};
     std::optional<std::string> tab_id{};
+    std::optional<std::vector<std::string>> tabs{};
     std::string terminal_id{};
     std::optional<std::string> terminal_incarnation{};
     std::optional<std::string> terminal_resource_id{};
@@ -5055,14 +5474,32 @@ struct SaveTabGroupResult {
     friend bool operator==(const SaveTabGroupResult&, const SaveTabGroupResult&) = default;
 };
 
+struct ViewportSplitWidth {
+    Id split{};
+    double width{};
+    friend bool operator==(const ViewportSplitWidth&, const ViewportSplitWidth&) = default;
+};
+
 struct Screen {
     bool active{};
     Id active_pane{};
+    Field<std::string> color{};
+    std::optional<std::vector<LayoutColumnNode>> columns{};
+    std::optional<std::vector<FloatingPane>> floating{};
+    Field<std::string> group{};
+    std::optional<std::vector<Id>> hidden_dividers{};
+    Field<std::string> icon{};
     Id id{};
     Layout layout{};
+    std::optional<std::uint64_t> layout_revision{};
     std::optional<std::string> name{};
     std::vector<Pane> panes{};
+    std::optional<bool> pinned{};
+    std::optional<JsonValue> quick_terminal{};
+    Field<std::string> resource_id{};
     std::optional<std::string> short_id{};
+    std::optional<double> viewport_base_width{};
+    std::optional<std::vector<ViewportSplitWidth>> viewport_splits{};
     std::optional<Id> zoomed_pane{};
     friend bool operator==(const Screen&, const Screen&) = default;
 };
@@ -5079,6 +5516,7 @@ struct ScreenChangedEvent {
     Screen entity{};
     Field<std::uint64_t> index{};
     Id screen{};
+    Field<std::string> transaction{};
     Id workspace{};
     friend bool operator==(const ScreenChangedEvent&, const ScreenChangedEvent&) = default;
 };
@@ -5094,6 +5532,19 @@ struct ScreenClosedEvent {
 struct ScreenDeviceChangedEvent {
     std::optional<std::string> screen_device_id{};
     friend bool operator==(const ScreenDeviceChangedEvent&, const ScreenDeviceChangedEvent&) = default;
+};
+
+struct ScreenGroupRun {
+    bool collapsed{};
+    std::string color{};
+    std::uint64_t count{};
+    Field<std::string> icon{};
+    std::string id{};
+    std::string name{};
+    std::optional<std::string> saved_id{};
+    std::vector<Id> screens{};
+    std::uint64_t start{};
+    friend bool operator==(const ScreenGroupRun&, const ScreenGroupRun&) = default;
 };
 
 struct ScreenRenamedEvent {
@@ -5174,6 +5625,7 @@ struct SendRequest {
     Field<SendExpectAgent> expect_agent{};
     Field<std::string> expect_foreground{};
     Field<std::uint64_t> flow{};
+    Field<std::string> input_id{};
     std::optional<bool> paste{};
     std::optional<bool> submit{};
     Field<Id> surface{};
@@ -5183,6 +5635,7 @@ struct SendRequest {
 };
 
 struct SendResult {
+    std::optional<bool> duplicate{};
     std::optional<bool> queued{};
     friend bool operator==(const SendResult&, const SendResult&) = default;
 };
@@ -5220,6 +5673,15 @@ struct ServerStatsConnections {
     std::uint64_t peak{};
     std::uint64_t refused{};
     friend bool operator==(const ServerStatsConnections&, const ServerStatsConnections&) = default;
+};
+
+struct ServerStatsDiskCheckpoints {
+    std::uint64_t budget_bytes{};
+    std::uint64_t bytes{};
+    std::uint64_t checkpoints{};
+    std::uint64_t largest_bytes{};
+    bool over_budget{};
+    friend bool operator==(const ServerStatsDiskCheckpoints&, const ServerStatsDiskCheckpoints&) = default;
 };
 
 struct ServerStatsDiskFile {
@@ -5277,6 +5739,7 @@ struct ServerStatsDiskSegments {
 };
 
 struct ServerStatsDisk {
+    Field<ServerStatsDiskCheckpoints> checkpoints{};
     std::optional<std::string> error{};
     std::vector<ServerStatsDiskFile> files{};
     bool files_truncated{};
@@ -5420,6 +5883,7 @@ struct ServerStatsRegistryLock {
 
 struct ServerStatsRequest {
     Field<std::vector<std::string>> include{};
+    std::optional<bool> restore_progress{};
     friend bool operator==(const ServerStatsRequest&, const ServerStatsRequest&) = default;
 };
 
@@ -5499,6 +5963,7 @@ struct SetCellPixelsResult {
 
 struct SetClientInfoRequest {
     Field<std::uint32_t> api_revision{};
+    Field<std::string> api_version{};
     Field<std::vector<std::string>> capabilities{};
     Field<std::string> device_id{};
     Field<std::string> device_kind{};
@@ -5511,6 +5976,12 @@ struct SetClientInfoRequest {
     Field<std::string> user_id{};
     Field<std::string> version{};
     friend bool operator==(const SetClientInfoRequest&, const SetClientInfoRequest&) = default;
+};
+
+struct SetClientInfoResult {
+    std::optional<std::uint32_t> api_revision{};
+    std::optional<std::string> api_version{};
+    friend bool operator==(const SetClientInfoResult&, const SetClientInfoResult&) = default;
 };
 
 struct SetClientSizingRequest {
@@ -5570,6 +6041,7 @@ struct SetHostSizePolicyResult {
 };
 
 struct SetLayoutSizesRequest {
+    Field<std::uint64_t> expected_layout_revision{};
     std::uint64_t transaction{};
     std::vector<LayoutSizeValue> values{};
     friend bool operator==(const SetLayoutSizesRequest&, const SetLayoutSizesRequest&) = default;
@@ -5608,6 +6080,7 @@ struct SetRatioRequest {
 
 struct SetRowHeightsRequest {
     Id column{};
+    Field<std::uint64_t> expected_layout_revision{};
     std::optional<bool> fit{};
     std::vector<RowHeight> heights{};
     Field<std::uint64_t> transaction{};
@@ -5663,6 +6136,7 @@ struct SetSizePolicyResult {
 };
 
 struct SetSplitRatioRequest {
+    Field<std::uint64_t> expected_layout_revision{};
     float ratio{};
     Id split{};
     Field<std::uint64_t> transaction{};
@@ -5722,6 +6196,7 @@ struct SetTerminalTailPinResult {
 };
 
 struct SetViewportPaneWidthRequest {
+    Field<std::uint64_t> expected_layout_revision{};
     Id pane{};
     Field<std::uint64_t> transaction{};
     float width{};
@@ -5733,11 +6208,19 @@ struct SetWindowTitleRequest {
     friend bool operator==(const SetWindowTitleRequest&, const SetWindowTitleRequest&) = default;
 };
 
+struct SetWorkspaceLabelRequest {
+    Field<std::string> key{};
+    Field<std::string> label{};
+    Field<Id> workspace{};
+    friend bool operator==(const SetWorkspaceLabelRequest&, const SetWorkspaceLabelRequest&) = default;
+};
+
 struct SetWorkspaceMetadataRequest {
     Field<std::string> color{};
     Field<std::string> expected_generation{};
     Field<std::uint64_t> expected_revision{};
     Field<std::string> icon{};
+    Field<bool> keep_awake{};
     Field<std::string> key{};
     Field<bool> marked_unread{};
     Field<std::string> mutation_id{};
@@ -5789,6 +6272,8 @@ struct ShutdownDaemonRequest {
     std::optional<bool> end_terminals{};
     std::optional<bool> force{};
     std::string generation{};
+    Field<std::string> hand_listener_to{};
+    std::optional<bool> if_idle{};
     std::optional<bool> keep_layout{};
     std::uint32_t pid{};
     Field<bool> restart{};
@@ -5800,6 +6285,13 @@ struct ShutdownDaemonResult {
     std::string generation{};
     std::uint32_t pid{};
     friend bool operator==(const ShutdownDaemonResult&, const ShutdownDaemonResult&) = default;
+};
+
+struct SidebarDocChangedEvent {
+    std::vector<JsonValue> changes{};
+    std::string previous_revision{};
+    std::string revision{};
+    friend bool operator==(const SidebarDocChangedEvent&, const SidebarDocChangedEvent&) = default;
 };
 
 struct SidebarPluginRequest {
@@ -5866,6 +6358,7 @@ struct SplitRequest {
     Field<std::string> pane_id{};
     Field<std::uint16_t> rows{};
     Field<std::vector<std::string>> shell_args{};
+    Field<SplitSizingPolicy> sizing{};
     Field<std::string> split_id{};
     Field<std::string> tab_id{};
     Field<std::string> terminal_id{};
@@ -6140,6 +6633,19 @@ struct TerminalEventsResult {
     friend bool operator==(const TerminalEventsResult&, const TerminalEventsResult&) = default;
 };
 
+struct TerminalFindRequest {
+    Field<std::uint64_t> before{};
+    std::optional<bool> case_sensitive{};
+    Field<std::uint64_t> epoch{};
+    Field<std::uint64_t> max_matches{};
+    Field<std::uint64_t> page_rows{};
+    std::string query{};
+    std::optional<bool> regex{};
+    Id surface{};
+    std::optional<bool> whole_word{};
+    friend bool operator==(const TerminalFindRequest&, const TerminalFindRequest&) = default;
+};
+
 struct TerminalHistoryPage {
     std::string data{};
     std::uint64_t marker{};
@@ -6325,23 +6831,70 @@ struct TitleChangedEvent {
     friend bool operator==(const TitleChangedEvent&, const TitleChangedEvent&) = default;
 };
 
+enum class WorkspaceKind {
+    normal,
+    home,
+    app,
+};
+
 struct Workspace {
     bool active{};
+    Field<std::string> app{};
+    Field<std::string> color{};
+    Field<std::string> group{};
+    std::optional<std::string> h{};
+    Field<std::string> icon{};
     Id id{};
+    std::optional<bool> keep_awake{};
     std::optional<std::string> key{};
+    std::optional<WorkspaceKind> kind{};
+    Field<std::string> label{};
+    std::optional<bool> marked_unread{};
     std::string name{};
     std::optional<std::string> name_revision{};
     std::optional<NameSource> name_source{};
+    std::optional<bool> pinned{};
+    std::optional<bool> recovered{};
+    Field<std::string> resource_id{};
+    std::optional<std::vector<ScreenGroupRun>> screen_groups{};
     std::vector<Screen> screens{};
     std::optional<std::string> short_id{};
+    Field<std::string> title{};
+    std::optional<std::uint64_t> unread_count{};
     friend bool operator==(const Workspace&, const Workspace&) = default;
 };
 
+struct WorkspaceGroup {
+    bool collapsed{};
+    std::optional<std::string> color{};
+    std::string id{};
+    std::uint64_t index{};
+    std::string name{};
+    friend bool operator==(const WorkspaceGroup&, const WorkspaceGroup&) = default;
+};
+
 struct Tree {
+    std::optional<std::vector<Workspace>> changed{};
+    std::optional<bool> delta{};
+    std::optional<std::string> epoch{};
     std::optional<std::string> generation{};
+    std::optional<std::vector<WorkspaceGroup>> groups{};
+    std::optional<bool> held{};
+    std::optional<std::uint64_t> lines_written_before_read{};
+    std::optional<std::uint64_t> next{};
+    std::optional<std::vector<Id>> order{};
+    std::optional<std::string> page_tree_revision{};
     std::optional<std::uint64_t> pane_revision{};
     std::optional<std::string> registry_id{};
+    std::optional<std::vector<Id>> removed{};
+    std::optional<std::vector<std::vector<Id>>> renumbered{};
+    std::optional<std::string> renumbered_h{};
+    std::optional<std::uint64_t> seq{};
+    std::optional<bool> since_stale{};
+    std::optional<std::string> snapshot{};
+    std::optional<bool> snapshot_expired{};
     std::optional<std::uint64_t> terminal_revision{};
+    std::optional<bool> too_large{};
     std::optional<std::uint64_t> total{};
     std::optional<std::string> tree_revision{};
     std::optional<bool> unchanged{};
@@ -6427,6 +6980,7 @@ struct UpdateBrowserProfileRequest {
 };
 
 struct UpdateFrontendBrowserTabRequest {
+    Field<std::string> engine{};
     Field<std::string> favicon_url{};
     Field<std::string> owner{};
     Field<std::string> profile_id{};
@@ -6518,6 +7072,14 @@ struct UrlOpenResultRequest {
 struct UrlOpenSubscribeRequest {
     std::vector<std::string> terminal_ids{};
     friend bool operator==(const UrlOpenSubscribeRequest&, const UrlOpenSubscribeRequest&) = default;
+};
+
+struct VaultEnvRequest {
+    std::string access_token{};
+    std::string action{};
+    std::optional<JsonValue> params{};
+    std::string platform_origin{};
+    friend bool operator==(const VaultEnvRequest&, const VaultEnvRequest&) = default;
 };
 
 struct ViewportPaneWidthResult {
@@ -6867,6 +7429,12 @@ struct Codec<CloseReason> {
 };
 
 template <>
+struct Codec<CloseSizingPolicy> {
+    static Result<Json> encode(const CloseSizingPolicy& value);
+    static Result<CloseSizingPolicy> decode(const Json& value);
+};
+
+template <>
 struct Codec<CloseTerminalResult> {
     static Result<Json> encode(const CloseTerminalResult& value);
     static Result<CloseTerminalResult> decode(const Json& value);
@@ -6882,6 +7450,30 @@ template <>
 struct Codec<ColorHex> {
     static Result<Json> encode(const ColorHex& value);
     static Result<ColorHex> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDock> {
+    static Result<Json> encode(const ColumnDock& value);
+    static Result<ColumnDock> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDockEdge> {
+    static Result<Json> encode(const ColumnDockEdge& value);
+    static Result<ColumnDockEdge> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDockMode> {
+    static Result<Json> encode(const ColumnDockMode& value);
+    static Result<ColumnDockMode> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDockRole> {
+    static Result<Json> encode(const ColumnDockRole& value);
+    static Result<ColumnDockRole> decode(const Json& value);
 };
 
 template <>
@@ -7059,6 +7651,12 @@ struct Codec<ExportedPane> {
 };
 
 template <>
+struct Codec<FloatingPane> {
+    static Result<Json> encode(const FloatingPane& value);
+    static Result<FloatingPane> decode(const Json& value);
+};
+
+template <>
 struct Codec<FocusDirectionResult> {
     static Result<Json> encode(const FocusDirectionResult& value);
     static Result<FocusDirectionResult> decode(const Json& value);
@@ -7185,6 +7783,12 @@ struct Codec<IdMapping> {
 };
 
 template <>
+struct Codec<IdentifyRestore> {
+    static Result<Json> encode(const IdentifyRestore& value);
+    static Result<IdentifyRestore> decode(const Json& value);
+};
+
+template <>
 struct Codec<IdentifyResult> {
     static Result<Json> encode(const IdentifyResult& value);
     static Result<IdentifyResult> decode(const Json& value);
@@ -7218,6 +7822,18 @@ template <>
 struct Codec<Layout> {
     static Result<Json> encode(const Layout& value);
     static Result<Layout> decode(const Json& value);
+};
+
+template <>
+struct Codec<LayoutColumnNode> {
+    static Result<Json> encode(const LayoutColumnNode& value);
+    static Result<LayoutColumnNode> decode(const Json& value);
+};
+
+template <>
+struct Codec<LayoutRowNode> {
+    static Result<Json> encode(const LayoutRowNode& value);
+    static Result<LayoutRowNode> decode(const Json& value);
 };
 
 template <>
@@ -7263,15 +7879,39 @@ struct Codec<ListAgentsResult> {
 };
 
 template <>
+struct Codec<ListPersonalKnown> {
+    static Result<Json> encode(const ListPersonalKnown& value);
+    static Result<ListPersonalKnown> decode(const Json& value);
+};
+
+template <>
 struct Codec<ListTerminalsResult> {
     static Result<Json> encode(const ListTerminalsResult& value);
     static Result<ListTerminalsResult> decode(const Json& value);
 };
 
 template <>
+struct Codec<ListWorkspacesHave> {
+    static Result<Json> encode(const ListWorkspacesHave& value);
+    static Result<ListWorkspacesHave> decode(const Json& value);
+};
+
+template <>
 struct Codec<ListWorkspacesKnown> {
     static Result<Json> encode(const ListWorkspacesKnown& value);
     static Result<ListWorkspacesKnown> decode(const Json& value);
+};
+
+template <>
+struct Codec<ListWorkspacesSince> {
+    static Result<Json> encode(const ListWorkspacesSince& value);
+    static Result<ListWorkspacesSince> decode(const Json& value);
+};
+
+template <>
+struct Codec<ListWorkspacesSnapshot> {
+    static Result<Json> encode(const ListWorkspacesSnapshot& value);
+    static Result<ListWorkspacesSnapshot> decode(const Json& value);
 };
 
 template <>
@@ -7395,6 +8035,12 @@ struct Codec<PaneSurfaceResult> {
 };
 
 template <>
+struct Codec<PhoneLinkOfferResult> {
+    static Result<Json> encode(const PhoneLinkOfferResult& value);
+    static Result<PhoneLinkOfferResult> decode(const Json& value);
+};
+
+template <>
 struct Codec<PingResult> {
     static Result<Json> encode(const PingResult& value);
     static Result<PingResult> decode(const Json& value);
@@ -7404,6 +8050,18 @@ template <>
 struct Codec<ProcessInfoResult> {
     static Result<Json> encode(const ProcessInfoResult& value);
     static Result<ProcessInfoResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecord> {
+    static Result<Json> encode(const ProgramResumeRecord& value);
+    static Result<ProgramResumeRecord> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecordsResult> {
+    static Result<Json> encode(const ProgramResumeRecordsResult& value);
+    static Result<ProgramResumeRecordsResult> decode(const Json& value);
 };
 
 template <>
@@ -7434,6 +8092,18 @@ template <>
 struct Codec<ReattachViewResult> {
     static Result<Json> encode(const ReattachViewResult& value);
     static Result<ReattachViewResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ReleaseWorkspaceNamesResult> {
+    static Result<Json> encode(const ReleaseWorkspaceNamesResult& value);
+    static Result<ReleaseWorkspaceNamesResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<RemoteHostAppPermissions> {
+    static Result<Json> encode(const RemoteHostAppPermissions& value);
+    static Result<RemoteHostAppPermissions> decode(const Json& value);
 };
 
 template <>
@@ -7557,6 +8227,12 @@ struct Codec<Screen> {
 };
 
 template <>
+struct Codec<ScreenGroupRun> {
+    static Result<Json> encode(const ScreenGroupRun& value);
+    static Result<ScreenGroupRun> decode(const Json& value);
+};
+
+template <>
 struct Codec<SelectionPane> {
     static Result<Json> encode(const SelectionPane& value);
     static Result<SelectionPane> decode(const Json& value);
@@ -7602,6 +8278,12 @@ template <>
 struct Codec<ServerStatsDisk> {
     static Result<Json> encode(const ServerStatsDisk& value);
     static Result<ServerStatsDisk> decode(const Json& value);
+};
+
+template <>
+struct Codec<ServerStatsDiskCheckpoints> {
+    static Result<Json> encode(const ServerStatsDiskCheckpoints& value);
+    static Result<ServerStatsDiskCheckpoints> decode(const Json& value);
 };
 
 template <>
@@ -7743,6 +8425,12 @@ struct Codec<SetCellPixelsResult> {
 };
 
 template <>
+struct Codec<SetClientInfoResult> {
+    static Result<Json> encode(const SetClientInfoResult& value);
+    static Result<SetClientInfoResult> decode(const Json& value);
+};
+
+template <>
 struct Codec<SetHostSizePolicyResult> {
     static Result<Json> encode(const SetHostSizePolicyResult& value);
     static Result<SetHostSizePolicyResult> decode(const Json& value);
@@ -7875,6 +8563,12 @@ struct Codec<SplitRespawn> {
 };
 
 template <>
+struct Codec<SplitSizingPolicy> {
+    static Result<Json> encode(const SplitSizingPolicy& value);
+    static Result<SplitSizingPolicy> decode(const Json& value);
+};
+
+template <>
 struct Codec<SurfaceResult> {
     static Result<Json> encode(const SurfaceResult& value);
     static Result<SurfaceResult> decode(const Json& value);
@@ -7884,6 +8578,12 @@ template <>
 struct Codec<Tab> {
     static Result<Json> encode(const Tab& value);
     static Result<Tab> decode(const Json& value);
+};
+
+template <>
+struct Codec<TabAttention> {
+    static Result<Json> encode(const TabAttention& value);
+    static Result<TabAttention> decode(const Json& value);
 };
 
 template <>
@@ -8163,6 +8863,12 @@ struct Codec<ViewportPaneWidthResult> {
 };
 
 template <>
+struct Codec<ViewportSplitWidth> {
+    static Result<Json> encode(const ViewportSplitWidth& value);
+    static Result<ViewportSplitWidth> decode(const Json& value);
+};
+
+template <>
 struct Codec<VtStateResult> {
     static Result<Json> encode(const VtStateResult& value);
     static Result<VtStateResult> decode(const Json& value);
@@ -8184,6 +8890,12 @@ template <>
 struct Codec<WorkspaceFirstTab> {
     static Result<Json> encode(const WorkspaceFirstTab& value);
     static Result<WorkspaceFirstTab> decode(const Json& value);
+};
+
+template <>
+struct Codec<WorkspaceGroup> {
+    static Result<Json> encode(const WorkspaceGroup& value);
+    static Result<WorkspaceGroup> decode(const Json& value);
 };
 
 template <>
@@ -8214,6 +8926,24 @@ template <>
 struct Codec<AddTabsToTabGroupRequest> {
     static Result<Json> encode(const AddTabsToTabGroupRequest& value);
     static Result<AddTabsToTabGroupRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiDescribeRequest> {
+    static Result<Json> encode(const ApiDescribeRequest& value);
+    static Result<ApiDescribeRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiListRequest> {
+    static Result<Json> encode(const ApiListRequest& value);
+    static Result<ApiListRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiLlmsRequest> {
+    static Result<Json> encode(const ApiLlmsRequest& value);
+    static Result<ApiLlmsRequest> decode(const Json& value);
 };
 
 template <>
@@ -8649,6 +9379,24 @@ struct Codec<CloudSessionStatusRequest> {
 };
 
 template <>
+struct Codec<ComputerUseApprovalsRequest> {
+    static Result<Json> encode(const ComputerUseApprovalsRequest& value);
+    static Result<ComputerUseApprovalsRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ComputerUseConfigRequest> {
+    static Result<Json> encode(const ComputerUseConfigRequest& value);
+    static Result<ComputerUseConfigRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ComputerUseEndpointRequest> {
+    static Result<Json> encode(const ComputerUseEndpointRequest& value);
+    static Result<ComputerUseEndpointRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<ConversationAgentTokenRequest> {
     static Result<Json> encode(const ConversationAgentTokenRequest& value);
     static Result<ConversationAgentTokenRequest> decode(const Json& value);
@@ -8859,6 +9607,30 @@ struct Codec<ConversationRunsResult> {
 };
 
 template <>
+struct Codec<ConversationScheduledListRequest> {
+    static Result<Json> encode(const ConversationScheduledListRequest& value);
+    static Result<ConversationScheduledListRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ConversationScheduledListResult> {
+    static Result<Json> encode(const ConversationScheduledListResult& value);
+    static Result<ConversationScheduledListResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ConversationScheduledOpRequest> {
+    static Result<Json> encode(const ConversationScheduledOpRequest& value);
+    static Result<ConversationScheduledOpRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ConversationScheduledOpResult> {
+    static Result<Json> encode(const ConversationScheduledOpResult& value);
+    static Result<ConversationScheduledOpResult> decode(const Json& value);
+};
+
+template <>
 struct Codec<ConversationSearchRequest> {
     static Result<Json> encode(const ConversationSearchRequest& value);
     static Result<ConversationSearchRequest> decode(const Json& value);
@@ -9027,6 +9799,12 @@ struct Codec<DeleteWorkspaceGroupRequest> {
 };
 
 template <>
+struct Codec<DescribeApiRequest> {
+    static Result<Json> encode(const DescribeApiRequest& value);
+    static Result<DescribeApiRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<DetachAttachedViewRequest> {
     static Result<Json> encode(const DetachAttachedViewRequest& value);
     static Result<DetachAttachedViewRequest> decode(const Json& value);
@@ -9084,6 +9862,18 @@ template <>
 struct Codec<FloatPaneRequest> {
     static Result<Json> encode(const FloatPaneRequest& value);
     static Result<FloatPaneRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<FlushLaunchSnapshotRequest> {
+    static Result<Json> encode(const FlushLaunchSnapshotRequest& value);
+    static Result<FlushLaunchSnapshotRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<FlushLaunchSnapshotResult> {
+    static Result<Json> encode(const FlushLaunchSnapshotResult& value);
+    static Result<FlushLaunchSnapshotResult> decode(const Json& value);
 };
 
 template <>
@@ -9306,6 +10096,12 @@ template <>
 struct Codec<ListWorkspacesRequest> {
     static Result<Json> encode(const ListWorkspacesRequest& value);
     static Result<ListWorkspacesRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<LiveAutoRequest> {
+    static Result<Json> encode(const LiveAutoRequest& value);
+    static Result<LiveAutoRequest> decode(const Json& value);
 };
 
 template <>
@@ -9537,6 +10333,12 @@ struct Codec<NotifyRequest> {
 };
 
 template <>
+struct Codec<OfferLinkToPhoneRequest> {
+    static Result<Json> encode(const OfferLinkToPhoneRequest& value);
+    static Result<OfferLinkToPhoneRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<PageCredentialRequest> {
     static Result<Json> encode(const PageCredentialRequest& value);
     static Result<PageCredentialRequest> decode(const Json& value);
@@ -9585,9 +10387,21 @@ struct Codec<PingRequest> {
 };
 
 template <>
+struct Codec<ProcessCensusRequest> {
+    static Result<Json> encode(const ProcessCensusRequest& value);
+    static Result<ProcessCensusRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<ProcessInfoRequest> {
     static Result<Json> encode(const ProcessInfoRequest& value);
     static Result<ProcessInfoRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecordsRequest> {
+    static Result<Json> encode(const ProgramResumeRecordsRequest& value);
+    static Result<ProgramResumeRecordsRequest> decode(const Json& value);
 };
 
 template <>
@@ -9609,6 +10423,12 @@ struct Codec<PutSessionRequest> {
 };
 
 template <>
+struct Codec<QuickTerminalRequest> {
+    static Result<Json> encode(const QuickTerminalRequest& value);
+    static Result<QuickTerminalRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<ReadScreenRequest> {
     static Result<Json> encode(const ReadScreenRequest& value);
     static Result<ReadScreenRequest> decode(const Json& value);
@@ -9627,6 +10447,12 @@ struct Codec<ReattachViewRequest> {
 };
 
 template <>
+struct Codec<RecordNotificationDeliveryRequest> {
+    static Result<Json> encode(const RecordNotificationDeliveryRequest& value);
+    static Result<RecordNotificationDeliveryRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<RegisterBrowserProviderRequest> {
     static Result<Json> encode(const RegisterBrowserProviderRequest& value);
     static Result<RegisterBrowserProviderRequest> decode(const Json& value);
@@ -9642,6 +10468,12 @@ template <>
 struct Codec<ReleaseSurfaceSizeRequest> {
     static Result<Json> encode(const ReleaseSurfaceSizeRequest& value);
     static Result<ReleaseSurfaceSizeRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ReleaseWorkspaceNamesRequest> {
+    static Result<Json> encode(const ReleaseWorkspaceNamesRequest& value);
+    static Result<ReleaseWorkspaceNamesRequest> decode(const Json& value);
 };
 
 template <>
@@ -10029,6 +10861,12 @@ struct Codec<SetWindowTitleRequest> {
 };
 
 template <>
+struct Codec<SetWorkspaceLabelRequest> {
+    static Result<Json> encode(const SetWorkspaceLabelRequest& value);
+    static Result<SetWorkspaceLabelRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<SetWorkspaceMetadataRequest> {
     static Result<Json> encode(const SetWorkspaceMetadataRequest& value);
     static Result<SetWorkspaceMetadataRequest> decode(const Json& value);
@@ -10116,6 +10954,12 @@ template <>
 struct Codec<TerminalEventsRequest> {
     static Result<Json> encode(const TerminalEventsRequest& value);
     static Result<TerminalEventsRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<TerminalFindRequest> {
+    static Result<Json> encode(const TerminalFindRequest& value);
+    static Result<TerminalFindRequest> decode(const Json& value);
 };
 
 template <>
@@ -10287,6 +11131,12 @@ struct Codec<UrlOpenSubscribeRequest> {
 };
 
 template <>
+struct Codec<VaultEnvRequest> {
+    static Result<Json> encode(const VaultEnvRequest& value);
+    static Result<VaultEnvRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<VtStateRequest> {
     static Result<Json> encode(const VtStateRequest& value);
     static Result<VtStateRequest> decode(const Json& value);
@@ -10353,6 +11203,18 @@ struct Codec<AgentPresenceChangedEvent> {
 };
 
 template <>
+struct Codec<AgentSessionShareChangedEvent> {
+    static Result<Json> encode(const AgentSessionShareChangedEvent& value);
+    static Result<AgentSessionShareChangedEvent> decode(const Json& value);
+};
+
+template <>
+struct Codec<AppsCloudMachineEvent> {
+    static Result<Json> encode(const AppsCloudMachineEvent& value);
+    static Result<AppsCloudMachineEvent> decode(const Json& value);
+};
+
+template <>
 struct Codec<BellEvent> {
     static Result<Json> encode(const BellEvent& value);
     static Result<BellEvent> decode(const Json& value);
@@ -10392,6 +11254,12 @@ template <>
 struct Codec<ClientDetachedEvent> {
     static Result<Json> encode(const ClientDetachedEvent& value);
     static Result<ClientDetachedEvent> decode(const Json& value);
+};
+
+template <>
+struct Codec<ClientDisconnectedByEvent> {
+    static Result<Json> encode(const ClientDisconnectedByEvent& value);
+    static Result<ClientDisconnectedByEvent> decode(const Json& value);
 };
 
 template <>
@@ -10518,6 +11386,12 @@ template <>
 struct Codec<ConversationRunChangedEvent> {
     static Result<Json> encode(const ConversationRunChangedEvent& value);
     static Result<ConversationRunChangedEvent> decode(const Json& value);
+};
+
+template <>
+struct Codec<ConversationScheduledChangedEvent> {
+    static Result<Json> encode(const ConversationScheduledChangedEvent& value);
+    static Result<ConversationScheduledChangedEvent> decode(const Json& value);
 };
 
 template <>
@@ -10659,6 +11533,12 @@ struct Codec<PersonalChangedEvent> {
 };
 
 template <>
+struct Codec<PhoneOpenLinkEvent> {
+    static Result<Json> encode(const PhoneOpenLinkEvent& value);
+    static Result<PhoneOpenLinkEvent> decode(const Json& value);
+};
+
+template <>
 struct Codec<ProgramStatusChangedEvent> {
     static Result<Json> encode(const ProgramStatusChangedEvent& value);
     static Result<ProgramStatusChangedEvent> decode(const Json& value);
@@ -10728,6 +11608,12 @@ template <>
 struct Codec<SettingsChangedEvent> {
     static Result<Json> encode(const SettingsChangedEvent& value);
     static Result<SettingsChangedEvent> decode(const Json& value);
+};
+
+template <>
+struct Codec<SidebarDocChangedEvent> {
+    static Result<Json> encode(const SidebarDocChangedEvent& value);
+    static Result<SidebarDocChangedEvent> decode(const Json& value);
 };
 
 template <>
@@ -10977,6 +11863,12 @@ struct Codec<SnapshotRequestResultStatus> {
 };
 
 template <>
+struct Codec<TabBrowserRenderer> {
+    static Result<Json> encode(const TabBrowserRenderer& value);
+    static Result<TabBrowserRenderer> decode(const Json& value);
+};
+
+template <>
 struct Codec<TabBrowserSource> {
     static Result<Json> encode(const TabBrowserSource& value);
     static Result<TabBrowserSource> decode(const Json& value);
@@ -11010,6 +11902,12 @@ template <>
 struct Codec<TerminalExitOutcomeUnknown> {
     static Result<Json> encode(const TerminalExitOutcomeUnknown& value);
     static Result<TerminalExitOutcomeUnknown> decode(const Json& value);
+};
+
+template <>
+struct Codec<WorkspaceKind> {
+    static Result<Json> encode(const WorkspaceKind& value);
+    static Result<WorkspaceKind> decode(const Json& value);
 };
 
 template <>
@@ -11076,6 +11974,12 @@ template <>
 struct Codec<ZoomPaneRequestMode> {
     static Result<Json> encode(const ZoomPaneRequestMode& value);
     static Result<ZoomPaneRequestMode> decode(const Json& value);
+};
+
+template <>
+struct Codec<AppsCloudMachineEventKind> {
+    static Result<Json> encode(const AppsCloudMachineEventKind& value);
+    static Result<AppsCloudMachineEventKind> decode(const Json& value);
 };
 
 template <>

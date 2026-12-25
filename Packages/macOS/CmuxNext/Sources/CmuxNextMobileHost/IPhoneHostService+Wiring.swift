@@ -1,10 +1,28 @@
 public import CmuxNextAgentPane
 public import CmuxNextCloud
-import CmuxNextDaemon
-public import CmuxNextDaemonService
+public import CmuxNextCompat
+public import CmuxNextDaemon
 public import CmuxNextMobile
 public import CmuxNextSettings
 public import Foundation
+
+/// Local daemon hooks supplied by the App so `CmuxNextMobileHost` does not depend on `CmuxNextDaemonService`.
+public struct IPhoneHostDaemonBridge {
+    public let applicationSupport: URL
+    public let socketPath: @MainActor () async throws -> String
+    public let coldStart: @MainActor () -> IPhoneHostDaemonColdStart
+    public let workspaces: @MainActor () -> [WorkspaceModel]
+
+    public init(applicationSupport: URL,
+                socketPath: @escaping @MainActor () async throws -> String,
+                coldStart: @escaping @MainActor () -> IPhoneHostDaemonColdStart,
+                workspaces: @escaping @MainActor () -> [WorkspaceModel]) {
+        self.applicationSupport = applicationSupport
+        self.socketPath = socketPath
+        self.coldStart = coldStart
+        self.workspaces = workspaces
+    }
+}
 
 extension IPhoneHostService {
     /// The mobile service phones and this Mac meet at: production for production sign-in, the dev
@@ -15,7 +33,7 @@ extension IPhoneHostService {
 
     /// Hands the host what it needs from the app: the bundled hostd, the account's tokens,
     /// the app's daemon socket and acpmux, the chat roots, the computer name, and the
-    /// `mobile.allowIPhoneConnections` setting it follows.
+    /// `mobile.allowIPhoneConnections`, `mobile.siteDataHandoff` and `mobile.phoneFolderAccess` settings it follows.
     ///
     /// - Parameters:
     ///   - auth: The app's Stack session; tokens are read per request, never stored here.
@@ -29,14 +47,19 @@ extension IPhoneHostService {
     ///   - acpmuxEnvironment: The app's acpmux, for the phones' approval keys (nil: none).
     ///   - chief: This app's Chief owner (session, and socket once connected), which hostd serves to phones.
     ///   - surfaceHosts: The app's streamed surfaces: phone tabs' simulators and the owner's Cloud desktops (nil: this Mac streams none).
-    public func wire(auth: CloudAuth, daemon: DaemonService,
+    ///   - siteData: Reads a browser tab's cookies and site storage for Open on iPhone (nil: this build cannot,
+    ///     and hostd never hears `mobile.siteDataHandoff`).
+    public func wire(auth: CloudAuth, daemon: IPhoneHostDaemonBridge,
                      acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
                      acpmuxEnvironment: AcpmuxEnvironment? = nil,
                      agentTabHost: @escaping @MainActor () -> String? = { nil },
                      newChatPicks: @escaping @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() },
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
+                     chiefConnection: (@MainActor @Sendable () -> ObjectIdentifier?)? = nil,
+                     browserHosts makeBrowserHosts: ((URL) -> (any MobileHostBrowserHosting)?)? = nil,
                      surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
                      cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
+                     siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = nil,
                      settings: @escaping @MainActor @Sendable () -> SettingsController?,
                      bundleID: String?, computerName: @escaping @Sendable () async -> String,
                      processEnvironment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -56,21 +79,34 @@ extension IPhoneHostService {
         let serviceOverride: URL? = nil
         let nameOverride: String? = nil
         #endif
+        let instanceLabel = BuildIdentity(bundle: .main).instanceLabel
         let executable = [override, bundled].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
         // Each Worker accepts only its own sign-in project's tokens.
         guard let base = auth.configuration.runtimeSelection?.mobileOrigin ?? serviceOverride ?? (auth.configuration.isProductionAuth ? Self.productionAPI : Self.developmentAPI) else { return }
-        let stateRoot = DaemonLauncher.applicationSupportDirectory()
-            .appendingPathComponent(bundleID ?? "com.cmuxterm.app.next", isDirectory: true)
+        let stateRoot = Self.stateRoot(applicationSupport: daemon.applicationSupport, bundleID: bundleID)
         let state = MobileHostStateDirectory(parent: auth.configuration.runtimeSelection?.storageNamespace.map {
             stateRoot.appendingPathComponent($0, isDirectory: true)
         } ?? stateRoot).resolve()
         // The phone's browser tabs stream from this build's own remote browser host
         // (Contents/Helpers, every configuration on arm64).
-        let browserHosts: (any MobileHostBrowserHosting)? = IPhoneBrowserHosts.available()
-            ? IPhoneBrowserHosts(workRoot: state.appendingPathComponent("browser", isDirectory: true)) : nil
+        let browserHosts = makeBrowserHosts?(state.appendingPathComponent("browser", isDirectory: true))
         follow { settings()?.snapshot.mobile.allowIPhoneConnections ?? false }
+        followingSwitches?.cancel()
+        // task-owner: lives as long as the app (stop() cancels it); the supervisor replays both switches to each hostd launch
+        followingSwitches = supervisor.followSwitches(of: settings)
+        standby.follow({ settings()?.snapshot.mobile.startFromPhone ?? false }, host: self)
+        followingAutoApprove?.cancel()
+        // task-owner: lives as long as the app (stop() cancels it); one pass each time the setting turns on
+        followingAutoApprove = Task { [weak self] in
+            for await on in ObservationStream({ settings()?.snapshot.mobile.autoApprovePhones ?? false }) where on {
+                self?.autoApproveWaiting()
+            }
+        }
         defer {
+            followDaemonColdStart()
+            if let chiefConnection { chiefFollow.follow(chiefConnection) { [weak self] in if let self { await chiefFollow.send(dependencies?.chief, to: supervisor) } } }
             followWorkspaceFolders()
+            followBrowserWorkspaceSource()
             followNewChatPicks()
         }
         followAccount { Self.account(of: auth, signedIn: auth.isSignedIn) }
@@ -80,19 +116,25 @@ extension IPhoneHostService {
             executable: executable,
             baseURL: base,
             stackProjectID: auth.configuration.stackProjectID,
+            buildSpace: auth.configuration.buildSpace,
             stateDirectory: state,
+            keychainName: MobileHostPairedStore.sealName(bundleID: bundleID ?? "com.cmuxterm.app.next",
+                                                         storageNamespace: auth.configuration.runtimeSelection?.storageNamespace),
+            pairingSealName: MobileHostPairedStore.sealName(bundleID: bundleID ?? "com.cmuxterm.app.next",
+                                                            storageNamespace: auth.configuration.runtimeSelection?.storageNamespace,
+                                                            adHocCode: MobileHostPairedStore.adHocCodeIdentity()),
             accessToken: { force in
                 if force { return try await auth.coordinator.forceRefreshAccessToken() }
                 return try await auth.tokens().access
             },
-            daemonSocket: { [weak daemon] in
-                guard let daemon else { throw DaemonError.notConnected }
+            daemonSocket: {
                 do {
-                    return try await daemon.endpoint().socketPath
+                    return try await daemon.socketPath()
                 } catch DaemonError.endpointBlocked(let reason) {
                     throw DaemonSocketBlocked(reason: reason)
                 }
             },
+            daemonColdStart: daemon.coldStart,
             acpmux: {
                 guard let host = await acpmuxHost(),
                       let connection = try? await host.handshake(sessionId: nil).connection,
@@ -104,15 +146,26 @@ extension IPhoneHostService {
                 let home = FileManager.default.homeDirectoryForCurrentUser.path
                 return (chats.roots + chats.managedRoots).map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             },
-            workspaces: { [weak daemon] in daemon?.store.workspaces ?? [] },
+            workspaces: daemon.workspaces,
             agentTabHost: agentTabHost,
             newChatPicks: newChatPicks,
-            computerName: { if let nameOverride { return nameOverride } else { return await computerName() } },
+            // Each build is its own device on the phone: the Stable lane by the computer's name
+            // alone, every other build with its lane (`MacBook Pro (NIGHTLY)`), so two builds on one
+            // Mac read apart. The rig's override is used as given.
+            computerName: {
+                if let nameOverride { return nameOverride }
+                return MobileHostDeviceName(computer: await computerName(), label: instanceLabel).value
+            },
             acpmuxEnvironment: acpmuxEnvironment,
             browserHosts: browserHosts,
             surfaceHosts: surfaceHosts,
+            siteData: siteData,
+            standby: .app(bundleID: bundleID),
             cloudLinks: cloudLinks ?? { MobileHostCloudLinks() },
             pairingSeed: IPhonePairingSeed.fromEnvironment(processEnvironment),
+            devAutoApprove: IPhoneDevAutoApprove.fromLaunch(environment: processEnvironment),
+            autoApprovePhones: { settings()?.snapshot.mobile.autoApprovePhones ?? false },
+            macDevTag: IPhoneDevAutoApprove.macDevTag(),
             chief: chief
         )
     }
@@ -125,5 +178,13 @@ extension IPhoneHostService {
             userID: user.id, teamID: MobileHostLaunch.teamID(selected: team, userID: user.id),
             teamName: team.flatMap { id in auth.teams.first { $0.id == id }?.displayName },
             email: user.primaryEmail)
+    }
+
+    /// hostd's state folder before the Cloud namespace: `<Application Support>/<folder>`, the bundle id's folder
+    /// (``BuildIdentity/stateFolderName(for:)`` of `build`, this process's by default), so two DEV copies never
+    /// share a phone pairing.
+    public nonisolated static func stateRoot(applicationSupport: URL, bundleID: String?,
+                                             build: BuildIdentity = BuildStatePaths.current.build) -> URL {
+        applicationSupport.appendingPathComponent(build.stateFolderName(for: bundleID) ?? "com.cmuxterm.app.next", isDirectory: true)
     }
 }

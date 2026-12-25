@@ -1,8 +1,6 @@
 import type {
   Adapter,
   AgentEvent,
-  AgentPlanEntry,
-  AgentPlanStatus,
   CommandEntry,
   OptionChoice,
   OptionValue,
@@ -154,6 +152,16 @@ export function makeAcpAdapter(def: ProviderDef): Adapter {
   return adapter;
 }
 
+/** Headless ACP subprocesses must never open an interactive browser OAuth window on their own. */
+export function acpSpawnEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  return {
+    ...base,
+    NO_BROWSER: "true",
+    NO_OPEN_BROWSER: "1",
+    CODEROUTER_NO_BROWSER: "1",
+  };
+}
+
 interface AcpState {
   proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   acpSessionId: string;
@@ -233,7 +241,7 @@ async function startAcp(sess: SessionCtx, def: ProviderDef): Promise<AcpState | 
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env },
+    env: acpSpawnEnv(),
   });
   sess.internal.acpStartingProc = proc;
 
@@ -500,24 +508,6 @@ function withAcpLocalOptions(options: SessionOption[], autoApprove: boolean): Se
   ];
 }
 
-function normalizeAcpPlanStatus(status: unknown): AgentPlanStatus {
-  return status === "pending" || status === "in_progress" || status === "completed" ? status : "unknown";
-}
-
-function normalizeAcpPlanEntries(entries: unknown): AgentPlanEntry[] {
-  if (!Array.isArray(entries)) return [];
-  return entries.map((entry: any) => ({
-    text: typeof entry?.content === "string" ? entry.content : String(entry?.content ?? ""),
-    status: normalizeAcpPlanStatus(entry?.status),
-    ...(entry?.priority == null ? {} : { priority: String(entry.priority) }),
-  }));
-}
-
-function acpPlanEvent(entries: unknown): Extract<AgentEvent, { kind: "plan" }> | null {
-  const normalized = normalizeAcpPlanEntries(entries);
-  return normalized.length ? { kind: "plan", entries: normalized } : null;
-}
-
 // Notifications and reverse requests from the agent.
 function handleAgentMessage(sess: SessionCtx, st: AcpState, def: ProviderDef, msg: any, writeMsg: (m: unknown) => void) {
   if (sess.internal.acpDisposed) return;
@@ -562,12 +552,6 @@ function handleAgentMessage(sess: SessionCtx, st: AcpState, def: ProviderDef, ms
         }
         break;
       }
-      case "plan":
-        {
-          const plan = acpPlanEvent(u.entries);
-          if (plan) sess.emit(plan);
-        }
-        break;
       case "available_commands_update":
         st.commands = normalizeCommands(u.availableCommands);
         sess.emit({ kind: "commands", trigger: "/", commands: st.commands });
@@ -674,7 +658,7 @@ async function fetchAcpCommands(def: ProviderDef, cwd: string): Promise<CommandE
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env },
+    env: acpSpawnEnv(),
   });
   try {
     return await new Promise<CommandEntry[]>((resolve, reject) => {
@@ -726,7 +710,7 @@ async function fetchAcpOptions(def: ProviderDef, cwd: string, fallback: SessionO
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env },
+    env: acpSpawnEnv(),
   });
   try {
     return await new Promise<SessionOption[]>((resolve, reject) => {

@@ -11,8 +11,11 @@ downloads the tree without continue-on-error and always injects it.
 """
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from nightly_workflow_text import expand, write_out_step_aliases
@@ -20,7 +23,7 @@ from nightly_workflow_text import expand, write_out_step_aliases
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 NEXT_FULL_BUILD = (
-    "needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true'"
+    "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true'"
 )
 NEXT_FRESH_FULL_BUILD = f"inputs.nightly_next_unsigned_run == '' && ({NEXT_FULL_BUILD})"
 # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
@@ -50,18 +53,22 @@ def prepare_if(block: str) -> str | None:
     return condition
 
 
-def step(name: str) -> str:
+def step(name: str, *, expand_scripts: bool = True) -> str:
     """The text of the one step called `name` (dash line through the next step)."""
-    blocks = steps(name)
+    blocks = steps(name, expand_scripts=expand_scripts)
     assert len(blocks) == 1, f"expected one step {name!r}, found {len(blocks)}"
     return blocks[0]
 
 
-def steps(name: str) -> list[str]:
+def steps(name: str, *, expand_scripts: bool = True) -> list[str]:
     """The text of every step called `name` (dash line through the next step)."""
-    text = write_out_step_aliases(expand(WORKFLOW.read_text(encoding="utf-8")))
-    # nightly-next-one runs these same steps as YAML aliases of the split jobs' (tests/test_nightly_next_one_job.py).
-    text = re.sub(r"^  nightly-next-one:\n.*?(?=^  [A-Za-z0-9_-]+:\n)", "", text, count=1, flags=re.MULTILINE | re.DOTALL)
+    raw = WORKFLOW.read_text(encoding="utf-8")
+    text = write_out_step_aliases(expand(raw) if expand_scripts else raw)
+    # nightly-next-one runs these same steps as YAML aliases of the split jobs' (tests/test_nightly_next_one_job.py),
+    # and nightly-next-hedge (the unsigned hedge compile on the other signer Mac) and nightly-next-prebuild (#66768,
+    # the compile a pick's guest runs ahead) alias nightly-next-one's.
+    for job in ("nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-build"):
+        text = re.sub(rf"^  {job}:\n.*?(?=^  [A-Za-z0-9_-]+:\n)", "", text, count=1, flags=re.MULTILINE | re.DOTALL)
     starts = [m.start() for m in re.finditer(r"^      - name: ", text, re.MULTILINE)]
     blocks = []
     for index, start in enumerate(starts):
@@ -76,9 +83,28 @@ def steps(name: str) -> list[str]:
     return blocks
 
 
+# nightly.yml writes a value it repeats once, as a YAML scalar anchor (`if: &shared-if-14 VALUE`, later
+# `if: *shared-if-14`; #73944, to stay under the workflow size limit). A step's field reads the value either way.
+SCALAR_ANCHOR = re.compile(r"^ *[A-Za-z0-9_-]+: &([A-Za-z0-9_-]+) (\S.*)$", re.MULTILINE)
+
+
+def scalar_anchors() -> dict[str, str]:
+    """Every `key: &name value` anchor in the workflow: name -> value."""
+    found = SCALAR_ANCHOR.findall(expand(WORKFLOW.read_text(encoding="utf-8")))
+    names = [name for name, _ in found]
+    assert len(names) == len(set(names)), "a scalar anchor name is defined twice"
+    return {name: value.strip() for name, value in found}
+
+
 def field(block: str, key: str) -> str | None:
     match = re.search(rf"^        {key}: (.*)$", block, re.MULTILINE)
-    return match.group(1).strip() if match else None
+    if not match:
+        return None
+    value = match.group(1).strip()
+    alias = re.fullmatch(r"\*([A-Za-z0-9_-]+)", value)
+    if alias:
+        return scalar_anchors()[alias.group(1)]
+    return re.sub(r"^&[A-Za-z0-9_-]+ ", "", value)
 
 
 def with_field(block: str, key: str) -> str | None:
@@ -171,8 +197,97 @@ def test_no_other_step_reads_the_soft_outcome() -> None:
     assert "steps.ghostty_licenses.outcome" not in text
 
 
+def _source_archive_script_path() -> Path:
+    build = step("Build the cmux-next source archive", expand_scripts=False)
+    match = re.search(r"(?:^|\s)bash (\.github/scripts/nightly/\S+\.sh|scripts/ci/nightly-steps/\S+\.sh)", build)
+    assert match, f"Build the cmux-next source archive step must invoke a bash script: {build!r}"
+    return ROOT / match.group(1)
+
+
+def _run_source_archive_wrapper(
+    fake_build_body: str,
+    *,
+    env_extra: dict[str, str] | None = None,
+    unset_zig_cache: bool = False,
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    script = _source_archive_script_path()
+    with tempfile.TemporaryDirectory() as tmp_str:
+        tmp = Path(tmp_str)
+        work = tmp / "repo"
+        fake_build = work / "scripts" / "cmux-next" / "build-ghostty-source-archive.sh"
+        fake_build.parent.mkdir(parents=True)
+        fake_build.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + fake_build_body, encoding="utf-8")
+        fake_build.chmod(0o755)
+        home = tmp / "home"
+        runner_temp = tmp / "runner-temp"
+        home.mkdir()
+        runner_temp.mkdir()
+        env = {k: v for k, v in os.environ.items() if not (unset_zig_cache and k == "ZIG_GLOBAL_CACHE_DIR")}
+        env["HOME"] = str(home)
+        env["RUNNER_TEMP"] = str(runner_temp)
+        if env_extra:
+            env.update(env_extra)
+        result = subprocess.run(
+            ["bash", str(script)],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return result, home, runner_temp
+
+
+def test_source_archive_step_reuses_runner_zig_cache() -> None:
+    runner_cache = "/tmp/cmux-runner-prebuilt-zig-cache"
+    result, _, _ = _run_source_archive_wrapper(
+        "printf 'CACHE=%s\\n' \"${ZIG_GLOBAL_CACHE_DIR:-}\"\n",
+        env_extra={"ZIG_GLOBAL_CACHE_DIR": runner_cache},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"CACHE={runner_cache}" in result.stdout, (
+        f"source archive wrapper must preserve runner ZIG_GLOBAL_CACHE_DIR; got: {result.stdout!r}"
+    )
+
+    result_default, home, _ = _run_source_archive_wrapper(
+        "printf 'CACHE=%s\\n' \"${ZIG_GLOBAL_CACHE_DIR:-}\"\n",
+        unset_zig_cache=True,
+    )
+    assert result_default.returncode == 0, result_default.stdout + result_default.stderr
+    assert f"CACHE={home / '.cache' / 'zig'}" in result_default.stdout, result_default.stdout
+
+
+def test_source_archive_step_distinguishes_fetch_error_from_missing_license() -> None:
+    fetch_fail, _, _ = _run_source_archive_wrapper(
+        "echo './build.zig.zon:20:20: error: server connection failed: ConnectionRefused' >&2\n"
+        "echo 'Ghostty archive phase: ghostty-next.fetch seconds=5 status=1'\n"
+        "exit 1\n",
+        env_extra={"ZIG_GLOBAL_CACHE_DIR": "/tmp/cmux-runner-zig-cache"},
+    )
+    assert fetch_fail.returncode != 0
+    combined_fetch = fetch_fail.stdout + fetch_fail.stderr
+    assert "::error title=cmux-next source archive fetch failed::" in combined_fetch, combined_fetch
+    assert "pinned-licenses/MANIFEST.json" not in combined_fetch, (
+        f"network/fetch failure must not emit misleading license-pin instructions: {combined_fetch!r}"
+    )
+
+    license_fail, _, _ = _run_source_archive_wrapper(
+        "echo 'Ghostty dependency packages or vendored directories without discoverable license files:' >&2\n"
+        "echo '  example-pkg-1.0' >&2\n"
+        "echo 'Ghostty archive phase: ghostty-next.collect seconds=1 status=1'\n"
+        "exit 1\n",
+        env_extra={"ZIG_GLOBAL_CACHE_DIR": "/tmp/cmux-runner-zig-cache"},
+    )
+    assert license_fail.returncode != 0
+    combined_license = license_fail.stdout + license_fail.stderr
+    assert "::error title=cmux-next source archive failed::" in combined_license, combined_license
+    assert "pinned-licenses/MANIFEST.json" in combined_license, combined_license
+
+
 def main() -> int:
     test_source_archive_step_blocks()
+    test_source_archive_step_reuses_runner_zig_cache()
+    test_source_archive_step_distinguishes_fetch_error_from_missing_license()
     test_upload_and_inject_do_not_depend_on_a_soft_outcome()
     test_the_ghostty_next_license_tree_ships_too()
     test_libghostty_vt_check_blocks()

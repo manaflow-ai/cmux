@@ -25,13 +25,23 @@
 #                              pack (scripts/cmux-next/cef-runtime-pack.sh) written to
 #                              CMUX_NEXT_CEF_RUNTIME_OUT, pinned to
 #                              CMUX_NEXT_CEF_RUNTIME_BASE_URL, before the app is signed
-#   CMUX_SIGN_MODE             "all" (default), "all-except-computer-use", or
-#                              "main-only". The split Computer Use notarization
-#                              flow uses all-except-computer-use while Apple's
-#                              service processes the helpers (Computer Use and the
-#                              Screen Sharing helper, one submission), then
-#                              main-only after stapling so the submitted helper
-#                              CDHashes survive.
+#   CMUX_NEXT_LANGUAGE_PACKS   "1" moves every non-English .lproj of the CmuxNext_*.bundle
+#                              resource bundles into language packs
+#                              (scripts/cmux-next/language-packs.py) written to
+#                              CMUX_NEXT_LANGUAGE_PACKS_OUT, pinned to
+#                              CMUX_NEXT_LANGUAGE_PACKS_BASE_URL (default
+#                              https://files-next.cmux.com/language-packs), before the app is sealed
+#   CMUX_NEXT_TOOL_PACKS       "1" moves bin/cmux-mobile-host (the iPhone host, off unless
+#                              Allow iPhone Connections is on) into a tool pack
+#                              (scripts/cmux-next/tool-packs.py) written to
+#                              CMUX_NEXT_LANGUAGE_PACKS_OUT/tools, pinned to
+#                              CMUX_NEXT_TOOL_PACKS_BASE_URL (default
+#                              https://files-next.cmux.com/tool-packs), before the app is sealed
+#   CMUX_NEXT_TOOL_PACKS_TOOLS  space-separated tool names to split (default: tool-packs.py's
+#                              DEFAULT_TOOLS); NIGHTLY passes cmux-cloud-v2-bridge so the iPhone
+#                              host stays inside the app
+#   CMUX_SIGN_MODE             "all" (default) or "main-only" (re-seal only the
+#                              main bundle, keeping every nested signature).
 #
 # Signs in the Apple-documented inside-out order:
 #   0. scripts/sign-cmux-bundle-helpers.sh stamps the cmux server's launchd
@@ -42,7 +52,8 @@
 #      scripts/sign-cmux-bundle-helpers.sh; libexec/cmux-server-helper gets none.
 #      The macOS cmux-tui SSH payloads under Resources/bin/cmux-tui-ssh/ are
 #      signed the same way (scripts/sign-cmux-tui-ssh-payloads.sh).
-#   2. The nested cmux Computer Use app with the Developer ID identity.
+#   2. The Screen Sharing helper app under Contents/Library, stamped for the
+#      app's final bundle id and name, hardened runtime, no entitlements.
 #   3. Each nested plugin under Contents/PlugIns/* with --deep.
 #   4. The embedded Chromium engine (CEF framework, its libraries, the shim
 #      and the five helper apps with their own entitlements) through
@@ -87,7 +98,7 @@ if [[ ! -f "$HELPER_ENTITLEMENTS" ]]; then
   exit 1
 fi
 case "$SIGN_MODE" in
-  all|all-except-computer-use|main-only) ;;
+  all|main-only) ;;
   *)
     echo "error: unsupported CMUX_SIGN_MODE: $SIGN_MODE" >&2
     exit 2
@@ -104,15 +115,18 @@ else
 fi
 
 COMMON=(--force --options runtime "${TS_FLAG[@]}" --sign "$IDENTITY")
-COMPUTER_USE_HELPER="$APP_PATH/Contents/Library/cmux Computer Use.app"
 SYSTEM_EXTENSIONS_DIR="$APP_PATH/Contents/Library/SystemExtensions"
 CEF_FRAMEWORK_NAME="Chromium Embedded Framework.framework"
+SHARE_EXTENSION=CmuxShare.appex
+SHARE_EXTENSION_ENTITLEMENTS="$SCRIPT_DIR/cmux-next/share-extension.entitlements"
 
 # Effective app entitlements: the desired file reconciled against the embedded
 # provisioning profile. Deterministic, so every CMUX_SIGN_MODE pass agrees.
+# shellcheck source=codesign-parallel.sh
+source "$SCRIPT_DIR/codesign-parallel.sh"
 EFFECTIVE_APP_ENTITLEMENTS="$(mktemp "${TMPDIR:-/tmp}/cmux-effective-entitlements.XXXXXX")"
 RECONCILE_SUMMARY="$(mktemp "${TMPDIR:-/tmp}/cmux-entitlements-summary.XXXXXX")"
-trap 'rm -f "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
+trap 'cmux_codesign_parallel_cleanup; rm -f "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
 APP_PROFILE="$APP_PATH/Contents/embedded.provisionprofile"
 if [[ -f "$APP_PROFILE" ]]; then
   python3 "$SCRIPT_DIR/reconcile-entitlements-with-profile.py" \
@@ -134,101 +148,141 @@ if [[ -d "$SYSTEM_EXTENSIONS_DIR" ]]; then
   exit 1
 fi
 
-if [[ "$SIGN_MODE" == "all" || "$SIGN_MODE" == "all-except-computer-use" ]]; then
-  # 0-1. The cmux server launchd plists, then the CLI and private helpers.
-  "$SCRIPT_DIR/sign-cmux-bundle-helpers.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
-  # cmux-tui builds for SSH hosts. Notarization requires the macOS ones to be
-  # Developer ID signed; the script re-pins them in the bundled manifest.
-  "$SCRIPT_DIR/sign-cmux-tui-ssh-payloads.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
-
-  # 2. Computer Use helper app. An early notarization submission owns this
-  # signature in all-except-computer-use mode; changing it would invalidate the
-  # ticket that finish is waiting to staple.
-  if [[ "$SIGN_MODE" == "all" && -d "$COMPUTER_USE_HELPER" ]]; then
-    echo "==> signing nested helper $(basename "$COMPUTER_USE_HELPER")"
-    "$SCRIPT_DIR/codesign-retry.sh" \
-      "${COMMON[@]}" \
-      --entitlements "$HELPER_ENTITLEMENTS" \
-      "$COMPUTER_USE_HELPER"
+if [[ "$SIGN_MODE" == "all" ]]; then
+  # Stamp independent inner bundle metadata and prune Sparkle XPCs up front so
+  # the disjoint inner signing stages below only touch their own trees.
+  "$SCRIPT_DIR/cmux-next/bundle-screen-sharing-helper.sh" --stamp "$APP_PATH"
+  if [[ -d "$APP_PATH/Contents/PlugIns" ]]; then
+    "$SCRIPT_DIR/cmux-next/bundle-share-extension.sh" --stamp "$APP_PATH"
+  fi
+  other_frameworks=()
+  if [[ -d "$APP_PATH/Contents/Frameworks" ]]; then
+    "$SCRIPT_DIR/remove-sparkle-sandbox-xpc-services.sh" "$APP_PATH"
+    # Collect non-CEF frameworks before sign-cef.sh creates any temporary reuse staging dir.
+    while IFS= read -r -d '' framework; do
+      case "$(basename "$framework")" in
+        .*|"$CEF_FRAMEWORK_NAME"|libcmux_cef_shim.dylib|*" Helper.app"|*" Helper ("*").app") continue ;;
+      esac
+      other_frameworks+=("$framework")
+    done < <(find "$APP_PATH/Contents/Frameworks" -mindepth 1 -maxdepth 1 -print0)
   fi
 
-  # 2b. The Screen Sharing helper app (Contents/Library, bundle-screen-sharing-helper.sh;
-  # plans/cmux-next/screen-sharing-helper.md): stamped for this app's final bundle id and name
-  # (nightly and RC rename the app after the build), then signed as its own app with the
-  # hardened runtime and no entitlements. Its bundle id and team are what macOS keeps its
-  # Screen Recording and Accessibility grants under, so a grant survives every update.
-  # Like the Computer Use helper it goes in the early notarization submission
-  # (notarize-computer-use-helper.sh --start stamps and signs it), so
-  # all-except-computer-use keeps that signature and the ticket finish staples, unless the
-  # app was re-identified since (stable-next-identity.sh, nightly-next-legacy-identity.sh):
-  # a helper still stamped for another bundle id would share that channel's grants and show
-  # under its name in System Settings, so it is stamped and signed again. The app's own
-  # notarization then covers its new signature; its old stapled ticket is dropped.
-  restamp_screen_helper=0
-  if [[ "$SIGN_MODE" == "all-except-computer-use" ]]; then
-    app_bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Contents/Info.plist" 2>/dev/null || true)"
-    app_bundle_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "$APP_PATH/Contents/Info.plist" 2>/dev/null || true)"
-    for screen_helper in "$APP_PATH/Contents/Library/"*" Screen Sharing.app"; do
-      [[ -d "$screen_helper" ]] || continue
-      helper_bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$screen_helper/Contents/Info.plist" 2>/dev/null || true)"
-      if [[ "$helper_bundle_id" != "$app_bundle_id.screen-sharing" || "$(basename "$screen_helper")" != "$app_bundle_name Screen Sharing.app" ]]; then
-        echo "==> the Screen Sharing helper is stamped for $helper_bundle_id; re-stamping it for $app_bundle_id"
-        restamp_screen_helper=1
-      fi
-    done
+  # Cap nested helper/CEF worker fan-out when top-level stages run in parallel so
+  # concurrent Apple timestamp requests stay bounded.
+  stage_jobs="${CMUX_CODESIGN_JOBS:-6}"
+  case "$stage_jobs" in
+    ""|*[!0-9]*) stage_jobs=6 ;;
+    0) stage_jobs=1 ;;
+  esac
+  nested_jobs="$stage_jobs"
+  if [[ "$stage_jobs" -gt 1 && "$nested_jobs" -gt 4 ]]; then
+    nested_jobs=4
   fi
-  if [[ "$SIGN_MODE" == "all" || "$restamp_screen_helper" == 1 ]]; then
-    "$SCRIPT_DIR/cmux-next/bundle-screen-sharing-helper.sh" --stamp "$APP_PATH"
-    for screen_helper in "$APP_PATH/Contents/Library/"*" Screen Sharing.app"; do
-      [[ -d "$screen_helper" ]] || continue
-      [[ "$restamp_screen_helper" == 0 ]] || rm -f "$screen_helper/Contents/CodeResources"
-      echo "==> signing the Screen Sharing helper $(basename "$screen_helper")"
+
+  cmux_codesign_parallel_init "$stage_jobs"
+
+  # 0-1. The cmux server launchd plists, then the CLI, private helpers, and SSH payloads.
+  sign_stage_helpers() {
+    CMUX_CODESIGN_JOBS="$nested_jobs" "$SCRIPT_DIR/sign-cmux-bundle-helpers.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
+    # cmux-tui builds for SSH hosts. Notarization requires the macOS ones to be
+    # Developer ID signed; the script re-pins them in the bundled manifest.
+    "$SCRIPT_DIR/sign-cmux-tui-ssh-payloads.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
+  }
+  cmux_codesign_parallel_run "helpers" sign_stage_helpers
+
+  # 2. The Screen Sharing helper app ("<app> Helper.app" in Contents/Library, bundle-screen-sharing-helper.sh;
+  # plans/cmux-next/screen-sharing-helper.md): stamped above for this app's final bundle id and name,
+  # then signed as its own app with the hardened runtime and no entitlements. Its bundle id and team are what
+  # macOS keeps its Screen Recording and Accessibility grants under, so a grant survives every update.
+  for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
+    [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
+    echo "==> signing the Screen Sharing helper $(basename "$screen_helper")"
+    cmux_codesign_parallel_run "screen-helper:$(basename "$screen_helper")" \
       "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" "$screen_helper"
-    done
-  fi
+  done
 
-  # 3. Plugins
+  # 3. Plugins. The Share extension (bundle-share-extension.sh) was stamped above for this app's
+  # final bundle id, name and version, then signed with the App Sandbox, without which macOS does
+  # not load an app extension.
   if [[ -d "$APP_PATH/Contents/PlugIns" ]]; then
     while IFS= read -r -d '' plugin; do
       echo "==> signing plugin $(basename "$plugin")"
-      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$plugin"
+      if [[ "$(basename "$plugin")" == "$SHARE_EXTENSION" ]]; then
+        cmux_codesign_parallel_run "plugin:$(basename "$plugin")" \
+          "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$SHARE_EXTENSION_ENTITLEMENTS" "$plugin"
+      else
+        cmux_codesign_parallel_run "plugin:$(basename "$plugin")" \
+          "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$plugin"
+      fi
     done < <(find "$APP_PATH/Contents/PlugIns" -mindepth 1 -maxdepth 1 -print0)
   fi
 
-  # 4. Frameworks. The Chromium engine first, with its own per-helper
-  # entitlements; --deep would re-sign its helpers without them.
+  # 4a. Embedded Chromium engine (CEF framework, shim, helpers) and remote browser host.
+  # The remote browser host links the app's CEF framework through a symlink, so it runs
+  # right after sign-cef.sh inside this stage.
   if [[ -d "$APP_PATH/Contents/Frameworks" ]]; then
-    "$SCRIPT_DIR/remove-sparkle-sandbox-xpc-services.sh" "$APP_PATH"
-    if [[ -d "$APP_PATH/Contents/Frameworks/$CEF_FRAMEWORK_NAME" ]]; then
-      echo "==> signing the Chromium engine (CEF framework, shim, helpers)"
-      "$SCRIPT_DIR/cmux-next/sign-cef.sh" "$APP_PATH" "$IDENTITY"
-      # Chromium on demand (plans/cmux-next/bundle-size-DESIGN.md 6.6): the
-      # signed engine leaves the app for a runtime pack, and the app gets its
-      # pin (Contents/Resources/cef-runtime.json) before step 5 seals it.
-      if [[ "${CMUX_NEXT_CEF_ON_DEMAND:-}" == 1 ]]; then
-        echo "==> moving the Chromium engine into its on-demand runtime pack"
-        "$SCRIPT_DIR/cmux-next/cef-runtime-pack.sh" split "$APP_PATH" \
-          "${CMUX_NEXT_CEF_RUNTIME_OUT:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_OUT}" \
-          --base-url "${CMUX_NEXT_CEF_RUNTIME_BASE_URL:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_BASE_URL}" \
-          --reuse-published
+    sign_stage_cef_and_rbh() {
+      local rb_host
+      if [[ -d "$APP_PATH/Contents/Frameworks/$CEF_FRAMEWORK_NAME" ]]; then
+        echo "==> signing the Chromium engine (CEF framework, shim, helpers)"
+        CMUX_CODESIGN_JOBS="$nested_jobs" "$SCRIPT_DIR/cmux-next/sign-cef.sh" "$APP_PATH" "$IDENTITY"
+        # Chromium on demand (plans/cmux-next/bundle-size-DESIGN.md 6.6): the
+        # signed engine leaves the app for a runtime pack, and the app gets its
+        # pin (Contents/Resources/cef-runtime.json) before step 5 seals it.
+        if [[ "${CMUX_NEXT_CEF_ON_DEMAND:-}" == 1 ]]; then
+          echo "==> moving the Chromium engine into its on-demand runtime pack"
+          "$SCRIPT_DIR/cmux-next/cef-runtime-pack.sh" split "$APP_PATH" \
+            "${CMUX_NEXT_CEF_RUNTIME_OUT:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_OUT}" \
+            --base-url "${CMUX_NEXT_CEF_RUNTIME_BASE_URL:?CMUX_NEXT_CEF_ON_DEMAND=1 needs CMUX_NEXT_CEF_RUNTIME_BASE_URL}" \
+            --reuse-published
+        fi
       fi
-    fi
-    # The remote browser host (Contents/Helpers, embed-remote-browser-host.sh), after
-    # the app's CEF framework, which it links through a symlink: its five helper apps
-    # with CEF's per-helper entitlements (allow-jit for the plain, GPU and Renderer helpers), then the host
-    # app, all with the hardened runtime and a secure timestamp (rbh_sign).
-    for rb_host in "$APP_PATH/Contents/Helpers/"*.app; do
-      [[ -d "$rb_host" ]] || continue
-      echo "==> signing the remote browser host $(basename "$rb_host")"
-      ( source "$SCRIPT_DIR/cmux-next/remote-browser-host-layout.sh" && rbh_sign "$rb_host" "$IDENTITY" )
-    done
-    while IFS= read -r -d '' framework; do
-      case "$(basename "$framework")" in
-        "$CEF_FRAMEWORK_NAME"|libcmux_cef_shim.dylib|*" Helper.app"|*" Helper ("*").app") continue ;;
-      esac
+      for rb_host in "$APP_PATH/Contents/Helpers/"*.app; do
+        [[ -d "$rb_host" ]] || continue
+        echo "==> signing the remote browser host $(basename "$rb_host")"
+        ( CMUX_CODESIGN_JOBS="$nested_jobs" && export CMUX_CODESIGN_JOBS && source "$SCRIPT_DIR/cmux-next/remote-browser-host-layout.sh" && rbh_sign "$rb_host" "$IDENTITY" )
+      done
+    }
+    cmux_codesign_parallel_run "cef-and-rbh" sign_stage_cef_and_rbh
+
+    # 4b-pre. All other sibling frameworks under Contents/Frameworks/*.
+    for framework in ${other_frameworks[@]+"${other_frameworks[@]}"}; do
       echo "==> signing framework $(basename "$framework")"
-      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$framework"
-    done < <(find "$APP_PATH/Contents/Frameworks" -mindepth 1 -maxdepth 1 -print0)
+      cmux_codesign_parallel_run "framework:$(basename "$framework")" \
+        "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$framework"
+    done
+  fi
+
+  cmux_codesign_parallel_wait
+
+  # 4b. Languages download on first use (CMUX-570). The resource bundles carry no signature of
+  # their own (no _CodeSignature; language-packs.py refuses one that does), and .strings are not
+  # code, so their .lproj leave after the inner code is signed and step 5 seals what is left.
+  # A re-sign of an app already split (it has the pin) keeps its pin and packs.
+  if [[ "${CMUX_NEXT_LANGUAGE_PACKS:-}" == 1 ]]; then
+    if [[ -f "$APP_PATH/Contents/Resources/language-packs.json" ]]; then
+      echo "==> language packs: already split (Contents/Resources/language-packs.json)"
+    else
+      echo "==> moving non-English strings into language packs"
+      python3 -I "$SCRIPT_DIR/cmux-next/language-packs.py" split "$APP_PATH" \
+        "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_LANGUAGE_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}" \
+        --base-url "${CMUX_NEXT_LANGUAGE_PACKS_BASE_URL:-https://files-next.cmux.com/language-packs}"
+    fi
+  fi
+
+  # 4c. Tools few people use download on first use (bundle size). Step 1 signed each one; its
+  # signature travels inside the pack, bin/<name> becomes a link to cmux (which answers to the
+  # name: cmux-tui-core tool_packs.rs) and step 5 seals the pin. Same re-sign rule as 4b.
+  if [[ "${CMUX_NEXT_TOOL_PACKS:-}" == 1 ]]; then
+    if [[ -f "$APP_PATH/Contents/Resources/tool-packs.json" ]]; then
+      echo "==> tool packs: already split (Contents/Resources/tool-packs.json)"
+    else
+      echo "==> moving tools few people use into tool packs"
+      python3 -I "$SCRIPT_DIR/cmux-next/tool-packs.py" split "$APP_PATH" \
+        "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools" \
+        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}" \
+        ${CMUX_NEXT_TOOL_PACKS_TOOLS:+--tool $CMUX_NEXT_TOOL_PACKS_TOOLS}
+    fi
   fi
 fi
 
@@ -246,13 +300,25 @@ for alias in cmux-tui acpmux; do
     exit 1
   fi
 done
-if [[ -d "$COMPUTER_USE_HELPER" ]]; then
-  /usr/bin/codesign --verify --strict --verbose=2 "$COMPUTER_USE_HELPER"
-fi
-for screen_helper in "$APP_PATH/Contents/Library/"*" Screen Sharing.app"; do
-  [[ -d "$screen_helper" ]] || continue
+for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
+  [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
   /usr/bin/codesign --verify --strict --verbose=2 "$screen_helper"
 done
+# One Screen Recording holder whose bundle id and requirement stay the same between builds, so a
+# grant survives every update (an ad-hoc signing's requirement is a cdhash by design).
+if [[ "$SIGN_MODE" == "all" && "$IDENTITY" != "-" ]]; then
+  "$SCRIPT_DIR/ci/check-screen-share-identity.sh" "$APP_PATH"
+fi
+# An unsandboxed app extension is one macOS never lists in the Share menu.
+share_extension="$APP_PATH/Contents/PlugIns/$SHARE_EXTENSION"
+if [[ -d "$share_extension" ]]; then
+  /usr/bin/codesign --verify --strict --verbose=2 "$share_extension"
+  # Read whole, then match: `codesign | grep -q` under pipefail fails when grep's early exit SIGPIPEs codesign.
+  [[ "$(/usr/bin/codesign -d --entitlements :- "$share_extension" 2>/dev/null || true)" == *com.apple.security.app-sandbox* ]] || {
+    echo "error: $SHARE_EXTENSION is not signed with the App Sandbox; macOS would not load it" >&2
+    exit 1
+  }
+fi
 # The sidecar must carry exactly the slices the app does: universal for stable
 # and the transitional nightly, one architecture for thinned nightlies.
 SIDECAR_CHECK=(--archs "$(lipo -archs "$APP_PATH/Contents/MacOS/cmux")" --require-signed)
@@ -272,79 +338,112 @@ fi
 # The Chromium helpers that start pages, extensions and the GPU process can JIT.
 "$SCRIPT_DIR/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
 
-APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
-  /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
-
-if [[ -n "$APP_ID" ]]; then
-  /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 | grep -q "$APP_ID" || {
-    echo "error: signed app missing application-identifier $APP_ID" >&2
-    exit 1
-  }
-fi
-# The WebAuthn browser entitlement is an Apple-approved capability request.
-# Stable and nightly request it; the RC App ID's request is still pending, so
-# cmux.rc.entitlements omits it. Assert it only when the channel asks for it,
-# so a channel that requests it can never ship without it.
-if plutil -convert xml1 -o - "$APP_ENTITLEMENTS" 2>/dev/null \
-  | grep -q "com.apple.developer.web-browser.public-key-credential"; then
-  /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 \
-    | grep -q "com.apple.developer.web-browser.public-key-credential" || {
-      echo "error: signed app missing web-browser entitlement" >&2
-      exit 1
-    }
-else
-  echo "note: $(basename "$APP_ENTITLEMENTS") does not request the web-browser entitlement; skipping that check"
-fi
-
-# These capabilities identify cmux as the responsible app for child-process
-# requests to macOS personal-information services. Keep this check next to the
-# signing step so a release cannot silently regress to the old denial behavior.
+# Read signed app entitlements ONCE (was 3x codesign -d + plutil + 5x PlistBuddy + grep).
 SIGNED_ENTITLEMENTS="$(mktemp "${TMPDIR:-/tmp}/cmux-signed-entitlements.XXXXXX")"
-trap 'rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
+trap 'cmux_codesign_parallel_cleanup; rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
 /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>/dev/null > "$SIGNED_ENTITLEMENTS" || {
   echo "error: unable to read signed app entitlements" >&2
   exit 1
 }
 
-for entitlement in \
-  com.apple.security.personal-information.addressbook \
-  com.apple.security.personal-information.calendars \
-  com.apple.security.personal-information.location \
-  com.apple.security.personal-information.photos-library; do
-  value="$(/usr/libexec/PlistBuddy -c "Print :$entitlement" "$SIGNED_ENTITLEMENTS" 2>/dev/null || true)"
-  if [[ "$value" != "true" ]]; then
-    echo "error: signed app missing enabled $entitlement" >&2
-    exit 1
-  fi
-done
+# Verify application-identifier, WebAuthn web-browser entitlement (when requested),
+# personal-information entitlements, and absence of NetworkExtension in one python3 -I pass.
+python3 -I - "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS" <<'PY'
+import os
+import plistlib
+import sys
 
-# No NetworkExtension entitlement may reach the signed app: without a
-# provisioning profile that grants it and a bundled extension, it would not
-# launch.
-if grep -q "com.apple.developer.networking.networkextension" "$SIGNED_ENTITLEMENTS"; then
-  echo "error: signed app carries a NetworkExtension entitlement; cmux-next ships no Cloud tunnel system extension" >&2
-  exit 1
-fi
+req_path, signed_path = sys.argv[1], sys.argv[2]
+
+
+def load_plist(path: str) -> tuple[dict, bytes]:
+    with open(path, "rb") as f:
+        raw = f.read()
+    data = raw
+    idx = data.find(b"<?xml")
+    if idx > 0:
+        data = data[idx:]
+    if not data.strip():
+        return {}, raw
+    return plistlib.loads(data), raw
+
+
+req_dict, _ = load_plist(req_path)
+signed_dict, signed_raw = load_plist(signed_path)
+
+app_id = req_dict.get("com.apple.application-identifier")
+if isinstance(app_id, str) and app_id:
+    if signed_dict.get("com.apple.application-identifier") != app_id and app_id.encode("utf-8") not in signed_raw:
+        print(f"error: signed app missing application-identifier {app_id}", file=sys.stderr)
+        sys.exit(1)
+
+web_browser_key = "com.apple.developer.web-browser.public-key-credential"
+if web_browser_key in req_dict:
+    if web_browser_key not in signed_dict and web_browser_key.encode("utf-8") not in signed_raw:
+        print("error: signed app missing web-browser entitlement", file=sys.stderr)
+        sys.exit(1)
+else:
+    print(f"note: {os.path.basename(req_path)} does not request the web-browser entitlement; skipping that check")
+
+for ent in (
+    "com.apple.security.personal-information.addressbook",
+    "com.apple.security.personal-information.calendars",
+    "com.apple.security.personal-information.location",
+    "com.apple.security.personal-information.photos-library",
+):
+    if signed_dict.get(ent) is not True:
+        print(f"error: signed app missing enabled {ent}", file=sys.stderr)
+        sys.exit(1)
+
+ne_key = "com.apple.developer.networking.networkextension"
+if ne_key in signed_dict or ne_key.encode("utf-8") in signed_raw:
+    print("error: signed app carries a NetworkExtension entitlement; cmux-next ships no Cloud tunnel system extension", file=sys.stderr)
+    sys.exit(1)
+PY
+
+# Every keychain access group the channel requests must reach the signature.
+# cmux, RC and NIGHTLY keep the sign-in session in 7WLXT3NR37.com.cmuxterm.app.shared:
+# a signature without it cannot read the shared item, and each update signs the person out.
+python3 "$SCRIPT_DIR/check-signed-keychain-groups.py" "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS"
 
 # Helpers must NOT carry the main app's application-identifier.
-for helper_dir in bin libexec; do
-  for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
-    [[ ! -L "$helper" ]] || continue
-    [[ -f "$helper" && -x "$helper" ]] || continue
-    /usr/bin/file -b "$helper" | grep -q 'Mach-O' || continue
-    if /usr/bin/codesign -d --entitlements :- "$helper" 2>&1 \
-         | grep -q "application-identifier"; then
-      echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
-      exit 1
-    fi
-  done
-done
+# Pre-filter Mach-O executables via 4-byte magic in one python3 -I pass instead of
+# spawning /usr/bin/file + grep per entry across Resources/{bin,libexec}.
+while IFS= read -r helper; do
+  [[ -n "$helper" ]] || continue
+  if /usr/bin/codesign -d --entitlements :- "$helper" 2>&1 \
+       | grep -q "application-identifier"; then
+    echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
+    exit 1
+  fi
+done < <(
+  python3 -I - "$APP_PATH/Contents/Resources" <<'PY'
+import os
+import sys
 
-if [[ -d "$COMPUTER_USE_HELPER" ]] \
-   && /usr/bin/codesign -d --entitlements :- "$COMPUTER_USE_HELPER" 2>&1 \
-        | grep -q "application-identifier"; then
-  echo "error: nested Computer Use helper unexpectedly carries application-identifier" >&2
-  exit 1
-fi
+res = sys.argv[1]
+MACHO_MAGICS = {
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+}
+for sub in ("bin", "libexec"):
+    d = os.path.join(res, sub)
+    if not os.path.isdir(d):
+        continue
+    for name in sorted(os.listdir(d)):
+        fp = os.path.join(d, name)
+        if os.path.islink(fp) or not os.path.isfile(fp) or not os.access(fp, os.X_OK):
+            continue
+        try:
+            with open(fp, "rb") as f:
+                magic = f.read(4)
+        except OSError:
+            continue
+        if magic in MACHO_MAGICS:
+            print(fp)
+PY
+)
 
 echo "==> signing OK: $APP_PATH"

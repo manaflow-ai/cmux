@@ -1,3 +1,5 @@
+import CmuxNextCompat
+import CmuxNextDaemon
 import Foundation
 
 /// The layout templates of this Mac, in one JSON file of this build's support folder
@@ -69,10 +71,8 @@ actor LayoutTemplateRepository {
     /// The file's templates, read once; an unreadable or missing file reads as none.
     private func loaded() -> [LayoutTemplate] {
         if let templates { return templates }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         let read = fileURL.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? decoder.decode(Document.self, from: $0) }?.templates ?? []
+            .flatMap { try? JSONCoders.decodeISO8601(Document.self, from: $0) }?.templates ?? []
         templates = read
         return read
     }

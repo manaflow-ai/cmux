@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A per-site permission or content setting Page Info can show
 /// (Chromium `ContentSettingsType`s listed in `PageInfo::kPermissionType`,
@@ -28,6 +28,8 @@ public nonisolated enum SitePermissionKind: String, CaseIterable, Codable, Codin
     case autoPictureInPicture
     case thirdPartySignIn
     case insecureContent
+    case localNetwork
+    case loopbackNetwork
 
     /// The value a site gets until the user decides (Chromium's defaults).
     public var defaultSetting: SitePermissionSetting {
@@ -36,7 +38,8 @@ public nonisolated enum SitePermissionKind: String, CaseIterable, Codable, Codin
         case .popups, .insecureContent: .block
         case .location, .camera, .microphone, .notifications, .automaticDownloads,
              .midi, .usb, .serial, .hid, .clipboard, .bluetooth, .fileEditing,
-             .windowManagement, .localFonts, .autoPictureInPicture: .ask
+             .windowManagement, .localFonts, .autoPictureInPicture,
+             .localNetwork, .loopbackNetwork: .ask
         }
     }
 

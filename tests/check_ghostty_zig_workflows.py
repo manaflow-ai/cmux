@@ -281,6 +281,16 @@ INIT_SUBMODULE_PATHS = {
     "scripts/ci/init-submodule.sh",
     "./scripts/ci/init-submodule.sh",
 }
+# Scripts that check out the build ref with every submodule initialized (`git submodule update --init --recursive`,
+# naming no path), as actions/checkout's `submodules: recursive` does: nightly.yml's warm nightly-next checkout, which
+# its self-hosted jobs run from the workflow commit's tooling (`bash .publish-tooling/scripts/ci/...`).
+# nightly-next-prebuild (#66768) has no other checkout of the build ref.
+ALL_SUBMODULES_INIT_SCRIPTS = ("scripts/ci/nightly-steps/warm-checkout.sh",)
+
+
+GIT_GLOBAL_OPTIONS_WITH_VALUES = frozenset({"-C", "-c"})
+# `git submodule`, or with global options between: `git -C "$src" submodule`.
+GIT_SUBMODULE = re.compile(r"\bgit\b[^\n;&|]*\bsubmodule\b")
 
 
 def _is_ghostty_init(words: list[str]) -> bool:
@@ -293,9 +303,20 @@ def _is_ghostty_init(words: list[str]) -> bool:
         and script_words[1] in GHOSTTY_SUBMODULES
     ):
         return True
+    if len(script_words) == 1:
+        script = script_words[0].removeprefix("./")
+        if any(script == name or script.endswith(f"/{name}") for name in ALL_SUBMODULES_INIT_SCRIPTS):
+            return True
+    if not words or _command_name(words[0]) != "git":
+        return False
+    # `git -C DIR submodule update ...` (auto-journey.yml inits a worktree's submodules this way):
+    # git's global options come before the subcommand.
+    index = 1
+    while index < len(words) and words[index] in GIT_GLOBAL_OPTIONS_WITH_VALUES:
+        index += 2
+    words = [words[0], *words[index:]]
     return (
         len(words) >= 4
-        and _command_name(words[0]) == "git"
         and words[1:3] == ["submodule", "update"]
         and "--init" in words[3:]
         and bool(GHOSTTY_SUBMODULES & set(words[3:]))
@@ -449,23 +470,46 @@ class _ExecutionAnalyzer:
             )
 
 
+def _line_init_events(script: str, step_line: int) -> list[RunEvent]:
+    events: list[RunEvent] = []
+    for offset, line in enumerate(script.splitlines()):
+        if GIT_SUBMODULE.search(line) is None and INIT_SUBMODULE_SCRIPT not in line:
+            continue
+        try:
+            roots = bashlex.parse(line)
+        except (bashlex.errors.ParsingError, NotImplementedError):
+            continue
+        analyzer = _ExecutionAnalyzer(line, step_line + offset)
+        events.extend(
+            event
+            for event in analyzer.analyze(roots, failure_propagates=True)
+            if event.kind == "init"
+        )
+    return events
+
+
 def _run_events(
     script: str, step_line: int, *, failure_propagates: bool = True,
 ) -> tuple[list[RunEvent], str | None]:
-    if not any(name in script for name in CONSUMER_NAMES) and (
-        ("git submodule" not in script and INIT_SUBMODULE_SCRIPT not in script)
+    if not any(name in script for name in (*CONSUMER_NAMES, *ALL_SUBMODULES_INIT_SCRIPTS)) and (
+        (GIT_SUBMODULE.search(script) is None and INIT_SUBMODULE_SCRIPT not in script)
         or "ghostty" not in script
     ):
         return [], None
 
     normalized = _normalize_bash_conditionals(_normalize_heredocs(script))
+    # bashlex 0.18 rejects shell arithmetic. Plain identifiers, integers and +/-
+    # cannot invoke a command. Keep all other expansions visible to the parser.
+    normalized = re.sub(r"\$\(\([a-zA-Z_0-9 \t+-]+\)\)", "0", normalized)
     try:
         roots = bashlex.parse(normalized)
     except (bashlex.errors.ParsingError, NotImplementedError) as error:
         # A step that names no Zig consumer can only add an init. Skipping it can
-        # report a consumer as uninitialized, never hide one, so it is not a failure.
+        # report a consumer as uninitialized, never hide one, so it is not a failure;
+        # its inits are still read line by line, since bashlex rejects some valid bash
+        # (`"$(a || b)"` inside double quotes) on lines other than the init's.
         if not any(name in script for name in CONSUMER_NAMES):
-            return [], None
+            return _line_init_events(normalized, step_line), None
         return [], str(error)
 
     analyzer = _ExecutionAnalyzer(normalized, step_line)
@@ -541,8 +585,26 @@ def _setup_zig_failures(
         fail("expected exactly one Ghostty Zig resolver step")
     if len(helper_events) != 1:
         fail("resolver must execute scripts/ghostty-zig-version.sh exactly once")
-    if len(setup_steps) != 1:
-        fail("expected exactly one setup-zig action")
+    primary_setup_steps = [
+        (index, step)
+        for index, step in setup_steps
+        if "retry" not in step.name.casefold()
+    ]
+    retry_setup_steps = [
+        (index, step)
+        for index, step in setup_steps
+        if "retry" in step.name.casefold()
+    ]
+    if len(primary_setup_steps) != 1:
+        fail("expected exactly one primary setup-zig action")
+    if len(retry_setup_steps) > 1 or len(setup_steps) > 2:
+        fail("expected at most one named setup-zig retry action")
+    if (
+        retry_setup_steps
+        and primary_setup_steps
+        and retry_setup_steps[0][0] <= primary_setup_steps[0][0]
+    ):
+        fail("setup-zig retry must follow the primary action")
 
     if len(resolver_steps) == 1 and len(helper_events) == 1:
         resolver_index, _ = resolver_steps[0]
@@ -552,21 +614,25 @@ def _setup_zig_failures(
         if not helper_event.failure_propagates:
             fail("Ghostty Zig resolver step must propagate version helper failures")
 
-    if len(setup_steps) == 1:
-        _, setup_step = setup_steps[0]
+    if primary_setup_steps:
+        _, setup_step = primary_setup_steps[0]
         if setup_step.inputs.get("version") != SETUP_ZIG_VERSION:
             fail("setup-zig must use the resolver output in its own step")
+    for _, retry_step in retry_setup_steps:
+        if retry_step.inputs.get("version") != SETUP_ZIG_VERSION:
+            fail("setup-zig retry must use the resolver output in its own step")
 
     if (
         len(init_events) == 1
         and len(resolver_steps) == 1
         and len(helper_events) == 1
-        and len(setup_steps) == 1
+        and len(primary_setup_steps) == 1
+        and not retry_setup_steps
     ):
         init_index, _ = init_events[0]
         resolver_index, _ = resolver_steps[0]
         helper_index, _ = helper_events[0]
-        setup_index, _ = setup_steps[0]
+        setup_index, _ = primary_setup_steps[0]
         if not (
             init_index < resolver_index
             and resolver_index == helper_index

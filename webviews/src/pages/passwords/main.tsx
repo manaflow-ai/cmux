@@ -4,8 +4,10 @@
 // mock provider stands in for the app.
 // DESKTOP-FEEL (R139): the shared desktop layer loads first.
 import "../shared/desktop";
+import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import { subscribePageStreams } from "../shared/pageStreams";
 import table from "./generated/strings.json";
@@ -44,4 +46,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "passwords") mountPasswordsPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "passwords") {
+  void holdFirstPaint(mountPasswordsPage(root).start());
+}

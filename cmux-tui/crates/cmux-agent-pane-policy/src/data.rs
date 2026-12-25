@@ -4,11 +4,25 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-/// The policy file's text.
-pub const POLICY_JSON: &str = include_str!("../policy.json");
+#[cfg(feature = "packed")]
+static POLICY_JSON_PACKED: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../policy.json"));
+
+/// The policy file's text (inflated on demand when the `packed` feature is enabled).
+pub fn policy_json() -> Cow<'static, str> {
+    #[cfg(feature = "packed")]
+    {
+        Cow::Owned(POLICY_JSON_PACKED.inflate())
+    }
+    #[cfg(not(feature = "packed"))]
+    {
+        Cow::Borrowed(include_str!("../policy.json"))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -27,7 +41,7 @@ pub enum GestureRule {
     WhenPrompting,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct KnownParams {
     pub params: BTreeSet<String>,
     pub acpmux: BTreeSet<String>,
@@ -127,6 +141,8 @@ struct Raw {
     question_answers: QuestionAnswers,
     #[serde(default)]
     act_as_me_covers: BTreeSet<String>,
+    #[serde(default)]
+    act_as_me_managed_covers: BTreeSet<String>,
 }
 
 /// The rules.
@@ -191,6 +207,10 @@ pub struct Policy {
     /// is on ([`crate::act_as_me`]): Send and Retry (`session/prompt`) and Approve
     /// (`_acpmux/queue_approve`). Empty (a policy that did not parse) covers nothing.
     pub act_as_me_covers: BTreeSet<String>,
+    /// The frames posted input may grant only while an administrator's profile holds the grant
+    /// ([`crate::act_as_me::Holder::Managed`]): saving a Cloud environment (`cloud.environment.update`,
+    /// `cloud.environment.create`). The person's own grant never reaches them.
+    pub act_as_me_managed_covers: BTreeSet<String>,
 }
 
 pub fn policy() -> &'static Policy {
@@ -199,7 +219,7 @@ pub fn policy() -> &'static Policy {
         // policy.json is built in; tests/parity.rs fails on a file that does
         // not parse. Should it not, the policy denies everything (no method,
         // every frame too large) instead of ending the host.
-        let raw: Raw = serde_json::from_str(POLICY_JSON).unwrap_or_default();
+        let raw: Raw = serde_json::from_str(&policy_json()).unwrap_or_default();
         // A shape that does not parse filters everything out (an empty
         // result), never lets its replies through unfiltered.
         let reply_shapes = raw
@@ -234,6 +254,7 @@ pub fn policy() -> &'static Policy {
             path_keys: raw.path_keys,
             question_answers: raw.question_answers,
             act_as_me_covers: raw.act_as_me_covers,
+            act_as_me_managed_covers: raw.act_as_me_managed_covers,
         }
     })
 }

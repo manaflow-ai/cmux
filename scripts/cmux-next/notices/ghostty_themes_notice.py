@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -29,14 +30,39 @@ class ThemesError(RuntimeError):
     pass
 
 
+def _file_sha256_hex(path: str) -> str:
+    with open(path, "rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        while chunk := fh.read(65536):
+            h.update(chunk)
+        return h.hexdigest()
+
+
 def tree_digest(root: Path) -> tuple[int, str]:
     value = hashlib.sha256()
-    count = 0
-    for path in sorted(root.rglob("*")):
-        if path.is_file():
-            count += 1
-            value.update(path.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\n")
-    return count, value.hexdigest()
+    items: list[tuple[str, str]] = []
+    stack: list[tuple[str, str]] = [(os.fspath(root), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    rel = f"{rel_prefix}{entry.name}"
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel}/"))
+                        elif entry.is_file(follow_symlinks=True):
+                            items.append((rel, entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    items.sort(key=lambda pair: pair[0])
+    for rel, fpath in items:
+        value.update(rel.encode() + b"\0" + _file_sha256_hex(fpath).encode() + b"\n")
+    return len(items), value.hexdigest()
 
 
 def render(repo: Path) -> str:

@@ -1,5 +1,5 @@
 public import CmuxNextRemoteView
-public import Foundation
+import Foundation
 
 #if DEBUG
 /// The reducer's answer to one input (`{"effects", "note", "reject"}`).

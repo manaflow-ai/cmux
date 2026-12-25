@@ -1,7 +1,7 @@
 import CmuxNextCompat
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Darwin
-public import Foundation
+import Foundation
 
 /// The bundled `cmux cloud hands` engine (cmux-tui `cli/cloud_hands.rs`, rules in
 /// `cmux_cloud_wire::hands`): it follows the owner's user socket, reads the waiting requests,
@@ -64,7 +64,7 @@ final class HandsEngine {
         }
         switch answer {
         case let .success(data):
-            do { return try JSONDecoder().decode(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
+            do { return try JSONCoders.decode(Reply.self, from: data) } catch { throw Refusal(kind: "decoding", message: "\(op): \(error)") }
         case let .failure(refusal):
             throw refusal
         }
@@ -112,16 +112,29 @@ final class HandsEngine {
             case .bytes(let data):
                 for line in splitter.append(data) {
                     if case .dropped = continuation.yield(line) {
+                        // Closed, not only unread: the engine's next write fails (EPIPE) and it exits, where a
+                        // pipe left open would fill and hold it in that write for good.
                         handle.readabilityHandler = nil
+                        try? handle.close()
                         continuation.finish()
                         return
                     }
                 }
             case .retry: return
-            case .end: handle.readabilityHandler = nil; continuation.finish()
+            case .end: handle.readabilityHandler = nil; try? handle.close(); continuation.finish()
             }
         }
-        try process.run()
+        let output = stdout.fileHandleForReading
+        process.terminationHandler = { _ in ChildOutputEnds.closeAfterExit(reading: [output]) { continuation.finish() } }
+        do {
+            OpenDescriptors.noteBudgetSoon(launching: process)  // every child launch: a leak shows in the log as it passes the bound
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            ChildOutputEnds.closeNow(reading: [output, reader], writing: [stdout.fileHandleForWriting, writer])
+            continuation.finish()
+            throw error
+        }
         try? reader.close()
         (self.process, input) = (process, writer)
         // task-owner: HandsEngine.run: reads the child's stdout until it ends (the child exited).

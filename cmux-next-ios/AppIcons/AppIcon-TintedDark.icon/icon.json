@@ -1,0 +1,39 @@
+{
+  "fill": {
+    "solid": "srgb:0.14118,0.12549,0.19216,1.00000"
+  },
+  "groups": [
+    {
+      "name": "Look",
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "look.png",
+          "name": "look",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

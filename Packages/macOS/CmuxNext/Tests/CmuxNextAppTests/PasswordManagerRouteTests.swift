@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextCompat
 import CmuxNextDaemon
 import Foundation
 import Testing
@@ -42,7 +43,10 @@ struct PasswordManagerRouteTests {
     /// The app's services on a fresh same-tree daemon, ready once restore made its first terminal.
     /// `home` is the daemon's HOME (where it reads its Ghostty config). `heldKeyReplay`: where a creation hold's keys
     /// run again (the app's `NSApp.sendEvent` by default; a test whose window is never key passes its window's).
-    static func withApp(home: String = NSHomeDirectory(), agentPaneEnvironment: [String: String]? = nil,
+    /// `environment` is the app's launch environment (empty by default; a test of a first-run page turns onboarding on).
+    /// `memoryPressureSource`: one the test drives (normal unless it sets a level), never the kernel's (`AppServices.init`).
+    static func withApp(home: String = NSHomeDirectory(), environment: [String: String] = [:],
+                        agentPaneEnvironment: [String: String]? = nil, memoryPressureSource: any MemoryPressureSource = ManualMemoryPressureSource(),
                         heldKeyReplay: @escaping HeldKeyReplay = { event, _, _ in NSApp?.sendEvent(event) },
                         _ body: (AppServices, DaemonConnection) async throws -> Void) async throws {
         let binary = try #require(SameTreeDaemonBinary.url)
@@ -55,7 +59,8 @@ struct PasswordManagerRouteTests {
             environment: { ["HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh", "TERM": "xterm-256color"] })
         let owner = AppTestDaemonOwner(launcher)
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]), agentPaneEnvironment: agentPaneEnvironment, heldKeyReplay: heldKeyReplay)
+        let services = AppServices(environment: AppEnvironment.current(environment), agentPaneEnvironment: agentPaneEnvironment,
+                                   memoryPressureSource: memoryPressureSource, heldKeyReplay: heldKeyReplay)
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         services.daemon.start {

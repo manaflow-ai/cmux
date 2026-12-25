@@ -23,7 +23,8 @@ pub(crate) enum StartGrant {
     Inherit,
     /// The full-access mode a start that names no mode gets here anyway: the
     /// person's start level (`agents.defaultPermissionMode`) is full access
-    /// (`Hub::names_start_level`, cmux#37392).
+    /// (`Hub::names_start_level`, cmux#37392), or Claude Code's own Auto under
+    /// a start level that covers it (`Hub::plain_own_start_is`).
     StartLevel,
 }
 
@@ -76,7 +77,12 @@ impl Hub {
             !kept
         };
         if dropped {
-            self.append(s, "mux", "preset_mode_dropped", json!({"preset": s.meta().preset}));
+            self.append(
+                s,
+                "mux",
+                "preset_mode_dropped",
+                json!({"preset": s.read_meta(|m| m.preset.clone())}),
+            );
             self.save_meta(s);
         }
     }
@@ -129,7 +135,7 @@ impl Hub {
 /// replays none: its ACP mode and every config option that is a mode, an
 /// approval policy or a sandbox (`web_modes::MODE_FIELDS`).
 fn forget_mode(m: &mut crate::store::SessionMeta) {
-    if let Some(modes) = m.modes.as_mut().and_then(Value::as_object_mut) {
+    if let Some(modes) = m.modes.as_deref_mut().and_then(Value::as_object_mut) {
         modes.remove("currentModeId");
     }
     let mode_like = |o: &Value| {

@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `events.stream`: the one streaming method. The connection writes an

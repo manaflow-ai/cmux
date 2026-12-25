@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Tab in shell mode (`shell.complete`, webviews `shell/`): the user's own shell lists what can
@@ -77,7 +78,7 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
     }
 
     /// The candidates for the word before the end of `line` (the text before the caret).
-    public func complete(_ line: String, cwd: String?) async throws(Failure) -> Result {
+    @concurrent public func complete(_ line: String, cwd: String?) async throws(Failure) -> Result {
         let folder = cwd ?? home
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -105,8 +106,8 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
     private func invocation(line: String, word: Word) -> (arguments: [String], environment: [String: String]) {
         switch engine {
         case .zsh:
-            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-                .appending(path: "cmux-next", directoryHint: .isDirectory)
+            // `~/Library/Caches/cmux-next`, a DEV build's own (BuildStatePaths).
+            let caches: URL? = BuildStatePaths.current.shellCompletionCache
             if let caches { try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true) }
             let dump = environment["CMUX_COMPLETE_DUMP"]
                 ?? caches?.appending(path: "zcompdump-shell-mode").path
@@ -123,13 +124,15 @@ public nonisolated struct AgentPaneShellCompletion: Sendable {
     // MARK: Parsing
 
     /// The lines between the first two NUL bytes, without carriage returns or escape sequences.
+    private nonisolated static let crSet = CharacterSet(charactersIn: "\r")
+
     nonisolated static func parse(_ output: Data, engine: Engine) -> [(value: String, detail: String?)] {
         let parts = output.split(separator: 0, maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count >= 3 else { return [] }
         let text = String(decoding: parts[1], as: UTF8.self)
         var items: [(value: String, detail: String?)] = []
         for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
-            let line = stripEscapes(String(raw)).trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
+            let line = stripEscapes(String(raw)).trimmingCharacters(in: Self.crSet)
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             let separator = engine == .fish ? "\t" : " -- "
             if let range = line.range(of: separator) {

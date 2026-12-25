@@ -31,8 +31,8 @@ struct PaletteRootMenuTests {
         let visible = try items(in: palette.commandsPage()).filter { !$0.hidesWhenQueryEmpty }
         let direct = Set(visible.compactMap(\.actionID))
         // 131 since New Column Left joined New Column on the root (698b3ef64cf); 132 since Run Last Command Again
-        // joined the terminal intents (9f430ff0949b).
-        #expect(direct.count == 132)
+        // joined the terminal intents (9f430ff0949b); 131 since Terminal Theme left the palette (4ba6897c1fa, #76605).
+        #expect(direct.count == 131)
         for id: ActionID in ["newTab", "newTab.default", "newSurface", "closeTab", "renameTab", "splitRight", "openSettings",
                              "terminal.runLastCommandAgain"] {
             #expect(direct.contains(id), "\(id) remains a direct root intent")
@@ -104,15 +104,16 @@ struct PaletteRootMenuTests {
             registry.context.formUnion(descriptor.requires)
             if descriptor.id != "newWindow" { registry.bindEffect(descriptor.id) { _ in .done } }
         }
-        try #require(registry.bind("newWindow", isEnabled: { canOpen.on }) {})
+        try #require(registry.bind("newWindow") {})
+        ActionTargetTitles.setPaletteTitle("newWindow", in: registry) { canOpen.on ? "New Window" : "New Window Again" }
         let palette = PaletteController(registry: registry, sources: PaletteSources(), frecencyPersistence: nil)
         let first = try items(in: palette.commandsPage())
         let window = try #require(first.first { $0.id == "rootFamily:window" })
-        #expect(try members(of: window).first { $0.actionID == "newWindow" }?.isEnabled == true)
+        #expect(try members(of: window).first { $0.actionID == "newWindow" }?.title == "New Window")
         canOpen.on = false
         _ = try items(in: palette.commandsPage())
         let row = try #require(try members(of: window).first { $0.actionID == "newWindow" }, "New Window left its family page")
-        #expect(!row.isEnabled, "the family page lists the rows as its row's first open built them")
+        #expect(row.title == "New Window Again", "the family page lists the rows as its row's first open built them")
     }
 
     @Test func rootExcludesUnboundDebugAndNewLongTailActionsButIncludesOverrides() throws {

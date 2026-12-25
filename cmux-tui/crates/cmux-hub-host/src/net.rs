@@ -3,12 +3,18 @@
 //! request per connection (`Connection: close`). `http://` and `ws://` are accepted only for
 //! a loopback hub (development).
 
-use crate::b64;
 use crate::Res;
+use crate::b64;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// The User-Agent of this host's hub requests.
+#[cfg(not(windows))]
+const USER_AGENT: &str = "cmux-rd-linux-host";
+#[cfg(windows)]
+const USER_AGENT: &str = "cmux-rd-windows-host";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -100,14 +106,42 @@ fn addresses(url: &Url, resolved: Vec<SocketAddr>) -> Res<Vec<SocketAddr>> {
     Ok(kept)
 }
 
-/// A connected byte stream (TLS or loopback TCP) with its socket for timeouts.
-pub struct Conn {
-    io: Box<dyn ReadWrite>,
-    tcp: TcpStream,
+enum Stream {
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+    Plain(TcpStream),
 }
 
-trait ReadWrite: Read + Write + Send {}
-impl<T: Read + Write + Send> ReadWrite for T {}
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Tls(s) => s.read(buf),
+            Self::Plain(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Tls(s) => s.write(buf),
+            Self::Plain(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Tls(s) => s.flush(),
+            Self::Plain(s) => s.flush(),
+        }
+    }
+}
+
+/// A connected byte stream (TLS or loopback TCP) with its socket for timeouts.
+pub struct Conn {
+    io: Stream,
+    tcp: TcpStream,
+    read_timeout: Option<Duration>,
+}
 
 impl Conn {
     pub fn open(url: &Url) -> Res<Self> {
@@ -131,19 +165,44 @@ impl Conn {
         tcp.set_read_timeout(Some(IO_TIMEOUT))?;
         tcp.set_write_timeout(Some(IO_TIMEOUT))?;
         tcp.set_nodelay(true)?;
-        let io: Box<dyn ReadWrite> = if url.tls {
+        let io = if url.tls {
             let name = rustls::pki_types::ServerName::try_from(host.to_owned())
                 .map_err(|e| format!("server name {host}: {e}"))?;
             let conn = rustls::ClientConnection::new(tls_config()?, name)?;
-            Box::new(rustls::StreamOwned::new(conn, tcp.try_clone()?))
+            Stream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp.try_clone()?)))
         } else {
-            Box::new(tcp.try_clone()?)
+            Stream::Plain(tcp.try_clone()?)
         };
-        Ok(Self { io, tcp })
+        Ok(Self { io, tcp, read_timeout: Some(IO_TIMEOUT) })
     }
 
-    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.tcp.set_read_timeout(timeout)
+    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        if self.read_timeout == timeout {
+            return Ok(());
+        }
+        self.tcp.set_read_timeout(timeout)?;
+        self.read_timeout = timeout;
+        Ok(())
+    }
+
+    /// True when the TLS layer already holds decrypted plaintext bytes that `read` can return
+    /// without waiting for the underlying TCP socket to become readable again.
+    #[cfg(unix)]
+    fn has_buffered_read(&mut self) -> bool {
+        match &mut self.io {
+            Stream::Plain(_) => false,
+            Stream::Tls(s) => {
+                s.conn.process_new_packets().is_ok_and(|state| state.plaintext_bytes_to_read() > 0)
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn wants_write(&self) -> bool {
+        match &self.io {
+            Stream::Plain(_) => false,
+            Stream::Tls(s) => s.conn.wants_write(),
+        }
     }
 }
 
@@ -151,6 +210,12 @@ impl Drop for Conn {
     fn drop(&mut self) {
         let _ = self.tcp.shutdown(std::net::Shutdown::Both);
     }
+}
+
+/// [`tls_config`] for a `wss` connect through tokio-tungstenite, which given no connector reads
+/// the platform's roots again at every connect (cmux-remote's `websocket::native_tls`).
+pub fn native_tls_config() -> Option<Arc<rustls::ClientConfig>> {
+    tls_config().ok()
 }
 
 fn tls_config() -> Res<Arc<rustls::ClientConfig>> {
@@ -192,7 +257,7 @@ pub fn request(
 ) -> Res<Response> {
     let mut conn = Conn::open(url)?;
     let mut head = format!(
-        "{method} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: cmux-rd-linux-host\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
+        "{method} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {USER_AGENT}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
         url.target,
         host_header(url)
     );
@@ -311,7 +376,7 @@ impl WebSocket {
             .map_err(|_| "no randomness")?;
         let key = b64::encode(&nonce);
         let mut head = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: cmux-rd-linux-host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n",
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {USER_AGENT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n",
             url.target,
             host_header(url)
         );
@@ -330,7 +395,11 @@ impl WebSocket {
             if buf.len() > MAX_HEADER {
                 return Err("WebSocket answer header too large".into());
             }
-            let n = conn.io.read(&mut chunk)?;
+            let n = match conn.io.read(&mut chunk) {
+                // A signal interrupts this timed read too (see `recv`); read again.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
             if n == 0 {
                 return Err("the hub closed the WebSocket before answering".into());
             }
@@ -386,10 +455,94 @@ impl WebSocket {
             match self.conn.io.read(&mut chunk) {
                 Ok(0) => return Ok(Some(Message::Closed(1006, "connection closed".into()))),
                 Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                // A signal to this process (a child's SIGCHLD, a SIGTERM) interrupts a read with
+                // a timeout even under SA_RESTART (signal(7)): nothing arrived, the socket is fine.
                 Err(e)
-                    if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) =>
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) =>
                 {
-                    return Ok(None)
+                    return Ok(None);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Like [`recv`], but also wakes immediately (returning `Ok(None)`) when `wake_fd` becomes
+    /// readable (e.g. a Linux `inotify` descriptor) so callers can sleep until their next ping
+    /// instead of polling on a short timer. Only the socket read itself runs non-blocking so a
+    /// partial TLS record never stalls `wake_fd` while `take_message` pong/close writes stay
+    /// blocking with `IO_TIMEOUT`.
+    #[cfg(unix)]
+    #[allow(clippy::indexing_slicing, reason = "n is what read returned for chunk")]
+    pub fn recv_or_wake(
+        &mut self,
+        timeout: Duration,
+        wake_fd: std::os::fd::RawFd,
+    ) -> Res<Option<Message>> {
+        use std::os::fd::AsRawFd as _;
+        struct NonBlockingGuard {
+            tcp: TcpStream,
+        }
+        impl Drop for NonBlockingGuard {
+            fn drop(&mut self) {
+                let _ = self.tcp.set_nonblocking(false);
+            }
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(message) = self.take_message()? {
+                return Ok(Some(message));
+            }
+            if !self.conn.has_buffered_read() {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Ok(None);
+                }
+                let timeout_ms =
+                    left.as_nanos().div_ceil(1_000_000).clamp(1, i32::MAX as u128) as i32;
+                let sock_events =
+                    libc::POLLIN | if self.conn.wants_write() { libc::POLLOUT } else { 0 };
+                let mut pfds = [
+                    libc::pollfd { fd: self.conn.tcp.as_raw_fd(), events: sock_events, revents: 0 },
+                    libc::pollfd { fd: wake_fd, events: libc::POLLIN, revents: 0 },
+                ];
+                // SAFETY: `pfds` is a valid 2-element pollfd array for the duration of the syscall.
+                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
+                if rc == 0 {
+                    return Ok(None);
+                }
+                if rc < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() == io::ErrorKind::Interrupted {
+                        return Ok(None);
+                    }
+                    return Err(err.into());
+                }
+                // Check wake_fd first so pause/shutdown notifications take immediate priority.
+                if pfds[1].revents != 0 {
+                    return Ok(None);
+                }
+            }
+            let mut chunk = [0u8; 16 * 1024];
+            let read = {
+                let guard = NonBlockingGuard { tcp: self.conn.tcp.try_clone()? };
+                guard.tcp.set_nonblocking(true)?;
+                self.conn.io.read(&mut chunk)
+            };
+            match read {
+                Ok(0) => return Ok(Some(Message::Closed(1006, "connection closed".into()))),
+                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                // Partial TLS record or spurious wakeup: return to poll so wake_fd stays live.
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                Err(e)
+                    if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) =>
+                {
+                    return Ok(None);
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -506,63 +659,5 @@ pub fn decode_frame(buf: &[u8]) -> Res<Option<Frame>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn urls_need_tls_except_loopback() {
-        let u = Url::parse("https://hub.example/v1/sessions/s/ws?ticket=a.b.c").unwrap();
-        assert_eq!(
-            (u.tls, u.host.as_str(), u.port, u.target.as_str()),
-            (true, "hub.example", 443, "/v1/sessions/s/ws?ticket=a.b.c")
-        );
-        let u = Url::parse("wss://hub.example:8443").unwrap();
-        assert_eq!((u.port, u.target.as_str()), (8443, "/"));
-        assert!(Url::parse("http://hub.example/v1").is_err());
-        assert!(Url::parse("http://127.0.0.1:8787/v1").is_ok());
-        assert!(Url::parse("https://user@hub.example/").is_err());
-        assert_eq!(Url::join("https://hub.example/", "/v1/me").unwrap().target, "/v1/me");
-    }
-
-    #[test]
-    fn accept_key_matches_rfc_6455() {
-        assert_eq!(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
-    }
-
-    #[test]
-    fn frames_round_trip_masked_and_unmasked() {
-        for len in [0usize, 5, 125, 126, 70_000] {
-            let payload = vec![7u8; len];
-            let frame = encode_frame(0x1, &payload).unwrap();
-            let (fin, op, back, used) = decode_frame(&frame).unwrap().unwrap();
-            assert!(fin);
-            assert_eq!((op, back, used), (0x1, payload, frame.len()));
-            assert!(decode_frame(&frame[..frame.len() - 1]).unwrap().is_none() || len == 0);
-        }
-        let server = [0x81, 0x02, b'h', b'i'];
-        assert_eq!(decode_frame(&server).unwrap().unwrap().2, b"hi");
-    }
-
-    #[test]
-    fn responses_read_length_and_chunked_bodies() {
-        let r = parse_response(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}extra").unwrap();
-        assert_eq!((r.status, r.body.as_slice()), (200, &b"{}"[..]));
-        let r = parse_response(b"HTTP/1.1 403 Forbidden\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap();
-        assert_eq!((r.status, r.body.as_slice()), (403, &b"abcde"[..]));
-    }
-
-    #[test]
-    fn a_plaintext_hub_is_reached_only_on_a_loopback_address() {
-        let local = Url::parse("http://localhost:8787/v1").unwrap();
-        let remote: SocketAddr = "203.0.113.7:8787".parse().unwrap();
-        let v4: SocketAddr = "127.0.0.1:8787".parse().unwrap();
-        let v6: SocketAddr = "[::1]:8787".parse().unwrap();
-        // A hosts file or resolver that sends `localhost` elsewhere gets no cleartext.
-        assert!(addresses(&local, vec![remote]).is_err());
-        assert_eq!(addresses(&local, vec![remote, v6, v4]).unwrap(), vec![v6, v4]);
-        // TLS checks the certificate; every address is tried, in the resolver's order.
-        let tls = Url::parse("https://hub.example").unwrap();
-        assert_eq!(addresses(&tls, vec![v6, remote]).unwrap(), vec![v6, remote]);
-        assert!(addresses(&tls, vec![]).is_err());
-    }
-}
+#[path = "net_tests.rs"]
+mod tests;

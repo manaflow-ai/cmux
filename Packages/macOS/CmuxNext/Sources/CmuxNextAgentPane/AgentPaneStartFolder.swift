@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Where a new chat of this pane starts: the store's answer (`workspace.agent_start.get`,
 /// cx-9aps), which the pane only shows and sends. One value for the handshake's folder, the
@@ -51,7 +51,7 @@ public nonisolated struct AgentPaneStartFolder: Sendable, Equatable {
     var agentHomeFill: AgentHomeFill? {
         guard let agentHome else { return nil }
         let url = URL(fileURLWithPath: agentHome)
-        return AgentHomeFill(home: AgentHome(base: url.deletingLastPathComponent().path), workspace: url.lastPathComponent)
+        return AgentHomeFill(home: AgentHome(base: AgentHome.anchored(url.deletingLastPathComponent().path)), workspace: url.lastPathComponent)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {

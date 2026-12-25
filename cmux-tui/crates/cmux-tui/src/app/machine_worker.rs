@@ -4,9 +4,8 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, TrySendError as StdTrySendError};
+use std::sync::mpsc::TrySendError as StdTrySendError;
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 use cmux_tui_core::{Mux, SurfaceId};
 use crossbeam_channel::Sender as SyncSender;
@@ -26,7 +25,7 @@ use crate::pty_input::PtyInputSender;
 use crate::session::{Session, TreeView};
 
 pub(super) struct MachineUpdatePump {
-    pub(super) stop: Arc<AtomicBool>,
+    pub(super) stop: crate::machine::MachineUpdateStop,
     pub(super) cancellation: EventCancellation,
     pub(super) provider: Option<JoinHandle<()>>,
     pub(super) forwarder: Option<JoinHandle<()>>,
@@ -121,10 +120,8 @@ impl MachineActionWorker {
                 let mut next_action_id = 1_u64;
                 let mut pending_replacement: Option<(u64, bool)> = None;
                 while !worker_stop.load(Ordering::Acquire) {
-                    let command = match receiver.recv_timeout(Duration::from_millis(50)) {
-                        Ok(command) => command,
-                        Err(RecvTimeoutError::Timeout) => continue,
-                        Err(RecvTimeoutError::Disconnected) => break,
+                    let Ok(command) = receiver.recv() else {
+                        break;
                     };
                     let completion = match command {
                         MachineControllerCommand::Perform { request, preparation } => {
@@ -459,23 +456,24 @@ impl MachineUpdatePump {
             .name("machine-provider-events".into())
             .spawn(move || {
                 while !forwarder_stop.load(Ordering::Acquire) {
-                    match updates.recv_timeout(Duration::from_millis(250)) {
-                        Ok(update) => {
-                            if send_bounded_cancelable(
-                                &app_events,
-                                AppEvent::MachineUpdatedForGeneration {
-                                    generation,
-                                    update: Box::new(update),
-                                },
-                                &forwarder_cancellation,
-                            )
-                            .is_err()
-                            {
-                                return;
-                            }
-                        }
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => break,
+                    let update = crossbeam_channel::select_biased! {
+                        recv(forwarder_cancellation.receiver) -> _ => break,
+                        recv(updates) -> res => match res {
+                            Ok(update) => update,
+                            Err(_) => break,
+                        },
+                    };
+                    if send_bounded_cancelable(
+                        &app_events,
+                        AppEvent::MachineUpdatedForGeneration {
+                            generation,
+                            update: Box::new(update),
+                        },
+                        &forwarder_cancellation,
+                    )
+                    .is_err()
+                    {
+                        return;
                     }
                 }
             }) {
@@ -558,8 +556,12 @@ pub(super) fn uses_provider_managed_workspaces(machine_ui: Option<&MachineUiStat
 
 /// Route core diagnostics to the bounded client log. Core work can run on a
 /// reconnect thread while this process owns a raw terminal, so the sink must
-/// not echo to stderr.
+/// not echo to stderr. Routine records (an accepted location step) are INFO
+/// lines there; diagnostics stay WARN.
 pub(crate) fn install_mux_diagnostic_logger(mux: &Arc<Mux>) {
+    let _ = mux.set_note_reporter(Arc::new(|message| {
+        crate::client_log::info("mux", message);
+    }));
     let _ = mux.set_diagnostic_reporter(Arc::new(|message| {
         crate::client_log::warn("mux", message);
     }));

@@ -61,6 +61,19 @@ pub trait VideoEncoder: Send {
     fn set_bitrate(&mut self, kbps: u32);
     fn kbps(&self) -> u32;
     fn name(&self) -> String;
+    /// Supplies tokens the receiver has confirmed as fully received.
+    fn set_acknowledged_ltr_tokens(&mut self, _tokens: &[u64]) {}
+    /// Requests a long-term-reference refresh on the next encode.
+    fn set_force_ltr_refresh(&mut self, _refresh: bool) {}
+    /// Token emitted for the most recent long-term-reference frame.
+    fn ltr_token(&self) -> Option<u64> {
+        None
+    }
+    /// Whether every stream it makes is Constrained Baseline whatever profile it was asked for
+    /// (OpenH264 has no other), so a `h264.baseline` viewer can take it as it is.
+    fn constrained_baseline(&self) -> bool {
+        false
+    }
     /// The codec of the access units [`VideoEncoder::encode`] emits.
     fn codec(&self) -> Codec {
         Codec::H264
@@ -70,6 +83,21 @@ pub trait VideoEncoder: Send {
     /// the picture just given.
     fn output_pts(&self) -> Option<i64> {
         None
+    }
+    /// Why the last [`VideoEncoder::encode`] returned a keyframe nobody asked for
+    /// (`scene_change`, `usage_switch`, `resize`, `warmup`); `None` when it was asked for, was not a
+    /// keyframe, or the encoder cannot say.
+    fn idr_cause(&self) -> Option<&'static str> {
+        None
+    }
+    /// Re-warm after an idle gap, for a measurement only (VideoToolbox's
+    /// `CMUX_RD_VT_REWARM_IDLE_MS`): called while no picture comes, it re-encodes the last
+    /// picture as a repeat frame into `out` when that picture is older than the encoder's idle
+    /// threshold, and returns true. The repeat is a real frame of the stream (the next frame
+    /// references it), so the caller sends it. false: nothing encoded (off, not idle yet, or the
+    /// encoder cannot).
+    fn rewarm_if_idle(&mut self, _out: &mut Vec<u8>) -> Res<bool> {
+        Ok(false)
     }
 }
 
@@ -81,34 +109,132 @@ pub trait VideoDecoder {
     fn decode(&mut self, au: &[u8], out: &mut I420) -> Res<bool>;
     fn codec(&self) -> Codec;
     fn name(&self) -> String;
+    /// How the pictures `decode` returns convert to RGB: what the stream's tag says
+    /// (H.264: the last SPS's VUI), else what the hosts send.
+    fn color(&self) -> crate::color::Yuv {
+        crate::color::Yuv::SCREEN
+    }
+}
+
+/// SWAR mask with bit 7 set in every byte lane of `w` that equals `0x01` (may also set bit 7 on
+/// a `0x00` byte immediately following `0x01` due to borrow; callers always confirm `[0, 0, 1]`).
+#[inline(always)]
+fn mask_byte_01(w: u64) -> u64 {
+    const ONE: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let x = w ^ ONE;
+    x.wrapping_sub(ONE) & !x & HIGH
+}
+
+/// Finds the offset `i` of the first `[0, 0, 1]` start code in `data`, or `None`.
+/// Scans 32 bytes per iteration in pure safe Rust using SWAR `0x01` detection.
+#[inline]
+fn find_start_code(data: &[u8]) -> Option<usize> {
+    let hay = data.get(2..)?;
+    let (blocks, rem) = hay.as_chunks::<32>();
+    let mut base = 0usize;
+    for block in blocks {
+        let (words, _) = block.as_chunks::<8>();
+        if let [c0, c1, c2, c3] = words {
+            let m0 = mask_byte_01(u64::from_le_bytes(*c0));
+            let m1 = mask_byte_01(u64::from_le_bytes(*c1));
+            let m2 = mask_byte_01(u64::from_le_bytes(*c2));
+            let m3 = mask_byte_01(u64::from_le_bytes(*c3));
+            if (m0 | m1 | m2 | m3) != 0 {
+                for (wi, mut m) in [m0, m1, m2, m3].into_iter().enumerate() {
+                    while m != 0 {
+                        let lane = (m.trailing_zeros() / 8) as usize;
+                        let off = base + wi * 8 + lane;
+                        if data.get(off..off + 3) == Some([0, 0, 1].as_slice()) {
+                            return Some(off);
+                        }
+                        m &= m - 1;
+                    }
+                }
+            }
+        }
+        base += 32;
+    }
+    let (words, tail) = rem.as_chunks::<8>();
+    for word in words {
+        let mut m = mask_byte_01(u64::from_le_bytes(*word));
+        while m != 0 {
+            let lane = (m.trailing_zeros() / 8) as usize;
+            let off = base + lane;
+            if data.get(off..off + 3) == Some([0, 0, 1].as_slice()) {
+                return Some(off);
+            }
+            m &= m - 1;
+        }
+        base += 8;
+    }
+    for (i, &b) in tail.iter().enumerate() {
+        if b == 1 {
+            let off = base + i;
+            if data.get(off..off + 2) == Some([0, 0].as_slice()) {
+                return Some(off);
+            }
+        }
+    }
+    None
+}
+
+/// Zero-allocation lazy iterator over Annex-B NAL units.
+struct AnnexBNals<'a> {
+    au: &'a [u8],
+    /// Next NAL payload start (`None` before first search or once exhausted).
+    next_start: Option<usize>,
+    started: bool,
+}
+
+impl<'a> Iterator for AnnexBNals<'a> {
+    type Item = &'a [u8];
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let start = if self.started {
+            self.next_start?
+        } else {
+            self.started = true;
+            let first = find_start_code(self.au)?;
+            first + 3
+        };
+        let rest = self.au.get(start..)?;
+        if let Some(rel) = find_start_code(rest) {
+            let code_pos = start + rel;
+            let end = if code_pos > 0 && self.au.get(code_pos - 1) == Some(&0) {
+                code_pos - 1
+            } else {
+                code_pos
+            };
+            self.next_start = Some(code_pos + 3);
+            self.au.get(start..end.max(start))
+        } else {
+            self.next_start = None;
+            Some(rest)
+        }
+    }
 }
 
 /// Annex-B NAL units of `au` (start codes 00 00 01 or 00 00 00 01).
 pub fn annexb_nals(au: &[u8]) -> impl Iterator<Item = &[u8]> {
-    // Payload starts: the byte after each 00 00 01 (start codes never overlap).
-    let mut starts = Vec::new();
-    let mut skip_to = 0;
-    for (i, w) in au.windows(3).enumerate() {
-        if i >= skip_to && w == [0, 0, 1] {
-            starts.push(i + 3);
-            skip_to = i + 3;
-        }
-    }
-    let ends: Vec<usize> = starts
-        .iter()
-        .skip(1)
-        .map(|&s| {
-            // The next start code begins 3 bytes before its payload, 4 with a leading zero.
-            let e = s.saturating_sub(3);
-            if e > 0 && au.get(e - 1) == Some(&0) { e - 1 } else { e }
-        })
-        .chain(std::iter::once(au.len()))
-        .collect();
-    starts.into_iter().zip(ends).filter_map(move |(s, e)| au.get(s..e.max(s)))
+    AnnexBNals { au, next_start: None, started: false }
 }
 
 fn h264_is_idr(au: &[u8]) -> bool {
-    annexb_nals(au).any(|nal| nal.first().is_some_and(|b| b & 0x1f == 5))
+    // Check each NAL header immediately at its start code without scanning past an IDR slice:
+    // an empty NAL only occurs when the next start code begins at `start` (`00 00 01`) or
+    // `start + 1` with `au[start] == 0` (`00 00 00 01`), in which case `au[start] == 0` so
+    // `au[start] & 0x1f != 5`.
+    let mut pos = 0;
+    while let Some(rel) = find_start_code(au.get(pos..).unwrap_or(&[])) {
+        let start = pos + rel + 3;
+        if au.get(start).is_some_and(|&b| b & 0x1f == 5) {
+            return true;
+        }
+        pos = start;
+    }
+    false
 }
 
 fn vp9_is_keyframe(au: &[u8]) -> bool {
@@ -186,45 +312,5 @@ fn av1_is_keyframe(au: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn h264_idr_and_p() {
-        let idr = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 0x88];
-        let p = [0, 0, 0, 1, 0x41, 0x9a, 0x22];
-        assert!(Codec::H264.is_keyframe(&idr));
-        assert!(!Codec::H264.is_keyframe(&p));
-        let nals: Vec<&[u8]> = annexb_nals(&idr).collect();
-        assert_eq!(nals, vec![&[0x67, 1, 2][..], &[0x68, 3][..], &[0x65, 0x88][..]]);
-    }
-
-    #[test]
-    fn vp9_frame_type() {
-        // frame_marker 10, profile 0, show_existing 0, frame_type 0 (key), show_frame 1.
-        assert!(Codec::Vp9.is_keyframe(&[0b1000_0010]));
-        // frame_type 1 (inter).
-        assert!(!Codec::Vp9.is_keyframe(&[0b1000_0110]));
-        // Not a VP9 frame marker.
-        assert!(!Codec::Vp9.is_keyframe(&[0b0100_0010]));
-    }
-
-    #[test]
-    fn av1_key_and_inter() {
-        // Temporal delimiter, sequence header (2 bytes), frame OBU whose header byte has
-        // show_existing_frame 0 and frame_type 0.
-        let key = [0x12, 0x00, 0x0a, 0x02, 0xaa, 0xbb, 0x32, 0x02, 0x10, 0x00];
-        // Temporal delimiter, frame OBU with frame_type 1 (inter).
-        let inter = [0x12, 0x00, 0x32, 0x02, 0x30, 0x00];
-        assert!(Codec::Av1.is_keyframe(&key));
-        assert!(!Codec::Av1.is_keyframe(&inter));
-        assert_eq!(av1_obus(&key).map(|(t, _)| t).collect::<Vec<_>>(), vec![2, 1, 6]);
-    }
-
-    #[test]
-    fn names_round_trip() {
-        for c in Codec::ALL {
-            assert_eq!(Codec::parse(c.wire_name()), Some(c));
-        }
-    }
-}
+#[path = "codec_tests.rs"]
+mod tests;

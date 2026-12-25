@@ -1,3 +1,4 @@
+import { observeElementResize } from "./ui/sharedResizeObserver";
 import { CodeView, WorkerPoolContextProvider, type CodeViewHandle } from "@pierre/diffs/react";
 import type { SelectedLineRange } from "@pierre/diffs";
 import {
@@ -17,6 +18,7 @@ import { resolveDiffViewerAppearance } from "./appearance";
 import { sidebarCommentEntries, type CommentAnnotation, type SidebarCommentEntry } from "./comments/annotations";
 import { diffCommentsBridgeAvailable } from "./comments/bridge";
 import { CommentComposer } from "./comments/CommentComposer";
+import { labelGutterUtilityButton } from "./comments/gutterUtilityLabel";
 import { resolveCommentLabels } from "./comments/labels";
 import { SavedComment } from "./comments/SavedComment";
 import { useCommentsBootstrap } from "./comments/useCommentsBootstrap";
@@ -27,6 +29,8 @@ import { diffItemKind, orderItemsByKind } from "./diff-kind-groups";
 import { filterDiffItems, isDiffFileFilterActive } from "./file-filter";
 import { createDiffViewerLabelResolver, shouldAssertMissingLabels } from "./labels";
 import { codeViewOptions, workerHighlighterOptions, type DiffViewerOptions } from "./pierre-options";
+import { useDiffCodeLineHeight } from "./diff-viewer/useDiffCodeLineHeight";
+import { diffChromeRows, useDiffDensityScale } from "./diff-viewer/density";
 import { applyDiffViewerStatusToDocument, createDiffViewerStatus } from "./status";
 import { NO_HOST_CAPABILITIES, UNCOMMITTED_BASE_REF } from "./toolbar-model";
 import {
@@ -36,7 +40,7 @@ import {
   viewedScopeFor,
   viewedStateOfItem,
 } from "./viewed-files";
-import { buildHunkAnchors, nextHunkIndex } from "./viewer-hunks";
+import { buildHunkAnchors, keepsPinnedHunkItem, nextHunkIndex } from "./viewer-hunks";
 import { saveViewerPrefs } from "./viewer-prefs";
 import { useDiffWrites } from "./diff-writes";
 import type { DiffViewerStatus } from "./status";
@@ -88,6 +92,7 @@ import {
   HunkHoverActions,
   hunkHoverCallbacks,
   useDiffRevert,
+  type HoveredLine,
   type HunkHoverHandle,
 } from "./diff-viewer/RevertControls";
 import {
@@ -98,7 +103,7 @@ import {
   type DiffLineClick,
 } from "./diff-viewer/openFile";
 import { diffFingerprintReader, useDiffFreshness, usePrecomputedFingerprint } from "./diff-viewer/freshness";
-import { diffPageClient, diffPageServes, type DiffPageConfig } from "./diff/page";
+import { diffPageClient, type DiffPageConfig } from "./diff/page";
 import { reportFirstHunk } from "./diff-viewer/openTiming";
 import { GitToolbarButtons, GitWriteBar } from "./agent-session/acpmux/changes/GitActions";
 import { useGitWrite } from "./agent-session/acpmux/changes/useGitWrite";
@@ -108,6 +113,8 @@ import { DiffPill, Toolbar } from "./diff-viewer/Toolbar";
 import { WorkerRenderOptionsSync } from "./diff-viewer/WorkerRenderOptionsSync";
 import { useKindOrder, type KindOrderHandlers } from "./diff-viewer/useKindOrder";
 import { useSyncedRef } from "./diff-viewer/useSyncedRef";
+import { DiffChatAnnotations, type DiffAnnotationHost } from "./diff-viewer/DiffChatAnnotations";
+import { diffAnnotate } from "./diff-viewer/diffAnnotationStore";
 import { useViewedFilesBootstrap, useViewerPrefsBootstrap } from "./diff-viewer/bootstrap";
 import {
   closeFileSearch,
@@ -118,12 +125,9 @@ import {
 } from "./diff-viewer/page-effects";
 import { useDiffComments } from "./diff-viewer/useDiffComments";
 import { InlinePreview, isPreviewAnnotation, previewItemFor, type PreviewCache } from "./diff-viewer/InlinePreview";
-import { revealItemId, useRevealPath } from "./diff-viewer/reveal";
-import { DIFF_PAGE_BRIEF_OP, useReviewBrief } from "./diff-viewer/useReviewBrief";
+import { useRevealPath } from "./diff-viewer/reveal";
 import { usePlainEnglish } from "./diff-viewer/usePlainEnglish";
 import { PlainEnglishView } from "./diff-viewer/PlainEnglishView";
-import { spotTarget, type BriefSpot } from "./review-brief/model";
-import { ReviewBriefStrip, type ReviewBriefLabels } from "./review-brief/ReviewBrief";
 import {
   registerDiffViewerThemes,
   useDeferredHydration,
@@ -186,12 +190,10 @@ export function App({ config, initialStatus }: ConfigProps) {
   // The viewer's width, which decides whether a split diff fits.
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) =>
+    if (!viewer) return;
+    return observeElementResize(viewer, (entry) =>
       dispatch({ type: "set-viewer-width", width: Math.round(entry?.contentRect.width ?? 0) }),
     );
-    observer.observe(viewer);
-    return () => observer.disconnect();
   }, []);
   useDiffLanguageChanges(dispatch);
   const workerPoolOptions = createDiffWorkerPoolOptions();
@@ -219,9 +221,12 @@ export function App({ config, initialStatus }: ConfigProps) {
   }, [activeSessionSource, payload.repoOptions, payload.title, payloadRepoRoot, resolvedSessionSource]);
   const bridgeAvailable = diffCommentsBridgeAvailable() && commentRepoRoot != null;
   const commentLabels = resolveCommentLabels(payload);
+  const addCommentLabel = commentLabels.addComment;
   const comments = useDiffComments({
     bridgeAvailable,
     canSend: payload.commentsSend === true,
+    comments: state.comments,
+    commentsThreads: payload.commentsThreads === true,
     dispatch,
     latestState,
     repoRoot: commentRepoRoot,
@@ -253,11 +258,21 @@ export function App({ config, initialStatus }: ConfigProps) {
   // The auto layout draws unified while the viewer is too narrow for two readable sides.
   const fits = splitFits(state.viewerWidth);
   const drawnOptions = useMemo(() => drawnDiffOptions(state.options, fits), [state.options, fits]);
+  // The code line at the tab's zoom (Cmd-= / Cmd-- / Cmd-0): the virtualizer's row metric follows it.
+  const codeLineHeight = useDiffCodeLineHeight();
+  // The file header bar at the app density (diff-viewer/density.ts): the virtualizer's header metric follows it.
+  const headerHeight = diffChromeRows(useDiffDensityScale()).header;
   const renderedCodeViewOptions = useMemo(() => {
-    const options = codeViewOptions(drawnOptions, appearance);
+    const options = codeViewOptions(drawnOptions, appearance, codeLineHeight, headerHeight);
     options.onGutterUtilityClick = ((range: SelectedLineRange, context: { item: DiffItem }) =>
       gutterClick.current(range, context)) as any;
-    Object.assign(options, hunkHoverCallbacks(hunkHover));
+    const hover = hunkHoverCallbacks(hunkHover);
+    Object.assign(options, hover);
+    // Pierre moves its gutter "+" onto the line before calling onLineEnter; name it for VoiceOver.
+    options.onLineEnter = ((line: HoveredLine & { numberElement?: Element }, record: { item: DiffItem }) => {
+      hover.onLineEnter(line, record);
+      labelGutterUtilityButton(line.numberElement, addCommentLabel);
+    }) as any;
     options.onLineClick = ((click: DiffLineClick, context: { item: DiffItem }) =>
       lineClick.current(click, context.item)) as any;
     if (bulkBarRoom) options.layout = { paddingTop: 0, gap: 1, ...options.layout, paddingBottom: DIFF_BULK_BAR_ROOM };
@@ -267,7 +282,17 @@ export function App({ config, initialStatus }: ConfigProps) {
         reportFirstHunk(diffPageClient(), latestState.current.items.length);
     }) as any;
     return options;
-  }, [appearance, gutterClick, lineClick, drawnOptions, bulkBarRoom, latestState]);
+  }, [
+    addCommentLabel,
+    appearance,
+    gutterClick,
+    lineClick,
+    drawnOptions,
+    bulkBarRoom,
+    latestState,
+    codeLineHeight,
+    headerHeight,
+  ]);
   const closeActiveSession = useCallback(() => {
     const activeSession = activeSessionRef.current;
     if (!transport) {
@@ -359,6 +384,29 @@ export function App({ config, initialStatus }: ConfigProps) {
     [canPreview, state.options.richPreview, visibleItems],
   );
   const itemsById = useMemo(() => new Map(visibleItems.map((item) => [item.id, item])), [visibleItems]);
+  // Selected code annotates the chat that owns the tab (DiffChatAnnotations.tsx); the review
+  // comments in the gutter stay as they are.
+  const annotationRoot = useSyncedRef(payload.commentsSend === true ? commentRepoRoot : null);
+  const annotationItems = useSyncedRef(itemsById);
+  const annotationHost = useMemo<DiffAnnotationHost>(
+    () => ({
+      root: () => annotationRoot.current ?? null,
+      files: () =>
+        (codeViewRef.current?.getInstance()?.getRenderedItems() ?? []).flatMap((rendered) =>
+          rendered.type === "diff"
+            ? [
+                {
+                  element: rendered.element,
+                  item: annotationItems.current.get(rendered.id) ?? (rendered.item as DiffItem),
+                },
+              ]
+            : [],
+        ),
+      scroller: () => codeViewRef.current?.getInstance()?.getContainerElement() ?? null,
+      annotate: diffAnnotate,
+    }),
+    [annotationItems, annotationRoot],
+  );
   const filteredTreeSource = useMemo(
     () => filteredFileTreeSource(state.treeSource, state.fileFilter, treeItems),
     [state.fileFilter, state.treeSource, treeItems],
@@ -498,6 +546,9 @@ export function App({ config, initialStatus }: ConfigProps) {
         labels={commentLabels}
         onDelete={() => comments.remove(metadata.comment)}
         onSaveMessage={(message) => comments.editMessage(metadata.comment, message, item.fileDiff)}
+        onReply={(message) => comments.reply(metadata.comment, message)}
+        onResolve={(resolved) => comments.resolve(metadata.comment, resolved)}
+        threads={comments.threaded}
       />
     );
   };
@@ -531,6 +582,7 @@ export function App({ config, initialStatus }: ConfigProps) {
   // Index of the last hunk reached through n/p; -1 once a file-level jump or
   // refresh makes it stale so the next keypress re-seeds from the active file.
   const hunkNavIndex = useRef(-1);
+  const hunkPinnedItem = useRef("");
   const scrollToItem = useCallback(
     (itemId: string) => {
       const current = latestState.current;
@@ -539,6 +591,8 @@ export function App({ config, initialStatus }: ConfigProps) {
         return;
       }
       hunkNavIndex.current = -1;
+      hunkPinnedItem.current = "";
+      hunkPinnedItem.current = "";
       codeViewRef.current?.scrollTo({ type: "item", id: target, align: "start", behavior: "smooth-auto" });
       dispatch({
         type: "set-active-item",
@@ -642,12 +696,14 @@ export function App({ config, initialStatus }: ConfigProps) {
     (direction: -1 | 1) => {
       const current = latestState.current;
       const anchors = buildHunkAnchors(visibleItemsRef.current);
-      const index = nextHunkIndex(anchors, hunkNavIndex.current, current.activeItemId, direction);
+      const itemOrder = visibleItemsRef.current.map((item) => item.id);
+      const index = nextHunkIndex(anchors, hunkNavIndex.current, current.activeItemId, direction, itemOrder);
       if (index < 0) {
         return;
       }
       const anchor = anchors[index];
       hunkNavIndex.current = index;
+      hunkPinnedItem.current = anchor.itemId;
       codeViewRef.current?.scrollTo({
         type: "line",
         id: anchor.itemId,
@@ -686,6 +742,19 @@ export function App({ config, initialStatus }: ConfigProps) {
         const itemId = visibleItemId(visibleItemsRef.current, codeViewScrollTopRef.current, (id) =>
           instance.getTopForItem(id),
         );
+        if (
+          keepsPinnedHunkItem(
+            hunkPinnedItem.current,
+            itemId,
+            codeViewScrollTopRef.current,
+            viewerRef.current?.clientHeight ?? 0,
+            (id) => instance.getTopForItem(id),
+          )
+        ) {
+          followCandidate.current = { itemId: "", frames: 0 };
+          return;
+        }
+        hunkPinnedItem.current = "";
         const current = latestState.current;
         if (itemId === "" || itemId === current.activeItemId) {
           followCandidate.current = { itemId: "", frames: 0 };
@@ -720,14 +789,6 @@ export function App({ config, initialStatus }: ConfigProps) {
     state.items,
     revealFile,
   );
-  // The chat's review brief (review-brief/): its row is kept from the first frame while a chat
-  // owns the diff; an unsure spot opens its hunk.
-  const reviewBrief = useReviewBrief({
-    enabled: payload.reviewBrief === true && diffPageServes(config as DiffPageConfig, DIFF_PAGE_BRIEF_OP),
-    repoRoot: commentRepoRoot,
-    generation: state.renderGeneration,
-  });
-  const [briefOpen, setBriefOpen] = useState(false);
   // Plain English (diff-viewer/PlainEnglishView.tsx): the diff read as one sentence per hunk.
   const plainEnglish = usePlainEnglish({
     config: config as DiffPageConfig,
@@ -747,93 +808,6 @@ export function App({ config, initialStatus }: ConfigProps) {
       );
     },
   });
-  const briefLabels = useMemo<ReviewBriefLabels>(
-    () => ({
-      title: label("briefTitle"),
-      loading: label("briefLoading"),
-      failed: label("briefFailed"),
-      empty: label("briefEmpty"),
-      goal: label("briefGoal"),
-      plan: label("briefPlan"),
-      rejected: label("briefRejected"),
-      unsure: label("briefUnsure"),
-      show: label("briefShow"),
-      hide: label("briefHide"),
-      hedge: label("briefHedge"),
-      reverted: label("briefReverted"),
-      redone: label("briefRedone"),
-      reworked: label("briefReworked"),
-      notInDiff: label("briefNotInDiff"),
-    }),
-    [label],
-  );
-  // Which spots name a file of this diff: once per brief and file list, not on every render.
-  const briefSpotsInDiff = useMemo(
-    () =>
-      new Set(
-        reviewBrief?.kind === "ready"
-          ? reviewBrief.brief.unsure.filter((spot) => spotTarget(state.items, spot, revealItemId) != null)
-          : [],
-      ),
-    [reviewBrief, state.items],
-  );
-  const briefSpotInDiff = useCallback((spot: BriefSpot) => briefSpotsInDiff.has(spot), [briefSpotsInDiff]);
-  // A spot's file may be collapsed, with no rows (and no lines) to scroll to: it is expanded, and
-  // the spot is opened once the expanded item reaches the code view, as find does
-  // (find/useDiffFind.ts).
-  const pendingBriefSpot = useRef<BriefSpot | null>(null);
-  const scrollToBriefSpot = useCallback(
-    (spot: BriefSpot, items: readonly DiffItem[]) => {
-      const target = spotTarget(items, spot, revealItemId);
-      if (!target) return;
-      if (target.lineNumber != null) {
-        codeViewRef.current?.scrollTo({
-          type: "line",
-          id: target.itemId,
-          lineNumber: target.lineNumber,
-          side: target.side ?? "additions",
-          align: "center",
-          behavior: "smooth-auto",
-        });
-      } else {
-        scrollToItem(target.itemId);
-      }
-      dispatch({
-        type: "set-active-item",
-        itemId: target.itemId,
-        treePath: latestState.current.treeSource?.treePathByItemId.get(target.itemId),
-      });
-    },
-    [latestState, scrollToItem],
-  );
-  const openBriefSpot = useCallback(
-    (spot: BriefSpot) => {
-      const items = latestState.current.items;
-      const target = spotTarget(items, spot, revealItemId);
-      if (!target) return;
-      if (items.some((item) => item.id === target.itemId && item.collapsed)) {
-        pendingBriefSpot.current = spot;
-        revealItem(target.itemId);
-        return;
-      }
-      pendingBriefSpot.current = null;
-      scrollToBriefSpot(spot, items);
-    },
-    [latestState, revealItem, scrollToBriefSpot],
-  );
-  useLayoutEffect(() => {
-    const spot = pendingBriefSpot.current;
-    if (spot == null) return;
-    const target = spotTarget(state.items, spot, revealItemId);
-    if (!target) {
-      pendingBriefSpot.current = null;
-      return;
-    }
-    if (state.items.some((item) => item.id === target.itemId && !item.collapsed)) {
-      pendingBriefSpot.current = null;
-      scrollToBriefSpot(spot, state.items);
-    }
-  }, [state.items, scrollToBriefSpot]);
   const find = useDiffFind({
     items: visibleItems,
     open: state.findOpen,
@@ -961,6 +935,7 @@ export function App({ config, initialStatus }: ConfigProps) {
   return (
     <div
       id="app"
+      style={{ "--cmux-diff-file-header-height": `${headerHeight}px` } as React.CSSProperties}
       data-file-search-open={state.fileSearchOpen}
       data-file-filter-active={isDiffFileFilterActive(state.fileFilter)}
     >
@@ -1086,16 +1061,6 @@ export function App({ config, initialStatus }: ConfigProps) {
           disabled={pullRequestAction.busy}
           reloadKey={state.renderGeneration}
         />
-        {reviewBrief ? (
-          <ReviewBriefStrip
-            state={reviewBrief}
-            labels={briefLabels}
-            open={briefOpen}
-            onOpenChange={setBriefOpen}
-            onOpenSpot={openBriefSpot}
-            inDiff={briefSpotInDiff}
-          />
-        ) : null}
       </div>
       <section id="content" style={{ "--cmux-diff-files-width": `${state.filesWidth}px` } as React.CSSProperties}>
         <FilesSidebarBackdrop label={label} onClose={() => closeFileSearch(dispatch)} open={state.fileSearchOpen} />
@@ -1104,11 +1069,25 @@ export function App({ config, initialStatus }: ConfigProps) {
         <FilesSidebar
           commentEntries={commentEntries}
           commentLabels={commentLabels}
+          commentsReview={
+            comments.canPost && comments.review
+              ? {
+                  review: comments.review,
+                  onPost: comments.post,
+                  postState: comments.postState,
+                  posted: comments.posted,
+                  postError: comments.postError,
+                }
+              : undefined
+          }
           commentsSendState={comments.sendState}
+          commentsThreads={comments.threaded}
           hasDraft={state.draft != null}
           label={label}
           onSelectComment={selectCommentEntry}
           onSendComments={comments.canSend ? comments.send : undefined}
+          onReplyComment={comments.reply}
+          onResolveComment={comments.resolve}
           onActivateItem={activateTreeFile}
           onSelectItem={scrollToItem}
           onToggleViewedPath={toggleViewedPath}
@@ -1185,6 +1164,14 @@ export function App({ config, initialStatus }: ConfigProps) {
                       renderCommentAnnotation(annotation as CommentAnnotation, item as DiffItem)
                     )
                   }
+                />
+              ) : null}
+              {state.items.length > 0 ? (
+                <DiffChatAnnotations
+                  page={diffPageClient()}
+                  root={payload.commentsSend === true ? (commentRepoRoot ?? null) : null}
+                  host={annotationHost}
+                  label={label}
                 />
               ) : null}
               {/* Over the code view, which stays as it was beneath: Open in diff lands on its hunk. */}

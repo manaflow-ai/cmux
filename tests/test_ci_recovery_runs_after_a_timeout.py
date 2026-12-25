@@ -22,6 +22,7 @@ condition.
 
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import tempfile
@@ -30,23 +31,67 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 READS_FAILURE = re.compile(r"needs\.([\w-]+)\.result\s*==\s*'failure'")
 ANY_NEED_CANCELLED = re.compile(r"contains\(\s*needs\.\*\.result\s*,\s*'cancelled'\s*\)")
 
 # (workflow, job, needed job): why a timeout of the needed job is no reason to run the job.
+HEAD_FAIL_FAST = ("head fail-fast (#54837) cancels a head's other runs once a job judged it red; a timeout is a busy fleet and judged nothing")
 FAILURE_ONLY = {
     ("auto-resume-nightly-notarization.yml", "poll-outer", "wait-and-staple"):
         "wait-and-staple's one long step has its own timeout-minutes below the job's, so a slow wait ends failure",
     ("auto-resume-nightly-notarization.yml", "poll-stapled", "staple-outer"):
         "staple-outer's one long step has its own timeout-minutes below the job's, so a slow wait ends failure",
+    ("cmux-next-ios-kit.yml", "base-red-notice", "kit-tests"):
+        "the notice names the new red tests from a finished kit job's log (ios_kit_base_red.py reads only "
+        "success or failure); a stopped kit job named no test",
     ("cmux-next-web.yml", "web-bisect", "web"):
         "a bisect needs the red files a finished run names; a stopped run named none",
     ("cmux-next.yml", "release-compile-revert", "release-compile"):
         "a revert needs a compile that judged the merge; a stopped compile judged nothing",
     ("cmux-next.yml", "release-compile-revert", "release-compile-fast-admission"):
         "a revert needs a compile that judged the merge; a stopped admission judged nothing",
+    ("cmux-next-fast-gates.yml", "fast-gates-fail-fast", "fast-gates"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-swift-fail-fast", "compile-swift"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-swift-tests-fail-fast", "compile-swift-tests"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-rust-fail-fast", "compile-rust"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "cargo-locks-fail-fast", "cargo-locks"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-ts-fail-fast", "compile-ts"):
+        HEAD_FAIL_FAST,
+    ("cmux-tui-artifacts.yml", "linux-retry-plan", "build-linux"):
+        "a build-linux that ends cancelled (no leg failed) is stop-linux-legs-on-compile-red cancelling the legs of a "
+        "commit that does not compile, or a leg that ran out of time, which cmux_tui_artifacts_retry.py decides after "
+        "the run; cmux_tui_linux_retry_plan.py reads a cancelled leg with no failed step as a lost runner, so planning "
+        "on cancelled would build them again",
+    ("cmux-next-guards.yml", "tooling-tests-fail-fast", "tooling-tests"):
+        HEAD_FAIL_FAST,
+    ("cmux-next.yml", "app-compile-fleet-fail-fast", "app-compile-fleet"):
+        HEAD_FAIL_FAST,
+    ("cmux-next.yml", "fast-tier-fail-fast", "fast-tier"):
+        HEAD_FAIL_FAST,
+    ("cmux-next.yml", "fast-tier-cargo-fail-fast", "fast-tier-cargo"):
+        HEAD_FAIL_FAST,
+    ("cmux-next.yml", "web-bundles-fail-fast", "web-bundles"):
+        HEAD_FAIL_FAST,
+    ("cmux-next.yml", "generated-files-fail-fast", "generated-files"):
+        HEAD_FAIL_FAST,
+    ("pr-router.yml", "pipeline-fail-fast", "pipeline"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-ios-kit.yml", "base-red-notice", "kit-tests"):
+        "the notice names the kit tests that failed (#55454); a stopped run named none",
 }
 
 # (workflow, job, needed job): the issue that tracks a condition that misses a timeout.
@@ -56,11 +101,22 @@ OPEN = {
 }
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_failure_only_sites() -> tuple[tuple[str, str, str], ...]:
+    return tuple(_scan_failure_only_sites(WORKFLOWS))
+
+
 def failure_only_sites(workflows: Path) -> list[tuple[str, str, str]]:
     """Every (workflow, job, needed job) whose job `if:` reads the needed job's failure and not its cancel."""
+    if workflows == WORKFLOWS:
+        return list(_repo_failure_only_sites())
+    return _scan_failure_only_sites(workflows)
+
+
+def _scan_failure_only_sites(workflows: Path) -> list[tuple[str, str, str]]:
     found = []
     for path in sorted(workflows.glob("*.yml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for name, job in (document.get("jobs") or {}).items():
             condition = str(job.get("if", "")) if isinstance(job, dict) else ""
             if ANY_NEED_CANCELLED.search(condition):
@@ -87,7 +143,7 @@ class RecoveryRunsAfterATimeout(unittest.TestCase):
         self.assertEqual(sorted(set(FAILURE_ONLY) & set(OPEN)), [])
 
     def test_the_tree_builds_fallback_runs_after_a_timeout_and_not_after_a_cancelled_run(self) -> None:
-        document = yaml.safe_load((WORKFLOWS / "cmux-tui-artifacts.yml").read_text(encoding="utf-8"))
+        document = _safe_load_yaml((WORKFLOWS / "cmux-tui-artifacts.yml").read_text(encoding="utf-8"))
         condition = document["jobs"]["darwin-fallback-plan"]["if"]
         self.assertIn("needs.build.result == 'failure' || needs.build.result == 'cancelled'", condition)
         self.assertIn("!cancelled()", condition)

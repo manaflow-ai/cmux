@@ -136,6 +136,28 @@ fn a_segment_id_seen_again_after_a_restart_starts_its_own_row() {
     assert_eq!(table.rows()[1].text, "one");
 }
 
+/// Text between turns logged before cmux#48659 reused `-.<boot>.1` for replies an hour apart. Each
+/// reply's row is named by its segment and its message, so a page holding only the later reply
+/// names it as the whole log does: the earlier reply, once its page is read, never takes its id.
+#[test]
+fn replies_between_turns_that_share_a_segment_keep_their_ids_in_any_page() {
+    let log = [
+        chunk(1, "The reviewer returned FIX", Some("msg_old"), Some("-.b.1")),
+        mux(2, "user_message", json!({"promptId": "p", "turnId": "t", "text": "go"})),
+        chunk(3, "working", Some("msg_t"), Some("t.b.1")),
+        mux(4, "turn_end", json!({"turnId": "t", "stopReason": "end_turn"})),
+        chunk(5, "The review is FIX", Some("msg_new"), Some("-.b.1")),
+    ];
+    let whole = RowTable::fold(&log);
+    let tail = RowTable::fold(&log[2..]);
+    let id_of = |table: &RowTable, text: &str| {
+        table.rows().iter().find(|r| r.text == text).map(|r| r.head.id.clone()).unwrap()
+    };
+    assert_eq!(id_of(&whole, "The reviewer returned FIX"), "reply:-.b.1~msg_old");
+    assert_eq!(id_of(&whole, "The review is FIX"), "reply:-.b.1~msg_new");
+    assert_eq!(id_of(&tail, "The review is FIX"), id_of(&whole, "The review is FIX"));
+}
+
 #[test]
 fn a_steer_that_runs_as_the_next_prompt_keeps_its_row_where_it_is() {
     let log = [
@@ -158,7 +180,7 @@ fn a_steer_that_runs_as_the_next_prompt_keeps_its_row_where_it_is() {
 }
 
 #[test]
-fn a_superseded_message_and_a_cleared_checklist_hide_their_rows_in_place() {
+fn a_superseded_message_hides_its_row_in_place_and_an_old_plan_draws_none() {
     let entries = json!([{"content": "x", "status": "pending"}]);
     let log = [
         mux(1, "user_message", json!({"promptId": "p", "turnId": "t", "text": "go"})),
@@ -170,10 +192,9 @@ fn a_superseded_message_and_a_cleared_checklist_hide_their_rows_in_place() {
     ];
     let table = RowTable::fold(&log);
     let rows = table.rows();
-    assert_eq!(rows.len(), 4);
-    assert!(rows[1].head.hidden && rows[1].head.kind == RowKind::Plan);
-    assert!(rows[2].head.hidden && rows[2].text == "partial");
-    assert!(!rows[3].head.hidden && rows[3].text == "whole");
+    assert_eq!(rows.len(), 3);
+    assert!(rows[1].head.hidden && rows[1].text == "partial");
+    assert!(!rows[2].head.hidden && rows[2].text == "whole");
 }
 
 #[test]
@@ -198,17 +219,45 @@ fn a_row_larger_than_a_page_goes_cut_and_says_how_long_it_is() {
 
 #[derive(Debug, Clone)]
 enum Op {
-    Prompt { id: Option<u8>, steer: bool, turn: u8 },
-    TurnStarted { turn: u8 },
-    TurnResult { turn: Option<u8> },
-    Chunk { message: Option<u8>, text: String },
-    Thought { text: String },
-    ToolCall { id: u8, status: u8 },
-    ToolUpdate { id: u8, status: u8, content: Option<String>, out: Option<String> },
-    Plan { entries: u8 },
-    Compaction { done: bool },
+    Prompt {
+        id: Option<u8>,
+        steer: bool,
+        turn: u8,
+    },
+    TurnStarted {
+        turn: u8,
+    },
+    TurnResult {
+        turn: Option<u8>,
+    },
+    Chunk {
+        message: Option<u8>,
+        text: String,
+    },
+    Thought {
+        text: String,
+    },
+    ToolCall {
+        id: u8,
+        status: u8,
+    },
+    ToolUpdate {
+        id: u8,
+        status: u8,
+        content: Option<String>,
+        out: Option<String>,
+    },
+    /// An old log's agent to-do list, which draws no row.
+    Plan {
+        entries: u8,
+    },
+    Compaction {
+        done: bool,
+    },
     Usage,
-    Superseded { message: u8 },
+    Superseded {
+        message: u8,
+    },
     Notice,
 }
 
@@ -455,28 +504,28 @@ fn rows_reads_the_log_pages_it_and_patches_a_follower_with_each_live_record() {
     );
     let first = chunk(0, "Hel", Some("m"), None);
     hub.append(&session, "in", "agent_message_chunk", first.msg.clone());
-    let (page, following) = super::read(&hub, "chat", &json!({"follow": true})).unwrap();
+    let (page, following) = super::read(&*hub, "chat", &json!({"follow": true})).unwrap();
     assert_eq!(page["count"], 2, "{page}");
     assert_eq!(page["rows"][1]["id"], "reply:t.1");
     assert_eq!(page["rows"][1]["text"], "Hel");
     let following = following.unwrap();
     let rec =
         hub.append(&session, "in", "agent_message_chunk", chunk(0, "lo", Some("m"), None).msg);
-    let (notice, patch) = super::live(&hub, "chat", &rec, &following).unwrap();
+    let (notice, patch) = super::live(&*hub, "chat", &rec, &following).unwrap();
     assert_eq!(notice, crate::rpc::method::MUX_ROWS_PATCH);
     assert_eq!(patch["patches"].as_array().unwrap().len(), 1, "{patch}");
     assert_eq!(patch["patches"][0]["op"], "append");
     assert_eq!(patch["patches"][0]["text"], "lo");
     assert_eq!(patch["version"].as_u64(), page["version"].as_u64().map(|v| v + 1));
     // Heard again (another connection's delivery): nothing new for this one.
-    assert!(super::live(&hub, "chat", &rec, &following).is_none());
-    let rows = super::held_rows(&hub, "chat").unwrap();
+    assert!(super::live(&*hub, "chat", &rec, &following).is_none());
+    let rows = super::held_rows(&*hub, "chat").unwrap();
     assert_eq!(rows[1].text, "Hello");
     // An older page from the newest row's seq, and bad cursors.
-    let older = super::read(&hub, "chat", &json!({"beforeSeq": rows[1].head.seq})).unwrap().0;
+    let older = super::read(&*hub, "chat", &json!({"beforeSeq": rows[1].head.seq})).unwrap().0;
     assert_eq!(older["rows"].as_array().unwrap().len(), 1);
-    assert!(super::read(&hub, "chat", &json!({"afterSeq": 1, "beforeSeq": 2})).is_err());
-    assert!(super::read(&hub, "chat", &json!({"afterSeq": -1})).is_err());
+    assert!(super::read(&*hub, "chat", &json!({"afterSeq": 1, "beforeSeq": 2})).is_err());
+    assert!(super::read(&*hub, "chat", &json!({"afterSeq": -1})).is_err());
 }
 
 #[test]
@@ -493,4 +542,249 @@ fn a_follower_too_far_behind_is_told_it_lagged() {
 
 fn folded_version(folded: &super::serve::Folded) -> u64 {
     super::serve::version(folded)
+}
+
+/// A Stop hook that sent the agent back draws one notice row with its reason, between the reply
+/// it blocked and the one the agent wrote next (Leo, 2026-11-22: "if you did get hooked, i think it
+/// should get displayed better").
+#[test]
+fn a_stop_hook_block_is_a_notice_row_between_the_two_replies() {
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p", "turnId": "t", "text": "go"})),
+        mux(2, "turn_started", json!({"turnId": "t", "promptId": "p"})),
+        chunk(3, "Done.", Some("m1"), None),
+        update(4, json!({"sessionUpdate": "stop_hook_feedback", "text": "2 tests still fail."})),
+        chunk(5, "Fixed the two tests.", Some("m2"), None),
+    ];
+    let table = RowTable::fold(&log);
+    let rows = table.rows();
+    assert_eq!(ids(rows), ["prompt:p", "reply:t.1", "stop_hook_feedback@4", "reply:t.2"]);
+    assert_eq!(rows[2].head.kind, RowKind::Notice);
+    assert_eq!(rows[2].head.notice.as_deref(), Some("stop_hook_feedback"));
+    assert_eq!(rows[2].text, "2 tests still fail.");
+    assert!(!rows[1].head.streaming, "the hook ends the reply before it");
+}
+
+/// The prompts a TUI or CLI transcript (`crate::transcript::Transcript`) draws, in its order.
+fn transcript_prompts(log: &[EventRecord]) -> Vec<String> {
+    let mut t = crate::transcript::Transcript::default();
+    for rec in log {
+        t.apply_event(&serde_json::to_value(rec).expect("a record is JSON"));
+    }
+    t.items
+        .iter()
+        .filter_map(|i| match i {
+            crate::transcript::Item::User { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The prompts the row table draws, in its order.
+fn row_prompts(log: &[EventRecord]) -> Vec<String> {
+    RowTable::fold(log)
+        .rows()
+        .iter()
+        .filter(|r| r.head.kind == RowKind::Prompt && !r.head.hidden)
+        .map(|r| r.text.clone())
+        .collect()
+}
+
+/// RFD 0215 rule 4: the TUI and CLI reducer draws prompts where the row table does. A steer the
+/// turn ended before reading, then run as the next prompt, stays where it was sent in both.
+#[test]
+fn th6_a_re_run_steer_stays_where_it_was_sent_in_the_tui_as_in_the_rows() {
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "first"})),
+        mux(2, "turn_started", json!({"promptId": "p1", "turnId": "t1"})),
+        chunk(3, "working", None, None),
+        mux(4, "user_message", json!({"promptId": "p2", "steer": true, "text": "also this"})),
+        mux(5, "queued", json!({"promptId": "p3", "text": "later"})),
+        mux(6, "turn_result", json!({"turnId": "t1", "status": "completed"})),
+        mux(7, "user_message", json!({"promptId": "p3", "turnId": "t3", "text": "later"})),
+        mux(8, "turn_started", json!({"promptId": "p3", "turnId": "t3"})),
+        mux(9, "turn_result", json!({"turnId": "t3", "status": "completed"})),
+        mux(10, "user_message", json!({"promptId": "p2", "turnId": "t2", "text": "also this"})),
+        chunk(11, "doing it", None, None),
+    ];
+    assert_eq!(row_prompts(&log), ["first", "also this", "later"]);
+    assert_eq!(transcript_prompts(&log), row_prompts(&log));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// TH6 (RFD 0215 rule 4): over random logs where each prompt has its own id, the TUI and
+    /// CLI reducer draws the prompts in the row table's order.
+    #[test]
+    fn th6_the_tui_draws_prompts_in_the_row_order(ops in proptest::collection::vec(op(), 0..120)) {
+        let log: Vec<EventRecord> = ops
+            .iter()
+            .enumerate()
+            .map(|(n, op)| {
+                let seq = n as u64 + 1;
+                let mut rec = record(seq, op);
+                if rec.kind == "user_message" {
+                    rec.msg["promptId"] = json!(format!("p{seq}"));
+                }
+                rec
+            })
+            .collect();
+        prop_assert_eq!(transcript_prompts(&log), row_prompts(&log));
+    }
+}
+
+/// Leo, 2026-12-04 ("wtf happened with chat rendering HERE!?"): one list item,
+/// `- **The alarm** names the reason and has an owner.`, drew as an empty bullet `**` and a paragraph
+/// `The alarm** names...`. A background subagent's tool call (under `chat/toolu_...`, its spawn not
+/// seen yet) and a hook run came between two of the reply's chunks. The subagent's update is the
+/// child's (`SubagentTree::set_chat`), the hook run draws no row, and the item stays one row.
+#[test]
+fn a_reply_split_by_an_unseen_subagents_call_and_a_hook_run_stays_one_row() {
+    let mut tree = crate::subagents::SubagentTree::default();
+    tree.set_chat("chat");
+    let mut child = update(
+        3,
+        json!({"sessionUpdate": "tool_call", "toolCallId": "toolu_c", "title": "repo_diff",
+            "status": "pending", "_meta": {"claude": {"tool": "mcp__repo__repo_diff"}}}),
+    );
+    child.msg["params"]["sessionId"] = json!("chat/toolu_01B0");
+    let owner = tree.annotate(&mut child.msg["params"]);
+    assert_eq!(
+        owner.as_deref(),
+        Some("chat/toolu_01B0"),
+        "an unseen child's update is the child's"
+    );
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p", "turnId": "t", "text": "go"})),
+        chunk(2, "What's changing:\n\n- **", None, Some("t.b.1")),
+        child,
+        update(4, json!({"sessionUpdate": "hook_run", "event": "PreToolUse", "exitCode": 0})),
+        chunk(5, "The alarm** names the reason and has an owner.", None, Some("t.b.1")),
+    ];
+    let table = RowTable::fold(&log);
+    assert_eq!(ids(table.rows()), ["prompt:p", "reply:t.b.1"]);
+    assert_eq!(
+        table.rows()[1].text,
+        "What's changing:\n\n- **The alarm** names the reason and has an owner."
+    );
+    assert!(table.rows()[1].head.streaming, "the reply streams on");
+}
+
+#[test]
+fn fold_without_patches_matches_apply_with_patches() {
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "hello"})),
+        mux(2, "turn_started", json!({"promptId": "p1", "turnId": "t1"})),
+        chunk(3, "part 1 ", Some("m1"), Some("t1.1")),
+        chunk(4, "part 2", Some("m1"), Some("t1.1")),
+        update(
+            5,
+            json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Read", "status": "pending"}),
+        ),
+        update(
+            6,
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed",
+                "content": [{"type": "text", "text": "file contents"}]}),
+        ),
+        mux(7, "message_superseded", json!({"oldMessageId": "m1"})),
+        mux(8, "turn_result", json!({"turnId": "t1", "status": "completed"})),
+    ];
+    let folded_noop = RowTable::fold(&log);
+    let mut applied = RowTable::new();
+    let mut patches = Vec::new();
+    for rec in &log {
+        applied.apply(rec, &mut patches);
+    }
+    assert_eq!(folded_noop.rows(), applied.rows());
+    assert_eq!(folded_noop.version(), applied.version());
+    assert_eq!(folded_noop.last_seq(), applied.last_seq());
+}
+
+#[test]
+fn streaming_recent_ring_matches_reference_keep_and_bounds_capacity() {
+    const BUDGET: usize = 2 << 20;
+    let patch_bytes = |p: &Patch| match p {
+        Patch::Append { text, .. } | Patch::Text { text, .. } => text.len().saturating_add(64),
+        Patch::Insert { row, .. } => row.text.len().saturating_add(512),
+        Patch::Head { .. } => 512,
+    };
+
+    // Mixed workload: 6,000 chunks of 512 B (~3.5 MiB), then a single oversized >2 MiB patch,
+    // followed by 40 small trailing patches — exercises steady eviction, full flush on oversized
+    // patch, capacity shrink, and binary-search `since(from)` across all boundaries.
+    let mut log = Vec::new();
+    let mut seq = 1u64;
+    let body_512 = "a".repeat(512);
+    log.push(mux(seq, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "go"})));
+    seq += 1;
+    for _ in 0..6_000 {
+        log.push(chunk(seq, &body_512, Some("m1"), Some("t1.1")));
+        seq += 1;
+    }
+    // Single oversized patch (> PATCH_BYTES_KEPT) clears the ring and must shrink capacity back.
+    log.push(chunk(seq, &"z".repeat(BUDGET + 1024), Some("m1"), Some("t1.1")));
+    seq += 1;
+    for i in 0..40 {
+        log.push(chunk(seq, &format!("tail-{i} "), Some("m1"), Some("t1.1")));
+        seq += 1;
+    }
+
+    // Reference: original Vec<Patch> + post-hoc VecDeque pop.
+    let mut ref_table = RowTable::new();
+    let mut ref_patches = Vec::new();
+    for rec in &log {
+        ref_table.apply(rec, &mut ref_patches);
+    }
+    let mut ref_recent = std::collections::VecDeque::new();
+    let mut ref_bytes = 0usize;
+    for p in ref_patches {
+        let b = patch_bytes(&p);
+        ref_bytes = ref_bytes.saturating_add(b);
+        ref_recent.push_back((p, b));
+    }
+    while ref_bytes > BUDGET {
+        if let Some((_, b)) = ref_recent.pop_front() {
+            ref_bytes = ref_bytes.saturating_sub(b);
+        }
+    }
+
+    // Streaming Folded under test.
+    let folded = super::serve::folded_with(&log);
+    assert_eq!(super::serve::version(&folded), ref_table.version());
+    assert_eq!(super::serve::kept_patches(&folded), ref_recent.len());
+    assert!(
+        super::serve::recent_capacity(&folded) <= 256,
+        "ring capacity should shrink after oversized flush, got {}",
+        super::serve::recent_capacity(&folded)
+    );
+
+    // Check `since(from)` at every interesting boundary: lagged, exact oldest-1, middle, current, future.
+    let oldest = ref_recent.front().map(|(p, _)| p.version()).unwrap_or(0);
+    let latest = ref_table.version();
+    for from in [
+        0,
+        oldest.saturating_sub(2),
+        oldest.saturating_sub(1),
+        oldest,
+        latest - 10,
+        latest - 1,
+        latest,
+        latest + 5,
+    ] {
+        let expected = if from >= latest {
+            Some(Vec::new())
+        } else if oldest > from.saturating_add(1) {
+            None
+        } else {
+            Some(
+                ref_recent
+                    .iter()
+                    .filter(|(p, _)| p.version() > from)
+                    .map(|(p, _)| p.clone())
+                    .collect(),
+            )
+        };
+        assert_eq!(super::serve::since(&folded, from), expected, "since({from}) mismatch");
+    }
 }

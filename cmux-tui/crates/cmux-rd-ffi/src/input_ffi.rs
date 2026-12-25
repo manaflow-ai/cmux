@@ -4,7 +4,9 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use cmux_rd_proto::{InputEvent, MAX_DATAGRAM_VPC, MAX_TEXT_BYTES, STREAM_PREFIX_LEN};
+use cmux_rd_proto::{
+    InputEvent, MAX_DATAGRAM_VPC, MAX_TEXT_BYTES, STREAM_PREFIX_LEN, scroll_phase,
+};
 
 use crate::input::InputChannel;
 use crate::receiver::Carrier;
@@ -18,6 +20,9 @@ pub const CMUX_RD_INPUT_POINTER: u32 = 2;
 pub const CMUX_RD_INPUT_BUTTON: u32 = 3;
 pub const CMUX_RD_INPUT_SCROLL: u32 = 4;
 pub const CMUX_RD_INPUT_TEXT: u32 = 5;
+/// A scroll with AppKit's gesture and momentum phases (`phase`, `momentum`). Send only when
+/// welcome lists `input.scroll_phase`.
+pub const CMUX_RD_INPUT_SCROLL_PHASED: u32 = 6;
 /// A service-defined event (rd change C2): `text`/`text_len` carry its bytes.
 pub const CMUX_RD_INPUT_SERVICE: u32 = 0x80;
 /// `service_flags` bit: repeat until acknowledged.
@@ -56,6 +61,11 @@ pub struct CmuxRdInputEvent {
     pub precise: u8,
     /// Service: `CMUX_RD_INPUT_MUST_DELIVER` or 0 (other bits are refused).
     pub service_flags: u8,
+    /// Phased scroll: AppKit `NSEvent.Phase` raw bits of the gesture (began 1, stationary 2,
+    /// changed 4, ended 8, cancelled 16, mayBegin 32; other bits are refused).
+    pub phase: u8,
+    /// Phased scroll: AppKit `NSEvent.Phase` raw bits of the momentum, as `phase`.
+    pub momentum: u8,
 }
 
 /// The opaque input handle (`CmuxRdInput`).
@@ -67,9 +77,14 @@ pub struct CmuxRdInput {
     poisoned: bool,
 }
 
-fn with_input(ptr: *mut CmuxRdInput, f: impl FnOnce(&mut CmuxRdInput) -> i32) -> i32 {
-    // SAFETY: the caller passes NULL or a live pointer from cmux_rd_input_new
-    // and does not call into the same handle concurrently.
+/// Runs `f` on a live input handle; maps NULL, a poisoned handle and panics to codes.
+///
+/// # Safety
+/// `ptr` is NULL or came from [`cmux_rd_input_new`] and has not been freed, so a
+/// non-NULL `ptr` is aligned and points to a live handle. Nothing else reads or
+/// writes that handle until this returns: `f` gets it as `&mut`.
+unsafe fn with_input(ptr: *mut CmuxRdInput, f: impl FnOnce(&mut CmuxRdInput) -> i32) -> i32 {
+    // SAFETY: NULL or live, aligned and unaliased, by this function's contract.
     let Some(handle) = (unsafe { ptr.as_mut() }) else { return CMUX_RD_ERR_NULL };
     if handle.poisoned {
         return CMUX_RD_ERR_PANIC;
@@ -95,6 +110,11 @@ fn flag(byte: u8) -> Option<bool> {
     }
 }
 
+/// A C phase byte: AppKit `NSEvent.Phase` bits only, anything else refused.
+fn phase_bits(byte: u8) -> Option<u8> {
+    (byte & !scroll_phase::ALL == 0).then_some(byte)
+}
+
 /// Converts a C event; `None` for an unknown kind, a flag byte other than 0
 /// or 1, or bad text.
 ///
@@ -110,6 +130,13 @@ unsafe fn event_from_c(event: &CmuxRdInputEvent) -> Option<InputEvent> {
         CMUX_RD_INPUT_SCROLL => {
             InputEvent::Scroll { dx: event.dx, dy: event.dy, precise: flag(event.precise)? }
         }
+        CMUX_RD_INPUT_SCROLL_PHASED => InputEvent::ScrollPhased {
+            dx: event.dx,
+            dy: event.dy,
+            precise: flag(event.precise)?,
+            phase: phase_bits(event.phase)?,
+            momentum: phase_bits(event.momentum)?,
+        },
         CMUX_RD_INPUT_TEXT => {
             if event.text_len == 0 || event.text_len > CMUX_RD_INPUT_MAX_TEXT {
                 return None;
@@ -184,7 +211,7 @@ pub unsafe extern "C" fn cmux_rd_input_push(
 ) -> i32 {
     // SAFETY: guaranteed by the caller.
     let Some(event) = (unsafe { event.as_ref() }) else { return CMUX_RD_ERR_NULL };
-    with_input(input, |h| {
+    let run = |h: &mut CmuxRdInput| {
         // SAFETY: guaranteed by the caller.
         let Some(event) = (unsafe { event_from_c(event) }) else { return CMUX_RD_ERR_INVALID };
         let seq = h.inner.push(event);
@@ -193,7 +220,10 @@ pub unsafe extern "C" fn cmux_rd_input_push(
             unsafe { *out_seq = seq };
         }
         CMUX_RD_OK
-    })
+    };
+    // SAFETY: `input` is NULL or valid by this function's contract, and the
+    // header lets one thread at a time call an input handle, so no other access overlaps.
+    unsafe { with_input(input, run) }
 }
 
 /// Applies an `InputAck` datagram (header included, as
@@ -212,10 +242,13 @@ pub unsafe extern "C" fn cmux_rd_input_ack(
 ) -> i32 {
     // SAFETY: guaranteed by the caller.
     let Some(datagram) = (unsafe { bytes_in(datagram, len) }) else { return CMUX_RD_ERR_NULL };
-    with_input(input, |h| match h.inner.on_ack(datagram) {
+    let run = |h: &mut CmuxRdInput| match h.inner.on_ack(datagram) {
         Ok(()) => CMUX_RD_OK,
         Err(e) => error_code(&e),
-    })
+    };
+    // SAFETY: `input` is NULL or valid by this function's contract, and the
+    // header lets one thread at a time call an input handle, so no other access overlaps.
+    unsafe { with_input(input, run) }
 }
 
 /// Writes the next due `Input` datagram (stream-framed on the stream carrier):
@@ -239,7 +272,7 @@ pub unsafe extern "C" fn cmux_rd_input_packet(
     // SAFETY: checked non-NULL; writable by contract. Every path, including a
     // NULL or unusable handle, leaves a defined length.
     unsafe { *out_len = 0 };
-    with_input(input, |h| {
+    let run = |h: &mut CmuxRdInput| {
         let Some(packet) = h.stashed.take().or_else(|| h.inner.packet(now_us)) else {
             // SAFETY: checked non-NULL; writable by contract.
             unsafe { *out_len = 0 };
@@ -253,7 +286,10 @@ pub unsafe extern "C" fn cmux_rd_input_packet(
                 code
             }
         }
-    })
+    };
+    // SAFETY: `input` is NULL or valid by this function's contract, and the
+    // header lets one thread at a time call an input handle, so no other access overlaps.
+    unsafe { with_input(input, run) }
 }
 
 /// When `cmux_rd_input_packet` must run next (0 = now); `UINT64_MAX` when

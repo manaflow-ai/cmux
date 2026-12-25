@@ -1,0 +1,37 @@
+{
+  "caption": "Neovim runs in a tab with two files split side by side; the tab's terminal crashes, and Neovim opens again in the same tab with both files.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "New workspace",
+      "cmux": ["workspace", "new", "--name", "Tour"],
+      "shot": false
+    },
+    {
+      "title": "Show the Tour workspace",
+      "cmux": ["workspace", "name:Tour", "focus"],
+      "shot": false
+    },
+    {
+      "title": "Two files in Neovim, side by side",
+      "daemon": true,
+      "cmux": ["workspace", "name:Tour", "screen", "current", "pane", "current", "tab", "current", "terminal", "current", "write", "--text",
+        "clear; mkdir -p /tmp/tour-notes && cd /tmp/tour-notes && printf 'Plan\\n- ship the resume\\n' > plan.md && printf 'Notes\\n- both files come back\\n' > notes.md && H=$PPID && (sleep 5; kill -KILL $H) & nvim -O plan.md notes.md\r"],
+      "wait": 4
+    },
+    {
+      "title": "The terminal crashes and Neovim comes back",
+      "wait": 7,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [0.2, 0.0, 0.8, 0.7]
+}

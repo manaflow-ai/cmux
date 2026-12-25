@@ -1,7 +1,7 @@
 public import CmuxHomeCore
 public import CoreGraphics
 public import Foundation
-import QuartzCore
+public import QuartzCore
 
 extension HomeController {
     /// Applies host input. Returns the intent it emitted through `onIntent`
@@ -65,11 +65,6 @@ extension HomeController {
     public var caretRect: CGRect { toHost(scene.compose.caretRect) }
     /// The compose field in viewport points; hosts place their buttons beside it.
     public var fieldRect: CGRect { toHost(scene.hostedField ?? scene.compose.fieldRect) }
-    /// Hide while the host's text input is not focused.
-    public var showsCaret: Bool {
-        get { scene.compose.showsCaret }
-        set { scene.compose.showsCaret = newValue }
-    }
 
     // MARK: Internals
 

@@ -1,0 +1,27 @@
+# cmux-next.yml classic-to-next.py transfer unit suite:
+# runs tests/test_cmux_next_classic_to_next.py directly in the step-table linux job.
+[step.cmux-next-classic-to-next-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite driving scripts/cmux-next/classic-to-next.py against fixture JSON and a temp Unix socket; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "cmux-next classic-to-next transfer unit tests"
+about = "run tests/test_cmux_next_classic_to_next.py from cmux-next.yml"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-next-classic-to-next-unit.toml",
+  "scripts/cmux-next/classic-to-next.py",
+  "tests/fixtures/classic-to-next/**",
+  "tests/test_cmux_next_classic_to_next.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_cmux_next_classic_to_next.py
+"""

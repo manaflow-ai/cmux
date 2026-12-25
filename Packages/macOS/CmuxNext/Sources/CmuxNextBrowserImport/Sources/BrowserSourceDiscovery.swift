@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// Finds browser data folders no registry row names, so a new Chromium fork
@@ -69,13 +69,34 @@ public struct BrowserSourceDiscovery: Sendable {
         let generic: Set<String> = ["User Data", "browser-data", "host", "Default"]
         let stem = relative.last { !generic.contains($0) } ?? relative[0]
         let app = application(named: stem)
+        let embedded = profiles == .dataDirectory || Self.isEmbeddedApp(folder: stem, bundleID: app?.bundleID)
         let row = BrowserSourceRow(
-            id: Self.id(relative), name: app?.name ?? stem, vendor: "", kind: profiles == .dataDirectory ? .appWithEmbeddedBrowser : .browser,
+            id: Self.id(relative), name: app?.name ?? stem, vendor: "", kind: embedded ? .appWithEmbeddedBrowser : .browser,
             engine: engine, bundleIDs: app?.bundleID.map { [$0] } ?? [], appNames: [app?.fileName ?? stem], verified: false,
             dataDirectories: ["Library/Application Support/" + relative.joined(separator: "/")], profiles: profiles,
             bookmarks: profiles == .dataDirectory ? .noStore : nil, files: nil, sidebarFile: nil, cookieFile: nil,
             safeStorage: nil, unsupportedKinds: nil, refusesSessionData: nil, evidence: [])
         return ImportBrowser(row: row)
+    }
+
+    // Some desktop apps also create Chromium Default/Profile N folders. Use the
+    // storage location even when the app was moved or its display name changed.
+    private static let embeddedFolders: Set<String> = [
+        "chatgpt", "chatgpt classic", "claude", "capy", "cursor", "discord", "slack",
+        "visual studio code", "vs code", "code", "notion", "linear", "figma", "spotify",
+        "obsidian", "windsurf", "codex", "electron",
+    ]
+
+    private static let embeddedBundleIDs: Set<String> = [
+        "com.openai.chat", "com.openai.codex", "com.anthropic.claudefordesktop",
+        "com.todesktop.230313mzl4w4u92", "com.hnc.discord", "com.tinyspeck.slackmacgap",
+        "com.microsoft.vscode", "notion.id", "com.linear", "com.figma.desktop",
+        "com.spotify.client", "md.obsidian", "com.exafunction.windsurf", "com.github.electron",
+    ]
+
+    private static func isEmbeddedApp(folder: String, bundleID: String?) -> Bool {
+        embeddedFolders.contains(folder.lowercased()) || embeddedBundleIDs.contains(folder.lowercased())
+            || bundleID.map { embeddedBundleIDs.contains($0.lowercased()) } == true
     }
 
     /// `found.<folder path>`, lowercased, so ids stay stable and carry no `/` or `:`.

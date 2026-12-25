@@ -55,6 +55,29 @@ struct ChatTailDiskTests {
         }
     }
 
+    /// cmux#85350: every chat snapshot hands its chat's whole tail over again (at most every 10 s per chat on screen),
+    /// and each save was a fresh file of up to 256 KiB with an fsync 0.25 s later: with about twenty live chats, the
+    /// largest writer in a NIGHTLY's 2.1 GB, 50 min disk-writes report. A streaming chat's saves wait for newer ones
+    /// (well past the snapshots' 10 s), and the quit's drain, or a read, writes the newest at once.
+    @Test func aStreamingChatsTailIsWrittenOncePerWindowAndAtTheQuit() async throws {
+        let disk = AgentPaneTailDisk(directory: Self.folder())
+        defer { try? FileManager.default.removeItem(at: disk.directory) }
+        let file = disk.url(for: "chat-1")
+        for count in 1...3 { disk.write(Self.json(ChatTailCacheTests.tail(count)), for: "chat-1") }
+        // Longer than the old 0.25 s window, far shorter than a snapshot's 10 s: the saves still wait.
+        try await Task.sleep(for: .seconds(2))
+        #expect(!FileManager.default.fileExists(atPath: file.path), "a streaming chat's tail was written within 2 s")
+        #expect(disk.isSaving)
+        // The quit's drain (AgentPaneStateFiles.drained) writes the newest tail now.
+        await disk.settled()
+        #expect(!disk.isSaving)
+        #expect(ChatTailCacheTests.seqs(await disk.read("chat-1")?.foundationObject) == [1, 2, 3])
+        // A forgotten chat's file goes at once, not a window later (a crash must not bring it back).
+        disk.write(nil, for: "chat-1")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in disk.afterQueued { done.resume() } }
+        #expect(!FileManager.default.fileExists(atPath: file.path), "a forgotten chat's tail waited out the window")
+    }
+
     /// A tail a page hands over is saved, off the main thread, for the next launch.
     @Test func aHandedOverTailIsSavedForTheNextLaunch() async {
         await Self.withDisk { disk in
@@ -86,8 +109,8 @@ struct ChatTailDiskTests {
         }
     }
 
-    /// Bounded as memory is: the most recent ``AgentPaneTailCache/chats`` chats, and a file over the
-    /// byte bound (or no tail at all) is read as none and removed.
+    /// Bounded by a count of files (here three, the newest kept), and a file over the per-file byte
+    /// bound (or no tail at all) is read as none and removed.
     @Test func theDiskIsBounded() async throws {
         let directory = Self.folder()
         defer { try? FileManager.default.removeItem(at: directory) }

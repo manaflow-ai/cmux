@@ -4,11 +4,21 @@ import CmuxHomeCore
 /// The failed-turn cards' view state (HomeTurnFailureRowProvider): Details open, Copy error done, and
 /// whether Retry shows. The stateless mapping draws each card closed; this pass applies the state.
 extension HomeProjection {
-    /// The person's message a failed-turn card at `message` retries: the latest one before it the
-    /// Chief can answer again (`canRetryChiefTurn`).
+    /// The Chief can name the exact question that failed. A report or a
+    /// later question can arrive before the failure. Never redirect a
+    /// named retry to that newer message, even if the target is offscreen.
     func turnFailureRetryTarget(_ message: ID) -> ID? {
-        guard let at = shown.firstIndex(where: { HomeMapping.id($0, aliases: aliases) == message }) else { return nil }
-        for item in shown.prefix(upTo: at).reversed() where item.author == me {
+        let items = shown
+        guard let (offset, failure) = items.enumerated().first(where: {
+            HomeMapping.id($0.element, aliases: aliases) == message
+        }) else { return nil }
+        let earlier = items.prefix(offset)
+        if let target = failure.replyTo?.message {
+            guard let item = earlier.last(where: { $0.messageID == target }) else { return nil }
+            let id = HomeMapping.id(item, aliases: aliases)
+            return canRetryChiefTurn(id) ? id : nil
+        }
+        for item in earlier.reversed() where item.author == me {
             let id = HomeMapping.id(item, aliases: aliases)
             return canRetryChiefTurn(id) ? id : nil
         }
@@ -22,6 +32,8 @@ extension HomeProjection {
               let card = HomeTurnFailureRowProvider.payload(custom) else { return }
         var local = turnFailureCards[ref.messageId] ?? .init()
         switch action {
+        case .signIn:
+            onChiefSignIn?(HomeTurnFailure.agent(card.detail))
         case .retry:
             if let target = turnFailureRetryTarget(ref.messageId) { retryChiefTurn(target) }
         case .copy:
@@ -42,8 +54,9 @@ extension HomeProjection {
                 guard case .custom(let custom) = part, let card = HomeTurnFailureRowProvider.payload(custom) else { continue }
                 var local = turnFailureCards[message.id] ?? .init()
                 local.retry = turnFailureRetryTarget(message.id) != nil
+                local.signIn = onChiefSignIn != nil && card.signedOut
                 guard local != card.local,
-                      let next = HomeTurnFailureRowProvider.custom(.init(title: card.title, detail: card.detail, local: local))
+                      let next = HomeTurnFailureRowProvider.custom(.init(title: card.title, detail: card.detail, local: local, signedOut: card.signedOut, expired: card.expired))
                 else { continue }
                 controller.dispatch(.setCustomPart(message.id, index, next))
             }

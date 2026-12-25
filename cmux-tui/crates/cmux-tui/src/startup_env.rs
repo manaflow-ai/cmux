@@ -54,7 +54,8 @@ pub(crate) unsafe fn take_link_token_from_env() {
 
 /// Read the Cloud template settings and remove them from this process's
 /// environment, so no terminal host, shell, agent, or plugin it spawns
-/// inherits them. Must run before any thread starts.
+/// inherits them; then set a `cmux chat` start's Cloud credential. Must run
+/// before any thread starts.
 pub(crate) fn take_cloud_template_env() {
     const KEYS: [&str; 3] = [
         "CMUX_TUI_ADOPT_TEMPLATE_TERMINAL",
@@ -72,6 +73,16 @@ pub(crate) fn take_cloud_template_env() {
         unsafe { std::env::remove_var(key) };
     }
     let _ = CLOUD_TEMPLATE_ENV.set(settings);
+    // `cmux chat --cloud-token-file|--cloud-token-stdin`: the Cloud credential set for this
+    // process and its children before any thread starts (chat_start/cloud_token.rs). Arguments
+    // that are not UTF-8 are no chat start's: nothing to read.
+    #[cfg(unix)]
+    if let Ok(args) =
+        std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
+    {
+        // SAFETY: as above: run_main's first statements, before this process starts any thread.
+        unsafe { super::cli::chat_start::cloud_token::take_from_args(&args) };
+    }
 }
 
 /// The `CMUX_TUI_CHIEF_TOOLS_SOCKET` this process started with, kept before
@@ -87,9 +98,10 @@ fn remember_chief_tools_socket() {
     let _ = CHIEF_TOOLS_SOCKET.set(value);
 }
 
-/// The terminal launch credential this process was started with
-/// (plans/cmux-next/identity.md section 2). It names the one terminal that
-/// started this process, so it is taken out of the environment at once: a
+/// The launch credential this process was started with
+/// (plans/cmux-next/identity.md section 2). It names the one terminal (or
+/// ACP session, or helper app) that started this process, so it is taken
+/// out of the environment at once: a
 /// daemon, owner, TUI or helper this process starts never acts as that
 /// terminal, and only the CLI sends it, to that terminal's own session.
 static LAUNCH_CREDENTIAL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -102,6 +114,14 @@ unsafe fn take_launch_credential() {
     let value = std::env::var(name).ok().filter(|value| !value.is_empty());
     // SAFETY: forwarded from this function's own contract (see # Safety).
     unsafe { std::env::remove_var(name) };
+    // A helper app's credential: every connection this process opens to its
+    // session says so first, so a legacy command (which carries no credential
+    // of its own) is the helper's too, and no other session is reached
+    // (cmux-tui-core launch_credential/helper_process.rs).
+    if let Some(credential) = value.as_deref() {
+        let own_socket = std::env::var_os("CMUX_TUI_SOCKET").map(PathBuf::from);
+        cmux_tui_core::launch_credential::set_process_credential(credential, own_socket);
+    }
     let _ = LAUNCH_CREDENTIAL.set(value);
 }
 
@@ -143,8 +163,14 @@ pub(crate) const AGENT_CALLER_ENV: [&str; 7] = [
 const ACPMUX_SESSION_PREFIX: &str = "ACPMUX_SESSION_";
 /// `ACPMUX_CALLER_SUBAGENT` is the subagent mark acpmux puts in a background
 /// task's env, so `acpmux` calls in it are named as that subagent.
-const ACPMUX_SESSION_ENV: [&str; 3] =
-    ["ACPMUX_HOST_NONCE", "CMUX_AGENT_SESSION", "ACPMUX_CALLER_SUBAGENT"];
+/// `CMUX_AGENT_TOOLS_ANSWER` is a terminal agent's answer to cmux's tools (the
+/// `claude` shim): an owner it started must not give it to every terminal.
+const ACPMUX_SESSION_ENV: [&str; 4] = [
+    "ACPMUX_HOST_NONCE",
+    "CMUX_AGENT_SESSION",
+    "ACPMUX_CALLER_SUBAGENT",
+    "CMUX_AGENT_TOOLS_ANSWER",
+];
 
 /// Codex's marks of its own process: its sandbox (`CODEX_SANDBOX`,
 /// `CODEX_SANDBOX_NETWORK_DISABLED`, any `CODEX_SANDBOX_*`) and its session

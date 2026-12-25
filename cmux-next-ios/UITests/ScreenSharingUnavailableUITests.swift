@@ -15,11 +15,10 @@ final class ScreenSharingUnavailableUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
-                                "-cmux-mobile-screen-sharing-demo", "unavailable"]
+                                "-cmux-mobile-screen-sharing-demo", "unavailable", "-devswitch.features.screenSharing", "on"]
         app.launch()
 
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
@@ -49,8 +48,8 @@ final class ScreenSharingUnavailableUITests: XCTestCase {
         try expectAlert(app, tapping: app.buttons["screenSharing.mac.Office iMac"].firstMatch, title: "Office iMac is offline",
                         message: "Open cmux on the Mac and make sure it's online.",
                         buttons: ["Check Again", "OK"], shot: "03-alert-offline")
-        try expectAlert(app, tapping: app.buttons["screenSharing.mac.mini 1"].firstMatch, title: "mini 1 doesn't allow this iPhone",
-                        message: "Change this iPhone's access on the Mac, in Settings › Devices.",
+        try expectAlert(app, tapping: app.buttons["screenSharing.mac.mini 1"].firstMatch, title: "mini 1 doesn't allow this \(app.expectedDeviceName)",
+                        message: "Change this \(app.expectedDeviceName)'s access on the Mac, in Settings › Devices.",
                         buttons: ["Check Again", "OK"], shot: "04-alert-blocked")
     }
 

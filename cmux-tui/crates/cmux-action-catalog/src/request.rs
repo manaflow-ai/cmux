@@ -7,13 +7,51 @@ use crate::model::*;
 use serde_json::{Map, Value};
 
 /// The list requests `op:` suggestion sources name.
-pub static LIST_SOURCES: &[ListSource] = &[ListSource {
-    lane: RequestLane::Session,
-    operation: "closed.list",
-    items: None,
-    value: "id",
-    title: "name",
-}];
+pub static LIST_SOURCES: &[ListSource] = &[
+    ListSource {
+        lane: RequestLane::Session,
+        operation: "closed.list",
+        items: None,
+        value: "id",
+        title: "name",
+    },
+    // acpmux's ACP session list (its first page, newest first): the sessions `agent open` and
+    // `agent open-tab` take by id. A row with no title shows its id.
+    ListSource {
+        lane: RequestLane::Acpmux,
+        operation: "session/list",
+        items: Some("sessions"),
+        value: "sessionId",
+        title: "title",
+    },
+    // The session's terminals (`cmux terminal list`, every one with or without a tab), by
+    // title: the terminal Show Terminal in New Tab puts in a tab.
+    ListSource {
+        lane: RequestLane::Session,
+        operation: "terminal.list",
+        items: None,
+        value: "id",
+        title: "title",
+    },
+    // The helper apps added to cmux (`cmux helper list`), by name: the helper that Remove Helper
+    // App and Reload Helper App act on.
+    ListSource {
+        lane: RequestLane::App,
+        operation: "remoteLayer.helpers.list",
+        items: Some("helpers"),
+        value: "id",
+        title: "name",
+    },
+    // The helpers Open Helper… opens by name: the sample helper this build carries, then the
+    // added ones (`remoteLayer.helpers.openable`).
+    ListSource {
+        lane: RequestLane::App,
+        operation: "remoteLayer.helpers.openable",
+        items: Some("helpers"),
+        value: "id",
+        title: "name",
+    },
+];
 
 /// The list request a suggestion `source` names (`op:closed.list`), if it is one.
 pub fn list_source(source: &str) -> Option<&'static ListSource> {

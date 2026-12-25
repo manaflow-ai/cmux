@@ -8,8 +8,10 @@ import type { HomeDraft } from "./drafts";
 import type {
   HomeAttachment,
   HomeConversation,
+  HomeLocation,
   HomeMessage,
   HomePart,
+  HomeQuestion,
   HomeThreadObject,
   HomeThreadStats,
   HomeThreadStatus,
@@ -18,14 +20,8 @@ import { sliceWhole } from "../../ui/wholeChars";
 
 /** Messages closer than this from the same author share one head. */
 const GROUP_GAP_MS = 5 * 60 * 1000;
-
-export interface RailSections {
-  channels: HomeConversation[];
-  direct: HomeConversation[];
-}
-
-const byPinThenTime = (a: HomeConversation, b: HomeConversation) =>
-  Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt;
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_THREAD_STATS: ReadonlyMap<string, HomeThreadStats> = new Map();
 
 /** The channels: every group, and every titled room that repeats a member's direct message. With
  * one other member, the oldest conversation (created, then id; the rule HomeChiefName.select uses
@@ -36,14 +32,37 @@ export function channelIds(conversations: Iterable<HomeConversation>, me?: strin
   const channels = new Set<string>();
   const byMember = new Map<string, HomeConversation[]>();
   for (const c of conversations) {
-    const others = c.participants.filter((p) => p.id !== me);
-    if (c.kind === "group" || others.length !== 1) channels.add(c.id);
-    else byMember.set(others[0]!.id, [...(byMember.get(others[0]!.id) ?? []), c]);
+    if (c.kind === "group") {
+      channels.add(c.id);
+      continue;
+    }
+    let otherId: string | undefined;
+    let otherCount = 0;
+    const participants = c.participants;
+    for (let i = 0; i < participants.length; i += 1) {
+      const p = participants[i]!;
+      if (p.id !== me) {
+        otherId = p.id;
+        otherCount += 1;
+        if (otherCount > 1) break;
+      }
+    }
+    if (otherCount !== 1 || otherId === undefined) {
+      channels.add(c.id);
+    } else {
+      const list = byMember.get(otherId);
+      if (list) list.push(c);
+      else byMember.set(otherId, [c]);
+    }
   }
   const created = (c: HomeConversation) => c.createdAt ?? c.updatedAt;
   for (const list of byMember.values()) {
+    if (list.length <= 1) continue;
     list.sort((a, b) => created(a) - created(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    for (const c of list.slice(1)) if (c.title) channels.add(c.id);
+    for (let i = 1; i < list.length; i += 1) {
+      const c = list[i]!;
+      if (c.title) channels.add(c.id);
+    }
   }
   return channels;
 }
@@ -56,33 +75,101 @@ export function withChiefNames(
   channels: ReadonlySet<string>,
   me: string | undefined,
   chiefs: ReadonlyMap<string, { name: string }>,
+  cache?: RenamedCache,
 ): ReadonlyMap<string, HomeConversation> {
-  if (chiefs.size === 0) return conversations;
+  if (chiefs.size === 0) {
+    cache?.clear();
+    return conversations;
+  }
   let changed: Map<string, HomeConversation> | undefined;
+  const seen = new Set<string>();
   for (const c of conversations.values()) {
     if (channels.has(c.id)) continue;
     const others = c.participants.filter((p) => p.id !== me);
     const record = others.length === 1 && others[0]!.chief ? chiefs.get(others[0]!.id) : undefined;
     if (!record || (c.title === record.name && others[0]!.name === record.name)) continue;
     changed ??= new Map(conversations);
-    changed.set(c.id, {
+    seen.add(c.id);
+    // The same conversation under the same name is the object the list already holds: its memo row
+    // draws again only when the conversation or the Chief's name changed.
+    const held = cache?.get(c.id);
+    if (held && held.input === c && held.name === record.name) {
+      changed.set(c.id, held.output);
+      continue;
+    }
+    const output = {
       ...c,
       title: record.name,
       participants: c.participants.map((p) => (p.id === others[0]!.id ? { ...p, name: record.name } : p)),
-    });
+    };
+    cache?.set(c.id, { input: c, name: record.name, output });
+    changed.set(c.id, output);
   }
+  if (cache) for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
   return changed ?? conversations;
 }
 
-export function railSections(conversations: Iterable<HomeConversation>, me?: string): RailSections {
-  const list = [...conversations];
-  const ids = channelIds(list, me);
-  const channels: HomeConversation[] = [];
-  const direct: HomeConversation[] = [];
-  for (const conversation of list) (ids.has(conversation.id) ? channels : direct).push(conversation);
-  channels.sort(byPinThenTime);
-  direct.sort((a, b) => Number(b.kind === "chief") - Number(a.kind === "chief") || byPinThenTime(a, b));
-  return { channels, direct };
+/** withChiefNames' renamed conversations by id: the input it renamed, the name, and the result. */
+export type RenamedCache = Map<string, { input: HomeConversation; name: string; output: HomeConversation }>;
+
+/** withChiefNames over its own RenamedCache: each call keeps the renamed conversations of the last
+ * one while their input and name hold. One per page, so the cache lives with it and not in a ref. */
+export function chiefNamer(): (
+  conversations: ReadonlyMap<string, HomeConversation>,
+  channels: ReadonlySet<string>,
+  me: string | undefined,
+  chiefs: ReadonlyMap<string, { name: string }>,
+) => ReadonlyMap<string, HomeConversation> {
+  const cache: RenamedCache = new Map();
+  return (conversations, channels, me, chiefs) => withChiefNames(conversations, channels, me, chiefs, cache);
+}
+
+/**
+ * A reply's conversations, each one that did not change kept as the object the page already holds:
+ * the inbox re-sends the whole list, and a memoized row draws again only for the one that changed.
+ */
+export function keepUnchanged(
+  previous: ReadonlyMap<string, HomeConversation>,
+  next: readonly HomeConversation[],
+): HomeConversation[] {
+  if (previous.size === 0) return [...next];
+  const out: HomeConversation[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const conversation = next[i]!;
+    const old = previous.get(conversation.id);
+    out.push(old && sameValue(old, conversation) ? old : conversation);
+  }
+  return out;
+}
+
+/** Equal as data: the same primitives, arrays and plain objects (a conversation's participants). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const aIsArr = Array.isArray(a);
+  if (aIsArr !== Array.isArray(b)) return false;
+  if (aIsArr) {
+    const arrA = a as readonly unknown[];
+    const arrB = b as readonly unknown[];
+    if (arrA.length !== arrB.length) return false;
+    for (let i = 0; i < arrA.length; i += 1) {
+      if (i in arrA !== i in arrB || !sameValue(arrA[i], arrB[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const key in objA) {
+    if (!Object.prototype.hasOwnProperty.call(objA, key)) continue;
+    aCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(objB, key) || !sameValue(objA[key], objB[key])) return false;
+  }
+  let bCount = 0;
+  for (const key in objB) {
+    if (Object.prototype.hasOwnProperty.call(objB, key)) bCount += 1;
+  }
+  return aCount === bCount;
 }
 
 /** The rail and header name: the title, else the other participants' names. */
@@ -130,15 +217,66 @@ export function threadOf(message: HomeMessage): string | undefined {
   return root && root !== message.id ? root : undefined;
 }
 
+/** What a person reads for a work part (Swift `WorkRef.shownText`): its preview, else its title when
+ * that is a name of its own. Undefined when it has neither: the session id is a machine name, never
+ * shown (a Chief turn that ends without a reply posts such a part as its done marker). */
+export function workShownText(part: Extract<HomePart, { type: "work" }>): string | undefined {
+  const preview = part.preview?.trim();
+  if (preview) return preview;
+  const title = part.title.trim();
+  return !title || title === (part.session ?? part.title) ? undefined : title;
+}
+
+/** A question as plain text (Swift `AgentQuestion.transcriptText`): each prompt with its numbered
+ * options, or with the chosen answers once answered. */
+export function questionText(question: HomeQuestion): string {
+  return question.items
+    .map((item) => {
+      if (question.state.kind === "answered") {
+        const chosen = question.state.selections[item.id];
+        const ids = chosen?.optionIds ?? [];
+        let optMap: Map<string, string> | undefined;
+        if (ids.length > 2 && item.options.length > 4) {
+          optMap = new Map();
+          for (let k = 0; k < item.options.length; k += 1) {
+            const option = item.options[k]!;
+            if (!optMap.has(option.id)) optMap.set(option.id, option.label);
+          }
+        }
+        const labels: string[] = [];
+        for (let j = 0; j < ids.length; j += 1) {
+          const id = ids[j]!;
+          labels.push(optMap ? (optMap.get(id) ?? id) : (item.options.find((o) => o.id === id)?.label ?? id));
+        }
+        if (chosen?.other) labels.push(chosen.other);
+        return `${item.prompt}\n✓ ${labels.join(", ")}`;
+      }
+      return [item.prompt, ...item.options.map((option, index) => `${index + 1}. ${option.label}`)].join("\n");
+    })
+    .join("\n\n");
+}
+
+/** A place's coordinates as the native copy writes them (`lat, lon`). */
+export const coordinates = (place: HomeLocation): string => `${place.latitude}, ${place.longitude}`;
+
+/** A part's plain text (Swift `MessagePart.plainText`): list previews, search, copy. */
 export function partText(part: HomePart): string {
   switch (part.type) {
     case "text":
     case "other":
       return part.text;
     case "work":
-      return part.preview ?? part.title;
+      return workShownText(part) ?? "";
     case "attachment":
       return part.name;
+    case "question":
+      return questionText(part);
+    case "link_preview":
+      return part.title ?? part.url;
+    case "location":
+      return part.label ?? coordinates(part);
+    case "widget":
+      return part.fallback;
   }
 }
 
@@ -176,10 +314,39 @@ export type TimelineRow =
   | { kind: "draft"; key: string; draft: HomeDraft; head: boolean }
   | { kind: "replies"; key: string; count: number };
 
-const dayKey = (at: number) => {
-  const date = new Date(at);
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-};
+const DAY_MS = 86_400_000;
+
+function createDayKeyResolver() {
+  let dayStart = Number.NaN;
+  let dayEnd = Number.NaN;
+  let cached = "";
+  return (at: number): string => {
+    if (at >= dayStart && at < dayEnd) return cached;
+    const date = new Date(at);
+    const year = date.getFullYear();
+    const month = date.getMonth();
+    const dom = date.getDate();
+    const key = `${year}-${month}-${dom}`;
+    if (year >= 100 && Number.isFinite(year)) {
+      const startDate = new Date(year, month, dom);
+      const endDate = new Date(year, month, dom + 1);
+      const startMs = startDate.getTime();
+      const endMs = endDate.getTime();
+      if (startDate.getTimezoneOffset() === endDate.getTimezoneOffset() && endMs - startMs === DAY_MS) {
+        dayStart = startMs;
+        dayEnd = endMs;
+        cached = key;
+      } else {
+        dayStart = Number.NaN;
+        dayEnd = Number.NaN;
+      }
+    } else {
+      dayStart = Number.NaN;
+      dayEnd = Number.NaN;
+    }
+    return key;
+  };
+}
 
 /** What showed as new when the conversation opened (HomeSnapshot.unseen). */
 export interface Unseen {
@@ -197,30 +364,37 @@ export function threadSummaries(
   messages: readonly HomeMessage[],
   unseen?: Unseen,
   me?: string,
-  seen: ReadonlySet<string> = new Set(),
-  owner: ReadonlyMap<string, HomeThreadStats> = new Map(),
+  seen: ReadonlySet<string> = EMPTY_STRING_SET,
+  owner: ReadonlyMap<string, HomeThreadStats> = EMPTY_THREAD_STATS,
 ): Map<string, ThreadSummary> {
   const summaries = new Map<string, ThreadSummary>();
-  for (const [root, stats] of owner) {
-    if (stats.replyCount > 0)
-      summaries.set(root, {
-        count: stats.replyCount,
-        lastAt: stats.lastReplyAt ?? 0,
-        authors: [...stats.authors],
-        unread: 0,
-      });
+  const hasOwner = owner.size > 0;
+  if (hasOwner) {
+    for (const [root, stats] of owner) {
+      if (stats.replyCount > 0)
+        summaries.set(root, {
+          count: stats.replyCount,
+          lastAt: stats.lastReplyAt ?? 0,
+          authors: [...stats.authors],
+          unread: 0,
+        });
+    }
   }
-  for (const message of messages) {
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]!;
     const root = threadOf(message);
     if (!root || message.retracted) continue;
-    const stats = owner.get(root);
+    const stats = hasOwner ? owner.get(root) : undefined;
     const counted = stats !== undefined && message.seq <= (stats.lastReplySeq ?? 0);
-    const summary = summaries.get(root) ?? { count: 0, lastAt: 0, authors: [], unread: 0 };
+    let summary = summaries.get(root);
+    if (summary === undefined) {
+      summary = { count: 0, lastAt: 0, authors: [], unread: 0 };
+      summaries.set(root, summary);
+    }
     if (!counted) summary.count += 1;
-    if (!seen.has(root) && isUnseen(message, unseen, me)) summary.unread += 1;
-    summary.lastAt = Math.max(summary.lastAt, message.createdAt);
+    if (unseen !== undefined && !seen.has(root) && isUnseen(message, unseen, me)) summary.unread += 1;
+    if (message.createdAt > summary.lastAt) summary.lastAt = message.createdAt;
     if (!summary.authors.includes(message.author)) summary.authors.push(message.author);
-    summaries.set(root, summary);
   }
   return summaries;
 }
@@ -228,9 +402,20 @@ export function threadSummaries(
 /** A thread's reply count: the owner's stats plus the loaded replies after them, else the loaded
  * replies; retracted replies never count. */
 export function replyCount(replies: readonly HomeMessage[], stats: HomeThreadStats | undefined): number {
-  const live = replies.filter((reply) => !reply.retracted);
-  if (!stats) return live.length;
-  return stats.replyCount + live.filter((reply) => reply.seq > (stats.lastReplySeq ?? 0)).length;
+  if (!stats) {
+    let count = 0;
+    for (let i = 0; i < replies.length; i += 1) {
+      if (!replies[i]!.retracted) count += 1;
+    }
+    return count;
+  }
+  const after = stats.lastReplySeq ?? 0;
+  let extra = 0;
+  for (let i = 0; i < replies.length; i += 1) {
+    const reply = replies[i]!;
+    if (!reply.retracted && reply.seq > after) extra += 1;
+  }
+  return stats.replyCount + extra;
 }
 
 /** Top-level messages with day lines, author heads and a "New" line before the first message that
@@ -244,12 +429,15 @@ export function timelineRows(
 ): TimelineRow[] {
   const summaries = threadSummaries(messages, unseen, me, seenThreads, owner);
   const rows: TimelineRow[] = [];
+  const resolveDay = createDayKeyResolver();
   let previous: HomeMessage | undefined;
+  let prevDay: string | undefined;
   let marked = false;
-  for (const message of messages) {
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]!;
     if (threadOf(message)) continue;
-    const day = dayKey(message.createdAt);
-    const newDay = !previous || dayKey(previous.createdAt) !== day;
+    const day = resolveDay(message.createdAt);
+    const newDay = previous === undefined || prevDay !== day;
     if (newDay) rows.push({ kind: "day", key: `day-${day}`, at: message.createdAt });
     const fresh = !marked && isUnseen(message, unseen, me);
     if (fresh) {
@@ -259,11 +447,12 @@ export function timelineRows(
     const head =
       fresh ||
       newDay ||
-      previous?.author !== message.author ||
-      message.createdAt - (previous?.createdAt ?? 0) > GROUP_GAP_MS ||
-      summaries.has(previous?.id ?? "");
+      previous!.author !== message.author ||
+      message.createdAt - previous!.createdAt > GROUP_GAP_MS ||
+      summaries.has(previous!.id);
     rows.push({ kind: "message", key: message.id, message, head, thread: summaries.get(message.id) });
     previous = message;
+    prevDay = day;
   }
   return rows;
 }
@@ -273,10 +462,14 @@ export function threadMessages(
   messages: readonly HomeMessage[],
   root: string,
 ): { root?: HomeMessage; replies: HomeMessage[] } {
-  return {
-    root: messages.find((message) => message.id === root),
-    replies: messages.filter((message) => threadOf(message) === root),
-  };
+  let rootMessage: HomeMessage | undefined;
+  const replies: HomeMessage[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]!;
+    if (rootMessage === undefined && message.id === root) rootMessage = message;
+    if (threadOf(message) === root) replies.push(message);
+  }
+  return { root: rootMessage, replies };
 }
 
 /** Most indent levels the thread panel draws; a deeper reply keeps this indent and names its parent. */
@@ -306,10 +499,14 @@ export function threadTree(replies: readonly HomeMessage[], root: string): Threa
   const nodes: ThreadNode[] = [];
   const seen = new Set<string>();
   const walk = (id: string, depth: number) => {
-    for (const message of (children.get(id) ?? []).sort((a, b) => a.seq - b.seq)) {
+    const list = children.get(id);
+    if (!list) return;
+    if (list.length > 1) list.sort((a, b) => a.seq - b.seq);
+    const parent = id === root ? undefined : byId.get(id);
+    for (let i = 0; i < list.length; i += 1) {
+      const message = list[i]!;
       if (seen.has(message.id)) continue;
       seen.add(message.id);
-      const parent = id === root ? undefined : byId.get(id);
       nodes.push(parent ? { message, depth, parent } : { message, depth });
       walk(message.id, depth + 1);
     }
@@ -329,31 +526,100 @@ export function messageLink(conversation: string, message?: string, scheme = "cm
 /** The conversation and message a cmux link names (`cmux[-<tag>]://conversation/<id>[/message/<id>]`;
  * query and fragment ignored), the daemon's link grammar. Ids may also hold `-` (the page only opens
  * a conversation it already lists this way). */
+const CONVERSATION_LINK_RE = /^cmux(?:-[a-z0-9]+)*:\/\/conversation\/([\w-]+)(?:\/message\/([\w-]+))?\/?(?:[?#].*)?$/i;
+const HASH_LINK_RE = /^#\/(conversation\/[A-Za-z0-9_]+(?:\/message\/[A-Za-z0-9_]+)?)\/?$/;
+
 export function parseConversationLink(url: string): { conversation: string; message?: string } | undefined {
   if (url.length > 512) return undefined;
-  const match = /^cmux(?:-[a-z0-9]+)*:\/\/conversation\/([\w-]+)(?:\/message\/([\w-]+))?\/?(?:[?#].*)?$/i.exec(url);
+  const match = CONVERSATION_LINK_RE.exec(url);
   if (!match) return undefined;
   return match[2] ? { conversation: match[1]!, message: match[2] } : { conversation: match[1]! };
 }
 
 /** The link a page URL's hash carries (`#/conversation/<id>[/message/<id>]`), as a cmux link. */
 export function hashLink(hash: string): string | undefined {
-  const match = /^#\/(conversation\/[A-Za-z0-9_]+(?:\/message\/[A-Za-z0-9_]+)?)\/?$/.exec(hash);
+  const match = HASH_LINK_RE.exec(hash);
   return match ? `cmux://${match[1]}` : undefined;
 }
 
 /** Merges a page or event messages into an ascending window by seq; a newer copy replaces the old one.
  * Replies without a root get their thread's root (`withThreadRoots`). */
+function isStrictlyAscendingSeq(messages: readonly HomeMessage[]): boolean {
+  if (messages.length === 0) return true;
+  let prev = messages[0]!.seq;
+  if (!Number.isFinite(prev)) return false;
+  for (let i = 1; i < messages.length; i += 1) {
+    const seq = messages[i]!.seq;
+    if (!(seq > prev) || !Number.isFinite(seq)) return false;
+    prev = seq;
+  }
+  return true;
+}
+
 export function mergeMessages(
   window: readonly HomeMessage[],
   incoming: readonly HomeMessage[],
   limit: number,
 ): HomeMessage[] {
   if (incoming.length === 0) return window as HomeMessage[];
-  const bySeq = new Map<number, HomeMessage>();
-  for (const message of window) bySeq.set(message.seq, message);
-  for (const message of incoming) bySeq.set(message.seq, message);
-  const merged = withThreadRoots([...bySeq.values()].sort((a, b) => a.seq - b.seq));
+  let sorted: HomeMessage[];
+  if (isStrictlyAscendingSeq(window) && isStrictlyAscendingSeq(incoming)) {
+    if (window.length === 0 || incoming[0]!.seq > window[window.length - 1]!.seq) {
+      sorted = [...window, ...incoming];
+    } else if (incoming.length === 1) {
+      const msg = incoming[0]!;
+      let lo = 0;
+      let hi = window.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (window[mid]!.seq < msg.seq) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo < window.length && window[lo]!.seq === msg.seq) {
+        sorted = [...window];
+        sorted[lo] = msg;
+      } else {
+        sorted = [...window.slice(0, lo), msg, ...window.slice(lo)];
+      }
+    } else {
+      // Two-pointer O(W + I) merge of two strictly ascending arrays (incoming overwrites equal seq).
+      const mergedSeq: HomeMessage[] = [];
+      let wi = 0;
+      let ii = 0;
+      const wLen = window.length;
+      const iLen = incoming.length;
+      while (wi < wLen && ii < iLen) {
+        const w = window[wi]!;
+        const inc = incoming[ii]!;
+        if (w.seq < inc.seq) {
+          mergedSeq.push(w);
+          wi += 1;
+        } else if (inc.seq < w.seq) {
+          mergedSeq.push(inc);
+          ii += 1;
+        } else {
+          mergedSeq.push(inc);
+          wi += 1;
+          ii += 1;
+        }
+      }
+      while (wi < wLen) {
+        mergedSeq.push(window[wi]!);
+        wi += 1;
+      }
+      while (ii < iLen) {
+        mergedSeq.push(incoming[ii]!);
+        ii += 1;
+      }
+      sorted = mergedSeq;
+    }
+  } else {
+    const bySeq = new Map<number, HomeMessage>();
+    for (const message of window) bySeq.set(message.seq, message);
+    for (const message of incoming) bySeq.set(message.seq, message);
+    sorted = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  }
+  const merged = withThreadRoots(sorted);
   return merged.length > limit ? merged.slice(merged.length - limit) : merged;
 }
 
@@ -362,7 +628,20 @@ export function mergeMessages(
  * shows in that thread, not under the reply as a thread of its own (a top-level row with the reply
  * drawn again above it); one that answers a top-level message keeps `threadOf`'s rule. */
 export function withThreadRoots(messages: HomeMessage[]): HomeMessage[] {
-  const byId = new Map(messages.map((message) => [message.id, message]));
+  let hasReplyWithoutRoot = false;
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]!;
+    if (!message.threadRoot && message.replyTo) {
+      hasReplyWithoutRoot = true;
+      break;
+    }
+  }
+  if (!hasReplyWithoutRoot) return messages;
+  const byId = new Map<string, HomeMessage>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]!;
+    byId.set(message.id, message);
+  }
   // Each message's resolved thread, once per call (a long chain of replies is walked once).
   const known = new Map<string, string | undefined>();
   // The thread `message` is in: its root, else the thread of the message it answers, else that
@@ -407,7 +686,7 @@ export function lastEditable(
   messages: readonly HomeMessage[],
   me: string | undefined,
   /** Thread roots: the timeline shows them as thread rows, so they are edited in the sheet. */
-  roots: ReadonlySet<string> = new Set(),
+  roots: ReadonlySet<string> = EMPTY_STRING_SET,
 ): HomeMessage | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
@@ -420,43 +699,6 @@ export function lastEditable(
 /** The other participants (an @ mention's choices). */
 export function others(conversation: HomeConversation | undefined, me: string | undefined) {
   return conversation ? conversation.participants.filter((p) => p.id !== me) : [];
-}
-
-/** What the other member of a direct message is (Chief, Agent); nothing for a person or a channel.
- * The rail shows it only when the name does not already say it. */
-export function memberTag(
-  conversation: HomeConversation,
-  me: string | undefined,
-  channel: boolean,
-): "chief" | "agent" | undefined {
-  if (channel) return undefined;
-  const other = conversation.participants.find((p) => p.id !== me);
-  if (!other || other.kind !== "agent") return undefined;
-  return other.chief ? "chief" : "agent";
-}
-
-/** A muted disambiguator for conversations that share a name: the last activity, and the id's
- * end when even that is the same. Conversations with a unique name get none. */
-export function disambiguators(
-  conversations: Iterable<HomeConversation>,
-  me: string | undefined,
-  stamp: (at: number) => string,
-): Map<string, string> {
-  const byName = new Map<string, HomeConversation[]>();
-  for (const c of conversations) {
-    const key = conversationName(c, me).trim().toLowerCase();
-    byName.set(key, [...(byName.get(key) ?? []), c]);
-  }
-  const out = new Map<string, string>();
-  for (const group of byName.values()) {
-    if (group.length < 2) continue;
-    const stamps = group.map((c) => stamp(c.updatedAt));
-    group.forEach((c, index) => {
-      const same = stamps.filter((s) => s === stamps[index]).length > 1;
-      out.set(c.id, same ? `${stamps[index]} · ${c.id.slice(-4)}` : stamps[index]!);
-    });
-  }
-  return out;
 }
 
 /** The id prefix of a message I sent that the owner has not shown yet. */

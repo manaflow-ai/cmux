@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 
 /// The update surfaces the What's New design draws in React (cx-urd.61.2): the staged
 /// update's highlights in the card's hover popover, the "cmux Updated!" card after an update,
@@ -12,84 +13,10 @@ public enum SidebarUpdateSurfaceKind: String, Sendable {
     public var showsLastUpdate: Bool { self != .ready }
 }
 
-/// One React surface the App mounts in a sidebar host (a page view). The
-/// page reports its content height; the host sizes itself to it.
-@MainActor
-public protocol SidebarSurfaceIsland: AnyObject {
-    var view: NSView { get }
-    /// The content's height in points; 0 until the page has drawn.
-    var contentHeight: CGFloat { get }
-    /// The content's own width in points (the popover is as wide as its lines); 0 when the page
-    /// fills the width it is given.
-    var contentWidth: CGFloat { get }
-    /// The content height changed.
-    var onHeightChange: (() -> Void)? { get set }
-    /// The page ran one of its actions (the popover then closes).
-    var onAction: (() -> Void)? { get set }
-    /// The page's x: the host sends its card's dismiss intent (one path for every card's x).
-    var onDismiss: (() -> Void)? { get set }
-    /// The sidebar went away: the page cancels its subscriptions.
-    func close()
-    /// The room, in points, the Updated card's open hover preview needs above its slot's bottom
-    /// (the card and the preview's rows); 0 while the preview is closed.
-    var overlayHeight: CGFloat { get }
-    /// The height, in points, the Updated card's hover preview has once open; 0 from the moment it
-    /// starts to close. The host's glass behind the page runs the page's motion to it.
-    var previewHeight: CGFloat { get }
-    /// Points per CSS px of the page (its interface scale); 1 for a surface that is not zoomed.
-    var zoom: CGFloat { get }
-    /// Tells the page whether the pointer is on its view (the host's tracking area): WebKit sends a
-    /// page no pointer moves while another of the app's windows, a Chromium page's, has the key.
-    func setPointerInside(_ inside: Bool)
-    /// The person drags the Updated card (its page runs the drag): where it is held from its rest,
-    /// and where it settles once let go.
-    var onDrag: ((SidebarCardDrag) -> Void)? { get set }
-    /// Tells the page where the card rests and how far it may be dragged.
-    func setPlace(_ place: SidebarCardPlace)
-}
-
-extension SidebarSurfaceIsland {
-    public var contentWidth: CGFloat { 0 }
-    public var overlayHeight: CGFloat { 0 }
-    public var previewHeight: CGFloat { 0 }
-    public var zoom: CGFloat { 1 }
-    public func setPointerInside(_ inside: Bool) {}
-    public var onDrag: ((SidebarCardDrag) -> Void)? {
-        get { nil }
-        set {}
-    }
-    public func setPlace(_ place: SidebarCardPlace) {}
-}
-
-/// Where the sidebar's Updated card rests: at the bottom card slot (its first place), or at the top
-/// of the list, under the titlebar row (Leo 2026-11-07: "you can drag that up to the top").
-public enum SidebarCardAnchor: String, Sendable {
-    case top, bottom
-}
-
-/// One report of the Updated card's drag, in points: how far the page holds it from where it rests,
-/// and on its release, the anchor it settles at.
-public struct SidebarCardDrag: Equatable, Sendable {
-    public var offset: CGPoint
-    public var drop: SidebarCardAnchor?
-
-    public init(offset: CGPoint, drop: SidebarCardAnchor? = nil) {
-        self.offset = offset
-        self.drop = drop
-    }
-}
-
-/// Where the Updated card rests and the room, in points, from its top edge up to the farthest it may
-/// rest (`above`) and from its bottom edge down (`below`).
-public struct SidebarCardPlace: Equatable, Sendable {
-    public var anchor: SidebarCardAnchor
-    public var above: CGFloat
-    public var below: CGFloat
-
-    public init(anchor: SidebarCardAnchor, above: CGFloat, below: CGFloat) {
-        (self.anchor, self.above, self.below) = (anchor, above, below)
-    }
-}
+public typealias SidebarSurfaceIsland = CmuxNextDesign.SidebarSurfaceIsland
+public typealias SidebarCardAnchor = CmuxNextDesign.SidebarCardAnchor
+public typealias SidebarCardDrag = CmuxNextDesign.SidebarCardDrag
+public typealias SidebarCardPlace = CmuxNextDesign.SidebarCardPlace
 
 /// Makes the update surfaces (set by the App on each sidebar).
 @MainActor
@@ -144,10 +71,7 @@ final class SidebarPopoverIslandHost: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -181,7 +105,7 @@ final class SidebarIslandParking: NSView {
     override func accessibilityChildren() -> [Any]? { [] }
 }
 
-#if DEBUG
+#if DEBUG || CMUX_BENCH_HOOKS
 extension SidebarViewComponents {
     /// Proofs (`debug.update_surfaces`): opens the staged card's highlights
     /// popover as a hover would; whether it shows.
@@ -245,7 +169,10 @@ extension SidebarViewComponents {
          "updatedCard": String(updatedCardView.card != nil),
          "updatedPage": String(updatedCardView.island != nil),
          "updatedHeight": String(Double(updatedCardView.height)),
-         "updatedCloseShown": String(updatedCardView.closeShown)]
+         "updatedCloseShown": String(updatedCardView.closeShown),
+         // The native frost under the card's page (Leo 2026-11-27: "there's a glass back that shouldnt be there"):
+         // true while it shows, so a proof reads the glass as a value, not off a video.
+         "updatedGlass": String(!updatedCardView.glass.isHiddenOrHasHiddenAncestor)]
     }
 
     /// Proofs (`debug.update_surfaces`): the Updated card's x while the card shows.

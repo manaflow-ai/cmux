@@ -1,6 +1,7 @@
 // The gallery's stage and controls: a stage is an iframe of frame.html under the controls (in
 // window mode the real-size window, scaled down by one transform); the controls edit the URL
 // contract (env.ts). A developer tool: its own labels are English, like the native gallery's.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BACKGROUNDS,
@@ -13,6 +14,7 @@ import {
   NATIVE_WIDTHS,
   PSEUDO_LOCALES,
   SCALES,
+  SHELL_DEFAULT_BACKGROUND,
   TITLE_AREA_TONES,
   WIDTHS,
   widthPx,
@@ -115,11 +117,10 @@ export function useRoom(): [(node: HTMLElement | null) => void, { width: number;
       setRoom({ width: Math.floor(rect.width), height: Math.floor(innerHeight - Math.max(0, rect.top) - 44) });
     };
     measure();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
-    observer?.observe(node);
+    const stopResize = observeElementResize(node, measure);
     addEventListener("resize", measure);
     return () => {
-      observer?.disconnect();
+      stopResize();
       removeEventListener("resize", measure);
     };
   }, [node]);
@@ -385,12 +386,16 @@ export function Stage({
   );
 }
 
-/** The background axis (env.ts BACKGROUNDS): an opaque window, or a picture behind the glass. */
+/** The background axis (env.ts BACKGROUNDS): a picture behind the glass, or an opaque window. */
 const BACKGROUND_LABELS: Record<(typeof BACKGROUNDS)[number], string> = {
+  painting: "Background: painting (Monet)",
   none: "Background: none (opaque)",
   light: "Background: light picture",
   dark: "Background: dark picture",
   busy: "Background: busy picture",
+  "photo-light": "Background: light photo (snowy dunes)",
+  "photo-dark": "Background: dark photo (city at night)",
+  "photo-busy": "Background: busy photo (market stall)",
 };
 
 /** The title area tone axis (env.ts TITLE_AREA_TONES): the chrome in the content's colour, or a shade apart. */
@@ -462,7 +467,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
       />
       <Select
         className={selectClass}
-        value={env.background ?? "none"}
+        value={env.background ?? SHELL_DEFAULT_BACKGROUND}
         options={backgroundOptions}
         onChange={(value) => set("background", value as GalleryEnv["background"])}
         label="Background"
@@ -685,7 +690,11 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
             />
             Increase contrast
           </label>
-          <button type="button" className="gallery-more-reset" onClick={() => onChange(DEFAULT_ENV)}>
+          <button
+            type="button"
+            className="gallery-more-reset"
+            onClick={() => onChange({ ...DEFAULT_ENV, background: SHELL_DEFAULT_BACKGROUND })}
+          >
             Reset
           </button>
         </div>

@@ -22,6 +22,9 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 use zeroize::Zeroizing;
 
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+
 /// The secret store service every vault item uses.
 pub const SERVICE: &str = "cmux-vault";
 /// The code of a machine with no OS secret store.
@@ -123,7 +126,25 @@ pub fn probe_name() -> String {
 /// store, checked once per process: `false` without one, and on a Mac whose
 /// session has no writable login keychain (ssh to a headless Mac).
 pub fn os_usable() -> bool {
-    *USABLE.get_or_init(|| probe(&OsStore))
+    *USABLE.get_or_init(|| os_takes_a_write_without_ui() && probe(&OsStore))
+}
+
+/// The check before [`probe`] writes through `/usr/bin/security`, which may
+/// show a SecurityAgent panel: on a Mac, whether the default keychain exists,
+/// is unlocked and takes an item, asked in this process with user interaction
+/// off, so it fails fast and never draws a panel. With no default keychain
+/// (a user whose search list lost its login keychain) the probe's write put
+/// "A keychain cannot be found to store env/<home-id>/.probe-<pid>-0" on
+/// an unattended CI Mac (2026-12-16). Elsewhere: `true`.
+pub fn os_takes_a_write_without_ui() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::default_keychain_takes_a_write()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
 }
 
 static USABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -206,7 +227,7 @@ impl SecretStore for OsStore {
             return Err(UNAVAILABLE);
         }
         let cmd = put_command(Self::os(), name, value)?;
-        crate::cli::harness_secret::run_store(&cmd).map_err(|_| "vault.secret_store_write_failed")
+        crate::harness_secret::run_store(&cmd).map_err(|_| "vault.secret_store_write_failed")
     }
 
     fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
@@ -377,8 +398,8 @@ pub fn put_command(
     os: &str,
     name: &str,
     value: &str,
-) -> Result<crate::cli::harness_secret::StoreCommand, &'static str> {
-    crate::cli::harness_secret::store_item(
+) -> Result<crate::harness_secret::StoreCommand, &'static str> {
+    crate::harness_secret::store_item(
         os,
         SERVICE,
         &account(name),
@@ -401,64 +422,5 @@ pub use memory::MemoryStore;
 
 /// A store in memory, for tests: a test module, so its lock unwraps are test code.
 #[cfg(test)]
-pub mod memory {
-    use super::{SecretStore, UNAVAILABLE};
-    use zeroize::Zeroizing;
-
-    #[derive(Default)]
-    pub struct MemoryStore {
-        pub items: std::sync::Mutex<std::collections::BTreeMap<String, Zeroizing<String>>>,
-        pub unavailable: bool,
-        /// Deletes fail (a locked keychain).
-        pub fail_delete: std::sync::atomic::AtomicBool,
-        /// Reads fail.
-        pub fail_get: std::sync::atomic::AtomicBool,
-        /// Writes of this name fail.
-        pub fail_put: Option<String>,
-        /// Kind `memory`: stands for the daemon's memory store.
-        pub memory_mode: bool,
-        /// The OS store a memory-mode store cleans up (`os_leftovers`).
-        pub leftovers: Option<Box<MemoryStore>>,
-    }
-
-    impl SecretStore for MemoryStore {
-        fn kind(&self) -> &'static str {
-            if self.unavailable {
-                "unavailable"
-            } else if self.memory_mode {
-                "memory"
-            } else {
-                "test"
-            }
-        }
-        fn put(&self, name: &str, value: &str) -> Result<(), &'static str> {
-            if self.unavailable {
-                return Err(UNAVAILABLE);
-            }
-            if self.fail_put.as_deref() == Some(name) {
-                return Err("vault.secret_store_write_failed");
-            }
-            self.items.lock().unwrap().insert(name.to_owned(), Zeroizing::new(value.to_owned()));
-            Ok(())
-        }
-        fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
-            if self.fail_get.load(std::sync::atomic::Ordering::SeqCst) {
-                return Err("vault.secret_store_read_failed");
-            }
-            Ok(self.items.lock().unwrap().get(name).cloned())
-        }
-        fn delete(&self, name: &str) -> Result<(), &'static str> {
-            if self.unavailable {
-                return Err(UNAVAILABLE);
-            }
-            if self.fail_delete.load(std::sync::atomic::Ordering::SeqCst) {
-                return Err("vault.secret_store_delete_failed");
-            }
-            self.items.lock().unwrap().remove(name);
-            Ok(())
-        }
-        fn os_leftovers(&self) -> Option<&dyn SecretStore> {
-            self.leftovers.as_deref().map(|s| s as &dyn SecretStore)
-        }
-    }
-}
+#[path = "store_memory_tests.rs"]
+pub mod memory;

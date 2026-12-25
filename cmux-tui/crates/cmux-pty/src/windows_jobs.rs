@@ -11,11 +11,14 @@
 use std::ffi::c_void;
 use std::sync::Mutex;
 
+#[cfg(feature = "pty")]
 use portable_pty::{Child, ChildKiller, ExitStatus};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, TerminateJobObject,
-};
+#[cfg(feature = "pty")]
+use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::HANDLE;
+#[cfg(feature = "pty")]
+use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+use windows_sys::Win32::System::JobObjects::{IsProcessInJob, TerminateJobObject};
 
 /// The open job handles, as integers (a HANDLE is a pointer).
 static JOBS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -25,9 +28,11 @@ fn jobs() -> std::sync::MutexGuard<'static, Vec<usize>> {
 }
 
 /// One terminal's job; closed and forgotten when its child is dropped.
+#[cfg(feature = "pty")]
 #[derive(Debug)]
 struct Job(usize);
 
+#[cfg(feature = "pty")]
 impl Job {
     /// A new job with `process` in it, or None (the child then runs outside
     /// any job and the daemon reads nothing of it).
@@ -48,6 +53,7 @@ impl Job {
     }
 }
 
+#[cfg(feature = "pty")]
 impl Drop for Job {
     fn drop(&mut self) {
         jobs().retain(|job| *job != self.0);
@@ -81,12 +87,14 @@ pub fn terminate_every_job(exit_code: u32) -> usize {
 }
 
 /// A spawned child and its job.
+#[cfg(feature = "pty")]
 #[derive(Debug)]
 pub(crate) struct JobChild {
     child: Box<dyn Child + Send + Sync>,
     _job: Option<Job>,
 }
 
+#[cfg(feature = "pty")]
 impl JobChild {
     pub(crate) fn new(child: Box<dyn Child + Send + Sync>) -> Self {
         let job = child.as_raw_handle().and_then(|handle| Job::assign(handle as HANDLE));
@@ -94,6 +102,7 @@ impl JobChild {
     }
 }
 
+#[cfg(feature = "pty")]
 impl ChildKiller for JobChild {
     fn kill(&mut self) -> std::io::Result<()> {
         self.child.kill()
@@ -104,6 +113,7 @@ impl ChildKiller for JobChild {
     }
 }
 
+#[cfg(feature = "pty")]
 impl Child for JobChild {
     fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
         self.child.try_wait()

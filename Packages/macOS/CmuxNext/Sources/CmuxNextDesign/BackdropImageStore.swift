@@ -20,6 +20,18 @@ public final class BackdropImageStore {
     /// The app's store, with snapshots in the app's caches folder.
     public static let shared = BackdropImageStore(snapshots: defaultSnapshots, desktop: .live())
 
+    private var _shaders: BackdropShaderRenderer??
+    /// Draws the living wallpapers of every window this store serves (``BackdropShaderView``); nil
+    /// without Metal. Created lazily on first living-wallpaper use so launch skips Metal init when unused.
+    public var shaders: BackdropShaderRenderer? {
+        if let existing = _shaders { return existing }
+        let made = BackdropShaderRenderer()
+        _shaders = made
+        return made
+    }
+    /// Whether ``shaders`` has been initialized yet.
+    public var hasInitializedShaders: Bool { _shaders != nil }
+
     /// The longest side, in pixels, of a decoded backdrop: by default the largest screen's.
     public let maxPixelSize: Int
     /// Where snapshots of the decoded, textured images live; nil keeps none.
@@ -27,12 +39,30 @@ public final class BackdropImageStore {
     /// The desktop picture: the Desktop Wallpaper art reloads when it changes, and its color leans
     /// the glass tint (``WallpaperTint``). Inert until started.
     public let desktop: DesktopWallpaperWatch
+    /// The wallpaper light (`appearance.wallpaperLighting`): fed by ``desktop`` and by each decoded picture's field.
+    public let light = WallpaperLight()
+    /// The live wallpapers' programs, render queue and stills (``BackdropLiveView``), shared by every
+    /// window that draws from this store.
+    public nonisolated let livePrograms = LiveWallpaperPrograms()
     /// Texture passes run (tests).
     private(set) var renderCount = 0
 
+    /// Default cap on decoded backdrops kept in RAM simultaneously.
+    public nonisolated static let defaultMaxCachedImages = 16
+    /// Default pixel-byte ceiling on decoded backdrops kept in RAM simultaneously (256 MiB).
+    public nonisolated static let defaultMaxCachedBytes = 256 * 1024 * 1024
+
     /// Fetches the full image of art that does not ship in the app.
     private let downloads: BackdropArtDownloads
-    private var images: [Key: NSImage] = [:]
+    private let maxCachedImages: Int
+    private let maxCachedBytes: Int
+    private(set) var images: [Key: NSImage] = [:]
+    private var imageBytes: [Key: Int] = [:]
+    private(set) var totalImageBytes = 0
+    /// Least recently used cached backdrop keys first.
+    private var recentKeys: [Key] = []
+    /// The light field of each decoded image, read in its decode.
+    private var lightFields: [Key: WallpaperLightField] = [:]
     private var loads: [Key: Task<Decoded?, Never>] = [:]
     private var warming: [Task<Void, Never>] = []
     /// The desktop's ``DesktopWallpaperWatch/generation`` the cached Desktop Wallpaper shows.
@@ -42,9 +72,16 @@ public final class BackdropImageStore {
     /// however fast the desktop changes and however many windows ask.
     private var retiredDesktopLoads: Task<Void, Never>?
 
-    private struct Key: Hashable {
+    struct Key: Hashable {
         let id: String
         let texture: BackdropTexture
+        /// Drawn for the Desktop Wallpaper (each screen's picture, movie or frame, ``DesktopShown``):
+        /// its own entry, dropped when the desktop moves on, so a picture overwritten in place
+        /// decodes again, a rotation keeps no old pictures, and a window that picked the same file
+        /// itself keeps its copy.
+        var desktop = false
+
+        var isDesktop: Bool { desktop || id == BackdropSelection.desktopID }
     }
 
     /// A decoded bitmap handed from the decoding task to the main actor.
@@ -53,6 +90,8 @@ public final class BackdropImageStore {
         let image: CGImage
         /// Whether a texture pass ran (not read back from a snapshot).
         let rendered: Bool
+        /// Its light field (``WallpaperLightField``), read once here off the main actor.
+        let light: WallpaperLightField?
     }
 
     /// The longest side of a snapshot preview: enough under the window's tint for the frames
@@ -73,11 +112,15 @@ public final class BackdropImageStore {
     ///   - desktop: The desktop picture the Desktop Wallpaper art and the tint follow; by default
     ///     one that keeps no color between launches and stays inert until started.
     public init(maxPixelSize: Int? = nil, snapshots: URL? = nil, downloads: BackdropArtDownloads = .shared,
-                desktop: DesktopWallpaperWatch? = nil) {
+                desktop: DesktopWallpaperWatch? = nil, maxCachedImages: Int = defaultMaxCachedImages,
+                maxCachedBytes: Int = defaultMaxCachedBytes) {
         self.maxPixelSize = max(maxPixelSize ?? Self.screenPixelSize(), 64)
         self.snapshots = snapshots
         self.downloads = downloads
+        self.maxCachedImages = max(1, maxCachedImages)
+        self.maxCachedBytes = max(1, maxCachedBytes)
         self.desktop = desktop ?? .live(defaults: nil)
+        self.desktop.light = light
     }
 
     /// The longest side of the largest screen, in pixels.
@@ -88,8 +131,38 @@ public final class BackdropImageStore {
 
     /// The decoded image of `selection` (in light or `dark`, for one that follows the
     /// appearance), or nil until it has loaded.
-    func cached(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false) -> NSImage? {
-        images[Key(id: selection.variantID(dark: dark), texture: texture)]
+    /// - Parameter desktop: Whether it is drawn for the Desktop Wallpaper (its own entry).
+    func cached(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false, desktop: Bool = false) -> NSImage? {
+        let key = Key(id: selection.variantID(dark: dark), texture: texture, desktop: desktop)
+        guard let image = images[key] else { return nil }
+        touch(key)
+        return image
+    }
+
+    private func touch(_ key: Key) {
+        if let index = recentKeys.firstIndex(of: key) { recentKeys.remove(at: index) }
+        recentKeys.append(key)
+    }
+
+    private func store(_ image: NSImage, bytes: Int, light: WallpaperLightField?, for key: Key) {
+        if images[key] != nil { totalImageBytes -= imageBytes[key] ?? 0 }
+        images[key] = image
+        imageBytes[key] = bytes
+        totalImageBytes += bytes
+        lightFields[key] = light
+        touch(key)
+        while (images.count > maxCachedImages || totalImageBytes > maxCachedBytes) && images.count > 1,
+              let oldestIndex = recentKeys.firstIndex(where: { $0 != key }) {
+            let oldest = recentKeys.remove(at: oldestIndex)
+            images.removeValue(forKey: oldest)
+            lightFields.removeValue(forKey: oldest)
+            totalImageBytes -= imageBytes.removeValue(forKey: oldest) ?? 0
+        }
+    }
+
+    /// The light field of `image`, one this store decoded (nil for a preview, which has none).
+    func lightField(of image: NSImage) -> WallpaperLightField? {
+        images.first { $0.value === image }.flatMap { lightFields[$0.key] }
     }
 
     /// A small copy of an earlier launch's snapshot of `selection`, decoded now, for the frames
@@ -113,9 +186,14 @@ public final class BackdropImageStore {
     func forgetDesktopPicture(olderThan generation: Int) {
         guard generation > desktopGeneration else { return }
         desktopGeneration = generation
-        images = images.filter { $0.key.id != BackdropSelection.desktopID }
-        let retired = loads.filter { $0.key.id == BackdropSelection.desktopID }.map(\.value)
-        loads = loads.filter { $0.key.id != BackdropSelection.desktopID }
+        for key in images.keys where key.isDesktop {
+            images.removeValue(forKey: key)
+            lightFields.removeValue(forKey: key)
+            totalImageBytes -= imageBytes.removeValue(forKey: key) ?? 0
+        }
+        recentKeys.removeAll(where: \.isDesktop)
+        let retired = loads.filter { $0.key.isDesktop }.map(\.value)
+        loads = loads.filter { !$0.key.isDesktop }
         guard !retired.isEmpty else { return }
         let earlier = retiredDesktopLoads
         // task-owner: the chain of retired desktop decodes; it ends when they do (never cancelled)
@@ -123,6 +201,11 @@ public final class BackdropImageStore {
             await earlier?.value
             for load in retired { _ = await load.value }
         }
+    }
+
+    /// How many Desktop Wallpaper entries are decoded and decoding (tests).
+    func desktopEntries() -> (images: Int, loads: Int) {
+        (images.keys.filter(\.isDesktop).count, loads.keys.filter(\.isDesktop).count)
     }
 
     /// Starts loading `selection` so the first window that shows it finds it decoded.
@@ -141,22 +224,24 @@ public final class BackdropImageStore {
     }
 
     /// The decoded, textured image of `selection`, loading it off the main actor once.
-    func image(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false) async -> NSImage? {
+    /// - Parameter desktop: Whether it is drawn for the Desktop Wallpaper: its own entry, which
+    ///   goes when the desktop moves on (``forgetDesktopPicture(olderThan:)``).
+    func image(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false, desktop: Bool = false) async -> NSImage? {
         // Light and Dark loads the side the appearance shows, under that side's own key.
         let selection = selection.resolved(dark: dark)
-        let key = Key(id: selection.variantID(dark: dark), texture: texture)
-        if let image = images[key] { return image }
+        let key = Key(id: selection.variantID(dark: dark), texture: texture, desktop: desktop)
+        if let image = images[key] { touch(key); return image }
         if case .art(let art) = selection, art.imageURL == nil {
             // Not bundled and not downloaded yet: fetch it once, then decode as usual.
             guard await downloads.file(for: art) != nil else { return nil }
-            if let image = images[key] { return image }
+            if let image = images[key] { touch(key); return image }
         }
         // Every caller waits on the newest chain until none is newer (the desktop can move on
         // again while it waits); the first to resume starts the decode, the rest join it below.
-        while key.id == BackdropSelection.desktopID, loads[key] == nil, let retired = retiredDesktopLoads {
+        while key.isDesktop, loads[key] == nil, let retired = retiredDesktopLoads {
             await retired.value
             guard !Task.isCancelled else { return nil }
-            if let image = images[key] { return image }
+            if let image = images[key] { touch(key); return image }
             if retiredDesktopLoads == retired { retiredDesktopLoads = nil }
         }
         let load: Task<Decoded?, Never>
@@ -175,15 +260,15 @@ public final class BackdropImageStore {
         if loads[key] == load { loads[key] = nil }
         // The desktop moved on while this decoded: its picture is stale, so load the new one,
         // unless the caller gave up (a newer apply cancelled its art load).
-        if key.id == BackdropSelection.desktopID, generation != desktopGeneration {
+        if key.isDesktop, generation != desktopGeneration {
             guard !Task.isCancelled else { return nil }
-            return await image(selection, texture: texture, dark: dark)
+            return await image(selection, texture: texture, dark: dark, desktop: desktop)
         }
-        if let image = images[key] { return image }
+        if let image = images[key] { touch(key); return image }
         guard let decoded else { return nil }
         if decoded.rendered { renderCount += 1 }
         let image = NSImage(cgImage: decoded.image, size: NSSize(width: decoded.image.width, height: decoded.image.height))
-        images[key] = image
+        store(image, bytes: decoded.image.bytesPerRow * decoded.image.height, light: decoded.light, for: key)
         return image
     }
 
@@ -202,20 +287,22 @@ public final class BackdropImageStore {
     private nonisolated static func load(_ source: URL?, snapshot: URL?, maxPixelSize: Int,
                                          texture: BackdropTexture, dark: Bool, frame: Int? = nil) -> Decoded? {
         if let snapshot, let image = decode(snapshot, maxPixelSize: maxPixelSize) {
-            return Decoded(image: image, rendered: false)
+            return Decoded(image: image, rendered: false, light: WallpaperLightField.read(image))
         }
         guard let source, let image = decode(source, maxPixelSize: maxPixelSize, dark: dark, frame: frame) else { return nil }
         let textured = BackdropTextureRenderer(context: CIContext(options: [.cacheIntermediates: false]))
             .render(image, texture: texture)
         let result = textured ?? image
         if let snapshot { write(result, to: snapshot) }
-        return Decoded(image: result, rendered: textured != nil)
+        return Decoded(image: result, rendered: textured != nil, light: WallpaperLightField.read(result))
     }
 
     /// The file decoded now (not when it first draws), its longest side at most `maxPixelSize`;
     /// a video's first frame, and a dynamic HEIC's `frame` when it has one, else its frame for light
     /// or `dark` (``BackdropAppearance``).
     nonisolated static func decode(_ url: URL, maxPixelSize: Int, dark: Bool = false, frame pinned: Int? = nil) -> CGImage? {
+        // A living wallpaper's still is rendered the first time it is decoded.
+        BackdropShaderRenderer.preparePoster(at: url)
         if AppleWallpapers.isVideo(url.path) { return poster(url, maxPixelSize: maxPixelSize) }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [

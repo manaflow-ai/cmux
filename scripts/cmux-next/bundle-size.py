@@ -7,6 +7,8 @@
                            [--previous-dmg-bytes N] [--json OUT]
     bundle-size.py tree   APP [--dmg DMG] [--json OUT] [--top N]
     bundle-size.py breakdown APP [--dmg DMG] [--json OUT]
+    bundle-size.py files  APP [--json OUT]
+    bundle-size.py diff   OLD NEW [--top 20] [--json OUT] [--annotation]
 
 `breakdown` is the installed app by what it is made of (CEF, cmux-tui, the
 Swift app, other executables and frameworks, webviews, assets; every file in
@@ -14,6 +16,16 @@ one row, so they add up), then the symbols, unwind tables and identical copies
 inside them. It hashes and reads load commands only, so it takes seconds; the
 nightly's size step prints it and emits it as a `Bundle size breakdown`
 annotation (one line of JSON) that cmuxterm-hq's NOW reads.
+
+`files` writes every file's size, sorted by path (about 100 KB gzipped for a
+nightly's 8,000 files; stable to diff). `diff` compares two of them, each a
+`files` JSON (plain or .gz) or an app directory, and prints the top N growers
+and shrinkers by bytes, per file and per component; a file that is added or
+removed counts with its whole size. When both apps ship a symbol map for the
+app framework or terminal CLI, it also ranks code growth in that binary by
+Swift module and Rust crate. It is a report: it always exits 0. The
+nightly's size step runs it against the previous nightly's DMG and emits the
+top rows as a `Bundle size growers` annotation (--annotation, one line of JSON).
 
 `report` prints the bundle by component: bytes on disk (file sizes, symlinks
 not followed, so the CEF framework's top-level links count once) and, with
@@ -23,7 +35,7 @@ not followed, so the CEF framework's top-level links count once) and, with
 each component, each Mach-O binary split into code, unwind tables, symbols and
 signature, the bytes by kind (binaries, JS, CSS, HTML, fonts, images, wasm,
 localizations, licenses), identical files shipped more than once, and the
-largest files, and the app executable's code by language (Swift, Rust, C++,
+largest files, and the app's code by language (Swift, Rust, C++,
 Zig, C), read from the function map the app ships for in-app symbolication
 (Contents/Resources/cmux-symbols.bin, written by scripts/write-app-symbol-map.py).
 Its DMG column compresses every file on its own in 1 MiB LZMA
@@ -51,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import gzip
 import hashlib
 import json
 import lzma
@@ -80,20 +93,53 @@ DEFAULT_COMPONENT_ROOTS = (
 
 def walk_files(root: Path):
     """Yields (relative posix path, size) for every regular file under root."""
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort()
-        for name in sorted(filenames):
-            p = Path(dirpath) / name
-            if p.is_symlink() or not p.is_file():
+    def _walk(dirpath: str, rel_prefix: str):
+        dirs: list[tuple[str, str]] = []
+        files: list[tuple[str, os.DirEntry]] = []
+        try:
+            with os.scandir(dirpath) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            dirs.append((name, entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            files.append((name, entry))
+                    except OSError:
+                        pass
+        except OSError:
+            return
+        files.sort(key=lambda item: item[0])
+        for name, entry in files:
+            try:
+                size = entry.stat(follow_symlinks=False).st_size
+            except OSError:
                 continue
-            yield p.relative_to(root).as_posix(), p.stat().st_size
+            yield (f"{rel_prefix}{name}", size)
+        dirs.sort(key=lambda item: item[0])
+        for name, subpath in dirs:
+            yield from _walk(subpath, f"{rel_prefix}{name}/")
+
+    yield from _walk(os.fspath(root), "")
 
 
 def all_paths(root: Path):
     """Every file, directory and symlink under root, relative, posix."""
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        for name in dirnames + filenames:
-            yield (Path(dirpath) / name).relative_to(root).as_posix()
+    stack: list[tuple[str, str]] = [(os.fspath(root), "")]
+    while stack:
+        dirpath, rel_prefix = stack.pop()
+        try:
+            with os.scandir(dirpath) as it:
+                for entry in it:
+                    rel = f"{rel_prefix}{entry.name}"
+                    yield rel
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel}/"))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def component_of(rel: str, roots=DEFAULT_COMPONENT_ROOTS) -> str:
@@ -281,16 +327,114 @@ def dmg_estimate(path: str) -> int:
 
 
 def sha256_of(path: str) -> str:
-    h = hashlib.sha256()
     with open(path, "rb") as f:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
         while chunk := f.read(4 * MIB):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
+
+
+def _thin_macho_parts_from_header(buf: bytes, slice_size: int) -> dict[str, int] | None:
+    if len(buf) < 32:
+        return None
+    magic = struct.unpack_from("<I", buf, 0)[0]
+    if magic != 0xFEEDFACF:
+        return None
+    ncmds = struct.unpack_from("<I", buf, 16)[0]
+    parts = {"code and data": 0, "unwind tables": 0, "symbols": 0, "export trie": 0, "code signature": 0}
+    off = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack("<II", buf[off:off + 8])
+        if cmd == 0x19:  # LC_SEGMENT_64
+            seg = buf[off + 8: off + 24].rstrip(b"\0").decode(errors="replace")
+            nsects = struct.unpack("<I", buf[off + 64: off + 68])[0]
+            so = off + 72
+            for _s in range(nsects):
+                sect = buf[so: so + 16].rstrip(b"\0").decode(errors="replace")
+                ssize = struct.unpack("<Q", buf[so + 40: so + 48])[0]
+                stype = struct.unpack("<I", buf[so + 64: so + 68])[0] & 0xFF
+                if stype not in (0x1, 0xC, 0x12):  # zerofill takes no file bytes
+                    key = ("unwind tables" if sect in UNWIND_SECTIONS
+                           else "debug info" if seg == "__DWARF" else "code and data")
+                    parts[key] = parts.get(key, 0) + ssize
+                so += 80
+        elif cmd == 0x2:  # LC_SYMTAB
+            _so, nsyms, _st, strsize = struct.unpack("<IIII", buf[off + 8: off + 24])
+            parts["symbols"] += nsyms * 16 + strsize
+        elif cmd == 0x80000033:  # LC_DYLD_EXPORTS_TRIE: dataoff, datasize
+            parts["export trie"] += struct.unpack("<I", buf[off + 12: off + 16])[0]
+        elif cmd in (0x22, 0x80000022):  # LC_DYLD_INFO(_ONLY): its last pair is export_off, export_size
+            parts["export trie"] += struct.unpack("<I", buf[off + 44: off + 48])[0]
+        elif cmd == 0x1D:  # LC_CODE_SIGNATURE
+            parts["code signature"] += struct.unpack("<I", buf[off + 12: off + 16])[0]
+        off += size
+    parts["headers, link edit and padding"] = max(0, slice_size - sum(parts.values()))
+    return parts
+
+
+def macho_parts_file(path: str, total_size: int | None = None) -> dict[str, int] | None:
+    """Like macho_parts(), reading only Mach-O headers and load commands from disk (0 heap copy of code/data)."""
+    with open(path, "rb") as fh:
+        if total_size is None:
+            fh.seek(0, os.SEEK_END)
+            total_size = fh.tell()
+            fh.seek(0)
+        if total_size < 32:
+            return None
+        head = fh.read(32)
+        if len(head) < 32:
+            return None
+        magic_be = struct.unpack_from(">I", head, 0)[0]
+        if magic_be in (0xCAFEBABE, 0xCAFEBABF):
+            wide = magic_be == 0xCAFEBABF
+            n = struct.unpack_from(">I", head, 4)[0]
+            entry = 32 if wide else 20
+            if n == 0 or n > 16 or 8 + n * entry > total_size:
+                return None
+            fh.seek(8)
+            table = fh.read(n * entry)
+            if len(table) < n * entry:
+                return None
+            parts: dict[str, int] = {}
+            for i in range(n):
+                e = table[entry * i: entry * (i + 1)]
+                off, size = struct.unpack(">QQ", e[8:24]) if wide else struct.unpack(">II", e[8:16])
+                if off >= total_size:
+                    continue
+                slice_len = min(size, total_size - off)
+                if slice_len < 32:
+                    continue
+                fh.seek(off)
+                shdr = fh.read(32)
+                if len(shdr) < 32 or struct.unpack_from("<I", shdr, 0)[0] != 0xFEEDFACF:
+                    continue
+                ncmds = struct.unpack_from("<I", shdr, 16)[0]
+                sizeofcmds = struct.unpack_from("<I", shdr, 20)[0]
+                cmd_read = min(sizeofcmds if (sizeofcmds or ncmds == 0) else slice_len - 32, slice_len - 32)
+                sbuf = shdr + fh.read(cmd_read)
+                for k, v in (_thin_macho_parts_from_header(sbuf, slice_len) or {}).items():
+                    parts[k] = parts.get(k, 0) + v
+            if not parts:
+                return None
+            rest = "headers, link edit and padding"
+            parts[rest] = parts.get(rest, 0) + max(0, total_size - sum(parts.values()))
+            return parts
+        if struct.unpack_from("<I", head, 0)[0] != 0xFEEDFACF:
+            return None
+        ncmds = struct.unpack_from("<I", head, 16)[0]
+        sizeofcmds = struct.unpack_from("<I", head, 20)[0]
+        cmd_read = min(sizeofcmds if (sizeofcmds or ncmds == 0) else total_size - 32, total_size - 32)
+        buf = head + fh.read(cmd_read)
+        return _thin_macho_parts_from_header(buf, total_size)
 
 
 def macho_parts(data: bytes) -> dict[str, int] | None:
-    """A Mach-O file's bytes split into code, unwind, symbols, signature and the rest;
-    None when it is not a 64-bit Mach-O (thin or fat)."""
+    """A Mach-O file's bytes split into code, unwind, symbols, export trie, signature and the rest;
+    None when it is not a 64-bit Mach-O (thin or fat). The export trie is the names an executable
+    exports to dlsym and to images loaded into it: no strip removes it, only a link flag
+    (-no_exported_symbols, or an exported-symbols list)."""
     if len(data) < 32:
         return None
     magic = struct.unpack(">I", data[:4])[0]
@@ -315,7 +459,7 @@ def macho_parts(data: bytes) -> dict[str, int] | None:
     if magic != 0xFEEDFACF:
         return None
     ncmds = struct.unpack("<I", data[16:20])[0]
-    parts = {"code and data": 0, "unwind tables": 0, "symbols": 0, "code signature": 0}
+    parts = {"code and data": 0, "unwind tables": 0, "symbols": 0, "export trie": 0, "code signature": 0}
     off = 32
     for _ in range(ncmds):
         cmd, size = struct.unpack("<II", data[off:off + 8])
@@ -335,6 +479,10 @@ def macho_parts(data: bytes) -> dict[str, int] | None:
         elif cmd == 0x2:  # LC_SYMTAB
             _so, nsyms, _st, strsize = struct.unpack("<IIII", data[off + 8: off + 24])
             parts["symbols"] += nsyms * 16 + strsize
+        elif cmd == 0x80000033:  # LC_DYLD_EXPORTS_TRIE: dataoff, datasize
+            parts["export trie"] += struct.unpack("<I", data[off + 12: off + 16])[0]
+        elif cmd in (0x22, 0x80000022):  # LC_DYLD_INFO(_ONLY): its last pair is export_off, export_size
+            parts["export trie"] += struct.unpack("<I", data[off + 44: off + 48])[0]
         elif cmd == 0x1D:  # LC_CODE_SIGNATURE
             parts["code signature"] += struct.unpack("<I", data[off + 12: off + 16])[0]
         off += size
@@ -368,23 +516,24 @@ def file_facts(job: tuple[str, str]) -> dict:
     path = os.path.join(root, rel)
     with open(path, "rb") as f:
         head = f.read(4)
-    facts = {"rel": rel, "bytes": os.path.getsize(path), "dmg": dmg_estimate(path), "sha256": sha256_of(path)}
+    size = os.path.getsize(path)
+    facts = {"rel": rel, "bytes": size, "dmg": dmg_estimate(path), "sha256": sha256_of(path)}
     if head in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
-        with open(path, "rb") as f:
-            try:
-                facts["macho"] = macho_parts(f.read())
-            except struct.error:  # truncated load commands: counted as a plain file
-                facts["macho"] = None
+        try:
+            facts["macho"] = macho_parts_file(path, size)
+        except struct.error:  # truncated load commands: counted as a plain file
+            facts["macho"] = None
     return facts
 
 
 SYMBOL_MAP = "Contents/Resources/cmux-symbols.bin"
+TERMINAL_SYMBOL_MAP = "Contents/Resources/cmux-tui-symbols.bin"
 # Unmangled names that are not C: Ghostty's C API is Zig, the app's Rust crates export C-ABI
 # entry points, and Swift emits a few helpers without its mangling.
 ZIG_PREFIXES = ("ghostty_",)
 RUST_PREFIXES = ("cmux_", "uniffi_", "ffi_", "rust_")
 SWIFT_PREFIXES = ("objectdestroy", "__swift_", "swift_")
-RUST_LEGACY = re.compile(r"17h[0-9a-f]{16}E$")
+RUST_LEGACY = re.compile(r"17h[0-9a-f]{16}E(?:\.[A-Za-z0-9_]+)*$")
 
 
 def symbol_language(name: str) -> str:
@@ -406,18 +555,29 @@ def symbol_language(name: str) -> str:
     return "C and other"
 
 
-def code_by_language(data: bytes) -> dict[str, int] | None:
-    """__TEXT,__text bytes by language from a cmux-symbols.bin (its first slice), or None.
+def expand_names(block: bytes, count: int) -> list[bytes]:
+    """The names of a CMXSYM2 block; a legacy Rust hash reads back as 16 zeros."""
+    shared, rests = block[:count], block[count:].split(b"\0")
+    names, previous = [], b""
+    for n, rest in zip(shared, rests):
+        previous = previous[:n] + rest
+        names.append(previous[:-1] + b"17h0000000000000000E" if previous[-1:] == b"\x01" else previous)
+    return names
+
+
+def symbol_map_functions(data: bytes) -> list[tuple[str, int]] | None:
+    """(name, __TEXT,__text bytes) per function of a cmux-symbols.bin (its first slice), or None.
 
     The map names every function the linker kept a symbol for. A function with none (a static
     Zig or C function) counts toward the named one before it, so the Zig and C rows are close,
     not exact; Swift and Rust keep their names.
     """
-    if data[:8] != b"CMXSYM1\0" or len(data) < 32:
+    if data[:8] not in (b"CMXSYM1\0", b"CMXSYM2\0", b"CMXSYM3\0") or len(data) < 32:
         return None
     try:
         size, = struct.unpack_from("<I", data, 28)
-        payload = zlib.decompress(data[32:32 + size], -15)
+        raw_payload = data[32:32 + size]
+        payload = lzma.decompress(raw_payload) if data[:8] == b"CMXSYM3\0" else zlib.decompress(raw_payload, -15)
         count, = struct.unpack_from("<I", payload, 0)
         at, offsets, current = 4, [], 0
         for _ in range(count):
@@ -431,16 +591,82 @@ def code_by_language(data: bytes) -> dict[str, int] | None:
                     break
             current += value
             offsets.append(current)
-    except (struct.error, zlib.error, IndexError):
+    except (struct.error, zlib.error, lzma.LZMAError, IndexError):
         return None
-    names = payload[at:].split(b"\0")
+    names = expand_names(payload[at:], count) if data[:8] in (b"CMXSYM2\0", b"CMXSYM3\0") else payload[at:].split(b"\0")
     if len(names) < count:
         return None
+    return [(names[i].decode("latin-1"), offsets[i + 1] - offsets[i]) for i in range(count - 1)]
+
+
+def code_by_language(data: bytes) -> dict[str, int] | None:
+    """__TEXT,__text bytes by language from a cmux-symbols.bin, or None (see symbol_map_functions)."""
+    functions = symbol_map_functions(data)
+    if functions is None:
+        return None
     out: dict[str, int] = {}
-    for i in range(count - 1):
-        language = symbol_language(names[i].decode("latin-1"))
-        out[language] = out.get(language, 0) + offsets[i + 1] - offsets[i]
+    for name, size in functions:
+        language = symbol_language(name)
+        out[language] = out.get(language, 0) + size
     return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+SWIFT_MODULE = re.compile(r"_?\$[sS](\d+)")
+RUST_LEGACY_CRATE = re.compile(r"_ZN(\d+)")
+# Rust v0: the crate root is `C`, an optional `s<base62>_` disambiguator, then `<len>[_]<ident>`.
+RUST_V0_CRATE = re.compile(r"C(?:s[0-9A-Za-z]*_)?(\d+)")
+
+
+def code_module(name: str) -> str:
+    """The Swift module or Rust crate a symbol map name belongs to, else its language.
+
+    Swift code with no leading module, Rust paths starting with a qualified type, and Rust's
+    unmangled C ABI exports each have their own row."""
+    language = symbol_language(name)
+    if language == "Swift":
+        m = SWIFT_MODULE.match(name)
+        if m:
+            start, n = m.end(), int(m.group(1))
+            return f"Swift {name[start:start + n]}"
+        return "Swift (generic and standard library)"
+    if language == "Rust":
+        if not name.startswith(("_ZN", "_R")):
+            return "Rust (C ABI exports)"
+        m = RUST_LEGACY_CRATE.match(name) if name.startswith("_ZN") else RUST_V0_CRATE.search(name)
+        if m:
+            start, n = m.end(), int(m.group(1))
+            if name.startswith("_R") and name[start:start + 1] == "_":
+                start += 1
+            crate = name[start:start + n]
+            if len(crate) == n and crate.isidentifier():
+                return f"Rust {crate}"
+        return "Rust (qualified symbols)"
+    return language
+
+
+def code_by_module(data: bytes) -> dict[str, int] | None:
+    """__TEXT,__text bytes by Swift module and Rust crate (code_module) from a cmux-symbols.bin, or None."""
+    functions = symbol_map_functions(data)
+    if functions is None:
+        return None
+    out: dict[str, int] = {}
+    for name, size in functions:
+        key = code_module(name)
+        out[key] = out.get(key, 0) + size
+    return dict(sorted(out.items()))
+
+
+# cmux NEXT's code is this framework behind a stub executable (Packages/macOS/CmuxNext/Package.swift,
+# CMUX-629); a live code build links it into the executable instead.
+APP_CODE_FRAMEWORK = "Contents/Frameworks/CmuxNextApp.framework"
+APP_CODE_BINARY = f"{APP_CODE_FRAMEWORK}/Versions/A/CmuxNextApp"
+
+
+def app_code_binary(app: Path) -> str:
+    """The binary that holds the app's code, which cmux-symbols.bin maps: the CmuxNextApp
+    framework's, or the executable when the framework is absent (a static build)."""
+    p = app / APP_CODE_BINARY
+    return APP_CODE_BINARY if p.is_file() and not p.is_symlink() else app_executable(app)
 
 
 def app_executable(app: Path) -> str:
@@ -520,7 +746,7 @@ def tree(app: Path, dmg: Path | None, top: int, jobs: int | None = None) -> dict
     symbol_map = app / SYMBOL_MAP
     languages = code_by_language(symbol_map.read_bytes()) if symbol_map.is_file() else None
     if languages:
-        out["code_by_language"] = {"binary": app_executable(app), "source": SYMBOL_MAP, "bytes": languages}
+        out["code_by_language"] = {"binary": app_code_binary(app), "source": SYMBOL_MAP, "bytes": languages}
     if dmg is not None:
         out["dmg"] = dmg.name
         out["dmg_bytes"] = dmg.stat().st_size
@@ -541,11 +767,13 @@ def print_tree(t: dict, top: int) -> None:
     print("\n| Kind | On disk (MB) | In DMG (MB) |\n|---|---:|---:|")
     for r in t["kinds"]:
         print(f"| {r['kind']} | {mb(r['bytes'])} | {mb(r['dmg_bytes'])} |")
-    print("\n| Binary | On disk (MB) | In DMG (MB) | Code+data | Unwind | Symbols | Signature |\n|---|---:|---:|---:|---:|---:|---:|")
+    print("\n| Binary | On disk (MB) | In DMG (MB) | Code+data | Unwind | Symbols | Exports | Signature |"
+          "\n|---|---:|---:|---:|---:|---:|---:|---:|")
     for b in t["binaries"][:top]:
         p = b["parts"]
         print(f"| `{b['path']}` | {mb(b['bytes'])} | {mb(b['dmg_bytes'])} | {mb(p.get('code and data', 0))} | "
-              f"{mb(p.get('unwind tables', 0))} | {mb(p.get('symbols', 0))} | {mb(p.get('code signature', 0))} |")
+              f"{mb(p.get('unwind tables', 0))} | {mb(p.get('symbols', 0))} | {mb(p.get('export trie', 0))} | "
+              f"{mb(p.get('code signature', 0))} |")
     lang = t.get("code_by_language")
     if lang:
         total = sum(lang["bytes"].values()) or 1
@@ -564,11 +792,12 @@ def print_tree(t: dict, top: int) -> None:
 # lands in exactly one category, so the rows add up to the app; the cross-cutting rows (symbols, unwind
 # tables, identical copies) are parts of those files, shown again on their own.
 CEF_FRAMEWORK = "Contents/Frameworks/Chromium Embedded Framework.framework"
-WEBVIEW_ROOTS = ("Contents/Resources/markdown-viewer", "Contents/Resources/code-mode")
+WEBVIEW_ROOTS = ("Contents/Resources/markdown-viewer", "Contents/Resources/code-mode",
+                 "Contents/Resources/code-mode.tar.xz")
 CATEGORIES = (
     ("cef", "CEF (Chromium framework and its helper apps)"),
     ("cmux_tui", "cmux-tui (Resources/bin/cmux: cmux, acpmux, cmux-tui)"),
-    ("swift_app", "Swift app (Contents/MacOS, Rust FFI linked in)"),
+    ("swift_app", "Swift app (Contents/MacOS and CmuxNextApp.framework, Rust FFI linked in)"),
     ("other_executables", "Other executables (Rust helpers, Computer Use, remote browser host, ghostty)"),
     ("other_frameworks", "Other frameworks (WebRTC, Sentry, ...)"),
     ("webviews", "Webviews (React pages, agent pane, markdown viewer)"),
@@ -580,9 +809,10 @@ def category_of(rel: str, is_macho: bool) -> str:
     if rel.startswith(CEF_FRAMEWORK + "/") or (rel.startswith("Contents/Frameworks/")
                                               and (" Helper" in rel.split("/")[2] or "cef" in rel.split("/")[2].lower())):
         return "cef"
-    if rel == "Contents/Resources/bin/cmux":
+    # Its function names, which the release strip moves out of it (strip-release-bundle.sh).
+    if rel in ("Contents/Resources/bin/cmux", "Contents/Resources/cmux-tui-symbols.bin"):
         return "cmux_tui"
-    if rel.startswith("Contents/MacOS/"):
+    if rel.startswith(("Contents/MacOS/", APP_CODE_FRAMEWORK + "/")):
         return "swift_app"
     if is_macho and rel.startswith(("Contents/Resources/", "Contents/Helpers/", "Contents/Library/",
                                     "Contents/PlugIns/", "Contents/XPCServices/")):
@@ -601,15 +831,15 @@ def breakdown_facts(job: tuple[str, str]) -> dict:
     """A file's size, hash and Mach-O parts, without the DMG estimate (runs in a worker)."""
     root, rel = job
     path = os.path.join(root, rel)
-    facts = {"rel": rel, "bytes": os.path.getsize(path), "sha256": sha256_of(path)}
+    size = os.path.getsize(path)
+    facts = {"rel": rel, "bytes": size, "sha256": sha256_of(path)}
     with open(path, "rb") as f:
         head = f.read(4)
     if head in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
-        with open(path, "rb") as f:
-            try:
-                facts["macho"] = macho_parts(f.read())
-            except struct.error:
-                facts["macho"] = None
+        try:
+            facts["macho"] = macho_parts_file(path, size)
+        except struct.error:
+            facts["macho"] = None
     return facts
 
 
@@ -684,6 +914,143 @@ def breakdown_lines(b: dict) -> list[str]:
     return lines
 
 
+FILES_SCHEMA = 1
+
+
+def files_manifest(app: Path) -> dict:
+    """Every file's size by relative path: small, sorted, stable to diff."""
+    m = measure(app)
+    out = {"schema": FILES_SCHEMA, "kind": "bundle-files", "app": app.name, "app_bytes": m["app_bytes"],
+           "files": dict(sorted(m["files"].items()))}
+    for key, relative_path in (("code_modules", SYMBOL_MAP), ("terminal_code_modules", TERMINAL_SYMBOL_MAP)):
+        symbol_map = app / relative_path
+        modules = code_by_module(symbol_map.read_bytes()) if symbol_map.is_file() else None
+        if modules:
+            out[key] = modules
+    return out
+
+
+def load_manifest(path: Path) -> dict:
+    """A `files` JSON (plain or gzipped) or an app directory, as a files manifest."""
+    if path.is_dir():
+        return files_manifest(path)
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    m = json.loads(raw)
+    if not isinstance(m, dict) or not isinstance(m.get("files"), dict):
+        raise SystemExit(f"bundle-size: {path} is not a `files` JSON (no \"files\" table); make one with `files APP --json OUT`")
+    return m
+
+
+# The web bundles' content hash (esbuild: `chunk-T4FL3HZ4.js`) renames a file on every change, so a
+# chunk that moved would be a removed row and an added row. Files that differ only in it are one row.
+CONTENT_HASH = re.compile(r"-[A-Z0-9]{8}(?=\.[A-Za-z0-9.]+$)")
+
+
+def diff_key(rel: str) -> str:
+    return CONTENT_HASH.sub("-*", rel)
+
+
+def diff_manifests(old: dict, new: dict, top: int = 20) -> dict:
+    """Growers and shrinkers by bytes, per file and per component. Added and removed files count
+    whole; an unchanged file is not a row. Files that differ only in a content hash are one row."""
+    of, nf = old["files"], new["files"]
+    groups: dict[str, list] = {}
+    for i, table in enumerate((of, nf)):
+        for rel, size in table.items():
+            g = groups.setdefault(diff_key(rel), [None, None, 0, 0])
+            g[i] = (g[i] or 0) + size
+            g[2 + i] += 1
+    rows = []
+    for key in sorted(groups):
+        a, b, na, nb = groups[key]
+        if a == b:
+            continue
+        row = {"path": key, "old": a or 0, "new": b or 0, "delta": (b or 0) - (a or 0),
+               "status": "added" if a is None else "removed" if b is None else "changed"}
+        if max(na, nb) > 1:
+            row["files"] = f"{na} to {nb} files"
+        rows.append(row)
+    comps: dict[str, list[int]] = {}
+    for table, i in ((of, 0), (nf, 1)):
+        for rel, size in table.items():
+            comps.setdefault(component_of(rel), [0, 0])[i] += size
+    crows = [{"component": c, "old": v[0], "new": v[1], "delta": v[1] - v[0]}
+             for c, v in sorted(comps.items()) if v[0] != v[1]]
+
+    def grow(rs):
+        return sorted((r for r in rs if r["delta"] > 0), key=lambda r: (-r["delta"], r.get("path") or r.get("component") or r["module"]))[:top]
+
+    def shrink(rs):
+        return sorted((r for r in rs if r["delta"] < 0), key=lambda r: (r["delta"], r.get("path") or r.get("component") or r["module"]))[:top]
+
+    # Compare each binary only when both builds ship its symbol map.
+    mrows = []
+    has_code_modules = False
+    for key, prefix in (("code_modules", ""), ("terminal_code_modules", "Terminal CLI / ")):
+        old_modules, new_modules = old.get(key), new.get(key)
+        if not (isinstance(old_modules, dict) and old_modules and isinstance(new_modules, dict) and new_modules):
+            continue
+        has_code_modules = True
+        for module in set(old_modules) | set(new_modules):
+            old_size, new_size = old_modules.get(module, 0), new_modules.get(module, 0)
+            if old_size != new_size:
+                mrows.append({"module": prefix + module, "old": old_size, "new": new_size, "delta": new_size - old_size})
+    old_total = sum(of.values())
+    new_total = sum(nf.values())
+    return {"old_app": old.get("app"), "new_app": new.get("app"), "old_bytes": old_total, "new_bytes": new_total,
+            "delta": new_total - old_total, "files_changed": len(rows),
+            "grew_bytes": sum(r["delta"] for r in rows if r["delta"] > 0),
+            "shrank_bytes": -sum(r["delta"] for r in rows if r["delta"] < 0),
+            "growers": grow(rows), "shrinkers": shrink(rows),
+            "component_growers": grow(crows), "component_shrinkers": shrink(crows),
+            "has_code_modules": has_code_modules, "module_growers": grow(mrows), "module_shrinkers": shrink(mrows)}
+
+
+def diff_lines(d: dict, top: int = 20) -> list[str]:
+    def mb(n: int) -> str:
+        return f"{n / 1e6:+.2f} MB" if n else "0"
+
+    def table(title: str, rows: list[dict], key: str) -> list[str]:
+        if not rows:
+            return []
+        out = ["", f"**{title}**", "", f"| {key.capitalize()} | Old MB | New MB | Change |", "| --- | ---: | ---: | ---: |"]
+        for r in rows[:top]:
+            tag = " (" + ", ".join(x for x in (r["status"] if r.get("status") in ("added", "removed") else "", r.get("files", "")) if x) + ")"
+            tag = "" if tag == " ()" else tag
+            out.append(f"| `{r[key]}`{tag} | {r['old'] / 1e6:.2f} | {r['new'] / 1e6:.2f} | {mb(r['delta'])} |")
+        return out
+
+    lines = [f"App {d['old_bytes'] / 1e6:.1f} MB to {d['new_bytes'] / 1e6:.1f} MB ({mb(d['delta'])}); "
+             f"{d['files_changed']} files changed, {d['grew_bytes'] / 1e6:.2f} MB grew, {d['shrank_bytes'] / 1e6:.2f} MB shrank."]
+    lines += table(f"Top {top} growers, per file", d["growers"], "path")
+    lines += table(f"Top {top} shrinkers, per file", d["shrinkers"], "path")
+    lines += table("Growers, per component", d["component_growers"], "component")
+    lines += table("Shrinkers, per component", d["component_shrinkers"], "component")
+    lines += table("Code growers, per Swift module and Rust crate", d.get("module_growers", []), "module")
+    lines += table("Code shrinkers, per Swift module and Rust crate", d.get("module_shrinkers", []), "module")
+    if not d["growers"] and not d["shrinkers"]:
+        lines.append("No file changed size.")
+    return lines
+
+
+def diff_annotation(d: dict, top: int = 20) -> str:
+    """One line of JSON for a check-run annotation (GitHub keeps ~64 KB; this stays near 4 KB):
+    [path, delta bytes] pairs. NOW reads `growers` and `shrinkers`."""
+    def pairs(rows, key):
+        return [[r[key][-120:], r["delta"]] for r in rows[:top]]
+
+    keep = {"schema": 1, "old_bytes": d["old_bytes"], "new_bytes": d["new_bytes"], "delta": d["delta"],
+            "files_changed": d["files_changed"], "growers": pairs(d["growers"], "path"),
+            "shrinkers": pairs(d["shrinkers"], "path"),
+            "component_growers": pairs(d["component_growers"], "component")[:5],
+            "component_shrinkers": pairs(d["component_shrinkers"], "component")[:5],
+            "module_growers": pairs(d.get("module_growers", []), "module")[:10],
+            "module_shrinkers": pairs(d.get("module_shrinkers", []), "module")[:5]}
+    return json.dumps(keep, separators=(",", ":")).replace("%", "%25")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -715,7 +1082,30 @@ def main(argv: list[str]) -> int:
     b.add_argument("--dmg", type=Path)
     b.add_argument("--json", type=Path)
     b.add_argument("--jobs", type=int)
+    f = sub.add_parser("files")
+    f.add_argument("app", type=Path)
+    f.add_argument("--json", type=Path, help="write the manifest here (gzipped when it ends in .gz)")
+    d = sub.add_parser("diff")
+    d.add_argument("old", type=Path)
+    d.add_argument("new", type=Path)
+    d.add_argument("--top", type=int, default=20)
+    d.add_argument("--json", type=Path)
+    d.add_argument("--annotation", action="store_true", help="print the one-line annotation JSON instead of tables")
     a = ap.parse_args(argv)
+    if a.cmd == "files":
+        out = files_manifest(a.app)
+        text = json.dumps(out, separators=(",", ":")) + "\n"
+        if a.json:
+            # mtime=0: the same files give the same bytes.
+            a.json.write_bytes(gzip.compress(text.encode(), 9, mtime=0) if a.json.suffix == ".gz" else text.encode())
+        print(f"{out['app']}: {len(out['files'])} files, {out['app_bytes']} bytes")
+        return 0
+    if a.cmd == "diff":
+        out = diff_manifests(load_manifest(a.old), load_manifest(a.new), a.top)
+        print(diff_annotation(out, a.top) if a.annotation else "\n".join(diff_lines(out, a.top)))
+        if a.json:
+            a.json.write_text(json.dumps(out, indent=2) + "\n")
+        return 0
     if a.cmd == "breakdown":
         out = breakdown(a.app, a.dmg, a.jobs)
         print("\n".join(breakdown_lines(out)))

@@ -119,14 +119,33 @@ export const WORK_CODES = new RegExp(
     three area words as a label, longer than LABEL takes (release-notes.py CMUX_AREA). */
 const CMUX_AREA = /^cmux(?:[- ]?next)?(?:[ -][\w-]+){0,3}(?:\s*\+\s*[\w-]+)?\s*:\s+(?=\S)/i;
 
+const MULTI_WS_RE = /\s+/gu;
+const SPACE_BEFORE_PUNCT_RE = / ([.,;:!?])/gu;
+const EDGE_PUNCT_RE = /^[\s:;,—-]+|[\s:;,—-]+$/gu;
+const EDGE_DOT_RE = /^[\s.]+|[\s.]+$/gu;
+const TRAIL_DOT_RE = /[\s.]+$/u;
+const TRAIL_CLAUSE_PUNCT_RE = /[\s,;:—-]+$/u;
+const MERGE_REVERT_BEAD_RE = /^(merge |revert |bead:)/i;
+const NEW_VERB_RE = /^(add|adds|new|introduce|support|show)\b/i;
+const FIX_VERB_RE = /^(fix|fixes|repair|stop|keep)\b/i;
+const REVERT_SUBJECT_RE = /^Revert "(.+)"(?:\s*\(#\d+\))?$/;
+const BRANDS_TEST =
+  /\b(?:[Mm]acOS|[Ii]OS|[Ii]PadOS|[Ii]Cloud|[Ii]Phone|[Ii]Pad|GitHub|YouTube|SwiftUI|WebKit|JavaScript|TypeScript|ChatGPT|OpenAI)\b/;
+
+function mayHaveWorkCodes(text: string): boolean {
+  if (text.includes("(") || text.includes("part")) return true;
+  if (text.length >= 2 && text.charCodeAt(0) === 80) {
+    const c1 = text.charCodeAt(1);
+    return c1 >= 48 && c1 <= 51;
+  }
+  return false;
+}
+
 /** The text without its work-stream codes (WORK_CODES), spaces tidied: "Size and scale (REOPEN-F7)."
     reads "Size and scale.". */
 export function withoutWorkCodes(text: string): string {
-  return text
-    .replace(WORK_CODES, " ")
-    .replace(/\s+/gu, " ")
-    .replace(/ ([.,;:!?])/gu, "$1")
-    .trim();
+  const without = mayHaveWorkCodes(text) ? text.replace(WORK_CODES, " ") : text;
+  return without.replace(MULTI_WS_RE, " ").replace(SPACE_BEFORE_PUNCT_RE, "$1").trim();
 }
 
 /** The product's own label at the start of a human title: "cmux NEXT: …". */
@@ -135,9 +154,7 @@ const PRODUCT_LABEL = /^(?:cmux[- ]?next|cmuxnext)\s*:\s*/i;
 /** A release line without work-stream codes (WORK_CODES) or a "cmux …:" label (CMUX_AREA), capitalized
     ("" when only codes were there): a human-written title, or a line read as one key. */
 export function plainLine(text: string): string {
-  const out = withoutWorkCodes(text)
-    .replace(CMUX_AREA, "")
-    .replace(/^[\s:;,—-]+|[\s:;,—-]+$/gu, "");
+  const out = withoutWorkCodes(text).replace(CMUX_AREA, "").replace(EDGE_PUNCT_RE, "");
   return out ? capitalized(out) : "";
 }
 
@@ -158,10 +175,53 @@ function capitalized(text: string): string {
 }
 
 function strip(text: string): string {
-  return withoutWorkCodes(text)
-    .replace(REFS, "")
-    .trim()
-    .replace(/^[\s.]+|[\s.]+$/gu, "");
+  const base = withoutWorkCodes(text);
+  const noRefs = base.includes("(") ? base.replace(REFS, "") : base;
+  return noRefs.trim().replace(EDGE_DOT_RE, "");
+}
+
+function hasInternalScope(scopeStr: string | undefined): boolean {
+  if (!scopeStr) return false;
+  const lowered = scopeStr.toLowerCase();
+  let start = 0;
+  const len = lowered.length;
+  while (start <= len) {
+    const comma = lowered.indexOf(",", start);
+    const end = comma < 0 ? len : comma;
+    const item = lowered.slice(start, end).trim();
+    if (INTERNAL_SCOPES.has(item)) return true;
+    if (comma < 0) break;
+    start = comma + 1;
+  }
+  return false;
+}
+
+function isInternalAreaOrScope(area: string, scopeStr: string | undefined): boolean {
+  const loweredArea = area.toLowerCase();
+  let start = 0;
+  const len = loweredArea.length;
+  while (start <= len) {
+    const sp = loweredArea.indexOf(" ", start);
+    const end = sp < 0 ? len : sp;
+    const word = loweredArea.slice(start, end);
+    if (!PRODUCT_WORDS.has(word) && (INTERNAL_AREA_SHAPE.test(word) || INTERNAL_TYPES.has(word))) return true;
+    if (sp < 0) break;
+    start = sp + 1;
+  }
+  if (scopeStr) {
+    const loweredScope = scopeStr.toLowerCase();
+    start = 0;
+    const slen = loweredScope.length;
+    while (start <= slen) {
+      const comma = loweredScope.indexOf(",", start);
+      const end = comma < 0 ? slen : comma;
+      const item = loweredScope.slice(start, end).trim();
+      if (item && (INTERNAL_AREA_SHAPE.test(item) || INTERNAL_TYPES.has(item))) return true;
+      if (comma < 0) break;
+      start = comma + 1;
+    }
+  }
+  return false;
 }
 
 /** A machine-made line (a commit subject, or a summary line made from one) as summary_entry reads it. */
@@ -172,14 +232,13 @@ export function readableChange(subject: string): ReadableChange {
     internal: true,
     group: "changed",
   });
-  if (!text || /^(merge |revert |bead:)/i.test(text)) return internal(text);
+  if (!text || MERGE_REVERT_BEAD_RE.test(text)) return internal(text);
   let group: ChangeGroup = "changed";
   for (;;) {
     const match = CONVENTIONAL.exec(text)?.groups;
     if (!match) break;
     const kind = match.type!.toLowerCase();
-    const scopes = (match.scope ?? "").toLowerCase().split(",");
-    if (INTERNAL_TYPES.has(kind) || scopes.some((s) => INTERNAL_SCOPES.has(s.trim()))) return internal(match.rest!);
+    if (INTERNAL_TYPES.has(kind) || hasInternalScope(match.scope)) return internal(match.rest!);
     if (kind !== "feat" && kind !== "fix" && kind !== "perf") {
       if (kind !== "cmux-next" && kind !== "cmuxnext") return internal(match.rest!);
       text = match.rest!;
@@ -190,18 +249,8 @@ export function readableChange(subject: string): ReadableChange {
     break;
   }
   for (let label = LABEL.exec(text)?.groups; label; label = LABEL.exec(text)?.groups) {
-    const words = label
-      .area!.toLowerCase()
-      .split(" ")
-      .filter((w) => !PRODUCT_WORDS.has(w));
-    const scopes = (label.scope ?? "")
-      .toLowerCase()
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
     // "acpmux test: …", "sidebar ci: …": a label that names test or CI work is internal too.
-    if ([...words, ...scopes].some((w) => INTERNAL_AREA_SHAPE.test(w) || INTERNAL_TYPES.has(w)))
-      return internal(label.rest!);
+    if (isInternalAreaOrScope(label.area!, label.scope)) return internal(label.rest!);
     text = label.rest!;
   }
   text = strip(text.replace(AREA_PREFIX, "").replace(CMUX_AREA, ""));
@@ -209,14 +258,14 @@ export function readableChange(subject: string): ReadableChange {
     !text ||
     INTERNAL_WORDS.test(text) ||
     INTERNAL_BACKEND.test(text) ||
-    CODE_LIKE.test(text.replace(BRANDS, "")) ||
+    CODE_LIKE.test(BRANDS_TEST.test(text) ? text.replace(BRANDS, "") : text) ||
     TOOL_NAME.test(text) ||
     PR_NUMBER.test(text) ||
     SQUASH_REPAIR.test(text)
   )
     return internal(text);
-  if (group === "changed" && /^(add|adds|new|introduce|support|show)\b/i.test(text)) group = "new";
-  else if (group === "changed" && /^(fix|fixes|repair|stop|keep)\b/i.test(text)) group = "fixed";
+  if (group === "changed" && NEW_VERB_RE.test(text)) group = "new";
+  else if (group === "changed" && FIX_VERB_RE.test(text)) group = "fixed";
   return { title: capitalized(text), internal: false, group };
 }
 
@@ -228,7 +277,7 @@ export function tidyTitle(title: string): string {
 
 /** The subject a `Revert "…"` commit undoes, else undefined. */
 export function revertedSubject(subject: string): string | undefined {
-  return /^Revert "(.+)"(?:\s*\(#\d+\))?$/.exec(subject.trim())?.[1];
+  return REVERT_SUBJECT_RE.exec(subject.trim())?.[1];
 }
 
 const CLAUSE = /,|;| —| - | \(| so | because | while /g;
@@ -238,13 +287,25 @@ const DANGLING = /\b(?:a|an|the|and|or|but|to|of|in|on|for|with|by|even|so|that|
     fits, has three words and does not end on a joining word, else undefined. Never a cut word, a
     trailing "…" or a cut inside parentheses ("Routing follow-ups (trim recovered route" was one). */
 export function shortTitle(text: string, limit = 60): string | undefined {
-  const clean = text.trim().replace(/[\s.]+$/u, "");
+  const clean = text.trim().replace(TRAIL_DOT_RE, "");
   if (clean.length <= limit) return clean;
-  for (const match of clean.matchAll(CLAUSE)) {
-    if (openParens(clean.slice(0, match.index)) > 0) continue;
-    const head = clean.slice(0, match.index).replace(/[\s,;:—-]+$/u, "");
+  CLAUSE.lastIndex = 0;
+  let depth = 0;
+  let scanned = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CLAUSE.exec(clean)) !== null) {
+    const idx = match.index;
+    for (; scanned < idx; scanned += 1) {
+      const c = clean.charCodeAt(scanned);
+      if (c === 40) depth += 1;
+      else if (c === 41 && depth > 0) depth -= 1;
+    }
+    if (depth > 0) continue;
+    const head = clean.slice(0, idx).replace(TRAIL_CLAUSE_PUNCT_RE, "");
     if (head.length > limit) return undefined;
-    if (head.split(" ").length >= 3 && !DANGLING.test(head)) return head;
+    // Count spaces to verify head.split(" ").length >= 3 without allocating an array.
+    const firstSpace = head.indexOf(" ");
+    if (firstSpace >= 0 && head.indexOf(" ", firstSpace + 1) >= 0 && !DANGLING.test(head)) return head;
   }
   return undefined;
 }
@@ -252,9 +313,10 @@ export function shortTitle(text: string, limit = 60): string | undefined {
 /** How many "(" in `text` no ")" closes yet. */
 export function openParens(text: string): number {
   let depth = 0;
-  for (const char of text) {
-    if (char === "(") depth++;
-    else if (char === ")" && depth > 0) depth--;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 40) depth += 1;
+    else if (c === 41 && depth > 0) depth -= 1;
   }
   return depth;
 }
@@ -297,7 +359,7 @@ export function changeArea(subject: string): string | undefined {
 
 // What a change means for the person, for the Updated popover beside the sidebar (Leo 2026-11-14,
 // on "Redesign Cloud connection gates with human targets" and "The plan's Loading... waits 1 s, as
-// the page's first read does": "theese are kinda crappy looking icons and stuff"). A reviewed title
+// the page's first read does": "theese are kinda poor looking icons and stuff"). A reviewed title
 // or a pull request's changelog line can still say how the app is built rather than what changed;
 // here it reads as a plain sentence about what changed ("Cloud connects with clearer status",
 // "Plans no longer flash a loading state"), or, when nothing a person sees changed, it folds into
@@ -322,12 +384,18 @@ const JARGON_CASED = /\bchrome\b/;
 /** Apple UI names a person knows, camel-cased like code ("VoiceOver"): plain words to the judgment. */
 const UI_NAMES =
   /\b(?:VoiceOver|FaceTime|AirDrop|AirPlay|AirPods|TestFlight|QuickTime|QuickLook|FileVault|TouchID|FaceID|CarPlay|SharePlay|AppleScript)\b/g;
+const UI_NAMES_TEST =
+  /\b(?:VoiceOver|FaceTime|AirDrop|AirPlay|AirPods|TestFlight|QuickTime|QuickLook|FileVault|TouchID|FaceID|CarPlay|SharePlay|AppleScript)\b/;
+const QUOTED_SPAN_RE = /["“][^"”]*["”]/gu;
+const LOADING_WORD_RE = /\bloading\b/i;
+const LOADING_WAIT_RE = /\b(?:waits?|flash\w*|flicker\w*)\b/i;
+const EN_LANG_RE = /^en\b/i;
 /** A pull request named anywhere in a parenthesis ("(#20706 slice 1)"): the whole parenthesis is a ref. */
 const PR_PAREN = /\s*\([^()]*#\d{2,}[^()]*\)/gu;
 
 /** readableChange's judgment of `text`, with Apple UI names read as plain words. */
 function judged(text: string): ReadableChange {
-  return readableChange(text.replace(UI_NAMES, "Apple"));
+  return readableChange(UI_NAMES_TEST.test(text) ? text.replace(UI_NAMES, "Apple") : text);
 }
 
 /** Builder verbs a title can open with that never describe a change a person sees. */
@@ -360,7 +428,7 @@ function pluralNoun(noun: string): string {
 
 /** Whether `text` says how the app is built rather than what a person sees. */
 export function isJargon(text: string): boolean {
-  const unquoted = text.replace(/["“][^"”]*["”]/gu, "");
+  const unquoted = text.includes('"') || text.includes("“") ? text.replace(QUOTED_SPAN_RE, "") : text;
   return (
     JARGON.test(unquoted) ||
     JARGON_CASED.test(unquoted) ||
@@ -377,7 +445,7 @@ function rewritten(text: string): string | undefined {
     const thing = CONNECTED_THING.exec(text)?.[1];
     return `${thing ? capitalized(thing.toLowerCase() === "ios" ? "iOS" : thing) : "cmux"} connects with clearer status`;
   }
-  if (/\bloading\b/i.test(text) && (TIMING.test(text) || /\b(?:waits?|flash\w*|flicker\w*)\b/i.test(text))) {
+  if (LOADING_WORD_RE.test(text) && (TIMING.test(text) || LOADING_WAIT_RE.test(text))) {
     const noun = POSSESSIVE_LOADING.exec(text)?.[1];
     return `${noun ? pluralNoun(noun) : "Pages"} no longer flash a loading state`;
   }
@@ -396,16 +464,20 @@ export function plainChange(
   language: string,
   past = true,
 ): PlainChange | undefined {
-  if (!/^en\b/i.test(language)) return { title, ...(detail ? { detail } : {}) };
-  const raw = strip(plainLine(title.replace(PR_PAREN, "")));
+  if (!EN_LANG_RE.test(language)) return { title, ...(detail ? { detail } : {}) };
+  const raw = strip(plainLine(title.includes("(") ? title.replace(PR_PAREN, "") : title));
   if (!raw) return undefined;
   const plain = rewritten(raw);
-  // The line without its area label ("Agent pane: …"): the popover heads it with its area.
-  const text = readableChange(raw).title || raw;
   if (plain) return { title: plain };
-  if (judged(raw).internal || isJargon(text)) return undefined;
+  // The line without its area label ("Agent pane: …"): the popover heads it with its area.
+  const parsed = readableChange(raw);
+  const text = parsed.title || raw;
+  const isInternal = UI_NAMES_TEST.test(raw) ? judged(raw).internal : parsed.internal;
+  if (isInternal || isJargon(text)) return undefined;
   // The detail keeps its own sentence punctuation; only refs and stream codes come off.
-  const line = detail ? plainLine(detail.replace(PR_PAREN, "").replace(REFS, "")).trim() : "";
+  const line = detail
+    ? plainLine(detail.includes("(") ? detail.replace(PR_PAREN, "").replace(REFS, "") : detail).trim()
+    : "";
   return {
     title: past ? pastTense(capitalized(text)) : capitalized(text),
     ...(line && !isJargon(line) ? { detail: capitalized(line) } : {}),

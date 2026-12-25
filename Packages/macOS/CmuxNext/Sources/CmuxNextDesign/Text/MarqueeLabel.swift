@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// A one-line chrome label whose clipped end fades out (no ellipsis) and
 /// whose hover marquee reveals the rest (`TitleFade`). Passive: it takes no
@@ -67,7 +67,7 @@ public final class MarqueeLabel: NSView {
         // A rename's roll blurs the words in and out (`rollText(from:)`).
         layerUsesCoreImageFilters = true
         text.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "mask": NSNull()]
-        text.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        text.contentsScale = WindowlessScale.current ?? 2
         layer?.addSublayer(text)
         setAccessibilityElement(false)
     }
@@ -113,7 +113,7 @@ public final class MarqueeLabel: NSView {
         super.layout()
         let geometry = TitleFadeGeometry(
             textWidth: text.textWidth, span: bounds.width, visibleWidth: max(0, bounds.width - trailingOcclusion),
-            leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth
+            leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth, wordStarts: text.wordStarts
         )
         CATransaction.begin()
         CATransaction.setDisableActions(true)

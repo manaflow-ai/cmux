@@ -3,7 +3,7 @@
 // with no updater shows no card.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
-import type { AppUpdateState } from "./ops";
+import type { AppUpdateState, ClassicSwitch, PreviousBuild } from "./ops";
 import { installDom } from "./testDom";
 
 const restore = installDom();
@@ -64,4 +64,216 @@ test("the staged update offers one Restart to Update, which sends install", asyn
   await settle();
   expect(page.provider.log).toContainEqual({ op: "cmux.settings.app_update.run", params: { action: "install" } });
   page.unmount();
+});
+
+test("a staged update lists what's in it, grouped by area, each PR linked with its number and author", async () => {
+  const page = await show({
+    ...ready,
+    prs: {
+      title: "What's in this build",
+      other: "Other",
+      internalCount: 1,
+      groups: [
+        {
+          area: "Mac app",
+          items: [
+            {
+              pr: 12,
+              title: "Pinned tabs keep their order",
+              author: "lawrence",
+              url: "https://github.com/manaflow-ai/cmux/pull/12",
+              build: "999",
+            },
+            {
+              pr: 11,
+              title: "Rows fade on hover",
+              author: "austin",
+              url: "https://github.com/manaflow-ai/cmux/pull/11",
+              build: "998",
+            },
+          ],
+        },
+        {
+          area: null,
+          items: [
+            {
+              pr: 10,
+              title: "Faster cold start",
+              author: null,
+              url: "https://github.com/manaflow-ai/cmux/pull/10",
+              build: "998",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const list = card(page.container)!.querySelector<HTMLDetailsElement>("[data-app-update-prs]")!;
+  expect(list.querySelector("summary")!.textContent).toBe("What's in this build (3)");
+  const areas = [...list.querySelectorAll<HTMLElement>("[data-app-update-prs-area]")];
+  expect(areas.map((area) => area.dataset.appUpdatePrsArea)).toEqual(["Mac app", ""]);
+  expect(areas[0].querySelector("h4")!.textContent).toBe("Mac app");
+  const link = areas[0].querySelector<HTMLAnchorElement>('[data-app-update-pr="12"]')!;
+  expect(link.getAttribute("href")).toBe("https://github.com/manaflow-ai/cmux/pull/12");
+  expect(link.parentElement!.textContent).toBe("Pinned tabs keep their order #12 · lawrence");
+  expect(areas[1].querySelector("h4")!.textContent).toBe("Other");
+  expect(areas[1].textContent).toContain("Faster cold start #10");
+  page.unmount();
+});
+
+test("no PRs: no list", async () => {
+  const page = await show(ready);
+  expect(card(page.container)!.querySelector("[data-app-update-prs]")).toBeNull();
+  page.unmount();
+});
+
+const previous: PreviousBuild = {
+  build: "3418",
+  version: "1.0.0-nightly.3418",
+  date: "2026-11-20",
+  commit: "d7ce54c2",
+  commit_url: "https://github.com/manaflow-ai/cmux/commit/d7ce54c2",
+  title: "Go Back to Previous Build",
+  action: "Go Back",
+  detail: "Restarts once into 1.0.0-nightly.3418, kept on this Mac. Settings and sessions stay.",
+  build_label: "Build 3418",
+  refusal: null,
+};
+
+async function showPrevious(kept: PreviousBuild | null, refusal?: string, on = true) {
+  const page = await renderPage({
+    path: "/settings/updates",
+    mock: { previousBuild: kept, previousBuildRefusal: refusal, values: { "labs.previousBuild": on } },
+  });
+  await act(async () => page.provider.setHost({ ...page.provider.host, app_update: ready }));
+  await settle();
+  return page;
+}
+
+test("Go Back to Previous Build names the kept build and sends rollback with its number", async () => {
+  const page = await showPrevious(previous);
+  const row = card(page.container)!.querySelector<HTMLElement>('[data-previous-build="3418"]')!;
+  expect(row.textContent).toContain("Build 3418");
+  expect(row.textContent).toContain("2026-11-20");
+  expect(row.querySelector<HTMLAnchorElement>("[data-previous-build-commit]")!.href).toContain("d7ce54c2");
+  const go = row.querySelector<HTMLButtonElement>("[data-previous-build-go]")!;
+  expect(go.disabled).toBe(false);
+  await act(async () => go.click());
+  await settle();
+  expect(page.provider.log).toContainEqual({ op: "cmux.settings.app_update.rollback", params: { build: "3418" } });
+  page.unmount();
+});
+
+test("a rollback the host would refuse: Go Back is off and the reason shows", async () => {
+  const page = await showPrevious({ ...previous, refusal: "1.0.0-nightly.3418 cannot read the sessions store." });
+  const row = card(page.container)!.querySelector<HTMLElement>("[data-previous-build]")!;
+  expect(row.querySelector<HTMLButtonElement>("[data-previous-build-go]")!.disabled).toBe(true);
+  expect(row.querySelector("[data-previous-build-refusal]")!.textContent).toContain("cannot read the sessions store");
+  page.unmount();
+});
+
+test("a refusal at click time shows under the row and the button comes back", async () => {
+  const page = await showPrevious(previous, "Another switch is already running.");
+  const row = card(page.container)!.querySelector<HTMLElement>("[data-previous-build]")!;
+  await act(async () => row.querySelector<HTMLButtonElement>("[data-previous-build-go]")!.click());
+  await settle();
+  expect(row.querySelector("[data-previous-build-refusal]")!.textContent).toContain(
+    "Another switch is already running.",
+  );
+  expect(row.querySelector<HTMLButtonElement>("[data-previous-build-go]")!.disabled).toBe(false);
+  page.unmount();
+});
+
+test("nothing kept: no Go Back row", async () => {
+  const page = await showPrevious(null);
+  expect(card(page.container)!.querySelector("[data-previous-build]")).toBeNull();
+  page.unmount();
+});
+
+test("the schedule shows Last Updated inline in the hero and omits Next Check", async () => {
+  const page = await show({
+    ...ready,
+    schedule: [
+      { id: "lastUpdated", label: "Last Updated", value: "Today at 9:12 PM" },
+      { id: "nextCheck", label: "Next Check", value: "Soon" },
+    ],
+  });
+  const element = card(page.container)!;
+  expect(element.querySelector('[data-app-update-schedule="lastUpdated"]')?.textContent).toBe("Today at 9:12 PM");
+  expect(element.querySelector('[data-app-update-schedule="nextCheck"]')).toBeNull();
+  expect(element.textContent).toContain("Last Updated");
+  page.unmount();
+});
+
+test("no schedule: no schedule rows", async () => {
+  const page = await show(ready);
+  expect(card(page.container)!.querySelector("[data-app-update-schedule]")).toBeNull();
+  page.unmount();
+});
+
+test("labs.previousBuild off (the default): no Go Back row even with a kept build", async () => {
+  const page = await showPrevious(previous, undefined, false);
+  expect(card(page.container)!.querySelector("[data-previous-build]")).toBeNull();
+  page.unmount();
+});
+
+const classic: ClassicSwitch = {
+  version: "0.65.2",
+  title: "Switch to cmux Classic",
+  detail: "Replaces this app with cmux Classic 0.65.2. Your Classic workspaces come back as you left them.",
+  action: "Switch to Classic",
+  refusal: null,
+};
+
+async function showClassic(row: ClassicSwitch | null, answer?: string) {
+  const page = await renderPage({ path: "/settings/updates", mock: { classicSwitch: row, classicSwitchAnswer: answer } });
+  await act(async () => page.provider.setHost({ ...page.provider.host, app_update: ready }));
+  await settle();
+  return page;
+}
+
+test("Switch to cmux Classic: the row shows without the Labs row and its button sends switch_classic", async () => {
+  const page = await showClassic(classic);
+  const row = card(page.container)!.querySelector<HTMLElement>('[data-classic-switch="0.65.2"]')!;
+  expect(row.textContent).toContain("Switch to cmux Classic");
+  expect(row.textContent).toContain("cmux Classic 0.65.2");
+  const go = row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!;
+  expect(go.disabled).toBe(false);
+  await act(async () => go.click());
+  await settle();
+  expect(page.provider.log).toContainEqual({ op: "cmux.settings.app_update.switch_classic", params: {} });
+  expect(row.querySelector("[data-classic-switch-refusal]")).toBeNull();
+  page.unmount();
+});
+
+test("an app that did not replace Classic: no Switch to cmux Classic row", async () => {
+  const page = await showClassic(null);
+  expect(card(page.container)!.querySelector("[data-classic-switch]")).toBeNull();
+  page.unmount();
+});
+
+test("a switch the host would refuse: the button is off and the reason shows", async () => {
+  const page = await showClassic({ ...classic, refusal: "This build doesn't get updates, so it can't switch builds." });
+  const row = card(page.container)!.querySelector<HTMLElement>("[data-classic-switch]")!;
+  expect(row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.disabled).toBe(true);
+  expect(row.querySelector("[data-classic-switch-refusal]")!.textContent).toContain("can't switch builds");
+  page.unmount();
+});
+
+test("the dialog's Cancel brings the button back with no reason; a failed switch shows why", async () => {
+  const cancelled = await showClassic(classic, "cancelled");
+  const row = card(cancelled.container)!.querySelector<HTMLElement>("[data-classic-switch]")!;
+  await act(async () => row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.click());
+  await settle();
+  expect(row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.disabled).toBe(false);
+  expect(row.querySelector("[data-classic-switch-refusal]")).toBeNull();
+  cancelled.unmount();
+
+  const failed = await showClassic(classic, "Couldn't switch to cmux Classic: it didn't download.");
+  const failedRow = card(failed.container)!.querySelector<HTMLElement>("[data-classic-switch]")!;
+  await act(async () => failedRow.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.click());
+  await settle();
+  expect(failedRow.querySelector("[data-classic-switch-refusal]")!.textContent).toContain("Couldn't switch to cmux Classic");
+  expect(failedRow.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.disabled).toBe(false);
+  failed.unmount();
 });

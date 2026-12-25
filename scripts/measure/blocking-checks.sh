@@ -47,7 +47,7 @@ DETECTOR_SYMBOL='BlockingViolationTable|BlockingPendingRing|BlockingSiteIndex|Bl
 release_build() {  # $1: name, $2...: extra build settings
   local name="$1"; shift
   ( cd Packages/macOS/CmuxNext && "$ROOT/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
-      xcodebuild -scheme CmuxNextApp -configuration Release -destination 'generic/platform=macOS' \
+      xcodebuild -skipPackagePluginValidation -scheme CmuxNextApp -configuration Release -destination 'generic/platform=macOS' \
       -derivedDataPath "$scratch/$name" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO \
       CODE_SIGNING_ALLOWED=NO "$@" build ) >"$OUT/$name.log" 2>&1
 }
@@ -58,12 +58,12 @@ if release_build release; then
   objects=()
   while IFS= read -r -d '' object; do objects+=("$object"); done < <(find "$scratch/release/Build" -name '*.o' -print0)
   compat=0
-  for object in "${objects[@]}"; do [[ "$object" == *CmuxNextCompat* ]] && compat=$((compat + 1)); done
+  for object in ${objects[@]+"${objects[@]}"}; do [[ "$object" == *CmuxNextCompat* ]] && compat=$((compat + 1)); done
   note "release: compiled; objects: ${#objects[@]} (CmuxNextCompat: $compat)"
   [[ ${#objects[@]} -gt 0 && $compat -gt 0 ]] || fail "release: found no objects to inspect"
   if [[ ${#objects[@]} -gt 0 ]]; then
     # nm's errors go to the log and fail the check: an unread object must never look clean.
-    if ! printf '%s\0' "${objects[@]}" | xargs -0 nm -m 2>"$OUT/release-nm-errors.log" >"$scratch/release-symbols-raw.txt"; then
+    if ! printf '%s\0' ${objects[@]+"${objects[@]}"} | xargs -0 nm -m 2>"$OUT/release-nm-errors.log" >"$scratch/release-symbols-raw.txt"; then
       fail "release: nm could not read every object (see release-nm-errors.log)"
     fi
     swift demangle --compact <"$scratch/release-symbols-raw.txt" >"$scratch/release-symbols.txt"
@@ -74,7 +74,7 @@ if release_build release; then
   # The object that defines the check (per-file or one per module, as the Release build's WMO emits).
   object=""
   while IFS= read -r -d '' candidate; do
-    if nm -U "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -q 'assertBlockingAllowed'; then object="$candidate"; break; fi
+    if [[ "$(nm -U "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -c 'assertBlockingAllowed')" -gt 0 ]]; then object="$candidate"; break; fi
   done < <(find "$scratch/release/Build" -name '*.o' -path '*CmuxNextCompat*' -print0)
   [[ -n "$object" ]] || fail "release: no CmuxNextCompat object defines assertBlockingAllowed"
   if [[ -n "$object" ]]; then
@@ -88,7 +88,7 @@ if release_build release; then
     fi
     # pthread_main_np is the check's only call: no CmuxNextCompat object of a Release build may need it.
     while IFS= read -r -d '' candidate; do
-      if nm -u "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -q '_pthread_main_np'; then
+      if [[ "$(nm -u "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -c '_pthread_main_np')" -gt 0 ]]; then
         fail "release: $(basename "$candidate") references pthread_main_np"
       fi
     done < <(find "$scratch/release/Build" -name '*.o' -path '*CmuxNextCompat*' -print0)

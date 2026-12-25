@@ -1,5 +1,5 @@
 package import AppKit
-package import CmuxNextDesign
+import CmuxNextDesign
 
 /// One Find result: the matching line, and the file and line number under it.
 package final class FindResultCell: NSTableCellView {
@@ -31,6 +31,14 @@ package final class FindResultCell: NSTableCellView {
 
     @available(*, unavailable)
     package required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Runs after each layout pass of this cell (the list's work meter counts it).
+    package var onLayout: (@MainActor () -> Void)?
+
+    package override func layout() {
+        super.layout()
+        onLayout?()
+    }
 
     package func show(_ match: RipgrepMatch) {
         preview.stringValue = match.preview

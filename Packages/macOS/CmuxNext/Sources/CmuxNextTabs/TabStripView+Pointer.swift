@@ -1,18 +1,22 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 import QuartzCore
 // Hit testing, hover, clicks, context menu, and wheel scrolling.
 extension TabStripView {
     // MARK: - Hit testing
 
-    func tabID(at point: CGPoint) -> TabID? {
+    /// `shown`: the tab drawn under `point` now, where a strip move in flight shows it (hover and its card: what a still
+    /// pointer is over while the tabs slide under it); else the tab whose resting place is there (a click).
+    func tabID(at point: CGPoint, shown: Bool = false) -> TabID? {
         let local = convert(point, to: tabsClip)
         guard local.x >= 0, local.x <= tabsClip.bounds.width else { return nil }
         // An unpinned tab scrolled under the fixed pinned band is hidden there: only pinned tabs hit.
         let showsUnpinned = scrollMapping.showsUnpinned(at: local.x)
+        let now = CACurrentMediaTime()
         for item in displayed where item.isPinned || showsUnpinned {
-            guard let cell = cells[item.id], cell.frame.width > 0.5 else { continue }
-            let frame = cell.frame
+            guard let cell = cells[item.id] else { continue }
+            let frame = shown ? hoverFrame(cell, at: now) : cell.frame
+            guard frame.width > 0.5 else { continue }
             // The full strip height is the hit area, not just the tab body.
             if local.x >= frame.minX, local.x < frame.maxX, local.y >= 0, local.y <= tabsClip.bounds.height {
                 return item.id
@@ -21,21 +25,30 @@ extension TabStripView {
         return nil
     }
 
-    func isInCloseButton(_ id: TabID, _ point: CGPoint) -> Bool {
+    func isInCloseButton(_ id: TabID, _ point: CGPoint, shown: Bool = false) -> Bool {
         guard let cell = cells[id], let rect = cell.closeButtonRect else { return false }
         let local = convert(point, to: tabsClip)
-        let inCell = CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY)
+        let frame = shown ? hoverFrame(cell, at: CACurrentMediaTime()) : cell.frame
+        let inCell = CGPoint(x: local.x - frame.minX, y: local.y - frame.minY)
         return cell.metrics.closeHitRect(rect).contains(inCell)
     }
 
     /// Whether `point` (strip coordinates) is on tab `id`'s speaker, with a
     /// little slack around the small glyph.
-    func isInAudioButton(_ id: TabID, _ point: CGPoint) -> Bool {
+    func isInAudioButton(_ id: TabID, _ point: CGPoint, shown: Bool = false) -> Bool {
         // The close button wins where the slack reaches it.
-        guard let cell = cells[id], let rect = cell.audioButtonRect, !isInCloseButton(id, point) else { return false }
+        guard let cell = cells[id], let rect = cell.audioButtonRect, !isInCloseButton(id, point, shown: shown) else { return false }
         let local = convert(point, to: tabsClip)
-        let inCell = CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY)
+        let frame = shown ? hoverFrame(cell, at: CACurrentMediaTime()) : cell.frame
+        let inCell = CGPoint(x: local.x - frame.minX, y: local.y - frame.minY)
         return rect.insetBy(dx: -3, dy: -4).contains(inCell)
+    }
+
+    /// `cell`'s frame as drawn at media time `time`: its resting frame plus every strip move in flight on it (the
+    /// resting frame alone, with no work, when none is).
+    func hoverFrame(_ cell: TabCell, at time: CFTimeInterval) -> CGRect {
+        guard cell.layer.animationKeys()?.contains(where: { $0.hasPrefix(TabStripMove.keyPrefix) }) == true else { return cell.frame }
+        return TabStripMove.shownFrame(cell.layer, at: time)
     }
 
     func isInNewTabButton(_ point: CGPoint) -> Bool {
@@ -43,7 +56,7 @@ extension TabStripView {
     }
 
     func isInNewTabMenuButton(_ point: CGPoint) -> Bool {
-        !newTabMenuButton.isHidden && newTabMenuButton.frame.contains(convert(point, to: contentView))
+        !newTabMenuButton.isHidden && NewTabChooserInPlus.hits(self) && newTabMenuButton.frame.contains(convert(point, to: contentView))
     }
 
     // MARK: - Hover
@@ -54,26 +67,33 @@ extension TabStripView {
         hoveredID = id
         if let id { cells[id]?.isHovered = true }
         onHoverTab?(id)
+        goo?.hover(id, in: self)
     }
 
-    /// `moved`: a pointer event (true) or content that moved under a still
-    /// pointer (false, `geometryDidChange`).
+    /// `moved`: a pointer event (true) or content that moved under a still pointer (false, `geometryDidChange`).
     func updateHover(at point: CGPoint, moved: Bool) {
         // No hover (or hover card) while any drag involves this strip.
         let dragging = drag != nil || detachedID != nil || dropPlaceholderIndex != nil
             || groups.drag != nil || groups.detachedGroupID != nil
         let chip = dragging ? nil : chipGroup(at: point)
-        let id = dragging || chip != nil ? nil : tabID(at: point)
+        // The tab drawn under the pointer: an open, close or scroll slides the tabs under a still pointer, and the
+        // highlight stays on the tab it is over, never jumping to the one whose resting place is there while that one
+        // is still a slot away (ask-3fda3b3a7e: the highlight stepped about 45 pt right on Cmd-T, then slid back).
+        let id = dragging || chip != nil ? nil : tabID(at: point, shown: true)
         setHovered(id)
         setHoveredChip(chip)
-        let closeID = id.flatMap { isInCloseButton($0, point) ? $0 : nil }
+        let closeID = id.flatMap { isInCloseButton($0, point, shown: true) ? $0 : nil }
         if closeID != closeHoveredID {
             if let closeHoveredID { cells[closeHoveredID]?.isCloseHovered = false }
             closeHoveredID = closeID
             if let closeID { cells[closeID]?.isCloseHovered = true }
         }
-        setAudioHovered(id.flatMap { isInAudioButton($0, point) ? $0 : nil })
-        newTabButton.isHovered = !dragging && isInNewTabButton(point)
+        setAudioHovered(id.flatMap { isInAudioButton($0, point, shown: true) ? $0 : nil })
+        let overChooser = !dragging && isInNewTabMenuButton(point)
+        let overPlus = !dragging && !overChooser && isInNewTabButton(point)
+        if overChooser { newTabMenuButton.stripHovered = true }
+        if overPlus { newTabButton.isHovered = true }
+        if !overPlus { newTabButton.isHovered = false }; if !overChooser { newTabMenuButton.stripHovered = false }
 
         // The coordinator hit-tests the pointer itself (`TabHoverCardController.target`).
         if moved, let window { hoverCards.pointerMoved(to: window.convertPoint(toScreen: convert(point, to: nil))) }
@@ -124,8 +144,9 @@ extension TabStripView {
         buttonReveal.pointerInStrip = false
         clearHover()
         newTabButton.isHovered = false
+        newTabMenuButton.stripHovered = false
         // Deferred relayout: tabs resize once the pointer has left the extended strip for the delay.
-        if closingModeWidth != nil, drag == nil { closingWatch.pointerLeft() }
+        if closingModeWidth != nil { closingWatch.pointerLeft() }
     }
 
     // MARK: - Clicks
@@ -135,6 +156,8 @@ extension TabStripView {
         let point = convert(event.locationInWindow, from: nil)
         // A press before the strip's model sync (right after a close) catches up first.
         if model.orderedTabs.map(\.id) != lastModelOrder { sync(fromModel: true) }
+        // Titlebar space (the gaps between pills too, #48653): the window moved or ran its double-click action.
+        if pressIsTitlebar(at: point) { return }
         if isInNewTabMenuButton(point) {
             showNewTabMenu(anchor: newTabMenuButton)
             return
@@ -277,7 +300,7 @@ extension TabStripView {
     public override func menu(for event: NSEvent) -> NSMenu? {
         let menu = contextMenu(for: event)
         if let menu { menuTracking.begin(menu) }
-        return menu
+        return NSMenu.withoutSystemItems(menu)
     }
 
     private func contextMenu(for event: NSEvent) -> NSMenu? {
@@ -311,7 +334,9 @@ extension TabStripView {
         if abs(event.scrollingDeltaY) > abs(delta) { delta = event.scrollingDeltaY }
         if !event.hasPreciseScrollingDeltas { delta *= 12 }
         settleScroll()
-        scrollOffset = TabScrollMath.clamp(scrollOffset - delta, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
+        let next = TabScrollMath.clamp(scrollOffset - delta, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
+        guard next != scrollOffset else { return }
+        scrollOffset = next
         hoverCards.dismiss(.action)
         applyFrames()
     }
@@ -354,6 +379,7 @@ extension TabStripView {
         if source.entersClosingMode {
             closingModeWidth = TabLayoutEngine.closingModeWidth(afterClosing: id, in: result, current: closingModeWidth)
             if let point { closingHit.closePressed(at: convert(point, to: tabsClip)) }
+            closingWatch.begin()
         }
         model.send(.close(id, source: source))
     }

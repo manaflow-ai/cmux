@@ -1,7 +1,8 @@
 package import AppKit
-package import CmuxNextDesign
-package import CmuxNextIcons
-package import Observation
+import CmuxNextCompat
+import CmuxNextDesign
+import CmuxNextIcons
+import Observation
 
 /// The TextBox strip under a terminal: the submit action button (click or Shift-Tab changes it),
 /// the multi-line editor with its placeholder, and Add Files. It grows with its lines up to
@@ -63,7 +64,6 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
             addSubview(button)
         }
         actionButton.action = #selector(cycle(_:))
-        actionButton.themedToolTip = TextBoxStrings.cycleHelp
         attachButton.action = #selector(attach(_:))
         attachButton.image = NSImage.icon(.composerAttach, size: 14)
         attachButton.setAccessibilityLabel(TextBoxStrings.addFiles)
@@ -73,17 +73,25 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
     @available(*, unavailable)
     package required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// The armed tracking of the model: one at a time, cancelled when the view is released.
+    private var modelTracking: CancellableTracking.Held?
+
     /// Shows the model's text, action and visibility now and on every change.
     private func follow() {
-        let (text, action, visible) = withObservationTracking {
+        let ((text, action, visible), registration) = CancellableTracking.track {
             (model.text, model.action, model.isVisible)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
+        modelTracking = registration.held
         if textView.string != text { textView.replaceText(text) }
         actionButton.image = NSImage.icon(symbol: action.symbol, size: 14)
         actionButton.setAccessibilityLabel(action.title)
-        actionButton.themedToolTip = "\(action.title): \(TextBoxStrings.cycleHelp)"
+        // The tooltip names the action (a1315: a name and a shortcut, one line); VoiceOver hears how to change it.
+        actionButton.themedToolTip = action.title
+        // Shift-Tab picks the next action: the tooltip shows it as the action's shortcut.
+        actionButton.themedToolTipShortcut = "⇧⇥"
+        actionButton.setAccessibilityHelp(TextBoxStrings.cycleHelp)
         if isHidden == visible { isHidden = !visible }
         refreshHeight()
     }

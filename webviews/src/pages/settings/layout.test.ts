@@ -135,11 +135,54 @@ test("only page.css imports the page's sheets", () => {
     ),
   );
   const importers: string[] = [];
+  // An import is a statement or `@import` that starts its line, or a dynamic `import(`; a string
+  // that only quotes one (glassControls.test.tsx checks page.css's `@import` order) is not.
+  const importOf = /(?:^[ \t]*@?import[ \t]*|\bimport[ \t]*\([ \t]*)["'](\.[^"']+\.css)["']/gm;
   for (const file of new Glob("**/*.{ts,tsx,css}").scanSync(src)) {
+    // A test reads the sheets as text (glassControls.test.tsx checks page.css's @import order, #54090);
+    // it never loads them into the page.
+    if (/\.test\.tsx?$/.test(file)) continue;
     const path = join(src, file);
-    for (const [, spec] of readFileSync(path, "utf8").matchAll(/(?:import\s*\(?|@import)\s*["'](\.[^"']+\.css)["']/g)) {
+    for (const [, spec] of readFileSync(path, "utf8").matchAll(importOf)) {
       if (sheets.has(resolve(dirname(path), spec!))) importers.push(relative(src, path));
     }
   }
   expect([...new Set(importers)]).toEqual(["pages/settings/page.css"]);
+});
+
+// First-run findings N7 (2026-11-27): Agents > Saved Prompts, a key and value list, drew its name
+// field, text field and Add beside the title in a control column capped at 60% that cannot shrink,
+// so in a narrow pane the line ran off the card's left edge. A key and value list is a body under
+// its title, as wide as the row, and its fields shrink to fit.
+test("a key and value list sits under its title and its fields shrink to fit", () => {
+  const main = '.row[data-kind="string_map"] > .row-main';
+  expect(computed(main, "flex-direction", 380)).toBe("column");
+  expect(computed(main, "align-items", 380)).toBe("stretch");
+  expect(computed('.row[data-kind="string_map"] .row-control', "max-width", 380)).toBe("100%");
+  expect(computed(".string-map", "width", 380)).toBe("100%");
+  expect(computed(".string-map-item", "display", 380)).toBe("flex");
+  expect(computed(".string-map-item > .field", "min-width", 380)).toBe("0");
+  expect(computed(".string-map-item > [data-map-new-value]", "min-width", 380)).toBe("0");
+});
+
+// User, 2026-12-07 (Appearance > Density's five segments over "Row height and breathing room…"): the
+// row's control column was capped at 60% and could not shrink, and only a pane under 600-640 px let
+// the line wrap, so a wider control overflowed back over its label. At every width the row wraps, the
+// label keeps a readable column, and the control keeps its natural width up to the whole row
+// (test/settings-row-overlap-browser.test.ts measures it on every page and locale).
+test("every row wraps its control under its label when both do not fit, at any width", () => {
+  for (const width of [380, 760, 1400]) {
+    expect(computed(".row-main", "flex-wrap", width)).toBe("wrap");
+    expect(computed(".row-main", "--row-label-min", width)).toBe("max(12rem, 40%)");
+    expect(computed(".row-label", "flex", width)).toBe("1 1 0");
+    expect(computed(".row-label", "min-width", width)).toBe("min(100%, var(--row-label-min))");
+    expect(computed(".row-label", "overflow-wrap", width)).toBe("break-word");
+    expect(computed(".row-control", "max-width", width)).toBe("100%");
+    expect(computed(".row-control", "justify-content", width)).toBe("safe flex-end");
+    // The refined look neither restates a basis nor a narrow-only wrap that would undo it.
+    expect(refined(".settings .rows .row-label", "flex-basis", width)).toBeUndefined();
+    expect(refined(".settings .row-main", "flex-wrap", width)).toBeUndefined();
+  }
+  // A key and value row stacks its title over its fields: the title keeps its own height.
+  expect(computed('.row[data-kind="string_map"] > .row-main > .row-label', "flex", 380)).toBe("none");
 });

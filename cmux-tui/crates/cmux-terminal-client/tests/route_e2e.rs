@@ -28,16 +28,16 @@ use cmux_remote_protocol::{
 use cmux_terminal_client::{
     CmuxTerminalClient, cmux_terminal_client_attach_with_timeout,
     cmux_terminal_client_connect_route, cmux_terminal_client_create_terminal,
-    cmux_terminal_client_create_terminal_in_workspace, cmux_terminal_client_detach,
-    cmux_terminal_client_disconnect, cmux_terminal_client_has_exited,
+    cmux_terminal_client_create_terminal_in_workspace, cmux_terminal_client_create_workspace,
+    cmux_terminal_client_detach, cmux_terminal_client_disconnect, cmux_terminal_client_has_exited,
     cmux_terminal_client_list_terminals, cmux_terminal_client_session_snapshot,
     cmux_terminal_client_set_output_callback, cmux_terminal_client_set_viewer_size_priority,
     cmux_terminal_client_string_free, cmux_wireguard_net_free, cmux_wireguard_net_start,
 };
-use cmux_tui_core::terminal_host_protocol::{
+use cmux_terminal_host_protocol::snapshot_wire::{BaseHostSnapshot, encode_base_snapshot_payload};
+use cmux_terminal_host_protocol::terminal_host_protocol::{
     Frame, FrameDecoder, MAX_FRAME_PAYLOAD, MessageKind, encode_frame,
 };
-use cmux_tui_core::terminal_host_runtime::{HostSnapshot, encode_host_snapshot_payload};
 use cmux_wg::testing::{LoopbackPair, loopback_pair};
 use cmux_wg::{WgConfig, WgNet};
 use tempfile::tempdir;
@@ -81,21 +81,16 @@ async fn bridge_to_daemon(net: &WgNet, port: u16, daemon: SocketAddr) {
 }
 
 fn snapshot_payload(replay: &[u8]) -> Vec<u8> {
-    encode_host_snapshot_payload(&HostSnapshot {
+    encode_base_snapshot_payload(&BaseHostSnapshot {
         cols: 80,
         rows: 24,
         cell_pixels: (8, 16),
         replay: replay.to_vec(),
         kitty_image_aliases: Vec::new(),
         kitty_state: ghostty_vt::KittyReplayState::disabled(),
-        sequence_boundary: 0,
-        colors: ghostty_vt::TerminalColorOverrides::default(),
         pid: None,
         command: Vec::new(),
         cwd: None,
-        osc_progress: String::new(),
-        program_status: None,
-        shell_activity: None,
     })
     .unwrap()
 }
@@ -416,6 +411,18 @@ fn phone_path_over_wireguard_with_persistent_identity() {
     let created: serde_json::Value = serde_json::from_str(&created).unwrap();
     assert_eq!(created["value"]["kind"], "terminal");
     assert_eq!(created["value"]["terminal_id"], TERMINAL_ID);
+
+    // SAFETY: live handle, NUL-terminated name, and a writable error buffer.
+    let created_via_workspace = take_string(unsafe {
+        cmux_terminal_client_create_workspace(
+            client,
+            name.as_ptr(),
+            error.as_mut_ptr(),
+            error.len(),
+            TIMEOUT_MS,
+        )
+    });
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&created_via_workspace).unwrap(), created);
 
     // Attach in raw mode: replay, then live output, then echoed input.
     let terminal_c = c(TERMINAL_ID);

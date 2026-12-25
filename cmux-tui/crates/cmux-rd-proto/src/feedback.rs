@@ -3,6 +3,8 @@ use crate::error::{DecodeError, Reader};
 /// Most arrivals in one feedback; with the other limits a feedback payload
 /// stays under 1,100 bytes, inside every session's `max_datagram`.
 pub const MAX_ARRIVALS: usize = 128;
+/// The most LTR tokens one feedback payload acknowledges.
+pub const MAX_LTR_TOKENS: usize = 16;
 /// Most frames with NACKs in one feedback.
 pub const MAX_NACK_FRAMES: usize = 4;
 /// Most shard indexes per NACKed frame.
@@ -33,6 +35,8 @@ pub struct Feedback {
     pub decode_us: u32,
     /// The viewer could not decode from `acked_frame` on and asks for recovery.
     pub need_recovery: bool,
+    /// VideoToolbox LTR tokens for frames the viewer has fully received.
+    pub acked_ltr_tokens: Vec<u64>,
     pub arrivals: Vec<Arrival>,
     pub nacks: Vec<Nack>,
 }
@@ -40,17 +44,22 @@ pub struct Feedback {
 impl Feedback {
     /// Serializes the payload.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let arrivals = self.arrivals.get(..MAX_ARRIVALS).unwrap_or(&self.arrivals);
+        let nacks = self.nacks.get(..MAX_NACK_FRAMES).unwrap_or(&self.nacks);
+        let tokens = self.acked_ltr_tokens.get(..MAX_LTR_TOKENS).unwrap_or(&self.acked_ltr_tokens);
+        let nacks_bytes: usize =
+            nacks.iter().map(|n| 5 + n.indexes.len().min(MAX_NACK_INDEXES) * 2).sum();
+        let token_bytes = if tokens.is_empty() { 0 } else { 1 + tokens.len() * 8 };
+        let cap = 12 + arrivals.len() * 6 + nacks_bytes + token_bytes;
+        let mut out = Vec::with_capacity(cap);
         out.extend_from_slice(&self.acked_frame.to_le_bytes());
         out.extend_from_slice(&self.decode_us.to_le_bytes());
         out.push(u8::from(self.need_recovery));
-        let arrivals = self.arrivals.get(..MAX_ARRIVALS).unwrap_or(&self.arrivals);
         out.extend_from_slice(&(arrivals.len() as u16).to_le_bytes());
         for a in arrivals {
             out.extend_from_slice(&a.transport_seq.to_le_bytes());
             out.extend_from_slice(&a.arrival_us.to_le_bytes());
         }
-        let nacks = self.nacks.get(..MAX_NACK_FRAMES).unwrap_or(&self.nacks);
         out.push(nacks.len() as u8);
         for nack in nacks {
             out.extend_from_slice(&nack.frame.to_le_bytes());
@@ -58,6 +67,15 @@ impl Feedback {
             out.push(idx.len() as u8);
             for i in idx {
                 out.extend_from_slice(&i.to_le_bytes());
+            }
+        }
+        // LTR tokens ride in an optional tail after the NACKs, so a payload without them is
+        // byte-for-byte the version-1 layout. A viewer only acknowledges tokens a host sent,
+        // and only an LTR-aware host sends them, so an older host never sees the tail.
+        if !tokens.is_empty() {
+            out.push(tokens.len() as u8);
+            for token in tokens {
+                out.extend_from_slice(&token.to_le_bytes());
             }
         }
         out
@@ -89,9 +107,20 @@ impl Feedback {
             }
             nacks.push(Nack { frame, indexes });
         }
+        let mut acked_ltr_tokens = Vec::new();
+        if !r.is_empty() {
+            let n_tokens = r.u8()? as usize;
+            if n_tokens == 0 || n_tokens > MAX_LTR_TOKENS {
+                return Err(DecodeError::Invalid("ltr token count"));
+            }
+            acked_ltr_tokens.reserve(n_tokens);
+            for _ in 0..n_tokens {
+                acked_ltr_tokens.push(r.u64()?);
+            }
+        }
         if !r.is_empty() {
             return Err(DecodeError::Invalid("trailing bytes"));
         }
-        Ok(Self { acked_frame, decode_us, need_recovery, arrivals, nacks })
+        Ok(Self { acked_frame, decode_us, need_recovery, acked_ltr_tokens, arrivals, nacks })
     }
 }

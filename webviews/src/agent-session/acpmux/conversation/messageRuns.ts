@@ -27,9 +27,10 @@ import { inboxCounts } from "./inboxNotice";
 import { joinsReceivedRow } from "./laneNoticeBatches";
 import { isWaitingMessage } from "./pendingMessages";
 import { awaitsPermission, countsFailed, isRunning, runStretches, toolGroups, type ToolGroup } from "./toolGroups";
-import { toolRunPhrases } from "./toolRunSummary";
+import { toolRunPhrases, toolRunCategories } from "./toolRunSummary";
 import { visibleToolItems } from "./mcpPresentation";
 import type { Folds } from "./viewFolds";
+import { RowMemo } from "../../shared/rowMemo";
 
 export const messageRunRowId = (firstId: string) => `${MESSAGE_RUN}-${firstId}`;
 
@@ -50,13 +51,15 @@ type Member = {
   work: AcpmuxActivity[];
   failed: number;
   running: boolean;
+  /// The kinds of its line's phrases in the order they came ("sent", "received", a work category).
+  order: string[];
 };
 
 /// Each row's `member`, by the row: a function of the row alone, read for every row of the running
 /// turn on every record, and a run's member groups its calls and parses each command line
 /// (`toolGroups`). The running turn's earlier runs keep their row objects across records (turns.ts
 /// `earlierRun`), so a record reads only the rows it changed.
-const memberOf = new WeakMap<AcpmuxRow, Member | null>();
+const memberOf = new RowMemo<AcpmuxRow, Member | null>();
 
 function member(row: AcpmuxRow): Member | undefined {
   let kept = memberOf.get(row);
@@ -73,6 +76,7 @@ function readMember(row: AcpmuxRow): Member | undefined {
       work: [],
       failed: 0,
       running: row.compaction?.state === "running",
+      order: [],
     };
   // A tool's fire stays in sight: it ends a run, never folds into its line.
   if (isReceivedLine(row) && row.incoming?.kind === "message" && row.incoming.message.notice?.severity === "fire")
@@ -87,6 +91,7 @@ function readMember(row: AcpmuxRow): Member | undefined {
       work: [],
       failed: 0,
       running: false,
+      order: ["received"],
     };
   }
   // A folded run (codexRuns, shapeTurn): its lines as ToolRows draws them (`runStretches`).
@@ -105,6 +110,7 @@ function readMember(row: AcpmuxRow): Member | undefined {
         group.type === "agentCall" ||
         group.type === "dispatch" ||
         group.type === "whoElse" ||
+        group.type === "forum" ||
         (group.type === "subsession" && group.call.tool !== "send"),
     )
   )
@@ -112,23 +118,51 @@ function readMember(row: AcpmuxRow): Member | undefined {
   let lines = 0;
   for (const stretch of runStretches(row, groups)) lines += stretch.fold ? 1 : stretch.groups.length;
   // A group of sends counts each of its messages (toolGroups.ts `sendGroup`).
-  const sent = groups.reduce(
-    (sum, group) => sum + (group.type === "sendGroup" ? group.entries.length : isSend(group) ? 1 : 0),
-    0,
-  );
-  const sentItems = new Set(
-    groups.flatMap((group) =>
-      group.type === "sendGroup" ? group.items : isSend(group) && "item" in group ? [group.item] : [],
-    ),
-  );
-  const work = items.filter((item) => item.tool && !sentItems.has(item));
+  let sent = 0;
+  let sentItems: Set<AcpmuxActivity> | undefined;
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.type === "sendGroup") {
+      sent += group.entries.length;
+      sentItems ??= new Set();
+      for (let j = 0; j < group.items.length; j += 1) sentItems.add(group.items[j]!);
+    } else if (isSend(group)) {
+      sent += 1;
+      if ("item" in group) {
+        sentItems ??= new Set();
+        sentItems.add(group.item);
+      }
+    }
+  }
+  const work: AcpmuxActivity[] = [];
+  const order: string[] = [];
+  let failed = 0;
+  let running = false;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const isSentItem = sentItems !== undefined && sentItems.has(item);
+    const tool = item.tool;
+    if (tool) {
+      if (!isSentItem) work.push(item);
+      if (countsFailed(tool)) failed += 1;
+      if (!running && isRunning(tool)) running = true;
+    }
+    if (isSentItem) {
+      order.push("sent");
+    } else if (tool) {
+      const cats = toolRunCategories([item]);
+      for (let c = 0; c < cats.length; c += 1) order.push(cats[c]!);
+    }
+  }
   return {
     lines,
     sent,
     received: 0,
     work,
-    failed: items.filter((item) => item.tool && countsFailed(item.tool)).length,
-    running: items.some((item) => item.tool && isRunning(item.tool)),
+    failed,
+    running,
+    // Its calls' kinds in the order they ran: a message sent, or the work's category.
+    order,
   };
 }
 
@@ -150,60 +184,154 @@ function sameMembers(kept: readonly AcpmuxRow[], rows: readonly AcpmuxRow[], sta
   return true;
 }
 
+/// The ids of the messages a received row brought: a message's `msgId`, an inbox notice's prompt ids.
+function receivedIds(row: AcpmuxRow): readonly string[] {
+  if (row.incoming?.kind === "inbox") return row.incoming.notice.threads.flatMap((thread) => thread.promptIds);
+  const message = row.incoming?.kind === "message" ? row.incoming.message : undefined;
+  return message?.msgId ? [message.msgId] : [];
+}
+
 function foldedRun(members: readonly AcpmuxRow[]): FoldedRun {
-  const parts = members.map((row) => member(row)!);
-  const lines = parts.reduce((sum, part) => sum + part.lines, 0);
-  const sent = parts.reduce((sum, part) => sum + part.sent, 0);
-  const received = parts.reduce((sum, part) => sum + part.received, 0);
-  // A run of received lines that all join the turn's "Received N messages" row is not a message
-  // run: they draw in that row (laneNoticeBatches.ts `projectInboxRows`). One with a lane report,
-  // a task's result or a person's message among them still folds here.
-  const onlyReceived = sent === 0 && members.every(joinsReceivedRow);
-  // Two runs a compaction alone splits are one stretch of work too, message or not (spec "Compaction
-  // folds with the work"; Leo, 2026-11-12, ask-bc2af01f6e: "how come these aren't folded?"): only a
-  // compaction between two runs of the same turn, never one at a run's edge or between two turns.
-  const runs = members.filter((row) => row.kind === "activity");
-  const compacted =
-    runs.length > 1 &&
-    runs.every((row) => row.inBackground === runs[0]!.inBackground) &&
-    members.some(
-      (row, at) =>
-        row.kind === "compaction" &&
-        members.slice(0, at).some((m) => m.kind === "activity") &&
-        members.slice(at + 1).some((m) => m.kind === "activity"),
-    );
+  const count = members.length;
+  const parts: Member[] = [];
+  let lines = 0;
+  let sent = 0;
+  let received = 0;
+  let messages: Set<string> | undefined;
+  let onlyReceived = true;
+  let actCount = 0;
+  let firstActBg: string | undefined;
+  let sameBg = true;
+  let sawCompAfterAct = false;
+  let hasCompBetweenActs = false;
+
+  for (let i = 0; i < count; i += 1) {
+    const row = members[i]!;
+    const part = member(row)!;
+    parts.push(part);
+    lines += part.lines;
+    sent += part.sent;
+    if (sent > 0) onlyReceived = false;
+    else if (onlyReceived && part.lines !== 0 && !joinsReceivedRow(row)) onlyReceived = false;
+
+    const ids = receivedIds(row);
+    if (ids.length === 0) {
+      received += part.received;
+    } else {
+      messages ??= new Set();
+      for (let j = 0; j < ids.length; j += 1) {
+        const id = ids[j]!;
+        if (!messages.has(id)) {
+          messages.add(id);
+          received += 1;
+        }
+      }
+    }
+
+    if (row.kind === "activity") {
+      if (actCount === 0) firstActBg = row.inBackground;
+      else if (row.inBackground !== firstActBg) sameBg = false;
+      actCount += 1;
+      if (sawCompAfterAct) hasCompBetweenActs = true;
+    } else if (row.kind === "compaction" && actCount > 0) {
+      sawCompAfterAct = true;
+    }
+  }
+
+  const compacted = actCount > 1 && sameBg && hasCompBetweenActs;
   if (lines < 2 || (sent + received === 0 && !compacted) || onlyReceived) return null;
+
+  const work: AcpmuxActivity[] = [];
+  const order: string[] = [];
+  const orderSeen = new Set<string>();
+  const rows: string[] = [];
+  let failed = 0;
+  let running = false;
+  let version = count;
+
+  for (let i = 0; i < count; i += 1) {
+    const row = members[i]!;
+    const part = parts[i]!;
+    for (let j = 0; j < part.work.length; j += 1) work.push(part.work[j]!);
+    failed += part.failed;
+    if (part.running) running = true;
+    for (let j = 0; j < part.order.length; j += 1) {
+      const kind = part.order[j]!;
+      if (!orderSeen.has(kind)) {
+        orderSeen.add(kind);
+        order.push(kind);
+      }
+    }
+    rows.push(row.id);
+    if (row.id.endsWith(":fold")) rows.push(row.id.slice(0, -5));
+    if (row.joined) {
+      for (let j = 0; j < row.joined.length; j += 1) rows.push(row.joined[j]!);
+    }
+    version = (version * 31 + row.version) % 1_000_003;
+  }
+
   return {
     run: {
       sent,
       received,
-      work: parts.flatMap((part) => part.work),
-      failed: parts.reduce((sum, part) => sum + part.failed, 0),
-      running: parts.some((part) => part.running),
-      // A folded copy of an edit run is drawn under its source row's id and a suffix (turns.ts FOLDED).
-      rows: members.flatMap((row) => [
-        row.id,
-        ...(row.id.endsWith(":fold") ? [row.id.slice(0, -5)] : []),
-        ...(row.joined ?? []),
-      ]),
+      work,
+      failed,
+      running,
+      order,
+      rows,
+      messages: messages ? [...messages] : [],
     },
-    // Moves with every member's version: the memoized line and the height cache compare versions only.
-    version: members.reduce((sum, row) => (sum * 31 + row.version) % 1_000_003, members.length),
+    version,
   };
+}
+
+/// When a running turn's message runs fold (gallery `agent-pane.message-run-fold-timing`,
+/// `<html data-message-run-fold>`): `run-end` (shipped), once prose or a card ends the run, the
+/// moment its calls fold into their run's line (turns.ts `codexRuns`); `turn-end`, only when the turn
+/// ends; `now`, as soon as the run carries a message and draws two lines, the run the agent is still
+/// in included, which it did before (Leo, 2026-11-21: "the messages and whatever collapsing and
+/// stuff, sometimes it does so too soon in the midst of a turn"). Read once per running turn's shape.
+export type MessageRunFoldLook = "run-end" | "turn-end" | "now";
+export function messageRunFoldLook(): MessageRunFoldLook {
+  const set = typeof document === "undefined" ? undefined : document.documentElement?.dataset.messageRunFold;
+  return set === "turn-end" || set === "now" ? set : "run-end";
+}
+
+/// Whether the agent is still in the run that ends at `rows[end - 1]`: no paragraph of its own
+/// comes after it yet. A message that comes in, the live line or the next call never ends a run;
+/// the agent's prose does, as it ends a run of calls (turns.ts `codexRuns`).
+function stillInRun(rows: readonly AcpmuxRow[], end: number): boolean {
+  for (let at = end; at < rows.length; at += 1) if (rows[at]!.kind === "assistant") return false;
+  return true;
 }
 
 /// `rows` with each run that carries a message and draws two or more lines folded under its line:
 /// the line alone while closed, the line and its rows while open (`expanded` holds the line's id).
-/// A run without a message, or of one line, is `rows` as they were.
-export function foldMessageRuns(rows: AcpmuxRow[], expanded: Folds): AcpmuxRow[] {
+/// A run without a message, or of one line, is `rows` as they were. `live`: the rows are a running
+/// turn's, whose last run (after the agent's last paragraph) is still going and never folds: a
+/// message that comes in, or the next call, stays in sight until the run ends (`messageRunFoldLook`).
+export function foldMessageRuns(rows: AcpmuxRow[], expanded: Folds, live = false): AcpmuxRow[] {
+  const look = live ? messageRunFoldLook() : "now";
+  if (look === "turn-end") return rows;
   let out: AcpmuxRow[] | undefined;
   let index = 0;
+  // Rows an open background run already holds (backgroundRuns.ts, which runs first) are its own: a
+  // run of task notifications or peers there is never grouped a second time.
+  let held: Set<string> | undefined;
+  const joins = (row: AcpmuxRow) => member(row) && !held?.has(row.id);
   while (index < rows.length) {
+    const run = rows[index]!.backgroundRun;
+    if (run?.rows.length && rows[index]!.foldOpen) for (const id of run.rows) (held ??= new Set()).add(id);
     let end = index;
-    while (end < rows.length && member(rows[end]!)) end += 1;
+    while (end < rows.length && joins(rows[end]!)) end += 1;
     if (end === index) {
       out?.push(rows[index]!);
       index += 1;
+      continue;
+    }
+    if (look === "run-end" && stillInRun(rows, end)) {
+      out?.push(...rows.slice(index, end));
+      index = end;
       continue;
     }
     const first = rows[index]!;
@@ -286,13 +414,33 @@ export function messageRunFoldFor(drawn: readonly AcpmuxRow[], rowId: string): s
 /// file, received a message". The work between is counted as a run of tool calls counts
 /// (toolRunSummary.ts).
 export function messageRunSummary(t: Translate, run: AcpmuxMessageRun): string {
-  const phrases = [
-    ...(run.sent ? [run.sent === 1 ? t("messageRun.sent.one") : t("messageRun.sent.other", { n: run.sent })] : []),
-    ...toolRunPhrases(t, run.work),
-    ...(run.received
-      ? [run.received === 1 ? t("messageRun.received.one") : t("messageRun.received.other", { n: run.received })]
-      : []),
-  ];
+  const sent = run.sent
+    ? [run.sent === 1 ? t("messageRun.sent.one") : t("messageRun.sent.other", { n: run.sent })]
+    : [];
+  const received = run.received
+    ? [run.received === 1 ? t("messageRun.received.one") : t("messageRun.received.other", { n: run.received })]
+    : [];
+  const work = toolRunPhrases(t, run.work);
+  // Each phrase in the order its kind first came in the run (`order`), so the line only grows at its
+  // end while the run runs, and reads the same once it ended: a message sent after a command never
+  // jumps in before it. A finished background task's lead stays first (toolRunSummary.ts).
+  const categories = toolRunCategories(run.work) as string[];
+  const lead = work.slice(0, work.length - categories.length);
+  const byKind = new Map<string, string>([
+    ...(sent.length ? [["sent", sent[0]!] as const] : []),
+    ...(received.length ? [["received", received[0]!] as const] : []),
+    ...categories.map((category, at) => [category, work[lead.length + at]!] as const),
+  ]);
+  const ordered = (run.order ?? []).flatMap((kind) => {
+    const phrase = byKind.get(kind);
+    byKind.delete(kind);
+    return phrase === undefined ? [] : [phrase];
+  });
+  // A run read before it kept its order draws as it did: messages sent, the work, then received.
+  const rest = [...sent, ...work.slice(lead.length), ...received].filter((phrase) =>
+    [...byKind.values()].includes(phrase),
+  );
+  const phrases = [...lead, ...ordered, ...rest];
   const text = phrases.join(t("toolRun.separator"));
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

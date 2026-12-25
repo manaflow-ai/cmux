@@ -1,3 +1,7 @@
+import { SETTLING_SCROLLER_ATTRIBUTE, markScrolling } from "../../scrollers";
+import { createSharedResizeObserver, hasDeliveredInitialResize } from "../../ui/sharedResizeObserver";
+import { growthPending } from "./composer/fieldGrowthEvent";
+
 // The composer box's trailing actions (Codex's bolt, steer's ↵, Stop, the mic and Send), measured
 // onto the box as `--acpmux-actions-width` (composerLocation.css): the prompt in Claude's inline box
 // spans the actions' column too, so its scrollbar runs down the box's own right edge, and this width
@@ -16,11 +20,16 @@ const PROPERTY = "--acpmux-actions-width";
 export function followActionsWidth(field: HTMLElement): (() => void) | undefined {
   const box = field.closest<HTMLElement>(".acpmux-composer-box");
   if (!box) return undefined;
+  const view = box.ownerDocument.defaultView;
   let actions: HTMLElement | null = null;
-  const apply = () => {
+  let lastValue = box.style.getPropertyValue(PROPERTY);
+  let mutationFrame = 0;
+  const apply = (checkStyleAttr = false) => {
     if (!actions?.isConnected) return;
     const value = `${Math.ceil(actions.getBoundingClientRect().width)}px`;
-    if (box.style.getPropertyValue(PROPERTY) === value) return;
+    if (checkStyleAttr) lastValue = box.style.getPropertyValue(PROPERTY);
+    if (lastValue === value) return;
+    lastValue = value;
     // The new padding rewraps the draft after this frame's own scrolls ran (a resize observer is
     // told after animation frames): a draft shown to its end, as a paste or typing at the end leaves
     // it, stays at its end.
@@ -28,16 +37,27 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     box.style.setProperty(PROPERTY, value);
     if (atEnd) field.scrollTop = field.scrollHeight;
   };
-  // The one observer stops with the field (the cleanup below); it reads one box per change.
-  const observer = new ResizeObserver(apply);
-  const follow = () => {
+  // Shares the per-window ResizeObserver hub across composer fields; reads one box per change.
+  const observer = createSharedResizeObserver(() => apply(false));
+  const follow = (checkStyleAttr = false) => {
     const now = box.querySelector<HTMLElement>(ACTIONS);
     if (now !== actions) {
       if (actions) observer.unobserve(actions);
       actions = now;
       if (actions) observer.observe(actions);
     }
-    apply();
+    apply(checkStyleAttr);
+  };
+  const scheduleFollow = () => {
+    if (mutationFrame) return;
+    if (view?.requestAnimationFrame) {
+      mutationFrame = view.requestAnimationFrame(() => {
+        mutationFrame = 0;
+        if (box.isConnected) follow(true);
+      });
+    } else {
+      follow(true);
+    }
   };
   // The actions element can come after the field, or be replaced; and a write that cleared the
   // box's style (a field leaving the same box) is put back.
@@ -45,14 +65,97 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     typeof MutationObserver === "function"
       ? new MutationObserver((records) => {
           // The prompt's own edits (every keystroke) are not the actions'.
-          if (records.some((record) => record.target === box || !field.contains(record.target))) follow();
+          if (records.some((record) => record.target === box || !field.contains(record.target))) scheduleFollow();
         })
       : undefined;
   mutations?.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
-  follow();
+  follow(true);
   return () => {
+    if (mutationFrame) {
+      view?.cancelAnimationFrame?.(mutationFrame);
+      mutationFrame = 0;
+    }
     observer.disconnect();
     mutations?.disconnect();
     box.style.removeProperty(PROPERTY);
+  };
+}
+
+// The draft's thumb shows only for a moment (scrollers.ts MINIMAL_SCROLLER_CSS; Leo 2026-11-23: "it
+// should only appear briefly when the length changes, or when you scroll. not all the time. never
+// all the time."). A scroll marks the field itself (scrollers.ts installScrollingMarks); this marks it
+// when the draft's length changes while it overflows: a line typed, pasted or deleted past the cap,
+// or a rewrap after the pane is resized. The field's box and its text are observed: past the cap the
+// box keeps its height and only the text's grows. Nothing is marked as the field first lays out (a
+// restored draft does not flash) or while the draft fits (it has nothing to scroll). The fade in and
+// out is the shown scroller's (MarkdownField.tsx followShownScrollerFade).
+
+// The frames a length change waits for a pending growth to start (fieldGrowth.ts waits two for the edit).
+const PENDING_FRAMES = 6;
+
+/** Marks `field` scrolling when its draft's length changes while it overflows; returns the cleanup. */
+export function flashThumbOnLength(field: HTMLElement): () => void {
+  let length = hasDeliveredInitialResize(field) ? field.scrollHeight : -1;
+  let waiting = 0;
+  const observer = createSharedResizeObserver(() => {
+    const now = field.scrollHeight;
+    const first = length < 0;
+    if (now === length) return;
+    length = now;
+    if (first) return;
+    // A field growing to a height its draft fits (composer/fieldGrowth.ts, settling) overflows only the
+    // motion's height: a line typed is not past the cap. An edit whose growth has yet to start is decided
+    // once the growth (which waits frames for the edit to settle) took the field or not: checked each
+    // frame while it is still pending, a few frames at most.
+    // Marked, its thumb faded in under the growth and lingered after it landed (Leo, 2026-12-08: "the
+    // scroll thumb flickers intermittently").
+    const pastCap = () =>
+      field.scrollHeight > field.clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+    if (!growthPending(field)) {
+      if (pastCap()) markScrolling(field);
+      return;
+    }
+    if (typeof requestAnimationFrame !== "function") return;
+    if (waiting) cancelAnimationFrame(waiting);
+    let frames = 0;
+    const decide = () => {
+      waiting = 0;
+      if (!field.isConnected) return;
+      if (growthPending(field) && ++frames < PENDING_FRAMES) {
+        waiting = requestAnimationFrame(decide);
+        return;
+      }
+      if (pastCap()) markScrolling(field);
+    };
+    waiting = requestAnimationFrame(decide);
+  });
+  observer.observe(field);
+  const watchedChildren = new Set<HTMLElement>();
+  const watchText = () => {
+    const live = new Set<HTMLElement>();
+    for (const child of field.children) {
+      if (child instanceof HTMLElement) live.add(child);
+    }
+    for (const prev of watchedChildren) {
+      if (!live.has(prev)) {
+        observer.unobserve(prev);
+        watchedChildren.delete(prev);
+      }
+    }
+    for (const child of live) {
+      if (watchedChildren.has(child)) continue;
+      watchedChildren.add(child);
+      observer.observe(child);
+    }
+  };
+  watchText();
+  // The editor mounts after the field (MarkdownField.tsx): its element is observed once it is there.
+  const children = typeof MutationObserver === "function" ? new MutationObserver(watchText) : undefined;
+  children?.observe(field, { childList: true });
+  return () => {
+    if (waiting) cancelAnimationFrame(waiting);
+    watchedChildren.clear();
+    observer.disconnect();
+    children?.disconnect();
   };
 }

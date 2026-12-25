@@ -35,11 +35,20 @@ class BuildClassTests(unittest.TestCase):
             self.assertEqual(classify_path(ROOT, path)[0], "app", path)
 
     def test_crate_outside_the_workspace_names_its_own_build(self):
-        # cmux-tui excludes cmux-rd-host: it is its own workspace, built on its own (review F1 on
-        # #36567). cmux-tui also compiles it, through a macOS-only path dependency.
+        # cmux-tui excludes the agent screen-detection plugin: it is its own workspace and lockfile, built
+        # on its own (review F1 on #36567). cmux-tui also compiles it, through a path dependency.
+        crate = "cmux-tui/bindings/examples/rust-agent-screen-detection"
+        self.assertEqual(rust_workspaces(ROOT, crate), ["cmux-tui", crate])
+        self.assertEqual(classify_path(ROOT, crate + "/src/main.rs")[0], "blaze")
+        self.assertIn(crate + ")", classify_path(ROOT, crate + "/src/main.rs")[1])
+
+    def test_an_excluded_crate_an_app_phase_builds_is_app(self):
+        # cmux-rd-host is excluded too and is its own workspace, but since #45123 the app scheme's
+        # Screen Sharing helper phase names it as an input, so a change to it needs the app build.
         crate = "cmux-tui/crates/cmux-rd-host"
         self.assertEqual(rust_workspaces(ROOT, crate), ["cmux-tui", crate])
-        self.assertIn(crate + ")", classify_path(ROOT, crate + "/src/main.rs")[1])
+        self.assertEqual(classify_path(ROOT, crate + "/src/main.rs"),
+                         ("app", "an input of the app scheme's build phases (cmux.xcodeproj)"))
 
     def test_a_member_names_the_workspace_it_joins(self):
         # cmux-sdk-ffi has no [workspace] and sits inside cmux-tui's tree, but its manifest joins

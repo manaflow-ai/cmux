@@ -225,7 +225,7 @@ impl Hub {
     /// Record one completed turn. Called before report delivery and by reads racing that hook.
     pub(super) fn lane_report_ended(&self, lane: &str, turn: u64) {
         let Ok(session) = self.resolve(lane) else { return };
-        let Some(last) = session.meta().last_turn else { return };
+        let Some(last) = session.read_meta(|m| m.last_turn.clone()) else { return };
         // Never attribute the next turn's result to this turn if its end hooks run out of order.
         if last.get("turnCount").and_then(Value::as_u64) != Some(turn) {
             return;
@@ -334,21 +334,45 @@ impl Hub {
         lane: &str,
         events: &[EventRecord],
     ) {
+        self.lane_report_read_events(caller, lane, events, |e| Some((e.seq, &e.kind, &e.msg)));
+    }
+
+    /// An unchanged cached page contains the same records as a fresh read. Check the current
+    /// caller and current lane link just as on a fresh read.
+    pub(crate) fn lane_report_event_page_read(
+        self: &Arc<Self>,
+        caller: Option<&str>,
+        lane: &str,
+        page: &Value,
+    ) {
+        if let Some(events) = page.get("events").and_then(Value::as_array) {
+            self.lane_report_read_events(caller, lane, events, |e| {
+                Some((e.get("seq")?.as_u64()?, e.get("kind")?.as_str()?, e.get("msg")?))
+            });
+        }
+    }
+
+    fn lane_report_read_events<E>(
+        self: &Arc<Self>,
+        caller: Option<&str>,
+        lane: &str,
+        events: &[E],
+        fields: impl Fn(&E) -> Option<(u64, &str, &Value)>,
+    ) {
         self.lane_report_read_where(caller, lane, |r| {
-            events.iter().any(|e| {
-                r.start_seq > 0
-                    && e.kind == "turn_result"
-                    && e.msg.get("turnId").and_then(Value::as_str) == Some(r.turn_id.as_str())
-                    && events.iter().any(|reply| {
-                        reply.seq > r.start_seq
-                            && reply.seq < e.seq
-                            && reply
-                                .msg
-                                .pointer("/params/update/sessionUpdate")
-                                .and_then(Value::as_str)
-                                == Some("agent_message_chunk")
-                    })
-            })
+            r.start_seq > 0
+                && events.iter().filter_map(&fields).any(|(end, kind, msg)| {
+                    kind == "turn_result"
+                        && msg.get("turnId").and_then(Value::as_str) == Some(r.turn_id.as_str())
+                        && events.iter().filter_map(&fields).any(|(seq, _, msg)| {
+                            seq > r.start_seq
+                                && seq < end
+                                && msg
+                                    .pointer("/params/update/sessionUpdate")
+                                    .and_then(Value::as_str)
+                                    == Some("agent_message_chunk")
+                        })
+                })
         });
     }
 
@@ -442,24 +466,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn receipts_are_exact_turns_and_bounded_without_dropping_live_waits() {
-        let mut reads = Reads::default();
-        reads.waits.insert("live".into(), 1);
-        reads.turns.insert(1, Receipt { turn_id: "live".into(), ..Default::default() });
-        for turn in 2..100 {
-            reads
-                .turns
-                .insert(turn, Receipt { ended: true, read: turn == 98, ..Default::default() });
-            reads.trim();
-        }
-        assert_eq!(reads.turns.len(), 64);
-        assert!(reads.turns.contains_key(&1));
-        assert!(reads.turns.get(&98).unwrap().read);
-        assert!(!reads.turns.get(&99).unwrap().read);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "lane_report_reads_tests.rs"]
+mod tests;

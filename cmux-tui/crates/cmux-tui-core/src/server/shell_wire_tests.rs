@@ -5,6 +5,7 @@
 use super::super::bounded_outbound::OutboundItem;
 use super::super::tests::captured_writer;
 use super::super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// A folder of its own, removed after the test.
 struct Folder(PathBuf);
@@ -37,6 +38,7 @@ fn reply(mux: &Arc<Mux>, client: u64, request: Value) -> Value {
             Some(OutboundItem::Flush(flushed)) => {
                 let _ = flushed.send(());
             }
+            Some(OutboundItem::Frame(_)) => panic!("a frame without attach-frames-v1"),
             None => panic!("the writer closed with no reply"),
         }
     }
@@ -92,6 +94,7 @@ fn a_waiting_read_does_not_hold_the_connection() {
                 break serde_json::from_str::<Value>(&text.to_string()).unwrap();
             }
             Some(OutboundItem::Flush(flushed)) => drop(flushed.send(())),
+            Some(OutboundItem::Frame(_)) => panic!("a frame without attach-frames-v1"),
             None => panic!("closed"),
         }
     };
@@ -135,8 +138,8 @@ fn a_relayed_web_or_unregistered_connection_runs_nothing() {
     let (cwd, _gone) = folder();
     let marker = cwd.join("ran");
     let command = format!("touch {}", marker.display());
-    let remote = mux.control_clients.register(ClientTransport::Remote, captured_writer().0);
-    let socket = mux.control_clients.register(ClientTransport::WebSocket, captured_writer().0);
+    let remote = mux.control_clients().register(ClientTransport::Remote, captured_writer().0);
+    let socket = mux.control_clients().register(ClientTransport::WebSocket, captured_writer().0);
     for client in [remote, socket, 9_999] {
         let run = reply(&mux, client, json!({"cmd":"shell-run","command":command,"cwd":cwd}));
         assert_eq!(run["ok"], false, "{run}");
@@ -156,4 +159,17 @@ fn the_native_owner_link_carries_the_commands_and_their_capability() {
     assert!(native_owner::carries(crate::shell_runs::CAPABILITY));
     let mux = Mux::new_for_test("shell-wire", crate::SurfaceOptions::default());
     assert!(identify_capabilities(&mux).contains(&crate::shell_runs::CAPABILITY));
+}
+
+/// A newer app may add a field. An older daemon still reads and stops the run it names; what to run stays strict.
+#[test]
+fn a_newer_apps_field_does_not_stop_a_read_or_a_stop() {
+    use super::{ReadParams, RunParams, StopParams};
+    let run = format!("run_{}", "0".repeat(32));
+    serde_json::from_value::<ReadParams>(json!({"run": run, "after": 4, "future_field": 1}))
+        .unwrap();
+    serde_json::from_value::<StopParams>(json!({"run": run, "future_field": 1})).unwrap();
+    assert!(
+        serde_json::from_value::<RunParams>(json!({"command": "ls", "future_field": 1})).is_err()
+    );
 }

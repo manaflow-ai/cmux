@@ -4,10 +4,17 @@
 //! only interprets the bounded settings overlay and returns deterministic
 //! projection mutations for the native view to apply mechanically.
 
+use crate::sidebar_row_layout::quote;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// The most entries a settings list (`sidebar.sections.hidden`, `.order`)
+/// holds. The sidebar document the planner reads has no count limit, and
+/// neither do its sections, nodes or the workspace rules: the planner costs
+/// about its input, and every sidebar keeps its settings (issue 74711; at
+/// 256 every setting was dropped once one section held 257 workspaces, and
+/// past the document's old 64 sections or 20,000 items all of them were).
 const MAX_ENTRIES: usize = 256;
 const MAX_ID: usize = 128;
 const MAX_ORDER: i64 = 1_000_000;
@@ -60,6 +67,9 @@ pub struct Reply {
     /// Valid per-workspace target group ids and explicit order keys.
     pub workspace_groups: BTreeMap<String, String>,
     pub workspace_orders: BTreeMap<String, i64>,
+    /// The settings hide the selected workspace or its section, and only the selection keeps it
+    /// shown: the next selection change must plan again. Any other selection change needs no plan.
+    pub selection_spared: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,6 +88,7 @@ struct Plan {
     hidden_workspaces: Vec<String>,
     workspace_groups: BTreeMap<String, String>,
     workspace_orders: BTreeMap<String, i64>,
+    selection_spared: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,7 +115,8 @@ fn list(value: &Value, path: &str, problems: &mut Vec<Problem>) -> Vec<String> {
         });
         return Vec::new();
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(items.len());
     for (index, item) in items.iter().take(MAX_ENTRIES).enumerate() {
         let Some(id) = item.as_str() else {
             problems.push(Problem {
@@ -120,7 +132,7 @@ fn list(value: &Value, path: &str, problems: &mut Vec<Problem>) -> Vec<String> {
             });
             continue;
         }
-        if out.iter().any(|seen| seen == id) {
+        if !seen.insert(id) {
             problems.push(Problem {
                 path: format!("{path}[{index}]"),
                 why: "duplicate id; keeping the first occurrence".into(),
@@ -150,16 +162,10 @@ fn config(
 
     let mut workspaces = BTreeMap::new();
     if let Some(entries) = request.workspaces.as_object() {
-        if entries.len() > MAX_ENTRIES {
-            problems.push(Problem {
-                path: "sidebar.workspaces".into(),
-                why: format!("ignored object with more than {MAX_ENTRIES} entries"),
-            });
-            return (hidden, order, workspaces);
-        }
         for (id, value) in entries {
-            let path = format!("sidebar.workspaces.{id}");
             if !valid_id(id) {
+                // An id past MAX_ID can be a pasted blob: say where, quoting it short.
+                let path = format!("sidebar.workspaces.{}", quote(id));
                 problems.push(Problem {
                     path,
                     why: "expected a non-empty workspace id of at most 128 characters".into(),
@@ -167,7 +173,10 @@ fn config(
                 continue;
             }
             let Some(fields) = value.as_object() else {
-                problems.push(Problem { path, why: "expected an object".into() });
+                problems.push(Problem {
+                    path: format!("sidebar.workspaces.{id}"),
+                    why: "expected an object".into(),
+                });
                 continue;
             };
             let hidden = match fields.get("hidden") {
@@ -229,59 +238,61 @@ fn plan(
     workspaces: &BTreeMap<String, Workspace>,
     problems: &mut Vec<Problem>,
 ) -> Plan {
-    let input_len = input.len().min(MAX_ENTRIES);
-    let mut section_for_workspace = BTreeMap::new();
-    let mut section_ids = BTreeSet::new();
-    let mut section_keys = BTreeSet::new();
+    let input_len = input.len();
+    let mut section_for_workspace: HashMap<&str, &str> = HashMap::new();
+    let mut section_ids: HashSet<&str> = HashSet::with_capacity(input_len);
+    let mut section_keys: HashSet<&str> = HashSet::with_capacity(input_len * 2);
     // `None` marks an ambiguous display name. Exact group ids are kept in a
     // separate set, so an id still wins when it happens to equal another
     // group's display name.
-    let mut valid_groups: BTreeMap<String, BTreeMap<String, Option<String>>> = BTreeMap::new();
-    let mut group_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut add_group_alias = |section: &str, alias: &str, id: &str| {
-        let aliases = valid_groups.entry(section.to_owned()).or_default();
-        match aliases.get(alias) {
-            None => {
-                aliases.insert(alias.to_owned(), Some(id.to_owned()));
-            }
-            Some(Some(existing)) if existing == id => {}
-            Some(_) => {
-                aliases.insert(alias.to_owned(), None);
-            }
-        }
-    };
-    for (section_index, section) in input.iter().take(input_len).enumerate() {
-        if !section_ids.insert(section.id.clone()) {
+    let mut valid_groups: HashMap<&str, HashMap<&str, Option<&str>>> = HashMap::new();
+    let mut group_ids: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut workspace_group_for: HashMap<&str, (&str, &str)> = HashMap::new();
+    for (section_index, section) in input.iter().enumerate() {
+        let sec_id = section.id.as_str();
+        if !section_ids.insert(sec_id) {
             problems.push(Problem {
                 path: format!("sidebar.input[{section_index}].id"),
                 why: "duplicate section id; keeping the first section".into(),
             });
         }
-        section_keys.insert(section.id.clone());
-        section_keys.extend(section.keys.iter().cloned());
-        for (node_index, node) in section.nodes.iter().take(MAX_ENTRIES).enumerate() {
-            if node.kind == "group" {
-                group_ids.entry(section.id.clone()).or_default().insert(node.id.clone());
+        section_keys.insert(sec_id);
+        section_keys.extend(section.keys.iter().map(String::as_str));
+        for (node_index, node) in section.nodes.iter().enumerate() {
+            let is_group = node.kind == "group";
+            if is_group {
+                group_ids.entry(sec_id).or_default().insert(node.id.as_str());
                 if let Some(name) = &node.name {
-                    add_group_alias(&section.id, name, &node.id);
+                    let aliases = valid_groups.entry(sec_id).or_default();
+                    match aliases.get(name.as_str()) {
+                        None => {
+                            aliases.insert(name.as_str(), Some(node.id.as_str()));
+                        }
+                        Some(Some(existing)) if *existing == node.id.as_str() => {}
+                        Some(_) => {
+                            aliases.insert(name.as_str(), None);
+                        }
+                    }
                 }
             }
-            for (workspace_index, workspace) in
-                node.workspace_ids.iter().take(MAX_ENTRIES).enumerate()
-            {
-                if section_for_workspace.contains_key(workspace) {
+            for (workspace_index, workspace) in node.workspace_ids.iter().enumerate() {
+                let ws_id = workspace.as_str();
+                if is_group {
+                    workspace_group_for.insert(ws_id, (sec_id, node.id.as_str()));
+                }
+                if section_for_workspace.contains_key(ws_id) {
                     problems.push(Problem {
                         path: format!("sidebar.input[{section_index}].nodes[{node_index}].workspace_ids[{workspace_index}]"),
                         why: "duplicate workspace id; keeping the first listing".into(),
                     });
                 } else {
-                    section_for_workspace.insert(workspace.clone(), section.id.clone());
+                    section_for_workspace.insert(ws_id, sec_id);
                 }
             }
         }
     }
     for (index, key) in hidden.iter().enumerate() {
-        if !section_keys.contains(key) {
+        if !section_keys.contains(key.as_str()) {
             problems.push(Problem {
                 path: format!("sidebar.sections.hidden[{index}]"),
                 why: "unknown section id; ignoring it".into(),
@@ -289,43 +300,42 @@ fn plan(
         }
     }
     for (index, key) in order.iter().enumerate() {
-        if !section_keys.contains(key) {
+        if !section_keys.contains(key.as_str()) {
             problems.push(Problem {
                 path: format!("sidebar.sections.order[{index}]"),
                 why: "unknown section id; ignoring it".into(),
             });
         }
     }
-    let selected_section = selected.and_then(|id| section_for_workspace.get(id)).cloned();
-    let hidden_sections = input
-        .iter()
-        .take(input_len)
-        .filter(|section| {
-            hidden.iter().any(|key| {
-                section.keys.iter().any(|candidate| candidate == key) || section.id == *key
-            })
-        })
-        .filter(|section| selected_section.as_deref() != Some(section.id.as_str()))
-        .map(|section| section.id.clone())
-        .collect::<Vec<_>>();
-    let hidden_section_set: BTreeSet<_> = hidden_sections.iter().cloned().collect();
+    let selected_section: Option<&str> =
+        selected.and_then(|id| section_for_workspace.get(id).copied());
+    let mut selection_spared = selected.is_some_and(|id| {
+        section_for_workspace.contains_key(id) && workspaces.get(id).is_some_and(|w| w.hidden)
+    });
+    let hidden_set: HashSet<&str> = hidden.iter().map(String::as_str).collect();
+    let mut hidden_sections = Vec::new();
+    let mut hidden_section_set: HashSet<&str> = HashSet::new();
+    if !hidden_set.is_empty() {
+        for section in input {
+            let matches_hidden = hidden_set.contains(section.id.as_str())
+                || section.keys.iter().any(|candidate| hidden_set.contains(candidate.as_str()));
+            if !matches_hidden {
+                continue;
+            }
+            let selected_here = selected_section == Some(section.id.as_str());
+            selection_spared |= selected_here;
+            if !selected_here {
+                hidden_section_set.insert(section.id.as_str());
+                hidden_sections.push(section.id.clone());
+            }
+        }
+    }
 
     let mut hidden_workspaces = Vec::new();
     let mut workspace_groups = BTreeMap::new();
     let mut workspace_orders = BTreeMap::new();
-    let mut workspace_group_for = BTreeMap::new();
-    for section in input.iter().take(input_len) {
-        for node in section.nodes.iter().take(MAX_ENTRIES) {
-            if node.kind == "group" {
-                for workspace in node.workspace_ids.iter().take(MAX_ENTRIES) {
-                    workspace_group_for
-                        .insert(workspace.clone(), (section.id.clone(), node.id.clone()));
-                }
-            }
-        }
-    }
     for (workspace, setting) in workspaces {
-        let Some(section) = section_for_workspace.get(workspace) else {
+        let Some(&section) = section_for_workspace.get(workspace.as_str()) else {
             problems.push(Problem {
                 path: format!("sidebar.workspaces.{workspace}"),
                 why: "unknown workspace id; ignoring it".into(),
@@ -339,22 +349,24 @@ fn plan(
             hidden_workspaces.push(workspace.clone());
         }
         if let Some(target) = &setting.group {
-            let group_id = if group_ids.get(section).is_some_and(|ids| ids.contains(target)) {
-                Some(target.clone())
-            } else {
-                valid_groups
-                    .get(section)
-                    .and_then(|groups| groups.get(target))
-                    .and_then(Option::as_ref)
-                    .cloned()
-            };
+            let group_id: Option<&str> =
+                if group_ids.get(section).is_some_and(|ids| ids.contains(target.as_str())) {
+                    Some(target.as_str())
+                } else {
+                    valid_groups
+                        .get(section)
+                        .and_then(|groups| groups.get(target.as_str()))
+                        .and_then(|opt| *opt)
+                };
             if let Some(group_id) = group_id {
-                if workspace_group_for.get(workspace) != Some(&(section.clone(), group_id.clone()))
-                {
-                    workspace_groups.insert(workspace.clone(), group_id);
+                if workspace_group_for.get(workspace.as_str()) != Some(&(section, group_id)) {
+                    workspace_groups.insert(workspace.clone(), group_id.to_owned());
                 }
             } else {
-                problems.push(Problem { path: format!("sidebar.workspaces.{workspace}.group"), why: "group was not found in the workspace's section; keeping its document placement".into() });
+                problems.push(Problem {
+                    path: format!("sidebar.workspaces.{workspace}.group"),
+                    why: "group was not found in the workspace's section; keeping its document placement".into(),
+                });
             }
         }
         if let Some(value) = setting.order {
@@ -364,6 +376,10 @@ fn plan(
 
     // Reorder only within each existing region. This keeps app and fixed-band
     // boundaries intact while allowing a user order to rank known sections.
+    let mut order_rank: HashMap<&str, usize> = HashMap::with_capacity(order.len());
+    for (idx, key) in order.iter().enumerate() {
+        order_rank.entry(key.as_str()).or_insert(idx);
+    }
     let mut section_order = Vec::with_capacity(input_len);
     let mut start = 0;
     while start < input_len {
@@ -373,48 +389,41 @@ fn plan(
         while end < input_len && input.get(end).is_some_and(|section| section.region == region) {
             end += 1;
         }
-        let mut chunk = input.iter().skip(start).take(end - start).collect::<Vec<_>>();
-        chunk.sort_by_key(|section| {
-            order
+        let slice = input.get(start..end).unwrap_or_default();
+        if order_rank.is_empty() {
+            section_order.extend(slice.iter().map(|section| section.id.clone()));
+        } else {
+            let mut chunk: Vec<(usize, &SectionInput)> = slice
                 .iter()
-                .position(|key| {
-                    section.keys.iter().any(|candidate| candidate == key) || section.id == *key
+                .map(|section| {
+                    let mut rank =
+                        order_rank.get(section.id.as_str()).copied().unwrap_or(usize::MAX);
+                    for candidate in &section.keys {
+                        if let Some(&pos) = order_rank.get(candidate.as_str()) {
+                            rank = rank.min(pos);
+                        }
+                    }
+                    (rank, section)
                 })
-                .unwrap_or(usize::MAX)
-        });
-        section_order.extend(chunk.into_iter().map(|section| section.id.clone()));
+                .collect();
+            chunk.sort_by_key(|&(rank, _)| rank);
+            section_order.extend(chunk.into_iter().map(|(_, section)| section.id.clone()));
+        }
         start = end;
     }
-    Plan { section_order, hidden_sections, hidden_workspaces, workspace_groups, workspace_orders }
+    Plan {
+        section_order,
+        hidden_sections,
+        hidden_workspaces,
+        workspace_groups,
+        workspace_orders,
+        selection_spared,
+    }
 }
 
 pub fn respond(request: &Request) -> Reply {
     let mut problems = Vec::new();
-    let input_too_large = request.input.len() > MAX_ENTRIES
-        || request.input.iter().any(|section| {
-            section.nodes.len() > MAX_ENTRIES
-                || section.nodes.iter().any(|node| node.workspace_ids.len() > MAX_ENTRIES)
-        });
-    if input_too_large {
-        problems.push(Problem {
-            path: "sidebar.input".into(),
-            why: format!("ignored sidebar document larger than {MAX_ENTRIES} entries per level"),
-        });
-    }
     let (hidden, order, workspaces) = config(request, &mut problems);
-    if input_too_large {
-        return Reply {
-            hidden,
-            order,
-            workspaces,
-            problems,
-            section_order: Vec::new(),
-            hidden_sections: Vec::new(),
-            hidden_workspaces: Vec::new(),
-            workspace_groups: BTreeMap::new(),
-            workspace_orders: BTreeMap::new(),
-        };
-    }
     let plan = plan(
         &request.input,
         request.selected.as_deref(),
@@ -433,6 +442,7 @@ pub fn respond(request: &Request) -> Reply {
         hidden_workspaces: plan.hidden_workspaces,
         workspace_groups: plan.workspace_groups,
         workspace_orders: plan.workspace_orders,
+        selection_spared: plan.selection_spared,
     }
 }
 
@@ -501,20 +511,20 @@ mod tests {
     }
 
     #[test]
-    fn oversized_document_keeps_the_projection_unchanged() {
-        let nodes = (0..257)
-            .map(|index| json!({"id": format!("ws-{index}"), "kind": "workspace", "workspace_ids": [format!("ws-{index}")]}))
+    fn a_document_of_any_size_keeps_its_settings() {
+        // 257 sections: past the planner's old 256, which dropped every setting (issue 74711).
+        let sections = (0..257)
+            .map(|index| json!({"id": format!("sec-{index}"), "keys": ["projects"], "region": "middle", "nodes": []}))
             .collect::<Vec<_>>();
         let request: Request = serde_json::from_value(json!({
             "sections": {"hidden": ["projects"]},
-            "input": [{"id": "projects", "region": "middle", "nodes": nodes}]
+            "input": sections
         }))
         .unwrap();
         let reply = respond(&request);
-        assert!(reply.hidden_sections.is_empty());
-        assert!(reply.hidden_workspaces.is_empty());
-        assert_eq!(reply.section_order, Vec::<String>::new());
-        assert_eq!(reply.problems.len(), 1);
+        assert_eq!(reply.hidden_sections.len(), 257);
+        assert_eq!(reply.section_order.len(), 257);
+        assert!(reply.problems.is_empty(), "{:?}", reply.problems);
     }
 
     #[test]
@@ -537,3 +547,7 @@ mod tests {
         assert!(reply.problems.iter().any(|problem| problem.path.ends_with("workspace_ids[1]")));
     }
 }
+
+#[cfg(test)]
+#[path = "sidebar_section_customization_stress_tests.rs"]
+mod stress_tests;

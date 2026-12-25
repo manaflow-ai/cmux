@@ -6,7 +6,7 @@
 //! turn sends that frozen view again byte for byte (spec 5a.1: a fold alone
 //! does not change it; a re-render folds the summaries in).
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -69,7 +69,7 @@ fn prompt_text(h: &Harness, turn: usize) -> String {
 fn until_prompt(h: &mut Harness, n: usize) -> Duration {
     let asked = Instant::now();
     while h.agents.inner.lock().unwrap().prompts.len() < n {
-        h.step();
+        h.poll_step();
     }
     asked.elapsed()
 }

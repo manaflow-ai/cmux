@@ -5,12 +5,18 @@
 //! (`SettingsSchema.appIDPattern`, generated) and the web page read the same
 //! pattern.
 
+#[cfg(feature = "schema")]
 use std::sync::OnceLock;
 
+#[cfg(feature = "schema")]
 use serde_json::Value;
 
-const MANIFEST_SCHEMA: &str = include_str!("../../../cmux-app-host/schema/v2/cmux-app.schema.json");
+/// The cmux-app manifest JSON Schema; `cmux_app_manifest::SCHEMA` is this same static, so the
+/// binary carries one copy.
+pub static MANIFEST_SCHEMA: &str =
+    include_str!("../../../cmux-app-host/schema/v2/cmux-app.schema.json");
 
+#[cfg(feature = "schema")]
 fn app_id_regex() -> Option<&'static regex::Regex> {
     static REGEX: OnceLock<Option<regex::Regex>> = OnceLock::new();
     REGEX
@@ -22,22 +28,18 @@ fn app_id_regex() -> Option<&'static regex::Regex> {
 }
 
 /// The manifest's app id pattern; `None` only in a broken build.
+#[cfg(feature = "schema")]
 pub fn app_id_pattern() -> Option<&'static str> {
     app_id_regex().map(regex::Regex::as_str)
 }
 
 /// Whether `id` is an id an app manifest may have. False when the pattern
 /// could not be read (fail closed).
+#[cfg(feature = "schema")]
 pub fn is_valid_app_id(id: &str) -> bool {
     app_id_regex().is_some_and(|regex| regex.is_match(id))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_manifest_schema_has_an_app_id_pattern() {
-        assert!(super::app_id_pattern().is_some());
-        assert!(super::is_valid_app_id("local/web-pane"));
-        assert!(!super::is_valid_app_id("Foo/Bar"));
-    }
-}
+#[cfg(all(test, feature = "schema"))]
+#[path = "app_id_tests.rs"]
+mod tests;

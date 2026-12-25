@@ -24,11 +24,15 @@ extension HomeChiefRoster {
         return HomeRecipientLook(avatar: avatars[id] ?? fallback, tag: tag, activity: row.map { Self.activity(of: $0, now: now) })
     }
 
+    private static let activityFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter
+    }()
+
     /// "Active 2 hours ago" for a Chief's conversation, or "No messages yet" for an empty one.
     static func activity(of row: InboxRow, now: Date) -> String {
         guard row.summary.lastSeq > 0 else { return HomeConversationStrings.noMessagesYet }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .full
-        return HomeConversationStrings.activeAgo(formatter.localizedString(for: min(row.timestamp, now), relativeTo: now))
+        return HomeConversationStrings.activeAgo(activityFormatter.localizedString(for: min(row.timestamp, now), relativeTo: now))
     }
 }

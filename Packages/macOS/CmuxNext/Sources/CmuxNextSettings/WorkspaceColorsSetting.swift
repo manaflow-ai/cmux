@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `workspaceColors.indicatorStyle` (#25653): the key classic reads for the same choice, so one
 /// cmux.json colors rows the same way in both apps (classic's `solidFill` reads as `fill`).

@@ -73,6 +73,8 @@ public final class ScreenSharingViewer: Identifiable {
     /// Every session this viewer ended or left on the hub (the service ignores later tickets for them).
     @ObservationIgnored var sessionLeft: @MainActor (String) -> Void = { _ in }
     @ObservationIgnored private var pendingSignaling: (any ScreenSignaling)?
+    /// The stream's start, fps, drops and freezes for the latency surfaces (OBSERVABILITY.md).
+    @ObservationIgnored private let streamLatency = ScreenStreamLatency()
     @ObservationIgnored private var requestTask: Task<Void, Never>?
     @ObservationIgnored private var reattachTask: Task<Void, Never>?
     /// A denial or end the hub pushed before the request's HTTP answer named its session.
@@ -121,6 +123,9 @@ public final class ScreenSharingViewer: Identifiable {
     /// Asks the Mac for a session (Connect, Try Again).
     public func request(_ scope: SessionScope) {
         droppedSessionID = nil
+        // A person's request starts the reattach backoff over.
+        reattachAttempts = 0
+        streamCameUpAt = nil
         reattachTask?.cancel()
         reattachTask = nil
         cancelPending(endingSession: true)
@@ -174,10 +179,40 @@ public final class ScreenSharingViewer: Identifiable {
             switch session.state {
             case .pending?: phase = .waitingForApproval(sessionID: session.id, scope: scope)
             case .ended?: phase = .ended(reason: nil)
-            case .approved?, .live?, nil: phase = .approved(sessionID: session.id, scope: session.scope ?? scope)
+            case .approved?, .live?, nil:
+                phase = .approved(sessionID: session.id, scope: session.scope ?? scope)
+                scheduleTicketWait(session.id)
             }
         case let .failure(error):
             phase = .refused(ScreenSharingRefusal(error), requested: scope)
+        }
+    }
+
+    /// How long an approved session waits for its `session.ticket` push before asking the hub for it.
+    @ObservationIgnored var ticketWait: Duration = .seconds(8)
+
+    /// Approved, and the ticket never came: pushes have no backlog, so a ticket pushed while the
+    /// hub socket was down is gone and the screen said Connecting forever. Past the wait the
+    /// ticket is asked for directly (`/reattach` re-admits an approved session); if the hub has
+    /// none either, the screen says why, with Try Again.
+    private func scheduleTicketWait(_ id: String) {
+        reattachTask?.cancel()
+        let hub = hub, reattach = reattachSession, wait = ticketWait
+        reattachTask = Task { [weak self] in
+            do { try await Task.sleep(for: wait) } catch { return }
+            guard let self, case let .approved(current, scope) = self.phase, current == id else { return }
+            let answer: Result<SessionTicket, DeviceHubError>
+            do { answer = .success(try await reattach(hub, id)) } catch {
+                answer = .failure(error as? DeviceHubError ?? .transport("\(error)"))
+            }
+            guard !Task.isCancelled, case .approved(id, _) = self.phase else { return }
+            switch answer {
+            case let .success(ticket):
+                self.accept(ticket)
+            case let .failure(error):
+                self.end(id, reason: ScreenSharingEndReason.failed.rawValue)
+                self.phase = .refused(ScreenSharingRefusal(error), requested: scope)
+            }
         }
     }
 
@@ -217,7 +252,8 @@ public final class ScreenSharingViewer: Identifiable {
                 return
             }
             end(ticket.sessionId, reason: ScreenSharingEndReason.failed.rawValue)
-            phase = .refused(.other, requested: ticket.scope)
+            phase = .refused(.other(reason: ScreenSharingRefusal.reason(error as? DeviceHubError ?? .transport(error.localizedDescription))),
+                             requested: ticket.scope)
             return
         }
         lastScope = ticket.scope
@@ -225,6 +261,7 @@ public final class ScreenSharingViewer: Identifiable {
         reattachTask?.cancel()
         reattachTask = nil
         if let screen {
+            streamLatency.connecting()
             screen.reconnect()
             watch(screen, sessionID: ticket.sessionId)
             return
@@ -232,6 +269,7 @@ public final class ScreenSharingViewer: Identifiable {
         let session = ScreenSession(title: hostName, preferences: preferences.screen(for: hostID),
                                     signaling: { [weak self] in self?.takeSignaling() })
         session.reconnectLimit = 0
+        session.vncRules = ScreenSharingVNCRules.rules
         // A drop goes straight to the reattach (no failed card first, over the last frame).
         session.onDropped = { [weak self, weak session] in
             // Taken only while this viewer streams this screen's session: then it reattaches.
@@ -242,7 +280,9 @@ public final class ScreenSharingViewer: Identifiable {
         }
         stopStream()
         screen = session
+        session.onStreamStats = { [streamLatency] stats in streamLatency.stats(stats) }
         watch(session, sessionID: ticket.sessionId)
+        streamLatency.connecting()
         startStream(session)
     }
 
@@ -259,8 +299,9 @@ public final class ScreenSharingViewer: Identifiable {
                 case .failed, .ended:
                     self.streamDropped(sessionID)
                 case .connected:
-                    // A stream that came up: its next drop starts the backoff over (first try at once).
-                    self.reattachAttempts = 0
+                    // Coming up is no proof the stream holds: only how long it held, read at its
+                    // drop, starts the backoff over (`streamDropped`).
+                    self.streamCameUp()
                     self.watch(session, sessionID: sessionID)
                 case .connecting:
                     self.watch(session, sessionID: sessionID)
@@ -269,8 +310,20 @@ public final class ScreenSharingViewer: Identifiable {
         }
     }
 
+    /// The stream connected: when, so its drop can tell whether it held (tests call it directly).
+    func streamCameUp() {
+        streamCameUpAt = now()
+    }
+
     func streamDropped(_ id: String) {
         guard case let .streaming(current, scope) = phase, current == id else { return }
+        // A stream that held at least `streamHeldAfter` proved the link works: its drop starts the
+        // backoff over (first try at once). One that connects and drops at once keeps counting, so
+        // a connect-then-drop loop backs off instead of asking the hub again at once forever.
+        if let cameUpAt = streamCameUpAt, now() - cameUpAt >= Self.streamHeldAfter {
+            reattachAttempts = 0
+        }
+        streamCameUpAt = nil
         screen?.prepareForReconnect()
         phase = .reconnecting(sessionID: id, scope: scope)
         droppedSessionID = id
@@ -291,10 +344,17 @@ public final class ScreenSharingViewer: Identifiable {
         scheduleReattach(id)
     }
 
-    /// Reattach tries since the stream last came up: kept across tickets, so a stream that fails
-    /// again before it connects (or a ticket whose signaling can't start) backs off instead of
-    /// asking the hub again at once, over and over.
+    /// Reattach tries since a stream last held (``streamHeldAfter``) or a person's event (request,
+    /// foreground): kept across tickets, so a stream that fails again before it connects, connects
+    /// and drops at once, or gets a ticket whose signaling can't start backs off instead of asking
+    /// the hub again at once, over and over.
     @ObservationIgnored private var reattachAttempts = 0
+    /// When the current stream connected (nil before it did, and once its drop was read).
+    @ObservationIgnored private var streamCameUpAt: ContinuousClock.Instant?
+    /// How long a stream holds before its drop starts the reattach backoff over.
+    nonisolated static let streamHeldAfter: Duration = .seconds(10)
+    /// The clock the drop reads how long the stream held by; tests replace it.
+    @ObservationIgnored var now: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
     /// A reattach call is waiting on the hub's answer.
     @ObservationIgnored private var reattachInFlight = false
 
@@ -378,6 +438,7 @@ public final class ScreenSharingViewer: Identifiable {
     private func stopStream() {
         guard let screen else { return }
         preferences.save(screen.preferences, for: hostID)
+        streamLatency.flush()
         screen.close()
         self.screen = nil
     }
@@ -420,7 +481,9 @@ public enum ScreenSharingRefusal: Equatable, Sendable {
     /// The Mac does not share its screen.
     case notShared
     case notFound
-    case other
+    /// Anything else (a transport failure, a server error, a code this build does not know),
+    /// with the hub's own words when it gave any: the card says them.
+    case other(reason: String?)
 
     init(_ error: DeviceHubError) {
         switch error.code {
@@ -429,8 +492,25 @@ public enum ScreenSharingRefusal: Equatable, Sendable {
         case .hostOffline?: self = .hostOffline
         case .notShared?: self = .notShared
         case .notFound?, .deviceRemoved?: self = .notFound
-        default: self = .other
+        default: self = .other(reason: Self.reason(error))
         }
+    }
+
+    /// Whether this is a refusal without a card of its own (``other(reason:)``).
+    var isOther: Bool { if case .other = self { true } else { false } }
+
+    /// The hub's words for a refusal this build has no card of its own for: the server's
+    /// message (else its code), the HTTP status, or the transport's own error; nil when
+    /// there is nothing to say.
+    static func reason(_ error: DeviceHubError) -> String? {
+        let text: String = switch error {
+        case let .server(_, code, message): message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? code.rawValue : message
+        case let .http(status): "HTTP \(status)"
+        case let .transport(detail), let .decoding(detail), let .identity(detail): detail
+        case .notConfigured, .notSignedIn: ""
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 

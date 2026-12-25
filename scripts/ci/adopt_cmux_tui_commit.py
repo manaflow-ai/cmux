@@ -32,7 +32,7 @@ One commit pushed to two branches at once starts two runs that each adopt it
 (the app FFI re-pin pushes its signed commit to its staging ref, then to
 app-ffi-repin: runs 43596039910 and 43596045323, 2026-11-14). The two manifests
 differ only in attestationUrl, the run that wrote them, so the later write-once
-upload hit the earlier one, went red, and merge_hold held the re-pin PR while
+upload hit the earlier one, went red, and land-judge held the re-pin PR while
 the base's FFI pin check went red past its 2 h. The later run keeps the
 earlier publication when it is the same adoption by another run of this
 repository.
@@ -143,11 +143,31 @@ def adopt(
         if name in binaries and binaries[name] != digest:
             raise AdoptError(f"{tree}/source.json and {manifest_url} disagree on {name}")
 
+    # RFD 0200: a tree a lane published holds x86_64 Linux only; the trunk run that adopted it built aarch64 Linux
+    # and attested it in completion-linux-aarch64.json (completion.json and completion-linux.json are write-once).
+    # Those binaries live under the tree, not under the publisher's commit prefix, and join the manifest here.
+    addon: dict[str, str] = {}
+    try:
+        marker = _json(f"{tree}/completion-linux-aarch64.json", fetch)
+    except NotPublished:
+        marker = {}
+    if marker:
+        if marker.get("key") != tree_key or not isinstance(marker.get("binaries"), dict):
+            raise AdoptError(f"{tree}/completion-linux-aarch64.json names key {marker.get('key')!r}")
+        for name, digest in marker["binaries"].items():
+            if not BINARY_NAME.fullmatch(name) or not isinstance(digest, str) or not HEX64.fullmatch(digest):
+                raise AdoptError(f"{tree}/completion-linux-aarch64.json has a malformed entry {name!r}")
+            if name in binaries and binaries[name] != digest:
+                raise AdoptError(f"{tree}/completion-linux-aarch64.json and {manifest_url} disagree on {name}")
+            if name not in binaries:
+                addon[name] = digest
+    binaries = {**binaries, **addon}
+
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=f".{out.name}.") as staging_name:
         staging = Path(staging_name)
         for name, digest in sorted(binaries.items()):
-            url = f"{BASE}/{publisher}/{name}"
+            url = f"{tree}/{name}" if name in addon else f"{BASE}/{publisher}/{name}"
             data = fetch(url)
             actual = hashlib.sha256(data).hexdigest()
             if actual != digest:

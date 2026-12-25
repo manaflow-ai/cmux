@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Hand-off text for tuned values: give it to an agent to bake the values
 /// into the code defaults, then reset the overrides.

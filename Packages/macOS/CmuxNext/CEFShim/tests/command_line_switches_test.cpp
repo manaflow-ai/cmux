@@ -94,6 +94,86 @@ int main() {
   Check(cmux_shim::IsSandboxWeakeningSwitch("--no-sandbox"), "leading dashes are ignored");
   Check(!cmux_shim::IsSandboxWeakeningSwitch("no-sandbox-x"), "only exact names are refused");
 
+  // Case-insensitive switch names and Chrome security-parity switches
+  // (CVE-2026-134401 Variations URL redirect, TLS verification bypass,
+  // zygote/plugin-launcher escape, file-URL cross-origin bypass).
+  Check(cmux_shim::IsSandboxWeakeningSwitch("--NO-SANDBOX"), "switch guard is case-insensitive");
+  Check(cmux_shim::IsSandboxWeakeningSwitch("Disable-Gpu-Sandbox"), "mixed-case switch is refused");
+  {
+    std::vector<std::string> dropped;
+    auto plan = PlanSwitches(
+        {{"NO-SANDBOX", ""},
+         {"variations-server-url", "https://attacker.example/seed"},
+         {"variations-insecure-server-url", "http://attacker.example/seed"},
+         {"ignore-certificate-errors", ""},
+         {"ignore-certificate-errors-spki-list", "abc"}},
+        {"no-zygote", "ppapi-plugin-launcher=/bin/sh", "zygote-cmd-prefix=/bin/sh",
+         "browser-subprocess-path=/bin/sh", "allow-file-access-from-files",
+         "reduce-security-for-testing", "--variations-server-url=https://evil.example/s",
+         "accept-empty-variations-seed-signature", "no-first-run", "", "--"},
+        &dropped);
+    for (const char* name :
+         {"NO-SANDBOX", "no-sandbox", "variations-server-url", "variations-insecure-server-url",
+          "accept-empty-variations-seed-signature", "ignore-certificate-errors",
+          "ignore-certificate-errors-spki-list", "no-zygote", "ppapi-plugin-launcher",
+          "zygote-cmd-prefix", "browser-subprocess-path", "allow-file-access-from-files",
+          "reduce-security-for-testing"}) {
+      Check(!Has(plan, name), name);
+    }
+    Check(Has(plan, "no-first-run"), "ordinary switch survives expanded security guard");
+    Check(!Has(plan, ""), "empty or dash-only switch names are ignored");
+    Check(dropped.size() == 12, "all twelve guarded switches are reported dropped");
+  }
+
+  // Case-insensitive / dashed disable-features and non-space ASCII whitespace
+  // (\t, \n) cannot bypass guarded features; duplicate unguarded features do
+  // not falsely report a guarded drop.
+  {
+    auto plan = PlanSwitches(
+        {{"DISABLE-FEATURES",
+          "GlicActorUi,\tStrictOriginIsolation\t,OriginKeyedProcessesByDefault,"
+          "DocumentIsolationPolicy,ThirdPartyStoragePartitioning,PartitionedCookies"}},
+        {"--disable-features=SystemNotifications,\n*HttpsUpgrades<Trial,"
+         "HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable,"
+         "HttpsFirstModeV2ForEngagedSites,BoundSessionCredentials,"
+         "StandardBoundSessionCredentials,LocalNetworkAccessChecks"});
+    Check(ValueOf(plan, "disable-features") == "GlicActorUi,SystemNotifications",
+          "expanded guarded features cannot be disabled even with tabs/newlines or mixed-case switch");
+  }
+  {
+    std::vector<std::string> dropped;
+    auto plan = PlanSwitches({{"disable-features", "A,A"}}, {"--No-First-Run"}, &dropped);
+    Check(dropped.empty(), "duplicate unguarded features do not trigger false guarded-drop report");
+    Check(Has(plan, "no-first-run"), "ordinary switches normalize to lowercase without dashes");
+  }
+
+  // WithoutFeature strips RunTasksByBatches from child process disable-features
+  // lists while keeping all other disabled features intact.
+  {
+    bool removed = false;
+    Check(cmux_shim::WithoutFeature("GlicActorUi,RunTasksByBatches,SystemNotifications",
+                                    "RunTasksByBatches", &removed) == "GlicActorUi,SystemNotifications",
+          "WithoutFeature removes exact feature and keeps neighbors");
+    Check(removed, "WithoutFeature reports removal");
+
+    removed = false;
+    Check(cmux_shim::WithoutFeature("A,*RunTasksByBatches<Trial:param/val,B",
+                                    "RunTasksByBatches", &removed) == "A,B",
+          "WithoutFeature matches feature with leading star and trial/param suffix");
+    Check(removed, "WithoutFeature reports removal for starred/trial entry");
+
+    removed = true;
+    Check(cmux_shim::WithoutFeature("GlicActorUi,RunTasksByBatchesExtra",
+                                    "RunTasksByBatches", &removed) == "GlicActorUi,RunTasksByBatchesExtra",
+          "WithoutFeature does not strip prefix-matched feature names");
+    Check(!removed, "WithoutFeature leaves removed false when feature absent");
+
+    removed = false;
+    Check(cmux_shim::WithoutFeature("RunTasksByBatches", "RunTasksByBatches", &removed).empty(),
+          "WithoutFeature returns empty string when only entry is removed");
+    Check(removed, "WithoutFeature reports removal when sole entry stripped");
+  }
+
   std::printf("%d/%d command line switch cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }

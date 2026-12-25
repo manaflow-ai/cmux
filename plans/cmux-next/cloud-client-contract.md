@@ -426,7 +426,7 @@ and for classic VMs before upgrade.
    records come from a one-time read-only JSONL export per wave (encrypted, R2 bucket
    `cmux-next-migration`), imported by the admin op `cloud.migration.import` into the team's
    CloudDO as `classic: true` (state-placement.md section 6). No live connection to classic.
-   Who runs the export and with which read credential is Lawrence's decision.
+   Who runs the export and with which read credential is still open.
 2. What the user sees: a one-time banner on the Cloud page, "You have N machines from cmux Cloud
    classic", with "Move them" and "Later". Before the move, classic machines are listed read-only
    with a "Classic" badge.
@@ -439,7 +439,7 @@ and for classic VMs before upgrade.
    overlay, and the machine loses the "Classic" badge. A failed upgrade leaves a working classic
    machine and a typed error. Alternative: "Snapshot and recreate" on the new image.
 5. Cutover: classic stays read-write for users who did not move. A date for a forced move is
-   Lawrence's decision.
+   not set.
 
 ## 5. Decisions (through the coordinator)
 

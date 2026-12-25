@@ -1,4 +1,5 @@
 // l10n-allow-file: gallery fixtures (portable visual previews), not shipped UI.
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { useEffect, useMemo, useState } from "react";
 
 export type MediaPreview = {
@@ -114,8 +115,9 @@ function PreviewCard({ item, autoplay, fit }: { item: MediaPreview; autoplay: bo
 
   useEffect(() => {
     if (!autoplay || paused || !hasMotion) return;
-    const timer = window.setInterval(() => setFrame((current) => (current + 1) % item.frames.length), 900);
-    return () => window.clearInterval(timer);
+    return startVisibleInterval(() => setFrame((current) => (current + 1) % item.frames.length), 900, {
+      runOnResume: false,
+    });
   }, [autoplay, hasMotion, item.frames.length, paused]);
 
   return (

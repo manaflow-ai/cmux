@@ -1,5 +1,6 @@
 [package]
 name = "cmux-remote"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -11,42 +12,75 @@ description = "Authenticated remote daemon, transports, and workspace services f
 workspace = true
 
 [features]
-default = ["wireguard-transport"]
+default = ["wireguard-transport", "direct-ws-server", "workspace", "ssh-artifacts"]
 iroh-transport = ["dep:iroh"]
 # Dial `ws://` routes through an in-process WireGuard tunnel (cmux-wg) when
 # the target sits inside the tunnel's routes.
-wireguard-transport = ["dep:cmux-wg"]
+wireguard-transport = ["dep:cmux-wg", "dep:cmux-json"]
+# Direct HTTP/WebSocket listener (`serve_direct_websocket*`, `AxumWebSocketLink`) via `axum`.
+# Client-only callers (`acpmux --features hub-carrier`, `cmux-terminal-client`) do not need it.
+direct-ws-server = ["dep:axum"]
+# Remote workspace services (filesystem, git, PTY processes, HTTP server, link port forwards).
+workspace = [
+    "direct-ws-server",
+    "dep:cmux-pty",
+    "dep:diffy",
+    "dep:ghostty-vt",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:tower",
+    "dep:tower-http",
+    "cmux-remote-protocol/schema",
+]
+# Signed Linux release artifact lookup, `.zst` decoding, and SSH remote bootstrap.
+ssh-artifacts = ["dep:cmux-signed-envelope", "dep:zstd"]
 
 [dependencies]
-cmux-json.workspace = true
+cmux-braid-carrier.workspace = true
+cmux-braid-path.workspace = true
+cmux-json = { workspace = true, optional = true }
+cmux-braid-session.workspace = true
+cmux-deadline = { workspace = true, features = ["tokio"] }
+cmux-process.workspace = true
+cmux-scope.workspace = true
 async-trait.workspace = true
-axum.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"], optional = true }
 base64.workspace = true
 bytes.workspace = true
-cmux-pty.workspace = true
+cmux-pty = { workspace = true, optional = true }
 cmux-link.workspace = true
 cmux-netwatch.workspace = true
-cmux-remote-protocol.workspace = true
-cmux-tui-core.workspace = true
+# The system proxy (PAC on macOS, the environment elsewhere) for the relay and `wss` routes, and the
+# inspected-TLS mark (src/provider/proxied.rs).
+cmux-proxy.workspace = true
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
+# The signed Linux release file an unbundled build's pin comes from (ssh_artifacts).
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false, optional = true }
+# tailscaled's LocalAPI path hints for the opt-in tailnet carrier (provider/tailnet.rs).
+cmux-tailnet-local.workspace = true
+# The terminal host's wire and keepalive, and accept backoff, without cmux-tui-core: a
+# cmux-tui-core edit then rebuilds neither this crate nor acpmux (its hub carrier uses it).
+cmux-terminal-host-protocol = { path = "../cmux-terminal-host-protocol", default-features = false }
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 cmux-wg = { workspace = true, optional = true }
-diffy.workspace = true
+diffy = { workspace = true, optional = true }
 flate2.workspace = true
 fs4.workspace = true
-futures-util.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink", "std"] }
 getrandom.workspace = true
-ghostty-vt.workspace = true
+ghostty-vt = { workspace = true, optional = true }
 hmac.workspace = true
-# secrets-v1: RFC 9180 HPKE, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20Poly1305.
-hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"] }
 http.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
+hyper = { version = "1", default-features = false, features = ["http1", "server"], optional = true }
+hyper-util = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 libc.workspace = true
 rand_core = { version = "0.9", default-features = false }
 # The relay's own TLS trust (RelayTls); already in the graph through tokio-tungstenite.
 rustls.workspace = true
+# The platform's roots for a relay with no trust of its own, read once (`websocket::native_tls`).
+rustls-native-certs = "0.8"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -54,21 +88,148 @@ snow.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
-tower.workspace = true
-tower-http.workspace = true
+# The daemon's warn when it refuses a handshake (crypto_refusal.rs).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tower = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true }
 url.workspace = true
-uuid.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
 x25519-dalek.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+# A Linux build's wire-only `.zst` sibling, decoded on arrival (ssh_artifacts).
+zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
-# The tests bootstrap with this build's real identity, as the binary does.
-cmux-build-identity.workspace = true
+cmux-wire-lockstep.workspace = true
 cmux-relay = { path = "../cmux-relay" }
+# The Remote and Cloud fault harness (tests/rc_faults.rs; the carrier simulation's generator).
+cmux-fault.workspace = true
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
 cmux-wg.workspace = true
+# The QUIC stack iroh runs on, with its default (CUBIC) controller: tests/quic_loss_burst_recovery.rs.
+# Already in the graph through iroh, so no new crate.
+noq = { version = "1.1.1", default-features = false, features = ["runtime-tokio", "rustls", "ring"] }
 rcgen = "0.14"
 ring.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "carrier_local_socket_e2e"
+path = "tests/carrier_local_socket_e2e.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute; owns submodule(s): invariants, net, plan, rng, world
+[[test]]
+name = "carrier_sim"
+path = "tests/carrier_sim.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "direct_wss_e2e"
+path = "tests/direct_wss_e2e.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "first_dial_e2e"
+path = "tests/first_dial_e2e.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute; owns submodule(s): net, rng; uses crate::net
+[[test]]
+name = "lane_setup_latency"
+path = "tests/lane_setup_latency.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "machine_scale_stress_e2e"
+path = "tests/machine_scale_stress_e2e.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "netdrop_fuzz_e2e"
+path = "tests/netdrop_fuzz_e2e.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "no_dead_view_e2e"
+path = "tests/no_dead_view_e2e.rs"
+
+# crate-level inner attribute; a measurement (scripts/measure/mux-bridge-output-linux.sh)
+[[test]]
+name = "mux_bridge_output_bench"
+path = "tests/mux_bridge_output_bench.rs"
+
+# mutates process env/cwd; crate-level inner attribute
+[[test]]
+name = "no_dead_view_mux_e2e"
+path = "tests/no_dead_view_mux_e2e.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "pty_reconnect_e2e"
+path = "tests/pty_reconnect_e2e.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "rc_faults"
+path = "tests/rc_faults.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "redial_budget_e2e"
+path = "tests/redial_budget_e2e.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "relay_busy_backoff_e2e"
+path = "tests/relay_busy_backoff_e2e.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "relay_do_batch_e2e"
+path = "tests/relay_do_batch_e2e.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "relay_mint_down_e2e"
+path = "tests/relay_mint_down_e2e.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "relay_registration_renewal_e2e"
+path = "tests/relay_registration_renewal_e2e.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "relay_wss_diagnostic"
+path = "tests/relay_wss_diagnostic.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "session_expiry_e2e"
+path = "tests/session_expiry_e2e.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "ssh_cross_platform_bootstrap"
+path = "tests/ssh_cross_platform_bootstrap.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "switch_duplicate_e2e"
+path = "tests/switch_duplicate_e2e.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "wireguard_hub_control_e2e"
+path = "tests/wireguard_hub_control_e2e.rs"
+
+# crate-level inner attribute; uses crate::wireguard_hub
+[[test]]
+name = "wireguard_hub_e2e"
+path = "tests/wireguard_hub_e2e.rs"

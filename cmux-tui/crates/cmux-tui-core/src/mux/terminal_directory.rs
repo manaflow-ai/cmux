@@ -84,6 +84,9 @@ impl Mux {
         state.resource_revision = commit.revision;
         drop(state);
         drop(registry);
+        // The terminal said where it is (or that it is nowhere): the directory kept for its
+        // row while it had none of its own is over (`terminal_respawn/shown.rs`).
+        self.forget_pending_shown_directory(id.as_str());
         // Notify directly: publish_resource_event would retry pending
         // directories, including this one, from inside its own publication.
         self.publish_journal_event();

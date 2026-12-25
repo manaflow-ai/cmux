@@ -10,18 +10,26 @@ import SwiftUI
 struct ContextUsageRing: View {
     let usage: ContextUsage
     @State private var showsDetails = false
+    /// The pie grows with the text, a little, as the composer's other controls do (``ComposerGlyphs``).
+    @ScaledMetric(relativeTo: .caption) private var pieSize: CGFloat = 16
 
     var body: some View {
         Button { showsDetails = true } label: {
+            // The pie alone while there is room: the number is one tap away (the popover) and in
+            // VoiceOver's value. It joins the pie once the window is nearly full, the moment it
+            // matters, in the warning colour (the composer's calm row, 2026-12-16).
             HStack(spacing: 4) {
                 ContextUsagePie(fraction: usage.fraction, tint: tint)
-                    .frame(width: 16, height: 16)
-                Text("\(usage.percent)%")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(usage.isNearlyFull ? Color.cmuxMobileWarning : .secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentTransition(.numericText(value: Double(usage.percent)))
+                    .frame(width: min(pieSize, 22), height: min(pieSize, 22))
+                if usage.isNearlyFull {
+                    Text("\(usage.percent)%")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Color.cmuxMobileWarning)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .contentTransition(.numericText(value: Double(usage.percent)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .trailing)))
+                }
             }
             .padding(.horizontal, 6)
             .frame(minWidth: 44, minHeight: 44)
@@ -90,69 +98,6 @@ private struct PieWedge: Shape {
                     startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * min(fraction, 1)), clockwise: false)
         path.closeSubpath()
         return path
-    }
-}
-
-/// The running turn's plan pinned above the composer: progress, count and the current step.
-/// Tapping expands the whole checklist.
-struct PlanProgressBar: View {
-    let progress: PlanProgress
-    let entries: [ACPPlanEntry]
-    @State private var expanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 10) {
-                    ZStack {
-                        Circle().stroke(Color.cmuxMobileFillSelected, lineWidth: 2.5)
-                        Circle()
-                            .trim(from: 0, to: Double(progress.completed) / Double(max(progress.total, 1)))
-                            .stroke(Color.cmuxMobileSuccess, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(.cmuxMobileSmooth.unlessReduceMotion, value: progress.completed)
-                    }
-                    .frame(width: 16, height: 16)
-                    Text(progress.current ?? "Plan complete")
-                        .font(.footnote.weight(.medium))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(progress.countLabel)
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                    Image(systemName: "chevron.up")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
-                }
-                .frame(minHeight: 44)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.cmuxPressFill)
-            if expanded {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: entry.status == .completed ? "checkmark.circle.fill"
-                                  : (entry.status == .inProgress ? "circle.dotted" : "circle"))
-                                .foregroundStyle(entry.status == .completed ? Color.cmuxMobileSuccess : .secondary)
-                            Text(entry.content).font(.footnote)
-                                .foregroundStyle(entry.status == .completed ? .secondary : .primary)
-                        }
-                    }
-                }
-                .padding(.bottom, 10)
-                .transition(.opacity)
-            }
-        }
-        .padding(.horizontal, 14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 20)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("Plan, \(progress.completed) of \(progress.total) done. \(progress.current ?? "")"))
     }
 }
 #endif

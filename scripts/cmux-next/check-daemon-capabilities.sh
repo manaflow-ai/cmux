@@ -32,6 +32,7 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_path="$script_dir/$(basename "${BASH_SOURCE[0]}")"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 binary=""
 capabilities="$repo_root/plans/cmux-next/daemon-capabilities.json"
@@ -74,34 +75,38 @@ if [[ "$static_only" = true ]]; then
     echo "check-daemon-capabilities: $manifest is missing; regenerate it from the installed binary" >&2
     exit 1
   }
-  python3 - "$manifest" "$capabilities" <<'PY'
-import json
-import sys
-
-manifest_path, required_path = sys.argv[1:]
-manifest = json.load(open(manifest_path, encoding="utf-8"))
-served = set(manifest.get("cmuxTui") or [])
-if not served:
-    raise SystemExit(f"check-daemon-capabilities: {manifest_path} has no cmuxTui capability list")
-required = json.load(open(required_path, encoding="utf-8"))
-runtime_only = {
-    "agent-inventory-watch-admission-v1", "agent-inventory-watch-v1",
-    "agent-session-attach-v1", "agent-session-attention-v1", "agent-session-btw-v1", "agent-session-children-v1", "agent-session-content-v1", "agent-session-context-v1", "agent-session-folders-v1", "agent-session-fork-v1", "agent-session-login-v1", "agent-session-login-machine-v1", "agent-session-observe-v1",
-    "agent-session-presence-v1", "agent-session-settings-v1", "agent-session-side-v1", "agent-session-start-keyed-reason-v1", "agent-session-start-v1",
-    "agent-session-start-vm-kind-v1", "agent-session-start-model-v1", "agent-session-start-mode-v1", "agent-session-start-no-cwd-v1", "agent-session-trust-v1", "agent-session-trust-vm-kind-v1",
-    "cloud-attachments-v1", "cloud-chief-live-v1",
-    "cloud-conversation-runs-v1", "cloud-conversation-typing-v1", "cloud-conversations-v1",
-    "cloud-host-replica-v1", "cloud-selfhost-v1", "history-v1", "terminal-reaper-active-v1",
-    "ws-listen-v1", "ws-listen-origins-v1",
-}
-needed = (set(required.get("required", [])) | set(required.get("optional", []))) - runtime_only
-missing = sorted(needed - served)
-if missing:
-    raise SystemExit("check-daemon-capabilities: the bundled static capability manifest is missing " + ", ".join(missing))
-print(f"check-daemon-capabilities: static bundled manifest serves all {len(needed)} needed capabilities ({len(served)} served)")
-PY
+  # The needed set (required and optional, less the capabilities identify_capabilities adds at
+  # runtime) is daemon_capability_needs.py's, the one nightly_fallback_covers.py judges a fallback
+  # tree by at resolve time and on the nightly-next tick, so all three agree on a tree.
+  python3 -I "$script_dir/daemon_capability_needs.py" manifest "$manifest" "$capabilities"
   echo "check-daemon-capabilities: runtime daemon probe is reserved for integration tests"
   exit 0
+fi
+
+probe_cache="${CMUX_DAEMON_CAPABILITIES_PROBE_CACHE:-}"
+probe_key=""
+if [[ -n "$probe_cache" ]]; then
+  sha256_stdin() {
+    if command -v shasum >/dev/null 2>&1; then
+      shasum -a 256 | awk '{print $1}'
+    else
+      sha256sum | awk '{print $1}'
+    fi
+  }
+  probe_key="$(
+    {
+      printf 'v=1\n'
+      printf 'script=%s\n' "$(sha256_stdin < "$script_path")"
+      printf 'binary_path=%s\n' "$binary"
+      printf 'binary=%s\n' "$(sha256_stdin < "$binary")"
+      printf 'capabilities=%s\n' "$(sha256_stdin < "$capabilities")"
+    } | sha256_stdin
+  )"
+  if [[ -f "$probe_cache" && "$(cat "$probe_cache" 2>/dev/null || true)" == "$probe_key" ]]; then
+    echo "check-daemon-capabilities: cached PASS ($binary unchanged)"
+    exit 0
+  fi
+  rm -f "$probe_cache"
 fi
 
 # A short private root: the daemon's socket path must fit sun_path (104 bytes).
@@ -218,3 +223,9 @@ if not failed:
           f"({len(served)} served)")
 sys.exit(1 if failed else 0)
 PY
+if [[ -n "$probe_cache" && -n "$probe_key" ]]; then
+  mkdir -p "$(dirname "$probe_cache")"
+  tmp_probe="$(mktemp "$(dirname "$probe_cache")/.check-daemon-capabilities.key.XXXXXX")"
+  printf '%s\n' "$probe_key" > "$tmp_probe"
+  mv -f "$tmp_probe" "$probe_cache"
+fi

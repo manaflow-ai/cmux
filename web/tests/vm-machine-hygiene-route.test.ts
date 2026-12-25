@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,7 +31,7 @@ const DAY_S = 24 * 60 * 60;
 setDefaultTimeout(30_000);
 
 const fixtures: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -62,9 +63,12 @@ function tree(root: string): string[] {
   return out;
 }
 
+/** cmux-machine-hygiene requires CMUX_HYGIENE_SANDBOX directly inside a real temp dir, not a nested per-job TMPDIR. */
+const SANDBOX_TMP = process.platform !== "win32" && existsSync("/tmp") ? "/tmp" : tmpdir();
+
 /** A throwaway machine full of things the script would reclaim. */
 function machine() {
-  const root = mkdtempSync(path.join(tmpdir(), "cmux-hygiene-route-"));
+  const root = mkdtempSync(path.join(SANDBOX_TMP, "cmux-hygiene-route-"));
   fixtures.push(root);
   const home = path.join(root, "home");
   const tmp = path.join(root, "tmp");

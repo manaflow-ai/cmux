@@ -10,16 +10,19 @@ import type {
   ImportDataKind,
   ImportRow,
   ImportState,
+  ImportSummaryState,
   OnboardingFooter,
   OnboardingState,
   OnboardingStep,
   PrimaryAction,
 } from "./ops";
+import { intl } from "../../ui/intl";
 
 const KIND_KEYS: Record<ImportDataKind, string> = {
   bookmarks: "onboarding.kind.bookmarks",
   history: "onboarding.kind.history",
   openTabs: "onboarding.kind.openTabs",
+  extensions: "onboarding.kind.extensions",
   cookies: "onboarding.kind.signIns",
   searchEngines: "onboarding.kind.searchEngine",
   passwords: "onboarding.kind.passwords",
@@ -33,9 +36,17 @@ export function kindLabel(strings: Strings, kind: ImportDataKind): string {
 /** A count in the page's language ("8,311"). */
 export function formatCount(strings: Strings, value: number): string {
   try {
-    return new Intl.NumberFormat(strings.language).format(value);
+    return intl.NumberFormat(strings.language).format(value);
   } catch {
-    return new Intl.NumberFormat("en").format(value);
+    return intl.NumberFormat("en").format(value);
+  }
+}
+
+export function listOf(names: string[], language: string): string {
+  try {
+    return intl.ListFormat(language, { type: "conjunction" }).format(names);
+  } catch {
+    return intl.ListFormat("en", { type: "conjunction" }).format(names);
   }
 }
 
@@ -44,6 +55,7 @@ const COUNTED: readonly (keyof ImportCounts & ImportDataKind)[] = [
   "bookmarks",
   "history",
   "openTabs",
+  "extensions",
   "cookies",
   "passwords",
 ];
@@ -52,11 +64,35 @@ const COUNTED: readonly (keyof ImportCounts & ImportDataKind)[] = [
 export function countsLine(strings: Strings, counts: ImportCounts | null | undefined): string {
   if (counts == null) return "";
   const parts = COUNTED.filter((kind) => (counts[kind] ?? 0) > 0).map(
-    (kind) => `${kindLabel(strings, kind)} ${formatCount(strings, counts[kind])}`,
+    (kind) => `${kindLabel(strings, kind)} ${formatCount(strings, counts[kind] ?? 0)}`,
   );
   // One default engine per profile: its name alone says it came over.
   if ((counts.searchEngines ?? 0) > 0) parts.push(kindLabel(strings, "searchEngines"));
   return parts.join(" · ");
+}
+
+/** The checked browsers in list order, each with how many of its profiles are checked. */
+export function checkedBrowsers(importer: {
+  rows: readonly { kind: string; browserName: string; checked?: boolean; needsFullDiskAccess?: boolean }[];
+}): { name: string; count: number }[] {
+  const browsers = new Map<string, { name: string; count: number }>();
+  for (const row of importer.rows) {
+    if (row.kind !== "profile" || !row.checked || row.needsFullDiskAccess) continue;
+    const browser = browsers.get(row.browserName);
+    if (browser) browser.count += 1;
+    else browsers.set(row.browserName, { name: row.browserName, count: 1 });
+  }
+  return [...browsers.values()];
+}
+
+export function importProfileLabel(row: { browserName: string; profileName?: string | null }): string {
+  return row.profileName ? `${row.browserName} · ${row.profileName}` : row.browserName;
+}
+
+export function browserWithProfiles(strings: Strings, browser: string, count: number): string {
+  return count > 1
+    ? strings.format("onboarding.import.browserWithProfiles", browser, formatCount(strings, count))
+    : browser;
 }
 
 /** Quotation marks per language (CLDR's quotationStart and quotationEnd, as Foundation's Locale). */
@@ -85,9 +121,9 @@ export function quotedList(items: readonly string[], language: string): string {
   const [open, close] = quotationMarks(language);
   const quoted = items.map((item) => `${open}${item}${close}`);
   try {
-    return new Intl.ListFormat(language, { type: "conjunction" }).format(quoted);
+    return intl.ListFormat(language, { type: "conjunction" }).format(quoted);
   } catch {
-    return new Intl.ListFormat("en", { type: "conjunction" }).format(quoted);
+    return intl.ListFormat("en", { type: "conjunction" }).format(quoted);
   }
 }
 
@@ -154,6 +190,8 @@ export function agentDetail(strings: Strings, row: AgentRow): string {
         : strings.t("onboarding.agents.notInstalled");
     return strings.t("onboarding.agents.notInstalled");
   }
+  // Installed, but acpmux could not check it: what went wrong is its status (the row stays, with its Sign In).
+  if (row.problem) return row.problem;
   return strings.t(AUTH_KEYS[row.auth] ?? AUTH_KEYS.unknown);
 }
 
@@ -161,7 +199,9 @@ export function agentDetail(strings: Strings, row: AgentRow): string {
 export function agentsStatus(strings: Strings, agents: OnboardingState["agents"]): string | null {
   if (agents?.signInFailed) return strings.t("onboarding.agents.signIn.failed");
   if (agents == null || !agents.loaded) return strings.t("onboarding.agents.checking");
-  if (agents.rows.length === 0) return strings.t("onboarding.agents.none");
+  // None found: say where to add one, so the person is not left at a dead end.
+  if (agents.rows.length === 0)
+    return `${strings.t("onboarding.agents.none")} ${strings.t("onboarding.agents.none.next")}`;
   if (agents.signingIn != null) return strings.t("onboarding.agents.signIn.running");
   return null;
 }
@@ -187,6 +227,36 @@ export function importRowDetail(strings: Strings, row: ImportRow): { text: strin
   }
 }
 
+export function importHasWarnings(summary: ImportSummaryState | null | undefined): boolean {
+  return Boolean(
+    summary &&
+    (summary.someFailed ||
+      summary.cookiesNotRead ||
+      summary.passwordsNotRead ||
+      summary.passwordsSkipped > 0 ||
+      summary.passwordsConflicts > 0),
+  );
+}
+
+export function finishedImportStatus(strings: Strings, summary: ImportSummaryState | null | undefined): string {
+  const counts = countsLine(strings, summary?.counts);
+  const result = counts
+    ? strings.format("onboarding.import.imported", counts)
+    : strings.t("onboarding.import.noDataImported");
+  if (summary == null) return result;
+  const parts = [result];
+  if (summary.passwordsSkipped > 0)
+    parts.push(strings.format("onboarding.import.passwordsSkipped", formatCount(strings, summary.passwordsSkipped)));
+  if (summary.passwordsConflicts > 0)
+    parts.push(
+      strings.format("onboarding.import.passwordsConflicts", formatCount(strings, summary.passwordsConflicts)),
+    );
+  if (summary.passwordsNotRead) parts.push(strings.t("onboarding.import.passwordsNotRead"));
+  if (summary.cookiesNotRead) parts.push(strings.t("onboarding.import.cookiesNotRead"));
+  if (summary.someFailed) parts.push(strings.t("onboarding.import.someFailed"));
+  return parts.join(" ");
+}
+
 /** The line under the import list (empty while it says nothing). */
 export function importStatus(strings: Strings, importer: ImportState): string {
   switch (importer.phase) {
@@ -198,25 +268,8 @@ export function importStatus(strings: Strings, importer: ImportState): string {
     case "confirmingPasswords":
     case "explainingAccess":
       return "";
-    case "finished": {
-      const summary = importer.summary;
-      if (summary == null) return strings.t("onboarding.import.importedNothing");
-      const counts = countsLine(strings, summary.counts);
-      const parts = [
-        counts ? strings.format("onboarding.import.imported", counts) : strings.t("onboarding.import.importedNothing"),
-      ];
-      if (summary.passwordsSkipped > 0)
-        parts.push(
-          strings.format("onboarding.import.passwordsSkipped", formatCount(strings, summary.passwordsSkipped)),
-        );
-      if (summary.passwordsConflicts > 0)
-        parts.push(
-          strings.format("onboarding.import.passwordsConflicts", formatCount(strings, summary.passwordsConflicts)),
-        );
-      if (summary.passwordsNotRead) parts.push(strings.t("onboarding.import.passwordsNotRead"));
-      if (summary.someFailed) parts.push(strings.t("onboarding.import.someFailed"));
-      return parts.join(" ");
-    }
+    case "finished":
+      return finishedImportStatus(strings, importer.summary);
     case "failed":
       return importer.failure ?? "";
     default:
@@ -252,10 +305,25 @@ export function computerUseLine(strings: Strings, pane: string): string {
   );
 }
 
+/** The Screenshots row's note after Screen Recording was allowed here (`confirmsCapture`): macOS asks
+ * once more the first time the helper captures. Null for any other row or state. */
+export function computerUseCaptureNote(
+  strings: Strings,
+  pane: string,
+  confirmsCapture: boolean,
+): { confirm: string; detail: string } | null {
+  if (pane !== "screenRecording" || !confirmsCapture) return null;
+  return {
+    confirm: strings.t("onboarding.computerUse.screenshots.confirm"),
+    detail: strings.t("onboarding.computerUse.screenshots.confirmDetail"),
+  };
+}
+
 /** The window's title for the Window menu and VoiceOver. */
 export function windowTitle(strings: Strings, state: OnboardingState | null): string {
   if (state?.step === "importData") return strings.t("onboarding.import.title2");
   if (state?.step === "computerUse") return strings.t("onboarding.computerUse.title");
+  if (state?.step === "makeItYours") return strings.t("onboarding.makeItYours.title");
   return strings.t("onboarding.agents.title");
 }
 

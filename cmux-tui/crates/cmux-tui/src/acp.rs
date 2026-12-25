@@ -6,14 +6,20 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use acpmux::cli::entry::{self, Invocation};
+use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
+use cmux_tui_core::server::agent_transfer::agent_update::MuxAgentUpdateExt;
+use cmux_tui_core::server::feed_client_ops::MuxFeedClientOpsExt;
 
 /// `cmux acp <args>`.
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
     run_as(args, "cmux acp")
 }
 
-/// `cmux <head> <args>` for `head` = `acp`, `chats` or `harness`.
+/// Enter the session engine under the name the caller typed.
 pub(crate) fn run_scope(head: &str, args: Vec<OsString>) -> i32 {
+    if head == "agent" {
+        return run_engine(args, "cmux agent");
+    }
     run_as(args, if head == "acp" { "cmux acp" } else { "cmux" })
 }
 
@@ -47,6 +53,10 @@ pub(crate) fn run_as(args: Vec<OsString>, display_name: &str) -> i32 {
             .collect();
         return harness_tab(&words);
     }
+    run_engine(args, display_name)
+}
+
+fn run_engine(args: Vec<OsString>, display_name: &str) -> i32 {
     let home = std::env::var("HOME").ok().map(PathBuf::from);
     finish(
         entry::main(
@@ -134,6 +144,20 @@ fn daemon_socket(configured: Option<&str>, home: &Path, uid: u32) -> PathBuf {
 pub(crate) fn install_daemon_acpmux(mux: &cmux_tui_core::Mux, socket: &Path) {
     mux.set_acpmux_starter(daemon_acpmux_starter(socket));
     mux.set_acpmux_handoff(daemon_acpmux_handoff(socket));
+    // A shared chat's fork bundle goes through acpmux's secret masker (RFD 0115 step 4).
+    mux.set_share_fork_masker(acpmux::secret_scan::mask);
+    // The offer to turn on an agent CLI's hooks reads cmux-tui-hooks' agents.
+    mux.set_agent_resume_matcher(cmux_tui_core::AgentResumeMatcher {
+        agent: |program| {
+            cmux_tui_hooks::resume_offer_agent(program).map(|agent| (agent.id, agent.name))
+        },
+        needed: cmux_tui_hooks::resume_offer_needed,
+        refresh: cmux_tui_hooks::refresh_legacy_hooks,
+    });
+    // Hooks an older installer wrote with the bare helper are rewritten now, in
+    // the background, ahead of the agent's next launch: the refresh at a CLI's
+    // own start can land after the CLI read its config.
+    cmux_tui_hooks::refresh_all_legacy_hooks();
     if let Some(sender) = daemon_feed_reply_sender() {
         mux.set_feed_reply_sender(sender);
     }
@@ -273,17 +297,31 @@ fn run_acp_daemon(exe: &Path, home: &Path, socket: &Path, args: &[&str]) -> Resu
         command.env_remove(name);
     }
     let what = format!("acpmux daemon {}", args.join(" "));
-    let status = command
+    let output = command
         .env("ACPMUX_HOME", home)
         .env(acpmux::launch_credential::SESSION_SOCKET_ENV, socket)
         .args(["acp", "daemon"])
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .stderr(std::process::Stdio::piped())
+        .output()
         .map_err(|error| format!("{what}: {error}"))?;
-    if status.success() { Ok(()) } else { Err(format!("{what} exited with {status}")) }
+    if output.status.success() {
+        return Ok(());
+    }
+    // Its last stderr line is the reason: a bare "exited with exit status: 1" gave a move that failed in CI
+    // (cloud-move-matrix, every Codex row) nothing to fix.
+    let said = String::from_utf8_lossy(&output.stderr);
+    let reason = said.lines().rev().find(|line| !line.trim().is_empty()).map(str::trim);
+    Err(match reason {
+        Some(line) => format!(
+            "{what} exited with {}: {}",
+            output.status,
+            line.chars().take(300).collect::<String>()
+        ),
+        None => format!("{what} exited with {}", output.status),
+    })
 }
 
 /// The cmux terminal a process runs in; a detached acpmux has none (the
@@ -304,7 +342,39 @@ pub(crate) fn daemon_acpmux_home() -> Option<PathBuf> {
         return Some(PathBuf::from(home));
     }
     let home = PathBuf::from(env_value("HOME")?);
-    Some(build_home(&home).unwrap_or_else(|| home.join(".acpmux")))
+    let app_home = app_user_home(&home, in_app_bundle(), account_home());
+    Some(build_home(&app_home).unwrap_or_else(|| home.join(".acpmux")))
+}
+
+/// The home a cmux app keeps its build's acpmux under: the account's own (its passwd entry's),
+/// whatever `HOME` is, as the app does (Swift `AcpmuxEnvironment.resolve`,
+/// `homeDirectoryForCurrentUser`). The app's session daemon on a `HOME` other than the account's
+/// (a fleet step's own HOME) derived `<step HOME>/.acpmux/builds/<key>`, a socket nobody serves:
+/// its agent message pump never reached the app's acpmux, and every `cmux chat send --wait` stayed
+/// queued with no attempt for 90 s (cloud move matrix runs 48526461356, 48643657323). Only a
+/// process inside an app bundle (`in_app_bundle`) takes the account's home; anything else, a test
+/// binary on a scratch `HOME` included, keeps `HOME`.
+#[cfg(unix)]
+fn app_user_home(home: &Path, in_app_bundle: bool, account: Option<PathBuf>) -> PathBuf {
+    match account {
+        Some(account) if in_app_bundle && !account.as_os_str().is_empty() => account,
+        _ => home.to_path_buf(),
+    }
+}
+
+/// Whether this executable is inside a cmux app bundle (the app's session daemon, its bundled
+/// CLI), from the bundle around it, never from the environment. macOS only: no app elsewhere.
+#[cfg(unix)]
+fn in_app_bundle() -> bool {
+    cfg!(target_os = "macos")
+        && crate::app_identity::AppIdentity::from_bundle(std::env::current_exe().ok().as_deref())
+            .is_some()
+}
+
+/// This account's home from the account database, not `HOME`.
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    cmux_daemon_launch_core::runtime_scope::account_home().map(PathBuf::from)
 }
 
 /// The acpmux home of this process's app, by [`daemon_acpmux_home`]'s rule
@@ -468,121 +538,5 @@ pub(crate) fn build_home(home: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn the_daemon_finds_the_acpmux_socket_where_acpmux_puts_it() {
-        let home = Path::new("/Users/me/.cmux/brains/chief/acpmux");
-        assert_eq!(daemon_socket(None, home, 501), home.join("acpmux.sock"));
-        let long = PathBuf::from(format!("/Users/me/{}", "d".repeat(100)));
-        let socket = daemon_socket(None, &long, 501);
-        assert!(socket.starts_with("/tmp/acpmux-501/"), "{socket:?}");
-        assert_eq!(socket.extension().and_then(|e| e.to_str()), Some("sock"));
-    }
-
-    /// The shared cases (cmux-agent-pane-policy tests/cases/environment.json) the
-    /// Swift host, the brain host and the Chief run too.
-    #[cfg(unix)]
-    #[test]
-    fn the_daemon_socket_matches_the_shared_cases() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../cmux-agent-pane-policy/tests/cases/environment.json");
-        let cases: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-        for row in cases["sockets"].as_array().unwrap() {
-            let got = daemon_socket(
-                None,
-                Path::new(row[0].as_str().unwrap()),
-                row[1].as_u64().unwrap() as u32,
-            );
-            assert_eq!(got.to_str(), row[2].as_str(), "home {}", row[0]);
-        }
-        let configured = cases["configured_sockets"].as_array().unwrap();
-        assert!(!configured.is_empty());
-        for row in configured {
-            let given = row[0].as_str().unwrap();
-            let got = daemon_socket(
-                Some(given).filter(|g| !g.is_empty()),
-                Path::new(row[1].as_str().unwrap()),
-                row[2].as_u64().unwrap() as u32,
-            );
-            assert_eq!(got.to_str(), row[3].as_str(), "configured {given}");
-        }
-    }
-
-    #[test]
-    fn harness_run_tab_runs_the_harness_in_a_new_tab_in_its_folder() {
-        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
-        assert_eq!(
-            harness_tab_command(&words(&["aider"]), "/b/cmux", Path::new("/repo")),
-            words(&[
-                "pane", "current", "run", "--", "/b/cmux", "harness", "run", "aider", "--cwd",
-                "/repo"
-            ])
-        );
-        assert_eq!(
-            harness_tab_command(&words(&["aider", "--cwd", "/x"]), "/b/cmux", Path::new("/repo")),
-            words(&[
-                "pane", "current", "run", "--", "/b/cmux", "harness", "run", "aider", "--cwd", "/x"
-            ])
-        );
-    }
-
-    #[test]
-    fn chats_open_runs_each_plan_in_a_new_tab_with_values_as_arguments() {
-        use acpmux::cli::chats::OpenOutcome;
-        use std::collections::BTreeMap;
-        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
-        let session = OpenOutcome::Session { session_id: "s_1".into() };
-        assert_eq!(
-            chat_tab_command(&session, "/b/cmux"),
-            words(&["pane", "current", "run", "--", "/b/cmux", "acp", "attach", "s_1"])
-        );
-        // A folder and a store path that hold shell syntax stay inert values.
-        let terminal = OpenOutcome::Terminal {
-            argv: words(&["claude", "--resume", "abc"]),
-            env: BTreeMap::from([("CLAUDE_CONFIG_DIR".to_owned(), "/h/a $(x)".to_owned())]),
-            cwd: PathBuf::from("/r/it's \"here\"; rm -rf ~"),
-        };
-        assert_eq!(
-            chat_tab_command(&terminal, "/b/cmux"),
-            words(&[
-                "pane",
-                "current",
-                "run",
-                "--",
-                "/bin/sh",
-                "-c",
-                r#"cd "$1" && shift && exec "$@""#,
-                "sh",
-                "/r/it's \"here\"; rm -rf ~",
-                "/usr/bin/env",
-                "CLAUDE_CONFIG_DIR=/h/a $(x)",
-                "claude",
-                "--resume",
-                "abc",
-            ])
-        );
-        let read_only = OpenOutcome::ReadOnly { path: PathBuf::from("/h/t.json") };
-        assert_eq!(
-            chat_tab_command(&read_only, "/b/cmux"),
-            words(&["pane", "current", "run", "--", "/usr/bin/less", "--", "/h/t.json"])
-        );
-    }
-
-    #[test]
-    fn open_runs_the_acpmux_tui_in_a_new_tab() {
-        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
-        assert_eq!(
-            open_command(&words(&["review"]), "/b/cmux").unwrap(),
-            words(&["pane", "current", "run", "--", "/b/cmux", "acp", "attach", "review"])
-        );
-        assert_eq!(
-            open_command(&words(&["--pane", "pane_01", "review"]), "/b/cmux").unwrap(),
-            words(&["pane", "pane_01", "run", "--", "/b/cmux", "acp", "attach", "review"])
-        );
-        assert!(open_command(&words(&[]), "/b/cmux").is_err());
-    }
-}
+#[path = "acp_tests.rs"]
+mod tests;

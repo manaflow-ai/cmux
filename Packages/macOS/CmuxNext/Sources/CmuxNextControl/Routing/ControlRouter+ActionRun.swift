@@ -1,5 +1,6 @@
 import CmuxNextActions
-public import CmuxNextSettings
+import CmuxNextCompat
+import CmuxNextSettings
 import Foundation
 import os
 
@@ -52,7 +53,11 @@ extension ControlRouter {
         let action = try Self.resolveAction(call.params, in: call.snapshot.catalog)
         let given = try Self.validated(action, params: call.params, call: call, caller: try ControlCaller(call.params))
         let key = try Self.idempotencyKey(call.params)
-        return try await keyed(key, fingerprint: .run(given), call: call) {
+        let joinOnly = try Self.joinOnly(call.params)
+        if joinOnly && key == nil {
+            throw ControlError.invalidParams(ControlStrings.text("control.error.joinOnlyKey", "join_only requires idempotency_key"))
+        }
+        return try await keyed(key, fingerprint: .run(given), call: call, joinOnly: joinOnly) {
             try await self.execute(action, given, key: key, call: call)
         }
     }
@@ -61,11 +66,30 @@ extension ControlRouter {
     /// with the key replays its reply, an active one is joined, another request with the key is
     /// a conflict, and a run that never started forgets the key so a retry runs.
     func keyed(_ key: String?, fingerprint: ControlIdempotencyCache.Fingerprint, call: ControlCall,
+               joinOnly: Bool = false,
                _ body: () async throws -> JSONValue) async throws -> JSONValue {
         guard let key else { return try await body() }
-        switch idempotency.claim(key, fingerprint: fingerprint) {
+        let claim: ControlIdempotencyCache.Claim
+        if joinOnly {
+            guard let existing = idempotency.peek(key, fingerprint: fingerprint) else {
+                throw ControlError(code: "idempotency_unknown",
+                                   message: ControlStrings.format("control.error.idempotencyUnknown",
+                                                                   "No active or finished run was found for idempotency key %@", key),
+                                   data: ["idempotency_key": .string(key)]).notRun()
+            }
+            claim = existing
+        } else {
+            claim = idempotency.claim(key, fingerprint: fingerprint)
+        }
+        switch claim {
         case .run:
-            break
+            // `join_only` can only observe an existing entry.
+            if joinOnly {
+                throw ControlError(code: "idempotency_unknown",
+                                   message: ControlStrings.format("control.error.idempotencyUnknown",
+                                                                   "No active or finished run was found for idempotency key %@", key),
+                                   data: ["idempotency_key": .string(key)]).notRun()
+            }
         case .finished(let outcome):
             _ = call.progress.begin()
             return try Self.replayed(outcome)
@@ -74,6 +98,7 @@ extension ControlRouter {
             _ = call.progress.begin()
             guard let outcome = await joiner.outcome() else {
                 // It never started after all: say `not_run` explicitly.
+                // retry-prompt-ok: a socket API reply to a script, which owns its own retry
                 throw ControlError(code: "timeout", message: ControlStrings.format("control.error.idempotentRunNotStarted",
                                                                                    "The earlier run with idempotency key %@ never started; retry", key),
                                    data: ["idempotency_key": .string(key), "not_run": true])
@@ -104,6 +129,15 @@ extension ControlRouter {
         }
     }
 
+    static func joinOnly(_ params: [String: JSONValue]) throws -> Bool {
+        switch params["join_only"] {
+        case nil, .null: return false
+        case .bool(let value): return value
+        default:
+            throw ControlError.invalidParams(ControlStrings.text("control.error.joinOnlyShape", "join_only must be true or false"))
+        }
+    }
+
     static func replayed(_ outcome: ControlIdempotencyCache.Outcome) throws -> JSONValue {
         guard case .object(var members) = try outcome.get() else { return try outcome.get() }
         members["replayed"] = true
@@ -122,6 +156,7 @@ extension ControlRouter {
         given.callerAgentSession = caller?.agentSession
         given.callerTerminal = caller?.terminalID
         given.callerHomeChat = caller?.homeChat ?? false
+        given.callerWorkspace = caller?.workspaceKey
         return given
     }
 
@@ -130,8 +165,9 @@ extension ControlRouter {
     func prepared(_ action: ControlActionInfo, _ given: ControlActionRequest, call: ControlCall) async throws -> ControlActionRequest {
         var placed = given
         try Self.placeBesideCaller(&placed, action: action, topology: call.snapshot.topology)
+        Self.placeBesideTargetChat(&placed, action: action, topology: call.snapshot.topology)
         try Self.aimBrowserActionAtCaller(&placed, action: action, topology: call.snapshot.topology)
-        let request = try await resolvedTargets(placed, snapshot: call.snapshot, deadline: call.deadline)
+        let request = try BrowserAgentSignedOut.signOutAction(await resolvedTargets(placed, snapshot: call.snapshot, deadline: call.deadline), action: action, call: call)
         guard call.snapshot.catalog.isAvailable(action, target: request.target) || action.unavailableReason != nil else {
             throw ControlError(code: "unavailable", message: ControlStrings.format("control.error.actionNotAvailableInContext", "%@ is not available in the current context", action.id), data: [
                 "action": .string(action.id), "requires": .array(action.requires.map(JSONValue.string)),
@@ -183,7 +219,7 @@ extension ControlRouter {
         // wait) answers while the run keeps settling, and the key stays
         // pending until settlement records the final reply for a retry.
         let settling = Task { [self] () -> ControlIdempotencyCache.Outcome in
-            let settled = await settle(run, scope: scope, action: action.id, method: call.method, deadline: settleDeadline, replyBy: { call.movedDeadline })
+            let settled = await settle(run, scope: scope, action: action.id, call: call, deadline: settleDeadline)
             // Settled: every result task already finished with the work that awaited it.
             let value = await Self.resultValue(of: run.results)
             let result = settled.map { snapshot -> JSONValue in
@@ -191,6 +227,9 @@ extension ControlRouter {
                 if let target = request.target { reply["resolved"] = resolvedJSON(target, in: snapshot.topology) }
                 reply["created"] = .array(scope.created.compactMap { PublicIDTargetResolver.publicID(of: $0, in: snapshot.topology) }.map(JSONValue.string))
                 reply["sequence"] = JSONValue.number(Double(snapshot.topology.daemonSequence))
+                // Where the run's time went: `stage@ms` from the scope's creation (handler, work, daemon, snapshot),
+                // so a caller (the cloud-chat-attach probe) sees the app's share of a `show-tab --wait` without a log.
+                reply["stages"] = .array(scope.stageLog.map(JSONValue.string))
                 if let value { reply["result"] = value }
                 return mapReply(.object(reply))
             }
@@ -237,13 +276,14 @@ extension ControlRouter {
     }
 
     /// Waits for the run's work, then for a snapshot that reflects it.
-    /// Returns that snapshot or the first failure.
-    func settle(_ run: ControlActionRun, scope: ControlCommandScope, action: String, method: String,
-                        deadline: ContinuousClock.Instant, replyBy: @Sendable () -> ContinuousClock.Instant) async -> Result<ControlSnapshot, ControlError> {
+    /// Returns that snapshot or the first failure. The wait counts by the clock `call` counts by.
+    func settle(_ run: ControlActionRun, scope: ControlCommandScope, action: String, call: ControlCall,
+                deadline: ContinuousClock.Instant) async -> Result<ControlSnapshot, ControlError> {
         defer { scope.close() }
+        let method = call.method
         let failure: ActionWorkFailure?
         do {
-            failure = try await ControlDeadline.shared.run(method: method, deadline: deadline) {
+            failure = try await ControlDeadline.shared.run(method: method, deadline: deadline, countingFrom: call.engineStartMark.clock.mark) {
                 let tracked = await scope.stage("work") { await Self.firstFailure(of: run.work) }
                 await scope.stage("daemon") { await Self.awaitIdle(scope) }
                 return tracked
@@ -256,12 +296,12 @@ extension ControlRouter {
         // No daemon command: the work queue's frame already published the
         // app-local change (selection, focus, settings).
         let barriers = scope.snapshotBarriers()
-        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: snapshots.current, replyBy: replyBy())) }
+        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: snapshots.current, replyBy: call.movedDeadline)) }
         guard let snapshot = await snapshots.snapshot(reflecting: Self.sequenceBarrier(barriers, in: snapshots.current.topology),
                                                       deadline: deadline) else {
             return .failure(Self.stillRunning(method, action: action))
         }
-        return .success(await snapshots.showing(scope.created, after: snapshot, replyBy: replyBy()))
+        return .success(await snapshots.showing(scope.created, after: snapshot, replyBy: call.movedDeadline))
     }
 
     /// The scope's per-machine barriers as snapshot sequences: the local

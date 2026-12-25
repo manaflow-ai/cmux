@@ -28,6 +28,8 @@ struct AgentPaneNewChatModelRelayTests {
                       "claude-3-7@20250219", "anthropic.claude-v2:1", "g" + String(repeating: "x", count: 255)] {
             #expect(!Self.breaks(#""harness":"claude","peer":"devbox","model":"\#(model)""#), "\(model)")
         }
+        // DeepSeek CLI (`dsh acp`) names models as a compact JSON `[provider,model]` pair.
+        #expect(!Self.breaks(#""harness":"deepseek","model":"[\"deepseek-account\",\"deepseek-flash\"]""#))
         // The page's other starts are unchanged.
         #expect(!Self.breaks(#""harness":"claude","peer":"devbox""#))
         #expect(!Self.breaks(#""harness":"claude","noProject":true"#))
@@ -37,7 +39,9 @@ struct AgentPaneNewChatModelRelayTests {
         // Not a string, empty, a flag, whitespace, a control character, shell or template text, too long.
         for model in ["1", "null", "true", #"["m"]"#, #"{"id":"m"}"#, #""""#, #""-p""#, #""--dangerously-skip-permissions""#,
                       #""a b""#, #""a\tb""#, #""a\nb""#, #""a\u0000""#, #""${HOME}""#, #""$(id)""#, #""m;rm""#, #""m|x""#,
-                      #""m`x`""#, #""m'x""#, #""m\"x""#, #""m\\x""#, #""é""#, #""\#(String(repeating: "x", count: 257))""#] {
+                      #""m`x`""#, #""m'x""#, #""m\"x""#, #""m\\x""#, #""é""#, #""\#(String(repeating: "x", count: 257))""#,
+                      #""[\"deepseek-account\",\"--dangerously\"]""#, #""[\"deepseek-account\",\"a\",\"b\"]""#,
+                      #""[\"deepseek-account\", \"deepseek-flash\"]""#, #""[\"deepseek-account\",\"$(id)\"]""#] {
             #expect(Self.breaks(#""harness":"claude","peer":"devbox","model":\#(model)"#), "\(model)")
         }
     }
@@ -76,10 +80,12 @@ struct AgentPaneNewChatModelRelayTests {
         let starts = { server.peers.first?.frames.filter { $0.contains("session/new") } ?? [] }
 
         #expect(await transport.send(connection: id, frames: [Self.start(id: 1, acpmux: #""harness":"claude","peer":"devbox","model":"m","policy":"bypass""#, cwd: folder)])
-                == .intentInvalid, "a key the pane never sends")
+                == nil, "a key this app does not know is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":1"#)
         #expect(await transport.send(connection: id, frames: [Self.start(id: 2, acpmux: #""harness":"claude","peer":"devbox","model":"-p""#, cwd: folder)])
                 == .intentInvalid, "a model that is a flag")
-        #expect(starts().isEmpty, "a refused start reached acpmux: \(starts())")
+        #expect(starts().count == 1 && starts().allSatisfy { !$0.contains("policy") && !$0.contains("bypass") },
+                "a refused start or a dropped key reached acpmux: \(starts())")
 
         // The person's send on the New Tab with another machine picked.
         transport.gestures.record()
@@ -87,8 +93,9 @@ struct AgentPaneNewChatModelRelayTests {
         #expect(sent == nil, "the relay refused the start on another machine with its model")
         guard sent == nil else { return }
         _ = await inbox.frame(containing: #""id":3"#)
-        let acpmux = try #require(starts().first.flatMap(Self.object).flatMap { (($0["params"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any] })
+        let acpmux = try #require(starts().last.flatMap(Self.object).flatMap { (($0["params"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any] })
         #expect(acpmux["model"] as? String == "claude-opus-5-5")
         #expect(acpmux["peer"] as? String == "devbox")
+        #expect(starts().count == 2, "\(starts())")
     }
 }

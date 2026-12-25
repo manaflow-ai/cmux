@@ -1,6 +1,6 @@
 public import AppKit
 import CmuxNextDesign
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 /// A small transient surface of the page with no room in it shows past the window's edge
@@ -59,8 +59,10 @@ extension PageWebView {
         return .object(["picked": picked.map(JSONValue.string) ?? .null])
     }
 
-    private func noteNativeChoice(at uptime: TimeInterval) {
+    /// Records a real native UI choice (a host popup, context menu, or native palette pick) as the
+    /// person's gesture on this page so follow-up calls pass `PageCallContext.userGesture`.
+    public func noteNativeChoice(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if chromiumSession != nil { chromiumUserInput(at: uptime) }
-        else { webView.noteNativeMenuSelection(at: uptime) }
+        else { webViewIfLoaded?.noteNativeMenuSelection(at: uptime) }
     }
 }

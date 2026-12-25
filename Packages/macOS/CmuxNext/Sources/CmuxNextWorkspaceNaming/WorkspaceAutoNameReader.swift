@@ -1,6 +1,6 @@
-public import CmuxNextBridge
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextBrowserCore
 
 /// Reads what `WorkspaceAutoName` needs from the app's live sources: the
 /// setting, the Debug Settings variant and a front tab's names. Reading in an
@@ -22,7 +22,7 @@ public struct WorkspaceAutoNameReader {
     let incognitoTitle: @MainActor (TabModel) -> String??
     /// What `NewWorkspaceName` reads of a terminal tab.
     let terminal: @MainActor (TabModel) -> NewWorkspaceName.Tab
-    let turns: AgentTurnStateStore
+    let bridge: WorkspaceNamingBridge
     /// The last name each row's front tab gave it.
     let hold: WorkspaceAutoNameHold
     /// Whether an old daemon's missing provenance may use `~` or an empty name as automatic.
@@ -30,6 +30,8 @@ public struct WorkspaceAutoNameReader {
     /// The title an unnamed workspace whose shell idles at its home reads (a Cloud machine's "Terminal",
     /// `SidebarMapping.homeShellName`); nil for a machine whose home folder names its rows.
     let homeShellTitle: @MainActor (WorkspaceModel) -> String?
+    /// Whether a workspace is on this Mac, where only this account's home is a home (`SidebarMapping.namesHome`).
+    let onThisMac: @MainActor (WorkspaceModel) -> Bool
 
     /// - Parameters:
     ///   - enabled: `workspaces.autoName`.
@@ -41,20 +43,23 @@ public struct WorkspaceAutoNameReader {
     ///   - hold: the names rows keep while their front tab's is unknown; the
     ///     app's one (`AppServices.autoNameHold`), since it builds a reader per row it maps.
     ///   - homeShellTitle: what an unnamed workspace whose shell idles at its home reads, by its machine.
+    ///   - onThisMac: whether a workspace is on this Mac (its home is this account's, not any `/Users/<name>`).
     public init(enabled: @escaping @MainActor () -> Bool, isNewTabPage: @escaping @MainActor (TabModel) -> Bool,
                 livePage: @escaping @MainActor (TabModel) -> LivePage?, incognitoTitle: @escaping @MainActor (TabModel) -> String??,
-                terminal: @escaping @MainActor (TabModel) -> NewWorkspaceName.Tab, turns: AgentTurnStateStore = .shared,
+                terminal: @escaping @MainActor (TabModel) -> NewWorkspaceName.Tab, bridge: WorkspaceNamingBridge,
                 hold: WorkspaceAutoNameHold, allowsLegacyDefaults: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in true },
-                homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil }) {
+                homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil },
+                onThisMac: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in false }) {
         self.enabled = enabled
         self.isNewTabPage = isNewTabPage
         self.livePage = livePage
         self.incognitoTitle = incognitoTitle
         self.terminal = terminal
-        self.turns = turns
+        self.bridge = bridge
         self.hold = hold
         self.allowsLegacyDefaults = allowsLegacyDefaults
         self.homeShellTitle = homeShellTitle
+        self.onThisMac = onThisMac
     }
 
     /// The rule as `workspaces.autoName` and `workspaces.autoName.variant` set it now.
@@ -81,28 +86,29 @@ public struct WorkspaceAutoNameReader {
                                                                nameSource: workspace.nameSource,
                                                                nameRevision: workspace.nameRevision,
                                                                allowsLegacyDefaults: allowsLegacyDefaults)
-            let sessionName = turns.sessionName(for: session)
-            let launcherNamed = workspace.nameRevision == 0 && sessionName != nil
-                && (workspace.name == sessionName || workspace.name == SidebarMapping.shortSessionName(sessionName))
+            let sessionName = bridge.sessionName(session)
+            let givenName = NewWorkspaceName.clean(bridge.displayName(session))
+            var formerNames = bridge.formerNames(session)
+            let matches = workspace.nameRevision == 0
+                ? bridge.isSessionNamed(workspace.name, sessionName, givenName, formerNames)
+                : bridge.isFormerSessionName(workspace.name, sessionName, givenName, formerNames)
+            let launcherNamed = sessionName != nil && !bridge.namesAreRemote(session)
+                && hold.launcherNamed(workspace: workspace.id, name: workspace.name, session: session.session ?? "",
+                                      matches: matches)
+            if launcherNamed, !formerNames.contains(workspace.name) { formerNames.append(workspace.name) }
             let mayName = (workspace.title ?? "").isEmpty && (!protectedName || launcherNamed)
             guard rule.enabled, mayName else { hold.forget(workspace: workspace.id); return nil }
-            let task = (turns.detail(for: session)?.prompt ?? face.agent?.lastPrompt)
-                .flatMap { AgentTurnStates.promptGist($0, requiringTitleHeader: true) }
+            let task = (bridge.detailPrompt(session) ?? face.agent?.lastPrompt)
+                .flatMap { bridge.promptGist($0, true) }
                 .flatMap(NewWorkspaceName.clean)
-            // The hold remembers only trusted titles, never the prompt-based turns.title.
-            let candidate = SidebarMapping.agentRowTitle(
-                workspaceTitle: "", workspaceName: workspace.name,
-                workspaceNameSource: workspace.nameSource, workspaceNameRevision: workspace.nameRevision,
-                explicitWorkspaceTitle: workspace.title, sessionName: sessionName,
-                chatTitle: NewWorkspaceName.clean(turns.generatedTitle(for: session)),
-                explicitChatTitle: NewWorkspaceName.clean(face.name), taskSummary: task)
-            // A chat with none of those (an unnamed session whose title was never generated) reads
-            // as its tab does, never as the daemon's `workspace-N` (Leo, 2026-11-05: "this workspace
-            // didn't inherit the agent chat name"). A live label only: it is never held or persisted.
+            let candidate = bridge.agentRowTitle(
+                "", workspace.name, workspace.nameSource, workspace.nameRevision, workspace.title,
+                sessionName, NewWorkspaceName.clean(bridge.displayName(session)), formerNames,
+                NewWorkspaceName.clean(bridge.generatedTitle(session)), NewWorkspaceName.clean(face.name), task)
             return hold.settle(workspace: workspace.id, namer: Self.namer(face, work: nil),
                                label: candidate.isEmpty ? nil : candidate)
-                ?? NewWorkspaceName.clean(SidebarMapping.shortSessionName(sessionName))
-                ?? turns.title(for: session).flatMap { AgentTurnStates.promptGist($0) }.flatMap(NewWorkspaceName.clean)
+                ?? NewWorkspaceName.clean(bridge.shortSessionName(sessionName))
+                ?? bridge.title(session).flatMap { bridge.promptGist($0, false) }.flatMap(NewWorkspaceName.clean)
         }
         let legacyDefaults = self.allowsLegacyDefaults(workspace)
         let label = rule.label(name: workspace.name, title: workspace.title, front: front(tab), anchor: work.flatMap { front($0) },
@@ -130,7 +136,7 @@ public struct WorkspaceAutoNameReader {
     public func front(_ tab: TabModel) -> WorkspaceAutoName.Front? {
         if let session = tab.agentSession {
             if isNewTabPage(tab) { return .chat(userName: nil, title: nil) }
-            return .chat(userName: tab.name, title: turns.title(for: session), generatedTitle: turns.generatedTitle(for: session))
+            return .chat(userName: tab.name, title: bridge.title(session), generatedTitle: bridge.generatedTitle(session))
         }
         if tab.kind == .conversation || tab.page != nil || tab.appTab != nil { return nil }
         guard tab.kind == .browser else { return .terminal(terminal(tab)) }
@@ -147,7 +153,7 @@ public struct WorkspaceAutoNameReader {
     public func newWorkspaceName(_ tab: TabModel) -> String? {
         guard let session = tab.agentSession else { return NewWorkspaceName.forTab(terminal(tab)) }
         if isNewTabPage(tab) { return nil }
-        return NewWorkspaceName.clean(tab.name) ?? NewWorkspaceName.clean(turns.generatedTitle(for: session))
+        return NewWorkspaceName.clean(tab.name) ?? NewWorkspaceName.clean(bridge.generatedTitle(session))
     }
 
     /// What a window's titlebar names `workspace`, whose front tab is `front`: its sidebar row's
@@ -166,9 +172,9 @@ public struct WorkspaceAutoNameReader {
     public func titlebarName(_ workspace: WorkspaceModel, selectedTab: (PaneModel) -> String?) -> String {
         let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
         let newTabPages = Set(tabs.filter { isNewTabPage($0) }.map(\.id))
-        let face = SidebarMapping.shared.faceTabs(workspace, selectedTab: selectedTab, newTabPages: newTabPages).face
+        let face = bridge.faceTab(workspace, selectedTab, newTabPages)
         let name = displayName(workspace, front: face)
-        return SidebarMapping.homeShellName(homeShellTitle(workspace), workspace: workspace, label: name, face: face) ?? name
+        return bridge.homeShellName(homeShellTitle(workspace), workspace, name, face, onThisMac(workspace)) ?? name
     }
 
     /// A browser tab's title as a workspace name: the tab's user name, else
@@ -182,10 +188,13 @@ public struct WorkspaceAutoNameReader {
         if let name = clean(tab.name) { return name }
         let page = livePage(tab)
         let url = page?.url ?? tab.url.flatMap(URL.init(string:))
-        for candidate in [page?.title, tab.titleText] {
-            guard let title = clean(candidate), title != clean(url?.absoluteString), title != clean(tab.url) else { continue }
-            return title
+        // The New Tab page is "New Tab", as its tab reads, never its address's host ("newtab"; Lucas 2026-11-14). The live
+        // page's address only when there is one: the saved address lags a navigation by up to 500 ms.
+        if BrowserNewTabPage.isNewTabPage(url) {
+            return hold.newTabName()
         }
+        if let title = clean(page?.title), title != clean(url?.absoluteString), title != clean(tab.url) { return title }
+        if let title = clean(tab.titleText), title != clean(url?.absoluteString), title != clean(tab.url) { return title }
         return url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
     }
 }

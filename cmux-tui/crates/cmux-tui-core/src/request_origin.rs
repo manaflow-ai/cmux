@@ -49,12 +49,17 @@ pub(crate) const CONFIRMATION_TTL_MS: u64 = 60_000;
 /// make the daemon read a file by path. The same holds for a step of the
 /// location trail. The move from classic cmux reads classic's session
 /// (terminal scrollback included) and writes the app's migration ledger
-/// and backups, so only the verified app runs it. A browser import read
+/// and backups, so only the verified app runs it. A pull request review
+/// posts under the person's own GitHub account, so only their click in the
+/// diff page sends one. A browser import read
 /// opens another browser's profile by path: an agent must not read the
 /// person's bookmarks, history or tabs through the daemon, nor a profile
 /// macOS keeps from it (Full Disk Access) by asking the daemon instead.
-pub(crate) const USER_ONLY_OPERATIONS: [&str; 12] = [
+/// A language pack ensure reads the app bundle's manifest and writes the
+/// app's cache folder by path, and downloads: only the app itself asks.
+pub(crate) const USER_ONLY_OPERATIONS: [&str; 15] = [
     "apps.install",
+    "apps.update",
     "apps.uninstall",
     "apps.enable",
     crate::state::agent_folder::OPERATION,
@@ -63,9 +68,11 @@ pub(crate) const USER_ONLY_OPERATIONS: [&str; 12] = [
     crate::history_ops::TITLE_OPERATION,
     crate::history_ops::IMPORT_OPERATION,
     crate::history_ops::TRAIL_RECORD_OPERATION,
+    crate::git_ops::REVIEW_POST_OPERATION,
     crate::state::classic_import_router::PLAN_OPERATION,
     crate::state::classic_import_router::RECORD_OPERATION,
     crate::resource_router::browser_import::OPERATION,
+    crate::language_packs::OPERATION,
 ];
 /// Unconsumed tokens one relay connection may hold; the oldest goes first.
 const MAX_CONFIRMATIONS_PER_RELAY: usize = 16;
@@ -168,7 +175,7 @@ pub(crate) struct ConnectionOrigin {
     /// `subscribe` hears only its page's conversation events.
     pub(crate) scoped_page: bool,
     /// Tokens issued for this connection as a relay (page relays only).
-    confirmations: Vec<Confirmation>,
+    confirmations: std::collections::VecDeque<Confirmation>,
 }
 
 struct Confirmation {
@@ -236,9 +243,9 @@ impl ConnectionOrigin {
     ) {
         self.confirmations.retain(|confirmation| confirmation.deadline_ms > now_ms);
         if self.confirmations.len() >= MAX_CONFIRMATIONS_PER_RELAY {
-            self.confirmations.remove(0);
+            self.confirmations.pop_front();
         }
-        self.confirmations.push(Confirmation { token, operation, params_sha256, deadline_ms });
+        self.confirmations.push_back(Confirmation { token, operation, params_sha256, deadline_ms });
     }
 
     /// Consumes `token` whatever the outcome (single use), and says whether
@@ -257,7 +264,7 @@ impl ConnectionOrigin {
         else {
             return false;
         };
-        let confirmation = self.confirmations.remove(index);
+        let Some(confirmation) = self.confirmations.remove(index) else { return false };
         confirmation.deadline_ms > now_ms
             && confirmation.operation == operation
             && cmux_local_auth::tokens_match(&params_sha256(params), &confirmation.params_sha256)

@@ -34,6 +34,10 @@ pub struct Child {
     ended: bool,
     /// Why it outlives this handle ([`Child::detach`]).
     detached: Option<&'static str>,
+    /// Windows: the job a group leader runs in with what it starts
+    /// (`crate::job`); a kill or a drop ends the job.
+    #[cfg(windows)]
+    job: Option<crate::job::Job>,
 }
 
 /// How long a dropped child has between SIGTERM and SIGKILL.
@@ -65,6 +69,8 @@ impl Child {
             leads_group: false,
             ended: false,
             detached: None,
+            #[cfg(windows)]
+            job: None,
         }
     }
 
@@ -78,6 +84,8 @@ impl Child {
             leads_group: false,
             ended: false,
             detached: None,
+            #[cfg(windows)]
+            job: None,
         }
     }
 
@@ -85,6 +93,11 @@ impl Child {
     /// group or session.
     pub(crate) fn set_leads_group(&mut self, leads_group: bool) {
         self.leads_group = leads_group;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_job(&mut self, job: Option<crate::job::Job>) {
+        self.job = job;
     }
 
     /// Let the child outlive this handle: dropping it then neither signals
@@ -117,7 +130,8 @@ impl Child {
         }
     }
 
-    /// Send SIGKILL (Windows: terminate). A child already reaped is no error.
+    /// Send SIGKILL (Windows: terminate; a group leader's whole job, so what
+    /// it started ends too). A child already reaped is no error.
     pub fn kill(&mut self) -> io::Result<()> {
         match &mut self.inner {
             #[cfg(target_vendor = "apple")]
@@ -133,7 +147,15 @@ impl Child {
                 Ok(())
             }
             #[cfg(not(target_vendor = "apple"))]
-            Inner::Std(child) => child.kill(),
+            Inner::Std(child) => {
+                #[cfg(windows)]
+                if let Some(job) = &self.job
+                    && job.terminate().is_ok()
+                {
+                    return Ok(());
+                }
+                child.kill()
+            }
         }
     }
 
@@ -253,7 +275,44 @@ impl Child {
     /// Wait at most `limit` for the child to end: its status, or `None` when
     /// it still runs. The wait is an event (macOS: kqueue `EVFILT_PROC`
     /// `NOTE_EXIT`; Linux: a pidfd), not a poll; `limit` only bounds it.
+    #[cfg_attr(
+        windows,
+        allow(unreachable_code, reason = "Windows' one arm returns wait-timeout's own answer")
+    )]
     pub fn wait_timeout(&mut self, limit: Duration) -> io::Result<Option<ExitStatus>> {
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            self.wait_or_wake(Some(limit), None)
+        }
+        #[cfg(windows)]
+        {
+            drop(self.stdin.take());
+            if let Some(status) = self.try_wait()? {
+                return Ok(Some(status));
+            }
+            match &mut self.inner {
+                Inner::Std(child) => {
+                    let status = wait_timeout::ChildExt::wait_timeout(child, limit)?;
+                    self.ended |= status.is_some();
+                    Ok(status)
+                }
+            }
+        }
+        #[cfg(all(not(target_vendor = "apple"), not(target_os = "linux"), not(windows)))]
+        {
+            let _ = limit;
+            Err(io::Error::new(io::ErrorKind::Unsupported, "wait_timeout"))
+        }
+    }
+
+    /// Wait for the child to end, returning early (`Ok(None)`) when `wake_fd` becomes readable
+    /// or `limit` elapses (`None` = wait indefinitely with zero timer wakeups).
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    pub fn wait_or_wake(
+        &mut self,
+        limit: Option<Duration>,
+        wake_fd: Option<std::os::fd::RawFd>,
+    ) -> io::Result<Option<ExitStatus>> {
         drop(self.stdin.take());
         if let Some(status) = self.try_wait()? {
             return Ok(Some(status));
@@ -263,7 +322,7 @@ impl Child {
             Inner::Pid { pid, .. } => {
                 let pid = *pid;
                 // As `exited_unreaped_within`: an exit seen is reaped, never read as still running.
-                if exit_seen_within(pid, limit)? {
+                if exit_seen_or_wake(pid, limit, wake_fd)? {
                     let status = self.wait_inner()?;
                     self.ended = true;
                     return Ok(Some(status));
@@ -271,18 +330,7 @@ impl Child {
             }
             #[cfg(target_os = "linux")]
             Inner::Std(child) => {
-                exit_event_within(child.id(), limit)?;
-            }
-            #[cfg(windows)]
-            Inner::Std(child) => {
-                let status = wait_timeout::ChildExt::wait_timeout(child, limit)?;
-                self.ended |= status.is_some();
-                return Ok(status);
-            }
-            #[cfg(all(not(target_vendor = "apple"), not(target_os = "linux"), not(windows)))]
-            Inner::Std(_) => {
-                let _ = limit;
-                return Err(io::Error::new(io::ErrorKind::Unsupported, "wait_timeout"));
+                exit_event_or_wake(child.id(), limit, wake_fd)?;
             }
         }
         self.try_wait()
@@ -309,9 +357,9 @@ impl Drop for Child {
         }
         #[cfg(windows)]
         {
-            // No groups and no zombies: terminating it is the whole end.
-            let Inner::Std(child) = &mut self.inner;
-            let _ = child.kill();
+            // No zombies: terminating it (its job, when it leads a group) is
+            // the whole end.
+            let _ = self.kill();
         }
     }
 }
@@ -442,6 +490,15 @@ pub(crate) fn exit_event_within(pid: libc::pid_t, limit: Duration) -> io::Result
 /// caller that saw the exit waits for the zombie instead ([`exited_unreaped_after_exit`]).
 #[cfg(target_vendor = "apple")]
 fn exit_seen_within(pid: libc::pid_t, limit: Duration) -> io::Result<bool> {
+    exit_seen_or_wake(pid, Some(limit), None)
+}
+
+#[cfg(target_vendor = "apple")]
+fn exit_seen_or_wake(
+    pid: libc::pid_t,
+    limit: Option<Duration>,
+    wake_fd: Option<std::os::fd::RawFd>,
+) -> io::Result<bool> {
     use std::os::fd::{FromRawFd, OwnedFd};
     // SAFETY: kqueue returns a new descriptor or -1.
     let queue = unsafe { libc::kqueue() };
@@ -451,7 +508,7 @@ fn exit_seen_within(pid: libc::pid_t, limit: Duration) -> io::Result<bool> {
     // SAFETY: a new descriptor this function owns.
     let queue = unsafe { OwnedFd::from_raw_fd(queue) };
     let queue_fd = std::os::fd::AsRawFd::as_raw_fd(&queue);
-    let change = libc::kevent {
+    let proc_change = libc::kevent {
         ident: pid as libc::uintptr_t,
         filter: libc::EVFILT_PROC,
         flags: libc::EV_ADD | libc::EV_ONESHOT,
@@ -459,22 +516,51 @@ fn exit_seen_within(pid: libc::pid_t, limit: Duration) -> io::Result<bool> {
         data: 0,
         udata: std::ptr::null_mut(),
     };
-    let deadline = std::time::Instant::now() + limit;
+    let (changes, nchanges) = match wake_fd {
+        Some(wfd) => (
+            [
+                proc_change,
+                libc::kevent {
+                    ident: wfd as libc::uintptr_t,
+                    filter: libc::EVFILT_READ,
+                    flags: libc::EV_ADD | libc::EV_ONESHOT,
+                    fflags: 0,
+                    data: 0,
+                    udata: std::ptr::null_mut(),
+                },
+            ],
+            2,
+        ),
+        None => ([proc_change, proc_change], 1),
+    };
+    let deadline = limit.map(|l| std::time::Instant::now() + l);
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let timeout = libc::timespec {
-            tv_sec: left.as_secs() as libc::time_t,
-            tv_nsec: left.subsec_nanos() as libc::c_long,
-        };
-        // SAFETY: zeroed kevent is valid output storage.
-        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
-        // SAFETY: one change in, at most one event out, a live timeout.
-        let n = unsafe { libc::kevent(queue_fd, &change, 1, &mut event, 1, &timeout) };
-        if n >= 0 {
-            if n == 1 && event.flags & libc::EV_ERROR != 0 && event.data as i32 != libc::ESRCH {
-                return Err(io::Error::from_raw_os_error(event.data as i32));
+        let timeout_storage = deadline.map(|dl| {
+            let left = dl.saturating_duration_since(std::time::Instant::now());
+            libc::timespec {
+                tv_sec: left.as_secs() as libc::time_t,
+                tv_nsec: left.subsec_nanos() as libc::c_long,
             }
-            return Ok(n == 1);
+        });
+        let timeout_ptr = timeout_storage.as_ref().map_or(std::ptr::null(), |ts| ts as *const _);
+        // SAFETY: zeroed kevent array is valid output storage.
+        let mut events: [libc::kevent; 2] = unsafe { std::mem::zeroed() };
+        // SAFETY: `changes` has `nchanges` initialized entries, `events` holds 2, timeout is valid or null.
+        let n = unsafe {
+            libc::kevent(queue_fd, changes.as_ptr(), nchanges, events.as_mut_ptr(), 2, timeout_ptr)
+        };
+        if n >= 0 {
+            let count = (n as usize).min(events.len());
+            let mut proc_exited = false;
+            for ev in events.get(..count).unwrap_or_default() {
+                if ev.filter == libc::EVFILT_PROC {
+                    if ev.flags & libc::EV_ERROR != 0 && ev.data as i32 != libc::ESRCH {
+                        return Err(io::Error::from_raw_os_error(ev.data as i32));
+                    }
+                    proc_exited = true;
+                }
+            }
+            return Ok(proc_exited);
         }
         let error = io::Error::last_os_error();
         match error.raw_os_error() {
@@ -489,6 +575,15 @@ fn exit_seen_within(pid: libc::pid_t, limit: Duration) -> io::Result<bool> {
 /// Block until `pid` exits or `limit` passes (a pidfd, `poll`).
 #[cfg(target_os = "linux")]
 fn exit_event_within(pid: u32, limit: Duration) -> io::Result<()> {
+    exit_event_or_wake(pid, Some(limit), None)
+}
+
+#[cfg(target_os = "linux")]
+fn exit_event_or_wake(
+    pid: u32,
+    limit: Option<Duration>,
+    wake_fd: Option<std::os::fd::RawFd>,
+) -> io::Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     // SAFETY: pidfd_open returns a new descriptor or -1.
     let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
@@ -497,14 +592,23 @@ fn exit_event_within(pid: u32, limit: Duration) -> io::Result<()> {
     }
     // SAFETY: a new descriptor this function owns.
     let pidfd = unsafe { OwnedFd::from_raw_fd(raw as libc::c_int) };
-    let deadline = std::time::Instant::now() + limit;
+    let deadline = limit.map(|l| std::time::Instant::now() + l);
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let mut poll = libc::pollfd { fd: pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let millis = left.as_millis().min(libc::c_int::MAX as u128) as libc::c_int
-            + libc::c_int::from(!left.subsec_nanos().is_multiple_of(1_000_000));
-        // SAFETY: one live pollfd.
-        let n = unsafe { libc::poll(&mut poll, 1, millis) };
+        let millis = match deadline {
+            None => -1,
+            Some(dl) => {
+                let left = dl.saturating_duration_since(std::time::Instant::now());
+                left.as_millis().min(libc::c_int::MAX as u128) as libc::c_int
+                    + libc::c_int::from(!left.subsec_nanos().is_multiple_of(1_000_000))
+            }
+        };
+        let mut pfds = [
+            libc::pollfd { fd: pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: wake_fd.unwrap_or(-1), events: libc::POLLIN, revents: 0 },
+        ];
+        let nfds = if wake_fd.is_some() { 2 } else { 1 };
+        // SAFETY: `pfds` holds `nfds` valid pollfd entries.
+        let n = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, millis) };
         if n >= 0 {
             return Ok(());
         }

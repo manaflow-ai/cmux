@@ -12,6 +12,7 @@
 // requestAnimationFrame loop runs only after a scroll, resize, DOM change, transition or animation,
 // reads every rect in one pass (no layout writes), draws only when a rect changed, and stops after
 // STABLE_FRAMES unchanged frames.
+import { observeRootAttributes } from "../rootAttributeObserver";
 import { parseComputedColor, type RGBA } from "../../backdrop";
 import {
   BACKDROP_EVENT,
@@ -27,6 +28,23 @@ import {
   type BackdropState,
   type GlassMode,
 } from "./glassState";
+import { shaderSource, type GlassShaderDialect } from "./glslDialect";
+import { experimentArm } from "../../experiments/experiment";
+import {
+  ENGINE_ADAPT,
+  ENGINE_IOR,
+  ENGINE_UNIFORMS,
+  GLASS_ENGINE_ATTRIBUTE,
+  GLASS_ENGINE_DRAWS_ATTRIBUTE,
+  PointerLight,
+  Prefilter,
+  motionHeld,
+  nextEnergy,
+} from "./engine/engineRenderer";
+import { ENGINE_FRAGMENT, PREFILTER_FRAGMENT, PREFILTER_VERTEX } from "./engine/engineShader";
+import { glassEngine } from "./engine/glassEngine.experiment";
+
+export type { GlassShaderDialect };
 
 /** The most glass surfaces drawn at once; more on screen draw as plain CSS glass. */
 const MAX_RECTS = 32;
@@ -63,6 +81,10 @@ type Surface = {
   /** Ancestors that clip it (overflow other than visible), nearest first. */
   clippers: Element[];
   stale: boolean;
+  /** The engine's motion: the box's last center (CSS px) and its energy, 0 to 1. */
+  cx: number;
+  cy: number;
+  energy: number;
 };
 
 type Program = {
@@ -71,6 +93,11 @@ type Program = {
   buffer: WebGLBuffer;
   texture: WebGLTexture;
   uniforms: Record<string, WebGLUniformLocation | null>;
+  /** The glass engine draws (engine/): its shader, and the still blurred once by its prefilter. */
+  engine: boolean;
+  prefilter: Prefilter | null;
+  /** What the shader samples: the still, or the engine's prefiltered copy of it. */
+  sampled: WebGLTexture;
 };
 
 const VERTEX = `
@@ -199,37 +226,19 @@ void main() {
   OUT_COLOR = vec4(color * alpha, alpha);
 }`;
 
-/** How the fragment shader reads a mip level: WebGL2's textureLod, WebGL1's EXT_shader_texture_lod,
- * or plain WebGL1, which has no explicit level in a fragment shader (a bias over the automatic one). */
-export type GlassShaderDialect = "webgl2" | "webgl1-lod" | "webgl1";
-
-function shaderSource(source: string, kind: "vertex" | "fragment", dialect: GlassShaderDialect): string {
-  if (dialect === "webgl2")
-    return (
-      "#version 300 es\nprecision highp float;\n" +
-      source
-        .replaceAll("ATTR ", "in ")
-        .replaceAll("VARY ", kind === "vertex" ? "out " : "in ")
-        .replace("OUT_DECL", "out vec4 cmuxColor;")
-        .replaceAll("OUT_COLOR", "cmuxColor")
-        .replaceAll("SAMPLE(", "textureLod(")
-    );
-  const lod = dialect === "webgl1-lod" && kind === "fragment";
-  return (
-    (lod ? "#extension GL_EXT_shader_texture_lod : enable\n" : "") +
-    "precision highp float;\n" +
-    source
-      .replaceAll("ATTR ", "attribute ")
-      .replaceAll("VARY ", "varying ")
-      .replace("OUT_DECL", "")
-      .replaceAll("OUT_COLOR", "gl_FragColor")
-      .replaceAll("SAMPLE(", lod ? "texture2DLodEXT(" : "texture2D(")
-  );
-}
-
-/** Both shaders in a dialect, for tests that compile every dialect a browser can take. */
-export function glassShaderSources(dialect: GlassShaderDialect): { vertex: string; fragment: string } {
-  return { vertex: shaderSource(VERTEX, "vertex", dialect), fragment: shaderSource(FRAGMENT, "fragment", dialect) };
+/** A program's two shaders in a dialect, for tests that compile every dialect a browser can take:
+ * the lens's, the glass engine's, or the engine's prefilter. */
+export function glassShaderSources(
+  dialect: GlassShaderDialect,
+  kind: "lens" | "engine" | "prefilter" = "lens",
+): { vertex: string; fragment: string } {
+  if (kind === "prefilter")
+    return {
+      vertex: shaderSource(PREFILTER_VERTEX, "vertex", dialect),
+      fragment: shaderSource(PREFILTER_FRAGMENT, "fragment", dialect),
+    };
+  const fragment = kind === "engine" ? ENGINE_FRAGMENT : FRAGMENT;
+  return { vertex: shaderSource(VERTEX, "vertex", dialect), fragment: shaderSource(fragment, "fragment", dialect) };
 }
 
 function compile(gl: WebGLRenderingContext, type: number, source: string): WebGLShader | null {
@@ -244,7 +253,7 @@ function compile(gl: WebGLRenderingContext, type: number, source: string): WebGL
   return shader;
 }
 
-function createProgram(canvas: HTMLCanvasElement): Program | null {
+function createProgram(canvas: HTMLCanvasElement, engine: boolean): Program | null {
   const options: WebGLContextAttributes = {
     alpha: true,
     premultipliedAlpha: true,
@@ -263,7 +272,11 @@ function createProgram(canvas: HTMLCanvasElement): Program | null {
       ? "webgl1-lod"
       : "webgl1";
   const vertex = compile(gl, gl.VERTEX_SHADER, shaderSource(VERTEX, "vertex", dialect));
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, shaderSource(FRAGMENT, "fragment", dialect));
+  const fragment = compile(
+    gl,
+    gl.FRAGMENT_SHADER,
+    shaderSource(engine ? ENGINE_FRAGMENT : FRAGMENT, "fragment", dialect),
+  );
   const program = gl.createProgram();
   if (!vertex || !fragment || !program) return null;
   gl.attachShader(program, vertex);
@@ -275,19 +288,15 @@ function createProgram(canvas: HTMLCanvasElement): Program | null {
     console.warn("cmux glass lens: link", gl.getProgramInfoLog(program));
     return null;
   }
-  gl.useProgram(program);
   const buffer = gl.createBuffer();
   const texture = gl.createTexture();
   if (!buffer || !texture) return null;
+  const prefilter = engine ? Prefilter.create(gl, dialect) : null;
+  // No prefilter (a framebuffer the driver refuses): the lens as it ships.
+  if (engine && !prefilter) return createProgram(canvas, false);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, MAX_RECTS * VERTICES * FLOATS * 4, gl.DYNAMIC_DRAW);
-  const sizes = [2, 4, 4, 4, 4];
-  let offset = 0;
-  sizes.forEach((size, index) => {
-    gl.enableVertexAttribArray(index);
-    gl.vertexAttribPointer(index, size, gl.FLOAT, false, FLOATS * 4, offset * 4);
-    offset += size;
-  });
+  bindProgram(gl, program, buffer);
   const uniforms: Program["uniforms"] = {};
   for (const name of [
     "u_view",
@@ -300,6 +309,7 @@ function createProgram(canvas: HTMLCanvasElement): Program | null {
     "u_pass",
     "u_margin",
     "u_dpr",
+    ...ENGINE_UNIFORMS,
   ])
     uniforms[name] = gl.getUniformLocation(program, name);
   gl.uniform1i(uniforms.u_tex!, 0);
@@ -308,7 +318,20 @@ function createProgram(canvas: HTMLCanvasElement): Program | null {
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  return { gl, program, buffer, texture, uniforms };
+  return { gl, program, buffer, texture, uniforms, engine, prefilter, sampled: texture };
+}
+
+/** The glass program, its buffer and its five attributes, current (again, after the prefilter). */
+function bindProgram(gl: WebGLRenderingContext, program: WebGLProgram, buffer: WebGLBuffer): void {
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  const sizes = [2, 4, 4, 4, 4];
+  let offset = 0;
+  sizes.forEach((size, index) => {
+    gl.enableVertexAttribArray(index);
+    gl.vertexAttribPointer(index, size, gl.FLOAT, false, FLOATS * 4, offset * 4);
+    offset += size;
+  });
 }
 
 function px(value: string, fallback: number): number {
@@ -348,7 +371,6 @@ class GlassLens {
   private readonly observed = new Set<Element>();
   private resizeObserver: ResizeObserver | null = null;
   private readonly mutations: MutationObserver;
-  private readonly rootWatch: MutationObserver;
 
   private width = 0;
   private height = 0;
@@ -363,6 +385,17 @@ class GlassLens {
   private readonly clip = new Float64Array(4);
   private tint: RGBA = { r: 0, g: 0, b: 0, a: 0 };
   private surface: RGBA = { r: 0, g: 0, b: 0, a: 0 };
+  /** The engine's text color and the theme surface its adaptive veil adds (readColors). */
+  private ink: RGBA = { r: 0, g: 0, b: 0, a: 1 };
+  private veil: RGBA = { r: 0, g: 0, b: 0, a: 1 };
+  /** The `glass-engine` experiment's arm, read once: a page reloads to change it. */
+  private readonly engineArm = experimentArm(glassEngine);
+  /** The engine draws (the host's ask or the experiment), and motion is held still. */
+  private engine = false;
+  private held = false;
+  /** The art blur the engine's prefilter ran at; NaN before it ran. */
+  private filteredBlur = Number.NaN;
+  private readonly light = new PointerLight(() => this.invalidate());
 
   /** Draws so far (tests read it through glassLensState). */
   draws = 0;
@@ -377,11 +410,18 @@ class GlassLens {
     this.reduceQuery?.addEventListener("change", this.reconcile);
     this.view.addEventListener(BACKDROP_EVENT, this.onBackdrop);
     this.view.addEventListener("cmux-theme", this.onTheme);
-    this.rootWatch = new MutationObserver(this.reconcile);
-    this.rootWatch.observe(this.root, {
-      attributes: true,
-      attributeFilter: [GLASS_ATTRIBUTE, NATIVE_GLASS_ATTRIBUTE, LIVE_BACKGROUND_ATTRIBUTE, "data-reduce-transparency"],
-    });
+    observeRootAttributes(
+      doc,
+      [
+        GLASS_ATTRIBUTE,
+        NATIVE_GLASS_ATTRIBUTE,
+        LIVE_BACKGROUND_ATTRIBUTE,
+        GLASS_ENGINE_ATTRIBUTE,
+        "data-cmux-motion",
+        "data-reduce-transparency",
+      ],
+      this.reconcile,
+    );
     this.mutations = new MutationObserver(this.onMutations);
     this.reconcile();
   }
@@ -394,7 +434,26 @@ class GlassLens {
       drawing: this.drawing(),
       draws: this.draws,
       rects: this.rects,
+      engine: this.running && this.gpu?.engine === true,
+      prefilterRuns: this.gpu?.prefilter?.runs ?? 0,
     };
+  }
+
+  /** Draws `count` frames back to back and reads one pixel after the last, so the GPU finished them
+   * all, and returns the mean ms a frame took (bench/glass-engine.bench.ts); null while nothing draws. */
+  drawCost(count: number): number | null {
+    const gpu = this.gpu;
+    if (!this.drawing() || !gpu) return null;
+    const measured = this.measure();
+    const swap = this.current;
+    this.current = this.next;
+    this.next = swap;
+    this.currentCount = measured;
+    const pixel = new Uint8Array(4);
+    const start = performance.now();
+    for (let index = 0; index < count; index++) this.draw();
+    gpu.gl.readPixels(0, 0, 1, 1, gpu.gl.RGBA, gpu.gl.UNSIGNED_BYTE, pixel);
+    return (performance.now() - start) / count;
   }
 
   private drawing(): boolean {
@@ -415,6 +474,16 @@ class GlassLens {
       !this.root.hasAttribute(LIVE_BACKGROUND_ATTRIBUTE) &&
       this.backdrop.image !== null &&
       this.backdrop.rect !== null;
+    const engine = want && (this.engineArm === "on" || this.root.hasAttribute(GLASS_ENGINE_ATTRIBUTE));
+    this.held = motionHeld(this.root, this.view);
+    // The engine is its own program: switching between it and the lens starts the canvas again.
+    if (this.running && engine !== this.engine) this.stop();
+    this.engine = engine;
+    // Reduce Motion or the motion switch turned on while drawing: the light stops following.
+    if (this.running && this.gpu?.engine) {
+      if (this.held) this.light.detach();
+      else this.light.attach(this.doc);
+    }
     if (want !== this.armed) {
       this.armed = want;
       // `style` too: an inline move (a virtualized row, a drag) changes no class and fires no scroll.
@@ -446,6 +515,8 @@ class GlassLens {
   private readonly onBackdrop = () => {
     this.backdrop = readBackdrop(this.view);
     if (this.running) this.readColors();
+    // The engine's still is blurred by the art's blur: a new blur filters it again.
+    if (this.running && this.gpu?.engine && this.backdrop.blur !== this.filteredBlur) this.uploadTexture();
     this.needsDraw = true;
     this.reconcile();
   };
@@ -457,6 +528,32 @@ class GlassLens {
     this.invalidate();
   };
 
+  private containsGlass(node: Node): boolean {
+    if (node.nodeType !== 1) return false;
+    const element = node as Element;
+    return element.classList.contains(GLASS_CLASS) || element.getElementsByClassName(GLASS_CLASS).length > 0;
+  }
+
+  private hasGlassSibling(parent: Node): boolean {
+    const children = (parent as Partial<ParentNode>).children;
+    for (let index = 0; children && index < children.length; index++) {
+      if (children[index]!.classList.contains(GLASS_CLASS)) return true;
+    }
+    return false;
+  }
+
+  private affectsGlass(target: EventTarget | null): boolean {
+    const ElementCtor = (this.view as Window & typeof globalThis).Element;
+    if (!ElementCtor || !(target instanceof ElementCtor)) return true;
+    if (target === this.root || target === this.doc.body) return true;
+    if (target.classList.contains(GLASS_CLASS)) return true;
+    for (let index = 0; index < this.glass.length; index++) {
+      const glass = this.glass[index]!;
+      if (target.contains(glass) || glass.contains(target)) return true;
+    }
+    return false;
+  }
+
   private readonly onMutations = (records: MutationRecord[]) => {
     if (!this.running) {
       if (this.glass.length > 0) this.reconcile();
@@ -466,27 +563,85 @@ class GlassLens {
       this.stop();
       return;
     }
+    let dirty = false;
     for (const record of records) {
       // A sibling came or went: a glass beside it may join it or stop (--glass-join reads :has()).
       if (record.type === "childList") {
         const children = (record.target as Partial<ParentNode>).children;
         for (let index = 0; children && index < children.length; index++) {
           const child = children[index]!;
-          if (child.classList.contains(GLASS_CLASS)) this.markStale(child);
+          if (child.classList.contains(GLASS_CLASS)) {
+            this.markStale(child);
+            dirty = true;
+          }
+        }
+        if (!dirty) {
+          for (let index = 0; index < record.addedNodes.length; index++) {
+            if (this.containsGlass(record.addedNodes[index]!)) {
+              dirty = true;
+              break;
+            }
+          }
+        }
+        if (!dirty) {
+          for (let index = 0; index < record.removedNodes.length; index++) {
+            if (this.containsGlass(record.removedNodes[index]!)) {
+              dirty = true;
+              break;
+            }
+          }
+        }
+        if (!dirty && this.affectsGlass(record.target)) dirty = true;
+        continue;
+      }
+      if (record.type !== "attributes") continue;
+      const target = record.target as Element;
+      if (record.attributeName === "class") {
+        if (target.classList.contains(GLASS_CLASS)) {
+          this.markStale(target);
+          dirty = true;
+        } else if (target.getElementsByClassName(GLASS_CLASS).length > 0) {
+          // An ancestor's class can change what clips or fades its glass.
+          this.markAllStale();
+          dirty = true;
+        } else if (target.parentNode && this.hasGlassSibling(target.parentNode)) {
+          dirty = true;
         }
         continue;
       }
-      if (record.type !== "attributes" || record.attributeName !== "class") continue;
-      const target = record.target as Element;
-      if (target.classList.contains(GLASS_CLASS)) this.markStale(target);
-      // An ancestor's class can change what clips or fades its glass.
-      else if (target.getElementsByClassName(GLASS_CLASS).length > 0) this.markAllStale();
+      if (record.attributeName === "style") {
+        if (this.affectsGlass(target) || (target.parentNode !== null && this.hasGlassSibling(target.parentNode))) {
+          dirty = true;
+        }
+      }
+    }
+    if (dirty) this.invalidate();
+  };
+
+  private readonly onScroll = (event: Event) => {
+    const target = event.target;
+    if (
+      target &&
+      target !== this.view &&
+      target !== this.doc &&
+      target !== this.root &&
+      target !== this.doc.body &&
+      typeof (target as Node).contains === "function"
+    ) {
+      const node = target as Node;
+      let affectsGlass = false;
+      for (let i = 0; i < this.glass.length; i += 1) {
+        if (node.contains(this.glass[i]!)) {
+          affectsGlass = true;
+          break;
+        }
+      }
+      if (!affectsGlass) return;
     }
     this.invalidate();
   };
-
-  private readonly onScroll = () => this.invalidate();
-  private readonly onMotion = () => {
+  private readonly onMotion = (event: Event) => {
+    if (!this.affectsGlass(event.target)) return;
     this.hot = true;
     this.invalidate();
   };
@@ -504,7 +659,8 @@ class GlassLens {
   };
   private readonly onContextRestored = () => {
     if (!this.canvas) return;
-    this.gpu = createProgram(this.canvas);
+    this.gpu = createProgram(this.canvas, this.engine);
+    this.filteredBlur = Number.NaN;
     this.uploadTexture();
     this.invalidate();
   };
@@ -516,7 +672,7 @@ class GlassLens {
     canvas.dataset.cmuxGlassLens = "";
     canvas.style.cssText =
       "position:fixed;inset:0;width:100%;height:100%;z-index:var(--layer-backdrop, -1);pointer-events:none;contain:strict;";
-    const gpu = createProgram(canvas);
+    const gpu = createProgram(canvas, this.engine);
     if (!gpu) {
       this.capable = false;
       this.reconcile();
@@ -537,6 +693,7 @@ class GlassLens {
     this.view.addEventListener("resize", this.onResize);
     this.doc.addEventListener("transitionrun", this.onMotion, { capture: true, passive: true });
     this.doc.addEventListener("animationstart", this.onMotion, { capture: true, passive: true });
+    if (gpu.engine && !this.held) this.light.attach(this.doc);
     this.readColors();
     this.resize();
     this.uploadTexture();
@@ -554,6 +711,10 @@ class GlassLens {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.observed.clear();
+    this.light.detach();
+    this.gpu?.prefilter?.release();
+    this.filteredBlur = Number.NaN;
+    this.root.removeAttribute(GLASS_ENGINE_DRAWS_ATTRIBUTE);
     this.canvas?.removeEventListener("webglcontextlost", this.onContextLost);
     this.canvas?.removeEventListener("webglcontextrestored", this.onContextRestored);
     this.gpu?.gl.getExtension("WEBGL_lose_context")?.loseContext();
@@ -611,6 +772,16 @@ class GlassLens {
     gl.generateMipmap(gl.TEXTURE_2D);
     scratch.width = 0;
     this.textureSize = [width, height];
+    if (gpu.prefilter && this.backdrop.rect) {
+      // The art's own blur once, in texels of the still: every frame after reads one texel.
+      const sigma = (this.backdrop.blur * width) / this.backdrop.rect.width;
+      const filtered = gpu.prefilter.run(gpu.texture, width, height, sigma);
+      gpu.sampled = filtered.texture;
+      this.textureSize = filtered.size;
+      this.filteredBlur = this.backdrop.blur;
+      bindProgram(gl, gpu.program, gpu.buffer);
+      this.root.setAttribute(GLASS_ENGINE_DRAWS_ATTRIBUTE, "");
+    }
     this.textureReady = true;
     this.needsDraw = true;
     this.root.setAttribute(LENS_ATTRIBUTE, "");
@@ -628,6 +799,8 @@ class GlassLens {
     };
     this.tint = read(this.backdrop.tint || "transparent");
     this.surface = read("var(--cmux-surface-background, transparent)");
+    this.ink = read("var(--cmux-text, CanvasText)");
+    this.veil = read("var(--glass-surface, Canvas)");
     probe.remove();
     this.needsDraw = true;
   }
@@ -679,6 +852,9 @@ class GlassLens {
       visible: true,
       clippers: [],
       stale: false,
+      cx: Number.NaN,
+      cy: Number.NaN,
+      energy: 0,
     };
     surface.joinTop = joinTop;
     surface.joinBottom = joinBottom;
@@ -754,6 +930,17 @@ class GlassLens {
       open = open && clip[3]! > clip[1]!;
       if (!open) continue;
       const radius = surface.radiusFraction ? surface.radiusFraction * Math.min(box.width, box.height) : surface.radius;
+      if (this.engine) {
+        // Motion energy: how far the glass moved since the last frame (held still: none).
+        const cx = box.left + box.width / 2;
+        const cy = box.top + box.height / 2;
+        const moved = Number.isNaN(surface.cx) || this.held ? 0 : Math.hypot(cx - surface.cx, cy - surface.cy);
+        surface.energy = this.held ? 0 : nextEnergy(surface.energy, moved);
+        if (surface.energy < 0.01) surface.energy = 0;
+        else this.needsDraw = true;
+        surface.cx = cx;
+        surface.cy = cy;
+      }
       const x0 = Math.max(0, box.left - MARGIN);
       const y0 = Math.max(0, shapeTop - MARGIN);
       const x1 = Math.min(width, box.right + MARGIN);
@@ -780,7 +967,7 @@ class GlassLens {
         out[at++] = Math.min(1, surface.opacity);
         out[at++] = surface.gloss;
         out[at++] = surface.magnify;
-        out[at++] = 0;
+        out[at++] = surface.energy;
       }
       count++;
     }
@@ -791,6 +978,7 @@ class GlassLens {
     this.frame = 0;
     if (!this.running) return;
     const count = this.measure();
+    if (this.engine && this.light.step()) this.needsDraw = true;
     let changed = count !== this.currentCount;
     if (!changed) {
       const end = count * VERTICES * FLOATS;
@@ -838,8 +1026,9 @@ class GlassLens {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (this.currentCount <= 0) return;
+    const vertices = this.currentCount * VERTICES;
     gl.bindBuffer(gl.ARRAY_BUFFER, gpu.buffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.current);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.current.subarray(0, vertices * FLOATS));
     gl.uniform2f(uniforms.u_view!, this.width, this.height);
     gl.uniform4f(uniforms.u_art!, art.x, art.y, art.width, art.height);
     gl.uniform2f(uniforms.u_texSize!, this.textureSize[0], this.textureSize[1]);
@@ -847,7 +1036,15 @@ class GlassLens {
     gl.uniform4f(uniforms.u_tint!, this.tint.r / 255, this.tint.g / 255, this.tint.b / 255, this.tint.a);
     gl.uniform4f(uniforms.u_surface!, this.surface.r / 255, this.surface.g / 255, this.surface.b / 255, this.surface.a);
     gl.uniform1f(uniforms.u_dpr!, this.dpr);
-    const vertices = this.currentCount * VERTICES;
+    if (gpu.engine) {
+      const [x, y, pull] = this.light.value;
+      gl.bindTexture(gl.TEXTURE_2D, gpu.sampled);
+      gl.uniform3f(uniforms.u_veil!, this.veil.r / 255, this.veil.g / 255, this.veil.b / 255);
+      gl.uniform3f(uniforms.u_ink!, this.ink.r / 255, this.ink.g / 255, this.ink.b / 255);
+      gl.uniform1f(uniforms.u_adapt!, ENGINE_ADAPT);
+      gl.uniform1f(uniforms.u_ior!, ENGINE_IOR);
+      gl.uniform3f(uniforms.u_pointer!, x, y, this.held ? 0 : pull);
+    }
     // The copy around every glass first, then every lens over it, so no margin covers a lens.
     gl.uniform1f(uniforms.u_pass!, 0);
     gl.drawArrays(gl.TRIANGLES, 0, vertices);
@@ -867,6 +1064,11 @@ export function installGlassLens(doc: Document = document): void {
   // A DOM without observers (a unit test's light DOM) has nothing to lens: CSS glass only.
   if (typeof MutationObserver !== "function" || typeof ResizeObserver !== "function") return;
   lenses.set(doc, new GlassLens(doc));
+}
+
+/** The mean ms one lens frame takes on this GPU, for the bench; null while the lens draws nothing. */
+export function glassLensDrawCost(doc: Document = document, count = 60): number | null {
+  return lenses.get(doc)?.drawCost(count) ?? null;
 }
 
 /** The lens's state, for tests and debugging. */

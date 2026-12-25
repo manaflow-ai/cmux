@@ -21,8 +21,19 @@ use super::turn::TurnWatch;
 use super::{ChatTarget, GlobalArgs, Input, Session, json_output};
 
 /// The verbs this module runs (`cmux chief WORD`).
-pub(super) const WORDS: [&str; 10] =
-    ["chats", "read", "runs", "send", "react", "amend", "retract", "mark-read", "wait", "events"];
+pub(super) const WORDS: [&str; 11] = [
+    "chats",
+    "read",
+    "runs",
+    "send",
+    "react",
+    "amend",
+    "retract",
+    "mark-read",
+    "wait",
+    "events",
+    "scheduled",
+];
 
 /// The tapback reaction names; any other reaction is an emoji.
 const TAPBACKS: [&str; 6] = ["love", "like", "dislike", "laugh", "emphasize", "question"];
@@ -78,8 +89,10 @@ impl TargetArgs {
                 let token = match &self.token_file {
                     Some(path) => std::fs::read_to_string(path)
                         .map_err(|e| format!("{}: {e}", path.display()))?,
-                    None => std::env::var("CMUX_CLOUD_ACCESS_TOKEN")
-                        .map_err(|_| text().token_missing.to_owned())?,
+                    None => {
+                        crate::cli::api_tokens::env_credential(|key: &str| std::env::var(key).ok())
+                            .ok_or_else(|| text().token_missing.to_owned())?
+                    }
                 };
                 let token = token.trim().to_owned();
                 if token.is_empty() {
@@ -140,6 +153,8 @@ pub(super) struct Request {
     pub agent: Option<String>,
     /// `runs --page N`: summaries per owner read (default: the owner's most).
     pub page: Option<u32>,
+    /// `send --at WHEN` and `scheduled edit --at WHEN` (scheduled.rs).
+    pub at: Option<String>,
 }
 
 /// Parses `cmux chief WORD …`.
@@ -205,6 +220,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request, String> {
             "--idle" => request.idle = true,
             "--tail" => request.tail = Some(number(flag, &value()?)?.min(500) as usize),
             "--count" => request.count = Some(number(flag, &value()?)? as usize),
+            "--at" => request.at = Some(value()?),
             "-" => request.words.push("-".into()),
             other if other.starts_with("--") => return Err(format!("unknown argument {other}")),
             word => request.words.push(word.to_owned()),
@@ -331,6 +347,7 @@ pub(super) fn execute(global: &GlobalArgs, request: &Request) -> i32 {
                 "mark-read" => mark_read(&mut session, request, json),
                 "wait" => wait(&mut session, request, json),
                 "events" => events(&mut session, request),
+                "scheduled" => super::scheduled::run(&mut session, request, json),
                 _ => Err((2, text().usage.to_owned())),
             },
         },
@@ -684,14 +701,25 @@ fn send(session: &mut Session, request: &Request, json: bool) -> Outcome {
     if !body.trim().is_empty() {
         parts.push(json!({"type": "text", "text": body}));
     }
-    if request.wait {
-        // The stream opens first, so no reply can come before it.
-        session.reopen(WAIT_TAIL).map_err(|e| session.failed(e))?;
-    }
     // An agent's `cmux chief send` is that agent's message, not the owner's:
     // under acpmux and in any coding agent's terminal (`caller.rs`).
     session.sender =
         super::caller::current(request.sender_name.as_deref(), request.class.as_deref(), None);
+    if let Some(when) = &request.at {
+        return super::scheduled::schedule(
+            session,
+            request,
+            when,
+            parts,
+            reply_to,
+            thread_root,
+            json,
+        );
+    }
+    if request.wait {
+        // The stream opens first, so no reply can come before it.
+        session.reopen(WAIT_TAIL).map_err(|e| session.failed(e))?;
+    }
     let (seq, id) = session
         .send_parts(parts, reply_to, thread_root.as_deref())
         .map_err(|e| session.failed(e))?;

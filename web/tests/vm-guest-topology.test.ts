@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { spawn } from "node:child_process";
 import { runChild } from "./helpers/run-child";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -323,26 +324,26 @@ for (const peer of [false, true]) describe(`guest workspace close contract (peer
 });
 
 describe("in-terminal close loop", () => {
-  let activeFixture: Awaited<ReturnType<typeof fixture>> | undefined;
-  afterEach(async () => { await activeFixture?.cleanup(); activeFixture = undefined; });
-
   test("forwards one close per workspace and stops on failure", async () => {
     const f = await fixture(false);
-    activeFixture = f;
-    const ids = Array.from({ length: 15 }, (_, index) => `ws_cmux${index + 1}`);
-    f.seedWorkspaces(["ws_agi", ...ids]);
-    const result = await f.runInTerminal('set -e; for id do cmux workspace close --workspace "$id" --focus false >/dev/null; done', ids);
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
-    expect(f.calls()).toEqual(ids.map(id => [...f.route, "workspace", id, "close"]));
-    expect(f.read().workspaces.map((workspace: { id: string }) => workspace.id)).toEqual(["ws_agi"]);
-    expect(f.read().terminals).toEqual(f.graph.terminals);
+    try {
+      const ids = Array.from({ length: 15 }, (_, index) => `ws_cmux${index + 1}`);
+      f.seedWorkspaces(["ws_agi", ...ids]);
+      const result = await f.runInTerminal('set -e; for id do cmux workspace close --workspace "$id" --focus false >/dev/null; done', ids);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(f.calls()).toEqual(ids.map(id => [...f.route, "workspace", id, "close"]));
+      expect(f.read().workspaces.map((workspace: { id: string }) => workspace.id)).toEqual(["ws_agi"]);
+      expect(f.read().terminals).toEqual(f.graph.terminals);
 
-    const failed = await f.runInTerminal('set -e; for id do cmux workspace close --workspace "$id" --focus false >/dev/null; done', ["ws_missing", "ws_agi"]);
-    expect(failed.status).toBe(2);
-    expect(f.calls().at(-1)).toEqual([...f.route, "workspace", "ws_missing", "close"]);
-    expect(f.calls()).toHaveLength(ids.length + 1);
-    expect(f.read().workspaces.map((workspace: { id: string }) => workspace.id)).toEqual(["ws_agi"]);
+      const failed = await f.runInTerminal('set -e; for id do cmux workspace close --workspace "$id" --focus false >/dev/null; done', ["ws_missing", "ws_agi"]);
+      expect(failed.status).toBe(2);
+      expect(f.calls().at(-1)).toEqual([...f.route, "workspace", "ws_missing", "close"]);
+      expect(f.calls()).toHaveLength(ids.length + 1);
+      expect(f.read().workspaces.map((workspace: { id: string }) => workspace.id)).toEqual(["ws_agi"]);
+    } finally {
+      await f.cleanup();
+    }
   });
 });
 

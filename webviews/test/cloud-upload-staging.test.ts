@@ -233,3 +233,80 @@ test("native progress-owned finish can outlive an hour without a page elapsed ca
     jest.useRealTimers();
   }
 });
+
+test("overlaps next-chunk slice encoding while the current chunk IPC is in flight", async () => {
+  const sliced: [number, number][] = [];
+  const file = new File(["abcdefghijkl"], "stream.bin");
+  const origSlice = file.slice.bind(file);
+  Object.defineProperty(file, "slice", {
+    value: (start: number, end: number) => {
+      sliced.push([start, end]);
+      return origSlice(start, end);
+    },
+  });
+
+  let releaseFirst!: () => void;
+  const firstInFlight = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let firstChunkArrived!: () => void;
+  const arrived = new Promise<void>((resolve) => {
+    firstChunkArrived = resolve;
+  });
+
+  const chunks: { offset: number; data: string }[] = [];
+  const uploading = uploadToMachine([file], async (method, params) => {
+    if (method === "chat.upload.begin") return { token: "pipe", size: 12, chunkSize: 4 };
+    if (method === "chat.upload.chunk") {
+      const offset = Number(params.offset);
+      const bytes = atob(String(params.data));
+      chunks.push({ offset, data: bytes });
+      if (offset === 0) {
+        firstChunkArrived();
+        await firstInFlight;
+      }
+      return { offset: offset + bytes.length };
+    }
+    if (method === "chat.upload.finish") return { path: "/session/pipe/stream.bin" };
+    return {};
+  });
+
+  await arrived;
+  // While chunk 0 is still awaiting its host IPC reply, chunk 1 ([4, 8]) was already sliced for encoding,
+  // and chunk 2 ([8, 12]) has not been touched yet (bounded to 1 slice of read-ahead).
+  expect(sliced).toEqual([
+    [0, 4],
+    [4, 8],
+  ]);
+  expect(chunks).toEqual([{ offset: 0, data: "abcd" }]);
+
+  releaseFirst();
+  expect(await uploading).toEqual({ paths: ["/session/pipe/stream.bin"] });
+  expect(sliced).toEqual([
+    [0, 4],
+    [4, 8],
+    [8, 12],
+  ]);
+  expect(chunks.map((c) => c.data).join("")).toBe("abcdefghijkl");
+});
+
+test("cleans up buffered read-ahead cleanly when an earlier chunk fails", async () => {
+  const file = new File(["abcdefgh"], "short.bin");
+  const origSlice = file.slice.bind(file);
+  Object.defineProperty(file, "slice", {
+    value: (start: number, end: number) => {
+      // Second slice returns truncated blob (would reject with upload.notRead if awaited).
+      if (start === 4) return new Blob(["x"]);
+      return origSlice(start, end);
+    },
+  });
+  const calls: string[] = [];
+  const result = await uploadToMachine([file], async (method) => {
+    calls.push(method);
+    if (method === "chat.upload.begin") return { token: "err", size: 8, chunkSize: 4 };
+    if (method === "chat.upload.chunk") throw new Error("bridge reset");
+    return {};
+  });
+  expect(result).toEqual({ error: "bridge reset" });
+  expect(calls).toEqual(["chat.upload.begin", "chat.upload.chunk", "chat.upload.cancel"]);
+});

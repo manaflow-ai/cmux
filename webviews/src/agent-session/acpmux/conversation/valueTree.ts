@@ -13,8 +13,29 @@ const MAX_LINES = 2_000;
 const MAX_DEPTH = 16;
 const MORE = "…";
 
+const PADS: readonly string[] = Array.from({ length: MAX_DEPTH + 4 }, (_, depth) => "  ".repeat(depth));
+const LIST_PADS: readonly string[] = Array.from({ length: MAX_DEPTH + 4 }, (_, depth) => `${"  ".repeat(depth)}- `);
+const JSON_START_RE = /^\s*[[{]/;
+
+function padOf(depth: number): string {
+  return depth < PADS.length ? PADS[depth]! : "  ".repeat(depth);
+}
+
+function listPadOf(depth: number): string {
+  return depth < LIST_PADS.length ? LIST_PADS[depth]! : `${"  ".repeat(depth)}- `;
+}
+
+function isEmptyRecord(entry: Record<string, unknown>): boolean {
+  for (const key in entry) {
+    if (Object.hasOwn(entry, key)) return false;
+  }
+  return true;
+}
+
+const IDENTITY_CLEAN = (text: string) => text;
+
 /** The value's lines. `clean` drops a host's injected context from text. */
-export function valueTree(value: unknown, clean: (text: string) => string = (text) => text): TreeLine[] {
+export function valueTree(value: unknown, clean: (text: string) => string = IDENTITY_CLEAN): TreeLine[] {
   const lines: TreeLine[] = [];
   let full = false;
   const add = (line: TreeLine) => {
@@ -26,23 +47,23 @@ export function valueTree(value: unknown, clean: (text: string) => string = (tex
     }
     lines.push(line);
   };
-  const pad = (depth: number) => "  ".repeat(depth);
   const text = (raw: string): unknown => {
-    if (/^\s*[[{]/.test(raw) && !losesNumbers(raw)) {
+    if (JSON_START_RE.test(raw) && !losesNumbers(raw)) {
       try {
         return JSON.parse(raw);
       } catch {
         // Not JSON after all: the text as itself.
       }
     }
-    return clean(raw).replace(/\n$/, "");
+    const cleaned = clean === IDENTITY_CLEAN ? raw : clean(raw);
+    return cleaned.length > 0 && cleaned.charCodeAt(cleaned.length - 1) === 10 ? cleaned.slice(0, -1) : cleaned;
   };
   const scalar = (entry: unknown): CodeToken | undefined => {
     if (entry === null) return { text: "null", role: "constant" };
     if (typeof entry === "number" || typeof entry === "boolean") return { text: String(entry), role: "constant" };
     if (typeof entry === "string" && !entry.includes("\n")) return { text: entry || '""', role: "string" };
     if (Array.isArray(entry) && entry.length === 0) return { text: "[]" };
-    if (isRecord(entry) && Object.keys(entry).length === 0) return { text: "{}" };
+    if (isRecord(entry) && isEmptyRecord(entry)) return { text: "{}" };
     if (entry === undefined) return { text: "undefined", role: "constant" };
     return undefined;
   };
@@ -53,37 +74,63 @@ export function valueTree(value: unknown, clean: (text: string) => string = (tex
     const value = typeof entry === "string" ? text(entry) : entry;
     const one = scalar(value);
     if (one) {
-      add([...head, one]);
+      head.push(one);
+      add(head);
       return;
     }
     if (depth > MAX_DEPTH) {
-      add([...head, { text: MORE }]);
+      head.push({ text: MORE });
+      add(head);
       return;
     }
     if (typeof value === "string") {
       // Text on several lines: each under its key, one level in.
+      const indent = padOf(head.length ? depth + 1 : depth);
       if (head.length) add(trimEnd(head));
-      for (const line of value.split("\n"))
-        add([{ text: pad(head.length ? depth + 1 : depth) }, { text: line, role: "string" }]);
+      const len = value.length;
+      let start = 0;
+      while (!full) {
+        const nl = value.indexOf("\n", start);
+        const end = nl < 0 ? len : nl;
+        add([{ text: indent }, { text: value.slice(start, end), role: "string" }]);
+        if (nl < 0) break;
+        start = nl + 1;
+      }
       return;
     }
     if (item && isRecord(value)) {
-      for (const [index, [key, child]] of Object.entries(value).entries())
-        walk(child, depth + 1, [
-          index === 0 ? head[0]! : { text: pad(depth + 1) },
+      const indent = padOf(depth + 1);
+      let first = true;
+      for (const key in value) {
+        if (!Object.hasOwn(value, key)) continue;
+        walk(value[key], depth + 1, [
+          first ? head[0]! : { text: indent },
           { text: key, role: "attribute" },
           { text: ": " },
         ]);
+        first = false;
+        if (full) return;
+      }
       return;
     }
     if (head.length) add(trimEnd(head));
+    if (full) return;
     const inner = head.length ? depth + 1 : depth;
     if (Array.isArray(value)) {
-      for (const child of value) walk(child, inner, [{ text: `${pad(inner)}- ` }], true);
+      const prefix = listPadOf(inner);
+      for (let i = 0; i < value.length; i += 1) {
+        walk(value[i], inner, [{ text: prefix }], true);
+        if (full) return;
+      }
       return;
     }
-    for (const [key, child] of Object.entries(value as Record<string, unknown>))
-      walk(child, inner, [{ text: pad(inner) }, { text: key, role: "attribute" }, { text: ": " }]);
+    const record = value as Record<string, unknown>;
+    const indent = padOf(inner);
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      walk(record[key], inner, [{ text: indent }, { text: key, role: "attribute" }, { text: ": " }]);
+      if (full) return;
+    }
   };
   walk(value, 0, []);
   return lines;
@@ -91,13 +138,28 @@ export function valueTree(value: unknown, clean: (text: string) => string = (tex
 
 /// A head without its trailing space, for a key whose value goes on the lines under it (`key:`).
 function trimEnd(head: CodeToken[]): CodeToken[] {
-  const last = head[head.length - 1]!;
-  return [...head.slice(0, -1), { ...last, text: last.text.replace(/ $/, "") }].filter((token) => token.text);
+  const lastIdx = head.length - 1;
+  const last = head[lastIdx]!;
+  const trimmedText = last.text.endsWith(" ") ? last.text.slice(0, -1) : last.text;
+  const out: CodeToken[] = [];
+  for (let i = 0; i < lastIdx; i += 1) {
+    const token = head[i]!;
+    if (token.text) out.push(token);
+  }
+  if (trimmedText) out.push({ ...last, text: trimmedText });
+  return out;
 }
 
 /** The tree's text, as it draws: its lines joined by line breaks. */
 export function treeText(lines: readonly TreeLine[]): string {
-  return lines.map((line) => line.map((token) => token.text).join("")).join("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    let row = "";
+    for (let j = 0; j < line.length; j += 1) row += line[j]!.text;
+    out.push(row);
+  }
+  return out.join("\n");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,4 +1,5 @@
 import { focusedArea } from "./composerFocus";
+import { isEffortOption } from "./heldOptions";
 import { sessionModels } from "./modelCatalog";
 import { turnFiles, turnPathsOnly } from "./diff";
 import { pathKey, type AcpmuxRow, type AcpmuxSnapshot } from "./model";
@@ -19,7 +20,7 @@ export type AutomationHost = {
   ready?(method: string): Promise<void>;
   /// The sidebar row's selection path.
   selectSession(sessionId: string): void;
-  /// The edited-files card's "View changes" path.
+  /// The changes pane path: the edited-files card's Open in Changes (in its opened diff).
   openDiff(rowId: string): void;
   /// The location row's folder pick (startFolder.tsx: the host takes it or asks first).
   pickFolder?(cwd: string): void;
@@ -40,6 +41,8 @@ export type AutomationCompose = {
   /// Why Send is held now, or undefined: the sign-in notice's words, else `folder_question`,
   /// `cloud_start_out` or `sandbox_holds_chat`.
   blocked?(): string | undefined;
+  /// What decides whether the run row is offered now (sandboxOfferable), for the debug `chat_state` verb.
+  runPlace?(): Record<string, unknown>;
 };
 
 /// How long an automation verb waits for the chat's own action (pageAction).
@@ -293,10 +296,7 @@ export async function setModel(host: AutomationHost, model: string, effort?: str
   }
   await host.call("chat.model", { modelId: model });
   if (effort) {
-    const option = snapshot.summary?.configOptions?.find(
-      (candidate) =>
-        candidate.category === "thought_level" || candidate.id === "effort" || candidate.id === "reasoning_effort",
-    );
+    const option = snapshot.summary?.configOptions?.find(isEffortOption);
     if (!option) return { model, error: "the session offers no effort option" };
     await host.call("chat.effort", { configId: option.id, value: effort });
   }
@@ -314,7 +314,7 @@ export function models(host: AutomationHost) {
   };
 }
 
-/// Opens the changes view of the latest turn that edited files, as its "View changes" does.
+/// Opens the changes view of the latest turn that edited files, as its card's Open in Changes does.
 export function openChanges(host: AutomationHost) {
   const rows = host.snapshot().rows;
   const edited = [...rows]

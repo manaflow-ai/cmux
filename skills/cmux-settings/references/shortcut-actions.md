@@ -1,4 +1,7 @@
-# Keyboard shortcut action ids
+# Classic keyboard shortcut action ids
+
+This is the Classic schema reference. For NEXT, use the live binding table and
+[the NEXT shortcut workflow](../../cmux-keyboard-shortcuts/SKILL.md#cmux-next).
 
 Every action id in `web/data/cmux.schema.json`
 (`shortcuts.bindings.propertyNames.enum`). `tests/test_cmux_settings_supported_paths.py`

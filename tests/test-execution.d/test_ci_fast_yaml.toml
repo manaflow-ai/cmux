@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_fast_yaml.py"
+lane = "linux-guard"

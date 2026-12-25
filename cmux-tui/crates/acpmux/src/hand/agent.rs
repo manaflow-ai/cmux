@@ -48,6 +48,12 @@ pub struct Agents {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     /// The owner approval round trip, for an agent's permission prompt (set by link.rs).
     ask: Arc<Mutex<Option<Ask>>>,
+    /// Woken whenever a session starts so `link::idle_sweeper` parks at 0 wakeups when empty.
+    session_wake: Arc<tokio::sync::Notify>,
+    #[cfg(all(test, acpmux_tests_rest))]
+    active_override: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(all(test, acpmux_tests_rest))]
+    sweeps: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// A session with no prompt and no event for this long is stopped (its model access ends with it).
@@ -66,6 +72,38 @@ pub type EventSink = mpsc::Sender<Value>;
 impl Agents {
     pub fn set_ask(&self, ask: Ask) {
         *self.ask.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ask);
+    }
+
+    /// Whether this hand currently tracks any live agent session.
+    pub(super) fn has_sessions(&self) -> bool {
+        #[cfg(all(test, acpmux_tests_rest))]
+        if self.active_override.load(std::sync::atomic::Ordering::Acquire) {
+            return true;
+        }
+        !self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
+    }
+
+    /// Signal notified when a hand session starts, waking the parked idle sweeper.
+    pub(super) fn session_wake(&self) -> Arc<tokio::sync::Notify> {
+        self.session_wake.clone()
+    }
+
+    #[cfg(all(test, acpmux_tests_rest))]
+    pub(super) fn set_active_for_test(&self, active: bool) {
+        self.active_override.store(active, std::sync::atomic::Ordering::Release);
+        if active {
+            self.session_wake.notify_waiters();
+        }
+    }
+
+    #[cfg(all(test, acpmux_tests_rest))]
+    pub(super) fn note_sweep_for_test(&self) {
+        self.sweeps.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[cfg(all(test, acpmux_tests_rest))]
+    pub(super) fn sweeps_for_test(&self) -> usize {
+        self.sweeps.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Activity on a session: `busy` Some(true) when a prompt is sent, Some(false) at its turn's end.
@@ -231,6 +269,7 @@ impl Agents {
                 busy: true,
             },
         );
+        self.session_wake.notify_waiters();
         // Pump: daemon events -> summaries -> the Cloud.
         let sid = session.clone();
         let backlog: Vec<Value> =

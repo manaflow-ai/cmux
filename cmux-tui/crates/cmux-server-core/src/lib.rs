@@ -16,10 +16,11 @@
 //! - [`manifest`]: signed channel manifest verification (server.md 4.2).
 //! - [`catalog`]: the `server.*` operations as static data (server.md 13).
 //! - [`reexec`]: the one re-exec into a newer staged `cmux` (decision SV-R2).
-//! - [`install_key`]: a Cloud machine's ES256 install key (the caller
+//! - `install_key`: a Cloud machine's ES256 install key (the caller
 //!   passes the random source).
 //! - [`role`]: the role trait and lifecycle events `cmux host run`
 //!   supervises (lane 1 vm-image.md 6.3).
+//! - [`update_pending`]: the Linux package's "update pending" marker and its status field.
 //! - [`role_spec`] and [`role_proc`]: process roles from `server.json`
 //!   and their restart and health reducer (server.md 5.1).
 
@@ -41,6 +42,7 @@
 pub mod access;
 pub mod catalog;
 pub mod health;
+#[cfg(feature = "signing")]
 pub mod install_key;
 pub mod layout;
 pub mod manifest;
@@ -53,5 +55,6 @@ pub mod role;
 pub mod role_proc;
 pub mod role_spec;
 pub mod units;
+pub mod update_pending;
 
 pub use platform::{HostPath, InstallMode, Platform};

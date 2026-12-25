@@ -137,9 +137,9 @@ import Testing
         #expect(!sidebar.isEditingItems && !item.isEditing)
     }
 
-    @Test func editSidebarIsOnTheSidebarsMenusAndThePalette() throws {
+    @Test func editSidebarStaysInThePalette() throws {
         let edit = try #require(ActionCatalog.all.first { $0.id == "sidebar.edit" })
-        #expect(edit.surfaces.contains(.palette) && edit.surfaces.contains(.contextMenu))
+        #expect(edit.surfaces.contains(.palette))
         #expect(edit.title == "Edit Sidebar")
     }
 

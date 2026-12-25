@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextBrowserCore
 import Foundation
 
 extension CEFTab {
@@ -31,9 +31,12 @@ extension CEFTab {
             } else if !loading, state.isLoading, let navigation {
                 machine.apply(.finished(navigation))
             }
+            withdrawsAdoptedAddress(loading: loading, visible: visible)
+            if loading, !chromiumLoading { reassertSeeThrough(.loadStart) } // a new load: maybe a new render process
             (loadingStopped, chromiumLoading) = (!loading, loading)
             if !hasDocument { host.lifecycleTrace.record(id, "cef-loading \(loading)") } // the ready-for-keys signals (lead on STATUS 8457)
             if !loading {
+                CEFZoomSync.loadEnded(on: self)
                 documentMayTakeKeys() // CEF reports this after every load end and error of the load
                 clearTitleBeforeCommit()
                 // A load that ends without OnLoadEnd (stopped, aborted) also leaves the page area to its document,
@@ -44,6 +47,7 @@ extension CEFTab {
         case .loadStart(_, let url, let fromPost):
             // A new document: the link the pointer was over is gone (Chrome clears its bubble too).
             if linkStatus != nil { linkStatus = nil }
+            let previousURL = state.url
             if navigation == nil || !state.isLoading {
                 let id = makeNavigationID()
                 navigation = id
@@ -56,20 +60,27 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
+            CEFZoomSync.documentCommitted(on: self, url: committedURL, previousStateURL: previousURL)
+            adoptedAddress = nil
+            adoptedCommitCheck?.cancel()
+            adoptedCommitCheck = nil
+            if firstCommittedURL == nil { firstCommittedURL = committedURL } // the tab's first page: was it opened for a sign-in (BrowserExternalApps.openOwn)
             // A new document: the one before is gone. Its own first paint may have come first, if this is the load's first commit.
             (documentLoaded, documentPainted, committedIsErrorPage) = (false, paintBeforeCommit && !committedThisLoad, false)
             (paintBeforeCommit, committedThisLoad) = (false, true)
+            refusesDownloadsUntilGesture = false // a document committed: its own downloads ask its gate
             paintAsk?.cancel() // an answer about the document before is not this one's
             paintAsk = nil
             if !hasDocument { host.lifecycleTrace.record(id, "cef-commit real=\(PageBackground.isRealPage(committedURL)) painted=\(documentPainted)") }
             pageInfoDocumentCommitted(URL(string: url))
-            resetPageBackdrop()
+            resetPageBackdrop(for: committedURL, clearsChrome: !PageBackground.isRealPage(committedURL))
             // The document that just committed is the only one that can hear
             // `prefers-color-scheme`, and after a renderer restart it never did
             // (`rendererTerminated` forgets what the dead one was told). Costs
             // nothing on an ordinary navigation: the memo already matches.
             reapplyColorScheme()
             if PageBackground.isRealPage(URL(string: url)) { reachedFirstRealPage() }
+            reassertSeeThrough(.commit) // a committed document, maybe in a new render process (`SeeThroughReassert`)
         case .loadEnd:
             if PageBackground.isRealPage(committedURL) || blankIsDocument { documentLoaded = true } // its script ran: a focused field and listeners exist
             if !hasDocument { host.lifecycleTrace.record(id, "cef-load-end loaded=\(documentLoaded) painted=\(documentPainted) loading=\(chromiumLoading)") }
@@ -91,6 +102,7 @@ extension CEFTab {
             documentMayTakeKeys()
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
+            if !error.isBenignInterruption, !error.engineShowsPage { pageChromeSampling.clear(); if pageChromeARGB != nil { pageChromeARGB = nil } }
             if !error.isBenignInterruption, let failing = error.failingURL, PageBackground.isRealPage(failing) {
                 // The failed address is the tab's document now (Chrome's
                 // omnibox shows it), even when Chromium sends no address
@@ -108,26 +120,42 @@ extension CEFTab {
                 if error.engineShowsPage { reachedFirstRealPage() }
             }
         case .address(_, let url):
-            machine.apply(.urlChanged(URL(string: url)))
+            let previousURL = state.url
+            let next = URL(string: url)
+            let changed = next != state.url
+            machine.apply(.urlChanged(next))
+            // Chromium reports an address only at a commit: a tab adopted after its first load start never
+            // heard that commit, and its zoom waits for one.
+            if !zoomSync.committed { CEFZoomSync.documentCommitted(on: self, url: next, previousStateURL: previousURL) }
+            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop(); PageChromeSamplingState.schedule(for: self, delay: .milliseconds(180)) }
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }
         case .favicon(_, let url):
             let faviconURL = URL(string: url)
-            documentFaviconReported()
-            machine.apply(.faviconChanged(faviconURL))
-            loadFavicon(faviconURL)
+            // An empty report (a single-page app swapping its <head>, Chromium's list for a document without icon
+            // links) keeps the icon the tab has: the state machine clears it when the host changes, and the
+            // document read below answers a document that has none (the tab went back to the globe after a
+            // GitHub Turbo navigation).
+            if faviconURL != nil || state.faviconURL == nil {
+                documentFaviconReported()
+                machine.apply(.faviconChanged(faviconURL))
+                loadFavicon(faviconURL)
+            }
         case .progress(_, let value):
             machine.apply(.progress(value))
         case .fullscreen(_, let entering):
             machine.apply(.contentFullscreenChanged(entering))
-        case .findResult(_, let count, let active, let isFinal):
-            findRequests.result(count: count, active: active, isFinal: isFinal)
+        case .findResult(_, let identifier, let count, let active, let isFinal):
+            findRequests.result(identifier: identifier, count: count, active: active, isFinal: isFinal)
         case .closeRequested:
             emit(.close)
-        case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
+        case .navigationReroute(_, let url, _):
+            if let url = URL(string: url) {
+                if delegate != nil { emit(.rerouteStore(url)) } else { pendingRerouteURL = url }
+            }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
-        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, userGesture: userGesture, ask: enqueuePrompt) }
+        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
         case .keyUnhandled(_, let keyCode, let shift):
             if keyCode == 0x1B {
                 emit(.unhandledEscape)
@@ -138,10 +166,13 @@ extension CEFTab {
             emit(.takeFocus(forward: forward))
         case .renderTerminated(_, let status, let code, _):
             rendererTerminated(.cef(status: status, code: code))
-        case .renderUnresponsive: machine.apply(.unresponsiveChanged(true))
-        case .renderResponsive: machine.apply(.unresponsiveChanged(false))
+            reassertSeeThrough(.rendererGone)
+        case .renderUnresponsive: machine.apply(.unresponsiveChanged(true)); hiddenHangChanged()
+        case .renderResponsive: machine.apply(.unresponsiveChanged(false)); hiddenHangChanged()
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
+        case .authPrompt(_, let token, let host, let realm, let isSecure): CEFHTTPAuthPrompts(tab: self).ask(token: token, host: host, realm: realm, isSecure: isSecure)
         case .beforeUnloadDismissed: beforeUnloadDismissed()
+        case .jsDialogDismissed: jsDialogsDismissed()
         case .devToolsMessage(_, let json):
             agentRelay.deliver(json)
         case .statusMessage(_, let text):
@@ -268,20 +299,31 @@ extension CEFTab {
         return try await runtime.devTools(browserID, method: method, payload: params, timeout: timeout)
     }
 
+    /// Calls `declaration` with `texts` in the page's main world without a DevTools envelope
+    /// (``CEFRuntime/pageCall(_:declaration:texts:timeout:)``): false when it could not be sent that way.
+    public func pageCall(declaration: String, texts: [String]) async throws -> Bool {
+        guard let browserID, !isClosed else { throw BrowserTabError.closed }
+        return try await runtime.pageCall(browserID, declaration: declaration, texts: texts)
+    }
+
+    /// ``devTools(method:params:timeout:)`` sent now, in this tab's call order, with its answer awaited later: calls
+    /// started one after another in one turn reach Chromium in that order, and their answers come in about one round
+    /// trip instead of one each.
+    public func startDevTools(method: String, params: [String: any Sendable]) -> @MainActor @Sendable () async throws -> String {
+        guard let browserID, !isClosed else { return { throw BrowserTabError.closed } }
+        return runtime.startDevTools(browserID, method: method, payload: params)
+    }
+
     // MARK: Find
 
-    public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
-        guard let browserID, !text.isEmpty, let shim = runtime.shim else { return .none }
-        return await withCheckedContinuation { continuation in
-            let findID = findRequests.begin(continuation)
-            shim.find(browserID, findID, text, direction == .forward ? 1 : 0, caseSensitive ? 1 : 0, 1)
-        }
+    public var onFindResult: ((BrowserFindResult) -> Void)? { get { findRequests.onResult } set { findRequests.onResult = newValue } }
+    public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult { await find(text, direction: direction, caseSensitive: caseSensitive, findNext: true) }
+    public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool, findNext: Bool) async -> BrowserFindResult {
+        guard !text.isEmpty else { clearFind(); return .none }
+        guard let browserID, let shim = runtime.shim else { return .none }
+        return await withCheckedContinuation { shim.find(browserID, findRequests.begin($0), text, direction == .forward ? 1 : 0, caseSensitive ? 1 : 0, findNext ? 1 : 0) }
     }
-
-    public func clearFind() {
-        findRequests.cancel()
-        browserID.map { runtime.shim?.stopFinding($0, 1) }
-    }
+    public func clearFind() { findRequests.cancel(); browserID.map { runtime.shim?.stopFinding($0, 1) } }
 
     // MARK: Extension actions
 
@@ -306,19 +348,26 @@ extension CEFTab {
         // The fork anchors the popup at the top edge of the browser area
         // between x and x + width (DIPs, browser view coordinates), so it
         // hangs below the toolbar button.
+        let wasOpen = openExtensionPopup == id
         let ran = shim.extActionRun(browserID, id, anchor.minX.clampedInt32, max(anchor.width, 1).clampedInt32) == 1
-        if ran, extensionActions.first(where: { $0.id == id })?.hasPopup == true { openExtensionPopup = id }
+        let closedDuringRun = wasOpen && openExtensionPopup == nil
+        if ran, !closedDuringRun, extensionActions.first(where: { $0.id == id })?.hasPopup == true {
+            openExtensionPopup = id; runtime.extensionPopupDismissal.opened(self)
+        } else if !ran, wasOpen { openExtensionPopup = nil; runtime.extensionPopupDismissal.closed(self) }
     }
 
     public func hideExtensionPopups() {
-        guard let browserID, let shim = runtime.shim, let open = openExtensionPopup else { return }
-        shim.extActionHidePopup(browserID, open)
+        guard let open = openExtensionPopup else { return }
+        // A tab whose browser is gone has no popup on screen: its state still ends, or the press monitor stays.
+        if let browserID, let shim = runtime.shim { shim.extActionHidePopup(browserID, open) }
         openExtensionPopup = nil
+        runtime.extensionPopupDismissal.closed(self)
     }
 
     /// The fork reported that this window's action popup closed.
     func extensionPopupClosed() {
         openExtensionPopup = nil
+        runtime.extensionPopupDismissal.closed(self)
         refreshExtensionActions()
     }
 
@@ -332,5 +381,16 @@ extension CEFTab {
     func clearTitleBeforeCommit() {
         titleBeforeCommit = nil
         capturesTitleBeforeCommit = false
+    }
+
+    /// Holds a cross-store navigation reroute emitted before this page joined a daemon tab.
+    public func rememberPendingReroute(_ url: URL) {
+        pendingRerouteURL = url
+    }
+
+    /// Consumes a held cross-store navigation reroute once the tab is mounted in `TabContentCache`.
+    public func takePendingRerouteURL() -> URL? {
+        defer { pendingRerouteURL = nil }
+        return pendingRerouteURL
     }
 }

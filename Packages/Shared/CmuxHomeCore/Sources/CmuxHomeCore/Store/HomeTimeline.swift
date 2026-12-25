@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One conversation's whole transcript as a view draws it, in display order
 /// (plans/cmux-next/home-chat-pipeline-DESIGN.md section 2.1).
@@ -65,11 +65,4 @@ public struct HomeStreamRow: Hashable, Sendable, Identifiable {
 
     /// The turn key.
     public var id: IdempotencyKey { turn }
-
-    /// The row as a running reply for views that grow a ``HomeTurnDraft``.
-    public var turnDraft: HomeTurnDraft {
-        var draft = HomeTurnDraft(participant: author, turn: turn)
-        draft.segments[0] = text
-        return draft
-    }
 }

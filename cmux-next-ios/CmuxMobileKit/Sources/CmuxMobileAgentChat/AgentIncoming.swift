@@ -48,6 +48,11 @@ public struct AgentIncoming: Hashable, Sendable, Codable {
     /// transcript draws it as the Chief's blue bubble, never the person's own (CMUX-51). Nil for
     /// every other sender and in older payloads.
     public var chief: String?
+    /// A tool's or acpmux's notice (provenance kind `notice`, "[notice from acpmux] Background command
+    /// finished …"): bookkeeping, so a long one folds behind Show more (`ChatLongBody`). An agent's own
+    /// message is never folded, however long (Aziz, 2026-12-15). Nil in older payloads.
+    public var notice: Bool?
+    public var isNotice: Bool { notice == true }
 
     public init(messages: [Message], harness: String? = nil, messageID: String? = nil, raw: String,
                 unverified: Bool = false, edited: Bool = false, chief: String? = nil) {
@@ -65,6 +70,28 @@ public struct AgentIncoming: Hashable, Sendable, Codable {
         var seen: [String] = []
         for message in messages where !seen.contains(message.sender) { seen.append(message.sender) }
         return seen.count > 3 ? "\(seen.prefix(3).joined(separator: ", ")) +\(seen.count - 3)" : seen.joined(separator: ", ")
+    }
+
+    /// The small capsule after the sender's name, in the card's header or over a Chief's bubble.
+    public enum Tag: Sendable, Equatable {
+        case chief, unverified, agent
+    }
+
+    /// The header's capsule, or nil when the name before it already says it: a Chief named "Chief"
+    /// read "Chief Chief" (Aziz, 2026-12-04: "chief is mentioned twice in the message row, keep it only
+    /// once"), and a sender acpmux could not name reads "Unverified sender", not with "unverified" again.
+    /// Only those two: a Chief's name is acpmux's stamp, and a nameless sender has no name to repeat. An
+    /// agent's chip always shows, since its name can come from the message's own `[from …]` line, and
+    /// the chip is what says it is not the person's (Leo, 2026-11-05).
+    public var tag: Tag? {
+        if chief != nil { return Self.says(messages.first?.sender ?? "", "chief") ? nil : .chief }
+        if unverified { return messages.count == 1 && senders.isEmpty ? nil : .unverified }
+        return .agent
+    }
+
+    /// Whether `name` has `word` as a word of its own, in any case ("Chief", "Leo's chief"; not "mischief").
+    static func says(_ name: String, _ word: String) -> Bool {
+        name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0 == word }
     }
 
     /// The one sender every message is from, by its tone key, or nil when two sessions sent them
@@ -183,8 +210,10 @@ extension AgentIncoming {
             // Links line (the Mac's `noticeBody`).
             guard let name = provenance?["notice"]?["sender"]?.nonEmpty ?? provenance?["fromName"]?.nonEmpty
                 ?? provenance?["from"]?.nonEmpty else { break }
-            return AgentIncoming(messages: [Message(sender: name, text: noticeMarkdown(body, notice: provenance?["notice"]))],
-                                 harness: harness, messageID: relay?.id, raw: text)
+            var card = AgentIncoming(messages: [Message(sender: name, text: noticeMarkdown(body, notice: provenance?["notice"]))],
+                                     harness: harness, messageID: relay?.id, raw: text)
+            card.notice = true
+            return card
         default:
             // A kind this build doesn't know, from an agent's address (`acp:…`, or a named sender). A
             // kind it knows as the person's (`person_message`, `auto_resume`) stays theirs.
@@ -362,9 +391,23 @@ extension AgentIncoming {
             return "[\(label)](\(url))"
         }
         // Without the structured parts, the notice reads as sent rather than losing them.
-        guard let title else { return text.trimmed }
-        let parts = ["**\(title)**", noticeLines(text), links.joined(separator: " · ")]
+        guard let title else { return fencingOutput(text.trimmed) }
+        let parts = ["**\(title)**", fencingOutput(noticeLines(text)), links.joined(separator: " · ")]
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// A background command's output (after "Last N lines of its output:") as a code block: its lines
+    /// keep their breaks and its `$VARS`, `*` and `_` read as written, not as one paragraph of Markdown.
+    static func fencingOutput(_ text: String) -> String {
+        guard let range = text.range(of: #"Last \d+ lines? of (?:its|the) output:[ \t]*"#, options: .regularExpression) else { return text }
+        var output = String(text[range.upperBound...])
+        while output.first == "\n" || output.first == "\r" { output.removeFirst() }
+        while output.last?.isWhitespace == true { output.removeLast() }
+        guard !output.isEmpty else { return text }
+        var fence = "```"
+        while output.contains(fence) { fence += "`" }
+        let head = text[..<range.upperBound].trimmingCharacters(in: .whitespaces)
+        return "\(head)\n\n\(fence)text\n\(output)\n\(fence)"
     }
 
     /// A notice prompt's body without the rendered head (`[notice from SENDER( on HOST)?( · FIRE| · WARN)?] TITLE`)

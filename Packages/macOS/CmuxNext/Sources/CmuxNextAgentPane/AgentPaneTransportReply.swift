@@ -29,18 +29,24 @@ enum AgentPaneTransportReply {
             guard let connection = model.pendingConnection else { return AgentPaneModel.transportFailure(.noConnection) }
             model.pendingConnection = nil
             do {
-                return AgentPaneReply.success(["connection": try await model.transport.open(connection)])
+                return AgentPaneReply.success(["connection": try await model.transport.open(connection, scanCache: (model.host as? any TCPSocketScanCacheProviding)?.tcpSocketScanCache)])
             } catch {
                 return AgentPaneModel.transportFailure(error)
             }
         case .transportSend(let connection, let frames):
             return AgentPaneModel.transportReply(await model.transport.send(connection: connection, frames: frames))
-        case .transportGesture(let intent):
-            guard let intent else { return AgentPaneModel.transportFailure(.intentInvalid) }
+        case .transportGesture(let intent, let method, let refusal):
+            guard let intent else {
+                AgentPaneRefusalLog.log(.gestureParse, method: method, cause: refusal ?? "intent not parsed")
+                return AgentPaneModel.transportFailure(.intentInvalid)
+            }
             guard let ticket = model.transport.reserveGesture(intent) else { return AgentPaneModel.transportFailure(.gestureRequired) }
             return AgentPaneReply.success(["ticket": ticket])
         case .transportGestureRelease: return model.endTransport(closing: nil)
         case .transportClose(let connection): return model.endTransport(closing: connection)
+        case .transportAck(let connection, let seq, let inputPending):
+            model.transport.acked(connection: connection, seq: seq, inputPending: inputPending)
+            return AgentPaneReply.success()
         // This Mac's agent CLIs (cx-1mbnu): never for a chat on another machine.
         case .harnessUpdate, .harnessRestart:
             if model.remoteChat { return AgentPaneModel.unsupported("harness") }

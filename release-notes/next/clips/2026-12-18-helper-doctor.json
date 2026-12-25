@@ -1,0 +1,19 @@
+{
+  "caption": "Check a helper and see how to fix a failed signature check before opening a tab.",
+  "frameInterval": 0.25,
+  "settings": {"terminal": {"fontSize": 17}},
+  "steps": [
+    {"title": "Create a workspace", "cmux": ["workspace", "new", "--name", "Helpers"]},
+    {"title": "Show the terminal", "cmux": ["workspace", "name:Helpers", "focus"], "wait": 1.5},
+    {"title": "Prepare an unsigned example", "daemon": true,
+     "cmux": ["workspace", "name:Helpers", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
+              "write", "--text", "cd \"$(mktemp -d)\" && printf '#!/bin/sh\\nexit 0\\n' > Palette && chmod +x Palette && clear\r"], "wait": 1},
+    {"title": "Check Palette", "daemon": true,
+     "cmux": ["workspace", "name:Helpers", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
+              "write", "--text", "cmux helper doctor ./Palette | head -n 1"], "clip": true, "wait": 1.5},
+    {"title": "Read the signature hint", "daemon": true,
+     "cmux": ["workspace", "name:Helpers", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
+              "write", "--text", "\r"], "clip": true, "wait": 3.5}
+  ],
+  "crop": [0.2, 0.08, 0.8, 0.45]
+}

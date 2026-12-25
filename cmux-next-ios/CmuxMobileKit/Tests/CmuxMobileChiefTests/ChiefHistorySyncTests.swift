@@ -94,8 +94,7 @@ import Testing
         let cache = Self.cache()
         defer { cache.removeAll() }
         func session() -> ChiefSession {
-            ChiefSession(backend: ChiefOfflineBackend(), outbox: ChiefOutbox(file: FileManager.default.temporaryDirectory
-                .appendingPathComponent("outbox-\(UUID().uuidString).json")), transcripts: cache)
+            ChiefSession(backend: ChiefOfflineBackend(), transcripts: cache)
         }
         let mac = session(), cloud = session()
         mac.useTranscriptAccount("user_a")
@@ -105,7 +104,7 @@ import Testing
             chief.use(ChiefMockBackend(sleep: { _ in }))
             try await waitUntil("\(id) to load") { chief.store.hasLoadedNewest && !chief.store.messages.isEmpty }
             chief.use(ChiefOfflineBackend())
-            #expect(chief.store.isShowingKeptTranscript)
+            #expect(!chief.store.messages.isEmpty, "offline in place, its rows stay")
         }
         mac.useTranscriptAccount("user_b")
         cloud.useTranscriptAccount("user_b")
@@ -118,15 +117,14 @@ import Testing
     @Test func anotherAccountNeverSeesTheKeptRows() async throws {
         let cache = Self.cache()
         defer { cache.removeAll() }
-        let outbox = ChiefOutbox(file: FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString).json"))
-        let session = ChiefSession(backend: ChiefOfflineBackend(), outbox: outbox, transcripts: cache)
+        let session = ChiefSession(backend: ChiefOfflineBackend(), transcripts: cache)
         session.useTranscriptAccount("user_a")
         session.macID = "mac-A"
         session.use(ChiefMockBackend(sleep: { _ in }))
         try await waitUntil("Mac A's Chief to load") { session.store.hasLoadedNewest && !session.store.messages.isEmpty }
         let seen = session.store.messages.compactMap(\.seq)
         session.use(ChiefOfflineBackend())
-        #expect(session.store.isShowingKeptTranscript)
+        #expect(!session.store.messages.isEmpty, "offline in place, its rows stay")
 
         session.useTranscriptAccount("user_b")
         #expect(session.store.messages.isEmpty)

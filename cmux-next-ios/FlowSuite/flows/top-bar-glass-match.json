@@ -1,0 +1,16 @@
+{
+  "id": "top-bar-glass-match",
+  "title": "On iPhone, Back and Tabs take the same light or dark glass as the tab strip over the page: a dark terminal theme in light mode and a light one in dark mode.",
+  "source": ["regression:top-bar-glass-match"],
+  "ui": ["TopBarGlassMatchUITests"],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitStatusBar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/HostNavigationBarAlpha.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
+    "cmux-next-ios/UITests/TopBarGlassMatchUITests.swift"
+  ]
+}

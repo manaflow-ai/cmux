@@ -145,6 +145,18 @@ export interface UpstreamMeshService {
     proofs: { readonly ownsMesh: TenantOwnsResource<C, M>; readonly ownsVm: TenantOwnsResource<C, V>;
       readonly meshScope: KeyHasScope<C, "mesh:read">; readonly vmScope: KeyHasScope<C, "vm:read"> },
   ) => Effect.Effect<{ readonly ipv4: string | null }, UpstreamError>;
+  /**
+   * Puts a member VM back on its mesh's network at `ipv4`, the address its member row records (RFD 0250: the paused-VM
+   * address release, src/upstream/address-release.ts, took it off). The member row is the authority for the network, so
+   * the caller's VM write scope is enough. Already there: nothing is sent (`sent` false). On another network: fails,
+   * never moved. The recorded address taken meanwhile: attached at a fresh one, which is returned.
+   */
+  readonly reattachVm: <C, M, V>(
+    mesh: Named<M, MeshId>,
+    vm: Named<V, VmId>,
+    proofs: { readonly ownsMesh: TenantOwnsResource<C, M>; readonly ownsVm: TenantOwnsResource<C, V>; readonly vmScope: KeyHasScope<C, "vm:write"> },
+    ipv4: string | null,
+  ) => Effect.Effect<{ readonly ipv4: string | null; readonly sent: boolean }, UpstreamError>;
   readonly detachVm: <C, V>(
     vm: Named<V, VmId>,
     proofs: { readonly ownsVm: TenantOwnsResource<C, V>; readonly vmScope: KeyHasScope<C, "vm:write"> },
@@ -163,7 +175,7 @@ export interface UpstreamMeshService {
     matcher: { readonly protocol: MeshProtocol | null; readonly port: number | null; readonly sourceCidr: string | null },
   ) => Effect.Effect<CreatedRule, UpstreamError>;
   readonly deleteRule: <C, M>(rule: OwnedMeshRule<C, M>) => Effect.Effect<void, UpstreamError>;
-  /** Deletes a rule whose row could not be recorded. Accepts only a value `createRule` returned. */
+  /** Deletes a rule whose row could not be recorded; one already gone counts as deleted. Accepts only a value `createRule` returned. */
   readonly discardCreatedRule: (created: CreatedRule) => Effect.Effect<void, UpstreamError>;
 }
 

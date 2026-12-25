@@ -5,13 +5,16 @@
  * A row owns a hidden action strip while each popup opener owns the `data-popup-open` marker (the
  * shared Menu and ContextMenu triggers both set it). The pointer can leave the row for the popup,
  * so a `:hover` reveal without a matching `:has([data-popup-open])` selector hides the trigger
- * before the menu can be used. This checker scans every webview stylesheet and only exempts
+ * before the menu can be used. A transcript row's reveal may match `[data-popup-within]` instead, which
+ * the same openers put on every ancestor up to their row (ui/popupWithin.ts), with no `:has()` for
+ * Chromium to walk the row for on every element it styles. This checker scans every webview stylesheet and only exempts
  * controls that are documented as non-popup reveals (keyboard hints, status text, and similar
  * affordances).
  */
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { changedWebviewsFiles } from "./changed-files-scope.mjs";
 
 export type HoverRevealViolation = {
   line: number;
@@ -39,7 +42,17 @@ const NON_POPUP_REVEALS = new Map<string, string>([
     "agent-session/acpmux/conversation/EditedFilesCard.css|.acpmux-edited-summary:hover .acpmux-edited-summary-link",
     "direct diff navigation label",
   ],
+  // The closed card's "View changes" is text in place of its counts, never a control: no popup to keep open.
+  [
+    "agent-session/acpmux/conversation/EditedFilesCard.css|.acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):is(:hover:not(:has(button:not(.acpmux-edited-toggle):hover)), :has(.acpmux-edited-toggle:focus-visible)) .acpmux-edited-counts > .acpmux-edited-hover-label",
+    "alternate label",
+  ],
   ["agent-session/acpmux/conversation/CardCopy.css|.cv-disclosure__panel:hover > .cv-card-copy", "copy affordance"],
+  // Pull request card check-log external arrows open no popup.
+  [
+    "agent-session/acpmux/chips/linkCard.css|a.acpmux-pr-card__checkRow:is(:hover,:focus-visible) .acpmux-pr-card__checkArrow",
+    "external link affordance",
+  ],
   [
     "agent-session/acpmux/conversation/conversation.css|.cv-tool-output__box:hover .cv-tool-output__actions",
     "copy affordance",
@@ -78,20 +91,11 @@ const NON_POPUP_REVEALS = new Map<string, string>([
   // Suggestion rows sit in .nt-popover, which the New Tab page's ContextMenu ignores: no menu opens from them.
   ["agent-session/acpmux/newtab/screen.css|.nt-row:hover .nt-row-action", "suggestion row hint"],
   [
-    "agent-session/acpmux/styles.css|.acpmux-permission-ask .acpmux-permission-buttons button:hover .acpmux-permission-action-shortcut",
-    "keyboard shortcut",
-  ],
-  [
     "agent-session/acpmux/composerAttachments.css|.acpmux-attachment:hover .acpmux-attachment-remove",
     "remove affordance",
   ],
   // An inline attachment chip's ×, Retry and Expand are plain buttons (composer/inlineAttachments.tsx).
   ["agent-session/acpmux/markdownField.css|.acpmux-md-inline-chip:hover .acpmux-md-inline-remove", "remove affordance"],
-  [
-    "agent-session/acpmux/composerLook.css|.acpmux-composer:has(.acpmux-composer-foot:hover) .acpmux-look-dots",
-    "look affordance",
-  ],
-  ["agent-session/acpmux/composerLook.css|.acpmux-composer-under:hover .acpmux-look-dots", "look affordance"],
   ["pages/changelog/updateSurfaces.css|.wn-card:is(:hover, :has(:focus-visible)) .wn-card-close", "close affordance"],
   [
     "agent-session/acpmux/needsYou/needsYou.css|.acpmux-needs-you-item:is(:hover, :focus-within) .acpmux-needs-you-tools",
@@ -112,7 +116,6 @@ const NON_POPUP_REVEALS = new Map<string, string>([
     "agent-session/acpmux/subagents/subagents.css|.cv-subagent-done-row:hover .cv-subagent-done__actions",
     "copy affordance",
   ],
-  ["agent-session/acpmux/prototype/prototype.css|.proto-tab:hover .proto-tab-close", "close affordance"],
   ["pages/settings/styles.css|.backdrop-pending:hover .backdrop-thumb", "pending wallpaper brightness"],
   ["pages/settings/styles.css|.backdrop-own:hover .backdrop-remove:not(:disabled)", "remove affordance"],
   ["gallery/fixtures/VisualMediaBoard.css|.cmux-gallery-media-stage:hover img", "gallery preview brightness"],
@@ -167,7 +170,32 @@ function matchingBrace(source: string, open: number): number {
   return source.length;
 }
 
-function parseRules(source: string, start = 0, end = source.length, context = ""): Rule[] {
+function createLineLookup(source: string): (offset: number) => number {
+  const starts: number[] = [0];
+  let nl = source.indexOf("\n");
+  while (nl !== -1) {
+    starts.push(nl + 1);
+    nl = source.indexOf("\n", nl + 1);
+  }
+  return (offset: number) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (starts[mid]! <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+}
+
+function parseRules(
+  source: string,
+  lineOf: (offset: number) => number,
+  start = 0,
+  end = source.length,
+  context = "",
+): Rule[] {
   const rules: Rule[] = [];
   let cursor = start;
   while (cursor < end) {
@@ -175,12 +203,12 @@ function parseRules(source: string, start = 0, end = source.length, context = ""
     if (open < 0 || open >= end) break;
     const close = Math.min(matchingBrace(source, open), end - 1);
     const prelude = source.slice(cursor, open).trim();
-    if (prelude.startsWith("@")) rules.push(...parseRules(source, open + 1, close, `${context}${prelude};`));
+    if (prelude.startsWith("@")) rules.push(...parseRules(source, lineOf, open + 1, close, `${context}${prelude};`));
     else if (prelude)
       rules.push({
         selector: prelude,
         body: source.slice(open + 1, close),
-        line: source.slice(0, cursor).split("\n").length,
+        line: lineOf(cursor),
         context,
       });
     cursor = close + 1;
@@ -227,28 +255,28 @@ function revealDeclarations(body: string): Set<string> {
 }
 
 function cssRules(source: string): Rule[] {
-  return parseRules(withoutComments(source));
+  const cleaned = withoutComments(source);
+  return parseRules(cleaned, createLineLookup(cleaned));
 }
 
 /** Returns every hover reveal that has no matching popup-open reveal. */
 export function findHoverRevealViolations(source: string, file = ""): HoverRevealViolation[] {
+  // withoutComments replaces comments with spaces, so a stylesheet without ":hover" cannot contain a hover reveal.
+  if (!source.includes(":hover")) return [];
   const rules = cssRules(source);
-  const all = rules.flatMap((rule) =>
-    splitSelectorList(rule.selector).map((selector) => `${rule.context}|${normalized(selector)}`),
-  );
   const revealed = new Map<string, Set<string>>();
+  const activeRules: { rule: Rule; declarations: Set<string>; selectors: string[] }[] = [];
   for (const rule of rules) {
     const declarations = revealDeclarations(rule.body);
     if (declarations.size === 0) continue;
-    for (const selector of splitSelectorList(rule.selector))
-      revealed.set(`${rule.context}|${normalized(selector)}`, declarations);
+    const selectors = splitSelectorList(rule.selector);
+    activeRules.push({ rule, declarations, selectors });
+    for (const selector of selectors) revealed.set(`${rule.context}|${normalized(selector)}`, declarations);
   }
 
   const violations: HoverRevealViolation[] = [];
-  for (const rule of rules) {
-    const declarations = revealDeclarations(rule.body);
-    if (declarations.size === 0) continue;
-    for (const selector of splitSelectorList(rule.selector)) {
+  for (const { rule, declarations, selectors } of activeRules) {
+    for (const selector of selectors) {
       // A reveal is a :hover with a descendant or sibling somewhere after it. The search is not
       // anchored, so a nested :is(:hover, :focus-within) .actions counts too (its test covers it).
       const hoverIndex = selector.indexOf(":hover");
@@ -256,13 +284,12 @@ export function findHoverRevealViolations(source: string, file = ""): HoverRevea
       const normalizedSelector = normalized(selector);
       if (NON_POPUP_REVEALS.has(`${file}|${normalizedSelector}`)) continue;
       const expected = normalized(selector.replace(/:hover\b/g, ":has([data-popup-open])"));
-      const popupDeclarations = revealed.get(`${rule.context}|${expected}`);
-      if (
-        !all.includes(`${rule.context}|${expected}`) ||
-        !popupDeclarations ||
-        [...declarations].some((declaration) => !popupDeclarations.has(declaration))
-      )
-        violations.push({ line: rule.line, selector: normalizedSelector, expected, file });
+      const within = normalized(selector.replace(/:hover\b/g, "[data-popup-within]"));
+      const kept = [expected, within].some((candidate) => {
+        const popupDeclarations = revealed.get(`${rule.context}|${candidate}`);
+        return !!popupDeclarations && [...declarations].every((declaration) => popupDeclarations.has(declaration));
+      });
+      if (!kept) violations.push({ line: rule.line, selector: normalizedSelector, expected, file });
     }
   }
   return violations;
@@ -281,9 +308,23 @@ function cssFiles(root: string): string[] {
   return files;
 }
 
+const GLOBAL_INPUTS = ["webviews/scripts/check-popup-hover-reveals.ts"];
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed stylesheets under `src/`, or null for a full scan. */
+export function changedPopupHoverFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  const webviewsRoot = path.resolve(import.meta.dir, "..");
+  return changed
+    .filter((rel) => rel.startsWith("src/") && rel.endsWith(".css"))
+    .map((rel) => path.join(webviewsRoot, rel));
+}
+
 export function main(): number {
   const sourceRoot = path.resolve(import.meta.dir, "../src");
-  const violations = cssFiles(sourceRoot).flatMap((file) => {
+  const scopedFiles = changedPopupHoverFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const targets = scopedFiles ?? cssFiles(sourceRoot);
+  const violations = targets.flatMap((file) => {
     const relative = path.relative(sourceRoot, file);
     return findHoverRevealViolations(readFileSync(file, "utf8"), relative).map((violation) => ({
       ...violation,
@@ -291,7 +332,11 @@ export function main(): number {
     }));
   });
   if (violations.length === 0) {
-    console.log("popup hover reveals: all reveals keep their controls open");
+    console.log(
+      scopedFiles !== null
+        ? `popup hover reveals: all reveals keep their controls open (scoped: ${scopedFiles.length} file(s))`
+        : "popup hover reveals: all reveals keep their controls open",
+    );
     return 0;
   }
   for (const violation of violations)

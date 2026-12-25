@@ -43,16 +43,21 @@ public struct VerticalTabListMetrics: Equatable, Sendable {
         self.cornerRadius = cornerRadius ?? Metrics.tabCornerRadius // nil: a tab bar tab's corner
     }
 
-    /// The live tokens: rows as tall as the strip's tabs, tiles as wide as the collapsed list allows.
+    /// The live tokens: rows as tall as the strip's tabs, tiles as wide as the collapsed list allows. A density's
+    /// `verticalTab*` tokens (the Density Playground's Pane tab list) set each size exactly.
     public static var current: VerticalTabListMetrics {
-        let rowHeight = Metrics.tabHeight
-        let padding = Metrics.space2
+        let token = Metrics.densityToken
+        let rowHeight = token("verticalTabRowHeight") ?? Metrics.tabHeight
+        let padding = token("verticalTabPadding") ?? Metrics.space2
+        let iconSize = token("verticalTabIconSize") ?? Metrics.iconSize
+        let tile = token("verticalTabTileSize")
+            ?? max(iconSize + Metrics.space2, min(rowHeight + Metrics.space1, VerticalTabTunables.collapsedWidth.value - 2 * padding))
         return VerticalTabListMetrics(
             rowHeight: rowHeight, rowSpacing: VerticalTabTunables.rowSpacing.value, padding: padding, verticalPadding: Metrics.space2,
-            iconSize: Metrics.iconSize, headerHeight: max(Metrics.space6, rowHeight - Metrics.space1), iconsOnlyHeaderHeight: Metrics.space3,
-            separatorHeight: Metrics.space3, groupIndent: Metrics.space3, groupLineWidth: VerticalTabTunables.groupLineWidth.value,
-            tileSize: max(Metrics.iconSize + Metrics.space2, min(rowHeight + Metrics.space1, VerticalTabTunables.collapsedWidth.value - 2 * padding)),
-            tileSpacing: Metrics.space1, cornerRadius: Metrics.tabCornerRadius
+            iconSize: iconSize, headerHeight: token("verticalTabHeaderHeight") ?? max(Metrics.space6, rowHeight - Metrics.space1),
+            iconsOnlyHeaderHeight: Metrics.space3, separatorHeight: Metrics.space3, groupIndent: token("verticalTabIndent") ?? Metrics.space3,
+            groupLineWidth: VerticalTabTunables.groupLineWidth.value, tileSize: tile, tileSpacing: Metrics.space1,
+            cornerRadius: token("verticalTabCornerRadius") ?? Metrics.tabCornerRadius
         )
     }
 }
@@ -108,6 +113,8 @@ public struct VerticalTabListLayout: Equatable {
     public private(set) var contentHeight: CGFloat = 0
     /// Columns of the pinned grid.
     public private(set) var pinnedColumns = 1
+    /// Index in `rows` where vertically monotonic non-pinned rows begin.
+    private var unpinnedStart = 0
 
     /// - Parameter tabs: `TabStripModel.orderedTabs` (pinned first, each group's members together).
     public init(tabs: [TabItem], groups: [TabGroupItem], showsNewTab: Bool, iconsOnly: Bool, width: CGFloat, metrics: VerticalTabListMetrics) {
@@ -118,6 +125,7 @@ public struct VerticalTabListLayout: Equatable {
         self.metrics = metrics
         var y = metrics.verticalPadding
         y = placePinned(from: y, hasMore: showsNewTab || tabs.contains { !$0.isPinned })
+        unpinnedStart = rows.count
         y = placeUnpinned(from: y)
         if showsNewTab {
             rows.append(Row(kind: .newTab, frame: CGRect(x: metrics.padding, y: y, width: rowWidth, height: metrics.rowHeight)))
@@ -203,13 +211,31 @@ public struct VerticalTabListLayout: Equatable {
 
     /// The row under `point` (content coordinates): a tile or a row whose band holds `point.y`.
     public func row(at point: CGPoint) -> Row? {
-        rows.first { row in
-            switch row.kind {
-            case .pinned: row.frame.contains(point)
-            case .separator: false
-            default: point.y >= row.frame.minY && point.y < row.frame.maxY && point.x >= 0 && point.x < width
+        if unpinnedStart > 0 {
+            let lastPinned = rows[unpinnedStart - 1]
+            if point.y < lastPinned.frame.maxY {
+                for index in 0..<unpinnedStart {
+                    let row = rows[index]
+                    if case .pinned = row.kind, row.frame.contains(point) { return row }
+                }
+                return nil
             }
         }
+        guard point.x >= 0, point.x < width, unpinnedStart < rows.count else { return nil }
+        var low = unpinnedStart
+        var high = rows.count
+        while low < high {
+            let mid = (low + high) / 2
+            if rows[mid].frame.maxY <= point.y {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        guard low < rows.count else { return nil }
+        let row = rows[low]
+        guard row.kind != .separator, point.y >= row.frame.minY, point.y < row.frame.maxY else { return nil }
+        return row
     }
 
     public func frame(of id: TabID) -> CGRect? {

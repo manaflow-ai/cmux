@@ -187,39 +187,38 @@ const COMMON_DIR: [&str; 3] = ["rev-parse", "--path-format=absolute", "--git-com
 
 fn locked<T>(repository: &Path, f: impl FnOnce() -> T) -> T {
     let lock = repo_lock(repository);
-    // A std mutex, not an actor: the callers are synchronous (blocking threads), and it is held
-    // for one short git run or file removal on one repository.
+    // Sync mutex for blocking threads; held for one short git run or removal per repo.
     let _held = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     f()
 }
 
-/// How often [`git_repo_write`] tries again when another process holds `config.lock`
-/// (about half a second in all).
+/// Retries for [`git_repo_write`] on `config.lock` contention (~0.5 s total).
 const CONFIG_LOCK_RETRIES: usize = 5;
 
-/// One [`git_repo_write`] at a time per repository (its common git folder) in this process.
+/// One [`git_repo_write`] at a time per repository (weak-interned so idle entries are pruned).
 fn repo_lock(repository: &Path) -> Lock {
-    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Lock>>> =
-        std::sync::OnceLock::new();
+    static LOCKS: LockMap = std::sync::OnceLock::new();
     let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    locks.entry(repository.to_path_buf()).or_default().clone()
+    if let Some(lock) = locks.get(repository).and_then(WeakLock::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, w| w.strong_count() > 0);
+    let lock = Lock::default();
+    locks.insert(repository.to_path_buf(), std::sync::Arc::downgrade(&lock));
+    lock
 }
 
-/// Git that runs nothing from the repository at `dir` ([`hardened`]), ended at `by`.
+/// Git that runs nothing from `dir` ([`hardened`]), ended at `by`.
 pub(crate) fn git_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
     run_by(hardened(dir.into()), args, Some(by))
 }
 
-/// [`git_by`] for a command that changes the repository's worktree list (`worktree add`,
-/// `move`, `remove`, `prune`): under the same per-repository lock as [`git_repo_write`], so a
-/// revive and a model race's adds in this process never run at once (an add reads the other
-/// worktrees' admin folders, and one half made fails it).
+/// [`git_by`] for worktree-mutating commands (`add`/`move`/`remove`/`prune`) under [`repo_lock`].
 pub(crate) fn git_repo_write_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
     with_repo_lock_by(dir, by, || git_by(dir, args, by))
 }
 
-/// `cmd`'s output, `input` on its stdin. With `by`, it runs in a process group of its own,
-/// killed whole at `by` (a filter or helper it started that hangs goes with it).
+/// Runs `cmd` with optional `input` and deadline `by` (killing its process group on timeout).
 fn output_by(
     mut cmd: Command,
     input: Option<Vec<u8>>,
@@ -781,10 +780,14 @@ pub fn slug(text: &str) -> String {
 /// A new worktree of `folder`'s repository at `~/.cmux/worktrees/<project>/<name>`
 /// on a new branch `cmux/<name>` from the current branch (else HEAD), its
 /// base recorded as `branch.<branch>.cmuxBase`, as `git.worktree.create`
-/// makes one. A taken name gets the next free suffix.
+/// makes one. A taken name gets the next free suffix. `worktrees.location`
+/// and `worktrees.branchPrefix` name another folder and prefix ([`Names`]).
 pub fn make_worktree(folder: Dir<'_>, title: &str) -> Result<Worktree, String> {
-    make_worktree_under(folder, title, &home()?)
+    make_worktree_in(folder, title, &home()?, &Names::read())
 }
+
+mod names;
+pub use names::Names;
 
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "no home folder for worktrees".into())
@@ -796,11 +799,13 @@ struct Layout {
     /// The started-from folder's place in the repository (`rev-parse --show-prefix`).
     prefix: String,
     format: String,
-    /// `~/.cmux/worktrees/<project>`.
+    /// `~/.cmux/worktrees/<project>` (or `<worktrees.location>/<project>`).
     parent: PathBuf,
+    /// `worktrees.branchPrefix`.
+    branch_prefix: String,
 }
 
-fn layout(folder: Dir<'_>, home: &Path) -> Result<Layout, String> {
+fn layout(folder: Dir<'_>, home: &Path, names: &Names) -> Result<Layout, String> {
     let common =
         PathBuf::from(git(folder, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
     let objects = PathBuf::from(git(
@@ -825,10 +830,15 @@ fn layout(folder: Dir<'_>, home: &Path) -> Result<Layout, String> {
         .unwrap_or_else(|| "repository".into());
     // The app's `git.worktree.create` root (`git_ops/worktree.rs`), so its
     // Apply and Remove find these: the person's worktrees, not build state.
-    let parent = cmux_git::worktree_root::worktree_root(home)
-        .map_err(|e| format!("cannot prepare ~/.cmux/worktrees: {e}"))?
-        .join(project);
-    Ok(Layout { objects, prefix, format, parent })
+    let parent = match cmux_config::worktree_names::location(names.location.as_ref(), home) {
+        // Made with the worktree's own folder (`home_fs::create_dirs`).
+        Some(root) => root,
+        None => cmux_git::worktree_root::worktree_root(home)
+            .map_err(|e| format!("cannot prepare ~/.cmux/worktrees: {e}"))?,
+    }
+    .join(project);
+    let branch_prefix = names.branch_prefix.clone();
+    Ok(Layout { objects, prefix, format, parent, branch_prefix })
 }
 
 /// Fills the worktree git just added at `made.root` with `commit`'s files
@@ -847,6 +857,12 @@ fn fill(
     // Through the folder made (held), never its path: a link put there writes nothing elsewhere.
     let held = made.root_held.clone();
     let at = Dir::held(&root, held.as_deref());
+    // Automatic cleanup may take only what cmux made; without the record it keeps this one.
+    if let Err(e) = git(at, &["rev-parse", "--absolute-git-dir"])
+        .and_then(|dir| cmux_git::worktree_made::record(Path::new(&dir)).map_err(|e| e.to_string()))
+    {
+        tracing::warn!(root = %root.display(), "not recorded as made by cmux: {e}");
+    }
     let filled = check_out_without_config(&layout.objects, &layout.format, at, commit, None)
         .and_then(|()| git(at, &["read-tree", commit]).map(drop))
         .and_then(|()| {
@@ -870,9 +886,21 @@ fn fill(
     Ok(made)
 }
 
-/// [`make_worktree`] with `home` as the home folder.
+/// [`make_worktree`] with `home` as the home folder and the default [`Names`].
+#[cfg(test)]
 fn make_worktree_under(folder: Dir<'_>, title: &str, home: &Path) -> Result<Worktree, String> {
-    let layout = layout(folder, home)?;
+    make_worktree_in(folder, title, home, &Names::default())
+}
+
+/// [`make_worktree`] with `home` as the home folder and `names`.
+fn make_worktree_in(
+    folder: Dir<'_>,
+    title: &str,
+    home: &Path,
+    names: &Names,
+) -> Result<Worktree, String> {
+    let layout = layout(folder, home, names)?;
+    let branch_prefix = layout.branch_prefix.as_str();
     let parent = layout.parent.clone();
     // The commit is resolved once; a branch name that reads as an option
     // (`-x`) is recorded as that commit instead.
@@ -880,7 +908,8 @@ fn make_worktree_under(folder: Dir<'_>, title: &str, home: &Path) -> Result<Work
     let base = current_base(folder, &commit);
     let name = Some(slug(title)).filter(|n| !n.is_empty()).unwrap_or_else(|| "task".into());
     let free = |candidate: &str| {
-        !parent.join(candidate).exists() && !has_branch_ref(folder, &format!("cmux/{candidate}"))
+        !parent.join(candidate).exists()
+            && !has_branch_ref(folder, &format!("{branch_prefix}{candidate}"))
     };
     crate::home_fs::create_dirs(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     // Another start may take a free name before this one adds it: git then
@@ -913,7 +942,7 @@ fn make_worktree_under(folder: Dir<'_>, title: &str, home: &Path) -> Result<Work
         };
         #[cfg(not(unix))]
         let (root_pin, root_held) = (None, None);
-        let branch = format!("cmux/{chosen}");
+        let branch = format!("{branch_prefix}{chosen}");
         let add =
             ["worktree", "add", "--no-checkout", "-b", &branch, &root.to_string_lossy(), &commit];
         if let Err(e) = git_repo_write(folder, &add) {
@@ -1124,15 +1153,10 @@ pub struct Ensured {
     pub reused: Option<&'static str>,
 }
 
-/// The worktree named `name` of `folder`'s repository, made when missing:
-/// `~/.cmux/worktrees/<project>/<slug>` on `cmux/<slug>` as [`make_worktree`]
-/// lays one out, but never a suffixed copy. A worktree already there is
-/// used as it is; a branch already there gets a new worktree; else a new
-/// branch starts at `base` (a ref or commit; default the current branch).
-/// Running it again with the same name gives the same worktree, so a
-/// launcher that runs twice does not make two.
+/// Ensures `~/.cmux/worktrees/<project>/<slug>` on `cmux/<slug>` (reusing an existing worktree
+/// or branch, else starting from `base` / current branch); idempotent across repeated runs.
 pub fn ensure_worktree(folder: &Path, name: &str, base: Option<&str>) -> Result<Ensured, String> {
-    ensure_worktree_under(folder, name, base, &home()?, None)
+    ensure_worktree_in(folder, name, base, &home()?, None, &Names::read())
 }
 
 /// Ensure a worktree while preserving a caller-provided branch name.
@@ -1145,27 +1169,44 @@ pub fn ensure_worktree_with_branch(
     if branch.is_empty() || branch.starts_with('-') || branch.ends_with('/') {
         return Err("the branch must be a non-empty git branch name".into());
     }
-    ensure_worktree_under(folder, name, base, &home()?, Some(branch))
+    ensure_worktree_in(folder, name, base, &home()?, Some(branch), &Names::read())
 }
 
 type Lock = std::sync::Arc<std::sync::Mutex<()>>;
+type WeakLock = std::sync::Weak<std::sync::Mutex<()>>;
+type LockMap = std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, WeakLock>>>;
 
-/// One add or ensure at a time per worktree folder in this process: git lists a
-/// `--no-checkout` worktree before its files are written, so a second
-/// launcher of the same name must not find it half filled.
+/// One add/ensure at a time per worktree folder (weak-interned so idle entries are pruned).
 fn name_lock(root: &Path) -> Lock {
-    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Lock>>> =
-        std::sync::OnceLock::new();
+    static LOCKS: LockMap = std::sync::OnceLock::new();
     let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    locks.entry(root.to_path_buf()).or_default().clone()
+    if let Some(lock) = locks.get(root).and_then(WeakLock::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, w| w.strong_count() > 0);
+    let lock = Lock::default();
+    locks.insert(root.to_path_buf(), std::sync::Arc::downgrade(&lock));
+    lock
 }
 
+#[cfg(test)]
 fn ensure_worktree_under(
     folder: &Path,
     name: &str,
     base: Option<&str>,
     home: &Path,
     explicit_branch: Option<&str>,
+) -> Result<Ensured, String> {
+    ensure_worktree_in(folder, name, base, home, explicit_branch, &Names::default())
+}
+
+fn ensure_worktree_in(
+    folder: &Path,
+    name: &str,
+    base: Option<&str>,
+    home: &Path,
+    explicit_branch: Option<&str>,
+    names: &Names,
 ) -> Result<Ensured, String> {
     let chosen = slug(name);
     if chosen.is_empty() {
@@ -1174,9 +1215,11 @@ fn ensure_worktree_under(
     if base.is_some_and(|b| b.is_empty() || b.starts_with('-')) {
         return Err("the base must be a ref or commit, not an option".into());
     }
-    let layout = layout(folder.into(), home)?;
+    let layout = layout(folder.into(), home, names)?;
     let root = layout.parent.join(&chosen);
-    let branch = explicit_branch.map(str::to_owned).unwrap_or_else(|| format!("cmux/{chosen}"));
+    let branch = explicit_branch
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{}{chosen}", layout.branch_prefix));
     let lock = name_lock(&root);
     let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
     // A second pass covers another process adding it meanwhile.
@@ -1257,7 +1300,10 @@ fn ensure_worktree_under(
         let worktree = fill(folder.into(), &layout, made, &commit, reused.is_some())?;
         return Ok(Ensured { worktree, reused });
     }
-    Err(format!("{} was added and removed while this ran; run it again", root.display()))
+    Err(format!(
+        "{} kept being added and removed while this ran (another process makes worktrees there)",
+        root.display()
+    ))
 }
 
 /// `root` as a worktree of `folder`'s repository: Some(its branch, None
@@ -1279,7 +1325,11 @@ fn listed_worktree(folder: &Path, root: &Path) -> Option<Option<String>> {
     found.then_some(None)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subsession_worktree_tests.rs"]
+mod base_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
@@ -1784,5 +1834,35 @@ mod tests {
         let e = ensure_worktree_under(&repo, "y", None, &home, None).err().unwrap();
         assert!(e.contains("checked out in another worktree") && e.contains("elsewhere"), "{e}");
         assert!(ensure_worktree_under(&repo, "//", None, &home, None).is_err());
+    }
+
+    /// `worktrees.location` and `worktrees.branchPrefix` from the settings file: the shared
+    /// folder and the prefix of every worktree made here, a lane's and a chat's.
+    #[test]
+    fn the_worktree_folder_and_branch_prefix_settings_place_and_name_worktrees() {
+        let (_scratch, repo, home) = repo();
+        let shared = home.join("elsewhere/wt");
+        let doc = serde_json::json!({
+            "worktrees": {"location": shared.to_string_lossy(), "branchPrefix": "me/"}
+        });
+        let names = Names::from_settings(&doc);
+        assert_eq!(names.branch_prefix, "me/");
+
+        let lane = ensure_worktree_in(&repo, "Lane One", None, &home, None, &names).unwrap();
+        assert_eq!(lane.worktree.root, shared.join("proj/lane-one"));
+        assert_eq!(lane.worktree.branch, "me/lane-one");
+        sh(&repo, &["rev-parse", "me/lane-one"]);
+
+        let chat = make_worktree_in(repo.as_path().into(), "Task", &home, &names).unwrap();
+        assert_eq!(chat.root, shared.join("proj/task"));
+        assert_eq!(chat.branch, "me/task");
+        assert!(!home.join(".cmux/worktrees/proj").exists());
+
+        // A `~/` location is the home folder's; an unusable prefix is the default.
+        let doc = serde_json::json!({"worktrees.location": "~/wt", "worktrees.branchPrefix": "-x"});
+        let names = Names::from_settings(&doc);
+        assert_eq!(names.branch_prefix, "cmux/");
+        let chat = make_worktree_in(repo.as_path().into(), "Next", &home, &names).unwrap();
+        assert_eq!(chat.root, home.join("wt/proj/next"));
     }
 }

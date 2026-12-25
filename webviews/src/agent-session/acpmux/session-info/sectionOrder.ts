@@ -1,7 +1,7 @@
 // The order of Session Info's sections (SessionInfo.tsx): the person drags a section by its
 // six-dot handle (SessionInfoGroup.tsx) anywhere in the panel, and the order stays (Leo, 2026-10-29:
-// "LITERALLY BE THE EXACT SAME FUCKING SITUTAION AS BEFORE BUT NOW YOU CAN FUCKING FCLICK AND DRAG TO
-// REARRANGE"; 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY FUCKING PARITY"). Until a drag, the panel
+// "Literally be the exact same situtaion as before but now you can fclick and drag to
+// REARRANGE"; 2026-10-31: "The click drag" ... "Where is my parity"). Until a drag, the panel
 // keeps its default order, so it is the one it was. The order is the person's, not a chat's: one
 // localStorage key every pane reads, and a pane follows another's drag through the `storage` event.
 // With no storage (a private window, a test) the page's own copy holds it.
@@ -21,7 +21,7 @@ export type SessionInfoGroupId = "about" | "made" | "running";
 export const GROUP_SECTIONS: Readonly<Record<SessionInfoGroupId, readonly SessionInfoSectionId[]>> = {
   about: ["environment", "context", "usage", "connectors"],
   made: ["changes", "sources", "outputs"],
-  running: ["progress", "subagents", "tasks", "alsoHere"],
+  running: ["subagents", "tasks"],
 };
 
 const GROUPS = Object.keys(GROUP_SECTIONS) as SessionInfoGroupId[];
@@ -33,19 +33,17 @@ const GROUPS = Object.keys(GROUP_SECTIONS) as SessionInfoGroupId[];
 export const MORE_LINE = "more" satisfies SessionInfoSectionId;
 
 /// Every section in its default place, top to bottom: the machine (Cloud or this Mac), Context, what
-/// it runs (its plan's Progress first), then Sources and Outputs (Leo, 2026-11-03: "1. Machines
+/// it runs, then Sources and Outputs (Leo, 2026-11-03: "1. Machines
 /// showing up so I know if it's cloud or not 2. context 3. Subagents/background tasks running 4.
 /// Sources"). Under the Show more line: pull requests, Usage and Connectors. A person's saved order
 /// (a drag) still wins over this one.
 export const DEFAULT_ORDER: readonly SessionInfoSectionId[] = [
   "environment",
   "context",
-  "progress",
   "subagents",
   "tasks",
   "sources",
   "outputs",
-  "alsoHere",
   MORE_LINE,
   "changes",
   "usage",
@@ -69,6 +67,15 @@ export const PRIORITY_SECTIONS: readonly SessionInfoSectionId[] = DEFAULT_ORDER.
 /// The sections under the Show more line by default.
 export const MORE_SECTIONS: readonly SessionInfoSectionId[] = DEFAULT_ORDER.slice(DEFAULT_ORDER.indexOf(MORE_LINE) + 1);
 
+const MORE_SET: ReadonlySet<SessionInfoSectionId> = new Set(MORE_SECTIONS);
+const DEFAULT_ORDER_SET: ReadonlySet<unknown> = new Set(DEFAULT_ORDER);
+const SOURCES_INSERT_AT = DEFAULT_ORDER.indexOf("sources") + 1;
+const GROUP_SECTION_SETS: Readonly<Record<SessionInfoGroupId, ReadonlySet<unknown>>> = {
+  about: new Set(GROUP_SECTIONS.about),
+  made: new Set(GROUP_SECTIONS.made),
+  running: new Set(GROUP_SECTIONS.running),
+};
+
 /// The sections of `shown` that the panel's Show more hides while it is closed: every one under the
 /// Show more line in `order`, the panel's whole order (sectionOrder). None is ever dropped: Show more
 /// lists them all, and a reveal (a running line's count, the header's chip) opens it.
@@ -77,13 +84,16 @@ export function tuckedSections(
   order: readonly SessionInfoSectionId[] = shown,
 ): SessionInfoSectionId[] {
   const line = order.indexOf(MORE_LINE);
-  if (line < 0) return [];
-  return shown.filter((id) => id !== MORE_LINE && order.indexOf(id) > line);
-}
-
-/// The block a section belongs to by default.
-export function sectionGroup(id: SessionInfoSectionId): SessionInfoGroupId {
-  return GROUPS.find((group) => GROUP_SECTIONS[group].includes(id)) ?? "about";
+  if (line < 0 || line >= order.length - 1) return [];
+  const afterLine = new Set<SessionInfoSectionId>();
+  for (let i = line + 1; i < order.length; i += 1) afterLine.add(order[i]!);
+  for (let i = 0; i <= line; i += 1) afterLine.delete(order[i]!);
+  const out: SessionInfoSectionId[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const id = shown[i]!;
+    if (id !== MORE_LINE && afterLine.has(id)) out.push(id);
+  }
+  return out;
 }
 
 export const ORDER_KEY = "cmux.agentPane.inspector.order";
@@ -114,10 +124,17 @@ function storedText(): string | null {
 }
 
 /// The known ids of `ids`, each once, in the order given.
-function known(ids: readonly unknown[], among: readonly SessionInfoSectionId[]): SessionInfoSectionId[] {
-  return ids.filter(
-    (id, at): id is SessionInfoSectionId => (among as readonly unknown[]).includes(id) && ids.indexOf(id) === at,
-  );
+function knownFromSet(ids: readonly unknown[], among: ReadonlySet<unknown>): SessionInfoSectionId[] {
+  const seen = new Set<SessionInfoSectionId>();
+  const out: SessionInfoSectionId[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i];
+    if (among.has(id) && !seen.has(id as SessionInfoSectionId)) {
+      seen.add(id as SessionInfoSectionId);
+      out.push(id as SessionInfoSectionId);
+    }
+  }
+  return out;
 }
 
 /// `order` with every id of `defaults` it lacks put after the one it follows by default.
@@ -125,20 +142,30 @@ function fill(
   order: readonly SessionInfoSectionId[],
   defaults: readonly SessionInfoSectionId[],
 ): SessionInfoSectionId[] {
-  const next = [...order];
-  defaults.forEach((id, at) => {
-    if (next.includes(id)) return;
-    const before = defaults
-      .slice(0, at)
-      .reverse()
-      .find((prior) => next.includes(prior));
-    next.splice(before ? next.indexOf(before) + 1 : 0, 0, id);
-  });
+  const next = order.slice();
+  const present = new Set<SessionInfoSectionId>(next);
+  for (let at = 0; at < defaults.length; at += 1) {
+    const id = defaults[at]!;
+    if (present.has(id)) continue;
+    let insertAt = 0;
+    for (let p = at - 1; p >= 0; p -= 1) {
+      const prior = defaults[p]!;
+      if (present.has(prior)) {
+        insertAt = next.indexOf(prior) + 1;
+        break;
+      }
+    }
+    next.splice(insertAt, 0, id);
+    present.add(id);
+  }
   return next;
 }
 
-export const isAppId = (id: unknown): id is `app:${string}#${string}` =>
-  typeof id === "string" && /^app:[^#]+#[^#]+$/.test(id);
+export const isAppId = (id: unknown): id is `app:${string}#${string}` => {
+  if (typeof id !== "string" || id.length < 7 || !id.startsWith("app:")) return false;
+  const hash = id.indexOf("#", 4);
+  return hash > 4 && hash < id.length - 1 && id.indexOf("#", hash + 1) < 0;
+};
 
 export function parseOrder(raw: string | null | undefined): Order {
   let value: unknown;
@@ -147,15 +174,38 @@ export function parseOrder(raw: string | null | undefined): Order {
   } catch {
     return [];
   }
-  if (Array.isArray(value)) return known(value, [...DEFAULT_ORDER, ...value.filter(isAppId)]);
+  if (Array.isArray(value)) {
+    const seen = new Set<SessionInfoSectionId>();
+    const out: SessionInfoSectionId[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const id = value[i];
+      if ((DEFAULT_ORDER_SET.has(id) || isAppId(id)) && !seen.has(id as SessionInfoSectionId)) {
+        seen.add(id as SessionInfoSectionId);
+        out.push(id as SessionInfoSectionId);
+      }
+    }
+    return out;
+  }
   if (!value || typeof value !== "object") return [];
   // The per-block order of #27291: the blocks one after another, a block nobody dragged in its
   // default order.
   const blocks = value as Record<string, unknown>;
-  const dragged = (group: SessionInfoGroupId) =>
-    Array.isArray(blocks[group]) ? known(blocks[group] as unknown[], GROUP_SECTIONS[group]) : [];
-  if (GROUPS.every((group) => dragged(group).length === 0)) return [];
-  return GROUPS.flatMap((group) => fill(dragged(group), GROUP_SECTIONS[group]));
+  const draggedByGroup: SessionInfoSectionId[][] = [];
+  let anyDragged = false;
+  for (let g = 0; g < GROUPS.length; g += 1) {
+    const group = GROUPS[g]!;
+    const rawGroup = blocks[group];
+    const items = Array.isArray(rawGroup) ? knownFromSet(rawGroup, GROUP_SECTION_SETS[group]) : [];
+    if (items.length > 0) anyDragged = true;
+    draggedByGroup.push(items);
+  }
+  if (!anyDragged) return [];
+  const out: SessionInfoSectionId[] = [];
+  for (let g = 0; g < GROUPS.length; g += 1) {
+    const filled = fill(draggedByGroup[g]!, GROUP_SECTIONS[GROUPS[g]!]);
+    for (let i = 0; i < filled.length; i += 1) out.push(filled[i]!);
+  }
+  return out;
 }
 
 /// The order: storage's, read again whenever its text changed (another pane's drag, even one made
@@ -193,19 +243,42 @@ export function sectionOrder(
 ): SessionInfoSectionId[] {
   // An order saved before the Show more line was an item has none: its less-used sections go under
   // the line, each in the person's order, so they stay folded away as they were.
-  if (order.length > 0 && !order.includes(MORE_LINE))
-    order = [
-      ...order.filter((id) => !MORE_SECTIONS.includes(id)),
-      MORE_LINE,
-      ...order.filter((id) => MORE_SECTIONS.includes(id)),
-    ];
-  const defaults = [...DEFAULT_ORDER];
-  // Keep the built-in order unchanged. With Show more closed, installed app sections follow
-  // Leo's four; with it open they still follow Sources. Saved positions always win.
-  defaults.splice(defaults.indexOf("sources") + 1, 0, ...apps.filter(isAppId));
+  if (order.length > 0 && !order.includes(MORE_LINE)) {
+    const above: SessionInfoSectionId[] = [];
+    const below: SessionInfoSectionId[] = [];
+    for (let i = 0; i < order.length; i += 1) {
+      const id = order[i]!;
+      if (MORE_SET.has(id)) below.push(id);
+      else above.push(id);
+    }
+    above.push(MORE_LINE);
+    for (let i = 0; i < below.length; i += 1) above.push(below[i]!);
+    order = above;
+  }
+  let defaults: readonly SessionInfoSectionId[] = DEFAULT_ORDER;
+  if (apps.length > 0) {
+    let validApps: SessionInfoSectionId[] | undefined;
+    for (let i = 0; i < apps.length; i += 1) {
+      const app = apps[i]!;
+      if (isAppId(app)) (validApps ??= []).push(app);
+    }
+    if (validApps) {
+      // Keep the built-in order unchanged. With Show more closed, installed app sections follow
+      // Leo's four; with it open they still follow Sources. Saved positions always win.
+      const merged = DEFAULT_ORDER.slice();
+      merged.splice(SOURCES_INSERT_AT, 0, ...validApps);
+      defaults = merged;
+    }
+  }
   const filled = fill(order, defaults);
   // An order saved before Environment was pinned may have moved it: it heads the list again.
-  return filled[0] === PINNED_TOP ? filled : [PINNED_TOP, ...filled.filter((id) => id !== PINNED_TOP)];
+  if (filled[0] === PINNED_TOP) return filled;
+  const out: SessionInfoSectionId[] = [PINNED_TOP];
+  for (let i = 0; i < filled.length; i += 1) {
+    const id = filled[i]!;
+    if (id !== PINNED_TOP) out.push(id);
+  }
+  return out;
 }
 
 export function useSectionOrder(apps: readonly SessionInfoSectionId[] = []): SessionInfoSectionId[] {
@@ -219,8 +292,12 @@ export function moveTo(
   id: SessionInfoSectionId,
   to: number,
 ): SessionInfoSectionId[] {
-  if (!movable(id)) return [...shown];
-  const next = shown.filter((other) => other !== id);
+  if (!movable(id)) return shown.slice();
+  const next: SessionInfoSectionId[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const other = shown[i]!;
+    if (other !== id) next.push(other);
+  }
   // Nothing drops above the pinned head.
   const floor = next[0] === PINNED_TOP ? 1 : 0;
   next.splice(Math.max(floor, Math.min(to, next.length)), 0, id);
@@ -229,8 +306,14 @@ export function moveTo(
 
 /// The full order from the order of the shown sections: the hidden ones keep their slots.
 export function mergeShown(full: readonly SessionInfoSectionId[], shown: readonly SessionInfoSectionId[]) {
-  const queue = [...shown];
-  return full.map((id) => (shown.includes(id) ? (queue.shift() ?? id) : id));
+  const shownSet = new Set(shown);
+  const out: SessionInfoSectionId[] = [];
+  let q = 0;
+  for (let i = 0; i < full.length; i += 1) {
+    const id = full[i]!;
+    out.push(shownSet.has(id) ? (q < shown.length ? shown[q++]! : id) : id);
+  }
+  return out;
 }
 
 /// Saves the order from the order of the shown sections: the hidden ones keep their slots.

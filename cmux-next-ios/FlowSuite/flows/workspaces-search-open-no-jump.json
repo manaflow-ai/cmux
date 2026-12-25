@@ -1,0 +1,14 @@
+{
+  "id": "workspaces-search-open-no-jump",
+  "title": "Opening and closing the Workspaces list's search moves the rows only with the field: on iOS 27 the list is never drawn up under the bar and the status bar while the bar slides away and the keyboard rises, and with the keyboard up the list's last rows stay reachable above it",
+  "source": ["regression:workspaces-search-open-no-jump"],
+  "kit": [],
+  "ui": ["WorkspacesSearchOpenShiftUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PullDownSearch.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/SearchDrawerLedger.swift",
+    "cmux-next-ios/UITests/WorkspacesSearchOpenShiftUITests.swift"
+  ]
+}

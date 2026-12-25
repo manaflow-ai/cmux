@@ -200,7 +200,7 @@ pub struct Scene {
     rng: Rng,
     font: Font,
     /// Terminal grid (rows of characters) for the text scenes.
-    grid: Vec<Vec<u8>>,
+    grid: std::collections::VecDeque<Vec<u8>>,
     cursor: (usize, usize),
     frame: u64,
     /// The desktop under the dragged window, drawn once.
@@ -247,15 +247,15 @@ impl Scene {
         let cols = self.width / CELL_W;
         match self.kind {
             SceneKind::Scroll => {
-                self.grid.remove(0);
+                self.grid.pop_front();
                 let line = text_line(&mut self.rng, cols);
-                self.grid.push(line);
+                self.grid.push_back(line);
             }
             SceneKind::Typing => {
                 let row = self.grid.len() - 1;
                 if self.grid[row].len() >= cols.min(72) || self.rng.below(40) == 0 {
-                    self.grid.remove(0);
-                    self.grid.push(Vec::new());
+                    self.grid.pop_front();
+                    self.grid.push_back(Vec::new());
                 } else {
                     let ch =
                         if self.rng.below(6) == 0 { b' ' } else { 33 + self.rng.below(94) as u8 };
@@ -416,23 +416,5 @@ impl Scene {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scenes_change_and_repeat() {
-        for kind in SceneKind::ALL {
-            let mut a = Scene::new(kind, 640, 360, 7);
-            let mut b = Scene::new(kind, 640, 360, 7);
-            let first = a.picture().clone();
-            // The page scene holds each page for PAGE_FRAMES frames; the others move every frame.
-            let steps = if kind == SceneKind::Page { PAGE_FRAMES } else { 1 };
-            for _ in 0..steps {
-                a.advance();
-                b.advance();
-            }
-            assert_eq!(a.picture(), b.picture(), "{} is deterministic", kind.name());
-            assert_ne!(&first, a.picture(), "{} changes within {steps} frames", kind.name());
-        }
-    }
-}
+#[path = "scene_tests.rs"]
+mod tests;

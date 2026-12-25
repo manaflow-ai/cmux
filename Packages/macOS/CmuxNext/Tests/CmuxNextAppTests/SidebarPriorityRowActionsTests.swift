@@ -4,8 +4,11 @@ import CmuxNextAgentActivity
 import CmuxNextFocus
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
+import CmuxNextBridge
+import CmuxNextDesign
 import CmuxNextPalette
 import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -14,6 +17,7 @@ import Testing
 /// palette run them through the registry on the row's chat (`agent-chat:<session id>`), and each
 /// writes the same mark the hover button wrote before it was an action; the archive is Archive Chat.
 @MainActor
+@Suite(.closesItsWindows)
 struct SidebarPriorityRowActionsTests {
     enum Row: String, CaseIterable, Sendable {
         case markRead, togglePin, snooze, archive
@@ -69,10 +73,12 @@ struct SidebarPriorityRowActionsTests {
             }
             let (requests, sink) = AsyncStream.makeStream(of: String.self)
             self.requests = requests
-            chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store]) { socket, id in
+            chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store],
+                                       // Its own archived list: the app's shared one would hide "done" from every test after an archive.
+                                       archivedChats: AgentTurnStateStore.ArchivedChats(), archive: { socket, id in
                 sink.yield("\(socket) \(id)")
                 if refuseArchive { throw ArchiveRefused() }
-            }
+            }, unarchive: { socket, id in sink.yield("unarchive \(socket) \(id)") })
             guard bind else { return }
             let actions = SidebarPriorityRowActions(chats: chats)
             actions.bind(into: registry)
@@ -131,7 +137,9 @@ struct SidebarPriorityRowActionsTests {
         let fixture = Fixture()
         let menu = fixture.registry.makeContextMenu(for: .priorityRow, target: SidebarPriorityRowActions.target("done"))
         let rows = Self.leafItems(menu).compactMap { item in ActionRegistry.menuRun(of: item).map { (item, $0) } }
-        #expect(rows.map(\.1.id) == Row.allCases.map(\.actionID))
+        // The Priority actions in their order, between the chat's folder rows (Open in Editor, Copy Path).
+        #expect(rows.map(\.1.id) == ["agentPane.openCwdInEditor", Row.markRead.actionID, Row.togglePin.actionID, Row.snooze.actionID,
+                                     "agentPane.copyCwdPath", Row.archive.actionID])
         #expect(rows.allSatisfy { $0.1.target == ActionTargetRef(kind: .agentChat, id: "done") })
         // The row names its chat, so its menu asks nothing: no row ends in "…" as the palette's do.
         #expect(rows.allSatisfy { !$0.0.title.hasSuffix("…") }, "\(rows.map(\.0.title))")
@@ -243,6 +251,50 @@ struct SidebarPriorityRowActionsTests {
         while fixture.marks.archived.contains("done"), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!fixture.marks.archived.contains("done"), "a refused archive kept the chat hidden here only")
         #expect(fixture.chats.entry("done") != nil, "the refused chat's row did not come back")
+    }
+
+    /// Toasts v2 (`CmuxToastCenter.v2`, Leo: "closing a tab or workspace, or archiving a session, shows a one-line toast
+    /// with an inline Undo"): a row's archive shows "Archived “title”" with Undo, which shows the row again and unarchives
+    /// the chat in its acpmux (`_acpmux/archive {archived: false}`). Off (the default) the archive offers nothing.
+    @Test func toastsV2ArchiveOffersUndoThatUnarchivesAndOffOffersNothing() async throws {
+        let fixture = Fixture(bind: false)
+        let center = CmuxToastCenter()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        window.isReleasedWhenClosed = false
+        let actions = SidebarPriorityRowActions(chats: fixture.chats, toastWindow: { window }, toasts: center)
+        actions.bind(into: fixture.registry)
+        actions.bindArchive(into: fixture.registry) { _ in Issue.record("a Priority row's archive ran the focused chat's") }
+        let run = ActionInvocation(target: SidebarPriorityRowActions.target("done"))
+        var requests = fixture.requests.makeAsyncIterator()
+
+        let archivedOff = fixture.registry.perform(Row.archive.actionID, invocation: run)
+        #expect(archivedOff)
+        let offRequest = await requests.next()
+        #expect(offRequest == "\(Self.socket) done")
+        let offToasts = center.toasts(in: window)
+        #expect(offToasts.isEmpty, "v2 off offered an Undo")
+        // Restore, as the Archived fold does: the archive also listed the chat there.
+        #expect(fixture.chats.restore("done"))
+        let restored = await requests.next()
+        #expect(restored == "unarchive \(Self.socket) done")
+        #expect(fixture.chats.entry("done")?.title == "Chat done")
+
+        center.v2 = true
+        let archivedOn = fixture.registry.perform(Row.archive.actionID, invocation: run)
+        #expect(archivedOn)
+        let onRequest = await requests.next()
+        #expect(onRequest == "\(Self.socket) done")
+        #expect(fixture.chats.entry("done") == nil, "the archived row stayed")
+        let toast = try #require(center.toasts(in: window).first)
+        #expect(toast.id == AgentPriorityChats.archivedToastID)
+        #expect(toast.message == SidebarSectionStrings.archivedChat("Chat done"))
+
+        let undone = center.runUndo(in: window)
+        #expect(undone)
+        #expect(fixture.chats.entry("done") != nil, "Undo did not show the row again")
+        let unarchive = await requests.next()
+        #expect(unarchive == "unarchive \(Self.socket) done")
     }
 
     @Test func aChatNoAcpmuxListsChangesNothing() {

@@ -45,6 +45,11 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     public struct Changelog: Codable, Equatable, Sendable {
         public var from: String
         public var to: String
+
+        public init(from: String, to: String) {
+            self.from = from
+            self.to = to
+        }
     }
 
     /// Shown at most.
@@ -74,6 +79,9 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     /// whole list (2026-10-20). Nil in a record saved before this field existed.
     public var rest: [Item]?
     public var changelog: Changelog
+    /// "What's in this build": the PRs merged after the installed build through this one, by
+    /// area (the popover's disclosure). Nil when the feed lists none or before they load.
+    public var pullRequests: BuildPullRequests?
 
     /// Picks the first source with at least one item: the notes' What's New
     /// document, their highlights, their summary, then the appcast lines.
@@ -159,16 +167,18 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     /// it was, and a day shown as a time would read as the evening before west of UTC; an
     /// appcast time of exactly 00:00:00 only falls back to its day.
     static func instant(_ date: Date) -> String? {
-        let formatter = ISO8601DateFormatter()
-        let text = formatter.string(from: date)
+        let text = date.formatted(.iso8601)
         return text.hasSuffix("T00:00:00Z") ? nil : text
     }
 
+    private static let makeDayFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"; return f
+    }
+
     static func day(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyy-MM-dd"
+        let dict = Thread.current.threadDictionary, key = "cmux.UpdateHighlights.day"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeDayFormatter(); dict[key] = f; return f }()
         return formatter.string(from: date)
     }
 }

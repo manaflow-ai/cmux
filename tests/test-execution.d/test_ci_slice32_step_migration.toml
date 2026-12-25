@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice32_step_migration.py"
+lane = "manual"
+reason = "Verifies YAML-Exodus Slice 32 ci/steps.d step registrations and pure-tree metadata."

@@ -149,3 +149,45 @@ test("workflow summaries retain a failed agent's provider error", () => {
     doing: "Reading source",
   });
 });
+
+test("WorkflowTranscript pulls and replays a non-workflow Antigravity subagent transcript without runId", async () => {
+  const { WorkflowTranscript } = await import("./workflowTranscript");
+  const seen: unknown[] = [];
+  let changes = 0;
+  const reader = new WorkflowTranscript(
+    { sessionId: "chat-agy-1", agentId: "conv-child-42" },
+    async (req) => {
+      seen.push(req);
+      return {
+        start: 0,
+        end: 2,
+        lines: 2,
+        truncated: false,
+        updates: [
+          { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Audit the wiring" } },
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "step-1-0",
+            name: "run_command",
+            title: "Git status",
+            kind: "execute",
+            status: "completed",
+            rawInput: { CommandLine: "git status", command: "git status" },
+          },
+          { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Found 2 bugs." } },
+        ],
+      };
+    },
+    () => {
+      changes += 1;
+    },
+    "call_agy_42",
+  );
+  await reader.refresh();
+  expect(seen).toEqual([{ sessionId: "chat-agy-1", agentId: "conv-child-42" }]);
+  expect(changes).toBeGreaterThan(0);
+  expect(reader.rows.map((r) => r.kind)).toEqual(["user", "activity", "assistant"]);
+  expect(reader.rows[0]?.text).toBe("Audit the wiring");
+  expect(reader.rows[1]?.items?.[0]?.tool?.command).toBe("git status");
+  expect(reader.rows[2]?.text).toBe("Found 2 bugs.");
+});

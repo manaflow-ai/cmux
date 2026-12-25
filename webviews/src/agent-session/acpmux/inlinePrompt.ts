@@ -31,6 +31,9 @@ type DisplayPart = {
   size?: number;
   pageCount?: number;
   companionOf?: number;
+  /// A video's picture size (its host read), kept so its sent tile has its box after a reload.
+  width?: number;
+  height?: number;
   source?: AttachmentSource;
 };
 export function inlinePrompt(input: string, attachments: ComposerAttachment[]) {
@@ -59,11 +62,17 @@ export function inlinePrompt(input: string, attachments: ComposerAttachment[]) {
       ...placed,
       name: a.name,
       ...(a.mimeType ? { mimeType: a.mimeType } : {}),
-      size: a.size,
+      ...knownSize(a),
       ...(a.pageCount ? { pageCount: a.pageCount } : {}),
+      ...(a.video ? { width: a.video.width, height: a.video.height } : {}),
       ...(a.source ? { source: a.source } : {}),
     });
-    if (a.kind === "image")
+    if (a.kind === "image") {
+      const src = a.data ? `data:${a.mimeType};base64,${a.data}` : undefined;
+      // Its size from its bytes (the header the composer's tile read), so the sent row is laid out
+      // and drawn at its final shape from the send, never a square that reshapes once it decodes
+      // (Leo, 2026-11-07: "know beforehand the size we're going to go for").
+      const shape = src ? knownImageSize(src) : undefined;
       parts.push({
         kind: "image",
         id: a.id,
@@ -72,22 +81,23 @@ export function inlinePrompt(input: string, attachments: ComposerAttachment[]) {
         mimeType: a.mimeType,
         name: a.name,
         ...placed,
-        ...(a.data ? { src: `data:${a.mimeType};base64,${a.data}` } : {}),
+        ...(src ? { src } : {}),
+        ...(shape ? { width: shape.width, height: shape.height } : {}),
         ...(a.source ? { source: a.source } : {}),
       });
-    else {
+    } else {
       const first = blocks[0];
       parts.push({
         kind,
         attachmentId: a.id,
         name: a.name,
         mimeType: a.mimeType,
-        size: a.size,
+        ...knownSize(a),
         ...placed,
         ...(text ? { text } : {}),
         ...(a.pageCount ? { pageCount: a.pageCount } : {}),
         ...("uri" in first ? { uri: first.uri } : {}),
-        ...(a.video ? { video: a.video } : {}),
+        ...(a.video ? { video: a.video, width: a.video.width, height: a.video.height } : {}),
         ...(a.source ? { source: a.source } : {}),
       } as PromptContentPart);
     }
@@ -106,6 +116,13 @@ export function inlinePrompt(input: string, attachments: ComposerAttachment[]) {
   }
   return { parts, display };
 }
+/// `{size}` when the chip knows its file's size: a link chip (a dropped file's, an image past the
+/// budget gone as its original's link, promptBudget.ts `originalLink`) has neither a type nor a
+/// size, and its 0 is no size, so the sent bubble never names it "0 byte" (Leo, 2026-11-22: "WHAT
+/// is this situation man with these attachments!?"). stripFileDisplay keeps the same rule.
+function knownSize(a: Pick<ComposerAttachment, "mimeType" | "size">): { size?: number } {
+  return a.mimeType || a.size > 0 ? { size: a.size } : {};
+}
 export function normalizePromptContentPart(value: unknown): PromptContentPart | undefined {
   if (!value || typeof value !== "object") return undefined;
   const raw = value as Record<string, unknown>;
@@ -119,6 +136,9 @@ export function normalizePromptContentPart(value: unknown): PromptContentPart | 
     return {
       kind,
       id: raw.id,
+      ...(typeof raw.attachmentId === "string" && raw.attachmentId.length > 0
+        ? { attachmentId: raw.attachmentId }
+        : {}),
       mimeType: raw.mimeType,
       ...(typeof raw.name === "string" ? { name: raw.name } : {}),
       ...(raw.persisted === false ? { persisted: false } : {}),
@@ -139,8 +159,12 @@ export function normalizePromptContentPart(value: unknown): PromptContentPart | 
     ...(typeof raw.uri === "string" ? { uri: raw.uri } : {}),
     ...(typeof raw.text === "string" ? { text: raw.text } : {}),
     ...(typeof raw.mimeType === "string" ? { mimeType: raw.mimeType } : {}),
-    ...(typeof raw.size === "number" ? { size: raw.size } : {}),
+    // A recorded 0 with no type is a link chip's unknown size (`knownSize`), never "0 byte".
+    ...(typeof raw.size === "number" && (raw.size > 0 || (typeof raw.mimeType === "string" && raw.mimeType))
+      ? { size: raw.size }
+      : {}),
     ...(typeof raw.pageCount === "number" ? { pageCount: raw.pageCount } : {}),
+    ...(positiveInteger(raw.width) && positiveInteger(raw.height) ? { width: raw.width, height: raw.height } : {}),
     ...(Number.isSafeInteger(raw.companionOf) && Number(raw.companionOf) >= 0
       ? { companionOf: Number(raw.companionOf) }
       : {}),
@@ -148,6 +172,8 @@ export function normalizePromptContentPart(value: unknown): PromptContentPart | 
     ...sourceField(raw.source),
   } as PromptContentPart;
 }
+
+const positiveInteger = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 
 /// `{source}` when acpmux kept a valid one with the part, else nothing.
 function sourceField(value: unknown) {
@@ -391,6 +417,21 @@ export async function restoreInline(
     attachments.push(attachment);
     input += inlineToken(id);
   }
+  // An image recorded only in the legacy `images` shape beside inline-recorded parts (UserBubble
+  // draws it as a loose image) goes back too, read back by id: Retry never drops it.
+  for (const image of row.images ?? []) {
+    if (row.inlineParts?.some((part) => part.kind === "image" && part.id === image.id)) continue;
+    const data = await read(image.id);
+    if (!data) throw new Error(translate("attachment.unavailable", { name: image.name ?? image.id }));
+    attachments.push({
+      id: `sent-${image.id}`,
+      kind: "image",
+      name: image.name ?? "image",
+      ...data,
+      size: Math.floor((data.data.length * 3) / 4),
+      ...(image.source ? { source: image.source } : {}),
+    });
+  }
   for (const [index, chip] of attachments.entries()) {
     const frames = chip.kind === "link" && !chip.video ? saved.get(chip) : undefined;
     const video = frames && videoFromFrames(frames.note, frames.frames);
@@ -413,70 +454,128 @@ export function stripFileDisplay(
   attachments: readonly ComposerAttachment[],
 ): DisplayPart[] {
   const originals = new Map<string, ComposerAttachment[]>();
-  for (const image of attachments) {
-    if (image.kind !== "image") continue;
-    for (const block of attachmentBlocks(image)) {
-      if (block.type !== "resource_link") continue;
-      originals.set(block.uri, [...(originals.get(block.uri) ?? []), image]);
+  const links = new Map<string, ComposerAttachment>();
+  const imagesByData = new Map<string | undefined, ComposerAttachment[]>();
+  const docsByData = new Map<string | undefined, ComposerAttachment[]>();
+  const audiosByData = new Map<string | undefined, ComposerAttachment[]>();
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind === "image") {
+      const dataList = imagesByData.get(attachment.data);
+      if (dataList) dataList.push(attachment);
+      else imagesByData.set(attachment.data, [attachment]);
+      const aBlocks = attachmentBlocks(attachment);
+      for (let j = 0; j < aBlocks.length; j += 1) {
+        const block = aBlocks[j]!;
+        if (block.type !== "resource_link") continue;
+        const list = originals.get(block.uri);
+        if (list) list.push(attachment);
+        else originals.set(block.uri, [attachment]);
+      }
+    } else if (attachment.kind === "link") {
+      const aBlocks = attachmentBlocks(attachment);
+      for (let j = 0; j < aBlocks.length; j += 1) {
+        const block = aBlocks[j]!;
+        if (block.type === "resource_link") links.set(block.uri, attachment);
+      }
+    } else if (attachment.kind === "document") {
+      const list = docsByData.get(attachment.data);
+      if (list) list.push(attachment);
+      else docsByData.set(attachment.data, [attachment]);
+    } else if (attachment.kind === "audio") {
+      const list = audiosByData.get(attachment.data);
+      if (list) list.push(attachment);
+      else audiosByData.set(attachment.data, [attachment]);
     }
   }
-  const links = new Map(
-    attachments.flatMap((file) =>
-      file.kind === "link"
-        ? attachmentBlocks(file).flatMap((block) =>
-            block.type === "resource_link" ? [[block.uri, file] as const] : [],
-          )
-        : [],
-    ),
-  );
   // Each image block is its own attachment's, taken in order, so byte-identical images keep
   // their own sources (or none).
   // A document's and an audio file's likewise.
-  const images = attachments.filter((image) => image.kind === "image");
   const taken = new Set<ComposerAttachment>();
-  return blocks.flatMap((block, blockIndex): DisplayPart[] => {
+  const out: DisplayPart[] = [];
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+    const block = blocks[blockIndex]!;
     if (block.type === "image") {
-      const image = images.find(
-        (one) =>
-          !taken.has(one) && one.data === block.data && one.name === block.name && one.mimeType === block.mimeType,
-      );
-      if (image) taken.add(image);
-      return image?.source ? [{ kind: "image", blockIndex, source: image.source }] : [];
+      const candidates = imagesByData.get(block.data);
+      let image: ComposerAttachment | undefined;
+      if (candidates) {
+        for (let j = 0; j < candidates.length; j += 1) {
+          const one = candidates[j]!;
+          if (!taken.has(one) && one.name === block.name && one.mimeType === block.mimeType) {
+            image = one;
+            break;
+          }
+        }
+      }
+      if (image) {
+        taken.add(image);
+        if (image.source) out.push({ kind: "image", blockIndex, source: image.source });
+      }
+      continue;
     }
     if (block.type === "document" || block.type === "audio") {
-      const file = attachments.find((one) => !taken.has(one) && one.kind === block.type && one.data === block.data);
-      if (file) taken.add(file);
-      return file?.source ? [{ kind: block.type, blockIndex, source: file.source }] : [];
+      const candidates = (block.type === "document" ? docsByData : audiosByData).get(block.data);
+      let file: ComposerAttachment | undefined;
+      if (candidates) {
+        for (let j = 0; j < candidates.length; j += 1) {
+          const one = candidates[j]!;
+          if (!taken.has(one)) {
+            file = one;
+            break;
+          }
+        }
+      }
+      if (file) {
+        taken.add(file);
+        if (file.source) out.push({ kind: block.type, blockIndex, source: file.source });
+      }
+      continue;
     }
+    if (block.type !== "resource_link") continue;
     const previous = blocks[blockIndex - 1];
-    if (
-      block.type === "resource_link" &&
-      previous?.type === "image" &&
-      originals
-        .get(block.uri)
-        ?.some(
-          (image) =>
-            image.data === previous.data && image.name === previous.name && image.mimeType === previous.mimeType,
-        )
-    )
-      return [{ kind: "file", blockIndex, name: block.name, companionOf: blockIndex - 1 }];
-    const file = block.type === "resource_link" ? links.get(block.uri) : undefined;
-    // A video keeps its own display; it carries only its source.
-    if (file?.mimeType.startsWith("video/"))
-      return file.source ? [{ kind: "file", blockIndex, source: file.source }] : [];
-    return file
-      ? [
-          {
-            kind: "file",
-            blockIndex,
-            name: file.name,
-            ...(file.mimeType ? { mimeType: file.mimeType } : {}),
-            ...(file.mimeType || file.size > 0 ? { size: file.size } : {}),
-            ...(file.source ? { source: file.source } : {}),
-          },
-        ]
-      : [];
-  });
+    if (previous?.type === "image") {
+      const origList = originals.get(block.uri);
+      if (origList) {
+        let matched = false;
+        for (let j = 0; j < origList.length; j += 1) {
+          const image = origList[j]!;
+          if (image.data === previous.data && image.name === previous.name && image.mimeType === previous.mimeType) {
+            matched = true;
+            break;
+          }
+        }
+        if (matched) {
+          out.push({ kind: "file", blockIndex, name: block.name, companionOf: blockIndex - 1 });
+          continue;
+        }
+      }
+    }
+    const file = links.get(block.uri);
+    if (!file) continue;
+    // A video keeps its own display; it carries only its source and its picture's size, so its
+    // sent tile has its box after a reload (conversation/sentVideos.ts).
+    if (file.mimeType.startsWith("video/")) {
+      if (file.source || file.video) {
+        out.push({
+          kind: "file",
+          blockIndex,
+          ...(file.video ? { width: file.video.width, height: file.video.height } : {}),
+          ...(file.source ? { source: file.source } : {}),
+        });
+      }
+      continue;
+    }
+    out.push({
+      kind: "file",
+      blockIndex,
+      name: file.name,
+      ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+      ...(file.mimeType || file.size > 0 ? { size: file.size } : {}),
+      ...(file.video ? { width: file.video.width, height: file.video.height } : {}),
+      ...(file.source ? { source: file.source } : {}),
+    });
+  }
+  return out;
 }
 function isImagePart(part: PromptContentPart): part is Extract<PromptContentPart, { kind: "image" }> {
   return part.kind === "image";

@@ -12,6 +12,9 @@ use std::os::fd::{AsRawFd, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
+/// The most one local read parses at once.
+const LOCAL_READ_BYTES: usize = 64 * 1024;
+
 pub(super) struct LocalOutput {
     #[cfg(unix)]
     pub(super) descriptor: Option<OwnedFd>,
@@ -31,7 +34,6 @@ pub(super) struct LocalOutput {
 pub(super) struct ParsedOutput {
     generation: u64,
     title_update: Option<String>,
-    scroll_changed: Option<(u64, bool)>,
     terminal_notifications: Vec<crate::terminal_metadata::TerminalNotification>,
     finished_commands: Vec<crate::shell_history::FinishedCommand>,
 }
@@ -81,14 +83,20 @@ impl LocalOutput {
         if journal_target.is_some() && journal_update.is_none() {
             return Ok(0);
         }
-        let mut buf = [0u8; 64 * 1024];
+        // On the heap for this read only, never on the reader's stack: a
+        // 64 KiB stack array stays resident in every reader thread once
+        // zeroed, so 1,000 idle terminals kept 64 MB of it (CMUX-571).
+        let mut buf = vec![0u8; LOCAL_READ_BYTES];
         let n = read(&mut buf)?;
         let read = buf.get(..n).unwrap_or(&buf);
+        #[cfg(unix)]
+        let is_replay = self.parsed_sink.as_ref().is_some_and(|sink| sink.in_flight_replay());
+        #[cfg(not(unix))]
+        let is_replay = false;
         let output = self.kitty_media.rewrite_borrowed(read, &mut self.kitty_scratch);
         if output.is_empty() {
             return Ok(n);
         }
-        let mut scroll_changed = None;
         let mut title_update = None;
         let terminal_notifications;
         let finished_commands;
@@ -106,14 +114,43 @@ impl LocalOutput {
             let cursor_activity =
                 term.cursor_activity().expect("valid local terminals expose cursor activity");
             // One walk of the chunk reads its metadata and rewrites its titles.
+            #[cfg(unix)]
+            if let Some(handed) =
+                self.parsed_sink.as_ref().and_then(|sink| sink.take_handed_shell_state())
+            {
+                // Before this chunk: a mark in it is the shell's own, newer state.
+                pty.terminal_metadata
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .restore_handed_shell_state(handed);
+            }
             let (rewritten, notifications) =
                 pty.observe_terminal_output_rewriting_titles(self.shell_marks.titles_mut(), output);
-            terminal_notifications = notifications;
+            terminal_notifications = if is_replay { Vec::new() } else { notifications };
+            let responses_before = is_replay.then(|| {
+                self.pending_responses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .len()
+            });
+            let bells_before = is_replay.then(|| self.pending_bells.count());
             let normalized = crate::prompt_mode_reset::write_rewritten_output(
                 &mut term,
                 rewritten,
                 &mut self.shell_marks,
             );
+            // Historical replay (a reopen seed, a holder prologue, or ring
+            // output produced before reattach) must not inject stale query
+            // replies (e.g. DA1 `\x1b[?62;22c`) or bells into the live PTY.
+            if let Some(before) = responses_before {
+                self.pending_responses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .truncate(before);
+            }
+            if let Some(before) = bells_before {
+                self.pending_bells.restore(before);
+            }
             #[cfg(unix)]
             if let Some(sink) = self.parsed_sink.as_ref() {
                 sink.confirm_parsed();
@@ -146,7 +183,6 @@ impl LocalOutput {
             }
             pty.record_terminal_directory(&term);
             if before != after {
-                scroll_changed = Some(after);
                 broadcast_render_scroll_locked(pty, after);
             }
             // Keep the terminal lock scoped to parser and observer work. A
@@ -172,7 +208,6 @@ impl LocalOutput {
         self.pending.push(ParsedOutput {
             generation,
             title_update,
-            scroll_changed,
             terminal_notifications,
             finished_commands,
         });
@@ -224,15 +259,14 @@ impl LocalOutput {
         result
     }
 
-    /// Queue the event-bus `scroll-changed` of a viewport move a resize made
-    /// under this parser, for the reader to publish after the output events
-    /// already queued, and wake the reader. The resize sent it to render taps.
+    /// Wake the reader to request a frame after a resize under this parser.
+    /// The resize already recorded the scroll transition under the terminal
+    /// lock; the next publisher flushes it independently of queued metadata.
     #[cfg(unix)]
-    pub(super) fn queue_scroll_changed(&mut self, generation: u64, position: (u64, bool)) {
+    pub(super) fn queue_scroll_changed(&mut self, generation: u64) {
         self.pending.push(ParsedOutput {
             generation,
             title_update: None,
-            scroll_changed: Some(position),
             terminal_notifications: Vec::new(),
             finished_commands: Vec::new(),
         });
@@ -267,22 +301,14 @@ impl OutputPublisher {
     pub(super) fn publish(&self, surface: &Arc<Surface>, events: Vec<ParsedOutput>) {
         let Some(pty) = surface.as_pty() else { return };
         let mux = &pty.mux;
-        for ParsedOutput {
-            generation,
-            title_update,
-            scroll_changed,
-            terminal_notifications,
-            finished_commands,
-        } in events
+        for ParsedOutput { generation, title_update, terminal_notifications, finished_commands } in
+            events
         {
+            surface.apply_program_resume_reports();
             // Durable publications commit on the mux's terminal publisher: the
             // next output must not wait for the registry (#35413).
             surface.queue_pending_publications();
             pty.stream_progress.notify();
-            // Published by the frame producer, once per frame (FrameRequests).
-            if let Some((offset, at_bottom)) = scroll_changed {
-                pty.frame_requests.defer_scroll(offset, at_bottom);
-            }
             pty.request_frame_from_reader(generation);
             // Mux events take `Mux::state`; publish them only after
             // the terminal lock is released (see PtyTerminalRuntime).

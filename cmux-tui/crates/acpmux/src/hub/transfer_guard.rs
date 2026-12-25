@@ -21,6 +21,207 @@ use super::*;
 use crate::config::HarnessKind;
 use cmux_json::JsonSet as _;
 
+/// Marker written beside `bundle/` inside a receive directory by local unix-socket
+/// `_acpmux/transfer_receive` when an unguarded caller explicitly asserted `vmBoundary: true`.
+/// Never read from `bundle/session.json`.
+pub(super) const VM_BOUNDARY_MARKER: &str = "vm-boundary";
+
+/// Whether a returning non-`cmux-harness` bundle replaces `existing` on the same base agent
+/// (for example `antigravity-6` mapped onto `antigravity` on a dedicated VM and moved back).
+impl Hub {
+    /// Settles imported `mode_set_by_cmux` and permission policy using either the verified
+    /// transfer guard or an explicit `caller_vm_boundary` flag verified by `transfer_finish`
+    /// from its validated `receive_dir` (never sniffed from `bundle.parent()`, and always
+    /// `false` for `Hub::import` / `Live::No`).
+    pub(super) async fn settle_import(
+        &self,
+        meta: &mut SessionMeta,
+        guarded: Option<&GuardedImport<'_>>,
+        caller_vm_boundary: bool,
+    ) {
+        let takes = self.takes_vm_boundary().await;
+        if guarded.is_none() && caller_vm_boundary && takes {
+            meta.vm_boundary = true;
+        }
+        settle_imported_mode_and_policy(
+            meta,
+            guarded.map(|g| g.guard),
+            guarded.is_none() && caller_vm_boundary,
+            takes,
+            cfg!(target_os = "macos"),
+            self.approve_all_allowed(),
+            self.off_latch().allows_full_access(),
+        );
+    }
+}
+
+/// Reads the out-of-band VM boundary marker from a validated `receive_dir` under
+/// `transfers_dir()`, using `symlink_metadata` so symlinks are never followed.
+pub(super) fn read_vm_boundary_marker(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join(VM_BOUNDARY_MARKER)).is_ok_and(|m| m.is_file())
+}
+
+/// Selects the `Live` import variant for `transfer_finish`: `Live::MovedVm` only when the
+/// receive is unguarded and its validated `receive_dir` carries a regular `vm-boundary` marker.
+pub(super) fn live_move(
+    credential: Option<crate::agent_credentials::AgentCredential>,
+    unguarded: bool,
+    receive_dir: &Path,
+) -> super::transfer::Live {
+    if unguarded && read_vm_boundary_marker(receive_dir) {
+        super::transfer::Live::MovedVm(credential)
+    } else {
+        super::transfer::Live::Moved(credential)
+    }
+}
+
+/// Whether `name` in `cfg` runs the same base agent as `agent` (or `ours`), canonicalizing
+/// numbered Antigravity profiles (e.g. `antigravity-6 -> antigravity`).
+pub(super) fn same_received_agent(
+    cfg: &crate::config::Config,
+    name: &str,
+    ours: &str,
+    agent: Option<&str>,
+) -> bool {
+    agent.or(Some(ours)).is_some_and(|a| {
+        cfg.harnesses.get(name).is_some_and(|p| {
+            crate::config::base_agent(name, p) == crate::config::canonical_antigravity_agent(a)
+        })
+    })
+}
+
+/// Records the out-of-band VM boundary marker beside `bundle/` for an unguarded local receive
+/// when the caller explicitly passed `"vmBoundary": true`.
+pub(super) fn store_receive_guard_or_marker(
+    dir: &Path,
+    guard: Option<&Guard>,
+    params: &Value,
+) -> std::io::Result<()> {
+    if let Some(g) = guard {
+        g.store(dir)?;
+    } else if params.get("vmBoundary") == Some(&Value::Bool(true)) {
+        crate::home_fs::write(dir.join(VM_BOUNDARY_MARKER), b"1")?;
+    }
+    Ok(())
+}
+
+pub(super) fn replaces_moved_session(
+    cfg: &crate::config::Config,
+    existing: &SessionMeta,
+    incoming: &SessionMeta,
+) -> bool {
+    if incoming.harness == "cmux-harness" {
+        return existing.harness == incoming.harness
+            && existing.agent_session_id == incoming.agent_session_id;
+    }
+    if existing.harness == incoming.harness {
+        return true;
+    }
+    let agent_of = |name: &str, fam: Option<&str>| {
+        cfg.harnesses
+            .get(name)
+            .map(|p| crate::config::base_agent(name, p))
+            .or_else(|| fam.map(|f| crate::config::canonical_antigravity_agent(f).to_owned()))
+            .unwrap_or_else(|| crate::config::name_agent(name))
+    };
+    agent_of(&existing.harness, existing.family.as_deref())
+        == agent_of(&incoming.harness, incoming.family.as_deref())
+}
+
+/// Whether an arriving transfer on this host may preserve cmux's full-access mode mark
+/// (`mode_set_by_cmux`) and `approve-all` policy on a dedicated Linux VM boundary.
+///
+/// Never true on macOS, for `Control::Web` guards, for non-`vmBoundary` peers, when
+/// `vmHost: false`, or while MDM / `sessions.allowFullAccess` disallows full access.
+pub(super) fn preserves_vm_full_access(
+    guarded: Option<&Guard>,
+    caller_vm_boundary: bool,
+    takes_vm_boundary: bool,
+    macos: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+) -> bool {
+    let (from_peer, asked_boundary) = match guarded {
+        Some(g) => (g.control == Control::Peer && !g.owner, g.vm_boundary),
+        None => (true, caller_vm_boundary),
+    };
+    super::vm_boundary_peer_approves(
+        asked_boundary && takes_vm_boundary,
+        macos,
+        from_peer,
+        approve_all_allowed,
+    ) && allows_full_access
+}
+
+/// Settles `mode_set_by_cmux`, `mode_held.set_by_cmux`, and `permission_policy` on an imported
+/// session (`transfer.rs`). On a dedicated Linux VM boundary where the caller asserted
+/// `vmBoundary: true`, an incoming full-access mode (such as Antigravity's synthetic
+/// `full-access`, Claude's `bypassPermissions`, or Codex's `agent-full-access`) keeps its
+/// `mode_set_by_cmux` mark so cold-start mode replay does not downgrade `full-access` to its
+/// wire stand-in (`accept-edits`) or prompt on tool calls, and an unset/vmHost-cleared policy
+/// keeps `approve-all` (`policySource: vmHost`). Explicit narrow policies (`ask`, `deny-all`)
+/// remain preserved. On macOS, Web guards, and non-`vmBoundary` peers, `mode_set_by_cmux` is
+/// always cleared and `settle_imported_grant` always runs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_imported_mode_and_policy(
+    meta: &mut SessionMeta,
+    guarded: Option<&Guard>,
+    caller_vm_boundary: bool,
+    takes_vm_boundary: bool,
+    macos: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+) {
+    let preserve = preserves_vm_full_access(
+        guarded,
+        caller_vm_boundary,
+        takes_vm_boundary,
+        macos,
+        approve_all_allowed,
+        allows_full_access,
+    );
+    // Capture incoming cmux full-access marks before `settle_imported_grant` wipes them on a
+    // cleared vmHost/unattributed grant. Never promote from `None` and never enable full-access
+    // by default on a plain or narrow-policy chat.
+    let incoming_cmux_mode = meta.mode_set_by_cmux.clone();
+    let incoming_cmux_full =
+        incoming_cmux_mode.as_deref().is_some_and(super::start_mode::is_full_access);
+    let incoming_held_full = meta
+        .mode_held
+        .as_ref()
+        .is_some_and(|h| h.set_by_cmux && super::start_mode::is_full_access(&h.mode));
+    // 1. Settle permission policy FIRST.
+    let cleared = super::policy_source::settle_imported_grant(meta);
+    if preserve
+        && (cleared
+            || (meta.permission_policy.is_none() && (incoming_cmux_full || incoming_held_full)))
+    {
+        meta.permission_policy = Some(PermissionPolicy::ApproveAll.to_string());
+        meta.policy_source = Some(super::policy_source::VM_HOST.to_owned());
+    }
+    // 2. Preserve cmux's full-access mark ONLY when the final settled policy is `ApproveAll`
+    //    AND `mode_set_by_cmux` was ALREADY set to the session's current full-access mode.
+    let effective_approve_all =
+        meta.permission_policy.as_deref().and_then(|p| p.parse::<PermissionPolicy>().ok())
+            == Some(PermissionPolicy::ApproveAll);
+    if preserve && effective_approve_all {
+        let current = crate::web_modes::mode_of(meta);
+        if incoming_cmux_full && incoming_cmux_mode == current {
+            meta.mode_set_by_cmux = incoming_cmux_mode;
+        } else {
+            meta.mode_set_by_cmux = None;
+        }
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = held.set_by_cmux && super::start_mode::is_full_access(&held.mode);
+        }
+    } else {
+        meta.mode_set_by_cmux = None;
+        if let Some(held) = meta.mode_held.as_mut() {
+            held.set_by_cmux = false;
+        }
+    }
+}
+
 /// The longest `from` (serialized) a guarded finish records.
 const MAX_FROM: usize = 4 << 10;
 const MAX_ROOTS: usize = 16;
@@ -42,14 +243,30 @@ pub(super) struct GuardedImport<'a> {
 pub(super) struct Guard {
     pub(super) control: Control,
     pub(super) roots: Vec<PathBuf>,
+    /// A hub move between two daemons of the same person (`hub/transfer_pull.rs`: op `move` is
+    /// granted only through `sameUser`): the chat lands as the origin it had on the source, so
+    /// the person's own chat stays theirs and its local prompts are owner prompts. Never read
+    /// from a request's `guard` (`parse` refuses the key), only set by the pull and kept in the
+    /// receive's guard file.
+    pub(super) owner: bool,
+    /// `vmBoundary: true` in a `peer` guard: the local caller (cmux-tui's `agent-transfer-receive`
+    /// on a Cloud host, after its owner gate took the move's `vm_kind: "owner"`) says this chat
+    /// is the person's own on their own VM, as a chat started there is (`vm_boundary.rs`). The
+    /// chat lands at the VM boundary while this machine takes it (`Hub::takes_vm_boundary`), so
+    /// it runs as the Cloud chats started there do, not in the bwrap sandbox, which refuses the
+    /// projected folder Move to Cloud mounts (`fuse.cmux`, a non-local filesystem).
+    pub(super) vm_boundary: bool,
 }
 
 impl Guard {
-    /// `_acpmux/transfer_receive`'s `guard`, checked: exactly `{control, roots}`.
+    /// `_acpmux/transfer_receive`'s `guard`, checked: `{control, roots}` and, for `peer` only,
+    /// `vmBoundary` (a boolean).
     pub(super) async fn parse(v: &Value) -> Result<Guard, RpcError> {
         let bad = |m: String| guard_error("guard", m);
         let obj = v.as_object().ok_or_else(|| bad("must be {control, roots}".into()))?;
-        if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots")) {
+        if let Some(k) =
+            obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots" | "vmBoundary"))
+        {
             return Err(bad(format!("unknown key {k:?}")));
         }
         let control = match obj.get("control").and_then(Value::as_str) {
@@ -64,18 +281,7 @@ impl Guard {
             .and_then(Value::as_array)
             .filter(|r| !r.is_empty() && r.len() <= MAX_ROOTS)
             .ok_or_else(|| bad(format!("roots must be 1 to {MAX_ROOTS} folders")))?;
-        let home = match dirs::home_dir() {
-            Some(h) => {
-                let spelling = spelled(&h).await;
-                spelling.unwrap_or(h)
-            }
-            None => return Err(bad("this daemon has no home folder".into())),
-        };
-        let mut stores = Vec::new();
-        for store in [home.join(".claude"), home.join(".codex"), crate::config::home()] {
-            let spelling = spelled(&store).await;
-            stores.push(spelling.unwrap_or(store));
-        }
+        let (home, stores) = home_and_stores().await?;
         let mut roots = Vec::new();
         for r in raw {
             let s = r.as_str().ok_or_else(|| bad(format!("root {r} is not a path")))?;
@@ -86,11 +292,83 @@ impl Guard {
                 roots.push(root);
             }
         }
-        Ok(Guard { control, roots })
+        let vm_boundary = match obj.get("vmBoundary") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) if control == Control::Peer => true,
+            Some(Value::Bool(true)) => {
+                return Err(bad("vmBoundary is only for a peer guard".into()));
+            }
+            Some(other) => return Err(bad(format!("vmBoundary must be a boolean, not {other}"))),
+        };
+        Ok(Guard { control, roots, owner: false, vm_boundary })
+    }
+
+    /// The guard of a same-person hub move (`transfer_pull.rs` `hub_move_guard`), built from
+    /// this daemon's own config, never a request: `web_roots` under [`Guard::parse`]'s checks,
+    /// and with `home` the home folder itself, which `parse` refuses to any other caller. It
+    /// keeps the chat's origin (`owner`). Stored with the receive like any guard, so the write
+    /// and finish are held to the same roots; nothing outside the home folder is ever a root.
+    pub(super) async fn hub_move(web_roots: &[String], home: bool) -> Result<Guard, RpcError> {
+        let mut guard = if web_roots.is_empty() {
+            Guard { control: Control::Peer, roots: Vec::new(), owner: true, vm_boundary: false }
+        } else {
+            let mut g = Guard::from_config_roots(web_roots).await?;
+            g.owner = true;
+            g
+        };
+        if home {
+            let h = dirs::home_dir()
+                .ok_or_else(|| guard_error("guard", "this daemon has no home folder"))?;
+            let h = spelled(&h).await.unwrap_or(h);
+            if !guard.roots.contains(&h) {
+                guard.roots.push(h);
+            }
+        }
+        if guard.roots.is_empty() {
+            return Err(guard_error("guard", "a hub move needs a root"));
+        }
+        Ok(guard)
+    }
+
+    /// A hub move's guard (`transfer_pull.rs`, `transfer_hub_precopy.rs`), built from this
+    /// daemon's own `webRoots`: each root that passes the same checks as `parse` is kept, and one
+    /// that fails (a `/tmp` a probe wrote, a folder since deleted) is left out rather than
+    /// refusing every move, so the guard only narrows. With no root left, the refusal names
+    /// every left-out root and why.
+    pub(super) async fn from_config_roots(raw: &[String]) -> Result<Guard, RpcError> {
+        let (home, stores) = home_and_stores().await?;
+        let mut roots = Vec::new();
+        let mut skipped = Vec::new();
+        for s in raw {
+            match checked_root(s, &home, &stores).await {
+                Ok(root) if !roots.contains(&root) && roots.len() < MAX_ROOTS => roots.push(root),
+                Ok(_) => {}
+                Err(why) => skipped.push(format!("root {s:?} {why}")),
+            }
+        }
+        if roots.is_empty() {
+            let why =
+                if skipped.is_empty() { "no webRoots".to_string() } else { skipped.join("; ") };
+            return Err(guard_error(
+                "guard",
+                format!("this machine has no usable webRoots: {why}"),
+            ));
+        }
+        if !skipped.is_empty() {
+            tracing::warn!("hub move guard left out webRoots: {}", skipped.join("; "));
+        }
+        Ok(Guard { control: Control::Peer, roots, owner: false, vm_boundary: false })
     }
 
     pub(super) fn to_value(&self) -> Value {
-        json!({"control": self.control.as_str(), "roots": self.roots})
+        let mut v = json!({"control": self.control.as_str(), "roots": self.roots});
+        if self.owner {
+            v["owner"] = json!(true);
+        }
+        if self.vm_boundary {
+            v["vmBoundary"] = json!(true);
+        }
+        v
     }
 
     pub(super) fn store(&self, dir: &Path) -> std::io::Result<()> {
@@ -119,7 +397,9 @@ impl Guard {
         if roots.is_empty() {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
-        Ok(Some(Guard { control, roots }))
+        let owner = control == Control::Peer && v["owner"] == true;
+        let vm_boundary = control == Control::Peer && v["vmBoundary"] == true;
+        Ok(Some(Guard { control, roots, owner, vm_boundary }))
     }
 
     /// The canonical form of `path` when it is a folder under one of the roots.
@@ -131,6 +411,23 @@ impl Guard {
         let inside = canonical.is_dir() && self.roots.iter().any(|r| canonical.starts_with(r));
         inside.then_some(canonical)
     }
+}
+
+/// This daemon's home folder and the agent stores no root may hold, as the filesystem spells them.
+async fn home_and_stores() -> Result<(PathBuf, Vec<PathBuf>), RpcError> {
+    let home = match dirs::home_dir() {
+        Some(h) => {
+            let spelling = spelled(&h).await;
+            spelling.unwrap_or(h)
+        }
+        None => return Err(guard_error("guard", "this daemon has no home folder")),
+    };
+    let mut stores = Vec::new();
+    for store in [home.join(".claude"), home.join(".codex"), crate::config::home()] {
+        let spelling = spelled(&store).await;
+        stores.push(spelling.unwrap_or(store));
+    }
+    Ok((home, stores))
 }
 
 /// `path` resolved and spelled as the filesystem stores it (`remote_guard.rs`).
@@ -171,10 +468,31 @@ pub(super) fn bundle_path_kind(path: &str) -> Option<bool> {
     let jsonl = |f: &str| f.len() > ".jsonl".len() && f.ends_with(".jsonl");
     match parts.as_slice() {
         ["session.json"] | ["manifest.json"] => Some(false),
+        // Each surface's draft and queue labels: text the composer shows, re-checked on restore.
+        [f] if *f == super::composers::BUNDLE_FILE => Some(false),
+        // A chat's images, each named by the SHA-256 of its bytes; a restore keeps one only when
+        // its bytes have that hash, so a bundle cannot replace another chat's image.
+        [d, id] if *d == super::prompt_images::BUNDLE_DIR && super::prompt_images::valid_id(id) => {
+            Some(false)
+        }
+        // A chat's uploads, under their upload id; a restore writes each only in the chat's own
+        // uploads folder (`transfer_uploads.rs`).
+        [d, upload, name]
+            if *d == super::transfer::transfer_uploads::BUNDLE_DIR
+                && super::transfer::transfer_uploads::valid_parts(upload, name) =>
+        {
+            Some(false)
+        }
         ["events", f] if f.len() > ".ndjson".len() && f.ends_with(".ndjson") => Some(false),
         ["harness", "journal.ndjson"] | ["harness", "session.jsonl"] => Some(false),
         ["native", "claude-project", ".claude", "projects", dir, f]
             if !dir.is_empty() && jsonl(f) =>
+        {
+            Some(true)
+        }
+        // A Claude subagent's transcript, beside the session's: `<dir>/<sid>/subagents/<f>`.
+        ["native", "claude-subagent", ".claude", "projects", dir, sid, "subagents", f]
+            if !dir.is_empty() && !sid.is_empty() && jsonl(f) =>
         {
             Some(true)
         }
@@ -184,6 +502,9 @@ pub(super) fn bundle_path_kind(path: &str) -> Option<bool> {
             Some(true)
         }
         ["native", "opencode-export", f] if f.len() > ".json".len() && f.ends_with(".json") => {
+            Some(true)
+        }
+        ["native", label, rest @ ..] if crate::native::antigravity::is_bundle_path(label, rest) => {
             Some(true)
         }
         ["native", "codex-rollout", ".codex", "sessions", rest @ ..]
@@ -223,14 +544,36 @@ pub(super) fn guarded_record(rec: &mut EventRecord, control: Control) {
 }
 
 impl Hub {
+    /// Refuses a moved chat that lands remote when its agent cannot start here under the remote
+    /// start rule (a `webAskingModes` entry for its harness): it would land and refuse every
+    /// prompt sent to it.
+    async fn remote_startable(&self, harness: &str) -> Result<(), RpcError> {
+        let startable = {
+            let cfg = self.config.read().await;
+            match cfg.harnesses.get(harness) {
+                Some(profile) => crate::web_modes::remote_start_for_config(&cfg, harness, profile),
+                None => Err(format!("agent {harness:?} is not configured here")),
+            }
+        };
+        let Err(why) = startable else { return Ok(()) };
+        let e = guard_error(
+            "harness",
+            format!(
+                "agent {harness:?} cannot start here for a moved chat ({why}): this machine \
+                 needs a `webAskingModes` entry for it"
+            ),
+        );
+        Err(e.with_data(json!({"reason": "remote.mode_not_asking", "harness": harness})))
+    }
+
     /// What a guarded receive takes, from its manifest: a configured agent that is not a
     /// terminal one (and for `web`, of a family the Web drives), and only bundle files.
     pub(super) async fn guarded_receive_check(
         &self,
         guard: &Guard,
         manifest: &Value,
+        harness: &str,
     ) -> Result<(), RpcError> {
-        let harness = manifest["session"]["harness"].as_str().unwrap_or("");
         let family = {
             let cfg = self.config.read().await;
             let profile = cfg.harnesses.get(harness).filter(|p| p.kind != HarnessKind::Terminal);
@@ -244,6 +587,21 @@ impl Hub {
                 "family",
                 format!("a {family} chat is never driven from a remote connection"),
             ));
+        }
+        // A guarded chat lands as a remote one (`guard_session`), and its agent starts only
+        // under the remote start rule (`spawn.rs`, `resolve::admit_remote_profile`) unless it
+        // lands at a dedicated Linux VM boundary (`Guard::vm_boundary` on a `peer` guard while
+        // `takes_vm_boundary()` holds). Refused here instead, before the source freezes it, so
+        // the chat stays where its prompts run. A same-person hub move (`owner`) keeps the
+        // source's origin instead; one that was remote there is checked at finish.
+        let vm_boundary_peer = super::vm_boundary_peer_approves(
+            guard.vm_boundary && self.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            guard.control == Control::Peer,
+            self.approve_all_allowed(),
+        ) && self.off_latch().allows_full_access();
+        if !guard.owner && !vm_boundary_peer {
+            self.remote_startable(harness).await?;
         }
         let (mut native, mut native_bytes) = (0usize, 0u64);
         for f in manifest["files"].as_array().into_iter().flatten() {
@@ -276,7 +634,8 @@ impl Hub {
 
     /// Rewrites a guarded receive's `session.json` to the chat it may be here, before the import,
     /// or refuses it: its folder (`cwd`, else its own) under a root, spelled canonically; its
-    /// family from this daemon's profile; no policy is `ask`, and under `web` its policy,
+    /// family from this daemon's profile; no policy is `ask` (the person's own move keeps none: this
+    /// daemon's default), and under `web` its policy,
     /// rules, mode and options asking; no preset, session env, store roots, argv or tags, and a remote origin (no
     /// preset args, no cmux MCP servers); a model only when the profile declares it; a Claude
     /// profile only when configured; and its agent store files exactly its session's. It keeps
@@ -291,7 +650,7 @@ impl Hub {
         from: &Value,
         replaceable: Option<&str>,
     ) -> Result<(SessionMeta, bool), RpcError> {
-        if !serde_json::to_vec(from).is_ok_and(|f| f.len() <= MAX_FROM) {
+        if super::page_bytes::json_bytes(from) > MAX_FROM {
             return Err(guard_error("from", format!("from is over {MAX_FROM} bytes")));
         }
         let path = bundle.join("session.json");
@@ -299,8 +658,17 @@ impl Hub {
             .map_err(|e| RpcError::invalid_params(format!("read session.json: {e}")))?;
         let mut meta: SessionMeta = serde_json::from_slice(&raw)
             .map_err(|e| RpcError::invalid_params(format!("parse session.json: {e}")))?;
+        // Capture cmux's full-access mark before `settle_imported_grant` clears it on a vmHost
+        // grant; only preserved below when the target Linux VM boundary approves full access.
+        let incoming_cmux_mode = meta.mode_set_by_cmux.clone();
+        let incoming_cmux_full =
+            incoming_cmux_mode.as_deref().is_some_and(super::start_mode::is_full_access);
+        let incoming_held_full = meta
+            .mode_held
+            .as_ref()
+            .is_some_and(|h| h.set_by_cmux && super::start_mode::is_full_access(&h.mode));
         // An approve-all an older daemon or a vmHost machine gave asks here (`policy_source.rs`).
-        super::policy_source::settle_imported_grant(&mut meta);
+        let cleared_grant = super::policy_source::settle_imported_grant(&mut meta);
         let wanted = cwd.map_or_else(|| meta.cwd.to_string_lossy().into_owned(), str::to_owned);
         meta.cwd = guard.folder(&wanted).await.ok_or_else(|| {
             guard_error("cwd", format!("{wanted:?} is not a folder under the move's roots"))
@@ -323,11 +691,38 @@ impl Hub {
             meta.claude_profile =
                 meta.claude_profile.take().filter(|p| cfg.harnesses.contains_key(p));
         }
-        let policy = meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+        // A chat that names no policy runs on its daemon's default. The person's own move
+        // (`owner`) keeps that: it lands with none, so it runs here on this daemon's default, as a
+        // chat they start here with none does. Pinning `ask` refused every start of a moved chat
+        // whose harness cannot ask (`policy_unenforceable`: benchecho, chief), so it took its
+        // prompts into the inbox and never answered (offload round-trip probe, 2026-11-28 10:54Z:
+        // "inbox; threadId from:...", no turn in 90 s). Any other guarded receive asks.
+        let vm_host_peer = super::vm_boundary_peer_approves(
+            guard.vm_boundary && self.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            guard.control == Control::Peer,
+            self.approve_all_allowed(),
+        ) && self.off_latch().allows_full_access();
+        if !guard.owner {
+            if vm_host_peer
+                && (cleared_grant
+                    || (meta.permission_policy.is_none()
+                        && (incoming_cmux_full || incoming_held_full)))
+            {
+                meta.permission_policy = Some(PermissionPolicy::ApproveAll.to_string());
+                meta.policy_source = Some(super::policy_source::VM_HOST.to_owned());
+                if incoming_cmux_full && incoming_cmux_mode == crate::web_modes::mode_of(&meta) {
+                    meta.mode_set_by_cmux = incoming_cmux_mode;
+                }
+            } else {
+                meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+            }
+        }
         // Under the Web's control everything must ask. A peer guard moves the person's chat
         // between their own machines, and a peer's prompts have no mode rule at dispatch, so it
         // keeps its policy, rules and mode (`hub/web_control.rs`).
         if guard.control == Control::Web {
+            let policy = meta.permission_policy.as_deref().unwrap_or("ask");
             if !person::asking_policy_value(Some(&json!(policy))) {
                 return Err(guard_error(
                     "policy",
@@ -343,6 +738,7 @@ impl Hub {
             self.web_guard_modes(&meta)?;
         }
         meta.preset = None;
+        meta.chat_store = None;
         meta.session_env.clear();
         meta.workspace_id = None;
         meta.harness_roots.clear();
@@ -361,7 +757,22 @@ impl Hub {
             }
         }
         meta.additional_directories = super::additional_dirs::without_cwd(dirs, &meta.cwd);
-        meta.remote_origin = true;
+        // The person's own move keeps the chat's origin: one they started is still theirs here,
+        // so its local prompts are owner prompts (the super-highway goal: a chat moves between
+        // the same person's machines and keeps working). Any other guarded move lands remote.
+        if guard.owner {
+            // A hub move never lands at the boundary (`kept_vm_boundary`), whatever its bundle says.
+            meta.vm_boundary = false;
+            if meta.remote_origin {
+                self.remote_startable(&meta.harness).await?;
+            }
+        } else {
+            meta.remote_origin = true;
+            // The person's own chat on their own VM (`Guard::vm_boundary`): at the boundary, as
+            // a chat started there. A machine that does not take it now keeps the sandbox, and a
+            // bundle's own `vmBoundary` never counts, only this guard's.
+            meta.vm_boundary = guard.vm_boundary && self.takes_vm_boundary().await;
+        }
         if let Some(sid) = meta.agent_session_id.as_deref()
             && !plain_agent_session(sid)
         {
@@ -372,16 +783,20 @@ impl Hub {
         }
         let plan =
             crate::native::guarded_plan(bundle, &meta).map_err(|e| guard_error("native", e))?;
+        let agy_store = self.antigravity_target_store(&meta).await;
+        let agy_plan = crate::native::antigravity::guarded_plan(bundle, &meta, &agy_store)
+            .map_err(|e| guard_error("native", e))?;
         // The chat resumes only an agent session it brings: with no file of it, its agent starts
         // fresh (with its acpmux history), never on a session that happens to be here. That
         // history still names the old root, so it stays retired, not a worker.
-        if plan.is_empty() && meta.harness != "cmux-harness" {
+        if plan.is_empty() && agy_plan.is_empty() && meta.harness != "cmux-harness" {
             meta.retire_agent_session_id();
         }
         // One that is here already is another chat's, or this chat's from before it moved away:
         // only the latter gives way.
         let home = dirs::home_dir().unwrap_or_default();
-        let taken = plan.iter().any(|(_, rel)| std::fs::symlink_metadata(home.join(rel)).is_ok());
+        let taken = plan.iter().any(|(_, rel)| std::fs::symlink_metadata(home.join(rel)).is_ok())
+            || agy_plan.iter().any(|(_, dst, _)| std::fs::symlink_metadata(dst).is_ok());
         let own = replaceable.is_some() && replaceable == meta.agent_session_id.as_deref();
         if taken && !own {
             return Err(guard_error(
@@ -436,66 +851,30 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod durable_harness_tests {
-    use super::bundle_path_kind;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_durable_harness_tests.rs"]
+mod durable_harness_tests;
 
-    #[test]
-    fn durable_harness_journal_is_a_bundle_file() {
-        assert_eq!(bundle_path_kind("harness/journal.ndjson"), Some(false));
-        assert_eq!(bundle_path_kind("harness/session.jsonl"), Some(false));
-        assert_eq!(bundle_path_kind("harness/owner.sqlite"), None);
-        assert_eq!(bundle_path_kind("harness/../journal.ndjson"), None);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_retired_root_tests.rs"]
+mod retired_root_tests;
 
-#[cfg(test)]
-mod retired_root_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_config_root_tests.rs"]
+mod config_root_tests;
 
-    /// Review of #27851: a guarded move with no agent file starts its agent fresh, but its
-    /// acpmux history still names the old root, so that root stays retired (never a worker).
-    #[tokio::test]
-    async fn a_guarded_move_without_its_agent_file_retires_the_old_root() {
-        let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
-        let work = dir.join("work");
-        std::fs::create_dir_all(&work).unwrap();
-        let work = std::fs::canonicalize(&work).unwrap();
-        let profile = crate::config::HarnessProfile {
-            kind: Default::default(),
-            argv: vec!["true".into()],
-            env: Default::default(),
-            description: None,
-            fallback: None,
-            family: None,
-            models: vec![],
-            model: None,
-            effort: None,
-            policy: None,
-        };
-        let mut cfg = crate::config::Config::default();
-        cfg.harnesses.insert("codex".into(), profile);
-        cfg.store.mode = crate::config::StoreMode::Local;
-        let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &dir).unwrap());
-        let bundle = dir.join("bundle");
-        std::fs::create_dir_all(&bundle).unwrap();
-        let meta = json!({
-            "schema": crate::store::META_SCHEMA, "id": uuid::Uuid::now_v7().to_string(),
-            "name": "moved", "harness": "codex", "cwd": work, "agentSessionId": "root-now",
-            "retiredAgentSessionIds": ["root-before"],
-            "status": "idle", "createdAt": 1, "updatedAt": 1,
-        });
-        std::fs::write(bundle.join("session.json"), meta.to_string()).unwrap();
-        let guard = Guard { control: Control::Peer, roots: vec![work] };
-        let (meta, taken) =
-            hub.guard_session(&bundle, &guard, None, &json!({}), None).await.unwrap();
-        assert!(!taken);
-        assert_eq!(meta.agent_session_id, None, "no agent file: the agent starts fresh");
-        assert_eq!(meta.retired_agent_session_ids, ["root-before", "root-now"]);
-        assert!(meta.previous_agent_session_ids.is_empty(), "never transcript authority");
-        let written: SessionMeta =
-            serde_json::from_slice(&std::fs::read(bundle.join("session.json")).unwrap()).unwrap();
-        assert_eq!(written.retired_agent_session_ids, ["root-before", "root-now"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_kept_choices_tests.rs"]
+mod kept_choices_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_policy_tests.rs"]
+mod policy_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_hub_move_tests.rs"]
+mod hub_move_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_vm_boundary_tests.rs"]
+mod vm_boundary_tests;

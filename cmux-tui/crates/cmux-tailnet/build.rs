@@ -5,7 +5,12 @@
 //!   it must be built from the pinned commit with `patches/` applied).
 //! - `LIBTAILSCALE_SRC`: a libtailscale checkout, copied into `OUT_DIR`,
 //!   patched, and built with `go build -buildmode=c-archive`.
-//! - otherwise the pinned upstream commit is fetched into `OUT_DIR`, patched and built.
+//! - otherwise the pinned upstream commit, fetched once into a shared cache
+//!   (`LIBTAILSCALE_CACHE`, else `$CARGO_HOME`, else `~/.cargo`, under
+//!   `cmux-libtailscale/<pin>`; retried 3 times), is copied into `OUT_DIR`,
+//!   patched and built. Each target and each clean build reuses that one fetch:
+//!   a fetch per fresh `OUT_DIR` made a universal build reach GitHub twice and a
+//!   proxy timeout failed it (hq run 45866961331, 2026-11-26).
 //!
 //! The pin is the only place the Tailscale version is chosen; bump it on
 //! purpose, never float it. `patches/*.patch` are applied in name order.
@@ -20,7 +25,9 @@ const REPO: &str = "https://github.com/tailscale/libtailscale";
 const PINNED: &str = "d1dc45d039edb7759ecbee6ba2aea0c4bca884b8";
 
 fn main() {
-    if std::env::var("CARGO_CFG_UNIX").is_err() {
+    if std::env::var_os("CARGO_FEATURE_NODE").is_none() || std::env::var("CARGO_CFG_UNIX").is_err()
+    {
+        println!("cargo:rerun-if-changed=build.rs");
         return;
     }
     println!("cargo:rerun-if-env-changed=LIBTAILSCALE_A");
@@ -62,13 +69,80 @@ fn fetch_pinned(out: &Path, key: &str) -> PathBuf {
         return source;
     }
     let _ = std::fs::remove_dir_all(&source);
-    run(Command::new("git").args(["init", "-q"]).arg(&source));
-    run(Command::new("git")
-        .arg("-C")
-        .arg(&source)
-        .args(["fetch", "-q", "--depth", "1", REPO, PINNED]));
-    run(Command::new("git").arg("-C").arg(&source).args(["checkout", "-q", "FETCH_HEAD"]));
+    let pristine = pristine_source(out);
+    run(Command::new("cp").arg("-R").arg(&pristine).arg(&source));
     source
+}
+
+/// Where the unpatched pinned checkout is kept across targets and clean builds.
+fn cache_root(out: &Path) -> PathBuf {
+    let home = tracked_env("LIBTAILSCALE_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            tracked_env("CARGO_HOME").map(|home| PathBuf::from(home).join("cmux-libtailscale"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".cargo/cmux-libtailscale"))
+        });
+    match home {
+        Some(root) if std::fs::create_dir_all(&root).is_ok() => root,
+        _ => out.to_path_buf(),
+    }
+}
+
+/// The pinned commit, fetched once and never patched in place. A build script
+/// fetches into its own temporary folder and renames it in, so concurrent
+/// build scripts (one per target) never see a half-made checkout.
+fn pristine_source(out: &Path) -> PathBuf {
+    const DONE: &str = ".cmux-pristine";
+    let root = cache_root(out);
+    let cached = root.join(PINNED);
+    if cached.join(DONE).is_file() {
+        return cached;
+    }
+    let tmp = root.join(format!(".{}-{}.tmp", &PINNED[..12], std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    run(Command::new("git").args(["init", "-q"]).arg(&tmp));
+    fetch_with_retry(&tmp);
+    run(Command::new("git").arg("-C").arg(&tmp).args(["checkout", "-q", "FETCH_HEAD"]));
+    write_if_changed(&tmp.join(DONE), PINNED.as_bytes(), "pristine marker");
+    if std::fs::rename(&tmp, &cached).is_err() {
+        // Another build script renamed its fetch in first: use that one.
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(
+            cached.join(DONE).is_file(),
+            "libtailscale cache {} is not a finished fetch",
+            cached.display()
+        );
+    }
+    cached
+}
+
+/// A shallow fetch of the pin, 3 tries with backoff: one proxy timeout must not
+/// fail a build. The panic names the URL and git's own words.
+fn fetch_with_retry(source: &Path) {
+    let mut last = String::new();
+    for attempt in 1..=3u64 {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(source)
+            .args(["fetch", "-q", "--depth", "1", REPO, PINNED])
+            .output()
+            .unwrap_or_else(|error| panic!("git fetch {REPO} {PINNED}: {error}"));
+        if output.status.success() {
+            return;
+        }
+        last = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        println!("cargo:warning=libtailscale fetch {attempt}/3 from {REPO} failed: {last}");
+        if attempt < 3 {
+            std::thread::sleep(std::time::Duration::from_secs(5 * attempt));
+        }
+    }
+    panic!(
+        "could not fetch libtailscale {PINNED} from {REPO} after 3 tries: {last}; \
+         set LIBTAILSCALE_SRC to a checkout or LIBTAILSCALE_A to a prebuilt archive"
+    );
 }
 
 fn copy_source(from: &Path, out: &Path) -> PathBuf {
@@ -116,19 +190,41 @@ fn patch(source: &Path, key: &str) {
             .args(["apply", "--whitespace=nowarn"])
             .arg(&patch));
     }
-    std::fs::write(marker, key).expect("patch marker");
+    write_if_changed(&marker, key.as_bytes(), "patch marker");
 }
 
 fn build(source: &Path, out: &Path) -> PathBuf {
     let archive = out.join("libtailscale.a");
     let mut go = Command::new(std::env::var("GO").unwrap_or_else(|_| "go".into()));
+    // -buildvcs=false: the copied source carries the cache's .git, so Go runs
+    // `git status` there to stamp VCS info, and a git that refuses the folder
+    // fails the whole build ("error obtaining VCS status: exit status 128",
+    // cmux run 45914140431, aarch64-apple-darwin, 2026-11-27: that window's
+    // tree never published). The stamp is not wanted in a -trimpath archive.
     go.current_dir(source)
         .env("CGO_ENABLED", "1")
-        .args(["build", "-trimpath", "-buildmode=c-archive", "-o"])
+        .args(["build", "-trimpath", "-buildvcs=false", "-buildmode=c-archive", "-o"])
         .arg(&archive);
     configure_target(&mut go);
+    // 3 tries with backoff, as for the source fetch: `go build` downloads the
+    // toolchain go.mod names and its modules, and one proxy timeout there
+    // ("go: download go1.27.1: ... net/http: TLS handshake timeout", fleet
+    // steps 14c3913c095508d758234c73 and 2b76b3b28b10c2d920a528be, 2026-11-29)
+    // failed a 25 minute app build. What Go already downloaded or compiled is
+    // cached, so a retry of a real compile error costs seconds.
+    for attempt in 1..=2u64 {
+        match go.status() {
+            Ok(status) if status.success() => return archive,
+            Ok(status) => {
+                println!("cargo:warning=libtailscale go build {attempt}/3 failed: {status}");
+                std::thread::sleep(std::time::Duration::from_secs(5 * attempt));
+            }
+            // Not started (Go missing): the third try below reports it.
+            Err(_) => break,
+        }
+    }
     match go.status() {
-        Ok(status) => assert!(status.success(), "{go:?} failed: {status}"),
+        Ok(status) => assert!(status.success(), "{go:?} failed after 3 tries: {status}"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => panic!(
             "cmux-tailnet needs Go {} to build libtailscale, and `{}` was not found: \
              install it (CI: actions/setup-go with crates/cmux-tailnet/go-version), \
@@ -187,6 +283,15 @@ fn configure_target(go: &mut Command) {
 fn tracked_env(key: &str) -> Option<String> {
     println!("cargo:rerun-if-env-changed={key}");
     std::env::var(key).ok().filter(|value| !value.is_empty())
+}
+
+/// Writes `content` to `path` only when the file is missing or its bytes differ,
+/// keeping mtimes stable across reruns.
+fn write_if_changed(path: &Path, content: &[u8], context: &str) {
+    if std::fs::read(path).is_ok_and(|old| old == content) {
+        return;
+    }
+    std::fs::write(path, content).expect(context);
 }
 
 fn run(command: &mut Command) {

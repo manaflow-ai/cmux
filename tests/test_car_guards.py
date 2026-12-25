@@ -10,11 +10,17 @@ repository, so no real test, build or network runs.
 """
 from __future__ import annotations
 
+import ast
+from concurrent.futures import ProcessPoolExecutor
+import io
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -39,6 +45,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def write(root: Path, files: dict[str, str]) -> None:
     for name, text in files.items():
         path = root / name
@@ -50,12 +65,34 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def ci_helpers(seeds: tuple[str, ...]) -> list[str]:
+    """SEEDS and every scripts/ci module they import, at any depth (top-level or inside a function)."""
+    found: list[str] = []
+    todo = list(seeds)
+    while todo:
+        name = todo.pop()
+        path = ROOT / "scripts/ci" / name
+        if name in found or not path.is_file():
+            continue
+        found.append(name)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                todo += [f"{alias.name.split('.')[0]}.py" for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                todo.append(f"{node.module.split('.')[0]}.py")
+    return sorted(found)
+
+
 def repo(tmp: str, files: dict[str, str]) -> Path:
     root = Path(tmp) / "repo"
     root.mkdir()
-    # The helpers the map imports, from this checkout.
-    for helper in ("select_package_tests.py", "focused_tests.py", "car_guards.py", "cmux_next_route.py",
-                   "ci_process_tree.py", "gh_expressions.py", "nightly-next-car-guard.sh", "car-guard-python.sh"):
+    # The tools under test, the scripts/ci modules they import (followed, so a new import is never missing here:
+    # cmux_next_route.py's cmux_next_rust_inputs was, and every car test went red), and their data.
+    for helper in ci_helpers(("select_package_tests.py", "focused_tests.py", "car_guards.py", "cmux_next_route.py",
+                              "cargo_affected.py", "ci_process_tree.py", "gh_expressions.py")) + [
+            "nightly-next-car-guard.sh", "car-guard-python.sh",
+            # The crate-graph map cmux_next_route.py routes the daemon tier from (#45464).
+            "affected-jobs.json"]:
         write(root, {f"scripts/ci/{helper}": (ROOT / "scripts/ci" / helper).read_text(encoding="utf-8")})
     write(root, files)
     git(root, "init", "-q")
@@ -65,10 +102,11 @@ def repo(tmp: str, files: dict[str, str]) -> Path:
 
 
 def plan(root: Path, *files: str, env: dict | None = None) -> dict:
-    out = subprocess.run([sys.executable, "-I", str(root / "scripts/ci/focused_tests.py"), "--root", str(root),
-                          "--files", *files], check=True, capture_output=True, text=True,
-                         env={**os.environ, **(env or {})}).stdout
-    return json.loads(out)
+    proc = subprocess.run([sys.executable, "-I", str(root / "scripts/ci/focused_tests.py"), "--root", str(root),
+                           "--files", *files], capture_output=True, text=True, env={**os.environ, **(env or {})})
+    # The map's own error, not a bare CalledProcessError (cmux-next checks, Companion workflows, 2026-12-14).
+    assert proc.returncode == 0, f"focused_tests.py exited {proc.returncode}:\n{proc.stderr[-4000:]}"
+    return json.loads(proc.stdout)
 
 
 SWIFT_TREE = {
@@ -171,9 +209,28 @@ class FocusedTestMap(unittest.TestCase):
             self.assertEqual([n["manifest"] for n in got["native"]], ["Native/OptChat/chief/Cargo.toml"])
             self.assertEqual(got["unmapped"], ["elsewhere/mystery.bin"], "a file no rule maps is reported")
 
+    def test_a_file_outside_cmux_tui_that_a_crate_reads_goes_to_cargo_affected(self):
+        # #50462 (BackdropShader.swift) and looks under examples/looks/ landed cmux-config reds:
+        # its tests read them through CARGO_MANIFEST_DIR paths, and the car ran no cargo.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = repo(tmp, {
+                "cmux-tui/crates/cfg/Cargo.toml": "[package]\nname = \"cfg\"\n",
+                "cmux-tui/crates/cfg/src/lib.rs": (
+                    'const S: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Sources/Shader.swift");\n'
+                    'fn repo() -> PathBuf {\n    // affected-reads: examples\n'
+                    '    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")\n}\n'),
+                "Sources/Shader.swift": "",
+                "examples/looks/a/themes/a.json": "{}",
+                "elsewhere/mystery.bin": "",
+            })
+            got = plan(root, "Sources/Shader.swift", "examples/looks/a/themes/a.json", "elsewhere/mystery.bin")
+            self.assertEqual(got["cargo"], {"changed": True,
+                                            "files": ["Sources/Shader.swift", "examples/looks/a/themes/a.json"]})
+            self.assertEqual(got["unmapped"], ["elsewhere/mystery.bin"],
+                             "a root reference with affected-reads selects only the paths it lists")
+
     def test_cmux_next_follows_the_committed_target_graph(self):
         """The car guards and the PR's swift test tier select the same CmuxNext targets."""
-        sys.path.insert(0, str(ROOT / "scripts/ci"))
         import cmux_next_route
         import focused_tests
 
@@ -229,6 +286,8 @@ class CarGuards(unittest.TestCase):
                                    "--where", "linux", "--base", base, "--head", "HEAD", "--car", "pr-1",
                                    "--receipt", str(receipt)], capture_output=True, text=True, timeout=120)
             self.assertEqual(git(root, "worktree", "list").count("\n"), 0, "the base worktree is removed")
+            # car_guards.py's own error when it wrote no receipt, not a bare FileNotFoundError.
+            self.assertTrue(receipt.exists(), f"no receipt; exit {proc.returncode}:\n{proc.stderr[-4000:]}")
             return proc.returncode, json.loads(receipt.read_text())
 
     @staticmethod
@@ -408,7 +467,6 @@ class Deferred(unittest.TestCase):
             got = plan(root, "Packages/macOS/App/Package.swift")
             self.assertEqual(got["swift"], [])
             self.assertIn("every test target", got["swift_deferred"])
-        sys.path.insert(0, str(ROOT / "scripts/ci"))
         import focused_tests
         got = focused_tests.plan(ROOT, ["Packages/macOS/CmuxNext/Package.swift"])
         self.assertEqual([s for s in got["swift"] if s["package"] == "Packages/macOS/CmuxNext"], [])
@@ -477,9 +535,20 @@ class TrainAdapter(unittest.TestCase):
         self.assertEqual(self.guard({"id": "pr-4", "commits": ["0" * 40]}).returncode, 2)
 
 
+_CAR_WORKFLOW_CACHE: dict | None = None
+
+
+def _load_car_workflow() -> dict:
+    global _CAR_WORKFLOW_CACHE
+    if _CAR_WORKFLOW_CACHE is None:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        _CAR_WORKFLOW_CACHE = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=loader)
+    return _CAR_WORKFLOW_CACHE
+
+
 class CarGuardsWorkflow(unittest.TestCase):
     def workflow(self) -> dict:
-        return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        return _load_car_workflow()
 
     def test_the_train_calls_it_per_car(self):
         on = self.workflow().get("on", self.workflow().get(True))
@@ -492,15 +561,16 @@ class CarGuardsWorkflow(unittest.TestCase):
 
     def test_it_runs_on_ci_runners_only_and_holds_no_secret(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(workflow_jobs.secret_names(text), set())
-        for name, job in self.workflow()["jobs"].items():
+        here = self.workflow()
+        self.assertEqual(workflow_jobs.secret_names(here), set())
+        for name, job in here["jobs"].items():
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.secret_names(job), set())
                 cells = workflow_jobs.runs_on_cells(job)
                 self.assertIsNotNone(cells, f"{name}: runs-on has a matrix value nothing resolves")
                 self.assertTrue(cells, f"{name}: no runs-on")
                 for runs_on in cells:
-                    self.assertRegex(runs_on, r"blacksmith-|ubuntu-|macos-26")
+                    self.assertRegex(runs_on, r"blacksmith-|ubuntu-|macos-26|\bcmux-(?:linux|mac)\b")
                     self.assertNotRegex(runs_on.lower(), r"self-hosted|glaeda|cosmic|air-blue")
         mac_steps = self.workflow()["jobs"]["mac"]["steps"]
         restore = next(s for s in mac_steps if "cache-restore" in str(s.get("uses", "")))
@@ -590,7 +660,8 @@ class EntryTimeouts(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.marker = Path(self.tmp.name) / "slow-once"
         for patcher in (mock.patch.dict(car_guards.TIMEOUT, {"guard": 1, "python": 1}),
-                        mock.patch.object(car_guards, "RETRY_TIMEOUT", {"guard": 2, "python": 2}, create=True)):
+                        mock.patch.object(car_guards, "RETRY_TIMEOUT", {"guard": 2, "python": 2}, create=True),
+                        mock.patch.object(car_guards, "_deadline_at", None)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -598,7 +669,7 @@ class EntryTimeouts(unittest.TestCase):
         return (f"from pathlib import Path\nimport time\nmarker = Path({str(self.marker)!r})\n"
                 "if not marker.exists():\n    marker.write_text('x')\n    time.sleep(30)\n")
 
-    def judge(self, base: dict[str, str], car: dict[str, str], kinds: set[str], python=()) -> dict:
+    def judge(self, base: dict[str, str], car: dict[str, str], kinds: set[str], python=(), deadline=None) -> dict:
         """The verdict for a car that writes CAR over a tree of BASE, running only KINDS."""
         root = repo(self.tmp.name, {"scripts/cmux-next/check-no-godfiles.sh": "exit 0\n", **base})
         base_sha = git(root, "rev-parse", "HEAD")
@@ -608,7 +679,7 @@ class EntryTimeouts(unittest.TestCase):
         head = git(root, "rev-parse", "HEAD")
         the_plan = {"files": sorted(car), "web": [], "native": [], "cargo": {"changed": False}, "swift": [],
                     "unmapped": [], "python": [{"path": path, "lane": "linux-guard", "why": "changed"} for path in python]}
-        return car_guards.run(root, base_sha, head, "linux", the_plan, {}, kinds=kinds)
+        return car_guards.run(root, base_sha, head, "linux", the_plan, {}, kinds=kinds, deadline=deadline)
 
     @staticmethod
     def status(verdict: dict, name: str) -> str:
@@ -643,19 +714,294 @@ class EntryTimeouts(unittest.TestCase):
         result = car_guards.run_one(Path(self.tmp.name), entry)
         self.assertEqual(result["status"], "retry")
         pid = int(pid_file.read_text())
-        try:
-            os.kill(pid, 0)
-            state = Path(f"/proc/{pid}/stat").read_text().split()[2] if Path(f"/proc/{pid}/stat").exists() else "?"
-            alive = state != "Z"
-        except ProcessLookupError:
-            alive = False
+        alive = not process_gone.died(pid)
         if alive:
             os.kill(pid, 9)  # the sleeper this test started
         self.assertFalse(alive, "the timed-out guard's child is still running")
+
+    def test_a_test_slow_at_the_base_gets_the_same_retry_there(self):
+        """Run 45372757083: a test red at both ends timed out at the base, where the head's had its alone retry, and
+        read as the car's. The base run gets the same retry."""
+        failing = "import sys\nsys.exit(1)\n"
+        verdict = self.judge({"tests/test_slow.py": self.slow_once() + failing},
+                             {"tests/test_slow.py": "# the car's edit\n" + failing}, {"python"},
+                             python=["tests/test_slow.py"])
+        self.assertTrue(self.marker.exists(), "the base's first run timed out")
+        self.assertEqual((verdict["status"], self.status(verdict, "python:tests/test_slow.py")), ("pass", "base-red"))
+
+    def test_a_test_that_only_times_out_at_the_base_is_still_the_cars(self):
+        verdict = self.judge({"tests/test_slow.py": self.SLOW},
+                             {"tests/test_slow.py": "import sys\nsys.exit(1)\n"}, {"python"},
+                             python=["tests/test_slow.py"])
+        self.assertEqual((verdict["status"], self.status(verdict, "python:tests/test_slow.py")), ("fail", "fail"))
+
+    def test_a_slow_car_ends_by_its_deadline_naming_what_it_did_not_run(self):
+        """Run 46068974948: cars pr-62654 and pr-58290 hit the train's 1800 s bound and were killed with no verdict.
+        Every entry takes at most the time the car has left; one that cannot start is `unrun`, the car's guard errs
+        (a train warning naming it), and the run ends near its deadline, not at the entries' own limits."""
+        tests = ["tests/test_slow_a.py", "tests/test_slow_b.py"]
+        with mock.patch.dict(car_guards.TIMEOUT, {"python": 100}), \
+                mock.patch.object(car_guards, "RETRY_TIMEOUT", {"guard": 100, "python": 100}, create=True), \
+                mock.patch.object(car_guards, "MIN_SLICE", 0.5):
+            start = time.monotonic()
+            verdict = self.judge({}, {path: self.SLOW for path in tests}, {"python"}, python=tests, deadline=3)
+            took = time.monotonic() - start
+        self.assertLess(took, 15, "the run outlived its deadline")
+        self.assertEqual(verdict["status"], "error")
+        self.assertEqual({self.status(verdict, f"python:{path}") for path in tests}, {"unrun"})
+        self.assertIn("deadline", next(r["tail"] for r in verdict["results"] if r["status"] == "unrun"))
+
+    def test_no_deadline_leaves_the_entry_limits_alone(self):
+        verdict = self.judge({self.PREPUSH: self.slow_once()}, {"README.md": "car\n"}, {"guard"}, deadline=0)
+        self.assertEqual((verdict["status"], self.status(verdict, "guard:prepush")), ("pass", "pass"))
 
     def test_a_real_failure_of_an_untouched_guard_still_fails(self):
         verdict = self.judge({self.PREPUSH: "import sys\nsys.exit(1)\n"}, {"README.md": "car\n"}, {"guard"})
         self.assertEqual((verdict["status"], self.status(verdict, "guard:prepush")), ("fail", "fail"))
 
+
+class LargeFileShards(unittest.TestCase):
+    """A large planned python file runs as SHARDS commands, its TestCase classes split across them by test count
+    (`python3 FILE ClassA ClassB`), and keeps one verdict: it passes only when every shard passes, and a shard that
+    failed or timed out is named with its classes. Small files run whole, as before."""
+
+    @staticmethod
+    def suite(**classes: str) -> str:
+        """A unittest file with one class per keyword: 'pass', 'fail' or 'slow' (two tests each)."""
+        body = {"pass": "        pass\n", "fail": "        self.fail('red')\n", "slow": "        time.sleep(30)\n"}
+        text = "import time\nimport unittest\n\n"
+        for name, how in classes.items():
+            text += f"class {name}(unittest.TestCase):\n"
+            for n in range(2):
+                text += f"    def test_{n}(self):\n" + body[how]
+            text += "\n"
+        return text + 'if __name__ == "__main__":\n    unittest.main()\n'
+
+    judge = EntryTimeouts.judge
+
+    def setUp(self):
+        EntryTimeouts.setUp(self)  # its timeouts, patched down to seconds; not its cases
+        for patcher in (mock.patch.object(car_guards, "SHARD_MIN_TESTS", 4), mock.patch.object(car_guards, "SHARDS", 2)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def result(self, verdict: dict, name: str) -> dict:
+        return next(r for r in verdict["results"] if r["name"] == name)
+
+    def test_the_classes_and_their_tests_are_read_from_the_file(self):
+        source = (
+            "import unittest\nclass Mixin:\n    def test_m(self): pass\n"
+            "class A(Mixin, unittest.TestCase):\n    def test_a(self): pass\n"
+            "class B(A):\n    def test_b(self): pass\n"
+            "class Helper:\n    pass\n"
+            "class Empty(unittest.TestCase):\n    def setUp(self): pass\n"
+            'if __name__ == "__main__":\n    unittest.main()\n')
+        self.assertEqual(car_guards.test_classes(source), {"A": 2, "B": 3})
+        self.assertIsNone(car_guards.test_classes(source.replace("unittest.main()", "run()")),
+                          "a file with its own main may not take class names")
+        self.assertIsNone(car_guards.test_classes(source.replace("class B(A):", "class B(Imported):")),
+                          "a class with a base from elsewhere cannot be counted")
+        self.assertIsNone(car_guards.test_classes(source + "def make():\n    class C(unittest.TestCase):\n        pass\n"))
+        self.assertIsNone(car_guards.test_classes(source + "def load_tests(*a):\n    pass\n"))
+
+    def test_a_large_file_splits_by_class_across_the_slots_and_a_small_one_stays_whole(self):
+        root = Path(self.tmp.name)
+        write(root, {"tests/test_big.py": self.suite(A="pass", B="pass", C="pass"),
+                     "tests/test_small.py": self.suite(A="pass")})
+        shards = car_guards.python_entries(root, "tests/test_big.py")
+        self.assertEqual([(e["name"], e["classes"], e["cmd"][1:]) for e in shards],
+                         [("python:tests/test_big.py#1/2", ["A", "C"], ["tests/test_big.py", "A", "C"]),
+                          ("python:tests/test_big.py#2/2", ["B"], ["tests/test_big.py", "B"])])
+        self.assertEqual({e["file"] for e in shards}, {"python:tests/test_big.py"})
+        (small,) = car_guards.python_entries(root, "tests/test_small.py")
+        self.assertEqual((small["name"], small["cmd"][1:]), ("python:tests/test_small.py", ["tests/test_small.py"]))
+        (serial,) = car_guards.python_entries(root, "tests/test_big.py", serial=True)
+        self.assertNotIn("file", serial, "a serial test runs alone and whole")
+
+    def test_a_sharded_file_passes_as_one_result_when_every_shard_passes(self):
+        verdict = self.judge({}, {"tests/test_big.py": self.suite(A="pass", B="pass")}, {"python"},
+                             python=["tests/test_big.py"])
+        self.assertEqual([r["name"] for r in verdict["results"]], ["python:tests/test_big.py"])
+        result = self.result(verdict, "python:tests/test_big.py")
+        self.assertEqual((verdict["status"], result["status"]), ("pass", "pass"))
+        self.assertEqual(sorted(s["name"] for s in result["shards"]),
+                         ["python:tests/test_big.py#1/2", "python:tests/test_big.py#2/2"])
+
+    def test_one_failing_shard_fails_the_file_naming_its_classes(self):
+        verdict = self.judge({}, {"tests/test_big.py": self.suite(A="pass", B="fail")}, {"python"},
+                             python=["tests/test_big.py"])
+        result = self.result(verdict, "python:tests/test_big.py")
+        self.assertEqual((verdict["status"], result["status"]), ("fail", "fail"))
+        self.assertIn("fail, classes: B", result["tail"])
+        self.assertNotIn("classes: A", result["tail"])
+
+    def test_a_timed_out_shard_names_the_classes_that_timed_out(self):
+        verdict = self.judge({}, {"tests/test_big.py": self.suite(A="pass", B="slow")}, {"python"},
+                             python=["tests/test_big.py"])
+        result = self.result(verdict, "python:tests/test_big.py")
+        self.assertEqual((verdict["status"], result["status"]), ("fail", "timeout"))
+        self.assertIn("timed out, classes: B", result["tail"])
+
+    def test_a_class_red_at_the_base_too_is_base_red(self):
+        verdict = self.judge({"tests/test_big.py": self.suite(A="pass", B="fail")},
+                             {"tests/test_big.py": "# the car's edit\n" + self.suite(A="pass", B="fail")}, {"python"},
+                             python=["tests/test_big.py"])
+        self.assertEqual((verdict["status"], self.result(verdict, "python:tests/test_big.py")["status"]), ("pass", "base-red"))
+
+    def test_a_class_the_car_breaks_is_the_cars_even_when_the_base_splits_differently(self):
+        verdict = self.judge({"tests/test_big.py": self.suite(A="pass", B="pass", C="pass")},
+                             {"tests/test_big.py": self.suite(A="pass", B="fail")}, {"python"},
+                             python=["tests/test_big.py"])
+        self.assertEqual((verdict["status"], self.result(verdict, "python:tests/test_big.py")["status"]), ("fail", "fail"))
+
+
+class Tails(unittest.TestCase):
+    """A red entry's log names every failure its summary counts (run 45372757083: 6 of 27 `FAIL:` lines survived the
+    4000-character tail, and base_red_excuse.py refused the job as naming fewer failures than it reported)."""
+
+    def test_every_cut_failure_line_is_kept_once_with_the_tail(self):
+        names = [f"FAIL: test_{n} (__main__.T.test_{n})" for n in range(30)]
+        output = "".join(f"{name}\n{'x' * 400}\n" for name in names) + "FAILED (failures=30)\n"
+        tail = car_guards.tail_of(output)
+        self.assertTrue(tail.endswith(output[-car_guards.TAIL_CHARS:]))
+        for name in names:
+            self.assertEqual(tail.count(name + "\n"), 1, name)
+        import test_reds
+        self.assertEqual(test_reds.runner_unnamed(tail.splitlines()), [])
+
+    def test_a_short_output_and_one_naming_nothing_are_unchanged(self):
+        self.assertEqual(car_guards.tail_of("FAIL: a (b.c)\nok\n"), "FAIL: a (b.c)\nok\n")
+        output = "y" * 9000
+        self.assertEqual(car_guards.tail_of(output), output[-car_guards.TAIL_CHARS:])
+
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_car_guard_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+_CAR_CLASS_PRIORITY = {
+    "EntryTimeouts": 0,
+    "Deferred": 1,
+    "FocusedTestMap": 2,
+    "LargeFileShards": 3,
+    "CarGuards": 4,
+}
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    _load_car_workflow()
+
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+
+    # Schedule timer/subprocess-heavy classes first so waits overlap from t=0.
+    work.sort(key=lambda item: (_CAR_CLASS_PRIORITY.get(item[0], 20), item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    # ProcessPoolExecutor spawns non-daemonic workers, allowing focused_tests.py to create its own child pool.
+    with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.map(_run_one_car_guard_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CAR_GUARDS_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_no_glaeda_names.py"
+lane = "linux-guard"

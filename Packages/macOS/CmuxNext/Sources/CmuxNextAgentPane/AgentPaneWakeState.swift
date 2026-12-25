@@ -1,5 +1,6 @@
-public import Foundation
+import Foundation
 import WebKit
+import CmuxNextCompat
 
 /// What a chat page holds that acpmux does not (#20162 follow-up): the composer's attachments,
 /// shell mode with its unrun command, and where the transcript rests. A hidden chat whose page
@@ -35,6 +36,10 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
     /// The transcript's open folds (tool cards, thoughts, "Worked for", subagent groups), handed back so
     /// a page built again opens them as they were (webviews conversation/wakeFolds.ts, bounded there).
     public var folds: Folds?
+    /// The subagent a subagent's pane showed (webviews App.tsx `subagentPaneNow`), or its background
+    /// tasks: the page built again shows it, never the chat it came from. Its `subagent:` reveal was
+    /// the first page's only.
+    public var subagentPane: String?
 
     /// The shown chat's open folds by id, as the page keeps them (App.tsx `expanded`, `openedGroups`, `viewToggles`).
     public nonisolated struct Folds: Codable, Sendable, Equatable {
@@ -46,9 +51,11 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
         public var opened: [String]?
         /// The "Worked for" folds toggled in the Thinking and Verbose views, by view.
         public var viewToggles: [String: [String]]?
+        /// When these folds were captured (ms since 1970) so stale tool folds close after time away.
+        public var savedAt: Double?
 
-        public init(session: String? = nil, expanded: [String]? = nil, opened: [String]? = nil, viewToggles: [String: [String]]? = nil) {
-            (self.session, self.expanded, self.opened, self.viewToggles) = (session, expanded, opened, viewToggles)
+        public init(session: String? = nil, expanded: [String]? = nil, opened: [String]? = nil, viewToggles: [String: [String]]? = nil, savedAt: Double? = nil) {
+            (self.session, self.expanded, self.opened, self.viewToggles, self.savedAt) = (session, expanded, opened, viewToggles, savedAt)
         }
 
         /// Nothing open, nothing toggled.
@@ -98,7 +105,7 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
     public init(attachments: [Attachment]? = nil, shell: Bool? = nil, shellText: String? = nil,
                 scrollAnchor: AgentPaneScrollAnchor? = nil, atLatest: Bool? = nil, holdsPrompts: Bool? = nil,
                 holdsPageState: Bool? = nil, subagentDrafts: [String: SubagentDraft]? = nil,
-                holdsEdits: Bool? = nil, folds: Folds? = nil) {
+                holdsEdits: Bool? = nil, folds: Folds? = nil, subagentPane: String? = nil) {
         self.attachments = attachments
         self.shell = shell
         self.shellText = shellText
@@ -109,12 +116,43 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
         self.subagentDrafts = subagentDrafts
         self.holdsEdits = holdsEdits
         self.folds = folds
+        self.subagentPane = subagentPane
+    }
+
+    /// Preserves the tab's shown (or pending) subagent/background-tasks pane on `wake` when a page is
+    /// released under load and `pane.wakeState` returned nil or lacked `subagentPane`.
+    @MainActor
+    public static func preservingSubagent(_ wake: AgentPaneWakeState?, from model: AgentPaneModel) -> AgentPaneWakeState? {
+        let subagent = model.shownSubagent?.subagent(of: model.sessionId)
+            ?? AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: model.sessionId)?.subagent
+        var merged = wake
+        if let subagent, (merged?.subagentPane ?? "").isEmpty {
+            merged = merged ?? AgentPaneWakeState()
+            merged?.subagentPane = subagent
+        }
+        return merged.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Nothing to hand back.
     public var isEmpty: Bool {
         (attachments ?? []).isEmpty && shell != true && scrollAnchor == nil && atLatest != true
             && holdsPrompts != true && holdsPageState != true && (subagentDrafts ?? [:]).isEmpty && folds?.isEmpty != false
+            && (subagentPane ?? "").isEmpty
+    }
+
+    /// It holds only where the transcript rested: a released idle chat opening again may take the
+    /// prewarmed spare page (``AgentPaneSpareAdoption``), whose adopt event carries that place (``place``).
+    public var holdsOnlyPlace: Bool {
+        var rest = self
+        (rest.scrollAnchor, rest.atLatest) = (nil, nil)
+        return rest.isEmpty
+    }
+
+    /// Where the transcript rested, as the spare's adopt event takes it: `.some(nil)` at its latest
+    /// message, nil when unknown (the tab's kept place stands).
+    public var place: AgentPaneScrollAnchor?? {
+        if let scrollAnchor { return .some(scrollAnchor) }
+        return atLatest == true ? .some(nil) : nil
     }
 
     /// The page's `pane.wakeState` answer; empty when the page has no such action (an older page)
@@ -122,7 +160,7 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
     init(page value: Any?) {
         guard let object = value as? [String: Any], JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object),
-              let state = try? JSONDecoder().decode(Self.self, from: data) else {
+              let state = try? JSONCoders.decode(Self.self, from: data) else {
             self.init()
             return
         }

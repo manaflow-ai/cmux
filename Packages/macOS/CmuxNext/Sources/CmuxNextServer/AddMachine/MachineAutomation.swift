@@ -48,10 +48,9 @@ extension MachineJoinLineModel.Phase {
         case .expired: return ["phase": .string("expired")]
         case let .failed(failure): return ["phase": .string("failed"), "failure": .string(String(describing: failure))]
         case let .showing(line):
-            let format = ISO8601DateFormatter()
-            format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let expiresAt = line.expiresAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
             return ["phase": .string("showing"), "line": .string(line.line), "joinTokenId": .string(line.joinTokenId),
-                    "expiresAt": .string(format.string(from: line.expiresAt)),
+                    "expiresAt": .string(expiresAt),
                     "secondsLeft": .number(Double(max(0, Int(line.expiresAt.timeIntervalSince(now).rounded(.up))))),
                     "name": line.name.map(JSONValue.string) ?? .null]
         case let .joined(line, machine):
@@ -81,6 +80,10 @@ extension AddDeviceCard {
         if params["mint"]?.boolValue == true, let join = model.joinLine, join.phase.mintsOnPress {
             if let name = params["name"]?.stringValue { join.name = name }
             await join.mint()
+        } else if let join = model.joinLine {
+            // A machine that joined through the hub alone changes no daemon, so no mesh change reads the
+            // list for it: each call reads it once while a line shows (a no-op otherwise).
+            await join.refresh()
         }
         var reply: [String: JSONValue] = ["shown": .bool(isShown), "way": .string(model.way.rawValue), "offersInvite": .bool(model.offersInvite)]
         if let join = model.joinLine {

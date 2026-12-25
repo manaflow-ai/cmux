@@ -11,11 +11,25 @@ public nonisolated enum RemoteInputEvent: Sendable, Hashable {
     case button(RemoteMouseButton, down: Bool)
     /// Hundredths of a line, or of a point when `precise`.
     case scroll(dx: Int32, dy: Int32, precise: Bool)
+    /// A trackpad scroll with AppKit's raw `NSEvent.Phase` bits of the
+    /// gesture (`phase`) and of its momentum (`momentum`); deltas as
+    /// `.scroll`, and zero for a phase change alone. Sent as is only to a
+    /// host whose welcome lists `input.scroll_phase` (the host maps the
+    /// phases, cmux-rd-core `scroll_phase`); others get `withoutScrollPhase`.
+    case scrollPhased(dx: Int32, dy: Int32, precise: Bool, phase: UInt8, momentum: UInt8)
     /// IME-committed text. At most `maxTextBytes` UTF-8 bytes per event.
     case text(String)
 
     /// cmux-rd-proto `MAX_TEXT_BYTES`.
     public static let maxTextBytes = 256
+
+    /// This event for a host without `input.scroll_phase`: a phased scroll
+    /// as a plain `.scroll`, or nil when it moves nothing; any other event
+    /// unchanged.
+    public var withoutScrollPhase: RemoteInputEvent? {
+        guard case let .scrollPhased(dx, dy, precise, _, _) = self else { return self }
+        return dx == 0 && dy == 0 ? nil : .scroll(dx: dx, dy: dy, precise: precise)
+    }
 
     /// `text` split into events that each fit `maxTextBytes`, cut on
     /// character boundaries.

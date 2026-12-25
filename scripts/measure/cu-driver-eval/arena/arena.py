@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -63,7 +64,58 @@ def parse_cputime(text: str) -> float:
     return days * 86400 + seconds
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+try:
+    _CLK_TCK = float(os.sysconf("SC_CLK_TCK"))
+    _PAGE_KB = max(1, os.sysconf("SC_PAGE_SIZE") // 1024)
+except (AttributeError, ValueError, OSError):
+    _CLK_TCK = 100.0
+    _PAGE_KB = 4
+
+
+def _ps_is_system() -> bool:
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
 def ps_table() -> dict[int, dict]:
+    if _USE_LINUX_PROC and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        table = {}
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"/proc/{name}/stat", os.O_RDONLY)
+                    except OSError:
+                        continue
+                    try:
+                        raw = os.read(fd, 4096)
+                    except OSError:
+                        continue
+                    finally:
+                        os.close(fd)
+                    lp = raw.find(b"(")
+                    rp = raw.rfind(b") ")
+                    if lp < 0 or rp <= lp:
+                        continue
+                    rest = raw[rp + 2:].split()
+                    if len(rest) < 22:
+                        continue
+                    try:
+                        pid = int(name)
+                        ppid = int(rest[1])
+                        cpu_s = (int(rest[11]) + int(rest[12])) / _CLK_TCK
+                        rss_kb = int(rest[21]) * _PAGE_KB
+                    except ValueError:
+                        continue
+                    comm = raw[lp + 1:rp].decode("utf-8", "replace").strip()
+                    table[pid] = {"ppid": ppid, "rss_kb": rss_kb, "cpu_s": cpu_s, "comm": comm}
+            return table
+        except OSError:
+            pass
     out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss=,time=,comm="], capture_output=True, text=True, timeout=10).stdout
     table = {}
     for line in out.splitlines():
@@ -166,6 +218,42 @@ class Sampler(threading.Thread):
         return out
 
 
+# On-screen normal windows (layer 0) of a pid, from the window server (CGWindowListCopyWindowInfo through JXA:
+# no Accessibility grant needed); None when the list cannot be read.
+WINDOWS_JXA = (
+    "ObjC.import('CoreGraphics'); function run(argv) { var pid = parseInt(argv[0]);"
+    " var list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)));"
+    " return String(list.filter(function (w) { return w.kCGWindowOwnerPID === pid && w.kCGWindowLayer === 0; }).length); }")
+
+
+def window_count(pid: int) -> int | None:
+    try:
+        out = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOWS_JXA, str(pid)],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        return int(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def wait_until(predicate, timeout: float, what: str, interval: float = 0.1) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"{what} within {timeout:g} s")
+        time.sleep(interval)
+
+
+def accepts(path: str) -> bool:
+    """Whether a unix socket at PATH takes a connection (it exists before its daemon listens)."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(2)
+            conn.connect(path)
+        return True
+    except OSError:
+        return False
+
+
 # ---------------------------------------------------------------- task setup and checks
 
 
@@ -230,7 +318,21 @@ class Task:
                 if state.exists():
                     break
                 time.sleep(0.1)
-        time.sleep(1.0)  # windows ordered in, the minimized one in the Dock
+        # Until every arena window is ordered in (the window server lists it on screen; a modal one with its
+        # sheet too), and the minimized one is in the Dock (its state says so). An unreadable window list
+        # falls back to the 1 s this used to wait.
+        started = time.monotonic()
+        for proc, mode in zip(self.procs[-len(s.get("arena", [])):] if s.get("arena") else [], s.get("arena", [])):
+            def ready(proc=proc, mode=mode) -> bool:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"arena {mode}: the app exited ({proc.returncode})")
+                if mode == "minimized":
+                    return self.state(mode).get("started_minimized") is True
+                count = window_count(proc.pid)
+                if count is None:
+                    return time.monotonic() - started >= 1.0
+                return count >= (2 if mode == "modal" else 1)
+            wait_until(ready, 10.0, f"arena {mode}: its window was not on screen")
 
     def prompt(self) -> str:
         values = {"target": "", "code": ""}
@@ -447,6 +549,10 @@ def parse_codex(lines: list[str]) -> dict:
 # ---------------------------------------------------------------- the run
 
 
+DAEMON_READY_TIMEOUT_S = 30.0
+DAEMON_READY_POLL_S = 0.2
+
+
 def start_daemon(arm: str, spec: dict, log_dir: Path) -> subprocess.Popen | None:
     daemon = spec.get("daemon")
     if not daemon:
@@ -461,15 +567,20 @@ def start_daemon(arm: str, spec: dict, log_dir: Path) -> subprocess.Popen | None
         argv[argv.index("--owner-pid") + 1] = str(os.getpid())
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
     ready = daemon.get("ready_socket")
-    deadline = time.monotonic() + 30
+    timeout = DAEMON_READY_TIMEOUT_S
+    deadline = time.monotonic() + timeout
     while ready and not Path(ready).exists():
         if proc.poll() is not None:
             raise RuntimeError(f"{arm}: its daemon exited ({proc.returncode})")
         if time.monotonic() > deadline:
             stop_proc(proc)
-            raise RuntimeError(f"{arm}: its daemon made no {ready} in 30 s")
-        time.sleep(0.2)
-    time.sleep(1.0)
+            raise RuntimeError(f"{arm}: its daemon made no {ready} in {int(timeout)} s")
+        time.sleep(DAEMON_READY_POLL_S)
+    if ready:
+        # The socket file is made before the daemon listens on it: until it takes a connection.
+        wait_until(lambda: proc.poll() is not None or accepts(ready), 10.0, f"{arm}: its daemon's {ready} took no connection")
+        if proc.poll() is not None:
+            raise RuntimeError(f"{arm}: its daemon exited ({proc.returncode})")
     return proc
 
 
@@ -529,7 +640,16 @@ def trial(args, arm: str, spec: dict, harness: str, model: str, task_spec: dict,
         parsed = parse_claude(lines) if harness == "claude" else parse_codex(lines)
         row.update(parsed)
         row["exit"] = proc.returncode
-        time.sleep(0.5)  # the last write of the app's state
+        # The app's last state write: until every arena state file reads the same for 0.3 s (each save
+        # stamps "t"), at most 5 s.
+        settle_end, last, since = time.monotonic() + 5, None, time.monotonic()
+        while time.monotonic() < settle_end:
+            current = [task.state(mode) for mode in task.states]
+            if current != last:
+                last, since = current, time.monotonic()
+            elif time.monotonic() - since >= 0.3:
+                break
+            time.sleep(0.05)
         passed, reason = task.check(row.get("answer", ""))
         if row["shell_calls"]:
             passed, reason = False, f"used a shell {row['shell_calls']} times; " + reason
@@ -647,8 +767,25 @@ def aggregate(rows: list[dict]) -> dict:
 
 
 def load_rows(out: Path) -> list[dict]:
+    paths: list[Path] = []
+    stack = [str(out)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name == "trials.jsonl":
+                            paths.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    paths.sort()
     rows = []
-    for path in sorted(out.rglob("trials.jsonl")):
+    for path in paths:
         for raw in path.read_text().splitlines():
             try:
                 rows.append(json.loads(raw))

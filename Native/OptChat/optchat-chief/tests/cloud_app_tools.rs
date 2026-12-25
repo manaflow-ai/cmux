@@ -39,6 +39,11 @@ fn the_remote_app_socket_reaches_the_turn_as_its_app_socket() {
         env.get("CMUX_SOCKET_PATH").map(String::as_str),
         Some("/home/chief/mac-app.sock")
     );
+    let pins = optchat_chief::cmux_env::pinned_subset(&env);
+    assert_eq!(
+        pins.get(REMOTE_APP_KEY).map(String::as_str),
+        Some("/home/chief/mac-app.sock")
+    );
     // The daemon stays the host's own: only app requests go to the relay.
     assert_eq!(
         env.get("CMUX_TUI_SOCKET").map(String::as_str),
@@ -56,6 +61,7 @@ fn an_app_terminal_socket_wins_over_the_remote_app_socket() {
         env.get("CMUX_SOCKET_PATH").map(String::as_str),
         Some("/tmp/local-app.sock")
     );
+    assert!(!optchat_chief::cmux_env::pinned_subset(&env).contains_key(REMOTE_APP_KEY));
 }
 
 #[test]
@@ -261,6 +267,9 @@ fn a_chief_turn_keeps_coordinator_tools_but_not_background_tasks() {
         "acpmux_info",
         "acpmux_inbox_read",
         "acpmux_inbox_reply",
+        "acpmux_watch_add",
+        "acpmux_watch_ls",
+        "acpmux_watch_rm",
     ];
     let gone = [
         "acpmux_bg_start",

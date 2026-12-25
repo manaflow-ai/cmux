@@ -19,24 +19,7 @@ pub trait Fetch: Send + Sync {
     fn open(&self, url: &str) -> Result<Box<dyn Read + Send>>;
 }
 
-/// The scheme and authority rules: `https://host[:port]/…` without userinfo
-/// (`https://cmux.com@evil.example/` is refused), `http://` only when
-/// `allow_http`.
-pub fn check_url(url: &str, allow_http: bool) -> Result<()> {
-    let rest = match url.split_once("://") {
-        Some(("https", rest)) => rest,
-        Some(("http", rest)) if allow_http => rest,
-        _ => return Err(Error::rejected(format!("refusing a non-HTTPS URL: {url}"))),
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty()
-        || authority.contains('@')
-        || url.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return Err(Error::rejected(format!("refusing a malformed URL: {url}")));
-    }
-    Ok(())
-}
+pub use crate::url_check::check_url;
 
 pub struct HttpsFetcher {
     client: reqwest::blocking::Client,
@@ -58,7 +41,7 @@ impl HttpsFetcher {
         // reqwest is built without a default crypto provider; the tree
         // already carries ring through rustls.
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = reqwest::blocking::Client::builder()
+        let client = cmux_egress::blocking_client_builder("cmux_server::store::fetch")
             .https_only(!allow_http)
             .connect_timeout(Duration::from_secs(20))
             .timeout(Duration::from_secs(30 * 60))
@@ -171,8 +154,10 @@ fn copy_hashing(mut reader: impl Read, out: &mut impl Write) -> io::Result<(u64,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         };
-        hasher.update(&buf[..n]);
-        out.write_all(&buf[..n])?;
+        // `read` never returns more than the buffer holds.
+        let Some(chunk) = buf.get(..n) else { break };
+        hasher.update(chunk);
+        out.write_all(chunk)?;
         total += n as u64;
     }
     Ok((total, hasher.finalize().into()))

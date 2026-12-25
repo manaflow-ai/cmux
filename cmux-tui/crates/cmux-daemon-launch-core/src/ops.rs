@@ -5,9 +5,11 @@
 
 use crate::failure::{self, ErrorInput, Outcome, StartFailure};
 use crate::fs::{FakeFs, Fs};
+use crate::launch_gate::{self, FailureClass, FileIdentity, Gate};
 use crate::shell_integration::{BundledCli, Integration, shell_arguments};
 use crate::{
-    Env, cloud_link, ensure, handoff, install_key::InstallKey, legacy, login_env, terminal_env,
+    Env, cloud_environment, cloud_link, ensure, handoff, install_key::InstallKey, legacy,
+    login_env, terminal_env,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -85,6 +87,57 @@ struct ErrorRequest {
     error: ErrorInput,
     #[serde(default)]
     free_bytes: Option<u64>,
+}
+
+/// `launch_gate_admit`: one launch asked for at `nowMs` of the executable `identity`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GateAdmit {
+    #[serde(default)]
+    gate: Gate,
+    now_ms: u64,
+    #[serde(default)]
+    identity: Option<FileIdentity>,
+}
+
+/// `launch_gate_end`: the launch ended at `nowMs`; `failure` none when it worked. `abandoned`: it
+/// was cancelled (no outcome). `served`: a daemon serves the socket without this launch.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GateEnd {
+    #[serde(default)]
+    gate: Gate,
+    #[serde(default)]
+    now_ms: u64,
+    #[serde(default)]
+    failure: Option<FailureClass>,
+    #[serde(default)]
+    identity: Option<FileIdentity>,
+    #[serde(default)]
+    abandoned: bool,
+    #[serde(default)]
+    served: bool,
+}
+
+/// `launch_gate_notice`: what the person sees at `nowMs`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GateNotice {
+    #[serde(default)]
+    gate: Gate,
+    now_ms: u64,
+    #[serde(default)]
+    socket_answers: bool,
+}
+
+/// `launch_gate_classify`: a cmux-tui ensure error (`error`) or an acpmux launcher failure case (`acpmux`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GateClassify {
+    #[serde(default)]
+    error: Option<ErrorInput>,
+    #[serde(default)]
+    acpmux: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -282,6 +335,30 @@ fn key_value(key: Option<InstallKey>) -> Value {
 /// Runs one op.
 pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
     match op {
+        // Local I/O: the app invokes this on its blocking-work lane before building services.
+        "cloud_environment_local" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                bundle_id: String,
+                home: String,
+                arguments: Vec<String>,
+                environment: Env,
+            }
+            let r: Request = de(request)?;
+            Ok(
+                match cmux_cloud_environment::launch::local(
+                    &r.bundle_id,
+                    std::path::Path::new(&r.home),
+                    &r.arguments,
+                    &r.environment,
+                ) {
+                    Ok(Some(selection)) => json!({"selection": selection}),
+                    Ok(None) => json!({"needsFetch": true}),
+                    Err(error) => json!({"error": error}),
+                },
+            )
+        }
         // The version handoff.
         "version_decision" => {
             let r: Decide = de(request)?;
@@ -304,6 +381,33 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             to_value(&ensure::status_arguments(&r.session))
         }
         "ensure_environment" => to_value(&ensure::environment(&de(request)?)),
+        // The runtime scope of an app's HOME: a string, or null for the account's own HOME.
+        "runtime_scope" => {
+            #[derive(Deserialize)]
+            struct Home {
+                #[serde(default)]
+                home: Option<String>,
+            }
+            let r: Home = de(request)?;
+            to_value(&crate::runtime_scope::scope(
+                r.home.as_deref(),
+                crate::runtime_scope::account_home().as_deref(),
+            ))
+        }
+        // Whether a remembered daemon socket is in the runtime directory of this app's HOME's scope.
+        "remembered_socket_fits" => {
+            #[derive(Deserialize)]
+            struct Remembered {
+                socket: String,
+                #[serde(default)]
+                home: Option<String>,
+            }
+            let r: Remembered = de(request)?;
+            to_value(&crate::runtime_scope::remembered_socket_fits_home(
+                &r.socket,
+                r.home.as_deref(),
+            ))
+        }
         "ensure_timing" => {
             let r: TimingInput = de(request)?;
             to_value(&ensure::timing(r.binary_is_bundled, r.ensure_timeout_ms, r.replace))
@@ -386,6 +490,49 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "note_outcome" => {
             let r: OutcomeRequest = de(request)?;
             to_value(&failure::note_outcome(&r.state, r.error.as_ref(), r.pid, r.free_bytes))
+        }
+
+        // The launch gate (RFD 0112's row for a start that fails).
+        "launch_gate_admit" => {
+            let mut r: GateAdmit = de(request)?;
+            let admit = r.gate.admit(r.now_ms, r.identity);
+            Ok(json!({ "admit": admit, "gate": r.gate }))
+        }
+        "launch_gate_end" => {
+            let mut r: GateEnd = de(request)?;
+            if r.served {
+                r.gate.served();
+            } else if r.abandoned {
+                r.gate.abandon();
+            } else {
+                r.gate.end(r.now_ms, r.failure, r.identity);
+            }
+            to_value(&r.gate)
+        }
+        "launch_gate_notice" => {
+            let r: GateNotice = de(request)?;
+            to_value(&launch_gate::notice(&r.gate, r.now_ms, r.socket_answers))
+        }
+        "launch_gate_classify" => {
+            let r: GateClassify = de(request)?;
+            let class = match (r.error, r.acpmux) {
+                (Some(e), _) => {
+                    let detail =
+                        format!("{} {}", e.detail.as_deref().unwrap_or_default(), e.description);
+                    launch_gate::classify_ensure(
+                        &e.kind,
+                        &detail,
+                        e.is_disk_full() || failure::says_disk_full(&e.description),
+                    )
+                }
+                (None, Some(case)) => launch_gate::classify_acpmux(&case),
+                (None, None) => return Err(OpError::Invalid),
+            };
+            to_value(&class)
+        }
+        "launch_gate_backoff_ms" => {
+            let n = request.get("failedInARow").and_then(Value::as_u64).ok_or(OpError::Invalid)?;
+            Ok(json!(launch_gate::backoff_ms(u32::try_from(n).unwrap_or(u32::MAX))))
         }
 
         // Environments.
@@ -504,6 +651,9 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             let r: Snapshot = de(request)?;
             to_value(&legacy::workspaces(r.path.as_deref().unwrap_or_default(), r.touched_only))
         }
+
+        // The launch's Cloud environment read (no child process, no fetch).
+        "cloud_environment_launch_read" => to_value(&cloud_environment::launch_read(&de(request)?)),
 
         // The Cloud link process.
         "cloud_link_ensure_arguments" => {

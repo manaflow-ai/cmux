@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect } from "react";
+import { createSharedResizeObserver, observeElementsResize } from "../../ui/sharedResizeObserver";
 
 // The composer's controls row never cuts a label (Leo 2026-10-14: "Claude Opus …", "Medi…"). A
 // narrower pane swaps whole units, never letters: the model, effort (its own chip, Leo 2026-10-15:
@@ -56,7 +57,7 @@ export const COMPOSER_FIT_STEPS = {
 } as const;
 
 export type FitUnit = "access" | "effort" | "mic" | "model";
-export type FitForm = "full" | "short" | "family" | "icon" | "hidden";
+export type FitForm = "full" | "short" | "family" | "icon" | "bare" | "hidden";
 
 /** The row's steps: at its width (COMPOSER_FIT_STEPS) `unit` takes the form `to`. Labels shorten
  *  early and whole, a little before the row runs out of room: effort's short name, the model's
@@ -71,6 +72,18 @@ export const ROW_FIT_STEPS: readonly { step: keyof typeof COMPOSER_FIT_STEPS; un
   { step: "modelMark", unit: "model", to: "icon" },
 ];
 
+/** Past the width steps, steps the row takes only when it measures that it still runs out of room (a narrow pane at
+ *  a large text size: Leo, 2026-12-08, "new tab page's composer gets messed up with its attachments and the
+ *  permissions icon moving off"). The last label goes (the model button's effort, "Med"; an effort chip of its own
+ *  keeps its short name, so it never draws a bare chevron), then the mode's chevron, so the shield stands alone. A
+ *  row still too long after these wraps where its owner lets it (useRowWrap): never past its card's edge. */
+export const ROW_LAST_STEPS: readonly { unit: FitUnit; to: FitForm }[] = [
+  { unit: "effort", to: "hidden" },
+  { unit: "access", to: "bare" },
+];
+/** Every extra step the row can take: the width steps, then the measured last ones. */
+export const ROW_STEP_COUNT = ROW_FIT_STEPS.length + ROW_LAST_STEPS.length;
+
 const UNITS: readonly FitUnit[] = ["access", "effort", "mic", "model"];
 type Forms = Record<FitUnit, FitForm>;
 
@@ -79,6 +92,9 @@ export function fitForms(width: number, extra = 0, steps = ROW_FIT_STEPS): Forms
   const forms: Forms = { access: "full", effort: "full", mic: "full", model: "full" };
   steps.forEach(({ step, unit, to }, index) => {
     if (index < extra || width <= COMPOSER_FIT_STEPS[step]) forms[unit] = to;
+  });
+  ROW_LAST_STEPS.forEach(({ unit, to }, index) => {
+    if (steps.length + index < extra) forms[unit] = to;
   });
   return forms;
 }
@@ -90,49 +106,182 @@ function px(value: string): number {
   return parseFloat(value) || 0;
 }
 
-function shows(part: Element, forms: Forms): boolean {
+type PartRule = {
+  always: boolean;
+  unit: FitUnit | null;
+  forms: readonly string[];
+};
+
+function readPartRule(part: Element): PartRule {
   const unit = part.getAttribute("data-fit-part") as FitUnit | null;
-  if (!unit || !UNITS.includes(unit)) return true;
+  if (!unit || !UNITS.includes(unit)) return { always: true, unit: null, forms: [] };
   // A mic that is listening stays in the row (composerLocation.css): it is the way to stop.
-  if (unit === "mic" && part.querySelector('[aria-pressed="true"]')) return true;
-  return (part.getAttribute("data-fit-forms") ?? "").split(/\s+/).includes(forms[unit]);
+  if (unit === "mic" && part.querySelector('[aria-pressed="true"]')) return { always: true, unit, forms: [] };
+  return { always: false, unit, forms: (part.getAttribute("data-fit-forms") ?? "").split(/\s+/) };
 }
 
-/** Whether `part` is in the row now (the CSS lays a part of another form out of it). */
+function ruleShows(rule: PartRule, forms: Forms): boolean {
+  if (rule.always || !rule.unit) return true;
+  return rule.forms.includes(forms[rule.unit]);
+}
+
+/** Whether `part` takes room in the row now (the CSS lays a part of another form out of it). Layout
+ *  alone decides: `position` and `display` never transition, while `visibility` can hold its old value
+ *  for a frame (Reduce Motion's 0.01ms clamp, shared/desktop.css), which read a part as out of the row
+ *  while it still took its room, so the fit chose a step from a row that was not there and flipped. */
 function inRow(part: Element): boolean {
   const style = getComputedStyle(part);
-  return style.position !== "absolute" && style.visibility !== "hidden" && style.display !== "none";
+  return style.position !== "absolute" && style.display !== "none";
 }
 
 /** The flex items of `container`, looking through `display: contents` wrappers. */
 function items(container: Element): HTMLElement[] {
-  return [...container.children].flatMap((child) => {
-    if (!(child instanceof HTMLElement)) return [];
+  const out: HTMLElement[] = [];
+  const { children } = container;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (!(child instanceof HTMLElement)) continue;
     const style = getComputedStyle(child);
-    if (style.display === "contents") return items(child);
-    return style.display === "none" || style.position === "absolute" ? [] : [child];
-  });
+    if (style.display === "contents") {
+      for (const nested of items(child)) out.push(nested);
+    } else if (style.display !== "none" && style.position !== "absolute") {
+      out.push(child);
+    }
+  }
+  return out;
 }
 
-/** The width `element` takes at `then`, from the width it takes now. */
-function widthAt(element: HTMLElement, then: Forms): number {
-  if (element.classList.contains("acpmux-chips")) return row(element, then);
-  let width = element.getBoundingClientRect().width;
-  for (const part of element.querySelectorAll("[data-fit-part]")) {
-    const before = inRow(part);
-    if (before === shows(part, then)) continue;
-    const parent = part.parentElement;
-    const taken = part.getBoundingClientRect().width + (parent ? px(getComputedStyle(parent).columnGap) : 0);
-    width += before ? -taken : taken;
+/** How many drawn px one of `bar`'s layout px is. A zoomed composer (New Tab's `--cmux-composer-zoom`) draws its
+ *  boxes larger than its layout widths, and the engines disagree on which a measure reads: Chromium's client rects
+ *  are drawn px and its clientWidth layout px, WebKit's are both layout px. The fit measures rects and divides by
+ *  this, so the room and the controls are always in one unit; mixed, a 1.5x composer's row thought its controls
+ *  1.5x wider than its room and gave up every label it had. */
+function drawnScale(bar: HTMLElement): number {
+  const layout = bar.offsetWidth;
+  const drawn = bar.getBoundingClientRect().width;
+  return layout > 0 && drawn > 0 ? drawn / layout : 1;
+}
+
+/** `element`'s width in layout px (drawnScale). */
+function boxWidth(element: Element, scale: number): number {
+  return element.getBoundingClientRect().width / scale;
+}
+
+type MeasuredPart = {
+  element: Element;
+  before: boolean;
+  rule: PartRule;
+  taken?: number;
+};
+
+type MeasuredRoom = {
+  room: HTMLElement;
+  label: HTMLElement;
+  rule: PartRule;
+  extra?: number;
+};
+
+type MeasuredItem =
+  | { kind: "row"; row: MeasuredRow }
+  | { kind: "fixed"; width: number }
+  | { kind: "leaf"; baseWidth: number; parts: MeasuredPart[]; rooms: MeasuredRoom[] };
+
+type MeasuredRow = {
+  gap: number;
+  items: MeasuredItem[];
+};
+
+/** Captures a row's layout geometry once so `fitStep` can evaluate all candidate steps without
+ *  repeating `querySelectorAll`, `getComputedStyle`, or `getBoundingClientRect` per step. */
+function measureRow(container: HTMLElement, scale: number): MeasuredRow {
+  const children = items(container);
+  const gap = px(getComputedStyle(container).columnGap);
+  const measuredItems: MeasuredItem[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child.classList.contains("acpmux-chips")) {
+      measuredItems.push({ kind: "row", row: measureRow(child, scale) });
+      continue;
+    }
+    // A hidden item that may shrink (a footer item at rest) gives its
+    // box up before a label goes: it counts at its min width, not the room it holds while there is some.
+    const own = getComputedStyle(child);
+    if (own.visibility === "hidden" && px(own.flexShrink) > 0) {
+      measuredItems.push({ kind: "fixed", width: px(own.minWidth) });
+      continue;
+    }
+    const baseWidth = boxWidth(child, scale);
+    const parts: MeasuredPart[] = [];
+    const ruleByElement = new Map<Element, PartRule>();
+    for (const part of child.querySelectorAll("[data-fit-part]")) {
+      const rule = readPartRule(part);
+      ruleByElement.set(part, rule);
+      parts.push({ element: part, before: inRow(part), rule });
+    }
+    // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
+    // AccessMenu), so a mode pick never changes the row's forms (cmux#53226) and no blank gap sits
+    // between the label and its chevron (cmux#68790).
+    const rooms: MeasuredRoom[] = [];
+    for (const roomEl of child.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
+      const label = roomEl.closest<HTMLElement>("[data-fit-part]");
+      if (!label) continue;
+      const rule = ruleByElement.get(label) ?? readPartRule(label);
+      rooms.push({ room: roomEl, label, rule });
+    }
+    measuredItems.push({ kind: "leaf", baseWidth, parts, rooms });
   }
-  return width;
+  return { gap, items: measuredItems };
+}
+
+function evalRow(measured: MeasuredRow, then: Forms, scale: number, parentGaps: Map<Element, number>): number {
+  let sum = measured.gap * Math.max(0, measured.items.length - 1);
+  for (let i = 0; i < measured.items.length; i += 1) {
+    const item = measured.items[i]!;
+    if (item.kind === "row") {
+      sum += evalRow(item.row, then, scale, parentGaps);
+      continue;
+    }
+    if (item.kind === "fixed") {
+      sum += item.width;
+      continue;
+    }
+    let width = item.baseWidth;
+    for (let j = 0; j < item.parts.length; j += 1) {
+      const part = item.parts[j]!;
+      if (part.before === ruleShows(part.rule, then)) continue;
+      if (part.taken === undefined) {
+        const parent = part.element.parentElement;
+        let parentGap = 0;
+        if (parent) {
+          const cached = parentGaps.get(parent);
+          if (cached !== undefined) {
+            parentGap = cached;
+          } else {
+            parentGap = px(getComputedStyle(parent).columnGap);
+            parentGaps.set(parent, parentGap);
+          }
+        }
+        part.taken = boxWidth(part.element, scale) + parentGap;
+      }
+      width += part.before ? -part.taken : part.taken;
+    }
+    for (let j = 0; j < item.rooms.length; j += 1) {
+      const entry = item.rooms[j]!;
+      if (!ruleShows(entry.rule, then)) continue;
+      if (entry.extra === undefined) {
+        entry.extra = Math.max(0, boxWidth(entry.room, scale) - boxWidth(entry.label, scale));
+      }
+      width += entry.extra;
+    }
+    sum += width;
+  }
+  return sum;
 }
 
 /** The width a flex row's items take at `then`, gaps included. */
-function row(container: HTMLElement, then: Forms): number {
-  const children = items(container);
-  const gap = px(getComputedStyle(container).columnGap);
-  return children.reduce((sum, child) => sum + widthAt(child, then), 0) + gap * Math.max(0, children.length - 1);
+function row(container: HTMLElement, then: Forms, scale: number): number {
+  const parentGaps = new Map<Element, number>();
+  return evalRow(measureRow(container, scale), then, scale, parentGaps);
 }
 
 /**
@@ -174,18 +323,36 @@ function stepOf(bar: HTMLElement): number {
   return Number.isInteger(step) && step >= 0 ? step : 0;
 }
 
-/** The extra steps `bar`'s controls need past its width's to fit. */
-export function rowStep(bar: HTMLElement): number {
+function rowStepWithWidth(bar: HTMLElement): { step: number; width: number } {
   const style = getComputedStyle(bar);
   const room = bar.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
   const width = paneWidth(bar);
-  return fitStep(stepOf(bar), (step) => row(bar, fitForms(width, step)), room);
+  const scale = drawnScale(bar);
+  const parentGaps = new Map<Element, number>();
+  const measured = measureRow(bar, scale);
+  const step = fitStep(
+    stepOf(bar),
+    (candidate) => evalRow(measured, fitForms(width, candidate), scale, parentGaps),
+    room,
+    ROW_STEP_COUNT,
+  );
+  return { step, width };
 }
 
-function show(bar: HTMLElement, step: number): void {
+/** The extra steps `bar`'s controls need past its width's to fit. */
+export function rowStep(bar: HTMLElement): number {
+  return rowStepWithWidth(bar).step;
+}
+
+/** The width `bar`'s controls take at its last step: the least it can be, with every label it can give up gone. */
+export function rowLeast(bar: HTMLElement): number {
+  return row(bar, fitForms(paneWidth(bar), ROW_STEP_COUNT), drawnScale(bar));
+}
+
+function show(bar: HTMLElement, step: number, width: number): void {
   if (step === 0) delete bar.dataset.fitExtra;
   else bar.dataset.fitExtra = String(step);
-  const forms = fitForms(paneWidth(bar), step);
+  const forms = fitForms(width, step);
   nameIcons(bar, forms);
   for (const unit of UNITS) {
     const name = `data-fit-${unit}`;
@@ -224,7 +391,24 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     const element = bar.current;
     if (!element) return;
     // The forms follow the composer's width too, so they are written on every pass.
-    const fit = () => show(element, rowStep(element));
+    let frame = 0;
+    let chipsDirty = false;
+    const fit = () => {
+      frame = 0;
+      if (chipsDirty) {
+        chipsDirty = false;
+        watchChips();
+      }
+      const { step, width } = rowStepWithWidth(element);
+      show(element, step, width);
+    };
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(fit);
+    };
     fit();
     // The row's own width (the pane), and a chip's (a new model or mode name, a chip that comes or goes).
     // The row's own items too, through `display: contents` wrappers (the quiet row's `.acpmux-chips`,
@@ -234,7 +418,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     // resize them as well; the next pass computes the same step (fitStep's LABELS_BACK keeps it from
     // flipping), so it settles. An item that leaves the row stops being observed; `disconnect` below
     // ends the rest.
-    const resize = new ResizeObserver(fit);
+    const resize = createSharedResizeObserver(schedule);
     resize.observe(element);
     const watched = new Set<Element>();
     const watchChips = () => {
@@ -255,8 +439,8 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     };
     watchChips();
     const mutation = new MutationObserver(() => {
-      watchChips();
-      fit();
+      chipsDirty = true;
+      schedule();
     });
     // A label drawn from `data-label` (a short name, the effort suffix) changes no text node.
     mutation.observe(element, {
@@ -267,8 +451,55 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
       attributeFilter: ["data-label", "data-fit-forms", "data-fit-title", "aria-pressed"],
     });
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();
     };
   }, [bar, row]);
+}
+
+/** Whether a row whose least width is `least` wraps onto a line of its own, beside neighbours that leave it `room`;
+ *  `wrapped`, whether it does now. It unwraps only with LABELS_BACK px to spare, so a boundary never flaps. */
+export function rowWraps(least: number, room: number, wrapped: boolean): boolean {
+  return wrapped ? least > room - LABELS_BACK : least > room + 0.5;
+}
+
+/// A row that even its last step leaves too long moves onto a line of its own, never past its card's edge (the New
+/// Tab card's bar: +, the mode and model, the mic and Send). `host` is the element whose CSS moves the row; it
+/// takes `data-row-wrap`. `room(host)` is the width the row has on the shared line, measured from its neighbours,
+/// never from the row itself: wrapped, the row is as wide as its own line, and its forms grow back there (useRowFit).
+export function useRowWrap(
+  bar: RefObject<HTMLElement | null>,
+  hostOf: (bar: HTMLElement) => HTMLElement | null,
+  room: (host: HTMLElement) => number,
+  key?: unknown,
+): void {
+  useLayoutEffect(() => {
+    const element = bar.current;
+    const host = element ? hostOf(element) : null;
+    if (!element || !host) return;
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      const wraps = rowWraps(rowLeast(element), room(host), host.hasAttribute("data-row-wrap"));
+      if (wraps !== host.hasAttribute("data-row-wrap")) host.toggleAttribute("data-row-wrap", wraps);
+    };
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(fit);
+    };
+    fit();
+    const stopResize = observeElementsResize([host, element], schedule);
+    const mutation = new MutationObserver(schedule);
+    mutation.observe(element, { childList: true, subtree: true, characterData: true });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      stopResize();
+      mutation.disconnect();
+      host.removeAttribute("data-row-wrap");
+    };
+  }, [bar, hostOf, room, key]);
 }

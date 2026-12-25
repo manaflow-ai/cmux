@@ -1,4 +1,3 @@
-package import CmuxNextPages
 package import CmuxNextSettings
 package import Foundation
 
@@ -25,9 +24,10 @@ package final class SettingsKeys: PageProvider {
         self.cli = cli
     }
 
-    /// The bundled `cmux` at the URL `binary` answers, as the CLI.
-    package convenience init(requests: KeyRequests, binary: @escaping () async -> URL?) {
-        self.init(requests: requests, cli: { await binary().map { KeysCLI(binary: $0) } })
+    /// The bundled `cmux` at the URL `binary` answers, run via `runProcess`.
+    package convenience init(requests: KeyRequests, binary: @escaping () async -> URL?,
+                             runProcess: @escaping @Sendable (_ binary: URL, _ arguments: [String], _ stdin: Data?, _ timeout: Duration) async throws -> (status: Int32, stdout: Data, stderr: Data)) {
+        self.init(requests: requests, cli: { await binary().map { KeysCLI(binary: $0, run: { b, a, i, t in let r = try await runProcess(b, a, i, t); return KeysCLI.Output(status: r.status, stdout: r.stdout, stderr: r.stderr) }) } })
     }
 
     package func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {

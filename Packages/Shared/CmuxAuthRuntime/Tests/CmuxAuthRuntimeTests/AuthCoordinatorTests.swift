@@ -197,7 +197,7 @@ import Testing
         try await coordinator.signInWithPassword(email: "a@b.com", password: "pw")
         #expect(recorder.events == ["will-transition", "signed-in"])
 
-        coordinator.clearAuthState()
+        coordinator.clearAuthState(reason: "test")
         #expect(recorder.events == [
             "will-transition",
             "signed-in",
@@ -732,5 +732,21 @@ import Testing
         }
         #expect(coordinator.isAuthenticated == false)
         #expect(coordinator.isLoading == false)
+    }
+
+    @Test func namedDefaultAsyncHooksPreserveDefaultBehavior() async {
+        #expect(await AuthCoordinator.defaultIsOnline() == true)
+        #expect(await AuthCoordinator.defaultIsTokenStorageAvailable() == true)
+        await AuthCoordinator.defaultOnSignedIn()
+        await AuthCoordinator.defaultOnSignedOut(nil, nil)
+
+        let request = UnsolicitedAuthCallbackApprovalRequest(
+            accountEmail: "a@example.com",
+            currentAccountEmail: nil,
+            replacesSignedInSession: false
+        )
+        #expect(await HostBrowserSignInFlow.defaultApproveUnsolicitedCallback(request) == false)
+        await HostBrowserSignInFlow.defaultLocalSignOut()
+        await HostBrowserSignInFlow.defaultOnSignedOut(nil, nil)
     }
 }

@@ -1,5 +1,6 @@
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { lazyChunk } from "../../../lazyChunk";
 import bundled from "./cmuxIcons.json";
-import custom from "./cmuxIconsCustom.json";
 import type { IconAccent, IconLayer, IconPack, IconStyle } from "./types";
 
 /// `pack` with `overlay`'s drawings in place of its own (Debug Settings `icons.family`).
@@ -10,9 +11,6 @@ export function overlaidIconPack(pack: IconPack, overlay: IconPack): IconPack {
 /// The pack built into the pane.
 export const bundledIconPack = bundled as IconPack;
 
-/// The bundled pack with the cmux custom family laid over it (Debug Settings `icons.family` = custom).
-export const customIconPack = overlaidIconPack(bundledIconPack, custom as IconPack);
-
 /// The family the host set on the page (`data-icon-family`, AgentPaneTunables.documentAttributes); none is
 /// the pack. A pooled page learns it when it is claimed, after its first render, so readers subscribe.
 export function documentIconFamily(): string | undefined {
@@ -20,20 +18,52 @@ export function documentIconFamily(): string | undefined {
 }
 
 const familyListeners = new Set<() => void>();
-let familyObserver: MutationObserver | null = null;
+let stopFamilyObserver: (() => void) | null = null;
+let loadedCustom: IconPack | undefined;
+let customLoad: Promise<IconPack> | undefined;
 
-/// Calls `listener` when the page's icon family changes; one observer serves every subscriber.
+function notifyFamilyListeners(): void {
+  familyListeners.forEach((notify) => notify());
+}
+
+/// The cmux custom icon pack once its lazy chunk has loaded, or undefined before first use.
+export function loadedCustomIconPack(): IconPack | undefined {
+  return loadedCustom;
+}
+
+/// Loads the cmux custom icon overlay (`cmuxIconsCustom.json`) on demand when `data-icon-family="custom"`
+/// is active, then notifies icon-family subscribers so components and CSS masks refresh.
+export const loadCustomIconPack = lazyChunk((): Promise<IconPack> => {
+  if (loadedCustom) return Promise.resolve(loadedCustom);
+  customLoad ??= import("./customIconPack").then(
+    (module) => {
+      loadedCustom = module.customIconPack;
+      notifyFamilyListeners();
+      return module.customIconPack;
+    },
+    (error: unknown) => {
+      customLoad = undefined;
+      throw error;
+    },
+  );
+  return customLoad;
+});
+
+/// Calls `listener` when the page's icon family changes or the custom overlay finishes loading;
+/// one observer serves every subscriber.
 export function subscribeIconFamily(listener: () => void): () => void {
   familyListeners.add(listener);
-  if (!familyObserver && typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-    familyObserver = new MutationObserver(() => familyListeners.forEach((notify) => notify()));
-    familyObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-icon-family"] });
+  if (!stopFamilyObserver && typeof document !== "undefined") {
+    stopFamilyObserver = observeRootAttributes(document, ["data-icon-family"], () => {
+      if (documentIconFamily() === "custom" && !loadedCustom) void loadCustomIconPack();
+      notifyFamilyListeners();
+    });
   }
   return () => {
     familyListeners.delete(listener);
     if (familyListeners.size === 0) {
-      familyObserver?.disconnect();
-      familyObserver = null;
+      stopFamilyObserver?.();
+      stopFamilyObserver = null;
     }
   };
 }

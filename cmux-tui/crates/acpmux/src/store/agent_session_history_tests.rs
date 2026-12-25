@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::{META_SCHEMA, RETIRED_AGENT_SESSION_IDS, SessionMeta};
 use crate::goal::{GoalState, GoalStatus};
 use serde_json::json;
@@ -119,5 +120,5 @@ fn every_earlier_native_id_is_kept_whatever_its_family() {
         m.set_agent_session_id(Some(format!("r{n}")), "non-claude");
     }
     assert_eq!(m.retired_agent_session_ids.len(), RETIRED_AGENT_SESSION_IDS);
-    assert_eq!(m.retired_agent_session_ids.last().map(String::as_str), Some("r34"));
+    assert_eq!(m.retired_agent_session_ids.back().map(String::as_str), Some("r34"));
 }

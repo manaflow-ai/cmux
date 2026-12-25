@@ -142,6 +142,49 @@ fn a_restart_holds_only_what_never_reached_the_session() {
     assert!(owed.resumed.is_empty());
 }
 
+/// A restore point carries the holds still owed and each peer's last pause or resume: the records
+/// past it, folded with them, owe what the whole log owes.
+#[test]
+fn a_restore_point_carries_what_the_pair_records_still_owe() {
+    let rec = |kind: &str, msg: Value| EventRecord {
+        seq: 1,
+        at: 0,
+        dir: "mux".into(),
+        kind: kind.into(),
+        msg,
+        ..Default::default()
+    };
+    let held = |id: &str| {
+        rec(
+            "agent_pair_held",
+            json!({"from": "a", "to": "b", "promptId": id, "client": "acpmux",
+                   "prompt": [{"type": "text", "text": id}],
+                   "provenance": {"kind": "subsession_message", "from": "a", "to": "b"}}),
+        )
+    };
+    let paused = || rec("agent_pair_paused", json!({"peer": "a", "reason": "cap"}));
+    let resumed = rec("agent_pair_resumed", json!({"peer": "a", "by": "request"}));
+    let before = vec![
+        paused(),
+        held("h1"),
+        held("h2"),
+        held("h3"),
+        rec("agent_pair_dropped", json!({"peer": "a", "promptId": "h2"})),
+        resumed,
+        paused(),
+    ];
+    let recorded: HashSet<String> = ["h1".to_owned()].into();
+    let carried = carried_records("b", &before, &recorded);
+    assert_eq!(carried.len(), 2, "h3's hold and the last pause: {carried:?}");
+    let tail = vec![held("h4"), rec("agent_pair_released", json!({"peer": "a", "promptId": "h3"}))];
+    let whole = still_held("b", before.into_iter().chain(tail.clone()).collect(), &recorded);
+    let from_point = still_held("b", carried.into_iter().chain(tail).collect(), &recorded);
+    let ids = |o: &Owed| o.held.iter().map(|h| h.prompt_id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&whole), ["h4"]);
+    assert_eq!(ids(&from_point), ids(&whole));
+    assert_eq!(from_point.resumed, whole.resumed);
+}
+
 #[test]
 fn only_a_whole_messaging_call_is_not_progress() {
     let rec = |update: Value| EventRecord {
@@ -203,4 +246,62 @@ fn a_held_message_keeps_its_class_across_its_record() {
     let mut old = record.clone();
     old.as_object_mut().unwrap().remove("class");
     assert_eq!(Held::from_record("b", &old).unwrap().class, None);
+}
+
+#[tokio::test]
+async fn a_topic_binds_before_a_paused_pair_records_a_chief_delivery() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Arc::new(Hub::new(cfg, store));
+    let make = |id: &str, profile: &str| {
+        hub.insert_test_session(serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":id,"name":id,"harness":profile,"cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1})).unwrap())
+    };
+    let session = make("chief-delivery", "chief");
+    let peer = make("peer-a", "fake");
+    hub.set_agent_pair_guard(PairGuard { max_messages: 1, ..Default::default() });
+    let mut initial = PromptOptions {
+        prompt_id: Some("first".into()),
+        provenance: Some(crate::prompt_provenance::session_message(
+            &peer.id,
+            "peer-a",
+            &session.id,
+        )),
+        ..Default::default()
+    };
+    hub.agent_pair_check(
+        &session,
+        &[json!({"type":"text","text":"first"})],
+        "test",
+        false,
+        &mut initial,
+    )
+    .unwrap();
+    initial.on_accepted.take().expect("exchange must be counted")(json!({}));
+    let mut opts = PromptOptions {
+        prompt_id: Some("msg-topic".into()),
+        thread: Some("topic:release".into()),
+        agent: Some("peer-a".into()),
+        provenance: Some(crate::prompt_provenance::session_message(
+            &peer.id,
+            "peer-a",
+            &session.id,
+        )),
+        ..Default::default()
+    };
+    let blocks = [json!({"type":"text","text":"retry"})];
+    hub.agent_pair_check(&session, &blocks, "test", false, &mut opts).expect_err("pair must hold");
+    let entries = hub.events(&session.id, 0, 1000).unwrap();
+    let record = entries.iter().find(|r| r.kind == "agent_pair_held").unwrap();
+    let held = Held::from_record(&session.id, &record.msg).unwrap();
+    assert_eq!(held.provenance["threadId"], "topic:release");
+    let mut released = PromptOptions {
+        prompt_id: Some(held.prompt_id.clone()),
+        provenance: Some(held.provenance.clone()),
+        ..Default::default()
+    };
+    hub.pairs_state().releasing.insert(held.prompt_id);
+    hub.agent_pair_check(&session, &blocks, "test", false, &mut released).unwrap();
+    assert_eq!(released.provenance.unwrap()["threadId"], "topic:release");
+    hub.shutdown_all().await;
 }

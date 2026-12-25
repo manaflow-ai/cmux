@@ -96,10 +96,23 @@ pub fn turn_prompt(chat: &OptChat, start: &Value, system_text: &str) -> TurnProm
         );
     }
     // The turn's subagents-at-work line and its Home workspace block went before its messages.
+    // The clock line (newer turns) came first.
+    let now = start["layout"]["now"].as_str();
+    let memory = start["layout"]["memory_block"]
+        .as_str()
+        .filter(|_| start["layout"]["memory_block_sent"] != false);
     let at_work = start["layout"]["at_work"].as_str();
+    let computer = start["layout"]["computer"].as_str();
     let home = start["layout"]["home_workspace"].as_str();
-    let tail = at_work
+    let open_items = start["layout"]["open_items"].as_str();
+    let held_news = start["layout"]["held_news"].as_str();
+    let turn_start = start["layout"]["turn_start"].as_str();
+    let checks = start["layout"]["turn_checks"].as_str();
+    let tail = now
         .into_iter()
+        .chain(memory)
+        .chain(at_work)
+        .chain(computer)
         .chain(home)
         .chain(messages.iter().map(|m| m.2.as_str()))
         .collect::<Vec<_>>()
@@ -132,6 +145,7 @@ pub fn turn_prompt(chat: &OptChat, start: &Value, system_text: &str) -> TurnProm
             parts: parts.clone(),
             front: n("front"),
             unbuilt: crate::state::parse_nodes(&names("unbuilt"))?,
+            previews: crate::state::parse_nodes(&names("previews"))?,
             cuts: d
                 .get("cuts")
                 .and_then(Value::as_array)
@@ -155,8 +169,13 @@ pub fn turn_prompt(chat: &OptChat, start: &Value, system_text: &str) -> TurnProm
     let delta = frozen_input.map(|(_, delta)| delta);
     let view_text = view.as_deref().unwrap_or("");
     let input_tail = || {
-        at_work
-            .into_iter()
+        // The order brain/turns.rs sends it in.
+        now.into_iter()
+            .chain(memory)
+            .chain(at_work)
+            .chain(open_items)
+            .chain(held_news)
+            .chain(computer)
             .chain(home)
             .chain(
                 start["layout"]["resumes"]
@@ -165,6 +184,8 @@ pub fn turn_prompt(chat: &OptChat, start: &Value, system_text: &str) -> TurnProm
                     .flatten()
                     .filter_map(Value::as_str),
             )
+            .chain(turn_start)
+            .chain(checks)
             .collect::<Vec<_>>()
             .join("\n\n")
     };
@@ -263,7 +284,7 @@ pub fn system_parts(system_text: &str) -> Vec<Value> {
     let mut out = vec![
         part(
             "The spec's prompt",
-            "Taelin's one prompt for turns and compactions: the view, turns, compactions.",
+            "The Chief turn's prompt: the view and turn rules.",
             &base,
         ),
         part(
@@ -363,11 +384,11 @@ pub(crate) fn prompt_json(prompt: &TurnPrompt, start: &Value) -> Value {
 /// `/api/turn?key=now`: the view the next turn would read now, in the
 /// cached layout, with no new messages yet.
 pub(crate) fn current(inspector: &Inspector) -> Value {
-    let view = inspector.chat.render_view();
-    let layout = crate::prompt::cached_layout(&inspector.system_text, &view.text, "", true);
+    let (input, _) = inspector.chat.turn_input(None, u64::MAX);
+    let layout = crate::prompt::cached_layout(&inspector.system_text, &input.view, "", true);
     let prompt = TurnPrompt {
-        view: Some(view.text),
-        parts: view.parts,
+        view: Some(input.view),
+        parts: input.frozen.parts,
         messages: Vec::new(),
         system: layout.system,
         blocks: layout.blocks,
@@ -471,7 +492,7 @@ pub fn summaries(events: &[Value]) -> Vec<Value> {
                 let names = &mut rows[k]["tool_names"];
                 names[&name] = json!(names[&name].as_u64().unwrap_or(0) + 1);
             }
-            "node" => match open {
+            "node" if crate::trace::auxiliary(e).is_none() => match open {
                 Some(k) => {
                     rows[k]["nodes_during"] =
                         json!(rows[k]["nodes_during"].as_u64().unwrap_or(0) + 1);

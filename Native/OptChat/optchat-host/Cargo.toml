@@ -5,12 +5,15 @@ edition = "2021"
 description = "OptChat I/O for the MacBook and Mac mini placements: SQLite store, single-writer lock, compactor runner"
 license = "GPL-3.0-or-later"
 publish = false
+autotests = false
 # In the OptChat workspace (optchat-chief's Cargo.lock).
 workspace = "../optchat-chief"
 
 
 [dependencies]
 optchat-core = { path = "../optchat-core" }
+# What an upstream error says (529, 503, 429, retry-after), shared with acpmux.
+cmux-upstream-error = { path = "../../../cmux-tui/crates/cmux-upstream-error" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -21,3 +24,12 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Self-reexecs current_exe() with OPTCHAT_LOCK_CHILD_DIR and calls process::exit / fork.
+[[test]]
+name = "lock"
+path = "tests/lock.rs"

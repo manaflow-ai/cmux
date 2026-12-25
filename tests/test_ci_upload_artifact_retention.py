@@ -3,7 +3,7 @@
 
 The org's Actions artifact storage quota filled on 2026-10-24 ("Artifact storage quota has been
 hit"), and Leo's order was to keep big and long-lived artifacts on R2 or the fleet SSDs
-(2026-10-25: "just use the fucking r2 or the ssds wtf"). This repository is public, so its
+(2026-10-25: "just use the r2 or the ssds"). This repository is public, so its
 artifacts are not billed today, but a step copied into a private repository, or a visibility or
 discount change, would bill them; the rule holds here so it holds everywhere. A step in
 .github/workflows/*.yml or .github/actions/*/action.yml fails when:
@@ -31,6 +31,7 @@ long-retention steps that an allowlist reason excused (14, 21, 30 and 90 days), 
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -39,10 +40,33 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+@functools.lru_cache(maxsize=None)
+def _load_repo_yaml(path: Path) -> dict:
+    return _safe_load_yaml(path.read_text()) or {}
+
+
+def _load_workflow_yaml(path: Path, root: Path) -> dict:
+    if root == ROOT:
+        return _load_repo_yaml(path)
+    return _safe_load_yaml(path.read_text()) or {}
+
+
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = ROOT / "tests/upload_artifact_retention_allowlist.json"
-MAX_DAYS = 3
-MAX_ALLOWED_DAYS = 7
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import artifact_retention  # noqa: E402  (the one source of the day counts: .github/artifact-retention.json)
+
+# The bounds are classes in .github/artifact-retention.json, not numbers typed here.
+_CLASSES = artifact_retention.load_classes()
+MAX_DAYS = _CLASSES["report"]
+MAX_ALLOWED_DAYS = _CLASSES["publish"]
 LARGE_TOKENS = {"app", "dsym", "dsyms", "xcresult", "capture", "captures", "zip", "dmg",
                 "ipa", "xcframework"}
 # Path words that name an archive or a bundle: a shell step may build `<name>.app.zip` and upload it
@@ -81,7 +105,7 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
     callers: dict[str, list[tuple[str, dict]]] = {}
     docs: dict[Path, dict] = {}
     for path in workflow_files(root):
-        docs[path] = doc = yaml.safe_load(path.read_text()) or {}
+        docs[path] = doc = _load_workflow_yaml(path, root)
         for job_id, job in (doc.get("jobs") or {}).items():
             uses = str((job or {}).get("uses", ""))
             if uses.startswith("./.github/workflows/"):
@@ -89,7 +113,7 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
                     (f"{path.relative_to(root).as_posix()}::{job_id}", (job or {}).get("with") or {}))
     for path, doc in docs.items():
         rel = path.relative_to(root).as_posix()
-        for key, options in upload_steps(path, root):
+        for key, options in upload_steps(path, root, doc=doc):
             days = options.get("retention-days")
             match = INPUT_DAYS.match(days) if isinstance(days, str) else None
             if not match:
@@ -107,9 +131,10 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
     return sorted(set(findings))
 
 
-def upload_steps(path: Path, root: Path = ROOT):
+def upload_steps(path: Path, root: Path = ROOT, *, doc: dict | None = None):
     """(key, step `with:` mapping) for every upload-artifact step in one file."""
-    doc = yaml.safe_load(path.read_text()) or {}
+    if doc is None:
+        doc = _load_workflow_yaml(path, root)
     rel = path.relative_to(root).as_posix()
     if "runs" in doc:
         jobs = {"(composite)": {"steps": (doc.get("runs") or {}).get("steps") or []}}
@@ -218,6 +243,69 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(sorted(violations(root)), [".github/workflows/w.yml::j::same",
                                                         ".github/workflows/w.yml::j::same#2",
                                                         ".github/workflows/w.yml::j::same#3"])
+
+
+class RetentionClassTests(unittest.TestCase):
+    """Every literal retention-days is written from .github/artifact-retention.json (hq#11721 row 8)."""
+
+    def _tree(self, tmp: str, step_lines: str) -> Path:
+        import shutil
+        root = Path(tmp)
+        (root / ".github/workflows").mkdir(parents=True)
+        shutil.copy(ROOT / artifact_retention.POLICY, root / artifact_retention.POLICY)
+        (root / ".github/workflows/w.yml").write_text(
+            "jobs:\n  j:\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n"
+            "          name: x\n" + step_lines)
+        return root
+
+    def test_a_hand_typed_literal_with_no_class_fails_and_fix_names_it(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp, "          retention-days: 3\n")
+            self.assertEqual(len(artifact_retention.findings(root)), 1)
+            self.assertEqual(artifact_retention.fix(root), 1)
+            self.assertIn("retention-days: 3  # retention-class: report",
+                          (root / ".github/workflows/w.yml").read_text())
+            self.assertEqual(artifact_retention.findings(root), [])
+
+    def test_a_value_that_is_not_its_class_fails_and_fix_writes_the_class(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp, "          retention-days: 5 # retention-class: handoff; a note\n")
+            self.assertIn("hand-typed", artifact_retention.findings(root)[0])
+            artifact_retention.fix(root)
+            self.assertIn("retention-days: 1 # retention-class: handoff; a note",
+                          (root / ".github/workflows/w.yml").read_text())
+            self.assertEqual(artifact_retention.findings(root), [])
+
+    def test_an_unknown_class_fails_and_prose_and_expressions_are_not_literals(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp, "          retention-days: 1  # retention-class: forever\n"
+                                   "          # kept until it expires (retention-days: 2).\n"
+                                   "          overwrite: true # (retention-days: 9)\n")
+            (root / ".github/workflows/e.yml").write_text(
+                "jobs:\n  j:\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n"
+                "          retention-days: ${{ inputs.retention_days }}\n")
+            found = artifact_retention.findings(root)
+            self.assertEqual(len(found), 1, found)
+            self.assertIn("'forever'", found[0])
+
+    def test_a_flow_style_step_is_checked_and_fixed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp, "")
+            (root / ".github/workflows/f.yml").write_text(
+                "jobs:\n  j:\n    steps:\n      - uses: actions/upload-artifact@v4\n"
+                "        with: {name: x, path: a, retention-days: 3, overwrite: true}\n")
+            self.assertEqual(len(artifact_retention.findings(root)), 1)
+            artifact_retention.fix(root)
+            self.assertEqual(artifact_retention.findings(root), [])
+
+    def test_every_literal_retention_days_names_its_class_and_takes_its_days(self):
+        # Fails on a tree where any step hand-types its days (every one of them before this test).
+        found = artifact_retention.findings()
+        self.assertEqual(found, [], "\n".join(found))
 
 
 class WorkflowTests(unittest.TestCase):

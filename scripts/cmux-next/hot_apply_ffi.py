@@ -25,7 +25,8 @@ cmux-app-ffi-<commit>). For a commit SHA this part:
   swap     quits the app keeping its sessions (`cmux app quit --keep-sessions` from the app's own bin), renames
            the library into place, opens the app again (through launchd's GUI domain where `open` fails: in a
            terminal of the app itself, or over ssh) and waits until its control socket answers from a new pid
-           that stays up STAY_SECONDS. The daemon and its terminals never stop.
+           that stays up STAY_SECONDS. The daemon and its terminals never stop. An app that is not running is
+           not opened: it loads the library at its next launch.
 
 This is a warm swap, not a live one: the C ABI holds state, so the new library loads with the app. A failed check
 after the swap puts the old library (and the old signature) back and opens the app again.
@@ -38,6 +39,7 @@ import json
 import os
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -66,6 +68,16 @@ def carries_dylib(app: Path) -> bool:
 def executable(app: Path) -> Path:
     with open(app / "Contents/Info.plist", "rb") as handle:
         return app / "Contents/MacOS" / plistlib.load(handle)["CFBundleExecutable"]
+
+
+# The app's code, which links the library: CmuxNextApp.framework behind a stub executable (CMUX-629),
+# or the executable itself in a static (live code) build.
+CODE_FRAMEWORK_BINARY = "Contents/Frameworks/CmuxNextApp.framework/Versions/A/CmuxNextApp"
+
+
+def code_image(app: Path) -> Path:
+    framework = app / CODE_FRAMEWORK_BINARY
+    return framework if framework.is_file() else executable(app)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -174,11 +186,13 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def fetch_library(source: str, state: Path, fetch, fetch_kept) -> tuple[Path, str]:
@@ -226,13 +240,73 @@ def host_arch() -> str:
     return "arm64" if os.uname().machine in ("arm64", "aarch64") else "x86_64"
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = _run
+
+_MACHO_ARCH_NAMES = {
+    (0x0100000C, 0): "arm64",
+    (0x0100000C, 1): "arm64",
+    (0x0100000C, 2): "arm64e",
+    (0x01000007, 0): "x86_64",
+    (0x01000007, 3): "x86_64",
+    (0x01000007, 8): "x86_64h",
+    (7, 3): "i386",
+    (12, 9): "armv7",
+    (12, 11): "armv7s",
+    (12, 12): "armv7k",
+}
+
+
+def _macho_arch_name(cputype: int, cpusubtype: int) -> str | None:
+    return _MACHO_ARCH_NAMES.get((cputype, cpusubtype & 0x00FFFFFF))
+
+
+def _macho_archs(path: Path) -> list[str] | None:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    if len(head) < 12:
+        return None
+    magic = struct.unpack_from(">I", head, 0)[0]
+    if magic in (0xFEEDFACF, 0xFEEDFACE):
+        cputype, cpusubtype = struct.unpack_from(">II", head, 4)
+        name = _macho_arch_name(cputype, cpusubtype)
+        return [name] if name else None
+    if magic in (0xCFFAEDFE, 0xCEFAEDFE):
+        cputype, cpusubtype = struct.unpack_from("<II", head, 4)
+        name = _macho_arch_name(cputype, cpusubtype)
+        return [name] if name else None
+    if magic in (0xCAFEBABE, 0xBEBAFECA, 0xCAFEBABF, 0xBFBAFECA):
+        endian = ">" if magic in (0xCAFEBABE, 0xCAFEBABF) else "<"
+        entry_size = 20 if magic in (0xCAFEBABE, 0xBEBAFECA) else 32
+        nfat = struct.unpack_from(f"{endian}I", head, 4)[0]
+        if nfat == 0 or nfat > 64 or 8 + nfat * entry_size > len(head):
+            return None
+        out: list[str] = []
+        for idx in range(nfat):
+            cputype, cpusubtype = struct.unpack_from(f"{endian}II", head, 8 + idx * entry_size)
+            name = _macho_arch_name(cputype, cpusubtype)
+            if not name:
+                return None
+            out.append(name)
+        return out
+    return None
+
+
 def archs(path: Path) -> list[str]:
+    if _run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        parsed = _macho_archs(path)
+        if parsed is not None:
+            return parsed
     return _run("lipo", "-archs", str(path)).stdout.split()
 
 
 def imports(app: Path) -> set[str]:
-    """The symbols the app's executable binds to libcmux_app_ffi (nm -m: `(from libcmux_app_ffi)`)."""
-    out = _run("nm", "-m", "-u", "-arch", host_arch(), str(executable(app))).stdout
+    """The symbols the app's code binds to libcmux_app_ffi (nm -m: `(from libcmux_app_ffi)`). The stub
+    executable binds none, so it is the code image's, or every library would pass this check."""
+    out = _run("nm", "-m", "-u", "-arch", host_arch(), str(code_image(app))).stdout
     return {line.split()[2] for line in out.splitlines() if line.rstrip().endswith("(from libcmux_app_ffi)")}
 
 
@@ -310,10 +384,38 @@ def reseal(app: Path, work: Path) -> None:
 # ---------------------------------------------------------------- quit, swap, launch
 
 
+def _linux_app_pid(exe: str, real: str, proc: str = "/proc") -> int | None:
+    targets = (exe, real)
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid_s = entry.name
+                if not pid_s.isdigit():
+                    continue
+                try:
+                    link = os.readlink(f"{proc}/{pid_s}/exe").removesuffix(" (deleted)")
+                    if link in targets:
+                        return int(pid_s)
+                except OSError:
+                    pass
+                try:
+                    with open(f"{proc}/{pid_s}/cmdline", "rb") as fh:
+                        argv0 = fh.read().split(b"\x00", 1)[0].decode("utf-8", "replace")
+                    if argv0 in targets:
+                        return int(pid_s)
+                except OSError:
+                    pass
+    except OSError:
+        return None
+    return None
+
+
 def app_pid(app: Path) -> int | None:
     exe = str(executable(app))
     real = os.path.realpath(exe)
-    ps = subprocess.run(["ps", "-axww", "-o", "pid=,comm="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_app_pid(exe, real)
+    ps = subprocess.run(["ps", "-axww", "-o", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout
     for line in ps.splitlines():
         pid, _, comm = line.strip().partition(" ")
         if comm.strip() in (exe, real):
@@ -354,20 +456,51 @@ def quit_keeping_sessions(app: Path) -> int | None:
     raise RuntimeError(f"the app (pid {pid}) did not quit within {QUIT_SECONDS} s of quit --keep-sessions")
 
 
-def open_app(app: Path) -> dict:
+# The app's own background-reopen argument (UpdateRelaunchFocus.reopenArgument): a launch with it starts behind the
+# front app and refuses its launch activation, as an unclicked update's reopen does.
+REOPEN_BEHIND_ARGUMENT = "--cmux-update-reopened-behind"
+
+
+def is_frontmost(pid: int | None) -> bool:
+    """Whether pid is the frontmost app now (lsappinfo). False when it is not, or when lsappinfo cannot say (ssh, no
+    window server): a relaunch then stays behind, and a person who was in the app clicks it once, rather than a
+    relaunch nobody watched taking the keyboard from the app a person types in (Leo, 2026-10-31: "WHY DOES
+    the dev build keep stealing focus")."""
+    if pid is None:
+        return False
+    try:
+        front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if not front:
+            return False
+        info = subprocess.run(["lsappinfo", "info", "-only", "pid", front], capture_output=True, text=True,
+                              timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    digits = "".join(ch if ch.isdigit() else " " for ch in info.split("=", 1)[-1]).split()
+    return bool(digits) and int(digits[0]) == pid
+
+
+def open_argv(app: Path, behind: bool) -> list[str]:
+    """`open` for APP: in front as before when the app was frontmost at its quit, else behind (-g, and the reopen
+    argument so the app refuses its own launch activation)."""
+    return ["open", "-g", str(app), "--args", REOPEN_BEHIND_ARGUMENT] if behind else ["open", str(app)]
+
+
+def open_app(app: Path, behind: bool = True) -> dict:
     """Opens APP: `open`, or, where LaunchServices does not answer, a one-shot agent in the user's GUI domain.
 
     `open` fails in the two places hot-apply runs from most: a terminal of the app itself, which outlives
     `cmux app quit --keep-sessions` but whose LaunchServices connection went with the app (error -600), and an
     ssh session, which has no window server. launchd's gui/<uid> domain opens the app in the console session from
     both. Returns {"via": "open"} or {"via": "launchd", "label", "plist"} for close_opener()."""
-    done = _run("open", str(app), check=False)
+    argv = open_argv(app, behind)
+    done = _run(*argv, check=False)
     if done.returncode == 0:
         return {"via": "open"}
     label = f"com.cmux.hot-apply-ffi.open.{os.getpid()}.{time.monotonic_ns()}"
     plist = Path(tempfile.mkdtemp(prefix="hot-apply-ffi-open.")) / f"{label}.plist"
     with open(plist, "wb") as handle:
-        plistlib.dump({"Label": label, "ProgramArguments": ["/usr/bin/open", str(app)], "RunAtLoad": True,
+        plistlib.dump({"Label": label, "ProgramArguments": ["/usr/bin/open", *argv[1:]], "RunAtLoad": True,
                        "LaunchOnlyOnce": True}, handle)
     boot = _run("launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist), check=False)
     if boot.returncode != 0:
@@ -385,10 +518,11 @@ def close_opener(opener: dict) -> None:
     shutil.rmtree(Path(opener["plist"]).parent, ignore_errors=True)
 
 
-def launch(app: Path, old_pid: int | None) -> dict:
-    """Opens APP and waits until a new pid's control socket answers, then that it stays up STAY_SECONDS."""
+def launch(app: Path, old_pid: int | None, front: bool = False) -> dict:
+    """Opens APP (behind unless `front`: it was frontmost at its quit) and waits until a new pid's control socket
+    answers, then that it stays up STAY_SECONDS."""
     t0 = time.monotonic()
-    opener = open_app(app)
+    opener = open_app(app, behind=not front)
     try:
         deadline = t0 + LAUNCH_SECONDS
         pid = None
@@ -402,7 +536,11 @@ def launch(app: Path, old_pid: int | None) -> dict:
     finally:
         close_opener(opener)
     answered = time.monotonic() - t0
-    time.sleep(STAY_SECONDS)
+    # The check is that the app stays up STAY_SECONDS, so that whole window is spent; it is watched throughout so a
+    # crash fails at once instead of at its end.
+    stay_until = time.monotonic() + STAY_SECONDS
+    while time.monotonic() < stay_until and app_pid(app) == pid:
+        time.sleep(min(0.5, max(0.0, stay_until - time.monotonic())))
     if app_pid(app) != pid:
         raise RuntimeError(f"the app (pid {pid}) did not stay up {STAY_SECONDS:g} s")
     return {"pid": pid, "answered_seconds": round(answered, 3), "stayed_seconds": STAY_SECONDS, "opened_via": opener["via"]}
@@ -450,7 +588,7 @@ def swap(app: Path, new: Path, state: Path, how: str, identity: str | None, phas
         if not copy.is_file():
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dest, copy)
-        undo = {"copy": str(copy), "sha256": prior, "how": how}
+        undo = {"copy": str(copy), "sha256": prior, "how": how, "was_running": app_pid(app) is not None}
         if how == "reseal":
             undo["signature"] = keep_signature(app, state)
     with tempfile.TemporaryDirectory(prefix="hot-apply-ffi.") as work:
@@ -463,6 +601,8 @@ def swap(app: Path, new: Path, state: Path, how: str, identity: str | None, phas
         step = {"from": prior, "to": to, "signed": how}
         with phases("quit"):
             started = time.monotonic()
+            front = is_frontmost(app_pid(app))
+            undo["front"] = front
             step["quit_pid"] = quit_keeping_sessions(app)
             step["quit_seconds"] = round(time.monotonic() - started, 3)
         try:
@@ -472,8 +612,13 @@ def swap(app: Path, new: Path, state: Path, how: str, identity: str | None, phas
                     reseal(app, Path(work))
             if sha256_file(dest) != to:
                 raise RuntimeError(f"{DYLIB} does not hash to the library put in ({to})")
-            with phases("launch"):
-                step["launch"] = launch(app, step["quit_pid"])
+            if step["quit_pid"] is None:
+                # An app that was not running stays stopped and loads the library when it opens (hot-verify.py puts
+                # a lagging NIGHTLY's copy on its branch's pinned release before the copy's first launch).
+                step["launch"] = None
+            else:
+                with phases("launch"):
+                    step["launch"] = launch(app, step["quit_pid"], front)
         except Exception as error:
             error.undo = undo  # type: ignore[attr-defined]
             raise
@@ -487,10 +632,14 @@ def put_back(app: Path, undo: dict) -> dict:
         running = app_pid(app)
         if running and app_answers(app):
             return {"ok": True, "running_sha256": undo["sha256"], "app": "unchanged"}
-    old = quit_keeping_sessions(app) if app_pid(app) else None
+    running = app_pid(app)
+    front = bool(undo.get("front")) or (running is not None and is_frontmost(running))
+    old = quit_keeping_sessions(app) if running else None
     place(Path(undo["copy"]), dest)
     if undo.get("signature"):
         restore_signature(app, undo["signature"])
     if sha256_file(dest) != undo["sha256"]:
         raise RuntimeError(f"{DYLIB} does not hash to the library put back ({undo['sha256']})")
-    return {"ok": True, "running_sha256": undo["sha256"], "launch": launch(app, old)}
+    if old is None and not undo.get("was_running", True):
+        return {"ok": True, "running_sha256": undo["sha256"], "launch": None}  # it was not running: it stays stopped
+    return {"ok": True, "running_sha256": undo["sha256"], "launch": launch(app, old, front)}

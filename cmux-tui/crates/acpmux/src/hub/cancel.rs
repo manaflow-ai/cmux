@@ -20,7 +20,7 @@
 //! Codex's `turn/interrupt`, ACP `session/cancel`), and if the turn is still open [`INTERRUPT_GRACE`]
 //! later acpmux ends its process (its own process group, `ChildAgent::kill`), ends the turn,
 //! and starts it again on the same conversation before the next turn can start
-//! (`turns.rs` `finish_turn`). Until the turn ends the row reads `stopping`; what the ended
+//! (`turns/finish.rs` `finish_turn`). Until the turn ends the row reads `stopping`; what the ended
 //! process still had in flight never reaches the next turn (`permissions.rs`).
 //!
 //! Stop never ends a process that runs background work (2026-10-31: a Stop for one tool call
@@ -63,6 +63,10 @@
 //! turn reads `stopping`, and its prompt never reaches the agent that comes (`turns.rs`).
 
 use super::*;
+
+/// An Antigravity chat's Stop stops only its main agent (`antigravity_stop.rs`).
+#[path = "antigravity_stop.rs"]
+pub(in crate::hub) mod antigravity_stop;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::AtomicU64;
 
@@ -70,12 +74,84 @@ use std::sync::atomic::AtomicU64;
 /// person's (`server/requests/person_stop.rs`).
 pub(crate) const PERSON_STOP_FEATURE: &str = "personStop";
 
+#[path = "cancel_text.rs"]
+mod text;
+pub(crate) use text::{PROMPT_FEATURE, STEER_FEATURE, TEXT_FEATURE, conditional};
+
 /// How long a cancelled turn waits for its agent's answer before acpmux ends it.
 const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long an agent that did not answer within [`CANCEL_GRACE`] gets after its second cancel before
 /// acpmux ends its process.
 const INTERRUPT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long a Stop waits for the chat's agent slot (`session.child`). Another operation can hold
+/// it without bound: an agent's start or kill, a write to a harness that stopped reading
+/// (`tools.rs`), the end of a hosted agent whose link does not answer. A Stop that waited on it
+/// never answered and its turn never ended (freeze map, ask-bb427cbcae). Past this the Stop is
+/// taken all the same and its escalation ends the turn itself (`stop_escalated` `slot_held`).
+// timeout: past it the Stop is taken anyway and its escalation ends the turn (slot_held).
+const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Another operation held the agent slot through [`SLOT_WAIT`].
+struct SlotHeld;
+
+/// What a Stop actually delivered to the agent for a turn.
+#[derive(Clone, Debug)]
+pub(super) struct CancelDelivered {
+    pub(super) turn_id: String,
+    pub(super) kind: CancelKind,
+    pub(super) at: tokio::time::Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CancelKind {
+    /// Antigravity accepted `CancelCascadeInvocation` (`antigravity_stop.rs`).
+    MainOnly,
+    /// ACP `session/cancel` (or adapter interrupt) was written to the agent.
+    SessionCancel,
+}
+
+/// Sleeps until `target`, granting one extra `grace` window if the daemon's runtime stalled
+/// while waiting (or the wakeup overshot `target` by at least `runtime_stall::STALL`), so a
+/// stalled runtime that could not read the agent's cancel reply does not kill a healthy agent
+/// the instant tasks resume.
+async fn sleep_grace_until_with(
+    started: tokio::time::Instant,
+    target: tokio::time::Instant,
+    grace: std::time::Duration,
+    stalled_since: impl Fn(std::time::Instant) -> bool,
+) {
+    tokio::time::sleep_until(target).await;
+    let now = tokio::time::Instant::now();
+    let stalled = stalled_since(started.into_std())
+        || now.saturating_duration_since(target) >= crate::daemon::runtime_stall::STALL;
+    if stalled {
+        tokio::time::sleep(grace).await;
+    }
+}
+
+async fn sleep_grace_until(
+    started: tokio::time::Instant,
+    target: tokio::time::Instant,
+    grace: std::time::Duration,
+) {
+    sleep_grace_until_with(started, target, grace, crate::daemon::runtime_stall::stalled_since)
+        .await;
+}
+
+async fn sleep_grace(grace: std::time::Duration) {
+    let started = tokio::time::Instant::now();
+    sleep_grace_until(started, started + grace, grace).await;
+}
+
+/// The agent in the chat's slot now, waiting at most [`SLOT_WAIT`] for the slot.
+async fn slot_agent(session: &Session) -> Result<Option<Arc<ChildAgent>>, SlotHeld> {
+    match tokio::time::timeout(SLOT_WAIT, session.child.lock()).await {
+        Ok(slot) => Ok(slot.clone()),
+        Err(_) => Err(SlotHeld),
+    }
+}
 
 /// The answer acpmux gives a turn it ended itself; `restarted` when it ended the agent's
 /// process for it too.
@@ -87,16 +163,24 @@ pub(super) fn forced_answer(restarted: bool) -> Value {
     json!({"stopReason": "cancelled", "_meta": {"acpmux": mux}})
 }
 
+pub(super) use text::CancelScopes;
+
 /// Whether a Stop is ending turn `turn_id` (it reads `stopping`, or acpmux ended it already):
 /// another agent's message does not go into it (`steer_end.rs` `steer_turn`, `inbox.rs`).
 pub(super) fn is_stopping(session: &Session, turn_id: &str) -> bool {
-    session.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn_id)
-        || forced_turn(session, turn_id)
+    session.marked_stopping(turn_id) || forced_turn(session, turn_id)
 }
 
 /// Whether acpmux ended turn `turn_id` itself, its agent never answering the Stop.
 pub(super) fn forced_turn(session: &Session, turn_id: &str) -> bool {
     session.cancel_forced_turn.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn_id)
+}
+
+/// A queued interrupt can be withdrawn before its stop. The continuation
+/// logged by a chat move belongs to the destination and never queues here.
+enum Replacement<'a> {
+    Queued(&'a str),
+    Move(&'a str),
 }
 
 impl Hub {
@@ -156,7 +240,13 @@ impl Hub {
             .filter(|q| q.goes_in_by_itself())
             .map(|q| {
                 // One sent now waits too: the Stop came after it.
-                (q.held, q.sent_now) = (true, false);
+                (q.held, q.sent_now, q.steer) = (true, false, false);
+                session
+                    .steer_now
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .step
+                    .remove(&q.prompt_id);
                 q.prompt_id.clone()
             })
             .collect();
@@ -185,14 +275,118 @@ impl Hub {
         first
     }
 
+    /// The Stop's turn ends without its agent: another operation holds the agent slot, so
+    /// neither a second cancel nor a restart can reach the agent. Only acpmux's turn ends, as a
+    /// spared one does; the agent and whatever holds its slot run on.
+    fn end_past_held_slot(&self, session: &Session, turn: &TurnInfo) {
+        tracing::warn!(session = %session.id, turn_id = %turn.turn_id, "the agent slot stayed held through the Stop: ending only its turn");
+        self.append(
+            session,
+            "mux",
+            "stop_escalated",
+            json!({"turnId": turn.turn_id, "step": "slot_held"}),
+        );
+        Self::force_cancel(session, turn);
+    }
+
+    /// The turn reads `stopping`; its first Stop starts the escalation that ends it.
+    fn take_stop(self: &Arc<Self>, session: &Arc<Session>, turn: &TurnInfo) {
+        if self.mark_stopping(session, turn) {
+            tokio::spawn(self.clone().escalate_stop(session.clone(), turn.clone()));
+        }
+    }
+
+    fn record_cancel_delivered(session: &Session, turn: &TurnInfo, kind: CancelKind) {
+        let turn_id = Self::carried_on(session, turn)
+            .map(|current| current.turn_id)
+            .unwrap_or_else(|| turn.turn_id.clone());
+        let prior = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let prior_matches = prior
+            .as_ref()
+            .is_some_and(|e| e.turn_id == turn_id || Self::succeeds(session, &e.turn_id, &turn_id));
+        let mut slot = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = slot.as_ref()
+            && (existing.turn_id == turn_id
+                || (prior_matches && prior.as_ref().is_some_and(|e| e.turn_id == existing.turn_id)))
+            && (existing.kind == CancelKind::MainOnly || existing.kind == kind)
+        {
+            return;
+        }
+        *slot = Some(CancelDelivered { turn_id, kind, at: tokio::time::Instant::now() });
+    }
+
+    fn cancel_delivered_for(session: &Session, turn: &TurnInfo) -> Option<CancelDelivered> {
+        let current_id = Self::carried_on(session, turn)
+            .map(|current| current.turn_id)
+            .unwrap_or_else(|| turn.turn_id.clone());
+        let delivered =
+            session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        (delivered.turn_id == current_id
+            || delivered.turn_id == turn.turn_id
+            || Self::succeeds(session, &delivered.turn_id, &current_id))
+        .then_some(delivered)
+    }
+
+    fn spare_stopped_agent(
+        &self,
+        session: &Session,
+        turn: &TurnInfo,
+        current: &TurnInfo,
+        reason: &str,
+    ) {
+        tracing::warn!(session = %session.id, turn_id = %turn.turn_id, reason, "the agent has work to preserve after Stop: ending only its turn");
+        self.append(
+            session,
+            "mux",
+            "stop_escalated",
+            json!({"turnId": turn.turn_id, "step": "spared", "reason": reason}),
+        );
+        Self::force_cancel(session, current);
+    }
+
+    async fn send_session_cancel_and_wait(
+        session: &Session,
+        child: &ChildAgent,
+        sid: Option<&str>,
+        grace: std::time::Duration,
+        label: &str,
+    ) -> bool {
+        let started = tokio::time::Instant::now();
+        let deadline = started + grace;
+        let mut written = false;
+        if let Some(sid) = sid {
+            let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
+            match tokio::time::timeout_at(deadline, cancel).await {
+                Ok(Ok(())) => written = true,
+                Ok(Err(e)) => tracing::debug!(session = %session.id, "{label}: {e}"),
+                Err(_) => tracing::debug!(session = %session.id, "{label}: not written"),
+            }
+        }
+        sleep_grace_until(started, deadline, grace).await;
+        written
+    }
+
     /// An open turn gets a second cancel, then recovery if it still has not ended.
     /// Silence is not an acknowledgement: a wedged harness can stop producing events
     /// while its process remains alive. Background work still prevents a process restart.
     async fn escalate_stop(self: Arc<Self>, session: Arc<Session>, turn: TurnInfo) {
-        tokio::time::sleep(CANCEL_GRACE).await;
+        sleep_grace(CANCEL_GRACE).await;
         // The turn, or the turn its agent ran on into meanwhile (`carried_turn.rs`).
         let open = || Self::carried_on(&session, &turn);
         let Some(current) = open() else { return };
+        // If the first cancel finished delivering after `take_stop` spawned us (e.g. an
+        // Antigravity main-only probe took up to MAIN_ONLY_BUDGET before falling back to
+        // `session/cancel`, or waited on `input_handoff`), honor the full `CANCEL_GRACE` from
+        // when it was actually delivered.
+        if let Some(delivered) = Self::cancel_delivered_for(&session, &current) {
+            let until = delivered.at + CANCEL_GRACE;
+            let now = tokio::time::Instant::now();
+            if until > now {
+                sleep_grace(until.saturating_duration_since(now)).await;
+            }
+        }
+        let Some(current) = open() else { return };
+        let delivered = Self::cancel_delivered_for(&session, &current);
         // A writer still preparing the turn has nothing in the harness to interrupt.
         // Fence it before settling, so it cannot deliver that prompt after this Stop.
         let unwritten = {
@@ -210,10 +404,27 @@ impl Hub {
             return;
         }
         // The agent that runs the turn now: a failover may have replaced the one the Stop saw.
-        let Some(child) = session.child.lock().await.clone() else {
-            Self::force_cancel(&session, &current);
-            return;
+        let child = match slot_agent(&session).await {
+            Ok(Some(child)) => child,
+            Ok(None) => {
+                Self::force_cancel(&session, &current);
+                return;
+            }
+            Err(SlotHeld) => {
+                self.end_past_held_slot(&session, &current);
+                return;
+            }
         };
+        // Antigravity already took a main-only stop for this turn: do not call
+        // `CancelCascadeInvocation` a second time (agy refuses with "executor is already
+        // canceling"), do not fall back to `session/cancel` (`ForceStopCascadeTree`, which
+        // kills its subagents), and never restart its process. End only acpmux's turn.
+        if session.main_only_stop(&current.turn_id)
+            || delivered.as_ref().is_some_and(|d| d.kind == CancelKind::MainOnly)
+        {
+            self.spare_stopped_agent(&session, &turn, &current, "main_only");
+            return;
+        }
         tracing::warn!(session = %session.id, turn_id = %turn.turn_id, "the agent has not answered Stop: cancelling again");
         self.append(
             &session,
@@ -221,21 +432,82 @@ impl Hub {
             "stop_escalated",
             json!({"turnId": turn.turn_id, "step": "interrupt"}),
         );
-        let deadline = tokio::time::Instant::now() + INTERRUPT_GRACE;
-        // Bounded: an agent that stopped reading its input is ended all the same.
-        if let Some(sid) = session.meta().agent_session_id {
-            let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
-            match tokio::time::timeout_at(deadline, cancel).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::debug!(session = %session.id, "second cancel: {e}"),
-                Err(_) => tracing::debug!(session = %session.id, "second cancel: not written"),
-            }
-        }
-        tokio::time::sleep_until(deadline).await;
-        let Some(current) = open() else { return };
-        let Some(child) = session.child.lock().await.clone() else {
-            Self::force_cancel(&session, &current);
+        // Antigravity takes a cancel of its main agent only (`antigravity_stop.rs`), bounded by
+        // its own MAIN_ONLY_BUDGET: only probe it when no cancel was delivered yet for this turn.
+        // Once `session/cancel` was already delivered, never re-probe `cancel_main_only` (an agent
+        // hung in canceling state would answer "executor is already canceling" and be spared
+        // forever). Run before starting the `session/cancel` timer so the probe never steals
+        // time from `session/cancel`.
+        let sid = session.read_meta(|m| m.agent_session_id.clone());
+        if delivered.is_none()
+            && let Some(sid) = sid.as_deref()
+            && self.cancel_main_only(&session, &child, sid).await
+        {
+            Self::record_cancel_delivered(&session, &current, CancelKind::MainOnly);
+            self.spare_stopped_agent(&session, &turn, &current, "main_only");
             return;
+        }
+        // When an Antigravity chat falls back to `session/cancel` here and no `session/cancel`
+        // was sent earlier for this turn, this is the agent's FIRST real ACP `session/cancel`:
+        // give it a full `CANCEL_GRACE` before sending a second `session/cancel` +
+        // `INTERRUPT_GRACE`, instead of killing a healthy harness mid-unwind seconds later.
+        let first_fallback_cancel = Self::may_stop_main_only(&session)
+            && !delivered.as_ref().is_some_and(|d| d.kind == CancelKind::SessionCancel);
+        if first_fallback_cancel {
+            if Self::send_session_cancel_and_wait(
+                &session,
+                &child,
+                sid.as_deref(),
+                CANCEL_GRACE,
+                "fallback cancel",
+            )
+            .await
+            {
+                Self::record_cancel_delivered(&session, &current, CancelKind::SessionCancel);
+            }
+            let Some(current) = open() else { return };
+            let child = match slot_agent(&session).await {
+                Ok(Some(child)) => child,
+                Ok(None) => {
+                    Self::force_cancel(&session, &current);
+                    return;
+                }
+                Err(SlotHeld) => {
+                    self.end_past_held_slot(&session, &current);
+                    return;
+                }
+            };
+            tracing::warn!(session = %session.id, turn_id = %turn.turn_id, "the agent has not answered fallback session/cancel: cancelling again");
+            let sid = session.read_meta(|m| m.agent_session_id.clone());
+            Self::send_session_cancel_and_wait(
+                &session,
+                &child,
+                sid.as_deref(),
+                INTERRUPT_GRACE,
+                "second cancel",
+            )
+            .await;
+        } else {
+            Self::send_session_cancel_and_wait(
+                &session,
+                &child,
+                sid.as_deref(),
+                INTERRUPT_GRACE,
+                "second cancel",
+            )
+            .await;
+        }
+        let Some(current) = open() else { return };
+        let child = match slot_agent(&session).await {
+            Ok(Some(child)) => child,
+            Ok(None) => {
+                Self::force_cancel(&session, &current);
+                return;
+            }
+            Err(SlotHeld) => {
+                self.end_past_held_slot(&session, &current);
+                return;
+            }
         };
         // Keep the harness while unread steering messages still need its acknowledgement.
         // Killing it first loses the proof needed to return an unread message without
@@ -256,14 +528,7 @@ impl Hub {
         };
         // Background work and unacknowledged messages outlive this logical turn.
         if let Some(reason) = spare {
-            tracing::warn!(session = %session.id, turn_id = %turn.turn_id, reason, "the agent has work to preserve after Stop: ending only its turn");
-            self.append(
-                &session,
-                "mux",
-                "stop_escalated",
-                json!({"turnId": turn.turn_id, "step": "spared", "reason": reason}),
-            );
-            Self::force_cancel(&session, &current);
+            self.spare_stopped_agent(&session, &turn, &current, reason);
             return;
         }
         self.restart_stopped_agent(&session, &child, &current).await;
@@ -322,7 +587,10 @@ impl Hub {
         {
             // Under the agent slot: it is still this agent's, and the turn still runs, as the
             // marks are set, so the turn's end (`finish_turn`) reads them, whenever it comes.
-            let mut slot = session.child.lock().await;
+            let Ok(mut slot) = tokio::time::timeout(SLOT_WAIT, session.child.lock()).await else {
+                self.end_past_held_slot(session, turn);
+                return;
+            };
             if slot.as_ref().is_none_or(|c| c.generation != child.generation) {
                 return;
             }
@@ -368,7 +636,11 @@ impl Hub {
     }
 
     pub async fn cancel(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), RpcError> {
-        self.cancel_preserving_queued(session, None).await
+        // A chat a cmux terminal drives stops that terminal's turn (`terminal_input.rs`).
+        if let Some(stopped) = self.stop_in_terminal(session).await {
+            return stopped;
+        }
+        self.cancel_matching(session, None, None).await
     }
 
     /// Cancel exactly a workflow's accepted prompt. A completed prompt never retargets the
@@ -401,6 +673,10 @@ impl Hub {
                 "a cancelled prompt's stop: {}",
                 e.message
             );
+        } else {
+            // Queue admission may have won between the first removal and
+            // the durable prompt fence. No new fallback can join after it.
+            self.remove_queued(session, prompt);
         }
     }
 
@@ -408,31 +684,74 @@ impl Hub {
     /// prompts, a prompt promoted with Send now included, except `replacement` (an interrupt's
     /// own prompt); other agents' messages are held, never dropped (`hold_agent_messages`).
     /// Any other Stop withdraws nothing: the queue runs on once the turn ends.
-    pub(super) async fn cancel_preserving_queued(
+    pub(super) async fn cancel_turn_for_replacement(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        replacement: Option<&str>,
-    ) -> Result<(), RpcError> {
-        self.cancel_matching(session, replacement, None).await
+        turn_id: &str,
+        prompt_id: &str,
+    ) {
+        let replacement = Replacement::Queued(prompt_id);
+        if let Err(e) = self.cancel_matching(session, Some((turn_id, replacement)), None).await {
+            tracing::warn!(session = %session.id, "interrupt for a queued prompt: {}", e.message);
+        }
+    }
+
+    pub(super) async fn cancel_turn_for_move(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        turn_id: &str,
+        prompt_id: &str,
+    ) {
+        let replacement = Replacement::Move(prompt_id);
+        if let Err(e) = self.cancel_matching(session, Some((turn_id, replacement)), None).await {
+            tracing::warn!(session = %session.id, "interrupt for a chat move: {}", e.message);
+        }
     }
 
     async fn cancel_matching(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        replacement: Option<&str>,
+        target: Option<(&str, Replacement<'_>)>,
         expected_prompt: Option<&str>,
     ) -> Result<(), RpcError> {
+        let replacement = match &target {
+            Some((_, Replacement::Queued(id))) => {
+                // Load a cold stop index outside both critical sections.
+                self.prompt_is_stopped(session, id)?;
+                Some(*id)
+            }
+            Some((_, Replacement::Move(id))) => Some(*id),
+            None => None,
+        };
         // Match and fence while holding the turn identity lock. A workflow's stale
         // child record must not cancel a queued/person turn that replaced its prompt.
         let turn = {
+            // Queue edits and Stop-index hydration can wait for the journal,
+            // and a journal writer can wait for turn. Always take turn last.
+            let _queue = if let Some((_, Replacement::Queued(id))) = &target {
+                let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if !queue.iter().any(|q| q.prompt_id == *id && q.sent_now)
+                    || self.prompt_is_stopped(session, id)?
+                {
+                    return Ok(());
+                }
+                Some(queue)
+            } else {
+                None
+            };
             let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
             if expected_prompt
                 .is_some_and(|expected| turn.as_ref().is_none_or(|turn| turn.prompt_id != expected))
+                || target.is_some_and(|(expected, _)| {
+                    turn.as_ref().is_none_or(|t| t.turn_id != expected)
+                })
             {
                 return Ok(());
             }
             // First: a prompt about to be written sees it (`turns.rs`).
-            session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            session.record_cancel(turn.as_ref().map(|t| t.turn_id.as_str()));
+            // Asked for: the newest stop is this one, not one acpmux made (`cut_cause.rs`).
+            super::cut_cause::clear(session);
             // A start that waits to be tried again ends its wait (`start_retry.rs`).
             session.start_retry_wake.notify_waiters();
             turn.clone()
@@ -442,11 +761,25 @@ impl Hub {
         if expected_prompt.is_none() {
             self.stop_auto_resume(session);
             self.stop_subagent_retries(session, false);
+            if turn.is_none() && !self.continuation_pending(session) {
+                self.restore_after_capacity(session, false);
+            }
         }
         // The exact prompt path already fenced only its own continuation before matching.
         // The turn was captured with its fence before waiting for the child writer.
         // A second Stop must not retarget a queued or auto-resumed next turn.
-        let Some(child) = session.child.lock().await.clone() else {
+        let slot = match slot_agent(session).await {
+            Ok(slot) => slot,
+            // Another operation holds the agent slot: the Stop is taken, and its escalation
+            // ends the turn if the slot stays held (`end_past_held_slot`).
+            Err(SlotHeld) => {
+                if let Some(turn) = turn.and_then(|turn| Self::carried_on(session, &turn)) {
+                    self.take_stop(session, &turn);
+                }
+                return Ok(());
+            }
+        };
+        let Some(child) = slot else {
             // No agent runs the turn right now: it starts, or a failover's fallback does
             // (`turns.rs`). The Stop counted above keeps the turn's prompt from that agent, and the
             // turn then ends as cancelled; until then it reads `stopping`, so the Stop shows.
@@ -493,9 +826,7 @@ impl Hub {
         // Show Stop and start recovery before any writer wait. A full pipe or a
         // stalled handoff must not prevent the cancellation deadline from running.
         let write_deadline = if !compacting && let Some(turn) = turn.as_ref() {
-            if self.mark_stopping(session, turn) {
-                tokio::spawn(self.clone().escalate_stop(session.clone(), turn.clone()));
-            }
+            self.take_stop(session, turn);
             Some(tokio::time::Instant::now() + CANCEL_GRACE)
         } else {
             None
@@ -556,8 +887,12 @@ impl Hub {
             if turn.as_ref().is_some_and(|turn| Self::carried_on(session, turn).is_none()) {
                 return Ok(());
             }
-            if session.child.lock().await.as_ref().is_none_or(|c| c.generation != child.generation)
-            {
+            let same = match tokio::time::timeout(SLOT_WAIT, session.child.lock()).await {
+                Ok(slot) => slot.as_ref().is_some_and(|c| c.generation == child.generation),
+                // Held: the escalation owns recovery, as for a writer that does not take it.
+                Err(_) => false,
+            };
+            if !same {
                 return Ok(());
             }
         }
@@ -574,7 +909,21 @@ impl Hub {
                 _ => false,
             }
         });
-        let sent = if unwritten {
+        // A duplicate Stop on a turn whose Antigravity main-only stop already succeeded must not
+        // re-probe `cancel_main_only` or risk falling back to `session/cancel` (`ForceStopCascadeTree`).
+        let already_main_only = !compacting
+            && turn.as_ref().is_some_and(|turn| {
+                session.main_only_stop(&turn.turn_id)
+                    || Self::cancel_delivered_for(session, turn)
+                        .is_some_and(|d| d.kind == CancelKind::MainOnly)
+            });
+        let sent = if unwritten || already_main_only {
+            Ok(())
+        } else if !compacting && self.cancel_main_only(session, &child, &sid).await {
+            // Antigravity: its main agent stops, its subagents run on (`antigravity_stop.rs`).
+            if let Some(turn) = turn.as_ref() {
+                Self::record_cancel_delivered(session, turn, CancelKind::MainOnly);
+            }
             Ok(())
         } else {
             // Preserve the compaction snapshot even if the old boundary clears while
@@ -583,13 +932,20 @@ impl Hub {
                 method::SESSION_CANCEL,
                 json!({"sessionId": sid, "_meta": {"acpmux": {"compactionCancelled": compacting}}}),
             );
-            match write_deadline {
+            let written = match write_deadline {
                 Some(deadline) => match tokio::time::timeout_at(deadline, cancel).await {
-                    Ok(result) => result.map_err(|e| RpcError::internal(e.to_string())),
-                    Err(_) => Ok(()), // accepted; escalation continues independently
+                    Ok(Ok(())) => Ok(true),
+                    Ok(Err(e)) => Err(RpcError::internal(e.to_string())),
+                    Err(_) => Ok(false), // accepted; escalation continues independently
                 },
-                None => cancel.await.map_err(|e| RpcError::internal(e.to_string())),
+                None => cancel.await.map(|()| true).map_err(|e| RpcError::internal(e.to_string())),
+            };
+            if matches!(written, Ok(true))
+                && let Some(turn) = turn.as_ref()
+            {
+                Self::record_cancel_delivered(session, turn, CancelKind::SessionCancel);
             }
+            written.map(|_| ())
         };
         drop(input_handoff);
         // Stop always ends the turn: an agent that does not answer the cancel

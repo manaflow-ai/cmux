@@ -1,0 +1,9 @@
+{
+  "name": "collection",
+  "description": "Small widgets like weather and usage.",
+  "settings": {
+    "tabs.newTabApp": "local/customize",
+    "appearance.themeFile": "collection",
+    "sidebar.sectionLook": "card"
+  }
+}

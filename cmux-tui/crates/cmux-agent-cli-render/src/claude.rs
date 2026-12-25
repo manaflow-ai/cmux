@@ -13,6 +13,7 @@
 //! taller than the screen shows its bottom rows, as Ink's main-screen output scrolls.
 
 use serde_json::Value;
+use std::collections::HashMap;
 
 use crate::{BOLD, Cell, FAINT, Grid, INVERSE, Line, Style, wrap};
 
@@ -50,6 +51,13 @@ pub struct Chrome {
     pub draft: String,
     /// Minutes east of UTC, for the time a turn ended.
     pub utc_offset_minutes: i32,
+    /// The finished turn's verb ("Churned", "Brewed"): Claude Code picks it at random and
+    /// stores it nowhere, so only the host's screen has it (a fact it sends beside the
+    /// records). None draws "Worked".
+    pub done_verb: Option<String>,
+    /// The dim text in an empty prompt (a tip, or the model's suggested next prompt): the
+    /// host's fact. None draws none.
+    pub placeholder: Option<String>,
 }
 
 /// One tool call, as its `tool_call` and `tool_call_update` records say.
@@ -87,12 +95,12 @@ fn text_at<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
 /// The transcript the records describe, and whether a turn is still running.
 fn items(records: &[Value]) -> (Vec<Item>, bool) {
     let mut items: Vec<Item> = Vec::new();
+    let mut tool_index: HashMap<&str, usize> = HashMap::new();
     let mut started: Option<u64> = None;
     let mut running = false;
     for record in records {
-        let kind = text_at(record, "/kind").unwrap_or_default();
+        let kind = record.get("kind").and_then(Value::as_str).unwrap_or_default();
         let at = record.get("at").and_then(Value::as_u64);
-        let update = record.pointer("/msg/params/update").unwrap_or(&Value::Null);
         match kind {
             "turn_started" => {
                 started = at;
@@ -103,12 +111,21 @@ fn items(records: &[Value]) -> (Vec<Item>, bool) {
                 running = false;
             }
             "user_message" => {
-                if let Some(text) = text_at(record, "/msg/text") {
+                if let Some(text) =
+                    record.get("msg").and_then(|m| m.get("text")).and_then(Value::as_str)
+                {
                     items.push(Item::Prompt(text.to_owned()));
                 }
             }
             "agent_message_chunk" => {
-                let text = text_at(update, "/content/text").unwrap_or_default();
+                let text = record
+                    .get("msg")
+                    .and_then(|m| m.get("params"))
+                    .and_then(|p| p.get("update"))
+                    .and_then(|u| u.get("content"))
+                    .and_then(|c| c.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 // A watched chat joins the pieces of one answer with a blank line; Claude Code
                 // draws each piece as its own message.
                 let (fresh, text) = match text.strip_prefix("\n\n") {
@@ -121,35 +138,55 @@ fn items(records: &[Value]) -> (Vec<Item>, bool) {
                 }
             }
             "tool_call" => {
-                let id = text_at(update, "/toolCallId").unwrap_or_default().to_owned();
-                let name = text_at(update, "/_meta/claude/tool")
-                    .or_else(|| text_at(update, "/title"))
+                let update = record
+                    .get("msg")
+                    .and_then(|m| m.get("params"))
+                    .and_then(|p| p.get("update"))
+                    .unwrap_or(&Value::Null);
+                let id_str = update.get("toolCallId").and_then(Value::as_str).unwrap_or_default();
+                let name = update
+                    .get("_meta")
+                    .and_then(|m| m.get("claude"))
+                    .and_then(|c| c.get("tool"))
+                    .and_then(Value::as_str)
+                    .or_else(|| update.get("title").and_then(Value::as_str))
                     .unwrap_or_default()
                     .to_owned();
                 let input = update.get("rawInput").cloned().unwrap_or(Value::Null);
-                items.push(Item::Tool(Tool { id, name, input, settled: None }));
+                let idx = items.len();
+                tool_index.insert(id_str, idx);
+                items.push(Item::Tool(Tool { id: id_str.to_owned(), name, input, settled: None }));
             }
             "tool_call_update" => {
-                let id = text_at(update, "/toolCallId").unwrap_or_default();
-                let status = text_at(update, "/status").unwrap_or_default();
+                let update = record
+                    .get("msg")
+                    .and_then(|m| m.get("params"))
+                    .and_then(|p| p.get("update"))
+                    .unwrap_or(&Value::Null);
+                let id = update.get("toolCallId").and_then(Value::as_str).unwrap_or_default();
+                let status = update.get("status").and_then(Value::as_str).unwrap_or_default();
                 if !matches!(status, "completed" | "failed") {
                     continue;
                 }
-                let text = update
-                    .get("content")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|c| text_at(c, "/content/text"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                for item in items.iter_mut().rev() {
-                    if let Item::Tool(tool) = item
-                        && tool.id == id
-                    {
-                        tool.settled = Some(Settled { failed: status == "failed", text });
-                        break;
+                let mut text = String::new();
+                if let Some(arr) = update.get("content").and_then(Value::as_array) {
+                    let mut first = true;
+                    for c in arr {
+                        if let Some(t) =
+                            c.get("content").and_then(|v| v.get("text")).and_then(Value::as_str)
+                        {
+                            if !first {
+                                text.push('\n');
+                            }
+                            text.push_str(t);
+                            first = false;
+                        }
                     }
+                }
+                if let Some(&idx) = tool_index.get(id)
+                    && let Some(Item::Tool(tool)) = items.get_mut(idx)
+                {
+                    tool.settled = Some(Settled { failed: status == "failed", text });
                 }
             }
             _ => {}
@@ -165,7 +202,7 @@ pub fn render(records: &[Value], chrome: &Chrome, cols: u16, rows: u16) -> Grid 
     let (items, running) = items(records);
     let mut lines: Vec<Line> = Vec::new();
     if let Some(version) = &chrome.version {
-        banner(&mut lines, version, chrome);
+        banner(&mut lines, version, chrome, width);
         lines.push(Line::new());
     }
     for item in &items {
@@ -183,6 +220,9 @@ pub fn render(records: &[Value], chrome: &Chrome, cols: u16, rows: u16) -> Grid 
         l.push("✻", Style::fg(CLAUDE)).push(" ", Style::PLAIN).push("Working…", Style::fg(CLAUDE));
         lines.push(l);
     }
+    if fullscreen(chrome) {
+        return fullscreen_grid(lines, chrome, running, items.is_empty(), cols, rows);
+    }
     input_box(&mut lines, chrome, running, width);
     let skip = lines.len().saturating_sub(usize::from(rows));
     let mut grid = Grid::blank(cols, rows);
@@ -192,12 +232,170 @@ pub fn render(records: &[Value], chrome: &Chrome, cols: u16, rows: u16) -> Grid 
     grid
 }
 
-fn banner(lines: &mut Vec<Line>, version: &str, chrome: &Chrome) {
+/// Claude Code from 2.1.320 draws full-screen (the alternate screen): a blank first row, the
+/// transcript from the top, the input box pinned to the last rows, 24-bit colors and `⏺`
+/// dots. Measured against real 2.1.332 screens at iPhone grids (`tests/parity.rs`,
+/// `tests/fixtures/phone`).
+fn fullscreen(chrome: &Chrome) -> bool {
+    let Some(version) = chrome.version.as_deref() else { return false };
+    let mut parts = version.split('.').filter_map(|p| p.parse::<u32>().ok());
+    for target in [2u32, 1, 320] {
+        match parts.next() {
+            Some(v) if v > target => return true,
+            Some(v) if v < target => return false,
+            Some(_) => {}
+            None => return false,
+        }
+    }
+    true
+}
+
+fn fullscreen_grid(
+    content: Vec<Line>,
+    chrome: &Chrome,
+    running: bool,
+    fresh: bool,
+    cols: u16,
+    rows: u16,
+) -> Grid {
+    let width = usize::from(cols);
+    let mut top = vec![Line::new()];
+    top.extend(content);
+    let bottom = fullscreen_box(chrome, running, fresh, width);
+    let avail = usize::from(rows).saturating_sub(bottom.len());
+    let skip = top.len().saturating_sub(avail);
+    let mut grid = Grid::blank(cols, rows);
+    for (slot, line) in grid.cells.iter_mut().zip(top.into_iter().skip(skip)) {
+        *slot = line.into_row(width);
+    }
+    // A box taller than the screen keeps its bottom rows (the newest draft rows and the footer).
+    let first = usize::from(rows).saturating_sub(bottom.len());
+    let cut = bottom.len().saturating_sub(usize::from(rows));
+    for (slot, line) in grid.cells.iter_mut().skip(first).zip(bottom.into_iter().skip(cut)) {
+        *slot = line.into_row(width);
+    }
+    for row in &mut grid.cells {
+        // The message gutter's dot only: a `●` the text itself holds stays.
+        if let Some(gutter) = row.first_mut()
+            && gutter.text == "●"
+        {
+            gutter.text = "⏺".to_owned();
+        }
+        for cell in row.iter_mut() {
+            // Text on a diff line's ground is the syntax theme's near-white, not plain white.
+            let on_diff =
+                matches!(cell.style.bg, crate::Color::Palette(DEL_BG | ADD_BG | ADD_WORD_BG));
+            // A faint line number keeps the terminal's own foreground.
+            let faint_text =
+                cell.style.attrs & FAINT != 0 && cell.style.fg == crate::Color::Palette(TEXT);
+            cell.style.fg = if faint_text {
+                crate::Color::Default
+            } else if on_diff && cell.style.fg == crate::Color::Palette(TEXT) {
+                crate::Color::Rgb(248, 248, 242)
+            } else {
+                truecolor(cell.style.fg)
+            };
+            cell.style.bg = truecolor(cell.style.bg);
+        }
+    }
+    grid
+}
+
+/// The 24-bit color 2.1.332's dark theme draws for each 256-color index the 2.1.310 look uses.
+fn truecolor(color: crate::Color) -> crate::Color {
+    use crate::Color::{Palette, Rgb};
+    match color {
+        Palette(CLAUDE) => Rgb(215, 119, 87),
+        Palette(GRAY) => Rgb(153, 153, 153),
+        Palette(RULE) => Rgb(136, 136, 136),
+        Palette(TEXT) => Rgb(255, 255, 255),
+        Palette(OK) => Rgb(78, 186, 101),
+        Palette(PROMPT_BG) => Rgb(55, 55, 55),
+        Palette(16) => Rgb(0, 0, 0),
+        Palette(CODE) => Rgb(177, 185, 249),
+        Palette(DEL_FG) => Rgb(220, 90, 90),
+        Palette(DEL_BG) => Rgb(61, 1, 0),
+        Palette(ADD_FG) => Rgb(80, 200, 80),
+        Palette(ADD_BG) => Rgb(2, 40, 0),
+        Palette(SYN_CALL) => Rgb(166, 226, 46),
+        Palette(SYN_STRING) => Rgb(230, 219, 116),
+        other => other,
+    }
+}
+
+/// The full-screen input box: the effort at the right, a rule, the prompt and draft, a rule,
+/// and the mode line.
+/// `fresh`: no prompt sent yet. Claude Code shows the effort row and the agents hint only
+/// then.
+fn fullscreen_box(chrome: &Chrome, running: bool, fresh: bool, width: usize) -> Vec<Line> {
+    let mut out = Vec::new();
+    let mut e = Line::new();
+    if let Some(effort) = chrome.effort.as_deref().filter(|_| fresh) {
+        let right = format!("◐ {effort} · /effort");
+        e.pad_to(width.saturating_sub(2 + crate::str_width(&right)), Style::PLAIN);
+        e.push(&right, Style::fg(GRAY));
+    }
+    out.push(e);
+    let mut rule = Line::new();
+    rule.push(&"─".repeat(width), Style::fg(RULE));
+    out.push(rule.clone());
+    // `wrap("")` is one empty row: an empty draft shows the placeholder instead.
+    let draft = if chrome.draft.is_empty() {
+        Vec::new()
+    } else {
+        wrap(&chrome.draft, width.saturating_sub(4))
+    };
+    for (i, row) in draft.iter().enumerate() {
+        let mut d = Line::new();
+        d.push(if i == 0 { "❯\u{a0}" } else { "  " }, Style::PLAIN);
+        d.push(row, Style::PLAIN);
+        out.push(d);
+    }
+    if draft.is_empty() {
+        let mut d = Line::new();
+        d.push("❯\u{a0}", Style::PLAIN);
+        if let Some(text) = chrome.placeholder.as_deref() {
+            let room = width.saturating_sub(4);
+            let text: String = text.chars().take(room).collect();
+            d.push(&text, Style::PLAIN.with(FAINT));
+        }
+        out.push(d);
+    }
+    out.push(rule);
+    let mut f = Line::new();
+    f.push("  ", Style::PLAIN);
+    let amber = Style { fg: crate::Color::Rgb(255, 193, 7), ..Style::PLAIN };
+    f.push(&format!("⏵⏵ {}", chrome.mode), amber);
+    let hint = if running {
+        " · esc to interrupt"
+    } else if fresh {
+        " (shift+tab to cycle) · ← for agents"
+    } else {
+        " (shift+tab to cycle)"
+    };
+    let room = width.saturating_sub(2 + crate::str_width(&format!("⏵⏵ {}", chrome.mode)) + 2);
+    let hint: String = if crate::str_width(hint) > room {
+        let mut cut: String = hint.chars().take(room.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    } else {
+        hint.to_owned()
+    };
+    f.push(&hint, Style::fg(GRAY));
+    out.push(f);
+    out
+}
+
+fn banner(lines: &mut Vec<Line>, version: &str, chrome: &Chrome, width: usize) {
     let logo = Style::fg(CLAUDE);
     let mut l = Line::new();
     l.push(" ▐", logo).push("▛███▛█", logo.on(16)).push("   ", Style::PLAIN);
-    l.push("Claude", Style::PLAIN.with(BOLD)).push(" ", Style::PLAIN);
-    l.push("Code", Style::PLAIN.with(BOLD)).push(" ", Style::PLAIN);
+    if fullscreen(chrome) {
+        l.push("Claude Code", Style::PLAIN.with(BOLD)).push(" ", Style::PLAIN);
+    } else {
+        l.push("Claude", Style::PLAIN.with(BOLD)).push(" ", Style::PLAIN);
+        l.push("Code", Style::PLAIN.with(BOLD)).push(" ", Style::PLAIN);
+    }
     l.push(&format!("v{version}"), Style::fg(GRAY));
     lines.push(l);
     let mut l = Line::new();
@@ -206,8 +404,27 @@ fn banner(lines: &mut Vec<Line>, version: &str, chrome: &Chrome) {
     lines.push(l);
     let mut l = Line::new();
     l.push(" ▝▝", logo).push("   ", Style::PLAIN).push("▝▝", logo).push("   ", Style::PLAIN);
-    l.push(chrome.cwd.as_deref().unwrap_or_default(), Style::fg(GRAY));
+    let cwd = chrome.cwd.as_deref().unwrap_or_default();
+    let cwd =
+        if fullscreen(chrome) { elide_path(cwd, width.saturating_sub(14)) } else { cwd.to_owned() };
+    l.push(&cwd, Style::fg(GRAY));
     lines.push(l);
+}
+
+/// `path` with its leading folders folded into `…` until it fits `room` cells
+/// (`/private/tmp/x/work` -> `/…/tmp/x/work`), as the full-screen banner draws a long folder.
+fn elide_path(path: &str, room: usize) -> String {
+    if crate::str_width(path) <= room {
+        return path.to_owned();
+    }
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    for skip in 1..parts.len() {
+        let candidate = format!("/…/{}", parts.get(skip..).unwrap_or_default().join("/"));
+        if crate::str_width(&candidate) <= room {
+            return candidate;
+        }
+    }
+    format!("/…/{}", parts.last().copied().unwrap_or_default())
 }
 
 fn prompt(lines: &mut Vec<Line>, text: &str, width: usize) {
@@ -226,9 +443,11 @@ fn answer(lines: &mut Vec<Line>, text: &str, width: usize) {
     let mut first = true;
     for para in text.trim_end().split('\n') {
         let (plain, styles) = markdown_inline(para);
+        let mut plain_chars = plain.chars().peekable();
         let mut offset = 0;
         for row in wrap(&plain, width.saturating_sub(2)) {
             let mut l = Line::new();
+            l.cells.reserve(row.len() + 2);
             if first {
                 l.push("●", Style::fg(TEXT)).push(" ", Style::PLAIN);
                 first = false;
@@ -237,13 +456,17 @@ fn answer(lines: &mut Vec<Line>, text: &str, width: usize) {
             }
             for c in row.chars() {
                 let style = styles.get(offset).copied().unwrap_or(Style::PLAIN);
-                l.push(&c.to_string(), style);
+                l.push_char(c, style);
+                plain_chars.next();
                 offset += 1;
             }
             lines.push(l);
             // The space the wrap dropped at the break.
-            while plain.chars().nth(offset) == Some(' ') && !row.ends_with(' ') {
-                offset += 1;
+            if !row.ends_with(' ') {
+                while plain_chars.peek() == Some(&' ') {
+                    plain_chars.next();
+                    offset += 1;
+                }
             }
         }
     }
@@ -294,6 +517,18 @@ fn result_prefix(l: &mut Line) {
 }
 
 fn tool_lines(lines: &mut Vec<Line>, tool: &Tool, chrome: &Chrome, width: usize) {
+    // Full-screen Claude Code folds a finished shell command into one quiet line.
+    if fullscreen(chrome)
+        && tool.name == "Bash"
+        && matches!(&tool.settled, Some(Settled { failed: false, .. }))
+    {
+        let mut l = Line::new();
+        l.push("  Ran ", Style::fg(GRAY))
+            .push("1", Style::fg(GRAY).with(BOLD))
+            .push(" shell command", Style::fg(GRAY));
+        lines.push(l);
+        return;
+    }
     let input = &tool.input;
     let cwd = chrome.cwd.as_deref();
     let path = text_at(input, "/file_path").map(|p| relative(p, cwd)).unwrap_or_default();
@@ -404,28 +639,23 @@ fn highlight(l: &mut Line, code: &str, bg: Color8) {
         Color8::None => s,
         Color8::On(b) => s.on(b),
     };
-    let chars: Vec<char> = code.chars().collect();
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
+    let mut rest = code;
+    while let Some(c) = rest.chars().next() {
         if c == '"' || c == '\'' {
-            let end =
-                chars.iter().skip(i + 1).position(|&d| d == c).map_or(chars.len(), |p| i + 2 + p);
-            let s: String = chars.get(i..end).unwrap_or_default().iter().collect();
-            l.push(&s, on(Style::fg(SYN_STRING)));
-            i = end;
+            let after_open = rest.get(c.len_utf8()..).unwrap_or_default();
+            let end = after_open.find(c).map_or(rest.len(), |p| c.len_utf8() + p + c.len_utf8());
+            l.push(rest.get(..end).unwrap_or_default(), on(Style::fg(SYN_STRING)));
+            rest = rest.get(end..).unwrap_or_default();
         } else if c.is_alphanumeric() || c == '_' {
-            let end = chars
-                .iter()
-                .skip(i)
-                .position(|d| !(d.is_alphanumeric() || *d == '_'))
-                .map_or(chars.len(), |p| i + p);
-            let s: String = chars.get(i..end).unwrap_or_default().iter().collect();
-            let called = chars.get(end) == Some(&'(');
-            l.push(&s, on(Style::fg(if called { SYN_CALL } else { TEXT })));
-            i = end;
+            let end = rest.find(|d: char| !(d.is_alphanumeric() || d == '_')).unwrap_or(rest.len());
+            let token = rest.get(..end).unwrap_or_default();
+            let tail = rest.get(end..).unwrap_or_default();
+            let called = tail.starts_with('(');
+            l.push(token, on(Style::fg(if called { SYN_CALL } else { TEXT })));
+            rest = tail;
         } else {
-            l.push(&c.to_string(), on(Style::fg(TEXT)));
-            i += 1;
+            l.push_char(c, on(Style::fg(TEXT)));
+            rest = rest.get(c.len_utf8()..).unwrap_or_default();
         }
     }
 }
@@ -485,16 +715,17 @@ fn edit_lines(lines: &mut Vec<Line>, input: &Value, width: usize) {
 /// Word by word, as Claude Code marks changed words: a word is a run of letters, digits and
 /// underscores, any other character a word of its own.
 fn common_ends(a: &str, b: &str) -> (usize, usize) {
-    fn words(s: &str) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let mut in_word = false;
-        for c in s.chars() {
-            let wordy = c.is_alphanumeric() || c == '_';
-            match out.last_mut() {
-                Some(last) if wordy && in_word => last.push(c),
-                _ => out.push(c.to_string()),
-            }
-            in_word = wordy;
+    fn words(s: &str) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        let mut rest = s;
+        while let Some(c) = rest.chars().next() {
+            let end = if c.is_alphanumeric() || c == '_' {
+                rest.find(|d: char| !(d.is_alphanumeric() || d == '_')).unwrap_or(rest.len())
+            } else {
+                c.len_utf8()
+            };
+            out.push(rest.get(..end).unwrap_or_default());
+            rest = rest.get(end..).unwrap_or_default();
         }
         out
     }
@@ -503,12 +734,12 @@ fn common_ends(a: &str, b: &str) -> (usize, usize) {
     let max_post = a.len().min(b.len()) - pre;
     let post =
         a.iter().rev().zip(b.iter().rev()).take(max_post).take_while(|(x, y)| x == y).count();
-    let chars = |w: &[String]| w.iter().map(|w| w.chars().count()).sum::<usize>();
+    let chars = |w: &[&str]| w.iter().map(|w| w.chars().count()).sum::<usize>();
     (chars(b.get(..pre).unwrap_or_default()), chars(b.get(b.len() - post..).unwrap_or_default()))
 }
 
 fn done(lines: &mut Vec<Line>, started: Option<u64>, ended: Option<u64>, chrome: &Chrome) {
-    let mut text = String::from("Worked");
+    let mut text = chrome.done_verb.clone().unwrap_or_else(|| "Worked".to_owned());
     if let (Some(s), Some(e)) = (started, ended) {
         text.push_str(&format!(" for {}s", e.saturating_sub(s) / 1000));
     }
@@ -583,48 +814,5 @@ fn input_box(lines: &mut Vec<Line>, chrome: &Chrome, running: bool, width: usize
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn chrome() -> Chrome {
-        Chrome { mode: "manual mode on".into(), cwd: Some("/w".into()), ..Chrome::default() }
-    }
-
-    #[test]
-    fn a_turn_draws_prompt_tool_and_answer_above_the_input_box() {
-        let update = |u: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s", "update": u}});
-        let records = vec![
-            json!({"kind": "turn_started", "msg": {}, "at": 1000}),
-            json!({"kind": "user_message", "msg": {"text": "hi"}}),
-            json!({"kind": "tool_call", "msg": update(json!({"sessionUpdate": "tool_call", "toolCallId": "t", "title": "x", "rawInput": {"command": "ls"}, "_meta": {"claude": {"tool": "Bash"}}}))}),
-            json!({"kind": "tool_call_update", "msg": update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "a.txt"}}]}))}),
-            json!({"kind": "agent_message_chunk", "msg": update(json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Done `a.txt`."}}))}),
-            json!({"kind": "turn_end", "msg": {}, "at": 3000}),
-        ];
-        let grid = render(&records, &chrome(), 40, 16);
-        let text: Vec<String> = (0..16).map(|y| grid.row_text(y)).collect();
-        assert_eq!(text.get(1).map(String::as_str), Some("❯ hi"));
-        assert_eq!(text.get(3).map(String::as_str), Some("● Bash(ls)"));
-        assert_eq!(text.get(4).map(String::as_str), Some("  ⎿ \u{a0}a.txt"));
-        assert_eq!(text.get(6).map(String::as_str), Some("● Done a.txt."));
-        assert!(text.get(8).is_some_and(|t| t.starts_with("✻ Worked for 2s")));
-        assert!(text.iter().any(|t| t == "❯"));
-        let code = grid.cells.get(6).and_then(|r| r.get(7)).map(|c| c.style.fg);
-        assert_eq!(code, Some(crate::Color::Palette(CODE)));
-    }
-
-    #[test]
-    fn an_edit_marks_the_changed_word_not_its_common_letters() {
-        assert_eq!(common_ends("print(\"hi\")", "print(\"hello\")"), (7, 2));
-    }
-
-    #[test]
-    fn a_tall_transcript_shows_its_bottom_rows() {
-        let records: Vec<Value> = (0..20)
-            .map(|i| json!({"kind": "user_message", "msg": {"text": format!("p{i}")}}))
-            .collect();
-        let grid = render(&records, &chrome(), 30, 10);
-        assert_eq!(grid.row_text(4), "❯ p19");
-    }
-}
+#[path = "claude_tests.rs"]
+mod tests;

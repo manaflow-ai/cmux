@@ -37,6 +37,8 @@ struct Message<'a> {
     #[serde(borrow)]
     status: Cow<'a, str>,
     #[serde(borrow)]
+    error_code: Option<&'a RawValue>,
+    #[serde(borrow)]
     old_message_id: Cow<'a, str>,
     #[serde(borrow)]
     method: Cow<'a, str>,
@@ -79,8 +81,6 @@ struct Update<'a> {
     status: Cow<'a, str>,
     #[serde(borrow)]
     state: Cow<'a, str>,
-    #[serde(borrow)]
-    entries: Option<&'a RawValue>,
     #[serde(borrow)]
     raw_input: Option<&'a RawValue>,
     #[serde(rename = "_meta", borrow)]
@@ -133,6 +133,7 @@ pub(super) fn validate(bytes: &[u8]) -> Result<(), Error> {
     super::bounded(&msg.old_message_id)?;
     if let Some(params) = msg.params {
         super::bounded(&params.meta.acpmux.segment)?;
+        super::bounded(&params.meta.acpmux.recipient)?;
         if let Some(raw) = params.update {
             let update: Update<'_> = input::value(raw)?;
             super::bounded(&update.session_update)?;
@@ -201,6 +202,27 @@ fn mux(
         "queue_removed" | "queue_declined" | "prompt_refused" => {
             state.withdrawn(&msg.prompt_id, out);
             state.queue_remove(&msg.prompt_id, out);
+            if kind == "prompt_refused"
+                && let Some(code @ ("correction_incomplete" | "correction_unconfirmed")) =
+                    text(msg.error_code).as_deref()
+            {
+                let hash = super::prompt_hash(&msg.prompt_id);
+                if let Some(prompt) = state.prompts.get_mut(&hash) {
+                    prompt.row.fields.remove("steer");
+                }
+                state.settle_prompt(hash, false, out);
+                if code == "correction_incomplete" {
+                    // The refusal permits a new attempt with this prompt ID.
+                    state.settled_prompts.retain(|id| *id != hash);
+                }
+                let mut notice = state.row(RowKind::Notice, out)?;
+                notice.field("notice", code);
+                notice.open = false;
+                if notice.group.is_some() {
+                    state.fold.extra(notice.id);
+                }
+                out.row(&notice);
+            }
         }
         "steer_read" => state.steer_read(&msg.prompt_id, out)?,
         "user_message" => {
@@ -239,9 +261,10 @@ fn mux(
                 state.claim(&prompt, from, out);
             }
         }
-        "turn_started" if state.turn_key.is_empty() => {
+        "turn_started" if state.turn_key.is_empty() || *state.turn_key == *msg.turn_id => {
             super::bounded(&msg.turn_id)?;
             state.turn_key = msg.turn_id.to_string();
+            state.turn_started(out);
         }
         "turn_result" => {
             if !msg.turn_id.is_empty()
@@ -411,6 +434,7 @@ fn agent(
                 ("kind", u.kind.as_ref()),
                 ("status", u.status.as_ref()),
                 ("tool", u.meta.claude.tool.as_ref()),
+                ("recipient", params.acpmux.recipient.as_ref()),
             ] {
                 if !v.is_empty() {
                     metadata.push((k, v));
@@ -437,20 +461,6 @@ fn agent(
                 kind == "tool_call",
                 out,
             )?;
-        }
-        "plan" => {
-            state.close_text(out);
-            if let Some(raw) = u.entries {
-                let mut row = if let Some(row) = state.plan.take() {
-                    row
-                } else {
-                    state.row(RowKind::Plan, out)?
-                };
-                row.fields.insert("hidden".into(), (raw.get() == "[]").to_string());
-                out.row(&row);
-                out.body(row.id, BodyField::Entries, false, raw);
-                state.plan = Some(row);
-            }
         }
         "compaction" => {
             let mut row = if let Some(row) = state.compaction.take() {

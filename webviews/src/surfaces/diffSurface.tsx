@@ -8,6 +8,7 @@ import {
   setDiffChangeColors,
 } from "../appearance";
 import { installSolidBackdrop } from "../backdrop";
+import { diffPageFontZoom } from "../diff-viewer/fontZoom";
 import { createDiffViewerLabelResolver, loadDiffViewerLabels, shouldAssertMissingLabels } from "../labels";
 import { installDiffLanguageHostAPI } from "../diff-languages/host";
 import { diffPageClient } from "../diff/page";
@@ -27,12 +28,20 @@ import { markDiffOpen } from "../diff-viewer/openTiming";
 let stopFollowingEmpty: (() => void) | undefined;
 
 /** The config the classic host (and the dev server) embeds in the page, or null. */
-function readEmbeddedConfig(): DiffViewerConfig | null {
-  const element = document.getElementById("cmux-diff-viewer-config");
+export function readEmbeddedConfig(doc: Document = document): DiffViewerConfig | null {
+  const element = doc.getElementById("cmux-diff-viewer-config");
   if (!element?.textContent) {
     return null;
   }
-  return JSON.parse(element.textContent);
+  try {
+    const parsed: unknown = JSON.parse(element.textContent);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as DiffViewerConfig;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -44,11 +53,13 @@ function readEmbeddedConfig(): DiffViewerConfig | null {
  * shared page host (no embedded config) the viewer asks `cmux.diff.config` and renders when it
  * answers; the returned promise settles then.
  */
-export function mountDiffSurface(rootElement: HTMLElement): Promise<void> {
+export function mountDiffSurface(rootElement: HTMLElement, onFirstScreen?: () => void): Promise<void> {
   markDiffOpen("boot");
+  // The chrome follows the app density (pages/shared/pageDensity.css, diff-viewer/density.ts).
+  document.documentElement.dataset.pageDensity = "";
   const embedded = readEmbeddedConfig();
   if (embedded) {
-    return renderDiffSurface(rootElement, embedded, embedded.payload?.languages);
+    return renderDiffSurface(rootElement, embedded, embedded.payload?.languages).finally(() => onFirstScreen?.());
   }
   const page = diffPageClient();
   if (!page) {
@@ -71,8 +82,15 @@ export function mountDiffSurface(rootElement: HTMLElement): Promise<void> {
         applyDiffViewerAppearance(resolveDiffViewerAppearance(config.payload?.appearance)),
       );
       installSolidBackdrop();
-      return empty.pickDiffConfig(rootElement, page, { labels: config.payload?.labels });
+      const picked = empty.pickDiffConfig(rootElement, page, {
+        labels: config.payload?.labels,
+        lost: empty.parseDiffLost(config),
+      });
+      onFirstScreen?.();
+      return picked;
     },
+    undefined,
+    onFirstScreen,
   ).then(() => undefined);
 }
 
@@ -94,6 +112,8 @@ export async function renderDiffSurface(
   // Diff Colors seeds with the other display prefs; the stored prefs re-sync it after boot.
   setDiffChangeColors(sanitizeViewerPrefs(config.payload?.viewerOptions).colors);
   followHostTerminalTheme(() => applyDiffViewerAppearance(resolveDiffViewerAppearance(config.payload?.appearance)));
+  // The code's size: the host's appearance size when it sends one, else the chat's (diff-viewer/fontZoom.ts).
+  diffPageFontZoom().setHostSize(config.payload?.appearance?.fontSize);
   installSolidBackdrop();
   if (typeof config.payload?.title === "string" && config.payload.title.trim() !== "") {
     document.title = config.payload.title;

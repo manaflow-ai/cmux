@@ -40,6 +40,14 @@ impl MouseModeChangeDetector {
         matches!(self.state, MouseModeChangeState::Ground) && self.utf8_remaining == 0
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) leaves this detector
+    /// as it is and reports no change: idle at ground (an APC or other string
+    /// body reads as ground text here).
+    #[inline]
+    pub(super) fn absorbs_printable_run(&self) -> bool {
+        self.is_idle()
+    }
+
     /// Original byte-at-a-time write, kept as the exactness reference.
     pub(super) fn write_reference(&mut self, data: &[u8]) -> bool {
         let mut may_have_changed = false;

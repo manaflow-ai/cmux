@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_rc_darwin_cargo_cache.py"
+lane = "linux-guard"

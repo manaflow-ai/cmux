@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 description = "cmux-next-ios link: framed channel mux, signaling client, WebRTC and WireGuard dialers"
 
 [lints]
@@ -16,19 +17,29 @@ workspace = true
 testing = ["dep:rcgen"]
 
 [dependencies]
-anyhow.workspace = true
+cmux-egress.workspace = true
 async-trait = "0.1"
 base64.workspace = true
 bytes.workspace = true
+cmux-build-space.workspace = true
 cmux-rd-core.workspace = true
 cmux-rd-proto.workspace = true
 cmux-transport.workspace = true
 cmux-wg.workspace = true
+# One deflate stream over a channel's messages (src/stream_deflate.rs).
+flate2.workspace = true
+# One zstd stream over an acpmux channel's messages, 16 MiB window (src/stream_zstd.rs).
+zstd.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 reqwest.workspace = true
-rcgen = { version = "0.13", optional = true }
+ring = "0.17"
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"], optional = true }
 rustls.workspace = true
+# The OS trust store for the link's own TLS (signaling, `/v1/ice`, TURN over TLS): the Apple
+# Security framework on iOS and macOS, so a root an MDM profile installed (a company network that
+# inspects TLS) is trusted like Safari trusts it (src/egress/tls.rs).
+rustls-platform-verifier = "0.7"
 serde.workspace = true
 serde_json.workspace = true
 # Larger UDP socket buffers for the tunnel (a replay burst after a roam).
@@ -40,13 +51,40 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
 webpki-roots = "1"
 webrtc.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# The system's proxy settings (manual, PAC, WPAD, MDM) through CFNetwork (src/egress/apple.rs);
+# already in the graph through rustls-platform-verifier.
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+
 [dev-dependencies]
+cmux-egress = { workspace = true, features = ["capture"] }
 cmux-mobile-link = { path = ".", features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Referenced by .github/workflows/key-glass-probe.yml (`--test key_glass_probe`).
+[[test]]
+name = "key_glass_probe"
+path = "tests/key_glass_probe.rs"
+
+# Referenced by cmux-next-ios/backend/deploy/turn/test-udp-blocked.sh (`--test loopback`).
+[[test]]
+name = "loopback"
+path = "tests/loopback.rs"
+
+# Installs process-wide `cmux_egress::capture`.
+[[test]]
+name = "seeded_secret"
+path = "tests/seeded_secret.rs"

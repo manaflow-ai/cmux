@@ -1,4 +1,4 @@
-public import CmuxNextActions
+import CmuxNextActions
 public import CmuxNextDesign
 
 /// A group color command's or Color choice's ball: the color it picks (cx-wqn5).

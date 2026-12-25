@@ -19,6 +19,7 @@
 # "<prefix>-<variant>-<new>-<old>.delta" per base. With no earlier build to
 # diff from, the full feed is copied unchanged.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 if [[ $# -ne 3 ]]; then
   sed -n '2,5p' "$0" >&2
@@ -30,6 +31,12 @@ OUT_DIR="$3"
 : "${CHANNEL_RELEASE_TAG:?}" "${CHANNEL_DMG_PREFIX:?}" "${NIGHTLY_VARIANT:?}" "${NIGHTLY_BUILD:?}"
 RECENT_BASES=3
 OLDER_BASE_HOURS=(24 72)
+# NIGHTLY_DELTAS_NEAREST_SHIPPED=true (nightly.yml, nightly-next track): the build already shipped the deltas
+# from its 3 nearest builds (appcast-with-nearest-deltas.sh, hq#13299), so this tail adds only the ~1 and
+# ~3 day bases, which the republish merges into the live item.
+if [[ "${NIGHTLY_DELTAS_NEAREST_SHIPPED:-}" == true ]]; then
+  RECENT_BASES=0
+fi
 
 scripts_dir="$(cd "$(dirname "$0")/.." && pwd)"
 feed="$(basename "$FULL_FEED")"

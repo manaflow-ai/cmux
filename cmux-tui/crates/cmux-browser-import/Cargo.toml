@@ -10,14 +10,39 @@ description = "Reads another browser's data for the cmux NEXT import (the daemon
 [lints]
 workspace = true
 
+[features]
+# Default enables the full SQLite/plist browser readers (`chromium`, `firefox`, `safari`,
+# `sqlite`, `place`, `ops`, `extension_plan`, `upload`). Callers that only need the pure
+# models, Arc/exported JSON parsers, mozLz4/pickle decoders, search engine mapping, time,
+# or URL helpers (`arc`, `exported`, `lz4`, `model`, `pickle`, `search`, `time`, `url`)
+# can opt out of `full` to avoid compiling `libsqlite3-sys` (C), `rusqlite`, and `plist`.
+default = ["full"]
+full = ["dep:base64", "dep:plist", "dep:rusqlite"]
+
 [dependencies]
 # Each source database is read from a private copy (src/sqlite.rs), like cmux-cookie-sync.
-rusqlite = { workspace = true, features = ["serialize"] }
+rusqlite = { workspace = true, features = ["serialize"], optional = true }
 serde_json.workspace = true
 # Safari's Bookmarks.plist (binary or XML). No serde: the reader walks plist::Value.
-plist = { version = "1.10", default-features = false }
+plist = { version = "1.10", default-features = false, optional = true }
 # The `base64` request field: a file's bytes the app already holds (an archive entry).
-base64.workspace = true
+base64 = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "ops"
+required-features = ["full"]
+
+[[test]]
+name = "protected"
+required-features = ["full"]
+
+[[test]]
+name = "readers"
+required-features = ["full"]
+
+[[test]]
+name = "swift_parity"
+required-features = ["full"]

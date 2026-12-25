@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDaemon
 import CmuxNextHistory
 import CmuxNextActions
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import Foundation
 import Testing
@@ -52,15 +52,17 @@ struct ForkConversationTests {
         #expect(AgentHandlers.destination(of: try #require(family.parent)) == AgentForkDestination.default)
     }
 
-    @Test func emptySpaceOffersImmediateForkAndSeparateDestinationChoices() throws {
+    /// The chat's right-click menu forks at once; its ten destinations stay in the palette's step, not in a submenu
+    /// there (#76346 trimmed the pointer menus: `palette.forkAgentConversationTo` and the destinations are `pointerMenuTrim`).
+    @Test func emptySpaceOffersImmediateForkWithoutDestinationSubmenu() throws {
         let services = Self.services()
         AppActions.bind(services)
         let menu = services.registry.makeContextMenu(for: .agentChat, implied: [.agentPaneFocused])
         let title = try #require(ActionCatalog.all.first { $0.id == "palette.forkAgentConversation" }?.title)
         let primary = try #require(menu.items.first { $0.title == title })
         #expect(primary.submenu == nil)
-        let destinations = try #require(menu.items.first { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count }?.submenu)
-        #expect(destinations.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count)
+        #expect(!menu.items.contains { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count },
+                "the chat menu has a Fork To… submenu again")
     }
 
     @Test func eachActionNamesItsDestination() {
@@ -119,17 +121,32 @@ struct ForkConversationTests {
         #expect(AgentHandlers.terminalFork(Self.hooked("kiro", id: "x")) == .unsupported)
     }
 
-    /// u18673: every new fork destination is a CLI verb, an MCP tool and a palette row, as the
-    /// other destinations are.
+    /// u18673: every fork destination is a CLI verb, an MCP tool and a palette row, and none is its own
+    /// catalog context-menu row (the pointer-menu redesign, #76346). The Fork Conversation To submenu
+    /// (``AgentForkMenu``) offers the four split directions, each once, and no other destination (#86436).
+    @Test func everyDestinationIsOfferedOnEverySurfaceAndOnlyASplitInTheSubmenu() throws {
+        let split: Set<ActionID> = ["palette.forkAgentConversationRight", "palette.forkAgentConversationLeft",
+                                    "palette.forkAgentConversationTop", "palette.forkAgentConversationBottom"]
+        let submenu = AgentForkMenu.groups.joined().map(\.actionID)
+        for (id, _) in Self.destinations {
+            let descriptor = try #require(ActionCatalog.all.first { $0.id == id }, "\(id.rawValue)")
+            #expect(descriptor.cliName.hasPrefix("agent fork-conversation-"), "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.cli == .offered, "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.mcp == .offered, "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.palette == .offered, "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "\(id.rawValue): a catalog menu row besides the submenu")
+            #expect(submenu.filter { $0 == id }.count == (split.contains(id) ? 1 : 0),
+                    "\(id.rawValue): the Fork Conversation To submenu offers \(submenu.map(\.rawValue))")
+        }
+        #expect(split.isSubset(of: Self.destinations.map(\.0)))
+    }
+
+    /// A strip destination's CLI verb names the new column or row it opens.
     @Test(arguments: ["palette.forkAgentConversationNewColumnRight", "palette.forkAgentConversationNewColumnLeft",
                       "palette.forkAgentConversationNewRow"])
-    func aStripDestinationIsOfferedOnEverySurface(id: String) throws {
+    func aStripDestinationsVerbNamesItsNewColumnOrRow(id: String) throws {
         let descriptor = try #require(ActionCatalog.all.first { $0.id == ActionID(rawValue: id) })
         #expect(descriptor.cliName.hasPrefix("agent fork-conversation-to-new-"))
-        #expect(descriptor.surfacePlan.cli == .offered)
-        #expect(descriptor.surfacePlan.mcp == .offered)
-        #expect(descriptor.surfacePlan.palette == .offered)
-        #expect(!descriptor.surfacePlan.contextMenus.isEmpty)
     }
 
     /// A terminal agent's fork opens its new terminal where the destination says: a strip column

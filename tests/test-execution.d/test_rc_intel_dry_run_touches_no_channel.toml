@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_rc_intel_dry_run_touches_no_channel.py"
+lane = "linux-guard"

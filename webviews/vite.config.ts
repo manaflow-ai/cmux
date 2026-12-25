@@ -6,7 +6,9 @@ import { cmuxCheckConfig } from "../config/vite-plus/check";
 import { fileURLToPath } from "node:url";
 import { cmuxDevServer, DEV_SERVER_PORT } from "./dev-server/plugins";
 import { viteCacheDir } from "./dev-server/viteCacheDir.mjs";
+import { jsonDevSourceMap } from "./dev-server/jsonDevSourceMap.mjs";
 import { bundleMetafile } from "./scripts/bundle-metafile.mjs";
+import { packedShikiData, UNPACK_MODULE } from "./scripts/packed-shiki-data.mjs";
 
 const outDir = process.env.CMUX_WEBVIEWS_OUT_DIR ?? "../Resources/markdown-viewer/webviews-app";
 // The code editor's copy of Pierre's extension map (pages/editor/pierre-filetypes.d.ts). The query
@@ -15,6 +17,33 @@ const PIERRE_FILETYPES_QUERY = "?cmux-editor";
 const pierreFiletypes =
   fileURLToPath(new URL("./node_modules/@pierre/diffs/dist/utils/getFiletypeFromFileName.js", import.meta.url)) +
   PIERRE_FILETYPES_QUERY;
+const monacoVimSource = fileURLToPath(new URL("./node_modules/monaco-vim/src/index.ts", import.meta.url));
+const vimShiftCommand = fileURLToPath(new URL("./src/pages/editor/vimShiftCommand.ts", import.meta.url));
+
+/** Specifier filter pushed into Rolldown so non-matching imports never cross into JS. */
+const EDITOR_OWN_COPIES_SPECIFIER = /(?:^|\/)(?:pageStreams|desktop|detect|pack)(?:\.(?:ts|js|css))?$/;
+
+/** CSS code filter for @tailwindcss/vite:generate:build: any Tailwind v4 directive, @import, or theme(). */
+const TAILWIND_CSS_CODE_FILTER =
+  /@(?:import|tailwind|apply|theme|utility|variant|custom-variant|plugin|config|reference|source)\b|\btheme\(/;
+
+function tailwindWithBuildFilter(options?: Parameters<typeof tailwindcss>[0]) {
+  return tailwindcss(options).map((plugin) => {
+    if (plugin.name !== "@tailwindcss/vite:generate:build") return plugin;
+    const transform = plugin.transform;
+    if (!transform || typeof transform !== "object" || !transform.filter) return plugin;
+    return {
+      ...plugin,
+      transform: {
+        ...transform,
+        filter: {
+          ...transform.filter,
+          code: TAILWIND_CSS_CODE_FILTER,
+        },
+      },
+    };
+  });
+}
 
 export default defineConfig({
   cacheDir: viteCacheDir,
@@ -26,13 +55,14 @@ export default defineConfig({
   ...cmuxCheckConfig({
     effectCleanupPlugin: fileURLToPath(new URL("./scripts/lint/effect-cleanup.mjs", import.meta.url)),
     perfPlugin: fileURLToPath(new URL("./scripts/lint/perf-footguns.mjs", import.meta.url)),
+    a11yPlugin: fileURLToPath(new URL("./scripts/lint/aria-props.mjs", import.meta.url)),
     fmtIgnorePatterns: [
       "src/diff/generated/**",
       // A markdown test document: its exact syntax (*** rules, odd spacing) is what it tests.
       "src/gallery/fixtures/markdown-showcase.md",
-      // scripts/pane-protocol-codegen.ts --check owns these bytes.
+      // Build output of scripts/pane-protocol-codegen.ts.
       "src/protocol/generated/**",
-      // scripts/acpmux-protocol-codegen.ts --check owns these bytes.
+      // Build output of scripts/acpmux-protocol-codegen.ts.
       "src/agent-session/acpmux/protocol/generated/**",
       // Byte-identical copy of the Rust lane's emitted IR.
       "src/protocol/ir/**",
@@ -53,12 +83,26 @@ export default defineConfig({
       "src/icon-picker/generated/**",
       // cmux-tui/bindings/codegen/page_router.py --check owns these bytes.
       "src/pages/shared/generated/**",
+      // Gitignored output of scripts/gen-component-manifest.ts.
+      "src/ui/components.generated.json",
+      "src/ui/llms.txt",
+      "src/ui/docs/**",
     ],
   }),
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
-  resolve: { alias: [{ find: "cmux:pierre-filetypes", replacement: pierreFiletypes }] },
+  resolve: {
+    alias: [
+      { find: "cmux:pierre-filetypes", replacement: pierreFiletypes },
+      // The code editor's vim mode (src/pages/editor/vimMode.ts): monaco-vim from its TypeScript
+      // source, on the page's Monaco 0.57. Its published dist inlines Monaco 0.33 internals, and its
+      // imports name Monaco's pre-0.50 `esm/vs/...` paths.
+      { find: /^monaco-vim$/, replacement: monacoVimSource },
+      { find: /^monaco-editor\/esm\/vs\/editor\/editor\.api$/, replacement: "monaco-editor/editor/editor.api.js" },
+      { find: /^monaco-editor\/esm\/vs\/editor\/common\/commands\/shiftCommand$/, replacement: vimShiftCommand },
+    ],
+  },
   // `bun run dev`: every surface on one port (dev-server/plugins.ts). Build ignores it.
   server: { host: "127.0.0.1", port: DEV_SERVER_PORT, strictPort: true },
   plugins: [
@@ -68,7 +112,15 @@ export default defineConfig({
     ...cmuxDevServer(),
     // React Compiler: Babel by default, Oxc with CMUX_REACT_COMPILER=oxc (reactCompiler.mjs).
     ...reactWithCompiler(),
-    tailwindcss(),
+    // JSON imports without vite-plus's fallback source map, about 6x their size (dev-server/jsonDevSourceMap.mjs).
+    jsonDevSourceMap(),
+    // CMUX_GALLERY_STAGE_CSS=dev: the gallery scans' build keeps the dev server's CSS (vite.config.gallery.ts).
+    // Filter @tailwindcss/vite:generate:build in Rust so plain CSS files without Tailwind directives
+    // or @import rules (e.g. 102 Monaco stylesheets, KaTeX, plain component CSS) skip JS entirely.
+    ...tailwindWithBuildFilter(process.env.CMUX_GALLERY_STAGE_CSS === "dev" ? { optimize: false } : undefined),
+    // Shiki's grammars and themes and Monaco's UI strings stored deflated, inflated on import
+    // (CMUX-570, app size).
+    packedShikiData(),
     {
       // Vite writes root-absolute script URLs into `diff-page.html` and `markdown-page.html`; make
       // them relative to the page so the entry and its chunks resolve under any base
@@ -90,13 +142,19 @@ export default defineConfig({
       name: "cmux-editor-own-copies",
       apply: "build",
       enforce: "pre",
-      async resolveId(source, importer, options) {
-        // An editor module, or one of the editor's copies (desktop.ts importing desktop.css).
-        const fromEditor = importer?.includes("/src/pages/editor/") || importer?.endsWith(PIERRE_FILETYPES_QUERY);
-        if (!importer || !fromEditor || source.includes("?")) return null;
-        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
-        if (!resolved || !EDITOR_OWN_COPIES.test(resolved.id)) return null;
-        return { ...resolved, id: `${resolved.id}${PIERRE_FILETYPES_QUERY}` };
+      resolveId: {
+        // Only specifiers that can resolve to EDITOR_OWN_COPIES cross the Rust->JS boundary.
+        filter: {
+          id: EDITOR_OWN_COPIES_SPECIFIER,
+        },
+        async handler(source, importer, options) {
+          // An editor module, or one of the editor's copies (desktop.ts importing desktop.css).
+          const fromEditor = importer?.includes("/src/pages/editor/") || importer?.endsWith(PIERRE_FILETYPES_QUERY);
+          if (!importer || !fromEditor || source.includes("?")) return null;
+          const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+          if (!resolved || !EDITOR_OWN_COPIES.test(resolved.id)) return null;
+          return { ...resolved, id: `${resolved.id}${PIERRE_FILETYPES_QUERY}` };
+        },
       },
     },
     {
@@ -107,19 +165,24 @@ export default defineConfig({
       apply: "build",
       // Before Vite's CSS plugin turns the url()s into asset references.
       enforce: "pre",
-      transform(code, id) {
-        if (!id.endsWith("/katex/dist/katex.min.css")) return null;
-        let fonts = 0;
-        const out = code.replace(
-          /src:url\((fonts\/[^)]+\.woff2)\) format\("woff2"\)(?:,url\([^)]+\) format\("[^"]+"\))+/g,
-          (_, file) => {
-            fonts += 1;
-            return `src:url(${file}) format("woff2")`;
-          },
-        );
-        if (!fonts || /\.(woff|ttf)\)/.test(out))
-          throw new Error("cmux-katex-woff2-only: KaTeX's @font-face rules changed; update the pattern");
-        return { code: out, map: null };
+      transform: {
+        filter: {
+          id: /\/katex\/dist\/katex\.min\.css$/,
+        },
+        handler(code, id) {
+          if (!id.endsWith("/katex/dist/katex.min.css")) return null;
+          let fonts = 0;
+          const out = code.replace(
+            /src:url\((fonts\/[^)]+\.woff2)\) format\("woff2"\)(?:,url\([^)]+\) format\("[^"]+"\))+/g,
+            (_, file) => {
+              fonts += 1;
+              return `src:url(${file}) format("woff2")`;
+            },
+          );
+          if (!fonts || /\.(woff|ttf)\)/.test(out))
+            throw new Error("cmux-katex-woff2-only: KaTeX's @font-face rules changed; update the pattern");
+          return { code: out, map: null };
+        },
       },
     },
     {
@@ -127,11 +190,16 @@ export default defineConfig({
       // main-thread exports but tree-shakes the worker entry (a self-registering
       // `onmessage` script with no exports) down to an empty chunk.
       name: "cmux-diff-worker-side-effects",
-      transform(code, id) {
-        if (id.endsWith("/@pierre/diffs/dist/worker/worker.js")) {
-          return { code, map: null, moduleSideEffects: true };
-        }
-        return null;
+      transform: {
+        filter: {
+          id: /\/@pierre\/diffs\/dist\/worker\/worker\.js$/,
+        },
+        handler(code, id) {
+          if (id.endsWith("/@pierre/diffs/dist/worker/worker.js")) {
+            return { code, map: null, moduleSideEffects: true };
+          }
+          return null;
+        },
       },
     },
   ],
@@ -267,6 +335,11 @@ function lazyChunkName(id: string): string | null {
   const shikiTheme = id.match(/\/@shikijs\/themes\/dist\/([^/]+)\.mjs$/);
   if (shikiTheme) {
     return `shiki-theme-${shikiTheme[1]}`;
+  }
+  // What the packed grammars, themes and Monaco UI strings inflate with (packed-shiki-data.mjs):
+  // one lazy chunk, loaded with the first of them, never on a page's first load.
+  if (id === UNPACK_MODULE || id.includes("/node_modules/fflate/")) {
+    return "shiki-unpack";
   }
   if (id.includes("/shiki/dist/wasm.mjs") || id.includes("/@shikijs/engine-oniguruma/dist/wasm-inlined.mjs")) {
     return "shiki-wasm";

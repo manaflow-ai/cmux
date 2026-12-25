@@ -45,14 +45,74 @@ public final class ControlIdempotencyCache: Sendable {
     }
 
     private struct Entry {
+        let sequence: UInt64
         var fingerprint: Fingerprint
         var outcome: Outcome?
         var waiters: [CheckedContinuation<Outcome?, Never>] = []
     }
 
+    /// Binary min-heap ordered by insertion `sequence` so eviction pops the
+    /// oldest finished entry in O(log L) instead of scanning and shifting an Array.
+    private struct FinishedMinHeap {
+        struct Item {
+            let sequence: UInt64
+            let key: String
+        }
+
+        private(set) var items: [Item] = []
+
+        var count: Int { items.count }
+
+        mutating func push(_ item: Item) {
+            items.append(item)
+            var child = items.count - 1
+            while child > 0 {
+                let parent = (child - 1) >> 1
+                guard let up = items[checked: parent], let down = items[checked: child],
+                      down.sequence < up.sequence else { break }
+                items.swapAt(parent, child)
+                child = parent
+            }
+        }
+
+        mutating func popMin() -> Item? {
+            guard !items.isEmpty else { return nil }
+            items.swapAt(0, items.count - 1)
+            let minimum = items.removeLast()
+            siftDown(from: 0)
+            return minimum
+        }
+
+        mutating func compact(keeping isLive: (Item) -> Bool) {
+            items.removeAll { !isLive($0) }
+            guard items.count > 1 else { return }
+            for start in stride(from: (items.count >> 1) - 1, through: 0, by: -1) {
+                siftDown(from: start)
+            }
+        }
+
+        private mutating func siftDown(from start: Int) {
+            var parent = start
+            while let current = items[checked: parent] {
+                let left = (parent << 1) + 1
+                guard let leftItem = items[checked: left] else { break }
+                var smallest = left
+                var smallestSequence = leftItem.sequence
+                if let rightItem = items[checked: left + 1], rightItem.sequence < smallestSequence {
+                    smallest = left + 1
+                    smallestSequence = rightItem.sequence
+                }
+                guard smallestSequence < current.sequence else { break }
+                items.swapAt(parent, smallest)
+                parent = smallest
+            }
+        }
+    }
+
     private struct State {
         var entries: [String: Entry] = [:]
-        var order: [String] = []
+        var nextSequence: UInt64 = 0
+        var finishedHeap = FinishedMinHeap()
     }
 
     public let limit: Int
@@ -69,17 +129,33 @@ public final class ControlIdempotencyCache: Sendable {
                 if let outcome = entry.outcome { return .finished(outcome) }
                 return .join(Joiner(cache: self, key: key))
             }
-            state.entries.updateValue(Entry(fingerprint: fingerprint), forKey: key)
-            state.order.append(key)
+            let sequence = state.nextSequence
+            state.nextSequence &+= 1
+            state.entries.updateValue(Entry(sequence: sequence, fingerprint: fingerprint), forKey: key)
             // Oldest finished entry first. An in-flight entry stays until its
             // run calls `finish` or `forget`: those carry only the key, so a
             // recycled key would hand one run's outcome to another.
-            while state.order.count > limit {
-                guard let index = state.order.firstIndex(where: { state.entries[$0]?.outcome != nil }) else { break }
-                let evicted = state.order.remove(at: index)
-                state.entries.removeValue(forKey: evicted)
+            while state.entries.count > limit {
+                guard let oldest = state.finishedHeap.popMin() else { break }
+                if let entry = state.entries[oldest.key],
+                   entry.sequence == oldest.sequence,
+                   entry.outcome != nil {
+                    state.entries.removeValue(forKey: oldest.key)
+                }
             }
             return .run
+        }
+    }
+
+    /// Looks up an existing run without creating an entry on a cache miss.
+    /// Join-only reconciliation uses this so an evicted key cannot start a
+    /// second mutation.
+    func peek(_ key: String, fingerprint: Fingerprint) -> Claim? {
+        state.withLock { state in
+            guard let entry = state.entries[key] else { return nil }
+            guard entry.fingerprint == fingerprint else { return .conflict }
+            if let outcome = entry.outcome { return .finished(outcome) }
+            return .join(Joiner(cache: self, key: key))
         }
     }
 
@@ -91,6 +167,7 @@ public final class ControlIdempotencyCache: Sendable {
             let waiters = entry.waiters
             entry.waiters = []
             state.entries.updateValue(entry, forKey: key)
+            state.finishedHeap.push(FinishedMinHeap.Item(sequence: entry.sequence, key: key))
             return waiters
         }
         for waiter in waiters { waiter.resume(returning: outcome) }
@@ -99,8 +176,15 @@ public final class ControlIdempotencyCache: Sendable {
     /// Drops the entry of a run that never started, so a retry runs.
     func forget(_ key: String) {
         let waiters = state.withLock { state -> [CheckedContinuation<Outcome?, Never>] in
-            state.order.removeAll { $0 == key }
-            return state.entries.removeValue(forKey: key)?.waiters ?? []
+            let removed = state.entries.removeValue(forKey: key)
+            if removed?.outcome != nil,
+               state.finishedHeap.count > max(state.entries.count * 2, 1024) {
+                state.finishedHeap.compact { item in
+                    guard let entry = state.entries[item.key] else { return false }
+                    return entry.sequence == item.sequence && entry.outcome != nil
+                }
+            }
+            return removed?.waiters ?? []
         }
         for waiter in waiters { waiter.resume(returning: nil) }
     }

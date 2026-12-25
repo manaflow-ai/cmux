@@ -1,27 +1,36 @@
-// What the composer's @ picker lists (MentionMenu.tsx), the way Claude desktop's does: other chats
-// by title, then folders, then files of the chat's folder. Files come from the host's search
-// (`file.search`, fileSearchModel.ts) with its ranking and matched letters; folders are matched
-// here as the path picker's fuzzy filter ranks a name (viewer-empty/fuzzy.ts), and chats by a word
-// of their title (titleMatch).
+import { intl } from "../../ui/intl";
+// What the composer's @ picker lists (MentionMenu.tsx), as Codex's @ does: the plugins (computer use,
+// browser use), another installed harness to ask, installed extensions' own items
+// (`cmux.composer.mention/1`, composer/extensionMentions.ts; first when the word names their prefix,
+// `@pr`), then folders and files of the chat's folder once the word is specific. No chats (Lucas
+// 2026-11-21): a chat is found in the sidebar and All chats. Files come from the host's search
+// (`file.search`, fileSearchModel.ts) with its ranking and matched letters; folders are matched here
+// as the path picker's fuzzy filter ranks a name (viewer-empty/fuzzy.ts).
 import { fuzzyScore } from "../../viewer-empty/fuzzy";
 import { matchRuns, type FileMatch, type Run } from "./fileSearchModel";
 import { mentionText } from "./mentionMenuModel";
-import { isAgentHome, listed, projectLabel, sessionTitle, type AcpmuxSessionEntry } from "./sessionList";
 import type { AcpmuxSnapshot } from "./model";
 import { isModelRouterKind } from "./routerKinds";
+import { TOOL_MENTIONS, toolMentionsFor, toolMentionsIn, type ToolMention, type ToolMentionId } from "./toolMentions";
+
+/// The built-in tools' words (`@computer-use`, `@browser-use`) are theirs alone: a harness with the same id
+/// is never a guest row nor a guest @ (its pick would write the tool's token and lose the tool's note).
+const TOOL_IDS = new Set<string>(TOOL_MENTIONS.map((tool) => tool.id));
+import type { ExtensionMention } from "./composer/extensionMentions";
+import { withoutAnnotationsBlock } from "./annotations/annotationModel";
 
 export type MentionItem =
-  | { kind: "session"; key: string; sessionId: string; title: string; project?: string; name: Run[] }
   | { kind: "harness"; key: string; harnessId: string; family?: string; name: Run[] }
-  | { kind: "folder" | "file"; key: string; path: string; name: Run[]; dir: Run[] };
+  /** A built-in tool (toolMentions.ts), named from the pane's table (`toolName`). */
+  | { kind: "tool"; key: string; toolId: ToolMentionId; icon: string; name: Run[] }
+  | { kind: "folder" | "file"; key: string; path: string; name: Run[]; dir: Run[] }
+  | { kind: "extension"; key: string; mention: ExtensionMention; name: Run[] };
 
-/// How many chats and folders the picker lists ahead of the files.
-export const MENTION_SESSIONS = 5;
+/// How many extension items the picker lists.
+export const MENTION_EXTENSION_ITEMS = 6;
+
+/// How many folders the picker lists ahead of the files.
 export const MENTION_FOLDERS = 3;
-
-/// How much of a chat's title a word is matched against: a chat named for its first prompt has the
-/// whole prompt as its title, and a word deep in it says little about the chat.
-export const MENTION_TITLE_CHARS = 100;
 const RECENT_MENTION_PATHS_KEY = "cmux.acpmux.recentMentionPaths";
 const RECENT_MENTION_PATHS_LIMIT = 12;
 
@@ -60,7 +69,7 @@ export function loadRecentMentionPaths(scope: string | undefined): RecentMention
 }
 
 export function rememberMentionPath(scope: string | undefined, item: MentionItem): void {
-  if (!scope || item.kind === "session" || item.kind === "harness") return;
+  if (!scope || item.kind === "harness" || item.kind === "tool" || item.kind === "extension") return;
   const picked: RecentMention = { kind: item.kind, path: item.path };
   const next = [
     picked,
@@ -105,7 +114,34 @@ const ascending = (indexes: Set<number>) => [...indexes].sort((a, b) => a - b);
 /// its characters in order (greedy, the way the host's file search marks a path). An emoji covers
 /// both of its string units, so a row bolds it whole and the letters after it stay where they are.
 /// Undefined when it does not match; an empty query matches with none.
+function isAsciiString(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) >= 128) return false;
+  }
+  return true;
+}
+
 export function fuzzyIndices(query: string, text: string): number[] | undefined {
+  if (!query) return [];
+  if (isAsciiString(query) && isAsciiString(text)) {
+    const q = query.toLowerCase();
+    const t = text.toLowerCase();
+    const at = t.indexOf(q);
+    if (at >= 0) {
+      const out: number[] = [];
+      for (let i = 0; i < q.length; i += 1) out.push(at + i);
+      return out;
+    }
+    const out: number[] = [];
+    let from = 0;
+    for (let i = 0; i < q.length; i += 1) {
+      const index = t.indexOf(q[i]!, from);
+      if (index < 0) return undefined;
+      out.push(index);
+      from = index + 1;
+    }
+    return out;
+  }
   const q = folded(query).text;
   if (!q) return [];
   const t = folded(text);
@@ -125,77 +161,6 @@ export function fuzzyIndices(query: string, text: string): number[] | undefined 
   return ascending(out);
 }
 
-/// Whether a word starts at string index `index` of `text`: at its start, after a character that
-/// is not a letter or digit, or at a lower-to-upper case change (`fileSearch`).
-function wordStart(text: string, index: number): boolean {
-  if (index === 0) return true;
-  const before = text[index - 1]!;
-  if (!/[\p{L}\p{N}]/u.test(before)) return true;
-  const char = text[index]!;
-  return before !== before.toUpperCase() && char !== char.toLowerCase();
-}
-
-/// How well `query` names a chat titled `title`, and its letters there. It matches only as one run
-/// that starts a word in the title's first MENTION_TITLE_CHARS: a chat named for its first prompt
-/// holds most short queries (`app`, `ts`) as letters in order, which says nothing of the chat. A
-/// title that starts with the query ranks first, then one with it in an earlier word. Undefined
-/// when it does not match.
-export function titleMatch(query: string, title: string): { score: number; indexes: number[] } | undefined {
-  const q = folded(query).text;
-  if (!q) return { score: 0, indexes: [] };
-  const head = title.slice(0, MENTION_TITLE_CHARS);
-  const t = folded(head);
-  for (let at = t.text.indexOf(q); at >= 0; at = t.text.indexOf(q, at + 1)) {
-    const index = t.at[at]!;
-    // Not from the middle of one character's lowercase (the dot of `i̇`), and at a word's start.
-    if ((at > 0 && t.at[at - 1] === index) || !wordStart(head, index)) continue;
-    const indexes = new Set<number>();
-    unfold(head, t, at, at + q.length, indexes);
-    return { score: index === 0 ? MENTION_TITLE_CHARS : MENTION_TITLE_CHARS - 1 - index, indexes: ascending(indexes) };
-  }
-  return undefined;
-}
-
-/// A chat's title on one line: a custom name may hold newlines, which would turn the inserted
-/// mention into markdown blocks (a heading, a list) and move the caret off its paragraph.
-const titleOf = (entry: AcpmuxSessionEntry) =>
-  (entry.displayTitle?.trim() || sessionTitle(entry)).replace(/\s+/g, " ").trim();
-
-/// Other listed chats whose title matches `query`, best first; for no query, the most recent.
-function sessionItems(
-  sessions: readonly AcpmuxSessionEntry[],
-  chatId: string | undefined,
-  query: string,
-): MentionItem[] {
-  // One pass that keeps only the best MENTION_SESSIONS (ties keep history order): typing runs this
-  // on every key over the whole chat history, so it never sorts the history.
-  const ranked: { entry: AcpmuxSessionEntry; title: string; score: number; indexes: number[] }[] = [];
-  for (const entry of sessions) {
-    if (entry.sessionId === chatId || !listed(entry)) continue;
-    const title = titleOf(entry);
-    const match = query ? titleMatch(query, title) : { score: entry.updatedAt ?? 0, indexes: [] };
-    if (!match) continue;
-    const { score, indexes } = match;
-    if (ranked.length === MENTION_SESSIONS && score <= ranked[ranked.length - 1]!.score) continue;
-    let at = ranked.length;
-    while (at > 0 && ranked[at - 1]!.score < score) at--;
-    ranked.splice(at, 0, { entry, title, score, indexes });
-    if (ranked.length > MENTION_SESSIONS) ranked.pop();
-  }
-  return ranked.map(({ entry, title, indexes }) => ({
-    kind: "session",
-    key: `session:${entry.sessionId}`,
-    sessionId: entry.sessionId,
-    title,
-    project: entry.cwd && !isAgentHome(entry.cwd) ? projectLabel(entry.cwd) : undefined,
-    name: textRuns(title, indexes),
-  }));
-}
-
-/// Whether any chat other than `chatId` can be offered.
-export const hasOtherChats = (sessions: readonly AcpmuxSessionEntry[], chatId: string | undefined) =>
-  sessions.some((entry) => entry.sessionId !== chatId && listed(entry));
-
 /// A catalog row that can answer as a read-only guest: an installed agent harness the daemon
 /// resolves by name. A folder's own profile is not one yet: the guest path resolves only the
 /// global profiles (hq#8327).
@@ -212,19 +177,22 @@ export function canBeGuest(entry: AcpmuxSnapshot["catalog"][number]): boolean {
 }
 
 function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], query: string): MentionItem[] {
+  const lower = query.toLowerCase();
   const ranked: { entry: AcpmuxSnapshot["catalog"][number]; score: number; indexes: number[]; label: string }[] = [];
   for (const entry of catalog) {
-    if (!canBeGuest(entry)) continue;
+    const idLower = entry.id.toLowerCase();
+    if (!canBeGuest(entry) || TOOL_IDS.has(idLower)) continue;
     const label = entry.name?.trim() || entry.id;
     // A harness answers only to its own name's start: "@ini" is a file, never Gemini.
-    const lower = query.toLowerCase();
-    const named = label.toLowerCase().startsWith(lower);
-    if (query && !named && !entry.id.toLowerCase().startsWith(lower)) continue;
+    const named = query ? label.toLowerCase().startsWith(lower) : true;
+    const idStarts = query ? idLower.startsWith(lower) : false;
+    if (query && !named && !idStarts) continue;
     const indexes = query && named ? Array.from({ length: query.length }, (_, index) => index) : [];
-    const score = query ? (entry.id.toLowerCase().startsWith(lower) ? 2 : 1) : 0;
+    const score = query ? (idStarts ? 2 : 1) : 0;
     ranked.push({ entry, score, indexes, label });
   }
-  ranked.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
+  const collator = intl.Collator();
+  ranked.sort((a, b) => b.score - a.score || collator.compare(a.entry.id, b.entry.id));
   return ranked.slice(0, 8).map(({ entry, indexes, label }) => ({
     kind: "harness",
     key: `harness:${entry.id}`,
@@ -238,16 +206,39 @@ function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], que
 /// `@id` naming one outside code (a fenced block or an inline span is literal text, never a
 /// mention). One guest per send: each guest request spends the send's one gesture. Only that
 /// token leaves the question, so a file's `@path` and the rest of the text stay as written.
+const CODE_SPAN_RE = /(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g;
+const NON_NEWLINE_RE = /[^\n]/g;
+const AT_MENTION_RE = /(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g;
+const PATH_CHAR_RE = /[./]/;
+
+function pathBasenameEquals(path: string, lowerTarget: string): boolean {
+  const end = path.endsWith("/") ? path.length - 1 : path.length;
+  if (end === 0) return lowerTarget.length === 0;
+  const start = path.lastIndexOf("/", end - 1) + 1;
+  if (end - start > lowerTarget.length) return false;
+  return path.slice(start, end).toLowerCase() === lowerTarget;
+}
+
 export function guestMention(
   text: string,
   catalog: readonly AcpmuxSnapshot["catalog"][number][],
 ): { harnessId: string; question: string } | undefined {
-  const outsideCode = text.replace(/(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g, (code) => code.replace(/[^\n]/g, " "));
-  for (const match of outsideCode.matchAll(/(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g)) {
+  if (!text.includes("@") || catalog.length === 0) return undefined;
+  // Quoted reply text in a response annotations block never names a guest: only the person's words do.
+  text = withoutAnnotationsBlock(text);
+  if (!text.includes("@")) return undefined;
+  const outsideCode =
+    text.includes("`") || text.includes("~~~")
+      ? text.replace(CODE_SPAN_RE, (code) => code.replace(NON_NEWLINE_RE, " "))
+      : text;
+  AT_MENTION_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AT_MENTION_RE.exec(outsideCode)) !== null) {
     const id = match[2]!.toLowerCase();
+    if (TOOL_IDS.has(id)) continue;
     const entry = catalog.find((candidate) => candidate.id.toLowerCase() === id && canBeGuest(candidate));
     if (!entry) continue;
-    const start = match.index! + match[1]!.length;
+    const start = match.index + match[1]!.length;
     const question = `${text.slice(0, start)}${text.slice(start + 1 + match[2]!.length)}`.trim();
     return { harnessId: entry.id, question };
   }
@@ -256,14 +247,21 @@ export function guestMention(
 
 /// `text` as runs marked matched or not, without splitting it at a slash as a path is.
 function textRuns(text: string, indexes: readonly number[] = []): Run[] {
+  if (!text) return [];
+  if (indexes.length === 0) return [{ text, matched: false }];
   const hit = new Set(indexes);
   const out: Run[] = [];
-  for (let index = 0; index < text.length; index++) {
+  let runStart = 0;
+  let runMatched = hit.has(0);
+  for (let index = 1; index < text.length; index += 1) {
     const matched = hit.has(index);
-    const last = out[out.length - 1];
-    if (last && last.matched === matched) last.text += text[index];
-    else out.push({ text: text[index]!, matched });
+    if (matched !== runMatched) {
+      out.push({ text: text.slice(runStart, index), matched: runMatched });
+      runStart = index;
+      runMatched = matched;
+    }
   }
+  out.push({ text: text.slice(runStart), matched: runMatched });
   return out;
 }
 
@@ -272,14 +270,17 @@ function folderItems(files: readonly FileMatch[], query: string): MentionItem[] 
   if (!query) return [];
   const seen = new Set<string>();
   const ranked: { path: string; score: number; order: number }[] = [];
-  for (const file of files) {
-    const parts = file.path.split("/").slice(0, -1);
-    for (let depth = 1; depth <= parts.length; depth++) {
-      const path = parts.slice(0, depth).join("/");
+  for (let i = 0; i < files.length; i += 1) {
+    const filePath = files[i]!.path;
+    let prev = -1;
+    for (let slash = filePath.indexOf("/"); slash >= 0; slash = filePath.indexOf("/", slash + 1)) {
+      const path = filePath.slice(0, slash);
+      const segment = filePath.slice(prev + 1, slash);
+      prev = slash;
       if (seen.has(path)) continue;
       seen.add(path);
-      const score = fuzzyScore(query, parts[depth - 1]!);
-      if (score != null) ranked.push({ path, score, order: ranked.length });
+      const score = fuzzyScore(query, segment);
+      if (score !== null) ranked.push({ path, score, order: ranked.length });
     }
   }
   ranked.sort((a, b) => b.score - a.score || a.order - b.order);
@@ -290,72 +291,195 @@ function folderItems(files: readonly FileMatch[], query: string): MentionItem[] 
   });
 }
 
-/// The picker's rows for `query`: chats, then folders, then the host's files in its order. A query
-/// with a `.` or `/` is a path (`app.ts`, `src/`), so its folders and files come before the chats.
+/// Whether a typed `@word` lists files (Lucas 2026-11-21, as Codex's @ lists them "only once you get very
+/// specific"): it holds a `.` or `/` (`app.ts`, `src/`), or has at least MENTION_FILE_LETTERS letters. A
+/// bare `@` or a short word lists the plugins only, and asks the host for no files.
+export const MENTION_FILE_LETTERS = 4;
+export function mentionWantsFiles(query: string): boolean {
+  const text = query.trim();
+  return /[./]/.test(text) || text.length >= MENTION_FILE_LETTERS;
+}
+
+/// Rows for the extension items the daemon matched (in its order), their label's matched letters bold.
+function extensionItems(mentions: readonly ExtensionMention[], query: string): MentionItem[] {
+  const word = query.includes(":") ? query.slice(query.indexOf(":") + 1) : query;
+  return mentions.slice(0, MENTION_EXTENSION_ITEMS).map((mention) => ({
+    kind: "extension",
+    key: `extension:${mention.app}:${mention.prefix}:${mention.id}`,
+    mention,
+    name: textRuns(mention.label, (word && fuzzyIndices(word, mention.label)) || []),
+  }));
+}
+
+/// The picker's rows for `query`: the plugins and harnesses, then extension items, then folders, then
+/// the host's files in its order. A query with a `.` or `/` is a path (`app.ts`, `src/`), so its folders
+/// and files come first. Extension items lead when the word names a provider (`extensionFirst`).
 export function mentionItems({
   query,
   files,
-  sessions,
-  chatId,
   recent = [],
   harnesses = [],
+  toolName = (tool) => tool.id,
+  extension = [],
+  extensionFirst = false,
 }: {
   query: string;
   files: readonly FileMatch[];
-  sessions: readonly AcpmuxSessionEntry[];
-  chatId?: string;
   recent?: readonly RecentMention[];
   harnesses?: readonly AcpmuxSnapshot["catalog"][number][];
+  /** A built-in tool's name in the app's language ("Computer use"). */
+  toolName?: (tool: ToolMention) => string;
+  extension?: readonly ExtensionMention[];
+  extensionFirst?: boolean;
 }): MentionItem[] {
   const text = query.trim();
-  const chats = sessionItems(sessions, chatId, text);
+  const wantsFiles = mentionWantsFiles(text);
   const harnessRows = text ? harnessItems(harnesses, text) : [];
-  const known = new Set(files.map((file) => file.path));
-  const matching = (entry: RecentMention) => !text || fuzzyIndices(text, entry.path) !== undefined;
-  const recentFiles = recent
-    .filter((entry) => entry.kind === "file" && !known.has(entry.path) && matching(entry))
-    .map((entry): FileMatch => ({ path: entry.path, ...(text ? { matches: fuzzyIndices(text, entry.path) } : {}) }));
+  // The built-in tools show for a bare @ too (CMUX-682: always offered, set up or not).
+  const toolRows = toolMentionsFor(text).map((tool): MentionItem => {
+    const label = toolName(tool);
+    const named = text && label.toLowerCase().startsWith(text.toLowerCase());
+    const indexes = named ? Array.from({ length: text.length }, (_, index) => index) : [];
+    return { kind: "tool", key: `tool:${tool.id}`, toolId: tool.id, icon: tool.icon, name: textRuns(label, indexes) };
+  });
+  const known = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) known.add(files[i]!.path);
+  const recentFiles: FileMatch[] = [];
+  for (let i = 0; i < recent.length; i += 1) {
+    const entry = recent[i]!;
+    if (entry.kind !== "file" || known.has(entry.path)) continue;
+    if (!text) {
+      recentFiles.push({ path: entry.path });
+      continue;
+    }
+    const matches = fuzzyIndices(text, entry.path);
+    if (matches !== undefined) recentFiles.push({ path: entry.path, matches });
+  }
   // A bare @ leads with recent picks; once there is a query, the host's own results come first.
-  const allFiles = text ? [...files, ...recentFiles] : [...recentFiles, ...files];
+  const allFiles = recentFiles.length === 0 ? files : text ? [...files, ...recentFiles] : [...recentFiles, ...files];
   const searchedFolders = folderItems(allFiles, text);
-  const shownFolders = new Set(searchedFolders.flatMap((item) => (item.kind === "folder" ? [item.path] : [])));
-  const recentFolders = recent
-    .filter((entry) => entry.kind === "folder" && !shownFolders.has(entry.path) && matching(entry))
-    .map((entry): MentionItem => {
-      const indexes = text ? fuzzyIndices(text, entry.path) : undefined;
-      return { kind: "folder", key: `folder:${entry.path}`, path: entry.path, ...matchRuns(entry.path, indexes) };
-    });
-  const paths = [
-    ...(text ? [...searchedFolders, ...recentFolders] : [...recentFolders, ...searchedFolders]),
-    ...allFiles.map((file): MentionItem => ({
-      kind: "file",
-      key: `file:${file.path}`,
-      path: file.path,
-      ...matchRuns(file.path, file.matches),
-    })),
-  ];
-  // A harness follows the chats: a chat row being typed toward stays put as "@c" grows to
-  // "@coord", and a bare @ (no query, so no harness) keeps its height.
-  if (/[./]/.test(text)) return [...paths, ...chats, ...harnessRows];
-  return [...chats, ...harnessRows, ...paths];
+  const shownFolders = new Set<string>();
+  for (let i = 0; i < searchedFolders.length; i += 1) {
+    const item = searchedFolders[i]!;
+    if (item.kind === "folder") shownFolders.add(item.path);
+  }
+  const recentFolders: MentionItem[] = [];
+  for (let i = 0; i < recent.length; i += 1) {
+    const entry = recent[i]!;
+    if (entry.kind !== "folder" || shownFolders.has(entry.path)) continue;
+    if (!text) {
+      recentFolders.push({
+        kind: "folder",
+        key: `folder:${entry.path}`,
+        path: entry.path,
+        ...matchRuns(entry.path, undefined),
+      });
+      continue;
+    }
+    const indexes = fuzzyIndices(text, entry.path);
+    if (indexes !== undefined) {
+      recentFolders.push({
+        kind: "folder",
+        key: `folder:${entry.path}`,
+        path: entry.path,
+        ...matchRuns(entry.path, indexes),
+      });
+    }
+  }
+  // A short word lists only a file or folder it names exactly (`@go`, a root file `go`): specific
+  // enough, while a short word's partial matches would bury the plugins.
+  const paths: MentionItem[] = [];
+  if (!wantsFiles) {
+    if (text) {
+      const lowerText = text.toLowerCase();
+      for (let i = 0; i < searchedFolders.length; i += 1) {
+        const item = searchedFolders[i]!;
+        if (item.kind === "folder" && pathBasenameEquals(item.path, lowerText)) paths.push(item);
+      }
+      for (let i = 0; i < recentFolders.length; i += 1) {
+        const item = recentFolders[i]!;
+        if (item.kind === "folder" && pathBasenameEquals(item.path, lowerText)) paths.push(item);
+      }
+      for (let i = 0; i < allFiles.length; i += 1) {
+        const file = allFiles[i]!;
+        if (pathBasenameEquals(file.path, lowerText)) {
+          paths.push({
+            kind: "file",
+            key: `file:${file.path}`,
+            path: file.path,
+            ...matchRuns(file.path, file.matches),
+          });
+        }
+      }
+    }
+  } else {
+    const firstFolders = text ? searchedFolders : recentFolders;
+    const secondFolders = text ? recentFolders : searchedFolders;
+    for (let i = 0; i < firstFolders.length; i += 1) paths.push(firstFolders[i]!);
+    for (let i = 0; i < secondFolders.length; i += 1) paths.push(secondFolders[i]!);
+    for (let i = 0; i < allFiles.length; i += 1) {
+      const file = allFiles[i]!;
+      paths.push({
+        kind: "file",
+        key: `file:${file.path}`,
+        path: file.path,
+        ...matchRuns(file.path, file.matches),
+      });
+    }
+  }
+  const extensionRows = extensionItems(extension, text);
+  if (extensionFirst) return [...extensionRows, ...toolRows, ...harnessRows, ...paths];
+  if (PATH_CHAR_RE.test(text)) return [...paths, ...toolRows, ...harnessRows, ...extensionRows];
+  // The plugins lead, typed word or not, as Codex's @ lists them first (Lucas 2026-11-21): `@c` is
+  // Computer Use before a guest harness; files follow, and a word that names no plugin lists only them.
+  return [...toolRows, ...harnessRows, ...extensionRows, ...paths];
 }
 
 /// The row Return or Tab picks: the one the person moved to (by key, so it stays put when the
-/// files land around it), else the first. While the files for the word are still on their way, a
-/// chat is not picked unasked: a quick `@app⏎` means the file, which lists a moment later. -1: none.
-export function mentionSelection(items: readonly MentionItem[], activeKey: string | undefined, pending: boolean) {
+/// files land around it), else the first. While the files for the word are still on their way, the
+/// first row that is not an extension's item, unless the word named its provider (`@pr`,
+/// `providerAsked`), else the first: a listed row is always chosen, so Return never falls through to
+/// send. -1: no rows.
+export function mentionSelection(
+  items: readonly MentionItem[],
+  activeKey: string | undefined,
+  pending = false,
+  providerAsked = false,
+) {
   const chosen = activeKey === undefined ? -1 : items.findIndex((item) => item.key === activeKey);
   if (chosen >= 0) return chosen;
-  return pending ? items.findIndex((item) => item.kind !== "session") : items.length > 0 ? 0 : -1;
+  if (items.length === 0) return -1;
+  return pending
+    ? Math.max(
+        0,
+        items.findIndex((item) => item.kind !== "extension" || providerAsked),
+      )
+    : 0;
 }
 
 /// What a pick writes in place of the `@word`: a file's or folder's `@path ` (a folder's with its
-/// slash), which the agent CLIs read as a path in the chat's folder; a chat's title, quoted as a
-/// JSON string so a `"` in it does not end it, and full id, which an agent can look up with cmux
-/// and the transcript links (#22055).
+/// slash), which the agent CLIs read as a path in the chat's folder; a plugin's or harness's `@name `.
 export function mentionInsert(item: MentionItem): { markdown: string; shown: string } {
   if (item.kind === "harness") return mentionText(item.harnessId);
-  if (item.kind !== "session") return mentionText(item.kind === "folder" ? `${item.path}/` : item.path);
-  const shown = `cmux session ${JSON.stringify(item.title)} (${item.sessionId}) `;
-  return { markdown: shown.replace(/[\\`*_[\]~<&]/g, "\\$&"), shown };
+  if (item.kind === "tool") return mentionText(item.toolId);
+  // An extension's item writes its own text (a PR's link and title, a ticket), not an `@` path.
+  if (item.kind === "extension") {
+    const shown = `${item.mention.insert.replace(/\s+/g, " ").trim()} `;
+    // Inline marks are escaped as a chat's are; a start that reads as a block (`> `, `- `, `1. `,
+    // `# `, `+ `) is escaped too, since the pick can sit at the start of a line.
+    const markdown = shown
+      .replace(/[\\`*_[\]~<&]/g, "\\$&")
+      .replace(/^(#{1,6}|[>+-])(?= )/, "\\$1")
+      .replace(/^(\d+)([.)])(?= )/, "$1\\$2");
+    return { markdown, shown };
+  }
+  const path = mentionPath(item.path);
+  return mentionText(item.kind === "folder" ? `${path}/` : path);
+}
+
+/// A root file or folder named like a built-in tool (`computer-use`) goes as `./computer-use`, so the
+/// send never reads it as the tool's word: the @ picker and Search Files both write it so.
+export function mentionPath(path: string): string {
+  // As the send reads it: `computer-use`, `computer-use,notes.md` would name the tool, `computer-use.md` not.
+  return toolMentionsIn(`@${path}`).length > 0 ? `./${path}` : path;
 }

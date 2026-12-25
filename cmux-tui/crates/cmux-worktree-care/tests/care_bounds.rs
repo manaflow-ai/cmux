@@ -26,6 +26,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
         .args(args)
         .current_dir(dir)

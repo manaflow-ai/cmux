@@ -1,0 +1,19 @@
+{
+  "id": "chat-jump-top-lands",
+  "title": "Jump to top lands on the oldest turn this phone holds (the top of the pages the reader has been through) in one motion: never on a row short of it while it waits on disk or for its heights, never through older pages from the Mac, and with no row put in above after",
+  "source": ["report:aziz-2026-12-11", "report:aziz-2026-12-15"],
+  "kit": ["CmuxMobileAgentChatTests/ChatJumpToTopOlderPageTests"],
+  "ui": ["ChatJumpTopLandsUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatJumpTop.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatStackStill.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatScrollBench.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StressCodexMac.swift",
+    "cmux-next-ios/UITests/ChatJumpTopLandsUITests.swift"
+  ]
+}

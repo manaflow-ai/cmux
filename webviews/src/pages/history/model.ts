@@ -2,7 +2,8 @@
 // grouping, row text, row menus, selection. The provider filters entries (kinds, search tokens,
 // range); the page groups and presents them. Behavior matches the Swift page it replaces
 // (CmuxNextHistory/HistoryPageModel.swift, HistoryQuery.swift HistoryGrouping, HistoryPageRow.swift).
-import type { HistoryEntry, HistoryKind, HistoryRange } from "./types";
+import type { HistoryActor, HistoryEntry, HistoryKind, HistoryRange } from "./types";
+import { intl } from "../../ui/intl";
 
 export type HistoryFilter = "all" | "pages" | "locations" | "commands" | "agents" | "closed";
 
@@ -56,28 +57,54 @@ export function localDayStart(ms: number): number {
  * ordered by their newest entry.
  */
 export function groupEntries(entries: readonly HistoryEntry[], grouping: HistoryGrouping): HistoryGroup[] {
-  const groups = new Map<string, HistoryGroup>();
-  for (const entry of entries) {
-    let key: string;
-    let at = entry.at_ms;
-    let name: string | undefined;
-    switch (grouping) {
-      case "day":
-        at = localDayStart(entry.at_ms);
-        key = `day:${at}`;
-        break;
-      case "workspace":
-        name = entry.workspace || undefined;
-        key = `workspace:${name ?? ""}`;
-        break;
-      case "machine":
-        name = entry.machine || undefined;
-        key = `machine:${name ?? ""}`;
-        break;
+  if (entries.length === 0) return [];
+  if (grouping === "day") {
+    const groups = new Map<number, HistoryGroup>();
+    // Cache the current local day window [dayStart, nextDayStart) — DST-safe via local midnight
+    // boundaries — so consecutive entries on the same day avoid allocating Date objects.
+    let cachedStart = Number.NaN;
+    let cachedEnd = Number.NaN;
+    let cachedGroup: HistoryGroup | undefined;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      const ms = entry.at_ms;
+      if (ms >= cachedStart && ms < cachedEnd && cachedGroup) {
+        cachedGroup.entries.push(entry);
+        continue;
+      }
+      const date = new Date(ms);
+      const year = date.getFullYear();
+      const month = date.getMonth();
+      const day = date.getDate();
+      const start = new Date(year, month, day).getTime();
+      const end = new Date(year, month, day + 1).getTime();
+      let group = groups.get(start);
+      if (!group) {
+        group = { id: `day:${start}`, at_ms: start, name: undefined, entries: [] };
+        groups.set(start, group);
+      }
+      group.entries.push(entry);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        cachedStart = start;
+        cachedEnd = end;
+        cachedGroup = group;
+      } else {
+        cachedStart = Number.NaN;
+        cachedEnd = Number.NaN;
+        cachedGroup = undefined;
+      }
     }
+    return [...groups.values()];
+  }
+  const groups = new Map<string, HistoryGroup>();
+  const prefix = grouping === "workspace" ? "workspace:" : "machine:";
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const name = (grouping === "workspace" ? entry.workspace : entry.machine) || undefined;
+    const key = name ? `${prefix}${name}` : prefix;
     let group = groups.get(key);
     if (!group) {
-      group = { id: key, at_ms: at, name, entries: [] };
+      group = { id: key, at_ms: entry.at_ms, name, entries: [] };
       groups.set(key, group);
     }
     group.entries.push(entry);
@@ -85,8 +112,81 @@ export function groupEntries(entries: readonly HistoryEntry[], grouping: History
   return [...groups.values()];
 }
 
-export function flatten(groups: readonly HistoryGroup[]): HistoryEntry[] {
-  return groups.flatMap((group) => group.entries);
+/**
+ * The reply's entries, each one that did not change kept as the object the page already holds: a
+ * reply re-sends the whole list, and a memoized row draws again only for the entry that changed.
+ */
+export function keepUnchanged(previous: readonly HistoryEntry[], next: readonly HistoryEntry[]): HistoryEntry[] {
+  if (previous.length === 0) return [...next];
+  const held = new Map<string, HistoryEntry>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const entry = previous[i]!;
+    held.set(entry.id, entry);
+  }
+  const out: HistoryEntry[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const entry = next[i]!;
+    const old = held.get(entry.id);
+    out.push(old && sameEntry(old, entry) ? old : entry);
+  }
+  return out;
+}
+
+function sameEntry(a: HistoryEntry, b: HistoryEntry): boolean {
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key) || left[key] !== right[key]) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
+}
+
+/** One windowed item: a group's header, or an entry's row (`row` is its place among all entries). */
+export type ListItem = { kind: "group"; group: HistoryGroup } | { kind: "row"; entry: HistoryEntry; row: number };
+
+export interface ListModel {
+  items: ListItem[];
+  entries: HistoryEntry[];
+  /** Entry id to its item and row index: a selection or a key press finds its row without a scan. */
+  place: Map<string, { item: number; row: number }>;
+}
+
+/** Built once per reply or grouping, not per render, selection or key press. */
+export function listModel(groups: readonly HistoryGroup[]): ListModel {
+  const items: ListItem[] = [];
+  const entries: HistoryEntry[] = [];
+  const place = new Map<string, { item: number; row: number }>();
+  for (const group of groups) {
+    items.push({ kind: "group", group });
+    for (const entry of group.entries) {
+      place.set(entry.id, { item: items.length, row: entries.length });
+      items.push({ kind: "row", entry, row: entries.length });
+      entries.push(entry);
+    }
+  }
+  return { items, entries, place };
+}
+
+/** The entry `offset` rows from the selection (Swift `moveSelection`), by the index map. */
+export function moved(list: ListModel, selection: string | undefined, offset: number): string | undefined {
+  const { entries } = list;
+  if (!entries.length) return selection;
+  const row = selection === undefined ? undefined : list.place.get(selection)?.row;
+  const index = row ?? (offset > 0 ? -1 : entries.length);
+  return entries[Math.max(0, Math.min(entries.length - 1, index + offset))]!.id;
+}
+
+/** The entry Return opens: the selection, else the first row. */
+export function target(list: ListModel, selection: string | undefined): HistoryEntry | undefined {
+  const row = selection === undefined ? undefined : list.place.get(selection)?.row;
+  return list.entries[row ?? 0];
 }
 
 /** "detail · machine", or undefined when the entry has neither. */
@@ -175,18 +275,6 @@ export function siteHost(entry: HistoryEntry): string | undefined {
   }
 }
 
-/** Moves the selection by `offset` rows (Swift `moveSelection`). */
-export function moveSelection(
-  flat: readonly HistoryEntry[],
-  selection: string | undefined,
-  offset: number,
-): string | undefined {
-  if (!flat.length) return selection;
-  let index = flat.findIndex((entry) => entry.id === selection);
-  if (index < 0) index = offset > 0 ? -1 : flat.length;
-  return flat[Math.max(0, Math.min(flat.length - 1, index + offset))].id;
-}
-
 /** After a reload: a selection whose entry is gone moves to the first entry. */
 export function reconcileSelection(
   entries: readonly HistoryEntry[],
@@ -194,11 +282,6 @@ export function reconcileSelection(
 ): string | undefined {
   if (selection === undefined) return undefined;
   return entries.some((entry) => entry.id === selection) ? selection : entries[0]?.id;
-}
-
-/** The entry Return opens: the selection, else the first row. */
-export function returnTarget(flat: readonly HistoryEntry[], selection: string | undefined): HistoryEntry | undefined {
-  return flat.find((entry) => entry.id === selection) ?? flat[0];
 }
 
 /** Whether the row's primary action can run (Swift: restore refused while the machine is offline). */
@@ -219,6 +302,12 @@ export const GroupingLabel: Record<HistoryGrouping, string> = {
   day: "group.day",
   workspace: "group.workspace",
   machine: "group.machine",
+};
+
+export const ActorLabel: Record<HistoryActor, string> = {
+  mine: "actor.mine",
+  agents: "actor.agents",
+  all: "actor.all",
 };
 
 export const RangeLabel: Record<HistoryRange, string> = {
@@ -250,12 +339,12 @@ export function groupTitle(
   if (grouping === "machine") return group.name ?? t("group.thisMac");
   const days = Math.round((localDayStart(nowMs) - group.at_ms) / 86_400_000);
   if (days === 0 || days === 1) {
-    const text = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-days, "day");
+    const text = intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-days, "day");
     return text.charAt(0).toLocaleUpperCase(language) + text.slice(1);
   }
-  return new Intl.DateTimeFormat(language, { dateStyle: "full" }).format(group.at_ms);
+  return intl.DateTimeFormat(language, { dateStyle: "full" }).format(group.at_ms);
 }
 
 export function rowTime(entry: HistoryEntry, language: string): string {
-  return new Intl.DateTimeFormat(language, { timeStyle: "short" }).format(entry.at_ms);
+  return intl.DateTimeFormat(language, { timeStyle: "short" }).format(entry.at_ms);
 }

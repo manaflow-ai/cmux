@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_prebuild_speedups.py"
+lane = "linux-guard"

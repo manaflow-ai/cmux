@@ -1,0 +1,297 @@
+//! A message steered into a Chief turn after Claude Code's last answer is
+//! read by Claude Code in a turn of its own (acpmux carried_turn.rs: the
+//! prompt's answer carries `_meta.claude.carried`, the turn_result names
+//! `carriedTo`). The Chief turn follows that carried turn, so its answer to
+//! the message is posted. Before 2026-11-19 the turn ended at the first
+//! `turn_end`: the late message was logged as read, closed by the first
+//! answer, and its real answer was never posted (burst2 probe, round 1:
+//! a correction 4 s after the ask got no reply).
+
+use crate::common;
+
+use std::time::Duration;
+
+use common::*;
+use serde_json::json;
+
+fn carried_events() -> Vec<serde_json::Value> {
+    vec![
+        json!({"dir": "mux", "kind": "turn_result", "msg": {"status": "completed", "carriedTo": {"turnId": "t2"}}}),
+        json!({"dir": "mux", "kind": "turn_started", "msg": {"carried": ["optchat-steer:x:1"]}}),
+        update(
+            "agent_message_chunk",
+            json!({"content": {"type": "text", "text": "Corrected: 418."}}),
+        ),
+        json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
+        // acpmux writes every turn's result after its end; with no carriedTo
+        // the carried turn is the last (no wait for a later one).
+        json!({"dir": "mux", "kind": "turn_result", "msg": {"status": "completed"}}),
+    ]
+}
+
+fn posts(h: &Harness) -> Vec<String> {
+    h.owner
+        .lock()
+        .unwrap()
+        .sends()
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect()
+}
+
+fn run_carried(answer_meta: bool, result_event: bool) -> Harness {
+    let mut h = Harness::new(default_script());
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.hold = true;
+        if answer_meta {
+            inner.answer = Some(json!({"stopReason": "end_turn",
+                "_meta": {"claude": {"carried": {"seq": 7, "promptIds": ["optchat-steer:x:1"]}}}}));
+        }
+    }
+    h.connect();
+    h.say("user_local", "what is 19 times 21?");
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    // The fake records the prompt before it appends the turn's own events:
+    // the carried turn comes after them, as in acpmux.
+    while !h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .events
+        .get("s1")
+        .is_some_and(|e| e.iter().any(|e| e.kind == "turn_end"))
+    {
+        std::thread::yield_now();
+    }
+    let mut events = carried_events();
+    if !result_event {
+        events.remove(0);
+    }
+    h.agents.append_events("s1", events);
+    h.agents.hold(false);
+    h.settle_posts();
+    h
+}
+
+#[test]
+fn the_turn_follows_a_carried_turn_named_by_its_turn_result_and_the_answer() {
+    let h = run_carried(true, true);
+    let all = posts(&h).join("\n---\n");
+    assert!(all.contains("answer 0"), "the first answer: {all}");
+    assert!(all.contains("Corrected: 418."), "the carried answer: {all}");
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1, "one turn");
+}
+
+#[test]
+fn the_turn_follows_a_carried_turn_started_with_no_turn_result_read() {
+    let h = run_carried(true, false);
+    let all = posts(&h).join("\n---\n");
+    assert!(all.contains("Corrected: 418."), "the carried answer: {all}");
+}
+
+#[test]
+fn the_turn_follows_a_carried_turn_that_carries_again() {
+    let mut h = Harness::new(default_script());
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.hold = true;
+        inner.answer = Some(json!({"stopReason": "end_turn",
+            "_meta": {"claude": {"carried": {"seq": 7, "promptIds": ["optchat-steer:x:1"]}}}}));
+    }
+    h.connect();
+    h.say("user_local", "what is 19 times 21?");
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    // The fake records the prompt before it appends the turn's own events:
+    // the carried turn comes after them, as in acpmux.
+    while !h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .events
+        .get("s1")
+        .is_some_and(|e| e.iter().any(|e| e.kind == "turn_end"))
+    {
+        std::thread::yield_now();
+    }
+    let mut events = carried_events();
+    // This carried turn carries again: its result names the next one.
+    events.pop();
+    events.push(json!({"dir": "mux", "kind": "turn_result", "msg": {"status": "completed", "carriedTo": {"turnId": "t3"}}}));
+    events.push(
+        json!({"dir": "mux", "kind": "turn_started", "msg": {"carried": ["optchat-steer:x:2"]}}),
+    );
+    events.push(update(
+        "agent_message_chunk",
+        json!({"content": {"type": "text", "text": "And the ttl is 600."}}),
+    ));
+    events.push(json!({"dir": "mux", "kind": "turn_end", "msg": {}}));
+    events.push(json!({"dir": "mux", "kind": "turn_result", "msg": {"status": "completed"}}));
+    h.agents.append_events("s1", events);
+    h.agents.hold(false);
+    h.settle_posts();
+    let all = posts(&h).join("\n---\n");
+    assert!(
+        all.contains("Corrected: 418."),
+        "the first carried answer: {all}"
+    );
+    assert!(
+        all.contains("And the ttl is 600."),
+        "the second carried answer: {all}"
+    );
+}
+
+#[test]
+fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.say("user_local", "hello");
+    h.settle_posts();
+    let all = posts(&h).join("\n---\n");
+    assert!(all.contains("answer 0"), "{all}");
+    let _ = Duration::from_millis(0);
+}
+
+fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
+    use std::sync::{Arc, Mutex, mpsc};
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = settings(dir.path());
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    // Wait for the original answer to be processed, not merely queued.
+    let (tx, rx) = mpsc::channel();
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        owner,
+        cfg,
+        Arc::new(move |s| {
+            if s.contains("following it") {
+                let _ = tx.send(());
+            }
+        }),
+    );
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "what is 19 times 21?");
+    while !h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .events
+        .get("s1")
+        .is_some_and(|v| v.iter().any(|e| e.kind == "turn_end"))
+    {
+        h.poll_step();
+    }
+    let mut events = carried_events();
+    let later = events.split_off(2);
+    if restart_first {
+        // acpmux settles a turn it could not restore with a turn_result
+        // alone. Its first prompt's successful receipt still exists.
+        events.push(json!({"dir":"mux","kind":"turn_result","msg":{"status":"failed","detail":"outcome_unknown","turnId":"t2"}}));
+        h.agents.inner.lock().unwrap().signals["s1"]
+            .send(optchat_chief::acpmux::TurnSignal::Handoff)
+            .unwrap();
+    }
+    h.agents.append_events("s1", events);
+    h.agents.hold(false);
+    while rx.try_recv().is_err() {
+        h.poll_step();
+        assert!(
+            !h.brain.is_idle(),
+            "the original receipt lost a pending carry"
+        );
+    }
+    (h, later)
+}
+
+/// A saved promptOutcome can omit the live answer's Claude metadata. The
+/// event log still proves there is a second reply in progress.
+#[test]
+fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
+    use optchat_chief::acpmux::TurnSignal;
+    let (mut h, later) = pending_carry(false);
+    let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
+    tx.send(TurnSignal::Handoff).unwrap();
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert("s1".into(), "running".into());
+    tx.send(TurnSignal::Noted).unwrap();
+    // A healthy stream outlives the missing-session grace period.
+    let end = std::time::Instant::now() + Duration::from_millis(2250);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(!h.brain.is_idle());
+    h.agents.push_events("s1", later);
+    h.settle_posts();
+    let all = posts(&h).join(" ");
+    assert!(all.contains("Corrected: 418."), "{all}");
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn a_missing_carried_session_cannot_hold_stop_or_restart_the_work() {
+    for stop in [false, true] {
+        missing_carry(false, stop);
+    }
+}
+
+#[test]
+fn a_restart_before_the_first_receipt_cannot_leave_a_carry_open() {
+    for stop in [false, true] {
+        missing_carry(true, stop);
+    }
+}
+
+fn missing_carry(restart_first: bool, stop: bool) {
+    use optchat_chief::acpmux::TurnSignal;
+    use optchat_chief::brain::Input;
+    let (mut h, _) = pending_carry(restart_first);
+    let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.ignore_cancels = usize::MAX;
+        if !restart_first {
+            agent.events_error = Some("unknown session".into());
+        }
+    }
+    if !restart_first {
+        tx.send(TurnSignal::Handoff).unwrap();
+    }
+    if stop {
+        let (reply, rx) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        assert_eq!(rx.try_recv().unwrap()["stopped"], true);
+    }
+    if !restart_first {
+        let _ = tx.send(TurnSignal::Noted);
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(4);
+    while !h.brain.is_idle() && std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    assert!(h.brain.is_idle(), "missing carried reply blocked Chief");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let all = posts(&h);
+    if stop {
+        assert!(all.is_empty(), "{all:?}");
+    } else {
+        assert_eq!(all.len(), 1);
+        assert!(all[0].contains("confirm"), "{all:?}");
+    }
+}

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
+import io
 import json
+import multiprocessing
 import os
 import pathlib
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -131,7 +137,8 @@ def overlapped_in_order(lines: list[str], first: str, second: str) -> bool:
 class SettingsExportCatalogTests(unittest.TestCase):
     """Exercise both export commands against a warm SwiftPM resource bundle."""
 
-    def run_export(self, root: pathlib.Path, entrypoint: str, *, fail_compile: bool = False):
+    def run_export(self, root: pathlib.Path, entrypoint: str, *, fail_compile: bool = False,
+                   env_overrides: dict[str, str | None] | None = None):
         package = root / "Packages/macOS/CmuxNext"
         bundle = package / ".build/debug/Settings.bundle"
         bundle.mkdir(parents=True)
@@ -146,6 +153,9 @@ class SettingsExportCatalogTests(unittest.TestCase):
             "import os, pathlib, sys\n"
             "args = sys.argv[1:]\n"
             "bundle = pathlib.Path(os.environ['EXPORT_TEST_BUNDLE'])\n"
+            "if os.environ.get('EXPORT_TEST_DEVELOPER_DIRS'):\n"
+            "    with open(os.environ['EXPORT_TEST_DEVELOPER_DIRS'], 'a') as record:\n"
+            "        record.write(os.environ.get('DEVELOPER_DIR', '<unset>') + '\\n')\n"
             "if '--show-bin-path' in args:\n"
             "    print(bundle.parent)\n"
             "    sys.exit(0)\n"
@@ -184,17 +194,24 @@ class SettingsExportCatalogTests(unittest.TestCase):
         command = [str(ROOT / entrypoint)]
         if entrypoint == "scripts/ci/run-swift-testing-suites.sh":
             command.append(str(package))
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "DEVELOPER_DIR": str(root / "Xcode"),
+            "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR": "export-settings",
+            "EXPORT_TEST_BUNDLE": str(bundle),
+            "EXPORT_TEST_FAIL_COMPILE": "1" if fail_compile else "0",
+        }
+        env.pop("CMUX_CI_STEP_KEY", None)
+        for name, value in (env_overrides or {}).items():
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
         return subprocess.run(
             command,
             cwd=root,
-            env={
-                **os.environ,
-                "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "DEVELOPER_DIR": str(root / "Xcode"),
-                "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR": "export-settings",
-                "EXPORT_TEST_BUNDLE": str(bundle),
-                "EXPORT_TEST_FAIL_COMPILE": "1" if fail_compile else "0",
-            },
+            env=env,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -228,6 +245,65 @@ class SettingsExportCatalogTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertNotIn("BEGIN_ARTIFACT:", result.stdout)
                 self.assertFalse((root / "docs/mdm/com.manaflow.cmux.json").exists())
+
+
+class FleetStepXcodeTests(unittest.TestCase):
+    """A fleet step builds with its pool's pinned Xcode, never the host's default.
+
+    On 2026-11-21 aws-m4pro-2 and aws-m4pro-4 had xcode-select on Xcode 26.3 (Swift 6.2.4)
+    while scripts/ci/xcode-pins.txt pins 26.6 for their macOS 27 pool. Under 26.3 the
+    generated Bundle.module takes CmuxNext's MainActor default isolation, so
+    FileGridStrings.swift failed to compile there; the same commit built on aws-m4pro-7
+    (default 26.6).
+    """
+
+    def pinned_selector(self, root: pathlib.Path, pinned: pathlib.Path) -> pathlib.Path:
+        selector = root / "select-ci-xcode.sh"
+        selector.write_text(
+            "#!/bin/sh\n"
+            "# Never move the host-global xcode-select default from a shared fleet step.\n"
+            '[ "$CMUX_CI_SKIP_XCODE_SELECT" = 1 ] || exit 3\n'
+            f'echo "DEVELOPER_DIR={pinned}" >> "$GITHUB_ENV"\n'
+            'echo "Pool pin (DEVELOPER_DIR): selected"\n',
+            encoding="utf-8",
+        )
+        selector.chmod(0o755)
+        return selector
+
+    def test_a_fleet_step_without_developer_dir_builds_with_the_pinned_xcode(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            pinned = root / "Xcode_26.6.app/Contents/Developer"
+            record = root / "developer-dirs.txt"
+            result = SettingsExportCatalogTests.run_export(
+                SettingsExportCatalogTests(), root, "scripts/ci/run-swift-testing-suites.sh",
+                env_overrides={
+                    "DEVELOPER_DIR": None,
+                    "CMUX_CI_STEP_KEY": "step-1",
+                    "CMUX_SELECT_CI_XCODE": str(self.pinned_selector(root, pinned)),
+                    "EXPORT_TEST_DEVELOPER_DIRS": str(record),
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            seen = record.read_text().splitlines()
+            self.assertTrue(seen, "swift never ran")
+            self.assertEqual(set(seen), {str(pinned)}, result.stdout + result.stderr)
+
+    def test_a_developer_dir_the_caller_chose_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            chosen = root / "Xcode"
+            record = root / "developer-dirs.txt"
+            result = SettingsExportCatalogTests.run_export(
+                SettingsExportCatalogTests(), root, "scripts/ci/run-swift-testing-suites.sh",
+                env_overrides={
+                    "CMUX_CI_STEP_KEY": "step-1",
+                    "CMUX_SELECT_CI_XCODE": str(self.pinned_selector(root, root / "Pinned")),
+                    "EXPORT_TEST_DEVELOPER_DIRS": str(record),
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(set(record.read_text().splitlines()), {str(chosen)})
 
 
 class SwiftTestingSuiteTimeoutTests(unittest.TestCase):
@@ -1562,5 +1638,135 @@ class DirectBundleSuiteTests(unittest.TestCase):
             self.assertFalse((temp / "swift-calls.txt").exists())
 
 
+
+def _available_cpus_swift_timeout():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_swift_timeout(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_swift_timeout_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_swift_timeout():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+
+    workers = min(len(work), min(_available_cpus_swift_timeout(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_swift_timeout(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_swift_timeout_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_SWIFT_TESTING_SUITE_TIMEOUT_SERIAL") != "1"
+        and _available_cpus_swift_timeout() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_swift_timeout())
     unittest.main()

@@ -1,0 +1,32 @@
+# fresh-chief-eval.yml pure-Python unit slice: runs the health eval, replay-case
+# generator, and chief digest unittest suites over synthetic fixtures directly in
+# the step-table linux job and land gates so PRs catch measure/ regressions pre-merge.
+[step.fresh-chief-eval-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites over synthetic fixtures; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "Fresh-Chief measure pure-Python unit tests"
+about = "run chief_health, replay_cases, and chief_digest unittests from fresh-chief-eval.yml"
+needs = []
+inputs = [
+  "ci/steps.d/fresh-chief-eval-unit.toml",
+  "Native/OptChat/optchat-chief/measure/chief_health.py",
+  "Native/OptChat/optchat-chief/measure/replay_cases.py",
+  "Native/OptChat/optchat-chief/measure/chief_digest.py",
+  "Native/OptChat/optchat-chief/measure/test_chief_health.py",
+  "Native/OptChat/optchat-chief/measure/test_replay_cases.py",
+  "Native/OptChat/optchat-chief/measure/test_chief_digest.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+cd Native/OptChat/optchat-chief/measure
+python3 -m unittest test_chief_health test_replay_cases test_chief_digest
+'''

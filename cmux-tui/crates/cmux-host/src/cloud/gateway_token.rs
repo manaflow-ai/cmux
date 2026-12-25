@@ -10,17 +10,29 @@
 //! writes, so no path the work user controls is ever written by root. Without the marker the file is removed. The
 //! token is the one cmux-host itself uses; it acts only as this machine's install, and lives minutes. It is never
 //! logged.
+//!
+//! The paths ([`TOKEN_FILE`], `marker`) build on every OS, so a reader that only names them (acpmux's vault audit)
+//! builds on macOS too; the thread is Linux-only.
 
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use std::fs;
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use std::io::Write as _;
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use std::sync::Arc;
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use std::time::Duration;
 
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use super::client::{CloudClient, Http};
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use crate::daemon_spec::{WORK_HOME, WORK_USER};
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 use crate::linux::spawn::lookup_user;
 
 /// Straight under root's `/run`, never under `/run/cmux` (the work user's): no path above the file is one the work
@@ -28,9 +40,11 @@ use crate::linux::spawn::lookup_user;
 pub const TOKEN_DIR: &str = "/run/cmux-inference-gateway";
 pub const TOKEN_FILE: &str = "/run/cmux-inference-gateway/token";
 /// How often the thread looks at the marker and renews the token (the token cache renews a minute before expiry).
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 const EVERY: Duration = Duration::from_secs(60);
 
 /// The newest thread's generation: a thread replaced on a rebind never removes the file its successor keeps.
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The marker the person's setup makes in the work user's home.
@@ -39,16 +53,19 @@ pub fn marker(home: &Path) -> PathBuf {
 }
 
 /// Stops the thread when dropped (a rebind replaces it).
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 pub struct GatewayToken {
     stop: Arc<AtomicBool>,
 }
 
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 impl Drop for GatewayToken {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 impl GatewayToken {
     pub fn spawn<H: Http + Send + 'static>(
         mut client: CloudClient<H>,
@@ -101,6 +118,7 @@ impl GatewayToken {
 
 /// Writes `token` to `dir/token` through a fresh temporary and a rename: root's folder (0755), the file the work
 /// user's (0600). Unchanged contents are not rewritten.
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 pub fn write_token(dir: &Path, token: &str) -> Result<(), String> {
     let user = lookup_user(WORK_USER).ok_or("no work user")?;
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};

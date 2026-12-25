@@ -12,7 +12,7 @@
 // `replace` names it: the form sends that only for the id it added itself (a retry, or the save
 // after Fetch Models). Such a retry with an empty key field keeps the key it stored (`AddTarget`).
 
-import { userMessage } from "./userMessage";
+import { userMessage, OWNER_SENTENCE } from "./userMessage";
 
 /** `anthropic-endpoint` runs Claude Code on it; `openai-endpoint` an OpenAI-compatible client. */
 export type EndpointKind = "anthropic-endpoint" | "openai-endpoint";
@@ -20,16 +20,21 @@ export type EndpointKind = "anthropic-endpoint" | "openai-endpoint";
 /** What the host's add takes for an endpoint (`cmux.chief.backend.add`). */
 export interface EndpointBackend {
   kind: EndpointKind;
+  preset?: string;
   name: string;
   baseUrl: string;
   /** One model id, or several comma separated (the first is the default), or `*`. */
   model: string;
+  servesCloud?: boolean;
+  validateEndpoint?: boolean;
   /** Absent: no key (a keyless server), or with `replace` the one the form's earlier add stored. */
   apiKey?: string;
   /** The harness id to write (the host makes one from `name` without it). */
   id?: string;
   /** The same id as `id`: write the form's own earlier add again. */
   replace?: string;
+  /** The saved endpoint revision expected by this edit. */
+  edit?: string;
 }
 
 /** One step of `_acpmux/harness/doctor {id, prompt: true}`. */
@@ -58,7 +63,12 @@ const PROVIDER_PREFIX = "byo/";
 /** Whether the endpoint needs a key: `none` (a server on this Mac), `optional` or `required`. */
 export type KeyNeed = "none" | "optional" | "required";
 
-export type EndpointPresetId = "local-server" | "desktop-app" | "team-server" | "hosted" | "gateway";
+export type EndpointPresetId = "local-server" | "desktop-app" | "team-server" | "hosted" | "gateway" | "cmux-models";
+
+/** cmux models: open-weight models cmux hosts, through cmux-platform's model router. acpmux knows
+ *  this URL (any cmux platform's `/v1/inference`), points the add at the router of the platform the
+ *  app's sign-in belongs to, and signs each request with the person's cmux token: no key here. */
+export const CMUX_MODELS_URL = "https://cmux-platform-production.debussy.workers.dev/v1/inference";
 
 export interface EndpointPreset {
   id: EndpointPresetId;
@@ -114,10 +124,61 @@ export const ENDPOINT_PRESETS: readonly EndpointPreset[] = [
     key: "required",
     idBase: "claude-gateway",
   },
+  {
+    id: "cmux-models",
+    kind: "anthropic-endpoint",
+    baseUrl: CMUX_MODELS_URL,
+    example: CMUX_MODELS_URL,
+    key: "none",
+    idBase: "cmux-models",
+  },
 ];
 
+function buildPresetIndex(): ReadonlyMap<EndpointPresetId, EndpointPreset> {
+  const map = new Map<EndpointPresetId, EndpointPreset>();
+  for (let i = 0; i < ENDPOINT_PRESETS.length; i += 1) {
+    const preset = ENDPOINT_PRESETS[i]!;
+    if (!map.has(preset.id)) map.set(preset.id, preset);
+  }
+  return map;
+}
+
+const PRESET_BY_ID = buildPresetIndex();
+const MODEL_SPLIT_RE = /[\s,]+/;
+const INVALID_MODEL_ID_RE = /[\s\p{Cc}{}$"'\\]/u;
+const BAD_URL_CHARS_RE = /[{}$"\\]/;
+const TRAILING_DOT_RE = /\.$/;
+const IPV4_RE = /^\d+\.\d+\.\d+\.\d+$/;
+
+function utf8Fits(text: string, max: number): boolean {
+  if (text.length * 3 <= max) return true;
+  if (text.length > max) return false;
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    if (bytes > max) return false;
+  }
+  return true;
+}
+
 export function endpointPreset(id: EndpointPresetId): EndpointPreset {
-  return ENDPOINT_PRESETS.find((preset) => preset.id === id) ?? ENDPOINT_PRESETS[0]!;
+  return PRESET_BY_ID.get(id) ?? ENDPOINT_PRESETS[0]!;
 }
 
 /** The form as the person fills it in. `models` is the typed list (commas, spaces or lines). */
@@ -141,18 +202,32 @@ export function patchDraft<T extends { baseUrl: string; apiKey: string }>(before
 
 /** The model ids of a typed list, in order, without repeats. */
 export function modelList(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const words = trimmed.split(MODEL_SPLIT_RE);
+  if (words.length === 1) return words;
+  const seen = new Set<string>();
   const out: string[] = [];
-  for (const word of text.split(/[\s,]+/)) if (word && !out.includes(word)) out.push(word);
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word && !seen.has(word)) {
+      seen.add(word);
+      out.push(word);
+    }
+  }
   return out;
 }
 
 /** acpmux's model id rule (byo_endpoint.rs `check_model`): one word, no quotes, braces or `$`. */
 export function validModel(id: string): boolean {
-  return id.length > 0 && id.length <= 200 && !/[\s{}$"'\\]/.test(id);
+  return id.length > 0 && utf8Fits(id, 200) && !INVALID_MODEL_ID_RE.test(id);
 }
 
-/** acpmux's URL rule (`check_base_url`): https, or http only to this machine; no user or key. */
-export function endpointUrlProblem(url: string): "missing" | "invalid" | "insecure" | null {
+/** acpmux's URL rule. An unchanged saved query still goes through the daemon's secret checks. */
+export function endpointUrlProblem(
+  url: string,
+  allowSavedQuery = false,
+): "missing" | "invalid" | "insecure" | "query" | null {
   const text = url.trim();
   if (!text) return "missing";
   let parsed: URL;
@@ -161,11 +236,28 @@ export function endpointUrlProblem(url: string): "missing" | "invalid" | "insecu
   } catch {
     return "invalid";
   }
-  if (parsed.username || parsed.password || parsed.hash || /[{}$"\\]/.test(text)) return "invalid";
-  const local = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(parsed.hostname);
+  if (parsed.username || parsed.password || parsed.hash || BAD_URL_CHARS_RE.test(text)) return "invalid";
+  if (text.includes("?") && !allowSavedQuery) return "query";
   if (parsed.protocol === "https:") return null;
-  if (parsed.protocol === "http:") return local ? null : "insecure";
-  return "invalid";
+  if (parsed.protocol !== "http:") return "invalid";
+  const host = parsed.hostname.endsWith(".") ? parsed.hostname.replace(TRAILING_DOT_RE, "") : parsed.hostname;
+  if (host === "localhost" || host === "[::1]" || host.endsWith(".local")) return null;
+  if (IPV4_RE.test(host)) {
+    const dot1 = host.indexOf(".");
+    const dot2 = host.indexOf(".", dot1 + 1);
+    const a = Number(host.slice(0, dot1));
+    const b = Number(host.slice(dot1 + 1, dot2));
+    if (
+      a === 127 ||
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return null;
+    }
+  }
+  return "insecure";
 }
 
 /** What keeps the draft from being sent, first problem first; null when it can go. */
@@ -282,7 +374,7 @@ export const endpointBusy = (status: EndpointStatus) =>
 
 /** A host refusal as the person reads it: one plain sentence by code (`userMessage`), never the
  *  refusal's own text. */
-export const failureText = (failure: unknown) => userMessage(failure);
+export const failureText = (failure: unknown) => userMessage(failure, { "cmux.agents.endpoint_check": OWNER_SENTENCE });
 
 /** The host's real hello turn for `harness`: `passed`, or `failed` with the first failing step. */
 export async function checkEndpoint(

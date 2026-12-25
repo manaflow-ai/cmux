@@ -10,21 +10,38 @@ description = "The cmux-tui coding-agent hook installer: writes, checks and remo
 [lints]
 workspace = true
 
+[features]
+# Full coding-agent hook installer (filesystem, locks, process scope, platform hooks).
+# Callers that only build Codex `-c` session-flag hooks, compute Codex hook trust hashes
+# and state-key paths, or detect cmux-owned hook commands (`codex_session_flag_*`,
+# `codex_hook_*`, `is_owned_hook_command` — such as `acpmux` and `cmux-agent-customize`)
+# can opt out of `full` to avoid pulling `cmux-tui-platform`, `cmux-json`, `getrandom`,
+# `libc`, `wait-timeout`, and `windows-sys`.
+default = ["full"]
+full = [
+    "dep:cmux-json",
+    "dep:cmux-tui-platform",
+    "dep:getrandom",
+    "dep:libc",
+    "dep:wait-timeout",
+    "dep:windows-sys",
+]
+
 [dependencies]
-cmux-json.workspace = true
+cmux-json = { workspace = true, optional = true }
 # The codex config.toml lock (`codex_config_lock`), and the Unix process scope.
-cmux-tui-platform.workspace = true
+cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false, features = ["codex-config-lock", "unix-process-scope"], optional = true }
 anyhow.workspace = true
-getrandom = { workspace = true, features = ["std"] }
-libc.workspace = true
+getrandom = { workspace = true, features = ["std"], optional = true }
+libc = { workspace = true, optional = true }
 serde_json.workspace = true
 sha2.workspace = true
 toml_edit.workspace = true
-wait-timeout.workspace = true
+wait-timeout = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
-toml.workspace = true
+toml = { version = "0.8", default-features = false, features = ["parse"] }

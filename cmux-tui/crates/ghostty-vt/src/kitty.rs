@@ -135,6 +135,31 @@ impl KittyInFlightTracker {
         }
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) leaves this tracker
+    /// where it is, apart from the bytes the command in progress retains:
+    /// at ground, and inside a Kitty or other APC body not just after an ESC.
+    /// No such byte ends a command, so [`Self::absorb_printable_run`] equals
+    /// stepping the run.
+    #[inline]
+    pub(crate) fn absorbs_printable_run(&self) -> bool {
+        match &self.scan {
+            KittyStreamScan::Ground => true,
+            KittyStreamScan::Kitty(command) => !command.saw_escape,
+            KittyStreamScan::OtherApc { saw_escape } => !saw_escape,
+            _ => false,
+        }
+    }
+
+    /// Steps a run of printable ASCII where [`Self::absorbs_printable_run`]
+    /// holds: a Kitty command retains it in one copy; ground and other APCs
+    /// ignore it.
+    #[inline]
+    pub(crate) fn absorb_printable_run(&mut self, run: &[u8]) {
+        if let KittyStreamScan::Kitty(command) = &mut self.scan {
+            command.extend(run);
+        }
+    }
+
     fn replay_prefix_parts(&self) -> Result<(&[u8], &[u8])> {
         if self.overflowed
             || matches!(&self.scan, KittyStreamScan::Kitty(command) if command.overflowed)
@@ -238,8 +263,13 @@ impl KittyInFlightTracker {
             if self.prefix.is_empty() {
                 self.prefix = command.bytes;
             } else {
+                // Grow geometrically (within the budget): an exact reserve
+                // per chunk copied the whole retained upload again on every
+                // 4 KB chunk, quadratic in the upload's size.
                 if self.prefix.capacity() < total {
-                    self.prefix.reserve_exact(total - self.prefix.len());
+                    let target =
+                        total.max(self.prefix.capacity().saturating_mul(2)).min(self.max_bytes);
+                    self.prefix.reserve_exact(target - self.prefix.len());
                 }
                 self.prefix.extend_from_slice(&command.bytes);
             }
@@ -346,6 +376,25 @@ impl KittyCommand {
             self.bytes.push(byte);
         } else {
             self.overflowed = true;
+        }
+    }
+
+    /// [`Self::push`] of every byte of `run` (none of them ESC), in one copy.
+    fn extend(&mut self, run: &[u8]) {
+        let room = self.max_bytes.saturating_sub(self.bytes.len());
+        let take = run.len().min(room);
+        if take < run.len() {
+            self.overflowed = true;
+        }
+        if take == 0 {
+            return;
+        }
+        if self.bytes.capacity() - self.bytes.len() < take {
+            let growth = take.max(self.bytes.capacity().max(64)).min(room);
+            self.bytes.reserve_exact(growth);
+        }
+        if let Some(kept) = run.get(..take) {
+            self.bytes.extend_from_slice(kept);
         }
     }
 
@@ -751,10 +800,7 @@ fn snapshot_impl(
             )
         })?;
 
-        let mut rect = sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
-            ..Default::default()
-        };
+        let mut rect = sys::GhosttySelection { ..Default::default() };
         check(unsafe {
             sys::ghostty_kitty_graphics_placement_rect(
                 iterator.0,
@@ -902,16 +948,21 @@ fn copy_image(
     image: sys::GhosttyKittyGraphicsImage,
     pixel_cache: &mut HashMap<u64, Arc<[u8]>>,
 ) -> Result<KittyImage> {
-    let id = image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_ID)?;
-    let number = image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_NUMBER)?;
-    let generation = image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_GENERATION)?;
-    let width = image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_WIDTH)?;
-    let height = image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_HEIGHT)?;
+    let id = image_value(image, sys::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_ID)?;
+    let number = image_value(image, sys::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_NUMBER)?;
+    let generation = image_value(image, sys::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION)?;
+    let width = image_value(image, sys::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH)?;
+    let height = image_value(image, sys::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT)?;
     let raw_format: sys::GhosttyKittyImageFormat =
-        image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_FORMAT)?;
+        image_value(image, sys::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT)?;
     let format = snapshot_image_format(raw_format)?;
-    let data_ptr: *const u8 = image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR)?;
-    let data_len: usize = image_value(image, sys::GHOSTTY_KITTY_IMAGE_DATA_DATA_LEN)?;
+    // libghostty-vt 1.0: the pixels come as one GhosttyString. An image whose
+    // pixels have not arrived returns GHOSTTY_NO_VALUE (an error here, as a
+    // null pointer with a nonzero length was before).
+    let pixels: sys::GhosttyString =
+        image_value(image, sys::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS)?;
+    let data_ptr: *const u8 = pixels.ptr;
+    let data_len: usize = pixels.len;
 
     if let Some(data) = pixel_cache.get(&generation) {
         return Ok(KittyImage {

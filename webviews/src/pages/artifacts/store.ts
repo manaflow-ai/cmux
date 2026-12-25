@@ -81,8 +81,10 @@ export class ArtifactsStore {
     if (!this.client) return this.set({ ...INITIAL, status: "unavailable" });
     await this.watchAuth();
     const request = ++this.treeRequest;
-    // A refresh keeps the tree on screen until the new one arrives.
-    if (this.snapshot.status !== "ready") this.set({ status: "loading", failure: undefined });
+    // A refresh keeps the tree on screen until the new one arrives; a read again after a failure keeps
+    // the failure (the page shows nothing, then one quiet line) instead of flashing "Loading…".
+    if (this.snapshot.status !== "ready" && this.snapshot.status !== "failed")
+      this.set({ status: "loading", failure: undefined });
     try {
       const { paths, sha, truncated } = await this.readTree(this.client);
       if (request !== this.treeRequest) return;
@@ -210,7 +212,7 @@ export class ArtifactsStore {
       this.set({ historyFailure: read.failure });
       return;
     }
-    this.set({ history: read.history.commits, historyFailure: undefined });
+    this.set({ history: keepUnchanged(this.snapshot.history, read.history.commits), historyFailure: undefined });
     const newest = read.history.commits[0];
     // Read at this head only once its newest change shows too; otherwise a refresh tries again.
     if (!newest || (await this.showCommit(newest, request, file))) this.fileHead = head;
@@ -248,9 +250,15 @@ export class ArtifactsStore {
       const before = beforeFile ? textOf(beforeFile) : undefined;
       // A binary or too-large side has no text: say so rather than diff it as empty.
       const unavailable = after === undefined || (beforeFile !== undefined && before === undefined);
-      this.set({
-        diff: unavailable ? { sha: commit.sha, after: "", unavailable } : { sha: commit.sha, before, after },
-      });
+      const diff = unavailable ? { sha: commit.sha, after: "", unavailable } : { sha: commit.sha, before, after };
+      // A refresh that reads the same change keeps its object, so its row does not draw again.
+      const old = this.snapshot.diff;
+      const unchanged =
+        old?.sha === diff.sha &&
+        old.before === diff.before &&
+        old.after === diff.after &&
+        old.unavailable === diff.unavailable;
+      if (!unchanged) this.set({ diff });
       return true;
     } catch (error) {
       if (request === this.fileRequest) this.set({ fileFailure: failureOf(error) });
@@ -290,6 +298,52 @@ export class ArtifactsStore {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const listener of this.listeners) listener();
   }
+}
+
+/** `next`, with each revision that reads the same as one in `previous` kept as that object, so a
+ *  refresh draws only the history rows that changed. */
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameCommit(a: ArtifactCommit, b: ArtifactCommit): boolean {
+  if (a === b) return true;
+  if (
+    a.sha !== b.sha ||
+    a.message !== b.message ||
+    a.authorName !== b.authorName ||
+    a.time !== b.time ||
+    !sameStringArray(a.parents, b.parents) ||
+    !sameStringArray(a.paths, b.paths)
+  ) {
+    return false;
+  }
+  const ta = a.trailers;
+  const tb = b.trailers;
+  if (ta === tb) return true;
+  if (!ta || !tb) return false;
+  return ta.session === tb.session && ta.machine === tb.machine && ta.harness === tb.harness;
+}
+
+function keepUnchanged(previous: readonly ArtifactCommit[], next: ArtifactCommit[]): ArtifactCommit[] {
+  if (previous.length === 0) return next;
+  const held = new Map<string, ArtifactCommit>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const commit = previous[i]!;
+    held.set(commit.sha, commit);
+  }
+  const out: ArtifactCommit[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const commit = next[i]!;
+    const old = held.get(commit.sha);
+    out.push(old && sameCommit(old, commit) ? old : commit);
+  }
+  return out;
 }
 
 /** The file's text, or undefined when it has none to show (too large, or not text). */

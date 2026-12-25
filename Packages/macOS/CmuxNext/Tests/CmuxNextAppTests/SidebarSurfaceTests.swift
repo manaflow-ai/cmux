@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 extension MainPaneGutterSuites {
@@ -37,7 +38,7 @@ extension MainPaneGutterSuites {
             MainPaneGutterSuites.pinsCornerFlushOff(true)
             var members = json.objectValue ?? [:]
             var look = members["appearance"]?.objectValue ?? [:]
-            if look["chromeStyle"] == nil { look["chromeStyle"] = .string("default") }
+            if look["chromeStyle"] == nil { look["chromeStyle"] = .string("shell") }
             members["appearance"] = .object(look)
             let snapshot = CmuxConfigSnapshot.parse(.object(members), validDensities: SettingsApplier.validDensities,
                                                     validMetrics: SettingsApplier.validMetrics)
@@ -94,7 +95,8 @@ extension MainPaneGutterSuites {
         }
 
         @Test func withPaneOutlinesTheSidebarDrawsTheMainPanesSurface() async {
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            let saved = DesignSettingsHeld.Snapshot.take()
+            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             load(outlined())
             let (window, root) = openRoot()
             defer { window.close() }
@@ -104,7 +106,8 @@ extension MainPaneGutterSuites {
         }
 
         @Test func separateKeepsTheOldShadedSidebar() async {
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            let saved = DesignSettingsHeld.Snapshot.take()
+            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             load(appearance(["sidebarSurface": .string("separate")]))
             let (window, root) = openRoot()
             defer { window.close() }
@@ -114,7 +117,8 @@ extension MainPaneGutterSuites {
         }
 
         @Test func switchingTheSettingRepaintsTheOpenWindow() async {
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            let saved = DesignSettingsHeld.Snapshot.take()
+            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             load(outlined())
             let (window, root) = openRoot()
             defer { window.close() }
@@ -136,7 +140,8 @@ extension MainPaneGutterSuites {
         }
 
         @Test func aBadValueKeepsTheDefaultAndSaysWhy() async {
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            let saved = DesignSettingsHeld.Snapshot.take()
+            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             let diagnostics = load(outlined(["sidebarSurface": .string("purple")]))
             #expect(diagnostics.contains { $0.path == "appearance.sidebarSurface" && $0.kind == .invalidValue })
             let (window, root) = openRoot()
@@ -149,7 +154,8 @@ extension MainPaneGutterSuites {
         /// shared surface still draws the pane's own color there (Lawrence 2026-10-19: "it should
         /// just have a border on the sidebar, not a different color"; no faint tonal step).
         @Test func withNoLinesTheSidebarStillDrawsTheMainPanesSurface() async {
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            let saved = DesignSettingsHeld.Snapshot.take()
+            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             load(appearance(["borders": .string("none")]))
             let (window, root) = openRoot()
             defer { window.close() }
@@ -159,23 +165,26 @@ extension MainPaneGutterSuites {
             #expect(same(mainPaneBackground(root), pane))
         }
 
-        /// The default inside the curved main pane: the sidebar is the pane's color, parted by its
-        /// hairline edge line.
-        @Test func byDefaultTheSidebarIsThePanesColorWithAnEdgeLine() async {
+        /// The default inside the curved main pane: the sidebar is the pane's color, and the rounded
+        /// shell parts it from the content card by tone, not a straight line (`ChromeStyle.shell`
+        /// leaves `sidebar.border` off since #76900).
+        @Test func byDefaultTheSidebarIsThePanesColorWithNoEdgeLine() async {
+            let saved = DesignSettingsHeld.Snapshot.take()
             load(.object([:]))
-            defer { MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            defer { MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             let (window, root) = openRoot()
             defer { window.close() }
             let pane = root.themeTokens.surfaceBackground.withAlpha(1)
             await settle(root) { same(sidebarBackground(root), pane) }
             #expect(same(sidebarBackground(root), pane), "the sidebar is \(sidebarBackground(root)), the pane \(pane)")
-            #expect(Metrics.sidebarBorderWidth > 0, "the sidebar shows no edge line")
+            #expect(Metrics.sidebarBorderWidth == 0, "the shell sidebar draws an edge line of \(Metrics.sidebarBorderWidth) pt")
             #expect(same(mainPaneBackground(root), pane))
         }
 
         /// Cards draw no pane outline; the shared surface still draws the pane's color beside them.
         @Test func withoutPaneOutlinesTheSidebarStillDrawsThePanesColor() async {
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            let saved = DesignSettingsHeld.Snapshot.take()
+            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             load(.object(["layout": .object(["paneSeparation": .string("cards")])]))
             let (window, root) = openRoot()
             defer { window.close() }
@@ -185,30 +194,23 @@ extension MainPaneGutterSuites {
             #expect(same(mainPaneBackground(root), pane))
         }
 
-        /// Every window style on one surface (all but the shaded ones, `two-tone`, `floating` and
-        /// `blocks`, whose sidebar shares the shaded window chrome) draws the sidebar in the
-        /// window's own color and parts it with a hairline on its edge; `bare` keeps no lines.
+        /// Every window style draws the sidebar on one surface (`flat` with a hairline on its edge;
+        /// `shell` and `connected-tab-sheet` without a straight sidebar line).
         @Test(arguments: ChromeStyle.allCases)
         func everyWindowStyleDrawsTheSidebarOnTheWindowsColor(style: ChromeStyle) async {
-            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
+            let saved = DesignSettingsHeld.Snapshot.take()
+            defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             load(appearance(["chromeStyle": .string(style.rawValue)]))
             let (window, root) = openRoot()
             defer { window.close() }
             let surface = root.themeTokens.surfaceBackground.withAlpha(1)
-            if style == .twoTone || style == .floating || style == .blocks {
-                // The sidebar is the shaded chrome itself: the color of the window's titlebar band.
-                let titlebar = background(at: CGPoint(x: root.contentHost.frame.midX, y: root.bounds.maxY - 1), in: root)
-                await settle(root) { same(sidebarBackground(root), titlebar) }
-                #expect(same(sidebarBackground(root), titlebar), "\(style): the sidebar is \(sidebarBackground(root)), the titlebar \(titlebar)")
-                return
-            }
             await settle(root) { same(sidebarBackground(root), surface) }
             #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), the window \(surface)")
-            if style == .bare {
-                #expect(Metrics.sidebarBorderWidth == 0, "bare shows a sidebar line")
-            } else {
+            if style == .flat {
                 #expect(Metrics.sidebarBorderWidth > 0, "\(style): the sidebar shows no edge line")
                 #expect(Metrics.sidebarBorderWidth <= 1, "\(style): the sidebar line is \(Metrics.sidebarBorderWidth) pt, not a hairline")
+            } else {
+                #expect(Metrics.sidebarBorderWidth == 0, "\(style) shows a sidebar line")
             }
         }
     }

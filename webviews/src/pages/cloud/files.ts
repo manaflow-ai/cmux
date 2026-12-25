@@ -52,7 +52,7 @@ export interface FilesView {
   entries?: FsEntry[];
   loading: boolean;
   preview?: FilePreview;
-  /** The last push or pull was refused as busy (`transfer_busy`); Retry runs it again. */
+  /** The last push or pull was refused as busy (`transfer_busy`); Retry runs it again (retry-prompt-ok). */
   busy?: { direction: "push" | "pull"; path: string };
   /** This machine's daemon has no file ops yet (`cmux.cloud.unsupported`, capability `fs-v1`). */
   unavailable?: boolean;
@@ -84,20 +84,72 @@ export function validName(name: string): boolean {
   return name !== "" && name !== "." && name !== ".." && !/[/\u0000-\u001f\u007f]/.test(name);
 }
 
+const UTF8_ENCODER = new TextEncoder();
+const FATAL_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const BASE64_CHUNK_SIZE = 0x4000;
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 function decodeText(base64: string): string | undefined {
-  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-  if (bytes.includes(0)) return undefined;
+  const raw = atob(base64);
+  const len = raw.length;
+  let ascii = true;
+  for (let i = 0; i < len; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 0) return undefined;
+    if (code > 0x7f) ascii = false;
+  }
+  if (ascii) return raw;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) bytes[i] = raw.charCodeAt(i);
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return FATAL_UTF8_DECODER.decode(bytes);
   } catch {
     return undefined;
   }
 }
 
 function encodeText(text: string): string {
-  let binary = "";
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary);
+  const len = text.length;
+  let ascii = true;
+  for (let i = 0; i < len; i += 1) {
+    if (text.charCodeAt(i) > 0x7f) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) return btoa(text);
+  const bytes = UTF8_ENCODER.encode(text);
+  if (bytes.length <= BASE64_CHUNK_SIZE) {
+    return btoa(String.fromCharCode(...bytes));
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_SIZE) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_SIZE)));
+  }
+  return btoa(chunks.join(""));
 }
 
 /** `cmux.cloud.unsupported` from a file op: the machine's daemon has no `fs-v1` (server link_files.rs). */
@@ -128,7 +180,9 @@ export class FilesReader {
     try {
       const result = await this.client!.call<FsListResult>(CloudOps.fsList, { machine, path });
       if (generation !== this.generation || epoch !== this.host.epoch()) return;
-      this.update(machine, { path: result.path ?? path, entries: result.entries ?? [], loading: false });
+      // A relisting of the same folder keeps the entries that read the same, so only changed rows draw.
+      const entries = keepUnchanged(kept, result.entries ?? []);
+      this.update(machine, { path: result.path ?? path, entries, loading: false });
     } catch (error) {
       if (generation !== this.generation || epoch !== this.host.epoch()) return;
       // A daemon without file ops keeps no rows: "Not available yet", never a stale folder.
@@ -198,7 +252,7 @@ export class FilesReader {
         idempotency_key: this.host.key(),
       });
       const saved = result?.revision ? { revision: result.revision } : {};
-      this.showPreview(machine, { path, size: result?.size ?? new TextEncoder().encode(text).length, text, ...saved });
+      this.showPreview(machine, { path, size: result?.size ?? utf8ByteLength(text), text, ...saved });
       await this.refresh(machine);
       return true;
     } catch (error) {
@@ -252,7 +306,11 @@ export class FilesReader {
     if (machine) await this.transfer(machine, "pull", path);
   }
 
-  /** Runs the push or pull that `transfer_busy` refused again (the host asks for the file again). */
+  /**
+   * Runs the push or pull that `transfer_busy` refused again (the host asks for the file again).
+   * retry-prompt-ok: not run on its own when a transfer ends, since it opens a native file panel the
+   * person did not just ask for; the busy line says when it can go.
+   */
   async retryTransfer(): Promise<void> {
     const machine = this.machine();
     const busy = this.host.get()?.files?.busy;
@@ -356,4 +414,19 @@ export class FilesReader {
     if (isUnsupported(error)) this.host.unsupported(op);
     else this.host.fail(error);
   }
+}
+
+/** `next`, with each entry that reads the same as one in `previous` (by name) kept as that object. */
+function keepUnchanged(previous: readonly FsEntry[] | undefined, next: FsEntry[]): FsEntry[] {
+  if (!previous?.length) return next;
+  const held = new Map(previous.map((entry) => [entry.path ?? entry.name, entry]));
+  return next.map((entry) => {
+    const old = held.get(entry.path ?? entry.name);
+    return old && sameEntry(old, entry) ? old : entry;
+  });
+}
+
+function sameEntry(a: FsEntry, b: FsEntry): boolean {
+  const keys = Object.keys(a) as (keyof FsEntry)[];
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }

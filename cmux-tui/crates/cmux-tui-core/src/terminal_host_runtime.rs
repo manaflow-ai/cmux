@@ -8,8 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use ghostty_vt::{
-    KeyInput, KittyGraphicsLimits, KittyImageAlias, KittyImageIdCursors, KittyReplayState, Rgb,
-    TerminalColorOverrides,
+    KeyInput, KittyGraphicsLimits, KittyImageAlias, KittyReplayState, TerminalColorOverrides,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,15 +30,19 @@ use crate::terminal_host_protocol::{
     CLEAR_HISTORY_ACK_AMBIGUOUS, CLEAR_HISTORY_ACK_FALLBACK_UNREPRESENTABLE,
     CLEAR_HISTORY_ACK_FALLBACK_WRITE_TIMEOUT, CLEAR_HISTORY_ACK_KNOWN_NOT_DELIVERED,
     CLEAR_HISTORY_ACK_OK, CLEAR_HISTORY_ACK_PRESERVATION_FAILED, CLEAR_HISTORY_ACK_STREAM_TIMEOUT,
-    FLAG_COLORS_FOLLOW, FLAG_LAUNCH_ACTIVATION_REQUIRED, FLAG_PROGRAM_STATUS, FLAG_PTY_CUSTODY,
-    FLAG_SHELL_ACTIVITY, FLAG_SMART_RENDERER, FLAG_TERMINAL_METADATA, FLAG_VIEWER_SIZE_ACKS,
-    FLAG_VIEWER_SIZE_PRIORITY, Frame, HostLaunchFailure, HostLaunchFailureKind,
+    CLIPBOARD_READ_PROTOCOL_VERSION, FLAG_COLORS_FOLLOW, FLAG_LAUNCH_ACTIVATION_REQUIRED,
+    FLAG_PROGRAM_STATUS, FLAG_PTY_CUSTODY, FLAG_SHELL_ACTIVITY, FLAG_SMART_RENDERER,
+    FLAG_TERMINAL_METADATA, FLAG_VIEWER_SIZE_ACKS, FLAG_VIEWER_SIZE_PRIORITY, Frame,
+    HostLaunchFailure, HostLaunchFailureKind, INPUT_ACK_PROTOCOL_VERSION,
     KITTY_IMAGE_ALIAS_COUNT_LEN, KITTY_IMAGE_ALIAS_ENCODED_LEN, LAUNCH_ACTIVATION_PROTOCOL_VERSION,
     MAX_BATCH_BYTES, MAX_BATCH_FRAMES, MAX_FRAME_PAYLOAD, MAX_KITTY_IMAGE_ALIASES, MessageKind,
-    PROTOCOL_VERSION, RESIZE_ACK_CANONICAL_CHANGED, TerminalExit, decode_host_launch_failure,
+    PROTOCOL_VERSION, RESIZE_ACK_CANONICAL_CHANGED, SPAWN_CWD_MARKER_PROTOCOL_VERSION,
+    TERMINAL_METADATA_PROTOCOL_VERSION, TerminalExit, decode_host_launch_failure,
     decode_terminal_exit, encode_host_launch_failure, encode_terminal_exit, read_frame,
-    wait_for_native_child_status_with_reap_result, write_frame, write_frames,
+    wait_for_native_child_status_with_reap_result, write_frame, write_frames_at_version,
 };
+#[cfg(unix)]
+use crate::terminal_host_protocol::{PTY_CUSTODY_PROTOCOL_VERSION, pty_custody_versions};
 
 mod grant_failure;
 // Neutral code compiles on every platform; until the Windows host uses it,
@@ -53,14 +56,24 @@ mod shared;
 mod sys;
 pub use grant_failure::{RendererGrantFailure, RendererGrantUnavailable};
 
+pub use cmux_terminal_host_protocol::colors_wire::{
+    MAX_TERMINAL_COLORS_PAYLOAD, TERMINAL_COLORS_WIRE_VERSION,
+};
+pub use cmux_terminal_host_protocol::snapshot_wire::validate_kitty_image_aliases;
+use cmux_terminal_host_protocol::snapshot_wire::{
+    CELL_PIXEL_SIZE_ENCODED_LEN, DEFAULT_CELL_PIXELS, KITTY_GRAPHICS_LIMITS_ENCODED_LEN,
+    KITTY_REPLAY_STATE_ENCODED_LEN, LEGACY_PROTOCOL_VERSION, MAX_ARGV, MAX_BLOB, MAX_STRING,
+};
+pub(crate) use cmux_terminal_host_protocol::snapshot_wire::{
+    TERMINAL_CELL_AREA_MAX, TERMINAL_DIMENSION_MAX, normalize_terminal_geometry,
+};
+#[cfg(test)]
+use ghostty_vt::{KittyImageIdCursors, Rgb};
+
 const HOST_RECORD_VERSION: u32 = 4;
-const LEGACY_PROTOCOL_VERSION: u16 = 1;
 const SMART_RENDERER_PROTOCOL_VERSION: u16 = 3;
 const HOST_EXIT_RECORD_VERSION: u32 = 1;
 const MAX_LAUNCH_PAYLOAD: usize = 1024 * 1024;
-const MAX_STRING: usize = 256 * 1024;
-const MAX_BLOB: usize = crate::surface::VT_REPLAY_MAX_BYTES;
-const MAX_ARGV: usize = 256;
 const MAX_ENV: usize = 1024;
 const MAX_RENDERER_CAPABILITY_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const CONTROL_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -84,20 +97,6 @@ const MAX_SMART_RETAINED_FRAMES: usize = 4096;
 const HOST_PARSER_QUEUE_CAPACITY: usize = 256;
 const MAX_HOST_PARSER_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 const HOST_START_NONCE_LEN: usize = 32;
-/// The largest terminal side, in cells. `crate::mux::clamp_terminal_size`
-/// applies it (and the area limit) to every request; the host keeps the
-/// check for sizes that come over its socket.
-pub(crate) const TERMINAL_DIMENSION_MAX: u16 = 10_000;
-/// The largest terminal grid, in cells.
-pub(crate) const TERMINAL_CELL_AREA_MAX: u64 = 4_000_000;
-const DEFAULT_CELL_PIXELS: (u16, u16) = (8, 16);
-const CELL_PIXEL_SIZE_ENCODED_LEN: usize = 2 * size_of::<u16>();
-const KITTY_GRAPHICS_LIMITS_ENCODED_LEN: usize = 4 * size_of::<u64>();
-const KITTY_REPLAY_STATE_ENCODED_LEN: usize =
-    KITTY_GRAPHICS_LIMITS_ENCODED_LEN + 5 * size_of::<u32>();
-const TERMINAL_COLORS_WIRE_VERSION_V1: u16 = 1;
-pub const TERMINAL_COLORS_WIRE_VERSION: u16 = 2;
-pub const MAX_TERMINAL_COLORS_PAYLOAD: usize = 8 + 3 * 3 + 2 + 256 * 4;
 const _: () = assert!(
     2 * size_of::<u16>()
         + size_of::<u32>()
@@ -109,35 +108,6 @@ const _: () = assert!(
         <= MAX_FRAME_PAYLOAD
 );
 const _: () = assert!(SMART_RENDERER_PROTOCOL_VERSION <= PROTOCOL_VERSION);
-
-pub(crate) fn normalize_terminal_geometry(cols: u16, rows: u16) -> anyhow::Result<(u16, u16)> {
-    let cols = cols.clamp(1, TERMINAL_DIMENSION_MAX);
-    let rows = rows.clamp(1, TERMINAL_DIMENSION_MAX);
-    if u64::from(cols) * u64::from(rows) > TERMINAL_CELL_AREA_MAX {
-        anyhow::bail!(
-            "terminal geometry {cols}x{rows} exceeds the {TERMINAL_CELL_AREA_MAX}-cell limit"
-        );
-    }
-    Ok((cols, rows))
-}
-
-pub fn validate_kitty_image_aliases(aliases: &[KittyImageAlias]) -> anyhow::Result<()> {
-    if aliases.len() > MAX_KITTY_IMAGE_ALIASES {
-        anyhow::bail!("terminal-host Kitty image alias count is too large");
-    }
-    // Repeated image numbers preserve Kitty's assignment history. Image IDs
-    // remain unique identities within a snapshot.
-    let mut image_ids = std::collections::HashSet::with_capacity(aliases.len());
-    for alias in aliases {
-        if alias.image_id == 0 || alias.image_number == 0 {
-            anyhow::bail!("terminal-host Kitty image aliases must be nonzero");
-        }
-        if !image_ids.insert(alias.image_id) {
-            anyhow::bail!("duplicate terminal-host Kitty image alias ID");
-        }
-    }
-    Ok(())
-}
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TerminalHostRecord {
@@ -533,10 +503,13 @@ mod unix {
     pub(crate) use adopt_launch::launch_terminal_host_adopting_with_program_status;
     pub use adopt_launch::{TerminalHostAdoption, launch_terminal_host_adopting};
     pub use host_session::enter_terminal_host_process;
-    pub(crate) use host_session::{OWNER_FLAG, host_malloc_env, host_owner_args, host_session_env};
+    pub(crate) use host_session::{
+        OWNER_FLAG, holder_owner_args, host_malloc_env, host_owner_args, host_session_env,
+    };
     pub(crate) use host_start::HostChild;
     pub(crate) use pty_custody::serve as serve_pty_custody;
     pub use pty_custody::{PtyCustody, request_terminal_host_pty_custody};
+    pub use pty_lock::PtyFenceWait;
     pub(crate) use pty_lock::{remove_released, sweep_released_pty_locks};
     pub(crate) use standby::StandbyTerminalHost;
 
@@ -697,6 +670,10 @@ pub use shared::unadoptable::*;
 // name the function `sys::barrier_sync`, and they see each name of this file.
 #[cfg(unix)]
 pub(crate) use sys::barrier_sync as sync_before_rename;
+// The shared directory of this user's host sockets (`/tmp/cmux-th-<uid>`),
+// for the process census's look for sockets no record names.
+#[cfg(unix)]
+pub(crate) use sys::endpoint_dir as terminal_host_endpoint_dir;
 #[cfg(windows)]
 pub(crate) use sys::{HostProcessStartFailed, kill_process_group};
 #[cfg(any(unix, windows))]
@@ -711,12 +688,15 @@ pub(crate) use unix::launch_terminal_host_adopting_with_program_status;
 pub(crate) use unix::sweep_released_pty_locks;
 #[cfg(all(unix, test))]
 pub(crate) use unix::{input_ack_surface_fixture, record_fixture};
-// The holder launch marks the holder with the same owner (holder_runtime).
+// The holder launch marks the holder with the app and tag (holder_runtime).
 #[cfg(unix)]
+pub(crate) use unix::holder_owner_args;
+// A test compares the holder's mark with the hosts' (holder_runtime).
+#[cfg(all(unix, test))]
 pub(crate) use unix::host_owner_args;
 #[cfg(unix)]
 pub use unix::{
-    PtyCustody, TerminalHostAdoption, enter_terminal_host_process,
+    PtyCustody, PtyFenceWait, TerminalHostAdoption, enter_terminal_host_process,
     isolate_terminal_host_process_fds, launch_terminal_host_adopting,
     request_terminal_host_pty_custody, terminal_host_root,
 };
@@ -743,160 +723,5 @@ pub fn enter_terminal_host_process() -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ghostty_vt::CursorShape;
-
-    #[test]
-    fn colors_payload_is_versioned_bounded_full_sparse_state() {
-        let mut colors = TerminalColorOverrides {
-            foreground: Some(Rgb { r: 1, g: 2, b: 3 }),
-            background: Some(Rgb { r: 4, g: 5, b: 6 }),
-            cursor: Some(Rgb { r: 7, g: 8, b: 9 }),
-            cursor_visual: Some((CursorShape::Underline, true)),
-            ..Default::default()
-        };
-        colors.palette[0] = Some(Rgb { r: 10, g: 11, b: 12 });
-        colors.palette[255] = Some(Rgb { r: 13, g: 14, b: 15 });
-        let payload = encode_terminal_color_overrides(&colors);
-        assert!(payload.len() <= MAX_TERMINAL_COLORS_PAYLOAD);
-        assert_eq!(
-            payload,
-            vec![
-                2, 0, 15, 0, 2, 0, 0, 0, // v2 header, all fields, two palette entries
-                1, 2, 3, 4, 5, 6, 7, 8, 9, // optional RGBs
-                2, 1, // underline, blinking
-                0, 10, 11, 12, 255, 13, 14, 15, // palette entries
-            ]
-        );
-        assert_eq!(&payload[0..2], &TERMINAL_COLORS_WIRE_VERSION.to_le_bytes());
-        assert_eq!(&payload[2..4], &0b1111u16.to_le_bytes());
-        assert_eq!(&payload[17..19], &[2, 1], "cursor visual follows the optional RGBs");
-        assert_eq!(decode_terminal_color_overrides(&payload).unwrap(), colors);
-    }
-
-    #[test]
-    fn colors_payload_v2_requires_resolved_cursor_visual() {
-        // Without a resolved cursor visual the encoder falls back to v1.
-        let fallback = encode_terminal_color_overrides(&TerminalColorOverrides::default());
-        assert_eq!(fallback, [1, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(
-            decode_terminal_color_overrides(&fallback).unwrap(),
-            TerminalColorOverrides::default()
-        );
-        assert!(
-            decode_terminal_color_overrides(&[2, 0, 0, 0, 0, 0, 0, 0]).is_err(),
-            "v2 without the atomic cursor pair must fail closed"
-        );
-    }
-
-    #[test]
-    fn colors_payload_decodes_v1_without_cursor_visual() {
-        assert_eq!(
-            decode_terminal_color_overrides(&[1, 0, 0, 0, 0, 0, 0, 0]).unwrap(),
-            TerminalColorOverrides::default()
-        );
-        let payload = [
-            1, 0, // schema v1
-            7, 0, // foreground, background, and cursor RGB
-            0, 0, // no palette entries
-            0, 0, // reserved
-            1, 2, 3, // foreground
-            4, 5, 6, // background
-            7, 8, 9, // cursor
-        ];
-        assert_eq!(
-            decode_terminal_color_overrides(&payload).unwrap(),
-            TerminalColorOverrides {
-                foreground: Some(Rgb { r: 1, g: 2, b: 3 }),
-                background: Some(Rgb { r: 4, g: 5, b: 6 }),
-                cursor: Some(Rgb { r: 7, g: 8, b: 9 }),
-                ..Default::default()
-            }
-        );
-
-        let mut v1_with_v2_flag = payload.to_vec();
-        v1_with_v2_flag[2..4].copy_from_slice(&0b1111u16.to_le_bytes());
-        v1_with_v2_flag.extend_from_slice(&[1, 0]);
-        assert!(decode_terminal_color_overrides(&v1_with_v2_flag).is_err());
-    }
-
-    #[test]
-    fn colors_payload_cursor_visual_round_trips_every_v2_value() {
-        for cursor_visual in [
-            (CursorShape::Block, false),
-            (CursorShape::Block, true),
-            (CursorShape::Underline, false),
-            (CursorShape::Underline, true),
-            (CursorShape::Bar, false),
-            (CursorShape::Bar, true),
-        ] {
-            let colors =
-                TerminalColorOverrides { cursor_visual: Some(cursor_visual), ..Default::default() };
-            let payload = encode_terminal_color_overrides(&colors);
-            assert_eq!(payload.len(), 10);
-            assert_eq!(decode_terminal_color_overrides(&payload).unwrap(), colors);
-        }
-
-        // DECSCUSR and the cross-language wire have no hollow-block value.
-        let hollow = TerminalColorOverrides {
-            cursor_visual: Some((CursorShape::BlockHollow, false)),
-            ..Default::default()
-        };
-        let payload = encode_terminal_color_overrides(&hollow);
-        assert_eq!(&payload[8..10], &[1, 0]);
-        assert_eq!(
-            decode_terminal_color_overrides(&payload).unwrap().cursor_visual,
-            Some((CursorShape::Block, false))
-        );
-    }
-
-    #[test]
-    fn colors_payload_rejects_unknown_versions_duplicates_and_malformed_visuals() {
-        let mut colors = TerminalColorOverrides {
-            cursor_visual: Some((CursorShape::Block, false)),
-            ..Default::default()
-        };
-        colors.palette[1] = Some(Rgb { r: 1, g: 2, b: 3 });
-        colors.palette[2] = Some(Rgb { r: 4, g: 5, b: 6 });
-        let payload = encode_terminal_color_overrides(&colors);
-
-        let mut bad_version = payload.clone();
-        bad_version[0..2].copy_from_slice(&3u16.to_le_bytes());
-        assert!(decode_terminal_color_overrides(&bad_version).is_err());
-
-        let mut bad_flags = payload.clone();
-        bad_flags[2..4].copy_from_slice(&0b1_1000u16.to_le_bytes());
-        assert!(decode_terminal_color_overrides(&bad_flags).is_err());
-
-        let mut bad_reserved = payload.clone();
-        bad_reserved[6] = 1;
-        assert!(decode_terminal_color_overrides(&bad_reserved).is_err());
-
-        let mut duplicate = payload.clone();
-        duplicate[14] = duplicate[10];
-        assert!(decode_terminal_color_overrides(&duplicate).is_err());
-
-        let mut trailing = payload;
-        trailing.push(0);
-        assert!(decode_terminal_color_overrides(&trailing).is_err());
-
-        let visual = TerminalColorOverrides {
-            cursor_visual: Some((CursorShape::Bar, true)),
-            ..Default::default()
-        };
-        let visual = encode_terminal_color_overrides(&visual);
-        let mut zero_style = visual.clone();
-        zero_style[8] = 0;
-        assert!(decode_terminal_color_overrides(&zero_style).is_err());
-        let mut bad_style = visual.clone();
-        bad_style[8] = 4;
-        assert!(decode_terminal_color_overrides(&bad_style).is_err());
-        let mut bad_blink = visual.clone();
-        bad_blink[9] = 2;
-        assert!(decode_terminal_color_overrides(&bad_blink).is_err());
-        let mut truncated = visual;
-        truncated.pop();
-        assert!(decode_terminal_color_overrides(&truncated).is_err());
-    }
-}
+#[path = "terminal_host_runtime_tests.rs"]
+mod tests;

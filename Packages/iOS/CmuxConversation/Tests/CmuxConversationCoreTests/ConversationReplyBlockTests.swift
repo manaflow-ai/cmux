@@ -47,6 +47,7 @@ import Testing
             message(3, "me", minute: 2, replyTo: "m1"), message(4, "a", minute: 3, replyTo: "m1"),
             message(5, "me", minute: 4, replyTo: "m1"), message(6, "me", minute: 5),
         ]).entries
+        #expect(entries[2].replyThread == .init(showsQuote: true, arrival: nil, continuesBelow: true, loopsBelow: true), "my reply before theirs: the line loops beside it")
         #expect(entries[3].replyThread == .init(showsQuote: false, arrival: .line, continuesBelow: true))
         #expect(entries[4].replyThread == .init(showsQuote: false, arrival: .belowLeading, continuesBelow: false))
         #expect(entries[5].replyThread == nil)
@@ -150,6 +151,34 @@ import Testing
         // under a reply to a reply.
         #expect(ConversationRunPlan.threadRoot(of: "m3") { $0 == "m1" ? nil : byID[$0] } == nil)
         #expect(ConversationRunPlan.threadRoot(of: "gone") { byID[$0] } == nil)
+    }
+
+    /// The open thread holds every reply under its root, whichever message of the thread it
+    /// answers, and opens at that root from any of them.
+    @Test func aThreadHoldsRepliesToItsReplies() {
+        let messages = [
+            message(1, "a", minute: 0), message(2, "a", minute: 1, replyTo: "m1"),
+            message(3, "a", minute: 2), message(4, "me", minute: 3, replyTo: "m2"),
+            message(5, "me", minute: 4, replyTo: "m4"), message(6, "me", minute: 5, replyTo: "m3"),
+        ]
+        let byID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        #expect(ConversationRunPlan.threadMessages(rootID: "m1", in: messages) { byID[$0] }.map(\.id) == ["m1", "m2", "m4", "m5"])
+        #expect(ConversationRunPlan.threadMessages(rootID: "m3", in: messages) { byID[$0] }.map(\.id) == ["m3", "m6"])
+        for id in ["m1", "m2", "m4", "m5"] {
+            #expect(ConversationRunPlan.loadedThreadRoot(of: byID[id]!) { byID[$0] }.id == "m1")
+        }
+        // Its root not loaded: the thread starts at the oldest message that is.
+        let windowed: (String) -> ConversationMessage? = { $0 == "m1" ? nil : byID[$0] }
+        #expect(ConversationRunPlan.loadedThreadRoot(of: byID["m5"]!, message: windowed).id == "m2")
+        #expect(ConversationRunPlan.threadMessages(rootID: "m2", in: Array(messages.dropFirst()), message: windowed).map(\.id) == ["m2", "m4", "m5"])
+    }
+
+    /// Bad data (two messages answering each other) ends instead of looping.
+    @Test func aCycleOfRepliesEnds() {
+        let messages = [message(1, "a", minute: 0, replyTo: "m2"), message(2, "a", minute: 1, replyTo: "m1"), message(3, "a", minute: 2)]
+        let byID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        #expect(ConversationRunPlan.loadedThreadRoot(of: messages[0]) { byID[$0] }.id == "m1")
+        #expect(ConversationRunPlan.threadMessages(rootID: "m3", in: messages) { byID[$0] }.map(\.id) == ["m3"])
     }
 
     /// A reply to a reply, then a reply to the root: Messages keeps them in

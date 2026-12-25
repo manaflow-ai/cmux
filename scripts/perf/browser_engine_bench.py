@@ -47,6 +47,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 CHROMIUM_FRAMEWORK = "Chromium Embedded Framework.framework"
 WEBKIT_PROCESS_MARKERS = ("com.apple.WebKit.WebContent", "com.apple.WebKit.Networking", "com.apple.WebKit.GPU")
@@ -54,6 +55,17 @@ WEBKIT_PROCESS_MARKERS = ("com.apple.WebKit.WebContent", "com.apple.WebKit.Netwo
 
 # ---------------------------------------------------------------------------
 # Process accounting (no extra tools: libproc through ctypes)
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 class _RUsageInfoV2(ctypes.Structure):
@@ -119,8 +131,44 @@ def responsible_pid(pid: int) -> int:
     return responsible(pid) if responsible is not None else -1
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_list_processes(proc: str = "/proc") -> list[tuple[int, int, str]]:
+    rows: list[tuple[int, int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                try:
+                    comm = os.readlink(f"{proc}/{name}/exe").removesuffix(" (deleted)")
+                except OSError:
+                    lparen = raw.find(b"(")
+                    comm = raw[lparen + 1:rparen].decode("utf-8", "replace") if lparen >= 0 else ""
+                if comm:
+                    rows.append((int(name), int(fields[1]), comm))
+    except OSError:
+        return []
+    return rows
+
+
 def list_processes() -> list[tuple[int, int, str]]:
-    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,comm="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_list_processes()
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=10).stdout
     rows = []
     for line in out.splitlines():
         parts = line.strip().split(None, 2)
@@ -220,7 +268,7 @@ def cpu_percent_over(app_pid: int, app_path: str, seconds: float) -> dict[str, f
     """CPU use per group over a window, counting only processes alive at both ends."""
     processes = [(app_pid, "app")] + [(pid, classify(path, app_path)) for pid, path in app_processes(app_pid, app_path)]
     t0, before = cpu_sample(processes)
-    time.sleep(seconds)
+    time.sleep(seconds)  # sleep-ok: the CPU measurement window
     t1, after = cpu_sample(processes)
     window_ns = (t1 - t0) * 1e9
     totals = {"app": 0.0, "webkit": 0.0, "chromium": 0.0}
@@ -235,12 +283,24 @@ def cpu_percent_over(app_pid: int, app_path: str, seconds: float) -> dict[str, f
 
 
 def tree_bytes(path: pathlib.Path) -> int:
+    if not path.is_dir():
+        return 0
     total = 0
-    for root, _dirs, files in os.walk(path):
-        for name in files:
-            full = os.path.join(root, name)
-            if not os.path.islink(full):
-                total += os.lstat(full).st_size
+    stack = [os.fspath(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif not entry.is_symlink():
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 
@@ -466,7 +526,7 @@ class TaggedApp:
             nonlocal buffer
             sock.sendall((command + "\n").encode())
             while b"\n" not in buffer:
-                ready, _, _ = select.select([sock], [], [], 5)
+                ready = _readable([sock], 5)
                 if not ready:
                     raise BenchFailure(f"timed out on {command}")
                 chunk = sock.recv(8192)
@@ -577,7 +637,7 @@ def run_engine(app: TaggedApp, engine: str, params: dict[str, Any], server: Fixt
     result["first_page_load_ms"] = loads[0]
     result["warm_page_load_ms"] = stats(loads[1:]) if len(loads) > 1 else {}
     result["open_rpc_ms"] = stats(opens)
-    time.sleep(args.settle_s)
+    time.sleep(args.settle_s)  # sleep-ok: --settle-s, footprints are read that long after the loads for every engine
     after = engine_snapshot(app.pid, str(app.app))
     # Only the engine under test: a previous engine's processes are closed but may still be exiting.
     key = f"{engine}_footprint_bytes"
@@ -641,7 +701,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 if index < args.launches - 1:
                     app.quit()
             result["launch"]["socket_ready_ms"] = stats(launch_ms)
-            time.sleep(args.settle_s)
+            time.sleep(args.settle_s)  # sleep-ok: --settle-s, the idle footprint is read that long after launch
             result["launch"]["idle"] = engine_snapshot(app.pid, str(app_path))
             result["launch"]["idle_cpu_percent"] = cpu_percent_over(app.pid, str(app_path), args.cpu_window_s)
             result["key_latency_ms_no_browser"] = key_latency(app, args)

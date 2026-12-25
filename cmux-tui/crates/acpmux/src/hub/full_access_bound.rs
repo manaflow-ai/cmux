@@ -25,6 +25,9 @@
 
 use super::*;
 
+#[path = "shared_work_end.rs"]
+mod shared_work_end;
+
 /// The form in which an agent runs in full access (`runs_full_access`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FullAccessForm {
@@ -216,8 +219,10 @@ pub(super) type WriteSeam = std::sync::Mutex<
 >;
 
 /// How long an MDM off push waits for the family messages and answers checked under the old
-/// bound to be written before it cuts them (`hold_until_written`).
+/// bound to be written before it cuts them (`hold_until_written`); a cut message is never written
+/// under the old bound.
 #[cfg(not(test))]
+// timeout: an MDM off must take effect; an unwritten message is cut and the push tries again.
 pub(super) const FAMILY_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 /// Tests: short, so a test sees a push cut and try again in a few seconds.
 #[cfg(test)]
@@ -585,7 +590,7 @@ impl Hub {
     /// a failed append): what the host reported is then unknown.
     fn reported_by_left_host(&self, session: &Session) -> Option<FullAccessView> {
         use crate::rpc::method;
-        let own = session.meta().agent_session_id;
+        let own = session.read_meta(|m| m.agent_session_id.clone());
         let own = known_id(own.as_deref());
         let mut modes: Option<Value> = None;
         let mut mode: Option<String> = None;
@@ -824,12 +829,7 @@ impl Hub {
             self.idle_unless_closed(session);
         }
         if let Some(child) = child {
-            // Bounded: a host whose link stopped reading never answers the terminate; it is then
-            // ended by its nonce below (review 27 of #23322).
-            let grace = super::shutdown::SHUTDOWN_GRACE;
-            if tokio::time::timeout(grace * 2, child.terminate(grace)).await.is_err() {
-                tracing::warn!(session = %session.id, "its full-access agent did not end in time; its host is ended");
-            }
+            self.end_agent_and_shared_work(session, &child).await;
             // What waited on it is answered now: a reader that stopped reads no exit for it
             // (review 65 of #23322).
             child.fail_pending().await;
@@ -919,7 +919,7 @@ impl Hub {
     /// `session` is idle unless it was closed.
     fn idle_unless_closed(&self, session: &Session) {
         if session.status() != SessionStatus::Closed {
-            self.set_status(session, SessionStatus::Idle);
+            self.set_status(session, NotWaiting::Idle);
         }
     }
 }
@@ -1116,10 +1116,10 @@ pub(super) async fn full_access_forced_off(bound: Option<&mut OffWatch>) {
     std::future::pending().await
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "full_access_bound_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "one_read_tests.rs"]
 mod one_read_tests;

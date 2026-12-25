@@ -69,12 +69,7 @@ final class CEFDevToolsDivider: NSView {
     /// the screen's one area gives its hover and resize cursor (RESIZE MAIN BUDGET).
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        trackingArea = nil
-        guard !isServedByPanePointerArea else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .activeAlways], enabled: !isServedByPanePointerArea)
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -115,7 +110,8 @@ final class CEFDevToolsDivider: NSView {
     }
 
     /// The dock side choices (CEF runs DevTools with docking off, so its
-    /// own three-dot menu has none).
+    /// own three-dot menu has none). Each row runs a palette action (``command(for:)``, Close
+    /// `devtools.close`).
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let tab = devTools?.tab else { return nil }
         let menu = NSMenu()
@@ -131,16 +127,35 @@ final class CEFDevToolsDivider: NSView {
         let close = NSMenuItem(title: Strings.devToolsClose, action: #selector(closeItem(_:)), keyEquivalent: "")
         close.target = self
         menu.addItem(close)
-        return menu
+        return NSMenu.withoutSystemItems(menu)
     }
 
     @objc private func dockItem(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let dock = BrowserDevToolsDock(rawValue: raw) else { return }
-        devTools?.perform(.dock(dock))
+        run(Self.command(for: dock))
     }
 
     @objc private func closeItem(_ sender: NSMenuItem) {
-        devTools?.perform(.close)
+        run(.close)
+    }
+
+    /// The palette's Developer Tools action a dock row is: Dock to Left, Dock to Bottom
+    /// (`devtools.openDocked`), Dock to Right and Undock (`devtools.openInWindow`).
+    nonisolated static func command(for dock: BrowserDevToolsDock) -> WebDevToolsCommand {
+        switch dock {
+        case .left: .openDockedLeft
+        case .bottom: .openDocked
+        case .right: .openDockedRight
+        case .window: .openInWindow
+        }
+    }
+
+    /// A row runs its palette action through the tab's host (`BrowserTabIntent.devTools`), so the
+    /// menu and the palette run one handler; a tab with no host yet moves its own DevTools.
+    private func run(_ command: WebDevToolsCommand) {
+        guard let tab = devTools?.tab else { return }
+        if let delegate = tab.delegate { return delegate.browserTab(tab, didRequest: .devTools(command)) }
+        if let placement = command.placement { devTools?.perform(placement) }
     }
 }
 

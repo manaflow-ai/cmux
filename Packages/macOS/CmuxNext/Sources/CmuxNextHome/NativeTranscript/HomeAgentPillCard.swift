@@ -35,18 +35,19 @@ final class HomeAgentPillCard {
         self.title = title
         self.status = status
         self.start = start
-        let name = NSTextField(labelWithString: title)
+        let name = ThemedLabel(labelWithString: title)
         name.font = Typography.bodyEmphasized
+        name.ink = .primary
         name.lineBreakMode = .byTruncatingTail
-        let line = NSTextField(labelWithString: status)
+        let line = ThemedLabel(labelWithString: status)
         line.font = Typography.caption
-        line.textColor = .secondaryLabelColor
+        line.ink = .secondary
         var rows: [NSView] = [name, line]
         if start != nil {
             let button = ThemedDefaultButton(title: HomeAgentPillStrings.startNow, target: nil, action: #selector(HomeAgentPillAction.run))
             button.controlSize = .small
             button.keyHint = .return
-            button.themedToolTip = HomeAgentPillStrings.startNowHelp
+            button.setAccessibilityHelp(HomeAgentPillStrings.startNowHelp) // titled: no tooltip (a1315's cut 2: a control that shows its own text has no tooltip)
             startNowButton = button
             rows.append(button)
         } else {

@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxConversationCore
 import CmuxMobileAgentChat
 import CmuxMobileModel
@@ -158,7 +159,8 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
         let text = query.trimmingCharacters(in: Self.separators)
         guard !text.isEmpty else { return everyone.map(\.contact) }
         var result: [HomeRecipientEntry] = []
-        if let address = Self.address(text) {
+        // A typed address is messaged through the Cloud (`dm.open`): not on the iPhone for now (CloudGate).
+        if CloudGate.enabled, let address = Self.address(text) {
             let entry = Self.addressEntry(address.value, isEmail: address.isEmail)
             if !chosen.contains(entry.contact.id) {
                 known[entry.contact.id] = entry
@@ -190,7 +192,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
     func resolve(_ text: String) -> HomeRecipientEntry? {
         let text = text.trimmingCharacters(in: Self.separators)
         guard !text.isEmpty else { return nil }
-        if let address = Self.address(text) { return Self.addressEntry(address.value, isEmail: address.isEmail) }
+        if CloudGate.enabled, let address = Self.address(text) { return Self.addressEntry(address.value, isEmail: address.isEmail) }
         let everyone = snapshot.chiefs + snapshot.team + snapshot.agentTabs
         if let exact = everyone.first(where: { $0.contact.name.compare(text, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) {
             return exact
@@ -305,7 +307,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
             return try JSONSerialization.data(withJSONObject: ["conversation": ["id": "conv_demo_\(op)_\(abs(key.hashValue) % 10_000)"]])
         }
         #endif
-        guard let cloud else { throw Self.refusal(String(localized: "Sign in to message people from your iPhone.")) }
+        guard let cloud else { throw Self.refusal(String(localized: "Sign in to message people from your \(CmuxMobileDevice.name).")) }
         do {
             return try await cloud.mutate(op, params: params, key: key)
         } catch let failure as AccountCloud.Failure {

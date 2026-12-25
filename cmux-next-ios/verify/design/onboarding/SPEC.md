@@ -118,7 +118,7 @@ bottom). Pixel measurements were divided by 3.
 | Background | `bg` #000000 / #FFFFFF | #151515 |
 | Lockup | 22 pt chevron + "cmux" (`welcomeWordmark`, title2 semibold); frame y 68-94 | 24 pt; center y ≈ 82 |
 | Art | 291 x 233 pt (`WelcomeArt.size` 260 x 208 x 1.12); Mac + phone line art, 3.3 pt stroke | 175 x 175 pt; one hand-drawn line, 4 pt |
-| Headline | "Your Macs, in your pocket." `welcomeTitle` (title, serif), y 443-477 | serif ≈ 28 pt, about 40 pt under the art |
+| Headline | "Your Macs, in your pocket." `welcomeTitle` (title, SF Pro semibold), y 443-477 | SF Pro ≈ 28 pt, about 40 pt under the art |
 | Buttons | 4 x 52 pt capsules, gap 10, side 20; y 567-805 | 2 x 48 pt pills + 48 pt email field, gap 8, side 16 |
 | Legal | caption2, `label3` (#47474A on black = **2.27:1**), y 819-832 | ≈ 12 pt gray (≈ 6:1), underlined links |
 
@@ -162,7 +162,7 @@ Top to bottom, inside the safe area:
 | Hero group | Art + headline, centered vertically in the space between the lockup and the button stack, then raised 16 pt (optical center) |
 | Art | 260 x 208 pt (drop the 1.12 scale; the art is then 1.5x Claude's area, not 2.2x) |
 | Art → headline | 32 pt |
-| Headline | Unchanged copy and font (`welcomeTitle`, serif title, `label`), centered, max 2 lines, side margin 20 |
+| Headline | Unchanged copy and font (`welcomeTitle`, SF Pro semibold title, `label`), centered, max 2 lines, side margin 20 |
 | Error slot | Overlay, no layout space. See "Errors" below |
 | Buttons | Production: Google, GitHub, email (3 rows). TestFlight: Apple, Google, GitHub, email. Height 50 pt (a new `ctaWelcomeHeight`; it must grow with Dynamic Type, see AX), gap 8, side margin 20 |
 | Buttons → legal | 16 pt |
@@ -337,13 +337,15 @@ name is non-empty (as now).
 
 ### Spec
 
-- Art: the welcome's settled Mac + phone line art at 200 pt wide (same
-  `WelcomeArt` paths), not an SF Symbol, so setup continues the welcome.
-- Waiting: every 2.4 s, the idle thread-and-dot event from the welcome plays at
-  35% (1.5 s). Reduce Motion: static art plus the spinner.
-- Found: the dot arrives and the phone chevron blooms (spring 0.5 s, bounce
-  0.25), a success haptic plays, the status flips (as now), and "Not now" crossfades into
-  the "Continue" primary (`snappy`).
+- Art (`ConnectMacArt`, Aziz 2026-12-14, chosen over the Mac + phone line art and three
+  other prototypes): a field of terminal cells, 25 x 13 at an 11 pt pitch, fading at its
+  edges, with the cmux prompt hidden in it.
+- Waiting: every 2.4 s a soft scan sweeps the field once (1.5 s) and the cursor lights
+  with it; nothing draws in the 0.9 s gap (`ConnectMacArtSchedule`). Reduce Motion: the
+  still field, its cursor lit.
+- Found: the scan fades and the prompt lights cell by cell along its stroke in the icon's
+  gradient, each cell springing in, then the cursor (1.6 s); a success haptic plays, the
+  status flips (as now), and "Not now" crossfades into the "Continue" primary (`snappy`).
 - Title "Connect your Mac" in the setup title style (see 8). Steps: unchanged
   copy.
 - Add under the steps (`rowSubtitle`, `label2`): "Don't have cmux on your Mac?"
@@ -366,6 +368,9 @@ from your Macs. The TestFlight build can."); setup does not.
 
 - Plan the step only if `BuildCapabilities.current.push` is true **and**
   `UNUserNotificationCenter` reports `.notDetermined`. Otherwise skip it.
+  DEBUG builds plan it without `push` too (Aziz 2026-12-01: keep this page), so
+  dev builds walk the same setup as TestFlight; they still never register for a
+  push token.
 - Gate `registerForRemoteNotifications()` on `push`, as Settings does.
 - Copy is fine. Use the setup page style (see 8).
 

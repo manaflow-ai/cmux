@@ -1,5 +1,5 @@
-public import AppKit
-public import CmuxNextDesignTokens
+import AppKit
+import CmuxNextDesignTokens
 
 /// The app-theme (Ghostty config) dynamic colors behind `Palette`, used
 /// outside a scope context. Each resolves against `ThemeSnapshot` whenever
@@ -21,6 +21,8 @@ enum PaletteDynamic {
     static let textSecondary = token(\.textSecondary)
     static let textTertiary = token(\.textTertiary)
     static let hoverFill = token(\.hoverFill)
+    static let groupFill = token(\.groupFill)
+    static let groupStroke = token(\.groupStroke)
     static let selectionFill = token(\.selectionFill)
     static let secondarySelectionFill = token(\.secondarySelectionFill)
     static let pressedFill = token(\.pressedFill)

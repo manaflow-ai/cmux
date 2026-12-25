@@ -8,6 +8,7 @@
 // (markdownField.css .acpmux-md-caret-line) and a bar of the text's line height stands where the
 // caret is, in the field's own caret color, blinking as the native one does. Every other line keeps
 // the native caret.
+import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
@@ -35,7 +36,9 @@ function lineDecorations(state: EditorState): DecorationSet | null {
   const line = caretLine(state);
   if (!line) return null;
   return DecorationSet.create(state.doc, [
-    Decoration.node(line.pos, line.pos + line.node.nodeSize, { class: "acpmux-md-caret-line" }),
+    Decoration.node(line.pos, line.pos + line.node.nodeSize, {
+      class: "acpmux-md-caret-line",
+    }),
   ]);
 }
 
@@ -124,13 +127,27 @@ export function inlineCaretPlugin(): Plugin {
       caret.setAttribute("aria-hidden", "true");
       let field: HTMLElement | null = null;
       let stopFieldEvents: (() => void) | undefined;
-      let last = "";
+      let caretWidth = 0;
+      let lastLeft = Number.NaN;
+      let lastTop = Number.NaN;
+      let lastHeight = Number.NaN;
+      let lastBg = "";
+      const resetLast = () => {
+        lastLeft = Number.NaN;
+        lastTop = Number.NaN;
+        lastHeight = Number.NaN;
+        lastBg = "";
+      };
       const hide = () => {
         if (caret.hidden) return;
         caret.hidden = true;
-        last = "";
+        resetLast();
       };
       caret.hidden = true;
+      // The field and every chip drawn on a caret line (`draw`); a chip gone from the editor is
+      // let go by the observer with its node.
+      let observer: SharedResizeObserverHandle | undefined;
+      const observed = new WeakSet<Element>();
       // perf-hot: one caret layout read per selection change, only on a line with an attachment composer-draft-typing
       const draw = () => {
         const line = caretLine(view.state);
@@ -143,7 +160,7 @@ export function inlineCaretPlugin(): Plugin {
           field?.append(caret);
           if (field) {
             const redraw = () => {
-              last = "";
+              resetLast();
               draw();
             };
             field.addEventListener("scroll", redraw, { passive: true });
@@ -157,23 +174,39 @@ export function inlineCaretPlugin(): Plugin {
           }
         }
         if (!field) return hide();
+        // Each chip on the caret's line too: a chip's view draws its box after the transaction that
+        // placed it (its picture, its name), and the caret placed beside its empty box stood at the
+        // line's start until the field itself resized (Leo, 2026-11-22: "there's a breif moment where
+        // i see the caret at the beginning of the composer after the preview for the attachment has
+        // already shown up, and then it doesn't follow as fast"). The observer answers after layout
+        // and before paint, so the caret moves in the frame the chip first draws at its size.
+        if (observer)
+          for (const chip of block.querySelectorAll("[data-inline-attachment]"))
+            if (!observed.has(chip)) {
+              observed.add(chip);
+              observer.observe(chip);
+            }
         const box = field.getBoundingClientRect();
         const scale = field.offsetWidth > 0 ? box.width / field.offsetWidth || 1 : 1;
         const place = caretPlace(view, block, scale);
         if (!place) return hide();
         // In the field's scrolled content, so a scroll carries the caret with the text.
-        const width = parseFloat(getComputedStyle(caret).width) || 2;
+        if (!(caretWidth > 0)) caretWidth = parseFloat(getComputedStyle(caret).width) || 2;
         // Viewport px back to the field's own CSS px, where its absolute children are placed.
-        const left = (place.x - box.left) / scale - width / 2 - field.clientLeft + field.scrollLeft;
+        const left = (place.x - box.left) / scale - caretWidth / 2 - field.clientLeft + field.scrollLeft;
         const top = (place.top - box.top) / scale - field.clientTop + field.scrollTop;
         const height = (place.bottom - place.top) / scale;
-        const color = getComputedStyle(view.dom).caretColor;
-        const key = `${left}:${top}:${height}:${color}`;
-        if (key === last && !caret.hidden) return;
-        last = key;
-        caret.style.transform = `translate(${left}px, ${top}px)`;
-        caret.style.height = `${height}px`;
-        caret.style.backgroundColor = color === "auto" ? getComputedStyle(view.dom).color : color;
+        const viewStyle = getComputedStyle(view.dom);
+        const color = viewStyle.caretColor;
+        const bg = color === "auto" ? viewStyle.color : color;
+        if (left === lastLeft && top === lastTop && height === lastHeight && bg === lastBg && !caret.hidden) return;
+        if (left !== lastLeft || top !== lastTop) caret.style.transform = `translate(${left}px, ${top}px)`;
+        if (height !== lastHeight) caret.style.height = `${height}px`;
+        if (bg !== lastBg) caret.style.backgroundColor = bg;
+        lastLeft = left;
+        lastTop = top;
+        lastHeight = height;
+        lastBg = bg;
         caret.hidden = false;
         // A caret that moved shows at once and starts its blink again, as the native one does.
         for (const blink of caret.getAnimations()) {
@@ -181,20 +214,52 @@ export function inlineCaretPlugin(): Plugin {
           blink.play();
         }
       };
-      const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => draw()) : undefined;
-      observer?.observe(view.dom);
+      observer = createSharedResizeObserver(() => {
+        caretWidth = 0;
+        draw();
+      });
+      observer.observe(view.dom);
+      // Each attachment's node too: a chip changes its width with no transaction and, beside other
+      // chips or text, without changing the field's size (its React chip portals in after the
+      // transaction that placed the node, its picture or its ready chip comes in later), and the bar
+      // drawn beside it stood where the empty node was, at the start of the prompt, until a picture's
+      // `load` drew it again (Leo, 2026-11-22: "there's a breif moment where i see the caret at the
+      // beginning of the composer after the preview for the attachment has already shown up, and
+      // then it doesn't follow as fast"). A ResizeObserver runs after the frame's layout and before
+      // its paint, so the bar moves in the frame the chip changed in.
+      // Looked for again when the document changed, never on a caret move alone; a node gone from
+      // the text is let go.
+      const watched = new Set<Element>();
+      const watchChips = () => {
+        if (!observer) return;
+        for (const chip of watched)
+          if (!chip.isConnected) {
+            observer.unobserve(chip);
+            watched.delete(chip);
+          }
+        for (const chip of view.dom.querySelectorAll("[data-inline-attachment]")) {
+          if (watched.has(chip)) continue;
+          watched.add(chip);
+          observer.observe(chip);
+        }
+      };
+      watchChips();
       view.dom.addEventListener("focus", draw);
       view.dom.addEventListener("blur", hide);
       // The page becoming the key one again: the field's caret color comes back from transparent
       // (composerStates.css), so the bar takes it again.
       const stopKey = watchPageKey(() => {
-        last = "";
+        caretWidth = 0;
+        resetLast();
         draw();
       }, view.dom.ownerDocument);
       // A chip's picture loading grows its line without a transaction.
       view.dom.addEventListener("load", draw, true);
       return {
-        update: draw,
+        update: (_view: EditorView, previous: EditorState) => {
+          if (previous.doc !== view.state.doc) watchChips();
+          draw();
+        },
         destroy() {
           observer?.disconnect();
           stopFieldEvents?.();

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.display.codeHarmonizedColor.help" : {
+      "comment" : "Settings > Chat > Chat Text > Harmonized Code Color: help text explaining the theme-accent harmonized inline code color toggle",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تلوين الشيفرة المضمنة وتدرّج النص من لون التمييز ولوحة الطرفية في السمة النشطة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nijansirajte ugrađeni kod i hijerarhiju teksta iz akcenta i palete terminala aktivne teme."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ton indlejret kode og teksthierarki ud fra det aktive temas accent- og terminalpalet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Färbt Inline-Code und Texthierarchie passend zu Akzentfarbe und Terminalpalette des aktiven Themes."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tint inline code and prose hierarchy from the active theme's accent and terminal palette."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiñe el código en línea y la jerarquía del texto según el acento y la paleta del terminal del tema activo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teinte le code en ligne et la hiérarchie du texte à partir de l'accent et de la palette du terminal du thème actif."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colora il codice in linea e la gerarchia del testo usando l'accento e la tavolozza del terminale del tema attivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクティブなテーマのアクセントとターミナルパレットに合わせて、インラインコードと本文の階層を色付けします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "លាបពណ៌កូដក្នុងបន្ទាត់ និងឋានានុក្រមអត្ថបទតាមពណ៌សង្កត់ និងក្ដារលាយពណ៌ស្ថានីយនៃរចនាប័ទ្មសកម្ម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "활성 테마의 강조 색상과 터미널 팔레트에 맞춰 인라인 코드와 본문 계층에 색조를 적용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Farg innebygd kode og teksthierarki fra det aktive temaets aksent- og terminalpalett."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barwi kod śródliniowy i hierarchię tekstu na podstawie akcentu i palety terminala aktywnego motywu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplica matiz ao código em linha e à hierarquia do texto a partir do destaque e da paleta do terminal do tema ativo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подсвечивает встроенный код и иерархию текста в тон акценту и палитре терминала активной темы."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แต้มสีโค้ดในบรรทัดและลำดับชั้นข้อความให้กลมกลืนกับสีเน้นและชุดสีเทอร์มินัลของธีมที่ใช้งานอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Satır içi kodu ve metin hiyerarşisini etkin temanın vurgu ve terminal paletine göre renklendirir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тонує вбудований код та ієрархію тексту відповідно до акценту й палітри термінала активної теми."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tạo sắc độ cho mã nội tuyến và phân cấp văn bản từ màu nhấn và bảng màu terminal của chủ đề đang dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "根据当前主题的强调色和终端调色板为行内代码与正文层级着色。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "根據目前主題的強調色與終端機調色盤為行內程式碼與內文層級著色。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -105,6 +105,16 @@ impl HostEngines {
         self.provider_changed.notify_all();
     }
 
+    /// Whether the app's provider is connected now.
+    #[cfg(unix)]
+    fn app_connected(&self) -> bool {
+        self.provider
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|provider| provider.closed_reason().is_none())
+    }
+
     #[cfg(unix)]
     fn provider(
         &self,
@@ -154,7 +164,8 @@ impl HostEngines {
             self.agent_source.clone(),
             events,
             lease,
-        )?;
+        )?
+        .placed_in(session.workspace.clone());
         Ok(Arc::new(engine))
     }
 
@@ -174,6 +185,18 @@ fn unavailable(engine: &str, reason: &str) -> DriverError {
 }
 
 impl crate::host::Engines for HostEngines {
+    /// `cef` (the app's tabs, either engine: a claimed tab is driven on its
+    /// own) for a named session while the app is connected, else headless.
+    /// No wait: with no app (a Cloud machine, CI), `auto` stays headless.
+    fn auto_engine(&self, named: bool) -> &'static str {
+        #[cfg(unix)]
+        if named && self.app_connected() {
+            return "cef";
+        }
+        let _ = named;
+        "headless"
+    }
+
     fn driver(
         &self,
         engine: &str,
@@ -181,6 +204,8 @@ impl crate::host::Engines for HostEngines {
         session: &crate::host::SessionContext,
     ) -> Result<Arc<dyn Driver>, DriverError> {
         match engine {
+            // Host::open resolved `auto` already (auto_engine); a direct
+            // caller's `auto` is headless.
             "auto" | "headless" => self.headless(events, session),
             "cef" | "webkit" => self.provider(engine, events, session),
             other => Err(DriverError::invalid(format!(
@@ -255,62 +280,5 @@ fn headless_options(binary: PathBuf) -> crate::cdp::pipe::HeadlessOptions {
 
 #[cfg(test)]
 #[cfg(unix)]
-mod provider_wait_tests {
-    use super::*;
-    use crate::host::{Caller, Host};
-    use serde_json::json;
-    use std::time::{Duration, Instant};
-
-    fn caller() -> Caller {
-        Caller {
-            actor: "uid:501".into(),
-            on_behalf_of: None,
-            origin: "cli".into(),
-            locality: Default::default(),
-        }
-    }
-
-    /// A host the daemon just started on an agent connect: a webkit session
-    /// opened before the app's provider link is up waits for it (bounded),
-    /// instead of failing at once with engine_unavailable.
-    #[test]
-    fn a_webkit_session_waits_for_the_app_to_connect() {
-        let engines = Arc::new(HostEngines::new(crate::host::agent_bundle()));
-        let host = Host::new(engines.clone(), "/tmp");
-        let opened = std::thread::spawn(move || {
-            host.dispatch(
-                &caller(),
-                "browser.repl.open",
-                &json!({"session": "w", "engine": "webkit"}),
-            )
-        });
-        std::thread::sleep(Duration::from_millis(200));
-        let (app, host_end) = std::os::unix::net::UnixStream::pair().unwrap();
-        let driver = crate::provider_link::ProviderDriver::start(
-            host_end.try_clone().unwrap(),
-            host_end,
-            crate::driver::discard_events(),
-            Vec::new(),
-        )
-        .unwrap();
-        *engines.provider_slot().lock().unwrap() = Some(driver);
-        engines.provider_changed();
-        let result = opened.join().unwrap();
-        assert!(result.is_ok(), "the session opened once the app connected: {result:?}");
-        drop(app);
-    }
-
-    #[test]
-    fn without_an_app_the_session_fails_after_the_wait() {
-        let wait = Duration::from_millis(150);
-        let engines =
-            Arc::new(HostEngines::new(crate::host::agent_bundle()).with_provider_wait(wait));
-        let host = Host::new(engines, "/tmp");
-        let started = Instant::now();
-        let error = host
-            .dispatch(&caller(), "browser.repl.open", &json!({"session": "w", "engine": "webkit"}))
-            .unwrap_err();
-        assert!(started.elapsed() >= wait, "it waited");
-        assert!(error.message.contains("engine_unavailable"), "{error:?}");
-    }
-}
+#[path = "engines_provider_wait_tests.rs"]
+mod provider_wait_tests;

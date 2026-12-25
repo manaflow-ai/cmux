@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import os
 
 /// The failure log of the location trail (cx-hnmbt.14): one line per settled focus the trail

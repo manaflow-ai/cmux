@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why the app could not reach an acpmux daemon, so the banner and the log name
 /// the cause instead of only "did not start".
@@ -30,9 +30,9 @@ public nonisolated enum AcpmuxFailureCause: Equatable, Sendable {
     var userText: String? {
         switch self {
         case .noWebSocket:
-            String(localized: "agentPane.error.cause.noWebSocket", defaultValue: "it reported no chat address", bundle: .module)
+            String(localized: "agentPane.error.cause.noWebSocket", defaultValue: "it reported no chat address", bundle: .localizedModule)
         case .exited:
-            String(localized: "agentPane.error.cause.exited", defaultValue: "it stopped before it was ready", bundle: .module)
+            String(localized: "agentPane.error.cause.exited", defaultValue: "it stopped before it was ready", bundle: .localizedModule)
         case .refused(let why):
             why
         case .replacedBundle, .foreignHome, .peerRefused, .personRestart, .other:

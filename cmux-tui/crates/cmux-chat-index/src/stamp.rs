@@ -5,6 +5,8 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
+use crate::entry::ChatEntry;
+
 /// Identity and size of a store file at one moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,17 +15,20 @@ pub struct FileStamp {
     pub ino: u64,
     pub size: u64,
     pub mtime_ms: i64,
+    /// Preserve sub-millisecond changes for same-size rewrites and WAL events.
+    /// Older caches lack this field and are reread once against a precise stamp.
+    #[serde(default)]
+    pub mtime_ns: Option<u32>,
 }
 
 impl FileStamp {
     pub fn of(meta: &Metadata) -> Self {
-        let mtime_ms = meta
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
+        let modified = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+        let mtime_ms =
+            modified.map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
+        let mtime_ns = modified.map(|since| since.subsec_nanos());
         let (dev, ino) = identity(meta);
-        Self { dev, ino, size: meta.len(), mtime_ms }
+        Self { dev, ino, size: meta.len(), mtime_ms, mtime_ns }
     }
 }
 
@@ -61,7 +66,7 @@ impl Change {
             Self::Rewritten
         } else if now.size > prev.size {
             Self::Appended
-        } else if now.mtime_ms == prev.mtime_ms {
+        } else if now.mtime_ms == prev.mtime_ms && now.mtime_ns == prev.mtime_ns {
             Self::Unchanged
         } else {
             Self::Rewritten
@@ -108,6 +113,14 @@ impl HeadPrint {
         }
         Ok(Self { len, hash: fnv1a(&bytes) })
     }
+
+    /// The print of the first `min(len, MAX)` bytes already in `prefix`.
+    pub fn of_bytes(prefix: &[u8], len: u64) -> Option<Self> {
+        let len = len.min(Self::MAX);
+        let want = usize::try_from(len).ok()?;
+        let bytes = prefix.get(..want)?;
+        Some(Self { len, hash: fnv1a(bytes) })
+    }
 }
 
 /// FNV-1a 64: stable across builds (the print is saved in the cache).
@@ -128,12 +141,39 @@ pub struct FileState {
     /// Print of the folded head; None (an older cache) reads from byte 0.
     #[serde(default)]
     pub head: Option<HeadPrint>,
+    /// What the adapter made of the file at `stamp`, so a scan that finds the file unchanged
+    /// takes this instead of opening it. None: an older cache, or a format whose read depends
+    /// on more than the file (`adapters::read_inputs`); the file is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptRead>,
+}
+
+/// One file's read result, kept with its read state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptRead {
+    /// The adapter's entry before root-level names were applied (None: not a chat).
+    pub entry: Option<ChatEntry>,
+    /// The stamp of the one other file the read took from (a Claude Code title sidecar) when
+    /// it was read; None when the format has none or it was missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<FileStamp>,
 }
 
 impl FileState {
     /// State after folding `path` up to `offset`.
     pub(crate) fn folded(path: &Path, stamp: FileStamp, offset: u64, tally: Tally) -> Self {
-        Self { stamp, offset, tally, head: HeadPrint::of(path, offset).ok() }
+        Self { stamp, offset, tally, head: HeadPrint::of(path, offset).ok(), kept: None }
+    }
+
+    /// State after folding up to `offset` when the head bytes are already in memory.
+    pub(crate) fn folded_with_prefix(
+        prefix: &[u8],
+        stamp: FileStamp,
+        offset: u64,
+        tally: Tally,
+    ) -> Self {
+        Self { stamp, offset, tally, head: HeadPrint::of_bytes(prefix, offset), kept: None }
     }
 
     /// Where to continue reading `path` (now `now`): after `prev` when the
@@ -146,6 +186,26 @@ impl FileState {
                     && Change::between(&prev.stamp, now) != Change::Rewritten
                     && prev.head.is_some_and(|head| {
                         HeadPrint::of(path, head.len).is_ok_and(|now| now == head)
+                    }) =>
+            {
+                (prev.offset, prev.tally.clone())
+            }
+            _ => (0, Tally::default()),
+        }
+    }
+
+    /// Same as [`Self::resume_point`], hashing the head directly from `prefix` in memory.
+    pub(crate) fn resume_point_with_prefix(
+        prev: Option<&Self>,
+        now: &FileStamp,
+        prefix: &[u8],
+    ) -> (u64, Tally) {
+        match prev {
+            Some(prev)
+                if prev.offset <= now.size
+                    && Change::between(&prev.stamp, now) != Change::Rewritten
+                    && prev.head.is_some_and(|head| {
+                        HeadPrint::of_bytes(prefix, head.len).is_some_and(|now| now == head)
                     }) =>
             {
                 (prev.offset, prev.tally.clone())

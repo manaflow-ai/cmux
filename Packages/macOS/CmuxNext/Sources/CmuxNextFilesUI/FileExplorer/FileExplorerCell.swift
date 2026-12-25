@@ -1,5 +1,5 @@
 package import AppKit
-package import CmuxNextDesign
+import CmuxNextDesign
 
 /// One file explorer row: a disclosure arrow for folders, the item's icon and
 /// name, indented by its depth, and its git state's letter at the end. The
@@ -48,6 +48,14 @@ package final class FileExplorerCell: NSTableCellView {
 
     @available(*, unavailable)
     package required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Runs after each layout pass of this cell (the list's work meter counts it).
+    package var onLayout: (@MainActor () -> Void)?
+
+    package override func layout() {
+        super.layout()
+        onLayout?()
+    }
 
     package func show(_ row: FileExplorerRow) {
         indent?.constant = Metrics.space2 + CGFloat(row.depth) * 14

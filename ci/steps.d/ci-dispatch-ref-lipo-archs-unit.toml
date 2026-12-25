@@ -1,0 +1,27 @@
+# ci-guards.yml workflow_dispatch ref and lipo archs guard unit suite:
+# runs tests/test_ci_dispatch_ref_and_lipo_archs.py directly in the step-table linux job.
+[step.ci-dispatch-ref-lipo-archs-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite auditing workflow_dispatch ref and lipo archs patterns in .github/workflows/; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "CI dispatch ref and lipo archs unit tests"
+about = "run tests/test_ci_dispatch_ref_and_lipo_archs.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-dispatch-ref-lipo-archs-unit.toml",
+  ".github/workflows/*.yml",
+  ".github/workflows/*.yaml",
+  "tests/test_ci_dispatch_ref_and_lipo_archs.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_ci_dispatch_ref_and_lipo_archs.py
+"""

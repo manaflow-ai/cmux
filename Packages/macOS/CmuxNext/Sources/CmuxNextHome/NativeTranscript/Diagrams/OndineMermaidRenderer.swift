@@ -1,4 +1,5 @@
 public import CmuxHomeRender
+import CmuxNextCompat
 public import CoreGraphics
 public import Foundation
 import JavaScriptCore
@@ -26,6 +27,7 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
     public static let maxSource = 50_000
 
     private let script: URL
+    private let readData: @Sendable (URL) -> Data?
     private let resolver = SVGCustomPropertyResolver()
     private let flattener = SVGTextFlattener()
     private let rasterizer = SVGRasterizer()
@@ -59,15 +61,19 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
     }
 
     /// - Parameter script: the Ondine script (`ondine.min.js`, which sets `globalThis.ondine`).
-    public init(script: URL) {
+    public init(script: URL, readData: (@Sendable (URL) -> Data?)? = nil) {
         self.script = script
+        self.readData = readData ?? { try? Data(blockingContentsOf: $0) }
     }
 
     /// The renderer over the app bundle's `markdown-viewer/ondine.min.js`, or nil when the bundle has none.
-    public static func bundled(appResources: URL? = Bundle.main.resourceURL) -> OndineMermaidRenderer? {
+    public static func bundled(appResources: URL? = Bundle.main.resourceURL,
+                               exists: ((URL) -> Bool)? = nil,
+                               readData: (@Sendable (URL) -> Data?)? = nil) -> OndineMermaidRenderer? {
+        let checkExists = exists ?? { FileManager.checked.fileExists(atPath: $0.path) }
         guard let script = appResources?.appending(path: "markdown-viewer/ondine.min.js"),
-              FileManager.default.fileExists(atPath: script.path) else { return nil }
-        return OndineMermaidRenderer(script: script)
+              checkExists(script) else { return nil }
+        return OndineMermaidRenderer(script: script, readData: readData)
     }
 
     /// Loads the script and compiles Ondine's WebAssembly now, so the first diagram does not wait for it.
@@ -108,7 +114,7 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
         let key = RenderKey(source: source, maxWidth: maxWidth)
         return state.withLockUnchecked { state in
             if let hit = state.renders[key] { return hit }
-            let result = Self.run(&state, script: script, source: source, maxWidth: maxWidth)
+            let result = Self.run(&state, script: script, readData: readData, source: source, maxWidth: maxWidth)
             if state.renders.count >= 256 { state.renders.removeAll(keepingCapacity: true) }
             state.renders[key] = .some(result)
             return result
@@ -116,9 +122,9 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
     }
 
     /// One Ondine render inside the lock; loads the context first.
-    private static func run(_ state: inout State, script: URL, source: String, maxWidth: CGFloat) -> Rendered? {
+    private static func run(_ state: inout State, script: URL, readData: @Sendable (URL) -> Data?, source: String, maxWidth: CGFloat) -> Rendered? {
         if state.render == nil, !state.loadFailed {
-            state.render = load(script)
+            state.render = load(script, readData: readData)
             state.context = state.render?.context
             state.loadFailed = state.render == nil
         }
@@ -132,8 +138,9 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
     }
 
     /// A context with the shims, Ondine and the render function; nil when the script fails.
-    private static func load(_ script: URL) -> JSValue? {
-        guard let code = try? String(contentsOf: script, encoding: .utf8), let context = JSContext() else { return nil }
+    private static func load(_ script: URL, readData: @Sendable (URL) -> Data?) -> JSValue? {
+        guard let bytes = readData(script), let code = String(data: bytes, encoding: .utf8),
+              let context = JSContext() else { return nil }
         context.evaluateScript(ondineHostShims)
         context.evaluateScript(code, withSourceURL: script)
         let render = context.evaluateScript("""

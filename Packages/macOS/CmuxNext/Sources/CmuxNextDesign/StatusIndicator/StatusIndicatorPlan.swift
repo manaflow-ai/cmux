@@ -84,7 +84,7 @@ public nonisolated struct StatusIndicatorPlan: Hashable, Sendable {
     /// of the circle at the indicator's thickness, no track), turning smoothly once per spinner period
     /// on the shared clock, as at e2e596e4b69a~1 (Lawrence msg 19638: "we need it to be reverted back
     /// to original state"). #29903's spokes, #31455's sweep and #32730's heavier ring are taken back;
-    /// changing it needs Lawrence's ask. The spokes stay only as the explicit "macOS Spinner" style.
+    /// changing it is a design proposal (design-propose) in its own PR. The spokes stay only as the explicit "macOS Spinner" style.
     public static let workingGlyph: Glyph = .arc
 
     /// Agent work's spinner (the agent working-state mark), turning on the shared clock so every

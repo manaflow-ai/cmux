@@ -97,12 +97,31 @@ def logged(sock_path, word: str, since_ms: float | None = None) -> bool | None:
     return any(f"{MARK} {word}" in str(e.get("sample", "")) for e in found.get("entries") or [])
 
 
-def on_screen(ocr: Path | None, shot: Path, word: str) -> bool | None:
-    """Whether the banner reads on screen; None when there is no reader or no screenshot."""
+def capture_refusal(environ=None) -> str | None:
+    """Why this run takes no screenshot, or None when it may. `screencapture` run from this job is charged to the
+    runner's launcher (bash, or the fleet's devtools-responsible), so on a screen nobody watches macOS asks for
+    Screen Recording and leaves the alert up over every later capture on that Mac (two CI Macs, 2026-12-16, this
+    loop under live-apply-agent-loop.yml). The
+    banner read is evidence only, so a CI or fleet run (CI, GITHUB_ACTIONS or CMUX_CI_JOB_ID set) never shoots, with or
+    without the MDM bypass key; a person's run sets CMUX_CAPTURE_ATTENDED=1 or has none of them."""
+    env = os.environ if environ is None else environ
+    if (env.get("CMUX_CAPTURE_ATTENDED") or "").strip() == "1":
+        return None
+    for name in ("CMUX_CI_JOB_ID", "GITHUB_ACTIONS", "CI"):
+        if (env.get(name) or "").strip() not in ("", "0", "false"):
+            return f"{name} is set: nobody answers a Screen Recording alert on this Mac"
+    return smoke.screenshot_refusal()
+
+
+def on_screen(ocr: Path | None, shot: Path, word: str, refusal=capture_refusal) -> bool | None:
+    """Whether the banner reads on screen; None when there is no reader or no screenshot (never shot when refused)."""
     if ocr is None or not ocr.exists():
         return None
+    if refusal():
+        return None
     try:
-        if subprocess.run(["screencapture", "-x", str(shot)], capture_output=True, timeout=20).returncode != 0:
+        if subprocess.run(["screencapture", "-x", str(shot)],  # screencapture-ok: gated by capture_refusal, a watched screen only
+                           capture_output=True, timeout=20).returncode != 0:
             return None
         text = subprocess.run([str(ocr), str(shot)], capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
@@ -229,8 +248,19 @@ class Loop:
         if not self.step("base-overlay", self.base_overlay["exit"] == 0, **self.base_overlay):
             return self.result["failures"]
         opened = rpc(self.sock, "settings.open", {}, timeout=30)
-        time.sleep(3)  # harness: the Settings page loads
-        self.step("settings", isinstance(opened, dict) and "error" not in opened, reply=opened)
+        # Until the Settings page has painted (debug.page), at most 30 s. A build that does not answer
+        # debug.page is not waited on: the apply's probe below waits on the page's own log line.
+        painted, deadline = None, time.monotonic() + 30
+        while time.monotonic() < deadline:
+            page = rpc(self.sock, "debug.page", {"page": "cmux.settings"}, timeout=10)
+            if isinstance(page, dict) and "method" in str(page.get("error") or "").lower():
+                break  # no debug.page on this build; a page not made yet is another error, waited out
+            page = page if isinstance(page, dict) else {}
+            painted = bool(page.get("painted"))
+            if painted:
+                break
+            time.sleep(0.2)
+        self.step("settings", isinstance(opened, dict) and "error" not in opened, reply=opened, painted=painted)
 
         first, never = nonce(), nonce()
         self.step("base", logged(self.sock, first) is False, word=first)

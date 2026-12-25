@@ -94,6 +94,30 @@ struct BookmarksBarNativeTests {
         #expect(host.openedFrom == ["tab-1", "tab-1"])
     }
 
+    /// Out of #80302's scope (Leo's ask names Back/Forward, their menus, chat links and the Bookmarks and History
+    /// pages): a middle click or Cmd-click on a bar folder does as on base, showing its menu and opening nothing.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aMiddleOrCommandClickOnABarFolderOpensNothing(middle: Bool) throws {
+        let folder = BookmarkNode.folder("Work", in: BookmarkRoot.bar.rawValue)
+        let first = try Self.link("Docs", in: folder.id), second = try Self.link("Board", in: folder.id)
+        let host = try Self.host([folder, first, second])
+        let (bar, window) = Self.bar(host, width: 800)
+        defer { window.close() }
+        let item = try #require(bar.subviews.lazy.compactMap { $0 as? BookmarkBarItemView }.first { $0.node.id == folder.id })
+        let event = try #require(NSEvent.mouseEvent(with: middle ? .otherMouseUp : .leftMouseUp, location: .zero,
+                                                    modifierFlags: middle ? [] : .command, timestamp: 0, windowNumber: window.windowNumber,
+                                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        // The window is never shown, yet on some Macs it has a screen, and there the bar shows its menu. A real one
+        // tracks until someone dismisses it: it held this process until the stall rule ended it (2026-12-24).
+        var shown: [[String]] = []
+        bar.popUpMenu = { menu, _, _ in shown.append(menu.items.map(\.title)) }
+        item.onClick?(item, event)
+        #expect(host.opened.isEmpty)
+        let onScreen = window.screen != nil
+        #expect(shown == (onScreen ? [["Docs", "Board", "", BookmarkStrings.openAll(2)]] : []),
+                "the folder's own menu, when the window has a screen (\(onScreen))")
+    }
+
     @Test func aMoveAndADropOnTheBarAreTheAppsWrite() throws {
         let one = try Self.link("One")
         let host = try Self.host([one, try Self.link("Two")])
@@ -129,6 +153,20 @@ struct BookmarksBarNativeTests {
         _ = source.bookmarkChildren(of: BookmarkRoot.bar.rawValue)
         _ = source.favicon(for: one)
         #expect(!source.awaitedIconsLanded)
+    }
+
+    @Test func bookmarkBarItemKeepsItsVisibleRectTrackingAreaAcrossUpdates() throws {
+        let item = BookmarkBarItemView(node: try Self.link("Docs"), image: nil)
+        item.frame = NSRect(x: 0, y: 0, width: 96, height: 22)
+        item.updateTrackingAreas()
+        let area = try #require(item.trackingAreas.first { $0.owner === item })
+        #expect(area.options == [.mouseEnteredAndExited, .activeAlways, .inVisibleRect])
+        for step in 1...5 {
+            item.frame = NSRect(x: 0, y: 0, width: 96 + CGFloat(step * 4), height: 22)
+            item.updateTrackingAreas()
+        }
+        let after = item.trackingAreas.filter { $0.owner === item }
+        #expect(after.count == 1 && after.first === area)
     }
 }
 

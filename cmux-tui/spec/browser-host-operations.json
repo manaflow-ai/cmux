@@ -10,7 +10,7 @@
       "params": {
         "fields": {
           "session": {"required": false, "type": {"kind": "primitive", "name": "string", "min_length": 1, "max_length": 64}, "description": "Session name: letters, digits, _, . or -. Default \"default\". Opening an existing session attaches to it."},
-          "engine": {"required": false, "type": {"kind": "enum", "values": ["auto", "headless", "cef", "webkit"]}, "description": "Browser engine. auto picks the default for this machine."}
+          "engine": {"required": false, "type": {"kind": "enum", "values": ["auto", "headless", "cef", "webkit"]}, "description": "Browser engine. auto is the cmux app's tabs (cef) for a named session while the app is connected, else headless."}
         }
       },
       "description": "Open a browser REPL session, or attach to it when it exists."

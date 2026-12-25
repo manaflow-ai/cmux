@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Session Info is never called Inspector in its code (Leo, 2026-10-31: "WHY THE FUCK IS IT STILL
+"""Session Info is never called Inspector in its code (Leo, 2026-10-31: "Why is it still
 CALLED INSPECTOR IN THE CODE STOP CALLING IT THAT").
 
 The agent pane's right-hand panel is Session Info. webviews/test/session-info-name.test.ts keeps
@@ -130,9 +130,33 @@ def hits(path: str, text: str):
 
 def files(root: str):
     tree = os.path.join(root, TREE)
-    for base, _, names in os.walk(tree):
-        for name in sorted(names):
-            yield os.path.relpath(os.path.join(base, name), root)
+    if os.path.isdir(tree):
+        tree_clean = TREE.strip(os.sep)
+        init_prefix = "" if not tree_clean or tree_clean == "." else f"{tree_clean}{os.sep}"
+        stack = [(tree, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            subdirs = []
+            fnames = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                subdirs.append((entry.path, f"{rel_prefix}{name}{os.sep}"))
+                            else:
+                                fnames.append(name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            if fnames:
+                fnames.sort()
+                for name in fnames:
+                    yield f"{rel_prefix}{name}"
+            for item in reversed(subdirs):
+                stack.append(item)
     tests = os.path.join(root, TESTS)
     if os.path.isdir(tests):
         for name in sorted(os.listdir(tests)):

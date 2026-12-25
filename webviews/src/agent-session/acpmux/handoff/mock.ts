@@ -118,7 +118,7 @@ export class MockHandoffs {
     if (
       params.revision !== record.revision &&
       (text !== record.capsule.text ||
-        JSON.stringify(refs) !== JSON.stringify(record.capsule.memoryRefs) ||
+        !sameMemoryRefs(refs, record.capsule.memoryRefs) ||
         checkpoint?.ref !== record.capsule.checkpoint?.ref)
     )
       this.fail("stale_revision", record);
@@ -138,4 +138,13 @@ export class MockHandoffs {
     record.turnId = `mock-turn-${promptId}`;
     return receipt("started");
   }
+}
+
+function sameMemoryRefs(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }

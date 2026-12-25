@@ -47,7 +47,7 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
             }
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
-            guard let tab = (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let tab = (tree.workspaces + tree.homeWorkspaces).tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return tab
@@ -96,7 +96,7 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
     public func closePane(_ pane: Int, in workspace: Workspace) async throws {
         let client = try self.client(for: pane, in: workspace)
         let tabs = (sync.tree?.tabPlaces ?? [:]).filter { $0.value.pane == pane }.map(\.key)
-        let terminals = sync.tree?.terminalsEndedByClosing(tabs) ?? []
+        let terminals = await terminalsEnded(byClosing: tabs, on: client)
         do {
             try WorkspaceSync.check(await client.request("close-pane", params: ["pane": pane]))
             await end(terminals, on: client)
@@ -277,8 +277,8 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
     /// new workspace (`move-tab-to-new-workspace`, named as the Mac names one).
     public func forkAgentChat(_ tab: WorkspaceTab, to destination: ChatForkDestination, in workspace: Workspace) async throws -> WorkspaceTab {
         let copy = try await forkAgentChat(tab, in: workspace)
-        guard let home = sync.tree?.workspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } })
-            ?? sync.tree?.homeWorkspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } }) else { return copy }
+        guard let home = sync.tree?.workspaces.first(where: { ws in ws.tabStubs.contains { $0.id == copy.id } })
+            ?? sync.tree?.homeWorkspaces.first(where: { ws in ws.tabStubs.contains { $0.id == copy.id } }) else { return copy }
         if let edge = destination.splitEdge {
             try await moveTab(copy, toNewSplit: edge, in: home)
         } else if destination == .column {
@@ -287,6 +287,6 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
         } else if destination == .workspace {
             _ = try await moveTab(copy, from: home, toWorkspace: nil)
         }
-        return sync.tree.flatMap { tree in (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first { $0.id == copy.id } } ?? copy
+        return sync.tree.flatMap { tree in (tree.workspaces + tree.homeWorkspaces).tab(id: copy.id) } ?? copy
     }
 }

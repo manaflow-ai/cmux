@@ -4,15 +4,13 @@
 //! with the same prefix waits until that response begins, then reads the
 //! entry instead of writing it again. A node with another prefix never waits.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 
 use common::*;
 use optchat_chief::acpmux::Family;
-use optchat_chief::compactor::{
-    AcpmuxCompactor, COMPACTOR_SESSIONS, CompactorSpec, Slots, compactor_spec,
-};
+use optchat_chief::compactor::{AcpmuxCompactor, CompactorSpec, compactor_spec};
 use optchat_chief::prompt::CacheTtl;
 use serde_json::json;
 
@@ -68,7 +66,7 @@ fn compactor(dir: &std::path::Path, agents: &std::sync::Arc<FakeAgents>) -> Acpm
         work: dir.join("work"),
         ..compactor_spec(&paths, &home, "claude-sr", Family::Claude, None)
     };
-    AcpmuxCompactor::new(agents.clone(), spec, Slots::new(COMPACTOR_SESSIONS))
+    AcpmuxCompactor::new(agents.clone(), spec, slots())
 }
 
 #[test]

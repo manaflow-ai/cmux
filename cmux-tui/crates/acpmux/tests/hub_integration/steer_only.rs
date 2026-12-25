@@ -192,6 +192,21 @@ async fn queue_ops_send_now_puts_next_and_never_stops_a_turn_its_agent_cannot_st
     assert_eq!(echoes_until(&mut c, "echo: a").await, ["echo: b", "echo: a"]);
 }
 
+/// The person's Steer on a queue row (`steer`) reaches the model now: to an agent that cannot
+/// steer, the turn stops and the prompt runs next. As `send_now` it only went next and ran once
+/// the turn ended (Antigravity, Lucas 2026-11-28).
+#[tokio::test]
+async fn queue_ops_steer_stops_a_turn_its_agent_cannot_steer() {
+    let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = busy_with_queue(&mut c, &[("p-a", "a"), ("p-b", "b")]).await;
+    let sent = c
+        .request("_acpmux/queue_edit", json!({"sessionId": id, "promptId": "p-b", "op": "steer"}))
+        .await
+        .unwrap();
+    assert_eq!(sent["sent"], "interrupt", "{sent}");
+    assert_eq!(echoes_until(&mut c, "echo: a").await, ["echo: b", "echo: a"]);
+}
+
 #[tokio::test]
 async fn queue_ops_steer_with_interrupt_stops_a_turn_its_agent_cannot_steer() {
     let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
@@ -242,11 +257,9 @@ async fn queue_ops_send_now_steers_into_a_turn_its_agent_can_steer() {
         c.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await.unwrap();
     assert_eq!(attached["session"]["steering"], true, "{attached}");
 
+    // `steer` stops only a turn its agent cannot steer: this one takes the steer.
     let sent = c
-        .request(
-            "_acpmux/queue_edit",
-            json!({"sessionId": id, "promptId": "p-a", "op": "send_now"}),
-        )
+        .request("_acpmux/queue_edit", json!({"sessionId": id, "promptId": "p-a", "op": "steer"}))
         .await
         .unwrap();
     assert_eq!(sent["sent"], "steer", "{sent}");
@@ -332,4 +345,34 @@ async fn queue_ops_a_failed_turn_holds_the_queue_until_its_retry_or_resume() {
     let attached =
         c.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await.unwrap();
     assert_eq!(attached["session"]["queuePaused"], false, "{attached}");
+}
+
+#[tokio::test]
+async fn a_targeted_steer_cannot_reach_the_wrong_running_prompt() {
+    let env = BTreeMap::from([("FAKE_CODEX_STEER".to_owned(), "1".to_owned())]);
+    let (_hub, mut c) = setup_env(PermissionPolicy::ApproveAll, env).await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd":cwd(),"mcpServers":[]})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap();
+    let _turn=c.send(method::SESSION_PROMPT,json!({"sessionId":id,"prompt":[{"type":"text","text":"work"}],"_meta":{"acpmux":{"promptId":"open"}}})).await;
+    c.wait_for(method::SESSION_UPDATE, |p| {
+        p["update"]["content"]["text"].as_str().is_some_and(|t| t.starts_with("turn: "))
+    })
+    .await;
+    let targeted = |p: &str| {
+        let mut m = steer(id, "more");
+        m["_meta"]["acpmux"]["ifRunningPromptId"] = json!(p);
+        m
+    };
+    let stale = c.request(method::SESSION_PROMPT, targeted("earlier")).await.unwrap_err();
+    assert!(stale.contains("steer.unavailable"), "{stale}");
+    let mut invalid = targeted("open");
+    invalid["_meta"]["acpmux"]["steerOnly"] = json!(false);
+    assert!(c.request(method::SESSION_PROMPT, invalid).await.is_err());
+    let mut approval = targeted("open");
+    approval["_meta"]["acpmux"]["author"] =
+        json!({"id":"guest:abc","name":"Guest","approval":"owner"});
+    let held = c.request(method::SESSION_PROMPT, approval).await;
+    assert!(held.is_err(), "{held:?}");
+    let result = c.request(method::SESSION_PROMPT, targeted("open")).await.unwrap();
+    assert_eq!(result["stopReason"], "end_turn");
 }

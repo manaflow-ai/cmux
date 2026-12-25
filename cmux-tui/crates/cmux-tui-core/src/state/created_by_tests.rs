@@ -201,3 +201,124 @@ fn created_by_needs_a_known_kind() {
     assert_eq!(super::tests::error_code(refused), "validation.invalid");
     mux.shutdown();
 }
+
+/// `created-by-detail-v1` (Leo, 2026-11-19: "acpmux should expose these a lot better"): an agent's
+/// workspace, space and tab keep its session's name, host and purpose, shown with each, kept across
+/// a restart; a person's create shows nothing new.
+#[test]
+fn an_agent_names_its_session_host_and_purpose_on_what_it_makes() {
+    let session = Session::new("created-by-detail");
+    let mux = session.open();
+    let by = json!({"kind": "agent", "session": "s-7", "session_name": "desktop-helper",
+                    "host": "studio-mac", "purpose": "Demo project for the weather widget"});
+    let made = created(&mux, "tiny weather", by.clone());
+    let mine = empty_workspace(&mux, "mine");
+    let room = mutate(&mux, "room.create", json!({"name": "Space 2", "created_by": by}), "room-2")
+        ["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let tab = mutate(
+        &mux,
+        "tab.create_terminal",
+        json!({"workspace": mine, "created_by": {"kind": "agent", "session": "s-7",
+               "purpose": "flow check"}}),
+        "tab-agent",
+    )["tab_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let check = |mux: &Arc<Mux>| {
+        assert_eq!(workspace(mux, &made)["extra"]["created_by"], by);
+        assert!(workspace(mux, &mine)["extra"].get("created_by").is_none(), "a person's create");
+        let rooms = read(mux, "room.list", json!({}));
+        let shown = rooms.as_array().unwrap().iter().find(|r| r["id"] == room).unwrap();
+        assert_eq!(shown["created_by"]["session_name"], "desktop-helper");
+        assert!(
+            rooms
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["id"] != room)
+                .all(|r| r.get("created_by").is_none()),
+            "the default space names no creator"
+        );
+        let tabs = read(mux, "tab.list", json!({}));
+        let tabs = tabs.as_array().unwrap();
+        let shown = tabs.iter().find(|t| t["id"] == tab).unwrap();
+        assert_eq!(
+            shown["extra"]["created_by"],
+            json!({"kind": "agent", "session": "s-7", "purpose": "flow check"})
+        );
+        assert!(
+            tabs.iter().filter(|t| t["id"] != tab).all(|t| t["extra"].get("created_by").is_none())
+        );
+        let scoped = read(mux, "tab.list", json!({"workspace": mine}));
+        let scoped = scoped.as_array().unwrap().iter().find(|t| t["id"] == tab).unwrap().clone();
+        assert_eq!(scoped["extra"]["created_by"]["purpose"], "flow check");
+    };
+    check(&mux);
+    mux.shutdown();
+    drop(mux);
+    let mux = session.open();
+    check(&mux);
+    mutate(&mux, "room.delete", json!({"room": room}), "room-2-delete");
+    mux.shutdown();
+}
+
+#[test]
+fn a_chief_spawn_creates_in_the_background_even_inside_a_group() {
+    use crate::workspace_registry::WorkspaceMutation;
+    for placement in [NewWorkspacePlacement::Top, NewWorkspacePlacement::AfterCurrent] {
+        let _placement = placement.set_for_test();
+        let session = Session::new("background-chief");
+        let mux = session.open();
+        let person = empty_workspace(&mux, "person");
+        let group = mutate(&mux, "workspace_group.create", json!({"name":"Private"}), "group");
+        mutate(
+            &mux,
+            "workspace.place",
+            json!({"workspace": person, "group": group["id"]}),
+            "place",
+        );
+        focus(&mux, &person);
+
+        let operation = WorkspaceMutation::daemon_local("optchat-chief");
+        let create = || {
+            mux.create_empty_workspace_with_mutation(
+                Some("subagent".into()),
+                None,
+                None,
+                None,
+                &operation,
+                false,
+            )
+            .unwrap()
+        };
+        let first = create();
+        let rows = read(&mux, "workspace.list", json!({}));
+        let id =
+            rows.as_array().unwrap().iter().find(|row| row["name"] == "subagent").unwrap()["id"]
+                .as_str()
+                .unwrap();
+        assert_eq!(workspace(&mux, &person)["focused"], true);
+        let order = read(&mux, "workspace.placement.list", json!({}));
+        let row = order
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["workspace"]["workspace_id"] == id)
+            .unwrap();
+        assert!(row["group_id"].is_null(), "inherited a private group: {row}");
+        assert_eq!(workspace(&mux, id)["extra"]["created_by"]["kind"], "agent");
+        let replay = create();
+        assert!(replay.replayed);
+        assert_eq!(replay.workspace, first.workspace);
+        assert_eq!(workspace(&mux, &person)["focused"], true);
+
+        // A normal raw create is still the person's foreground action.
+        mux.create_empty_workspace(Some("mine".into()), None, None).unwrap();
+        assert_eq!(workspace(&mux, &person)["focused"], false);
+        mux.shutdown();
+    }
+}

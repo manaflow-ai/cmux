@@ -159,6 +159,47 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(!model.followsUserIntent, "a change long after the user's request still counted as theirs")
     }
 
+    @Test func aStructuralSidebarIntentMarksTheFollowingChangeAsUserRequested() {
+        let model = SidebarModel(sections: Self.sections([1]))
+        model.onIntent = { _ in }
+
+        #expect(!model.followsUserIntent)
+        model.send(.newWorkspace(machine: nil, group: nil))
+        #expect(model.followsUserIntent, "a direct sidebar control did not mark its daemon reply as user-requested")
+    }
+
+    @Test func reopeningAnEmptyGroupDoesNotMarkAFollowingChangeAsUserRequested() {
+        let model = SidebarModel(sections: Self.sections([1]))
+        model.onIntent = { _ in }
+
+        model.send(.openGroup(GroupID("empty")))
+
+        #expect(!model.followsUserIntent, "a no-op open-group intent widened the user-intent window")
+    }
+
+    @Test(.enabled("needs an awake display and animations on, or every change snaps anyway") {
+        await SidebarInsertWhileDisplayAsleepTests.animatesHere()
+    })
+    func aWorkspaceSelectionDoesNotAnimateAFollowingBackgroundReorder() throws {
+        let start = Self.sections([1, 2, 3, 4])
+        let model = SidebarModel(sections: start)
+        let (sidebar, window) = Self.sidebar(model, onScreen: true)
+        defer { window.close() }
+        try #require(window.screen != nil)
+        sidebar.list.pointerIsOverList = { _ in false }
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+
+        let selected = try #require(start[0].workspaces.first?.id)
+        model.click(selected)
+        #expect(!model.followsUserIntent, "workspace selection was incorrectly treated as a structural sidebar request")
+
+        model.sections = Self.reordered(start, [3, 0, 1, 2])
+        sidebar.renderNow()
+        #expect(Self.drawnOrder(sidebar.list) == model.sections[0].workspaces.map(\.id), "the background reorder did not render")
+        #expect(Self.rowMotion(in: sidebar.list).isEmpty, "a background reorder animated after a workspace selection")
+    }
+
     @Test func aWorkspaceAddedAboveTheViewportKeepsTheShownRowsStill() throws {
         let all = Array(1...40)
         let start = Self.sections(all)

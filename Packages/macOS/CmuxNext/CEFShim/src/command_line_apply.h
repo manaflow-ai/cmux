@@ -34,7 +34,7 @@ inline std::vector<std::string> ApplySwitches(CefRefPtr<CefCommandLine> command_
     for (const Switch& p : planned) kept = kept || p.name == s.name;
     removes = removes || !kept;
   }
-  if (removes) {
+  if (removes || !dropped.empty()) {
     CefCommandLine::ArgumentList arguments;
     command_line->GetArguments(arguments);
     command_line->Reset();
@@ -59,6 +59,44 @@ inline std::vector<std::string> ApplySwitches(CefRefPtr<CefCommandLine> command_
     }
   }
   return dropped;
+}
+
+// Restores Chromium's default `RunTasksByBatches` (8 ms task batching on macOS)
+// for child processes (GPU/VizCompositorThread, Renderer, Utility).
+//
+// CEF's external-message-pump patch disables `RunTasksByBatches` on the browser
+// process command line so the browser UI thread respects `--cmux-pump-time-slice-us`
+// (2 ms), and Chromium copies `--disable-features` verbatim to every child
+// process. Child processes run Chromium's native message pumps (never
+// `MessagePumpExternal`), so inheriting `RunTasksByBatches` disabled forces
+// VizCompositorThread and Renderer threads to bounce through CFRunLoop after
+// every single task instead of batching, hurting 120 Hz scroll frame pacing.
+inline bool RestoreChildProcessTaskBatching(CefRefPtr<CefCommandLine> command_line) {
+  if (!command_line || !command_line->HasSwitch("disable-features")) return false;
+  std::string current = command_line->GetSwitchValue("disable-features").ToString();
+  bool removed = false;
+  std::string filtered = WithoutFeature(current, "RunTasksByBatches", &removed);
+  if (!removed) return false;
+
+  CefCommandLine::SwitchMap present;
+  command_line->GetSwitches(present);
+  CefCommandLine::ArgumentList arguments;
+  command_line->GetArguments(arguments);
+  command_line->Reset();
+  for (const auto& [name, value] : present) {
+    std::string key = name.ToString();
+    if (NormalizeSwitchName(key) == "disable-features") {
+      if (!filtered.empty()) command_line->AppendSwitchWithValue("disable-features", filtered);
+      continue;
+    }
+    if (value.empty()) {
+      command_line->AppendSwitch(key);
+    } else {
+      command_line->AppendSwitchWithValue(key, value);
+    }
+  }
+  for (const CefString& argument : arguments) command_line->AppendArgument(argument);
+  return true;
 }
 
 }  // namespace cmux_shim

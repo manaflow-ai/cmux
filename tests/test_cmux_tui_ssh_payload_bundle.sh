@@ -94,6 +94,9 @@ make_app "$APP"
 DIR="$APP/Contents/Resources/bin/cmux-tui-ssh"
 linux_before="$(sha "$DIR/cmux-tui-x86_64-unknown-linux-musl")"
 [[ -x "$ROOT/scripts/sign-cmux-tui-ssh-payloads.sh" ]] || fail "scripts/sign-cmux-tui-ssh-payloads.sh is missing"
+# codesign-retry.sh points --timestamp at a loopback relay when the Mac it runs on has one; ask Apple directly, so the
+# arguments do not depend on the host.
+export CMUX_CODESIGN_TIMESTAMP_URL=none
 CODESIGN_LOG="$TMP_DIR/codesign.log" CMUX_CODESIGN_TOOL="$TOOLS/codesign" CMUX_FILE_TOOL="$TOOLS/file" \
   "$ROOT/scripts/sign-cmux-tui-ssh-payloads.sh" "$APP" "$ROOT/cmux-helper.entitlements" "Developer ID Application: Test" >/dev/null
 signed="$(grep -o 'cmux-tui-[a-z0-9_-]*$' "$TMP_DIR/codesign.log" | sort | tr '\n' ' ')"

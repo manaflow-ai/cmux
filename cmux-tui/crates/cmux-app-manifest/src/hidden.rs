@@ -56,9 +56,28 @@ pub fn is_hidden(character: char, context: Context) -> bool {
     }
 }
 
+/// True only when `bytes` contains a UTF-8 lead byte that can start a hidden code point:
+/// - `0xD8`: U+061C
+/// - `0xE2`: U+200B, U+200E, U+200F, U+202A..=U+202E, U+2060..=U+2064, U+2066..=U+2069
+/// - `0xEF`: U+FEFF (ManifestString only)
+/// - `0xF3`: U+E0000..=U+E007F, U+E0100..=U+E01EF
+///
+/// In valid UTF-8, continuation bytes are `0x80..=0xBF`, so these lead bytes cannot be missed.
+#[inline]
+fn may_contain_hidden(bytes: &[u8], context: Context) -> bool {
+    let check_bom = context == Context::ManifestString;
+    bytes.iter().any(|&b| matches!(b, 0xD8 | 0xE2 | 0xF3) || (check_bom && b == 0xEF))
+}
+
 /// The first hidden character in `text`, if any.
 pub fn first_hidden(text: &str, context: Context) -> Option<Hidden> {
+    if text.is_ascii() || !may_contain_hidden(text.as_bytes(), context) {
+        return None;
+    }
     for (index, line) in text.split('\n').enumerate() {
+        if line.is_ascii() || !may_contain_hidden(line.as_bytes(), context) {
+            continue;
+        }
         for (column, character) in line.chars().enumerate() {
             if is_hidden(character, context) {
                 return Some(Hidden {
@@ -80,50 +99,80 @@ fn describe(code_point: &str) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PathSeg<'a> {
+    Key(&'a str),
+    Index(usize),
+}
+
+fn format_pointer(path: &[PathSeg<'_>]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(path.len().saturating_mul(12));
+    for seg in path {
+        out.push('/');
+        match seg {
+            PathSeg::Key(key) => out.push_str(&escape(key)),
+            PathSeg::Index(index) => {
+                let _ = write!(out, "{index}");
+            }
+        }
+    }
+    out
+}
+
 /// Every manifest string (keys too) that carries a hidden character, one
 /// issue per string, addressed by its JSON pointer. The value is never
 /// quoted.
 pub(crate) fn manifest_issues(manifest: &Value) -> Vec<Issue> {
     let mut out = Vec::new();
-    walk(manifest, String::new(), &mut out);
+    let mut path = Vec::with_capacity(8);
+    walk(manifest, &mut path, &mut out);
     out
 }
 
-fn walk(value: &Value, at: String, out: &mut Vec<Issue>) {
+fn walk<'a>(value: &'a Value, path: &mut Vec<PathSeg<'a>>, out: &mut Vec<Issue>) {
     match value {
-        Value::String(text) => push(text, &at, out),
+        Value::String(text) => push(text, path, out),
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                walk(item, format!("{at}/{index}"), out);
+                path.push(PathSeg::Index(index));
+                walk(item, path, out);
+                path.pop();
             }
         }
         Value::Object(map) => {
             for (key, item) in map {
                 // A key is reported at its object: the pointer would carry
                 // the hidden character itself.
-                if first_hidden(key, Context::ManifestString).is_some() {
-                    push(key, &at, out);
+                if let Some(hidden) = first_hidden(key, Context::ManifestString) {
+                    push_hidden(hidden, path, out);
                     continue;
                 }
-                walk(item, format!("{at}/{}", escape(key)), out);
+                path.push(PathSeg::Key(key.as_str()));
+                walk(item, path, out);
+                path.pop();
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 
-fn push(text: &str, at: &str, out: &mut Vec<Issue>) {
+fn push(text: &str, path: &[PathSeg<'_>], out: &mut Vec<Issue>) {
     if let Some(hidden) = first_hidden(text, Context::ManifestString) {
-        out.push(Issue::error(
-            at,
-            "text.hidden",
-            format!(
-                "has {} ({}); what you read is not what it says",
-                hidden.describe(),
-                hidden.code_point
-            ),
-        ));
+        push_hidden(hidden, path, out);
     }
+}
+
+fn push_hidden(hidden: Hidden, path: &[PathSeg<'_>], out: &mut Vec<Issue>) {
+    out.push(Issue::error(
+        format_pointer(path),
+        "text.hidden",
+        format!(
+            "has {} ({}); what you read is not what it says",
+            hidden.describe(),
+            hidden.code_point
+        ),
+    ));
 }
 
 /// The issue for a script (`at` is the manifest pointer that names it,
@@ -144,40 +193,5 @@ pub(crate) fn script_issue(at: &str, file: &str, text: &str) -> Option<Issue> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn direction_controls_and_invisible_characters_are_found_with_their_position() {
-        let found = first_hidden("let a = 1;\nlet b = \"\u{202E}x\";\n", Context::Code);
-        assert_eq!(found, Some(Hidden { line: 2, column: 10, code_point: "U+202E".into() }));
-        for character in ['\u{2066}', '\u{200F}', '\u{200B}', '\u{2062}', '\u{E0041}', '\u{E0100}']
-        {
-            assert!(is_hidden(character, Context::Code), "{character:?}");
-        }
-    }
-
-    #[test]
-    fn ordinary_text_passes() {
-        // A family emoji (ZWJ), a heart with its presentation selector,
-        // Persian with a ZWNJ, and a script that strips a byte-order mark.
-        let text = "const a = '\u{1F468}\u{200D}\u{1F4BB} \u{2764}\u{FE0F} \u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}';\ntext.replace(/^\u{FEFF}/, '');\n";
-        assert_eq!(first_hidden(text, Context::Code), None);
-        assert!(is_hidden('\u{FEFF}', Context::ManifestString));
-    }
-
-    #[test]
-    fn a_manifest_string_or_key_with_one_is_refused_by_pointer_without_its_value() {
-        let manifest = json!({
-            "name": "Clock\u{202E}",
-            "presentation": { "sidebarItem": { "title\u{200B}": "x" } },
-            "files": ["main.js", "ok"]
-        });
-        let issues = manifest_issues(&manifest);
-        let pointers: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
-        assert_eq!(pointers, ["/name", "/presentation/sidebarItem"]);
-        assert!(issues.iter().all(|issue| issue.code == "text.hidden"));
-        assert!(!issues[0].message.contains("Clock"));
-    }
-}
+#[path = "hidden_tests.rs"]
+mod tests;

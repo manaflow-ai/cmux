@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> Value {
     let command: Command = serde_json::from_value(request).unwrap();
@@ -51,6 +52,10 @@ fn a_large_launch_snapshot_is_rewritten_within_its_byte_budget() {
     let workspace = mux.with_state(|state| state.workspaces[0].id);
     // 50 KB a second: a write of this snapshot buys the next one 4 s later.
     let rate: u64 = 50_000;
+    // The byte budget runs from the writer's first write, which comes after
+    // this instant: a budget measured from here is never short of the
+    // writer's own, however long a loaded runner takes to get here.
+    let writer_started = Instant::now();
     let writer = start_launch_snapshot_writer_with(
         &mux,
         LaunchSnapshotTiming {
@@ -68,19 +73,20 @@ fn a_large_launch_snapshot_is_rewritten_within_its_byte_budget() {
 
     // A change every 50 ms for 1.5 s, as a tab that reports its state does.
     let before = writer.bytes_written();
-    let started = Instant::now();
     for index in 0..30 {
         mux.rename_workspace(workspace, format!("budget-{index}"));
         std::thread::sleep(Duration::from_millis(50));
     }
     let written = writer.bytes_written() - before;
-    // The budget of the time that passed, and one whole write of slack.
-    let budget = rate * (started.elapsed().as_secs() + 1) + size;
+    // Each write after the first waits for the bytes before it, so what the
+    // writer wrote after its first write is the budget of the time since it
+    // (at most `writer_started.elapsed()`) and one whole write of slack.
+    let elapsed = writer_started.elapsed();
+    let budget = (rate as f64 * elapsed.as_secs_f64()).ceil() as u64 + size;
     assert!(
         written <= budget,
-        "30 changes in {:?} wrote {written} bytes of a {size} byte snapshot (budget {budget} at \
-         {rate} bytes a second): one whole file per change",
-        started.elapsed()
+        "30 changes in {elapsed:?} wrote {written} bytes of a {size} byte snapshot (budget \
+         {budget} at {rate} bytes a second): one whole file per change"
     );
 
     // The last change still reaches the file once the budget allows it.

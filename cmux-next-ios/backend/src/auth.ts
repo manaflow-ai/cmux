@@ -2,6 +2,12 @@ import { createLocalJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify, type JW
 import type { Env } from "./env.ts"
 
 const STACK_API = "https://api.stack-auth.com"
+/**
+ * The two names of Stack's one hosted API. A token's `iss` names the host that served the sign-in or refresh, so
+ * cmux.com's SDK (api.hexclave.com) and the apps (api.stack-auth.com) get different issuers for one session. Both
+ * serve the same keys; Stack's own verifier accepts both.
+ */
+const STACK_ISSUER_HOSTS = [STACK_API, "https://api.hexclave.com"]
 
 /** One Stack project whose users the Worker accepts (an entry of STACK_PROJECTS). */
 export interface StackProject {
@@ -42,7 +48,9 @@ export interface Caller {
   readonly token: string
 }
 
-const issuerOf = (projectId: string) => `${STACK_API}/api/v1/projects/${projectId}`
+const issuerOf = (projectId: string, host = STACK_API) => `${host}/api/v1/projects/${projectId}`
+/** Every issuer a token of this project may name. */
+const issuersOf = (projectId: string) => STACK_ISSUER_HOSTS.map((host) => issuerOf(projectId, host))
 
 /** A project's signing keys, and a way to refetch them now (an unknown `kid`, a failed fetch). */
 export interface KeySet {
@@ -143,7 +151,7 @@ const rejectionOf = (e: unknown): Rejection => {
  * (jose's own refetch waits out a 30 s cooldown) and the token tried again.
  */
 export const verifyWithKeys = async (token: string, keys: KeySet, project: string): Promise<{ ok: true; payload: JWTPayload } | { ok: false; rejection: Rejection }> => {
-  const options = { algorithms: ["ES256"], issuer: issuerOf(project), audience: project, clockTolerance: 60 }
+  const options = { algorithms: ["ES256"], issuer: issuersOf(project), audience: project, clockTolerance: 60 }
   try {
     return { ok: true, payload: (await jwtVerify(token, keys.get, options)).payload }
   } catch (first) {
@@ -182,7 +190,7 @@ export const authenticate = async (env: Env, token: string): Promise<{ caller: C
   } catch {
     return { rejection: "malformed" }
   }
-  const project = stackProjects(env).find((p) => issuerOf(p.id) === iss)
+  const project = stackProjects(env).find((p) => typeof iss === "string" && issuersOf(p.id).includes(iss))
   if (!project) return { rejection: "unknown_project" }
   const result = await verifyWithKeys(token, stackKeys(env, project.id), project.id)
   const seen = peek(token)

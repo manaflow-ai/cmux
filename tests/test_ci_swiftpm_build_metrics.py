@@ -21,6 +21,13 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_build_metrics.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -36,6 +43,8 @@ if tool != 'swift' or sys.argv[1:] == ['--version']:
         sys.exit(8)
     print({'swift': 'Swift version 6.2', 'xcodebuild': 'Xcode 26.6', 'xcrun': '26.6'}[tool])
     sys.exit(0)
+if os.environ.get('FAKE_ARGV'):
+    pathlib.Path(os.environ['FAKE_ARGV']).write_text('\\n'.join(sys.argv[1:]))
 build = pathlib.Path('.build')
 build.mkdir(exist_ok=True)
 (build / 'build.db').write_text('built')
@@ -159,6 +168,39 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertGreaterEqual(receipt["build_step_seconds"], 0)
         self.assertIn("not redundant compiler CPU", self.summary.read_text())
 
+    def test_a_cpu_budget_caps_the_build_at_its_cores(self):
+        """2026-11-23 19:43Z, cmuxs-mac-mini-6 (14 cores): two cmux-next generated-files jobs ran `swift build
+        --build-tests` with no --jobs beside steps capped at 3 to 6, and the host held 108 swift-frontends at a 1-minute
+        load of 261 (19 per core); the fleet's steps there yielded and its worker missed its heartbeats. The runner hook
+        grants each job its cores as CMUX_CI_CPU_BUDGET (glaeda JOB_SHARE_UNCOUNTED), and swift-test-debug-info.sh
+        already passes it as --jobs; this wrapper runs the three package build jobs (swift-test, daemon-test,
+        generated-files) and must pass it too. The receipt's command and build identity stay the command as written,
+        so a capped build measures as the same build."""
+        argv = Path(self.temporary.name) / "argv"
+        result, receipt = self.run_build("generated-files", FAKE_ARGV=str(argv), CMUX_CI_CPU_BUDGET="6")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(argv.read_text().split("\n"), ["build", "--build-tests", "--jobs", "6"])
+        self.assertEqual(receipt["command"], ["swift", "build", "--build-tests"])
+        self.assertEqual(receipt["cpu_budget"], 6)
+        capped_identity = receipt["build_inputs_sha256"]
+
+        environment = {"FAKE_ARGV": str(argv)}
+        saved = os.environ.pop("CMUX_CI_CPU_BUDGET", None)
+        self.addCleanup(lambda: saved is None or os.environ.__setitem__("CMUX_CI_CPU_BUDGET", saved))
+        result, receipt = self.run_build("generated-files", **environment)
+        self.assertEqual(argv.read_text().split("\n"), ["build", "--build-tests"])
+        self.assertIsNone(receipt["cpu_budget"])
+        self.assertEqual(receipt["build_inputs_sha256"], capped_identity)
+
+        for given in (["swift", "build", "--jobs", "2"], ["swift", "build", "-j", "2"], ["swift", "build", "--jobs=2"]):
+            with self.subTest(given=given):
+                self.run_build("generated-files", command=given, CMUX_CI_CPU_BUDGET="6", **environment)
+                self.assertEqual(argv.read_text().split("\n"), given[1:])
+        for budget in ("0", "six", ""):
+            with self.subTest(budget=budget):
+                self.run_build("generated-files", CMUX_CI_CPU_BUDGET=budget, **environment)
+                self.assertEqual(argv.read_text().split("\n"), ["build", "--build-tests"])
+
     def test_failed_command_still_emits_receipt_log_and_summary(self):
         result, receipt = self.run_build("daemon-test", FAKE_EXIT="7")
         self.assertEqual(result.returncode, 7)
@@ -238,16 +280,22 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertIsNone(state["cache_hit"])
 
     def test_actual_workflow_commands_leave_failed_build_receipts_in_upload_directory(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
         (self.root / "scripts").mkdir()
         (self.root / "scripts/ci").symlink_to(SCRIPT.parent, target_is_directory=True)
+        # A runner's RUNNER_TEMP always exists; github-egress-run.sh makes its log there before the build runs.
         runner_temp = Path(self.temporary.name) / "runner"
+        runner_temp.mkdir()
         for role in ("swift-test", "daemon-test", "generated-files"):
             steps = jobs[role]["steps"]
             build = next(step for step in steps if step.get("name") == "Build package and tests")
             upload = next(step for step in steps if step.get("name") == "Upload the test build measurement and log")
+            # The job's overmac-shell.py runs the step as `/bin/bash SCRIPT` (no -e), so the step's exit is its last
+            # command's: daemon-test's folded build (CMUX_NEXT_FOLD_GENERATED) is followed by a step-summary line, so
+            # that build ends `|| exit` or its failure is lost.
             result = run_bounded(["bash", "-c", build["run"]], cwd=self.package, env=dict(
                 os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", RUNNER_TEMP=str(runner_temp), FAKE_EXIT="9",
+                CMUX_NEXT_FOLD_GENERATED="true", GITHUB_STEP_SUMMARY=str(runner_temp / "summary.md"),
             ))
             self.assertEqual(result.returncode, 9, result.stderr)
             directory = Path(upload["with"]["path"].replace("${{ runner.temp }}", str(runner_temp)))
@@ -338,6 +386,22 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertFalse(receipt["stale_link_retry"]["detected"])
         self.assertEqual(receipt["attempts"], 1)
 
+
+    def test_a_missing_symbol_of_a_declared_module_with_no_build_directory_clears_the_whole_build(self):
+        debug = self.stale_build()
+        (self.root / "Packages/Shared").mkdir(parents=True)
+        (self.root / "Packages/Shared/Package.swift").write_text('.target(name: "CmuxVisibleRowsTesting")\n')
+        output = ('Undefined symbols for architecture arm64:\n'
+                  '  "protocol descriptor for CmuxVisibleRowsTesting.VisibleRowsFixture", referenced from:\n'
+                  '      l_x in AcpmuxHarnessList.swift.o\n'
+                  'ld: symbol(s) not found for architecture arm64\n')
+        (self.package / ".build/build.db").write_text("warm")
+        result, receipt = self.run_build(**self.link_env(debug, FAKE_LINK_OUTPUT=output))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(receipt["attempts"], 2)
+        self.assertIn("build.db", receipt["stale_link_retry"]["cleared"])
+        self.assertFalse((debug / "CmuxNextSidebar.build/Sidebar.swift.o").exists())
+        self.assertFalse((debug.parent.parent / "build.db").exists())
 
     def test_a_c_symbol_referenced_from_an_object_of_the_build_is_not_a_stale_object(self):
         debug = self.stale_build()

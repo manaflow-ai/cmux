@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,10 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/check_short_timeouts.py"
-SPEC = importlib.util.spec_from_file_location("short_timeout_guard", SCRIPT)
-assert SPEC and SPEC.loader
-guard = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(guard)
+# Imported by name, never loaded by path: another test imports it, and a second module object of one file is what
+# tests/test_script_module_loads.py refuses.
+if str(SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT.parent))
+import check_short_timeouts as guard  # noqa: E402
 
 
 class ShortTimeoutGuardTests(unittest.TestCase):
@@ -36,9 +37,12 @@ class ShortTimeoutGuardTests(unittest.TestCase):
                                     {"allow": {"a.rs:rust-duration": {"count": 2, "reason": "r"}}})
             with mock.patch.dict(os.environ, {guard.GUARD_CHECK_RESULTS_ENV: str(results)}):
                 guard.report_guard_checks(errors)
-            self.assertEqual(results.read_text().splitlines(), [
+            # The fix hint after the `;` is reworded by the cmux-infra overlay of this script: compare the finding.
+            lines = [line.split("; ")[0] + ("; a new short timeout was added" if "hits," in line else "")
+                     for line in results.read_text().splitlines()]
+            self.assertEqual(lines, [
                 "0\ta.rs:rust-duration: 3 hits, allowlist says 2; a new short timeout was added",
-                "0\tb.rs:rust-duration: 1 new short timeout(s); add a reason or remove the timeout",
+                "0\tb.rs:rust-duration: 1 new short timeout(s)",
             ])
         with mock.patch.dict(os.environ, {guard.GUARD_CHECK_RESULTS_ENV: ""}):
             guard.report_guard_checks(errors)  # no results file: nothing to write, no error
@@ -83,11 +87,26 @@ class ShortTimeoutGuardTests(unittest.TestCase):
             "const POLL: Duration = Duration::from_secs(3);\n"
             "const RETRY_STOP_BUDGET: Duration = Duration::from_secs(1);\n"
             "const ANSWER_WAIT: Duration = Duration::from_secs(2);\n"
+            "const NOT_STARTED_PAUSE: Duration = Duration::from_millis(500);\n"
+            "const WAIT_EVERY: Duration = Duration::from_secs(2);\n"
+            "const PAUSE_TIMEOUT: Duration = Duration::from_secs(2);\n"
         )
         self.assertEqual(
             [hit["line"] for hit in guard.scan_source(rust, "cmux-tui/crates/acpmux/src/hub/start.rs")],
-            [5, 6],
+            [5, 6, 9],
         )
+
+    def test_a_rust_file_in_a_tests_folder_is_test_code(self) -> None:
+        # `#[cfg(test)] mod outbound_queue_tests;` keeps its cases in a folder of files (#44571's flood_bulk.rs).
+        rust = "const READ_BUDGET: Duration = Duration::from_millis(200);\n"
+        for rel in (
+            "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/flood_bulk.rs",
+            "cmux-tui/crates/cmux-tui/src/cli/mcp/tests/keys.rs",
+            "cmux-tui/crates/acpmux/src/hub/start_tests.rs",
+        ):
+            self.assertEqual(guard.scan_source(rust, rel), [], rel)
+        self.assertEqual(len(guard.scan_source(rust, "cmux-tui/crates/acpmux/src/server/outbound_queue.rs")), 1)
+        self.assertEqual(len(guard.scan_source(rust, "cmux-tui/crates/acpmux/src/contests/x.rs")), 1)
 
     def test_other_language_patterns_and_test_module_exclusion(self) -> None:
         swift = "request.timeoutInterval = 2\nsetsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &value)\n"

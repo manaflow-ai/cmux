@@ -140,20 +140,74 @@
   }
   // Runs `fn` with the label index, Playwright's aria caches and a computed
   // style cache. Only for synchronous reads: the DOM must not change inside.
+  const nativeGetComputedStyle = typeof global.getComputedStyle === "function" ? global.getComputedStyle.bind(global) : null;
   let styleCache = null;
+  let beforeStyleCache = null;
+  let afterStyleCache = null;
+  let beforeContentCache = null;
+  let afterContentCache = null;
+  let rectCache = null;
+  function cachedComputedStyle(el, pseudo) {
+    if (!nativeGetComputedStyle) return null;
+    if (styleCache && el && el.nodeType === 1) {
+      let cache = null;
+      let normalizedPseudo = null;
+      if (!pseudo) {
+        cache = styleCache;
+      } else if (pseudo === "::before" || pseudo === ":before") {
+        cache = beforeStyleCache;
+        normalizedPseudo = "::before";
+      } else if (pseudo === "::after" || pseudo === ":after") {
+        cache = afterStyleCache;
+        normalizedPseudo = "::after";
+      }
+      if (cache) {
+        let style = cache.get(el);
+        if (style === undefined) {
+          style = nativeGetComputedStyle(el, normalizedPseudo);
+          cache.set(el, style);
+        }
+        return style;
+      }
+    }
+    return nativeGetComputedStyle(el, pseudo || null);
+  }
   function withReadCaches(fn) {
     if (labelIndex) return fn();
     labelIndex = createLabelIndex();
     labelBudget = null;
     styleCache = new Map();
+    beforeStyleCache = new Map();
+    afterStyleCache = new Map();
+    beforeContentCache = new Map();
+    afterContentCache = new Map();
+    rectCache = new Map();
+    const prevGetComputedStyle = global.getComputedStyle;
+    let swappedCS = false;
+    if (nativeGetComputedStyle) {
+      try {
+        global.getComputedStyle = cachedComputedStyle;
+        swappedCS = global.getComputedStyle === cachedComputedStyle;
+      } catch {}
+    }
     if (ariaCaches) ariaCaches.begin();
     try {
       return fn();
     } finally {
       if (ariaCaches) ariaCaches.end();
+      if (swappedCS) {
+        try {
+          global.getComputedStyle = prevGetComputedStyle;
+        } catch {}
+      }
       labelIndex = null;
       labelBudget = null;
       styleCache = null;
+      beforeStyleCache = null;
+      afterStyleCache = null;
+      beforeContentCache = null;
+      afterContentCache = null;
+      rectCache = null;
     }
   }
 
@@ -219,23 +273,22 @@
 
   const tagOf = (el) => (el.localName || el.tagName || "").toLowerCase();
   const styleOf = (el, pseudo) => {
-    if (styleCache && !pseudo) {
-      let style = styleCache.get(el);
-      if (style === undefined) {
-        try {
-          style = global.getComputedStyle(el, null);
-        } catch {
-          style = null;
-        }
-        styleCache.set(el, style);
-      }
-      return style;
-    }
     try {
-      return global.getComputedStyle(el, pseudo || null);
+      return cachedComputedStyle(el, pseudo || null);
     } catch {
       return null;
     }
+  };
+  const cachedRect = (el) => {
+    if (rectCache) {
+      let r = rectCache.get(el);
+      if (r === undefined) {
+        r = el.getBoundingClientRect();
+        rectCache.set(el, r);
+      }
+      return r;
+    }
+    return el.getBoundingClientRect();
   };
   const normalize = (s) => String(s || "").replace(/\s+/g, " ").trim();
   // A random token that lives only in this world (classic's docToken).
@@ -295,14 +348,25 @@
   // character at a time and only as far as `ctx`'s size budget can use
   // (twice what is left: an escape takes two characters); a value cut
   // there leaves CUT and stops the read ("size"). The caller fits it.
-  function pseudoText(el, pseudo, ctx) {
+  function pseudoContent(el, pseudo) {
+    const cache = pseudo === "::before" ? beforeContentCache : pseudo === "::after" ? afterContentCache : null;
+    if (cache) {
+      const hit = cache.get(el);
+      if (hit !== undefined) return hit;
+    }
     const cs = styleOf(el, pseudo);
-    if (!cs) return "";
+    const raw = cs && cs.content;
+    const content = !raw || raw === "none" || raw === "normal" ? "" : raw;
+    if (cache) cache.set(el, content);
+    return content;
+  }
+  function pseudoText(el, pseudo, ctx) {
     // `content` first: most elements have no ::before/::after text, and
     // each read of a pseudo style resolves it again.
-    const content = cs.content;
-    if (!content || content === "none" || content === "normal") return "";
-    if (cs.display === "none" || cs.visibility === "hidden") return "";
+    const content = pseudoContent(el, pseudo);
+    if (!content) return "";
+    const cs = styleOf(el, pseudo);
+    if (!cs || cs.display === "none" || cs.visibility === "hidden") return "";
     const end = Math.min(content.length, 2 * ctx.sizeLeft + 2);
     let out = "";
     for (let i = 0; i < end; i++) {
@@ -527,11 +591,13 @@
   // element itself.
   function generatedLength(el) {
     let length = 0;
-    for (const pseudo of [null, "::before", "::after"]) {
-      const style = styleOf(el, pseudo);
-      const content = style && style.content;
-      if (content && content !== "none" && content !== "normal") length += content.length;
-    }
+    const own = styleOf(el);
+    const ownContent = own && own.content;
+    if (ownContent && ownContent !== "none" && ownContent !== "normal") length += ownContent.length;
+    const before = pseudoContent(el, "::before");
+    if (before) length += before.length;
+    const after = pseudoContent(el, "::after");
+    if (after) length += after.length;
     return length;
   }
   // Whether the sources of el's name are small enough for Playwright to
@@ -656,9 +722,36 @@
 
   // `el`'s name, its reads charged to `ctx` (the snapshot's budget, or a
   // page-read budget of the caller's).
+  function simpleTextName(el, role, tag) {
+    if (!CONTENT_NAMED_ROLES.has(role) || tag === "slot") return null;
+    const first = el.firstChild;
+    if (!first || first !== el.lastChild || first.nodeType !== 3 || first.data.length > NAME_CHARS) return null;
+    if (el.hasAttribute("aria-labelledby") || el.hasAttribute("aria-label") || el.hasAttribute("aria-owns") || el.shadowRoot) return null;
+    if (LABELABLE_TAGS.has(tag) && el.labels && el.labels.length) return null;
+    if (pseudoContent(el, "::before") || pseudoContent(el, "::after")) return null;
+    const own = styleOf(el);
+    const ownContent = own && own.content;
+    if (ownContent && ownContent !== "none" && ownContent !== "normal") return null;
+    const text = normalize(first.data);
+    return text ? capName(text) : null;
+  }
+
+  const HOST_CHILD_NAMED_TAGS = new Set(["fieldset", "table", "figure", "summary", "svg", "optgroup"]);
+  function hasNoNameSource(el, role, tag) {
+    if (NAME_FROM_CONTENT.has(role) || LABELABLE_TAGS.has(tag) || HOST_CHILD_NAMED_TAGS.has(tag)) return false;
+    return !el.hasAttribute("aria-labelledby") && !el.hasAttribute("aria-label") &&
+      !el.hasAttribute("title") && !el.hasAttribute("alt") && !el.hasAttribute("placeholder");
+  }
+
   function nodeName(el, role, includeHidden, ctx) {
     if (AUTHOR_NAMED_ONLY_ROLES.has(role)) return authorName(el, ctx);
-    const roots = nameRoots(el, role, tagOf(el), ctx);
+    const tag = tagOf(el);
+    if (hasNoNameSource(el, role, tag)) return "";
+    if (!ctx.truncated) {
+      const fast = simpleTextName(el, role, tag);
+      if (fast !== null) return fast;
+    }
+    const roots = nameRoots(el, role, tag, ctx);
     // Past a cut nothing outside the element can be charged, so its name
     // is read directly (an element scheduled before a node cut is still
     // read; Playwright would read its sources whole).
@@ -710,7 +803,7 @@
     if (style.display === "contents") return true;
     if (!checkVisibility(el)) return false;
     if (CLIPS.has(style.overflowX) || CLIPS.has(style.overflowY)) {
-      const r = el.getBoundingClientRect();
+      const r = cachedRect(el);
       if ((r.width < 1 && CLIPS.has(style.overflowX)) || (r.height < 1 && CLIPS.has(style.overflowY))) return false;
     }
     return true;
@@ -752,17 +845,29 @@
     return !!display && !display.startsWith("inline") && display !== "contents" && display !== "none";
   }
 
-  function isDisabled(el) {
-    try {
-      if (el.matches(":disabled")) return true;
-    } catch {}
+  const DISABLEABLE_TAGS = new Set(["button", "input", "select", "textarea", "option", "optgroup", "fieldset"]);
+  const USER_INVALID_TAGS = new Set(["input", "select", "textarea", "fieldset", "form"]);
+
+  function hasAriaDisabledAncestor(el) {
     for (let cur = el; cur; cur = parentCrossingShadow(cur)) {
       if (cur.getAttribute("aria-disabled") === "true") return true;
     }
     return false;
   }
 
-  function isUserInvalid(el) {
+  function isDisabled(el, tag, ariaDisabled) {
+    if (ariaDisabled === true) return true;
+    if (DISABLEABLE_TAGS.has(tag) || tag.includes("-")) {
+      try {
+        if (el.matches(":disabled")) return true;
+      } catch {}
+    }
+    if (ariaDisabled === false) return false;
+    return hasAriaDisabledAncestor(el);
+  }
+
+  function isUserInvalid(el, tag) {
+    if (!USER_INVALID_TAGS.has(tag)) return false;
     try {
       return el.matches(":user-invalid");
     } catch {
@@ -776,7 +881,7 @@
   // Each node it looks at inside is charged to the snapshot's budget; past
   // it the element counts as showing nothing (the snapshot stops there).
   function hasVisibleBox(el, ctx) {
-    const r = el.getBoundingClientRect();
+    const r = cachedRect(el);
     if (r.width >= 1 && r.height >= 1) return true;
     // A zero-size box that clips its overflow shows none of its content.
     const style = styleOf(el);
@@ -797,7 +902,7 @@
       if (n.nodeType !== 1) return false;
       const cs = styleOf(n);
       if (!cs || cs.display === "none" || clippedAway(cs)) return false;
-      const b = n.getBoundingClientRect();
+      const b = cachedRect(n);
       if (b.width >= 1 && b.height >= 1) return (found = true), STOP;
       return true;
     });
@@ -863,7 +968,7 @@
     return null;
   }
 
-  function applyStates(el, role, tag, node, ctx) {
+  function applyStates(el, role, tag, node, ctx, ariaDisabled) {
     const type = tag === "input" ? (el.type || "").toLowerCase() : "";
     if (type === "checkbox" || type === "radio") {
       if (type === "checkbox" && el.indeterminate) node.checked = "mixed";
@@ -873,7 +978,7 @@
       if (checked === "true") node.checked = true;
       else if (checked === "mixed") node.checked = "mixed";
     }
-    if (node.act && isDisabled(el)) node.disabled = true;
+    if (node.act && isDisabled(el, tag, ariaDisabled)) node.disabled = true;
     const expanded = el.getAttribute("aria-expanded");
     if (expanded === "true") node.expanded = true;
     else if (expanded === "false") node.expanded = false;
@@ -886,7 +991,7 @@
     } else if (SELECTED_ROLES.has(role) && el.getAttribute("aria-selected") === "true") node.selected = true;
     if ((["input", "select", "textarea"].includes(tag) && el.required) || el.getAttribute("aria-required") === "true") node.required = true;
     const invalid = el.getAttribute("aria-invalid");
-    if ((invalid && invalid !== "false") || isUserInvalid(el)) node.invalid = true;
+    if ((invalid && invalid !== "false") || isUserInvalid(el, tag)) node.invalid = true;
     if (((tag === "input" && !NOT_READONLY_INPUTS.has(type)) || tag === "textarea") && el.readOnly) node.readonly = true;
     else if (el.getAttribute("aria-readonly") === "true") node.readonly = true;
     if (role === "heading") {
@@ -1297,7 +1402,7 @@
     while (work.length) work.pop()();
   }
 
-  function visitNode(n, out, ctx, parentVisible, parentAriaHidden, skipText) {
+  function visitNode(n, out, ctx, parentVisible, parentAriaHidden, parentAriaDisabled, skipText) {
     if (stopped(ctx) || ctx.visited.has(n)) return;
     ctx.visited.add(n);
     if (n.nodeType === 3) {
@@ -1311,7 +1416,7 @@
     }
     ctx.nest++;
     later(ctx, () => ctx.nest--);
-    visitElement(n, out, ctx, parentAriaHidden, skipText);
+    visitElement(n, out, ctx, parentAriaHidden, parentAriaDisabled, skipText);
   }
 
   // A slot's assigned nodes, one at a time: `charge(yielded)` runs for each
@@ -1341,9 +1446,12 @@
   // elements and the ::after text, in that order.
   // Every child looked at is charged before it is scheduled; the list
   // stops where the budget does.
-  function visitChildren(el, out, ctx, visible, ariaHidden, skipText) {
+  function visitChildren(el, out, ctx, visible, ariaHidden, ariaDisabled, skipText) {
     if (stopped(ctx)) return;
-    if (visible && !skipText) out.push(fit(ctx, pseudoText(el, "::before", ctx)));
+    if (visible && !skipText) {
+      const before = pseudoText(el, "::before", ctx);
+      if (before) out.push(fit(ctx, before));
+    }
     const kids = [];
     let assigned = false;
     if (tagOf(el) === "slot") {
@@ -1372,10 +1480,16 @@
         if (owned && owned !== el) kids.push(owned);
       }
     }
-    if (visible && !skipText) later(ctx, () => stopped(ctx) || out.push(fit(ctx, pseudoText(el, "::after", ctx))));
+    if (visible && !skipText && pseudoContent(el, "::after")) {
+      later(ctx, () => {
+        if (stopped(ctx)) return;
+        const after = pseudoText(el, "::after", ctx);
+        if (after) out.push(fit(ctx, after));
+      });
+    }
     for (let i = kids.length - 1; i >= 0; i--) {
       const child = kids[i];
-      later(ctx, () => visitNode(child, out, ctx, visible, ariaHidden, skipText));
+      later(ctx, () => visitNode(child, out, ctx, visible, ariaHidden, ariaDisabled, skipText));
     }
   }
 
@@ -1392,12 +1506,11 @@
     "[role=checkbox], [role=radio], [role=tab], [role=menuitem], [role=option], [role=switch], [role=combobox], [role=textbox]";
   const CLIPPING = new Set(["hidden", "clip"]);
   const EMPTY_CLIPS = [];
-  function clipRectOf(el, style) {
+  function clipRectOf(el, style, paint) {
     const x = CLIPPING.has(style.overflowX);
     const y = CLIPPING.has(style.overflowY);
-    const paint = /\b(paint|strict|content)\b/.test(style.contain || "");
     if (!x && !y && !paint) return null;
-    const r = el.getBoundingClientRect();
+    const r = cachedRect(el);
     const left = r.left + el.clientLeft;
     const top = r.top + el.clientTop;
     return {
@@ -1426,11 +1539,11 @@
   }
   const overlaps = (r, c) => r.right > c.left + 0.5 && r.left < c.right - 0.5 && r.bottom > c.top + 0.5 && r.top < c.bottom - 0.5;
 
-  function visitElement(el, out, ctx, parentAriaHidden, skipText) {
+  function visitElement(el, out, ctx, parentAriaHidden, parentAriaDisabled, skipText) {
     const tag = tagOf(el);
     if (SKIP_TAGS.has(tag)) return;
     const style = styleOf(el);
-    if (!style || ctx.showHidden || style.display === "none") return visitElementBox(el, tag, style, out, ctx, parentAriaHidden, skipText);
+    if (!style || ctx.showHidden || style.display === "none") return visitElementBox(el, tag, style, out, ctx, parentAriaHidden, parentAriaDisabled, skipText);
     const saved = [ctx.clips, ctx.positioned, ctx.transformed];
     ctx.depth++;
     // Runs after the element's subtree (or at once, after an early return).
@@ -1442,7 +1555,7 @@
     if (position === "fixed") ctx.clips = ctx.clips.filter((c) => c.depth <= ctx.transformed);
     else if (position === "absolute") ctx.clips = ctx.clips.filter((c) => c.depth <= ctx.positioned);
     if ((ctx.clips.length || ctx.viewport) && style.display !== "contents") {
-      const r = el.getBoundingClientRect();
+      const r = cachedRect(el);
       if (r.width > 0 && r.height > 0) {
         for (const c of ctx.clips) {
           if (!overlaps(r, c.rect)) {
@@ -1456,18 +1569,22 @@
         }
       }
     }
-    const transform = style.transform !== "none" || style.filter !== "none" || /\b(paint|strict|content|layout)\b/.test(style.contain || "");
+    const contain = style.contain;
+    const hasContain = !!contain && contain !== "none";
+    const paintContain = hasContain && /\b(paint|strict|content)\b/.test(contain);
+    const transform = style.transform !== "none" || style.filter !== "none" || paintContain || (hasContain && /\blayout\b/.test(contain));
     if (position !== "static" || transform) ctx.positioned = ctx.depth;
     if (transform) ctx.transformed = ctx.depth;
     if (tag !== "html" && tag !== "body") {
-      const rect = clipRectOf(el, style);
+      const rect = clipRectOf(el, style, paintContain);
       if (rect) ctx.clips = ctx.clips.concat({ rect, depth: ctx.depth });
     }
-    visitElementBox(el, tag, style, out, ctx, parentAriaHidden, skipText);
+    visitElementBox(el, tag, style, out, ctx, parentAriaHidden, parentAriaDisabled, skipText);
   }
 
-  function visitElementBox(el, tag, style, out, ctx, parentAriaHidden, skipText) {
+  function visitElementBox(el, tag, style, out, ctx, parentAriaHidden, parentAriaDisabled, skipText) {
     const ariaHidden = parentAriaHidden || el.getAttribute("aria-hidden") === "true";
+    const ariaDisabled = parentAriaDisabled || el.getAttribute("aria-disabled") === "true";
     const rendered = !ariaHidden && isRendered(el, style);
     if (!rendered && !ctx.showHidden) return;
     const visible = rendered && style.visibility === "visible";
@@ -1476,7 +1593,7 @@
     if (rendered && !ctx.showHidden && skipsContents(style)) return;
     if (!visible && !ctx.showHidden) {
       // A visibility:hidden parent can still hold visible children.
-      visitChildren(el, out, ctx, false, ariaHidden, skipText);
+      visitChildren(el, out, ctx, false, ariaHidden, ariaDisabled, skipText);
       return;
     }
     const role = roleOf(el);
@@ -1494,7 +1611,7 @@
       // A <label>'s own text is its control's name, printed on the control.
       const labelText = tag === "label" && el.control;
       if (block) later(ctx, () => out.push(BREAK));
-      visitChildren(el, out, ctx, visible, ariaHidden, skipText || !!labelText);
+      visitChildren(el, out, ctx, visible, ariaHidden, ariaDisabled, skipText || !!labelText);
       return;
     }
     // A link or button with an empty box shows nothing unless some content
@@ -1507,11 +1624,11 @@
     if (interactive || scrollable || role === "iframe" || (name && SCOPE_ROLES.has(role))) {
       node.ref = refFor(el);
       // On screen: the host keeps these when it condenses a large snapshot.
-      if (visible && overlaps(el.getBoundingClientRect(), ctx.screen)) node.vp = 1;
+      if (visible && overlaps(cachedRect(el), ctx.screen)) node.vp = 1;
     }
     if (!visible) node.hidden = 1;
     if (scrollable) node.scrollable = 1;
-    applyStates(el, role, tag, node, ctx);
+    applyStates(el, role, tag, node, ctx, ariaDisabled);
     if (role === "iframe") {
       node.frame = handleFor(el);
       if (ctx.focus === el) node.frameFocused = 1;
@@ -1570,7 +1687,7 @@
         if (children.length) node.children = children;
         out.push(node);
       });
-      visitChildren(el, kids, ctx, visible, ariaHidden, false);
+      visitChildren(el, kids, ctx, visible, ariaHidden, ariaDisabled, false);
       return;
     }
     out.push(node);
@@ -1579,15 +1696,38 @@
   // Joins text between structural breaks and collapses whitespace to single
   // spaces, so inline markup never doubles a space.
   function normalizeChildren(items) {
+    const len = items.length;
+    if (len === 0) return [];
+    if (len === 1) {
+      const only = items[0];
+      if (typeof only === "string") {
+        const text = normalize(only);
+        return text ? [text] : [];
+      }
+      if (only === BREAK || only === DROPPED) return [];
+      return [only];
+    }
     const out = [];
     let buffer = "";
+    let hasBreak = false;
     const flush = () => {
-      const text = normalize(buffer);
-      if (text) out.push(text);
+      if (!buffer) return;
+      if (hasBreak) {
+        const parts = buffer.split("\u0000");
+        for (let p = 0; p < parts.length; p++) {
+          const text = normalize(parts[p]);
+          if (text) out.push(text);
+        }
+        hasBreak = false;
+      } else {
+        const text = normalize(buffer);
+        if (text) out.push(text);
+      }
       buffer = "";
     };
     let closeBracket = null;
-    for (let item of items) {
+    for (let i = 0; i < len; i++) {
+      let item = items[i];
       if (item === DROPPED) {
         // "(#1234)" with the link left out would read "()".
         const open = /[(\[]\s*$/.exec(buffer);
@@ -1603,15 +1743,16 @@
         closeBracket = null;
       } else if (item !== BREAK) closeBracket = null;
       if (typeof item === "string") buffer += item;
-      else if (item === BREAK) buffer += "\n\u0000";
-      else {
+      else if (item === BREAK) {
+        buffer += "\n\u0000";
+        hasBreak = true;
+      } else {
         flush();
         out.push(item);
       }
     }
     flush();
-    // A break splits a text run into separate lines.
-    return out.flatMap((c) => (typeof c === "string" ? c.split("\u0000").map(normalize).filter(Boolean) : [c]));
+    return out;
   }
 
   // opts: { root: handle | null, showHidden, base, nest, maxNodes, maxSize }
@@ -1648,7 +1789,9 @@
     // The label index charges this snapshot's budget.
     labelBudget = ctx;
     const out = [];
-    if (spend(ctx, 1)) visitElement(root, out, ctx, false, false);
+    const rootParent = parentCrossingShadow(root);
+    const rootAriaDisabled = !!rootParent && hasAriaDisabledAncestor(rootParent);
+    if (spend(ctx, 1)) visitElement(root, out, ctx, false, rootAriaDisabled, false);
     runWork(ctx);
     const nodes = normalizeChildren(out);
     // `flat` is the tree in pre-order, [depth, node or text] per entry with
@@ -1889,6 +2032,32 @@
     if (target.matches(":disabled")) return false;
     target.focus({ preventScroll: true });
     return doc.activeElement === target;
+  }
+
+  // Each trusted click, counted, with the elements it went through: a press
+  // whose target the page replaced between mousedown and mouseup (a
+  // re-render) sends no click to it, and the runtime presses again
+  // (pressLanded).
+  let clickSerial = 0;
+  let lastClickPath = [];
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!event.isTrusted) return;
+      clickSerial++;
+      lastClickPath = event.composedPath();
+    },
+    true,
+  );
+  function clickCount() {
+    return clickSerial;
+  }
+  // False only when the pressed element left the DOM and no click since
+  // `since` reached it: the page replaced it mid-press, so nothing was clicked.
+  function pressLanded(id, since) {
+    const el = element(id);
+    if (el.isConnected) return true;
+    return clickSerial > since && lastClickPath.includes(el);
   }
 
   // The file input whose click (user, driver or page script `input.click()`)
@@ -2209,6 +2378,8 @@
     clickPoint,
     hitTarget,
     emulateClickFocus,
+    clickCount,
+    pressLanded,
     activeHandle,
     chooserHandle,
     fill,

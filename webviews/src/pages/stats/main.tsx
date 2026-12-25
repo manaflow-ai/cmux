@@ -1,9 +1,11 @@
 // Boots the Stats page (`cmux-page://cmux.stats/`, hq#1920). In the app the host installs the
 // `cmuxPage` bridge; in the browser dev loop (`/stats/?mock`) the mock provider stands in.
 import "../shared/desktop";
+import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { holdFirstPaint } from "../shared/paintGate";
+import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { MockStatsProvider } from "./mockProvider";
 import { StatsPage } from "./StatsPage";
@@ -11,13 +13,20 @@ import { StatsStore } from "./store";
 import "../shared/pageBase.css";
 import "./styles.css";
 
-export function mountStatsPage(root: HTMLElement, client: PageClient | null = defaultClient()): StatsStore {
+export function mountStatsPage(
+  root: HTMLElement,
+  client: PageClient | null = defaultClient(),
+  options?: { holdPaint?: boolean },
+): StatsStore {
   const store = new StatsStore(client);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("stats.page.title");
-  createRoot(root).render(<StatsPage store={store} strings={strings} />);
-  void store.start();
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => <StatsPage store={store} strings={strings} />,
+    (strings) => strings.t("stats.page.title"),
+  );
+  const started = store.start();
+  if (options?.holdPaint) void holdFirstPaint(started);
   // Coming back to the tab reads the logs again: agents kept working meanwhile.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void store.refresh();
@@ -31,4 +40,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "stats") mountStatsPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "stats") {
+  mountStatsPage(root, defaultClient(), { holdPaint: true });
+}

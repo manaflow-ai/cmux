@@ -41,10 +41,21 @@ use crate::tools::ControlCall;
 /// A running subagent whose session did not change for this long has its
 /// events read (`sub_tick`).
 pub(super) const QUIET_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// How often the tick reads a subagent that waits on its own background work.
+pub(super) const WAIT_CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// A subagent still waiting on its own background work this long reaches the
+/// Chief once (a fleet step and its queue rarely take longer).
+pub(super) const WAIT_SURFACE_AFTER: Duration = Duration::from_secs(3 * 60 * 60);
 /// Automatic continues of one silent run before the Chief hears of it.
 pub(super) const AUTO_CONTINUES: u32 = 2;
 /// A session idle this long after its run began, with no turn end since its
 /// last report, is done (#7); younger, its first prompt may not have started.
+/// A subagent whose session exists and whose task (its first prompt) has
+/// not gone out after this long is reported to the Chief: a85, a100 and
+/// a101 (2026-12-13) sat 81-277 minutes so, read by no watch.
+pub(super) const TASK_UNSENT_AFTER: Duration = Duration::from_secs(20 * 60);
 pub(super) const IDLE_GRACE: Duration = Duration::from_secs(2 * 60);
 /// A tool heartbeat this recent means the tool is alive: a restart steers
 /// instead of killing it (#16).
@@ -82,6 +93,7 @@ pub(super) fn state_name(sub: &SubRecord, now: u64) -> &'static str {
         SubStatus::Running if sub.permission.is_some() => "waiting-on-permission",
         SubStatus::Running if quiet(sub, now) => "quiet",
         SubStatus::Running => "running",
+        SubStatus::Done | SubStatus::Reported if sub.waiting() => "waiting",
         SubStatus::Done | SubStatus::Reported => {
             let report = sub.report.as_deref().unwrap_or("");
             if report.starts_with("(failed") || report.starts_with("(did not start") {
@@ -102,7 +114,7 @@ fn quiet(sub: &SubRecord, now: u64) -> bool {
     since > 0 && now.saturating_sub(since) >= QUIET_AFTER.as_millis() as u64
 }
 
-fn minutes(ms: u64) -> String {
+pub(super) fn minutes(ms: u64) -> String {
     crate::sub_watch::minutes(ms)
 }
 
@@ -112,7 +124,7 @@ fn busy(status: cmux_chief::acp::SessionStatus) -> bool {
 }
 
 /// `text` on one line, at most `n` characters.
-fn one_line(text: &str, n: usize) -> String {
+pub(super) fn one_line(text: &str, n: usize) -> String {
     let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= n {
         line
@@ -399,8 +411,26 @@ impl Brain {
         });
     }
 
-    fn status_all(&self) -> String {
+    fn status_all(&mut self) -> String {
+        // The same heartbeats as a per-id status: each running subagent's
+        // events since its last read are folded in first. Without this the
+        // summary read every watch as the last per-id read or tick left it,
+        // and called all 10 live subagents [stalled] while each per-id status
+        // said running-tool, a heartbeat under 30 s ago (2026-11-27).
+        // Only those state_of reads a watch for (running or quiet): a cancelled,
+        // paused or permission-waiting one costs no events read.
         let now = self.now();
+        let running: Vec<String> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| s.session_id.is_some() && matches!(state_name(s, now), "running" | "quiet"))
+            .map(|s| s.id.clone())
+            .collect();
+        for id in &running {
+            self.refresh_watch(id);
+        }
         let mut subs: Vec<&SubRecord> = self
             .state
             .spawns
@@ -872,15 +902,31 @@ impl Brain {
         }
         let text = message.unwrap_or(RESUME_PROMPT);
         if let Some(s) = self.state.sub_mut(id) {
+            // A resume made while a result is still owed must not
+            // become a prefix on the next conversation's assignment.
+            let continuation = s.waiting_ms != 0;
             s.inbox.insert(
                 0,
                 crate::state::InboxMessage {
                     text: text.to_owned(),
+                    assignment: None,
+                    continuation,
                     at_ms: now_ms(),
                 },
             );
+            self.save();
         }
         let waiting = self.state.sub(id).map_or(0, |(_, s)| s.inbox.len());
+        if self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.inbox_batch() == 0)
+        {
+            return outcome(
+                "queued",
+                format!("{id} will resume after its current run ends"),
+            );
+        }
         self.flush_inbox(id);
         let left = self.state.sub(id).map_or(0, |(_, s)| s.inbox.len());
         if left == waiting {
@@ -889,7 +935,10 @@ impl Brain {
                 format!("{id} could not be resumed; see its status"),
             );
         }
-        outcome("done", format!("{id} resumed with {waiting} message(s)"))
+        outcome(
+            "done",
+            format!("{id} resumed with {} message(s)", waiting - left),
+        )
     }
 
     fn control_cancel(&mut self, sub: &SubRecord) -> Result<String, String> {
@@ -899,8 +948,10 @@ impl Brain {
         }
         if let Some(s) = self.state.sub_mut(id) {
             s.cancelled = true;
+            s.continuation_result = None;
             s.inbox.clear();
             s.after_stop = None;
+            s.told_ms = now_ms();
         }
         self.sign_ins.abandoned(id);
         self.save();
@@ -954,6 +1005,12 @@ impl Brain {
             s.resume_attempts = 0;
         }
         self.save();
+        if !sub.inbox.is_empty()
+            && matches!(sub.status, SubStatus::Done | SubStatus::Reported)
+            && !sub.cancelled
+        {
+            return self.control_resume(sub, Some(&text));
+        }
         if Self::running(sub) {
             // #16: one alive in a wait or a tool (a recent heartbeat) keeps
             // it; the message is steered in and read when that call ends.
@@ -1128,6 +1185,9 @@ impl Brain {
     /// automatically, and the Chief hears of it only when the continues did
     /// not help (#5); one wait or tool past its limit gets one note.
     pub(super) fn sub_tick(&mut self) {
+        if self.agents_up {
+            self.retry_idle_inboxes(None);
+        }
         let now = self.now();
         let quiet_ids: Vec<String> = self
             .state
@@ -1148,12 +1208,163 @@ impl Brain {
         for id in quiet_ids {
             self.watch_sub(&id, now);
         }
+        // Its session made and its task never sent: the watch above skips it
+        // (its tells wait behind that task), so it would do nothing unseen.
+        let unsent: Vec<(String, u64)> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| {
+                Self::running(s)
+                    && s.awaiting_task
+                    && s.session_id.is_some()
+                    && !s.stuck_noted
+                    && !s.cancelled
+            })
+            .map(|s| (s.id.clone(), now.saturating_sub(s.active_ms.max(s.run_ms))))
+            .filter(|(_, ms)| *ms >= TASK_UNSENT_AFTER.as_millis() as u64)
+            .collect();
+        for (id, ms) in unsent {
+            self.stuck_note(
+                &id,
+                format!(
+                    "[{id}] never got its task: its session was made {} ago and its first prompt (the view and the task) was not sent, so it has done nothing and will not report. Restart it with its task as the message.",
+                    minutes(ms)
+                ),
+                &[],
+                json!({"id": id, "task_unsent_ms": ms}),
+            );
+        }
+        // Held while its goal went on (goal.rs): Codex's own turns change no
+        // session status, so each tick reads it again until it reports.
+        let held: Vec<(String, String)> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| Self::running(s) && s.goal_held && !s.paused && !s.cancelled)
+            .filter_map(|s| Some((s.id.clone(), s.session_id.clone()?)))
+            .collect();
+        for (id, session) in held {
+            self.finish_sub(&id, &session);
+        }
+        // Held while it waits on its own background work (tests/subagent_waiting.rs):
+        // read again every WAIT_CHECK_EVERY.
+        let waiting: Vec<(String, String)> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| {
+                s.waiting()
+                    && !s.paused
+                    && now.saturating_sub(s.waiting_checked_ms)
+                        >= WAIT_CHECK_EVERY.as_millis() as u64
+            })
+            .filter_map(|s| Some((s.id.clone(), s.session_id.clone()?)))
+            .collect();
+        for (id, session) in waiting {
+            self.check_waiting(&id, &session, now);
+        }
         let state = &self.state;
         self.watches.retain(|id, _| {
             state
                 .sub(id)
                 .is_some_and(|(_, s)| s.status == SubStatus::Running)
         });
+    }
+
+    /// Subagent `id` reported that it waits on its own background work, and
+    /// its report went in quietly. When that work ended and no notice woke it
+    /// (its harness went away with it, or an end held in its inbox passed its
+    /// deadline unread), or it still waits after [`WAIT_SURFACE_AFTER`], its
+    /// report reaches the Chief now, once.
+    pub(super) fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
+        let Some((floor, before, since)) = self
+            .state
+            .sub(id)
+            .map(|(_, s)| (s.floor, s.background.clone(), s.waiting_ms))
+        else {
+            return;
+        };
+        // Running again: that run's end reports.
+        if let Ok(Some(summary)) = self.agents.session(session)
+            && busy(summary.status)
+        {
+            return;
+        }
+        let events = match self.agents.events(session, floor) {
+            Ok(events) => events,
+            Err(e) => {
+                (self.log)(&format!(
+                    "subagent {id}: its background work could not be read: {e}"
+                ));
+                return;
+            }
+        };
+        let mut events = events;
+        if self.finish_sub_events(id, floor, &mut events) {
+            return;
+        }
+        let background = super::children::background_after(&before, &events);
+        // An end acpmux holds in its inbox is a wake on its way, until its deadline.
+        let wakes = self
+            .state
+            .sub(id)
+            .map_or_else(Vec::new, |(_, s)| s.waiting_wakes.clone());
+        let held = super::children::held_wake_due(wakes, &events)
+            .iter()
+            .any(|(_, due)| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
+        let ended = background.is_empty() && !held;
+        let long = now.saturating_sub(since) >= WAIT_SURFACE_AFTER.as_millis() as u64;
+        let Some(spawn) = self.state.sub(id).map(|(s, _)| s.clone()) else {
+            return;
+        };
+        let Some(sub) = self.state.sub_mut(id) else {
+            return;
+        };
+        sub.background = background;
+        sub.waiting_checked_ms = now;
+        // A long wait is surfaced only once. Its process can still
+        // disappear with no wake, so keep checking for an actual end.
+        if !(ended || long && sub.stopped) {
+            self.save();
+            return;
+        }
+        let note = if ended {
+            "(its background work ended, and nothing woke it to go on)".to_owned()
+        } else {
+            format!(
+                "(still waiting after {} on its own background work)",
+                minutes(now.saturating_sub(since))
+            )
+        };
+        let words = sub.report.as_deref().unwrap_or(&sub.last_report);
+        sub.replace_report(Some(format!("{note} {words}")));
+        // A queued continuation still owes the original conversation
+        // a result. Keep the end of the wait an interim update until
+        // the child has actually completed that request.
+        sub.stopped = ended && sub.inbox.iter().any(|m| m.continuation);
+        if sub.stopped && sub.continuation_result.is_none() {
+            sub.continuation_result = sub.report.clone();
+        }
+        sub.status = SubStatus::Done;
+        if ended {
+            sub.waiting_wakes.clear();
+            sub.waiting_ms = 0;
+            sub.waiting_checked_ms = 0;
+        }
+        self.save();
+        (self.log)(&format!("subagent {id}: {note}"));
+        self.trace.emit(
+            "subagent.waiting_surfaced",
+            json!({"id": id, "ended": ended, "waited_ms": now.saturating_sub(since)}),
+        );
+        self.deliver(&spawn);
+        if ended {
+            self.flush_inbox(id);
+        }
     }
 
     fn watch_sub(&mut self, id: &str, now: u64) {
@@ -1290,13 +1501,20 @@ impl Brain {
         let Some((_, sub)) = self.state.sub(id) else {
             return;
         };
+        // One held on its goal reports through finish_sub (goal_goes_on).
         if sub.status != SubStatus::Running
             || sub.awaiting_task
+            || sub.goal_held
             || now.saturating_sub(sub.run_ms) < IDLE_GRACE.as_millis() as u64
         {
             return;
         }
         let stale = now.saturating_sub(sub.active_ms.max(sub.run_ms)) >= 3600 * 1000;
+        // Idle with no reply is done only once it had its task: a brief its
+        // session never showed goes again instead (`confirm_brief`).
+        if !self.confirm_brief(id, false) {
+            return;
+        }
         if stale
             && let Some(s) = self.state.sub_mut(id)
             && let Some(dropped) = s.after_stop.take()
@@ -1317,24 +1535,44 @@ impl Brain {
     }
 }
 
-/// How often the host checks its cloud VMs for idle ones: a VM pauses at
-/// most this long after `cloud.autoPauseIdleSeconds`.
+/// The least time between two runs of the cloud checks: a VM pauses at most
+/// this long after `cloud.autoPauseIdleSeconds`.
 pub(super) const CLOUD_TICK: Duration = Duration::from_secs(5);
 
-/// Sends `CloudTick` to the brain every [`CLOUD_TICK`] until it is gone.
-pub(super) fn start_cloud_ticker(tx: std::sync::mpsc::Sender<super::Input>) {
-    let _ = std::thread::Builder::new()
-        .name("cloud-tick".into())
-        .spawn(move || {
-            loop {
-                // A fixed, intended interval (idle VM check), not a poll for
-                // a result.
-                std::thread::sleep(CLOUD_TICK);
-                if tx.send(super::Input::CloudTick).is_err() {
-                    return;
-                }
-            }
-        });
+impl super::Brain {
+    /// When the brain next runs its cloud checks (VM pause, VM delete, key
+    /// revoke, fleet polls): the earliest deadline one of them waits for, at
+    /// least [`CLOUD_TICK`] after the last run, so a check that finds nothing
+    /// to do cannot spin. `None` while none of them waits for anything: an
+    /// idle host gets no cloud wakeup (perf-lead.md row 9; a ticker thread
+    /// used to wake it every 5 s while cloud VMs or keys were set up).
+    pub fn next_cloud_tick(&self) -> Option<std::time::Instant> {
+        let due_ms = self.cloud_due_ms()?;
+        let at = std::time::Instant::now() + Duration::from_millis(due_ms.saturating_sub(now_ms()));
+        Some(match self.cloud_ticked_at {
+            Some(last) => at.max(last + CLOUD_TICK),
+            None => at,
+        })
+    }
+
+    /// Runs the cloud checks now.
+    pub(super) fn run_cloud_checks(&mut self) {
+        self.cloud_ticked_at = Some(std::time::Instant::now());
+        self.cloud_tick();
+        self.agent_key_tick();
+        self.cloud_reap_tick();
+        self.fleet_tick();
+    }
+
+    /// Runs the cloud checks when their deadline came.
+    pub(super) fn fire_cloud_checks_if_due(&mut self) {
+        if self
+            .next_cloud_tick()
+            .is_some_and(|at| at <= std::time::Instant::now())
+        {
+            self.run_cloud_checks();
+        }
+    }
 }
 
 /// Sends `SubTick` to the brain every [`TICK`] until the brain is gone.

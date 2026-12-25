@@ -1,12 +1,13 @@
 // The one readable body for non-shell tool results. Both rendered Markdown and Raw have a
 // compact, scrollable viewport and the same all-lines disclosure; copy always takes the full text.
-import { memo, useCallback, useId, useMemo, useState } from "react";
+import { memo, useCallback, useId, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { experimentArm } from "../../../experiments/experiment";
 import { hoverActions } from "../../../ui/hoverActions.experiment";
 import { outputWraps, useBlockWrap } from "./blockWrap";
 import { Lines, WrapButton } from "./BlockParts";
-import { lineCount, SIDEWAYS_SCROLLER, usePreview, useSidewaysRef } from "./blockPartsModel";
+import { lineCount, SIDEWAYS_SCROLLER, usePreview, useSidewaysEdge } from "./blockPartsModel";
+import { useLineWindow } from "./lineWindow";
 import { CopyButton } from "./CopyButton";
 import { ChevronRight } from "./icons";
 import { Markdown } from "./Markdown";
@@ -37,7 +38,11 @@ function MonoOutput({
 }) {
   const t = useT();
   const [wrap] = useBlockWrap("output", shaped);
-  const sideways = useSidewaysRef<HTMLPreElement>();
+  const sideways = useRef<HTMLPreElement>(null);
+  useSidewaysEdge(sideways);
+  // Cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
+  const lines = useMemo(() => text.split("\n").length, [text]);
+  const lineWindow = useLineWindow(sideways, lines, preview === "cut", t("handoff.tool_output"), lineCount(text));
   const ref = useCallback(
     (node: HTMLPreElement | null) => {
       sideways.current = node;
@@ -63,7 +68,7 @@ function MonoOutput({
           …{"\n"}
         </span>
       )}
-      {text && <Lines text={text} />}
+      {text && <Lines text={text} lineWindow={preview === "cut" ? lineWindow : undefined} />}
     </pre>
   );
 }

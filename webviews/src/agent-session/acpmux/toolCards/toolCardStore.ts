@@ -5,7 +5,7 @@
 // gesture in the pane. A card may have one text field (`input`, a secret the person types): its value
 // goes as `value`, only with a button that `submitsInput`, and is never kept here. A module store, so
 // a push that arrives before the chat mounts is kept.
-import { useSyncExternalStore } from "react";
+import { viewStore } from "../paneViewStore";
 
 /// `check`: the action is the card's checkmark ("Ask me first"), drawn checked when true; a click
 /// sends the action like a button and the host pushes the card again with the new value.
@@ -20,8 +20,8 @@ export type ToolCard = {
 };
 
 const STATES = new Set<string>(["ask", "working", "done", "failed"]);
-let cards: ToolCard[] = [];
-const listeners = new Set<() => void>();
+// One list a pane view (paneViewStore.ts); the page itself is the null view.
+const store = viewStore<ToolCard[]>([]);
 
 function readAction(value: unknown): ToolCardAction[] {
   const action = value as Partial<ToolCardAction> | null;
@@ -44,9 +44,31 @@ function readInput(value: unknown): ToolCardInput | undefined {
   return { placeholder: input.placeholder, secure: input.secure, maxBytes: input.maxBytes };
 }
 
+function sameCard(a: ToolCard, b: ToolCard): boolean {
+  return (
+    a.id === b.id &&
+    a.state === b.state &&
+    a.text === b.text &&
+    a.input?.placeholder === b.input?.placeholder &&
+    a.input?.secure === b.input?.secure &&
+    a.input?.maxBytes === b.input?.maxBytes &&
+    a.actions.length === b.actions.length &&
+    a.actions.every((action, index) => {
+      const old = b.actions[index]!;
+      return (
+        action.id === old.id &&
+        action.title === old.title &&
+        action.hint === old.hint &&
+        action.submitsInput === old.submitsInput &&
+        action.check === old.check
+      );
+    })
+  );
+}
+
 /// Replaces the cards from a host push; anything malformed is dropped.
-export function setToolCards(value: unknown): void {
-  cards = Array.isArray(value)
+export function setToolCards(value: unknown, view: string | null = null): void {
+  const cards: ToolCard[] = Array.isArray(value)
     ? value.flatMap((item): ToolCard[] => {
         const card = item as Partial<ToolCard> | null;
         if (!card || typeof card.id !== "string" || typeof card.text !== "string" || !STATES.has(String(card.state)))
@@ -64,21 +86,19 @@ export function setToolCards(value: unknown): void {
         ];
       })
     : [];
-  for (const listener of listeners) listener();
+  const previous = store.get(view);
+  // Host pushes can repeat the same normalized cards. Keep the snapshot and wake no reader.
+  if (cards.length === previous.length && cards.every((card, index) => sameCard(card, previous[index]!))) return;
+  store.set(cards, view);
 }
 
 /// The cards kept now (the hook's snapshot; tests read it directly).
-export function currentToolCards(): ToolCard[] {
-  return cards;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+export function currentToolCards(view: string | null = null): ToolCard[] {
+  return store.get(view);
 }
 
 export function useToolCards(): ToolCard[] {
-  return useSyncExternalStore(subscribe, currentToolCards, currentToolCards);
+  return store.use();
 }
 
 declare global {

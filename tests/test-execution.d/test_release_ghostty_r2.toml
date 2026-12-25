@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_release_ghostty_r2.py"
+lane = "linux-guard"

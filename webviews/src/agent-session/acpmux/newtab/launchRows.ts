@@ -1,31 +1,14 @@
 // The omnibar's agent rows (Lawrence 2026-11-13: "omnibar needs to be able to create new agent
 // chats, search through all existing workspaces/terminals/panes/etc, search through history, and
-// also launch claude code/codex/opencode in certain directories"): the chats that match the typed
-// text, and "Start <agent> in <folder>" with the folder completed from the folders the page knows
+// also launch claude code/codex/opencode in certain directories"): "Start <agent> in <folder>",
+// with the folder completed from the folders the page knows
 // and, for a typed path, from the disk (`folder.complete`, answered later: ``FolderListing``).
 // Pure and synchronous: a keystroke reads only the lists it is given, never the disk.
 import { foldedScore, foldedTexts } from "../omnibar";
-import { type AcpmuxSessionEntry, homePath, isAgentHome, withoutChildren } from "../sessionList";
-import type { AllChatsRow } from "./allChatsListModel";
-import type { DeviceChat } from "./deviceChats";
+import { type AcpmuxSessionEntry, homePath, isInternalFolder } from "../sessionList";
 
 /// An agent the page can start: its catalog id (`claude`, `codex`, `opencode`) and name.
 export type LaunchAgent = { id: string; name: string };
-
-/// One chat the field can open: a live acpmux session (`id`) or a device chat (`key`, the harness
-/// chat index's `harness:sessionId`, opened through `chats.open`).
-export type OmnibarChat = {
-  id: string;
-  key?: string;
-  title: string;
-  harness?: string;
-  cwd?: string;
-  /// The harness chat it is (`harness:agentSessionId`): a live session and the device chat of the
-  /// same harness chat are one row.
-  same?: string;
-  /// When the person or the agent last did something in it (Unix ms): newer first within a tier.
-  at?: number;
-};
 
 /// The disk's subfolders of `parent` (absolute, no trailing slash but `/` itself), as the host's
 /// `folder.complete` answered them: names only, folders only.
@@ -46,31 +29,90 @@ export type LaunchIntent = {
 };
 
 export const MAX_LAUNCH_ROWS = 4;
-export const MAX_CHAT_ROWS = 3;
 /// The shortest agent word that names an agent ("cod" is Codex; "co" and "c" are nothing).
 const MIN_AGENT_WORD = 3;
 /// The shortest folder name a word alone finds ("cm" asks, "cmux" finds ~/fun/cmux).
 const MIN_FOLDER_WORD = 3;
-/// The shortest text that finds a chat inside a title ("ab" only at a word's start).
-const MIN_SUBSTRING = 3;
+
+const WHITESPACE_RE = /\s/;
+const WHITESPACE_RUN_RE = /\s+/;
+const IN_PREFIX_RE = /^in(?:\s+|$)/i;
+const ROOT_OR_HOME_RE = /^\/(?:(?:Users|home)(?:\/[^/]+)?)?\/?$/;
+
+function isAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) >= 128) return false;
+  }
+  return true;
+}
+
+function foldLocale(text: string): string {
+  return isAscii(text) ? text.toLowerCase() : text.toLocaleLowerCase();
+}
+
+/// Strip trailing slashes while preserving a single leading `/` (matches `text.replace(/(.)\/+$/, "$1")`).
+function stripTrailingSlashesKeepRoot(text: string): string {
+  let end = text.length;
+  while (end > 1 && text.charCodeAt(end - 1) === 47 /* / */) end -= 1;
+  return end === text.length ? text : text.slice(0, end);
+}
+
+/// Strip all trailing slashes (matches `text.replace(/\/+$/, "")`).
+function stripAllTrailingSlashes(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 47 /* / */) end -= 1;
+  return end === text.length ? text : text.slice(0, end);
+}
+
+function firstWord(lowered: string): string {
+  const space = lowered.search(WHITESPACE_RUN_RE);
+  return space < 0 ? lowered : lowered.slice(0, space);
+}
 
 /// The agents the first word names: a prefix of the id or of the name's first word ("open" is
 /// OpenCode, "cla" is Claude Code; "code" is Codex, never Claude Code's second word). `exact` when
 /// the word is a whole id or first name word ("codex", "claude"): only then do its rows lead and
 /// take Return, as Chrome's omnibox enters a keyword only on the whole keyword. A prefix still lists
 /// them, in their section, so the top row does not change on every letter of "clarify".
+type FoldedLaunchAgent = {
+  agent: LaunchAgent;
+  idLower: string;
+  nameLower: string;
+  nameFirst: string;
+  hasSpace: boolean;
+};
+
+function getFoldedAgents(agents: readonly LaunchAgent[]): readonly FoldedLaunchAgent[] {
+  return foldedTexts(agents, "launchAgents", (list) =>
+    list.map((agent) => {
+      const nameLower = foldLocale(agent.name);
+      return {
+        agent,
+        idLower: foldLocale(agent.id),
+        nameLower,
+        nameFirst: firstWord(nameLower),
+        hasSpace: nameLower.includes(" "),
+      };
+    }),
+  );
+}
+
 function agentsNamed(word: string, agents: readonly LaunchAgent[]): { agents: LaunchAgent[]; exact: boolean } {
-  const needle = word.toLocaleLowerCase();
+  const needle = foldLocale(word);
   if (needle.length < MIN_AGENT_WORD) return { agents: [], exact: false };
-  const first = (agent: LaunchAgent) => agent.name.toLocaleLowerCase().split(/\s+/, 1)[0] ?? "";
-  const exact = agents.filter((agent) => agent.id.toLocaleLowerCase() === needle || first(agent) === needle);
-  if (exact.length) return { agents: exact, exact: true };
-  return {
-    agents: agents.filter(
-      (agent) => agent.id.toLocaleLowerCase().startsWith(needle) || first(agent).startsWith(needle),
-    ),
-    exact: false,
-  };
+  const foldedAgents = getFoldedAgents(agents);
+  const exact: LaunchAgent[] = [];
+  const prefix: LaunchAgent[] = [];
+  for (let i = 0; i < foldedAgents.length; i += 1) {
+    const entry = foldedAgents[i]!;
+    if (entry.idLower === needle || entry.nameFirst === needle) {
+      exact.push(entry.agent);
+    } else if (exact.length === 0 && (entry.idLower.startsWith(needle) || entry.nameFirst.startsWith(needle))) {
+      prefix.push(entry.agent);
+    }
+  }
+  if (exact.length > 0) return { agents: exact, exact: true };
+  return { agents: prefix, exact: false };
 }
 
 /// A typed path: `~`, `~/…`, `/…`.
@@ -82,7 +124,13 @@ export function looksLikePath(text: string): boolean {
 export function expandHome(path: string, home: string | undefined): string {
   if (!home) return path;
   if (path === "~") return home;
-  return path.startsWith("~/") ? `${home.replace(/\/+$/, "")}${path.slice(1)}` : path;
+  return path.startsWith("~/") ? `${stripAllTrailingSlashes(home)}${path.slice(1)}` : path;
+}
+
+/// A folder as the person picked or typed it, as the path every start names: `~/…` under `home` (this Mac's, when
+/// the page knows it), anything else as it is.
+export function pickedFolderPath(cwd: string, home: string | undefined): string {
+  return cwd.startsWith("~/") ? expandHome(cwd, home) : cwd;
 }
 
 /// What the text asks to start, or undefined for text that names no agent and no folder:
@@ -97,7 +145,7 @@ export function launchIntent(
   const query = text.trim();
   if (!query || !agents.length) return undefined;
   if (looksLikePath(query)) {
-    if (/\s/.test(query)) return undefined;
+    if (WHITESPACE_RE.test(query)) return undefined;
     const first = agents.find((agent) => agent.id === defaultAgent);
     return {
       agents: first ? [first, ...agents.filter((agent) => agent !== first)] : [...agents],
@@ -106,29 +154,42 @@ export function launchIntent(
     };
   }
   // A whole name of several words leads ("claude code ~/x"), else the first word ("claude ~/x").
-  const folded = query.toLocaleLowerCase();
-  const whole = agents.find((agent) => {
-    const name = agent.name.toLocaleLowerCase();
-    return name.includes(" ") && (folded === name || folded.startsWith(`${name} `));
-  });
-  const word = whole ? query.slice(0, whole.name.length) : query.split(/\s+/, 1)[0]!;
+  const folded = foldLocale(query);
+  const foldedAgents = getFoldedAgents(agents);
+  let whole: LaunchAgent | undefined;
+  for (let i = 0; i < foldedAgents.length; i += 1) {
+    const entry = foldedAgents[i]!;
+    if (
+      entry.hasSpace &&
+      (folded === entry.nameLower ||
+        (folded.startsWith(entry.nameLower) && folded.charCodeAt(entry.nameLower.length) === 32))
+    ) {
+      whole = entry.agent;
+      break;
+    }
+  }
+  const word = whole ? query.slice(0, whole.name.length) : firstWord(query);
   const found = whole ? { agents: [whole], exact: true } : agentsNamed(word, agents);
   const named = found.agents;
   if (!named.length) {
     // One word that may name a folder ("cmux"): the default agent there, below the matches.
     const first = agents.find((agent) => agent.id === defaultAgent);
-    if (!first || /\s/.test(query) || query.length < MIN_FOLDER_WORD) return undefined;
+    if (!first || WHITESPACE_RE.test(query) || query.length < MIN_FOLDER_WORD) return undefined;
     return { agents: [first], path: query, named: false };
   }
-  const rest = query
-    .slice(word.length)
-    .trim()
-    .replace(/^in(?:\s+|$)/i, "");
+  const rest = query.slice(word.length).trim().replace(IN_PREFIX_RE, "");
   // The rest is a folder (a path or one word), else the text is a prompt to the agent.
-  if (rest && !looksLikePath(rest) && (/\s/.test(rest) || rest.length < MIN_FOLDER_WORD)) return undefined;
-  if (looksLikePath(rest) && /\s/.test(rest)) return undefined;
-  const before = rest && looksLikePath(rest) ? query.slice(0, query.length - rest.length) : undefined;
+  const restIsPath = looksLikePath(rest);
+  if (rest && !restIsPath && (WHITESPACE_RE.test(rest) || rest.length < MIN_FOLDER_WORD)) return undefined;
+  if (restIsPath && WHITESPACE_RE.test(rest)) return undefined;
+  const before = rest && restIsPath ? query.slice(0, query.length - rest.length) : undefined;
   return { agents: named, path: rest, word, named: found.exact, ...(before ? { before } : {}) };
+}
+
+function folderBaseName(folder: string): string {
+  const trimmed = stripAllTrailingSlashes(folder);
+  const slash = trimmed.lastIndexOf("/");
+  return slash < 0 ? trimmed : trimmed.slice(slash + 1);
 }
 
 /// The known folders a typed folder text finds, best first: for a path, the folders under it (the
@@ -144,54 +205,63 @@ export function folderMatches(
   const seen = new Set<string>();
   const out: { folder: string; score: number; index: number }[] = [];
   const add = (folder: string, score: number, index: number) => {
-    const key = folder.replace(/(.)\/+$/, "$1");
-    if (seen.has(key)) return;
+    const key = stripTrailingSlashesKeepRoot(folder);
+    // A peer's scratch folder is never a start, whichever list named it (a host project, the disk).
+    if (seen.has(key) || isInternalFolder(key)) return;
     seen.add(key);
     out.push({ folder: key, score, index });
   };
   if (!path) {
-    known.slice(0, limit).forEach((folder, index) => add(folder, 1, index));
+    const end = Math.min(limit, known.length);
+    for (let index = 0; index < end; index += 1) add(known[index]!, 1, index);
     return out.map((entry) => entry.folder);
   }
   if (looksLikePath(path)) {
     const full = expandHome(path, options.home);
-    const needle = full.toLocaleLowerCase();
-    const bare = needle.replace(/(.)\/+$/, "$1");
-    known.forEach((folder, index) => {
-      const hay = folder.toLocaleLowerCase();
-      if (hay === bare) add(folder, 3, index);
-      else if (hay.startsWith(needle)) add(folder, 2, index);
-    });
+    const needle = foldLocale(full);
+    const bare = stripTrailingSlashesKeepRoot(needle);
+    // Cache lowercased known folder paths once per `known` list so path-mode keystrokes avoid
+    // repeating `toLocaleLowerCase()` on every known folder.
+    const foldedPaths = foldedTexts(known, "launchPaths", (list) => list.map((folder) => foldLocale(folder)));
+    for (let index = 0; index < known.length; index += 1) {
+      const hay = foldedPaths[index]!;
+      if (hay === bare) add(known[index]!, 3, index);
+      else if (hay.startsWith(needle)) add(known[index]!, 2, index);
+    }
     const listing = options.listing;
     if (listing && listing.parent === parentOf(full)) {
-      const name = full.slice(full.lastIndexOf("/") + 1).toLocaleLowerCase();
+      const name = foldLocale(full.slice(full.lastIndexOf("/") + 1));
       const base = listing.parent === "/" ? "" : listing.parent;
-      listing.folders.forEach((child, index) => {
-        if (!child.toLocaleLowerCase().startsWith(name)) return;
-        const folder = `${base}/${child}`;
-        add(folder, child.toLocaleLowerCase() === name ? 3 : 1.5, known.length + index);
-      });
+      const listingFolders = listing.folders;
+      const foldedListing = foldedTexts(listingFolders, "listingLower", (list) => list.map(foldLocale));
+      for (let index = 0; index < listingFolders.length; index += 1) {
+        const childLower = foldedListing[index]!;
+        if (!childLower.startsWith(name)) continue;
+        add(`${base}/${listingFolders[index]!}`, childLower === name ? 3 : 1.5, known.length + index);
+      }
     }
   } else {
     const needle = path.trim().toLowerCase();
     // Each folder's name and `~` path lowercased once per list, not on every key (foldedTexts).
     const folded = foldedTexts(known, "folders", (list) =>
       list.map((folder) => ({
-        name: (folder.replace(/\/+$/, "").split("/").pop() ?? folder).toLowerCase(),
+        name: folderBaseName(folder).toLowerCase(),
         shown: homePath(folder).toLowerCase(),
       })),
     );
-    known.forEach((folder, index) => {
+    const allowShown = needle.length >= MIN_FOLDER_WORD;
+    for (let index = 0; index < known.length; index += 1) {
       const texts = folded[index]!;
       const score = foldedScore(needle, texts.name);
-      if (score >= 2) add(folder, score, index);
-      else if (needle.length >= MIN_FOLDER_WORD && foldedScore(needle, texts.shown) >= 2) add(folder, 1, index);
-    });
+      if (score >= 2) add(known[index]!, score, index);
+      else if (allowShown && foldedScore(needle, texts.shown) >= 2) add(known[index]!, 1, index);
+    }
   }
-  return out
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, limit)
-    .map((entry) => entry.folder);
+  if (out.length > 1) out.sort((a, b) => b.score - a.score || a.index - b.index);
+  const take = Math.min(limit, out.length);
+  const result: string[] = [];
+  for (let i = 0; i < take; i += 1) result.push(out[i]!.folder);
+  return result;
 }
 
 /// The folder whose subfolders complete `full`'s last part: `/Users/me/fun` for
@@ -214,7 +284,7 @@ export function listingWanted(
   if (!intent || !looksLikePath(intent.path)) return undefined;
   // "/model" or "/rev" is a slash command being typed, not a folder under /: only "/" itself or a
   // path with a second part ("/Users/") lists from the disk.
-  if (intent.path.startsWith("/") && intent.path !== "/" && !intent.path.slice(1).includes("/")) return undefined;
+  if (intent.path.startsWith("/") && intent.path !== "/" && intent.path.indexOf("/", 1) < 0) return undefined;
   const full = expandHome(intent.path, home);
   return full.startsWith("/") ? parentOf(full) : undefined;
 }
@@ -242,155 +312,96 @@ export function launchRows(
     ...(context.listing ? { listing: context.listing } : {}),
   });
   if (!folders.length) return { rows: [], named: false };
-  const fill = (folder: string) => {
-    if (!intent.path || !looksLikePath(intent.path)) return undefined;
-    const shown = intent.path.startsWith("~") ? homePath(folder) : folder;
-    const prefix = intent.before ?? "";
-    return `${prefix}${shown}/`;
-  };
-  const row = (agent: LaunchAgent, folder: string): LaunchRow => {
-    const completed = fill(folder);
-    return {
-      type: "launch",
-      harness: agent.id,
-      agent: agent.name,
-      folder,
-      ...(completed ? { fill: completed } : {}),
-    };
+  const pathIsLikePath = Boolean(intent.path) && looksLikePath(intent.path);
+  const pathStartsTilde = pathIsLikePath && intent.path.startsWith("~");
+  const prefix = intent.before ?? "";
+  const makeRow = (agent: LaunchAgent, folder: string): LaunchRow => {
+    if (!pathIsLikePath) {
+      return { type: "launch", harness: agent.id, agent: agent.name, folder };
+    }
+    const shown = pathStartsTilde ? homePath(folder) : folder;
+    return { type: "launch", harness: agent.id, agent: agent.name, folder, fill: `${prefix}${shown}/` };
   };
   const rows: LaunchRow[] = [];
   if (intent.named) {
-    for (const folder of folders) for (const agent of intent.agents) rows.push(row(agent, folder));
+    outer: for (let f = 0; f < folders.length; f += 1) {
+      const folder = folders[f]!;
+      for (let a = 0; a < intent.agents.length; a += 1) {
+        rows.push(makeRow(intent.agents[a]!, folder));
+        if (rows.length === MAX_LAUNCH_ROWS) break outer;
+      }
+    }
   } else {
-    const [lead, ...others] = intent.agents;
-    const [best, ...rest] = folders;
-    if (lead && best) rows.push(row(lead, best));
-    for (const agent of others) rows.push(row(agent, best!));
-    if (lead) for (const folder of rest) rows.push(row(lead, folder));
+    const lead = intent.agents[0];
+    const best = folders[0];
+    if (lead && best) rows.push(makeRow(lead, best));
+    for (let a = 1; a < intent.agents.length && rows.length < MAX_LAUNCH_ROWS; a += 1) {
+      rows.push(makeRow(intent.agents[a]!, best!));
+    }
+    if (lead) {
+      for (let f = 1; f < folders.length && rows.length < MAX_LAUNCH_ROWS; f += 1) {
+        rows.push(makeRow(lead, folders[f]!));
+      }
+    }
   }
   // A word after the agent's name leads only when it is a folder's whole name ("codex cmux"): a
   // word that only starts one ("claude tests" with ~/code/tests-e2e) may be a one-word prompt, so
   // its starts list under Ask and Return still asks.
-  const word = intent.path && !looksLikePath(intent.path) ? intent.path.toLocaleLowerCase() : undefined;
-  const whole = !word || folders.some((folder) => (folder.split("/").pop() ?? "").toLocaleLowerCase() === word);
-  return { rows: rows.slice(0, MAX_LAUNCH_ROWS), named: intent.named && whole };
-}
-
-/// One chat row.
-export type ChatRow = { type: "chat"; id: string; key?: string; title: string; harness?: string };
-
-/// The chats whose title (or folder name) the text finds: a prefix or a word's start, or for 3+
-/// characters anywhere in the title; the newest first within a tier. A live session and a device
-/// chat for the same harness chat are one row (the live one).
-export function chatRows(query: string, chats: readonly OmnibarChat[], limit = MAX_CHAT_ROWS): ChatRow[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle || !chats.length) return [];
-  // Each title and folder name lowercased once per list, not on every key (foldedTexts).
-  const folded = foldedTexts(chats, "chats", (list) =>
-    list.map((chat) => ({ title: chat.title.toLowerCase(), folder: chat.cwd?.split("/").pop()?.toLowerCase() })),
-  );
-  const scored: { chat: OmnibarChat; score: number; index: number }[] = [];
-  chats.forEach((chat, index) => {
-    const texts = folded[index]!;
-    const title = foldedScore(needle, texts.title);
-    const folder = foldedScore(needle, texts.folder);
-    const score = Math.max(title, folder >= 2 ? folder - 0.5 : 0);
-    if (score >= 2 || (score > 0 && needle.length >= MIN_SUBSTRING)) scored.push({ chat, score, index });
-  });
-  const seen = new Set<string>();
-  return scored
-    .sort((a, b) => b.score - a.score || (b.chat.at ?? 0) - (a.chat.at ?? 0) || a.index - b.index)
-    .filter(({ chat }) => {
-      const key = chat.same ?? chat.key ?? chat.id;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, limit)
-    .map(({ chat }) => ({
-      type: "chat",
-      id: chat.id,
-      ...(chat.key ? { key: chat.key } : {}),
-      title: chat.title,
-      ...(chat.harness ? { harness: chat.harness } : {}),
-    }));
+  const word = intent.path && !pathIsLikePath ? foldLocale(intent.path) : undefined;
+  let whole = !word;
+  if (word) {
+    for (let i = 0; i < folders.length; i += 1) {
+      const folder = folders[i]!;
+      const slash = folder.lastIndexOf("/");
+      const tail = slash < 0 ? folder : folder.slice(slash + 1);
+      if (foldLocale(tail) === word) {
+        whole = true;
+        break;
+      }
+    }
+  }
+  return { rows, named: intent.named && whole };
 }
 
 /// The most folders the field searches: the projects, then the newest chats' folders.
 export const MAX_KNOWN_FOLDERS = 200;
-/// The most chats the field searches on each key (the device index's own search finds the rest).
-export const MAX_KNOWN_CHATS = 500;
 
-/// `/`, `/Users`, a home folder, a private agent-home folder: never a folder to start in.
+/// `/`, `/Users`, a home folder, a private agent-home folder, a peer's scratch folder: never a
+/// folder to start in.
 function startable(cwd: string | undefined): cwd is string {
-  return !!cwd && cwd.startsWith("/") && !/^\/(?:(?:Users|home)(?:\/[^/]+)?)?\/?$/.test(cwd) && !isAgentHome(cwd);
+  return !!cwd && cwd.startsWith("/") && !ROOT_OR_HOME_RE.test(cwd) && !isInternalFolder(cwd);
+}
+
+/// The folder the field completes from for a chat: its own folder when it works on this Mac and may start one.
+export function omnibarFolder(session: AcpmuxSessionEntry): string | undefined {
+  if (session.peer || session.hostKind === "cloud" || !startable(session.cwd)) return undefined;
+  return stripTrailingSlashesKeepRoot(session.cwd);
 }
 
 /// The folders the field completes from: this Mac's projects in the host's order, then the
-/// folders of the newest chats here, once each.
+/// folders of the newest chats here (`recent`, newest first: sessionList.ts `recentFolders` of
+/// `omnibarFolder`), once each.
 export function omnibarFolders(
   projects: readonly { cwd: string; peer?: string }[] | undefined,
-  sessions: readonly AcpmuxSessionEntry[],
+  recent: readonly string[],
 ): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   const add = (cwd: string | undefined) => {
     if (!startable(cwd) || out.length >= MAX_KNOWN_FOLDERS) return;
-    const key = cwd.replace(/(.)\/+$/, "$1");
+    const key = stripTrailingSlashesKeepRoot(cwd);
     if (seen.has(key)) return;
     seen.add(key);
     out.push(key);
   };
-  for (const project of projects ?? []) if (!project.peer) add(project.cwd);
-  const local = sessions.filter((session) => !session.peer && session.hostKind !== "cloud");
-  const newest = [...local].sort((a, b) => (b.activityAt ?? b.updatedAt ?? 0) - (a.activityAt ?? a.updatedAt ?? 0));
-  for (const session of newest) add(session.cwd);
+  if (projects) {
+    for (let i = 0; i < projects.length && out.length < MAX_KNOWN_FOLDERS; i += 1) {
+      const project = projects[i]!;
+      if (!project.peer) add(project.cwd);
+    }
+  }
+  for (let i = 0; i < recent.length && out.length < MAX_KNOWN_FOLDERS; i += 1) {
+    add(recent[i]);
+  }
   return out;
-}
-
-/// The chats the field searches: the live sessions (a sub-agent's folds under its chat), then the
-/// device index's chats its search found for the text, then the ones it pushed, newest first.
-export function omnibarChats(
-  sessions: readonly AcpmuxSessionEntry[],
-  searched: readonly AllChatsRow[],
-  pushed: readonly DeviceChat[],
-): OmnibarChat[] {
-  const out: OmnibarChat[] = [];
-  for (const session of withoutChildren([...sessions])) {
-    const title = session.displayTitle ?? session.title ?? session.name;
-    if (!title) continue;
-    const at = session.activityAt ?? session.updatedAt;
-    out.push({
-      id: session.sessionId,
-      title,
-      ...(session.harness ? { harness: session.harness } : {}),
-      ...(session.cwd && !isAgentHome(session.cwd) ? { cwd: session.cwd } : {}),
-      ...(session.harness && session.agentSessionId ? { same: `${session.harness}:${session.agentSessionId}` } : {}),
-      ...(at ? { at } : {}),
-    });
-  }
-  for (const chat of searched) {
-    if (!chat.title) continue;
-    out.push({
-      id: chat.key,
-      key: chat.key,
-      same: chat.key,
-      title: chat.title,
-      harness: chat.harness,
-      ...(chat.cwd ? { cwd: chat.cwd } : {}),
-      at: chat.updatedAt,
-    });
-  }
-  for (const chat of pushed) {
-    if (!chat.title || chat.parent) continue;
-    out.push({
-      id: chat.key,
-      key: chat.key,
-      same: chat.key,
-      title: chat.title,
-      harness: chat.harness,
-      at: chat.updatedAt,
-    });
-  }
-  return out.slice(0, MAX_KNOWN_CHATS);
 }

@@ -394,43 +394,15 @@ fn screen_tabs(
     Ok((records, panes))
 }
 
-/// A closing screen: its name and tab records (`tabs`, the flat list older
-/// readers take), and its layout (`layout`, the split tree of pane ids;
-/// `panes`, each pane's tabs and selected tab; `active_pane`;
-/// `zoomed_pane`), so a reopen rebuilds the splits it had.
+/// A closing screen: its name, tabs, split tree and viewport columns (when
+/// active), so a reopen rebuilds the splits and viewport columns it had.
 fn screen_record(
     connection: &Connection,
     screen_id: &str,
     skip: &HashSet<String>,
 ) -> anyhow::Result<Value> {
-    let row = connection
-        .query_row(
-            "SELECT name, layout_json, active_pane_id, zoomed_pane_id
-             FROM resource_screens WHERE public_id = ?1",
-            [screen_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                ))
-            },
-        )
-        .optional()?;
     let (tabs, panes) = screen_tabs(connection, screen_id, skip)?;
-    let Some((name, layout, active_pane, zoomed_pane)) = row else {
-        return Ok(json!({"name": null, "tabs": tabs}));
-    };
-    let layout = serde_json::from_str::<Value>(&layout).unwrap_or(Value::Null);
-    Ok(json!({
-        "name": name,
-        "tabs": tabs,
-        "layout": layout,
-        "panes": panes,
-        "active_pane": active_pane,
-        "zoomed_pane": zoomed_pane,
-    }))
+    super::closed_screen_layout::screen_record(connection, screen_id, tabs, panes)
 }
 
 /// Store one group of `members` (top-most closed objects, in restore order)
@@ -669,12 +641,36 @@ pub(crate) fn group_kind(members: &[Value]) -> &'static str {
     }
 }
 
-/// The window record (`install/window`) whose sidebar lists the workspace,
-/// or that shows it. None when no window lists it (a TUI-only session).
+/// The window record (`install/window`) a close of the workspace's objects
+/// left: the open window that shows it (`workspace_key`, or `stage_key`
+/// while a docked workspace has focus), else one whose sidebar lists it.
+/// Every window's sidebar may list the same workspaces, so the listing
+/// alone named another window for a close made in this one, and
+/// Cmd-Shift-T there skipped it as another live window's group. None when
+/// no window lists it (a TUI-only session).
 fn window_of_workspace(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Option<String>> {
+    let showing = connection
+        .prepare_cached(
+            "SELECT r.install_id || '/' || r.window_id
+             FROM resource_workspaces AS w, window_records AS r
+             WHERE w.public_id = ?1 AND json_valid(r.record_json)
+               AND (json_extract(r.record_json, '$.workspace_key') = w.workspace_key
+                 OR json_extract(r.record_json, '$.stage_key') = w.workspace_key)
+               AND COALESCE(json_extract(r.record_json, '$.closed'), 0) = 0
+             ORDER BY r.updated_at_ms DESC
+             LIMIT 1",
+        )?
+        .query_row([workspace_id], |row| row.get::<_, String>(0))
+        .optional()?;
+    if showing.is_some() {
+        return Ok(showing);
+    }
+    if let Some(window) = super::window_record_parts::window_listing(connection, workspace_id)? {
+        return Ok(Some(window)); // a record in parts lists its workspaces as rows
+    }
     Ok(connection
         .query_row(
             "SELECT r.install_id || '/' || r.window_id

@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice17_step_migration.py"
+lane = "manual"
+reason = "Guards YAML-Exodus Slice 17 step migration (bench-relevance-pr, sdk-go-validate, screen-share-netem-unit, swift-acpmux-protocol check); run python3 tests/test_ci_slice17_step_migration.py after editing those steps or workflows."

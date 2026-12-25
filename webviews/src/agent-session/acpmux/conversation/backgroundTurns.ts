@@ -17,6 +17,8 @@ import type { Folds } from "./viewFolds";
 import type { Translate } from "../i18n";
 import { backgroundReactionLook, reactsOnCall } from "./backgroundReaction.experiment";
 import { backgroundTurnLook, backgroundTurnsInline } from "./backgroundTurnLook.experiment";
+import { isQuietThought, isThought } from "./thoughts";
+import { isVisiblyEmptyMessage } from "./visibleMessage";
 
 /// The line of one background turn (direct.ts makes it at the turn's started record). Its rows are
 /// the rows an event between its started and ended record made (`inBackground`).
@@ -76,6 +78,15 @@ export const foldsBackground = (row: AcpmuxRow): boolean =>
   row.background.ownTurn !== true &&
   (row.background.running || row.background.quiet === true || backgroundWeight(row.background) === "silent");
 
+/// Whether a background turn ended and its rows draw at rest: it ended with something to say
+/// (`foldsBackground`), or, inline, it ended at all, as its calls draw where they ran
+/// (`hiddenInBackground`) whatever acpmux called it. turns.ts ends such a turn on its row of actions.
+export const endsDrawingRows = (row: AcpmuxRow): boolean =>
+  row.kind === BACKGROUND_TURN &&
+  row.background !== undefined &&
+  !row.background.running &&
+  (!foldsBackground(row) || backgroundTurnsInline(experimentArm(backgroundTurnLook)));
+
 /// Whether a background turn's reply says nothing: only dots, middle dots, bullets or an ellipsis
 /// ("·", ".", "…"), which Claude answers a task's end with (Leo, 2026-11-02: "why do you still do
 /// these"). Such a reply is never the agent's own turn: its task's call keeps its mark and the turn
@@ -83,6 +94,37 @@ export const foldsBackground = (row: AcpmuxRow): boolean =>
 export function saysNothing(reply: string): boolean {
   return /^[\s.·•…]*$/u.test(reply);
 }
+
+/// Whether a background turn's reply is quiet, as acpmux decides it for the turns Claude Code runs on
+/// its own (hub/background_turn.rs `is_quiet`, the one rule): at most one short line, with no
+/// question and no link. The pane reads it only for the turn a background command's finish opens
+/// (bgDoneNotice.ts), which acpmux prompts itself and so never brackets.
+export function isQuietReply(reply: string): boolean {
+  const text = reply.trim();
+  const len = text.length;
+  if (len === 0) return true;
+  if (len > QUIET_LINE * 2 || text.includes("?") || text.includes("://")) return false;
+  // `text` is trimmed, so any newline means both the first line and the last line are non-empty,
+  // hence at least 2 non-empty lines.
+  if (text.includes("\n")) return false;
+  if (len <= QUIET_LINE) return true;
+  let codePoints = 0;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    codePoints += 1;
+    if (codePoints > QUIET_LINE) return false;
+  }
+  return true;
+}
+/// acpmux's `SHORT_LINE`: the longest reply, in characters, that still reads as one short line.
+const QUIET_LINE = 160;
+
+/// A background command's finish that ran as a background turn (bgDoneNotice.ts `bg-done-<task>`).
+const isBgDone = (turn: AcpmuxBackgroundTurn) => turn.id.startsWith("bg-done-");
 
 /// Whether a background turn draws its line: one that folds, while it runs or once it has a row of
 /// its own to open to. A quiet one that ended with none has nothing to show (Leo, 2026-11-03: "these
@@ -115,9 +157,12 @@ export function drawsBackgroundLine(row: AcpmuxRow): boolean {
 /// Whether a background turn that does not fold still draws its line, over its rows: a failure
 /// that ended with something to say keeps its named line, so a long reply never hides what failed
 /// (cmux#33319). Its rows draw as they came under it; the line opens nothing.
+/// A background command's finish that reported something keeps its line too: the line is the
+/// prompt its report answers, and without it the report read as an answer to nothing.
 export function headsBackground(row: AcpmuxRow): boolean {
   if (row.kind !== BACKGROUND_TURN || !row.background || foldsBackground(row)) return false;
-  return backgroundWeight(row.background) === "failure";
+  const weight = backgroundWeight(row.background);
+  return weight === "failure" || (weight === "result" && isBgDone(row.background));
 }
 
 /// Update the owner set while a caller is already walking the transcript. Keeping this mutation
@@ -150,7 +195,7 @@ export function foldedBackgroundIds(rows: readonly AcpmuxRow[], expanded: Folds)
 
 export function foldBackgroundTurns(rows: AcpmuxRow[], expanded: Folds): AcpmuxRow[] {
   if (!rows.some((row) => row.kind === BACKGROUND_TURN)) return rows;
-  const folding = foldedBackgroundIds(rows, expanded);
+  const folding = foldedWithoutWork(rows, 0, rows.length, foldedBackgroundIds(rows, expanded));
   const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
   return rows.filter((row) => {
     // A line that draws nothing still draws while open (Find opened it), so it can close again.
@@ -175,13 +220,98 @@ export function hiddenInBackground(row: AcpmuxRow, folded: ReadonlySet<string>):
   return row.kind === "assistant" || !backgroundTurnsInline(experimentArm(backgroundTurnLook));
 }
 
+/// Whether `row` draws work of its own inline (a call, a thought with words to read, any row that is
+/// not the agent's text): what a turn's "Worked for" folds over.
+/// What a row of a quiet background turn draws inline: "thought" (a thought that draws, which a
+/// "Worked for" folds), "call" (a tool call or any other row that is the turn's own content), or
+/// nothing (its reply, its line, its footer).
+const inlineWork = (row: AcpmuxRow): "thought" | "call" | undefined => {
+  if (row.kind === "activity") {
+    const items = row.items ?? [];
+    if (items.some((item) => item.tool !== undefined)) return "call";
+    return items.some((item) => isThought(item) && !isQuietThought(item)) ? "thought" : undefined;
+  }
+  return row.kind === "assistant" || row.kind === BACKGROUND_TURN || row.kind === "turnSummary" || row.kind === "typing"
+    ? undefined
+    : "call";
+};
+
+/// `folded` without the ended background turns in `rows[start..end)` whose only inline work is
+/// thought: such a turn draws a "Worked for" over its thought, and its answer always draws under it.
+/// Inline, a quiet turn hid its reply while its thought drew, so a turn of one thought and two
+/// sentences read as "Background task finished", "Worked for", then nothing, its answer nowhere
+/// (Leo, 2026-11-25: "this is extremely strange"). A quiet turn of calls keeps its calls as its
+/// content and its quiet reply hidden (backgroundTurnInline.test.ts), and one that only replied
+/// still draws nothing but its line. `folded` itself when nothing changes (no allocation on the
+/// common path).
+const CHANGING_TOOL_KINDS = new Set(["edit", "delete", "move"]);
+
+function hasChangingTool(row: AcpmuxRow): boolean {
+  if (row.kind !== "activity" || !row.items) return false;
+  return row.items.some((item) => item.tool?.kind !== undefined && CHANGING_TOOL_KINDS.has(item.tool.kind));
+}
+
+export function foldedWithoutWork(
+  rows: readonly AcpmuxRow[],
+  start: number,
+  end: number,
+  folded: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (folded.size === 0 || !backgroundTurnsInline(experimentArm(backgroundTurnLook))) return folded;
+  // Per ended turn whose line this stretch holds: the most its rows draw inline, a call outranking
+  // a thought. Per running turn whose line this stretch holds: once it has already produced
+  // anything that can never end as `quiet: true` on the server (joined reply text crossing the
+  // quiet threshold, or a file-changing tool call), reveal its replies immediately rather than
+  // hiding them behind a running bracket that may stay open for hours.
+  let work: Map<string, "thought" | "call" | undefined> | undefined;
+  let running: Map<string, { text: string; loud: boolean }> | undefined;
+  for (let at = start; at < end; at += 1) {
+    const row = rows[at]!;
+    if (row.kind === BACKGROUND_TURN && row.background && folded.has(row.background.id)) {
+      if (row.background.running) (running ??= new Map()).set(row.background.id, { text: "", loud: false });
+      else (work ??= new Map()).set(row.background.id, undefined);
+      continue;
+    }
+    const id = row.inBackground;
+    if (id === undefined) continue;
+    const live = running?.get(id);
+    if (live && !live.loud) {
+      if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) {
+        live.text += row.text ?? "";
+        if (!isQuietReply(live.text)) live.loud = true;
+      } else if (hasChangingTool(row)) {
+        live.loud = true;
+      }
+      continue;
+    }
+    if (!work?.has(id) || work.get(id) === "call") continue;
+    const drawn = inlineWork(row);
+    if (drawn) work.set(id, drawn);
+  }
+  let out: Set<string> | undefined;
+  for (const [id, drawn] of work ?? []) {
+    if (drawn !== "thought") continue;
+    out ??= new Set(folded);
+    out.delete(id);
+  }
+  for (const [id, state] of running ?? []) {
+    if (!state.loud) continue;
+    out ??= new Set(folded);
+    out.delete(id);
+  }
+  return out ?? folded;
+}
+
 /// The ids of the open background lines in `rows[start..end)`, which a cached turn compares.
 export function openBackgroundTurns(rows: readonly AcpmuxRow[], start: number, end: number, expanded: Folds): string {
   if (expanded.size === 0) return "";
   let open = "";
   for (let at = start; at < end; at += 1) {
     const row = rows[at]!;
-    if (row.kind === BACKGROUND_TURN && expanded.has(row.id)) open += `${row.id} `;
+    if (row.kind !== BACKGROUND_TURN) continue;
+    // Its own line, and the "Worked for" over its work once it ended (turns.ts `foldTailTurns`).
+    const worked = expanded.has(`worked-${row.id}`);
+    if (worked || expanded.has(row.id)) open += `${row.id}${worked ? "+" : ""} `;
   }
   return open;
 }

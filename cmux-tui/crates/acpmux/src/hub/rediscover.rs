@@ -25,6 +25,10 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
+        #[cfg(unix)]
+        if harness == Some(crate::config::CMUX_MODELS_PROFILE) || preset.is_some() {
+            self.retry_chief_model().await;
+        }
         let missing = |cfg: &Config| {
             let head = harness
                 .map(str::to_owned)
@@ -41,10 +45,8 @@ impl Hub {
         // installed reloads nothing).
         let probe = self.config.read().await.clone();
         let found = tokio::task::spawn_blocking(move || {
-            let route =
-                crate::config::coderouter_claude_route(probe.coderouter_claude_route.as_deref());
             let mut probe = probe;
-            probe.join_discovered(crate::config::discover_harnesses(route.as_deref()));
+            probe.join_discovered(crate::config::discover_harnesses());
             probe
         })
         .await;

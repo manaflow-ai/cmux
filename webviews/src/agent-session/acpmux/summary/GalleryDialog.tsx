@@ -5,7 +5,6 @@ import { useMemo, useRef, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { keyedIconProps } from "../../../ui/DialogButton";
 import { RenderCard } from "../conversation/RenderCard";
-import { canRender } from "../conversation/renderCardModel";
 import { ToolImages } from "../conversation/ToolRow";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { Close } from "../conversation/icons";
@@ -36,7 +35,6 @@ export function GalleryDialog({
   const items = useMemo(() => chatGallery(rows), [rows]);
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const shown = galleryItems(items, filter);
-  const framed = canRender();
   // Below the pane's tab row, as the image viewer (header/tabRow.ts belowTabRowStyle).
   const below = belowTabRowStyle(useTabRow());
   return (
@@ -46,7 +44,7 @@ export function GalleryDialog({
         if (!open) onClose();
       }}
       label={t("gallery.title")}
-      className="acpmux-chat-gallery"
+      className="acpmux-chat-gallery ui-glass"
       backdropClassName="acpmux-image-viewer-backdrop"
       style={below}
       initialFocus={close}
@@ -101,12 +99,7 @@ export function GalleryDialog({
             </figure>
           ) : (
             <figure key={item.key} className="acpmux-chat-gallery-tile is-render" data-gallery-kind="render">
-              {/* The pane on a dev server has no render frame (RenderCard.tsx): the title alone. */}
-              {framed ? (
-                <RenderCard call={item.call} />
-              ) : (
-                <span className="acpmux-chat-gallery-title">{item.call.title ?? t("render.untitled")}</span>
-              )}
+              <RenderCard call={item.call} />
             </figure>
           ),
         )}

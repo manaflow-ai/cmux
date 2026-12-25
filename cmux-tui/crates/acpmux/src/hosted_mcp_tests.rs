@@ -247,3 +247,338 @@ fn hosted_mcp_refusals_name_what_the_person_does() {
     let odd = refusal_text(Some("x\n\u{1b}[31mBearer abc def"));
     assert_eq!(odd, "cmux could not get a sign-in token (x31mBearerabcdef).");
 }
+
+#[tokio::test]
+async fn hosted_mcp_asks_the_cli_once_while_a_refusal_is_held() {
+    let dir = temp_dir("refusal-held");
+    let count = dir.join("mints");
+    let cmux = script(
+        &dir,
+        &format!(
+            r#"n=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'
+echo '{{"code":"not_signed_in","message":"Sign in to cmux first"}}' >&2; exit 3"#,
+            c = count.display()
+        ),
+    );
+    let mut bridge = Bridge::new(cmux, None).unwrap();
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    for _ in 0..2 {
+        let reply = bridge.handle(&list).await.unwrap();
+        assert_eq!(reply["error"]["code"], -32002, "{reply}");
+        assert!(reply["error"]["message"].as_str().unwrap().contains("Not signed in"), "{reply}");
+    }
+    assert_eq!(mints(&dir), 1, "the held refusal answered the second list");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hosted_mcp_is_on_unless_the_env_or_the_setting_turns_it_off() {
+    assert!(enabled_from(None, None));
+    assert!(enabled_from(Some("1"), None));
+    assert!(enabled_from(Some(""), Some(true)));
+    assert!(!enabled_from(Some("0"), None));
+    assert!(!enabled_from(Some(" 0\n"), Some(true)));
+    assert!(!enabled_from(None, Some(false)));
+    assert!(!enabled_from(Some("1"), Some(false)));
+}
+
+/// A fake Cloud machine agent on a socket under /tmp: answers each line with `answer` and records
+/// the lines it read.
+async fn cloud_agent(answer: Value) -> (std::path::PathBuf, Arc<Mutex<Vec<String>>>) {
+    // A socket path holds at most ~104 bytes and TMPDIR plus a UUID can pass that: a short name.
+    let short = uuid::Uuid::now_v7().simple().to_string();
+    let path = std::path::PathBuf::from(format!("/tmp/ahm-{}.sock", &short[short.len() - 12..]));
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    tokio::spawn(async move {
+        while let Ok((sock, _)) = listener.accept().await {
+            let (read, mut write) = sock.into_split();
+            let mut line = String::new();
+            BufReader::new(read).read_line(&mut line).await.unwrap();
+            log.lock().unwrap().push(line);
+            let mut text = answer.to_string();
+            text.push('\n');
+            write.write_all(text.as_bytes()).await.unwrap();
+        }
+    });
+    (path, seen)
+}
+
+#[tokio::test]
+async fn hosted_mcp_on_cloud_sends_each_message_over_the_agent_socket_with_no_token() {
+    let dir = temp_dir("cloud");
+    let answer = json!({"ok": true, "status": 200, "body": {"jsonrpc": "2.0", "id": 4,
+        "result": {"tools": [{"name": "linear_search"}]}}});
+    let (socket, seen) = cloud_agent(answer).await;
+    let socket_path = socket.clone();
+    let mut bridge = Bridge::cloud(socket).unwrap();
+    let list = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"});
+    let reply = bridge.handle(&list).await.unwrap();
+    assert_eq!(reply["result"]["tools"][0]["name"], "linear_search", "{reply}");
+    let lines = seen.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1, "no upstream initialize on Cloud: {lines:?}");
+    let line: Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(line, json!({"mcp.call": {"body": list}}));
+    assert!(!lines[0].to_ascii_lowercase().contains("bearer"), "{}", lines[0]);
+    let _ = std::fs::remove_file(&socket_path);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hosted_mcp_on_cloud_says_why_a_call_failed() {
+    let id = json!(9);
+    let refused = |status: u64| json!({"ok": true, "status": status, "body": {}});
+    assert!(cloud_reply(&refused(401), &id).unwrap_err().contains("refused this machine"));
+    assert!(cloud_reply(&refused(403), &id).unwrap_err().contains("refused this machine"));
+    assert!(cloud_reply(&refused(404), &id).unwrap_err().contains("no hosted MCP server yet"));
+    assert!(cloud_reply(&refused(502), &id).unwrap_err().contains("HTTP 502"));
+    let unbound = json!({"ok": false, "error": {"code": "vm.unbound",
+        "message": "this machine is not bound to cmux Cloud yet"}});
+    assert_eq!(
+        cloud_reply(&unbound, &id).unwrap_err(),
+        "this machine is not bound to cmux Cloud yet"
+    );
+    let other_id =
+        json!({"ok": true, "status": 200, "body": {"jsonrpc": "2.0", "id": 8, "result": {}}});
+    assert!(cloud_reply(&other_id, &id).is_err());
+}
+
+#[tokio::test]
+async fn a_chief_gateway_mints_only_from_the_scoped_app() {
+    let dir = temp_dir("owner-mint");
+    let cmux = script(
+        &dir,
+        r#"[ "$*" = "--json auth token" ] || exit 9
+[ "$CMUX_SOCKET_PATH" = "/owned/control.sock" ] || exit 10
+[ "$CMUX_TUI_SOCKET" = "/owned/daemon.sock" ] || exit 11
+[ -z "$UNRELATED_SECRET_FOR_TEST" ] || exit 12
+printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'"#,
+    );
+    let env = std::collections::HashMap::from([
+        ("CMUX_SOCKET_PATH".into(), "/owned/control.sock".into()),
+        ("CMUX_TUI_SOCKET".into(), "/owned/daemon.sock".into()),
+        ("UNRELATED_SECRET_FOR_TEST".into(), "do-not-export".into()),
+    ]);
+    let result = crate::tool_env::scope(env, mint(&cmux, None)).await;
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(result.is_ok(), "mint command did not receive the scoped sockets");
+}
+
+#[test]
+fn a_chief_gateway_has_its_own_team_space_and_issuer() {
+    check_gateway_scope("state/app.sock");
+    check_gateway_scope("custom-control.sock");
+}
+
+fn check_gateway_scope(control: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("tui")).unwrap();
+    let record = root.join("tui/build-space");
+    let run = || {
+        let env = std::collections::HashMap::from([
+            ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
+            ("CMUX_SOCKET_PATH".into(), root.join(control).display().to_string()),
+            (
+                "CMUX_CHIEF_OWNER_SOCKET".into(),
+                root.join("optchat/owner.sock").display().to_string(),
+            ),
+            (ORIGIN_ENV.into(), "http://localhost:9300".into()),
+            ("CMUX_BUILD_SPACE".into(), "dev:launcher".into()),
+        ]);
+        crate::tool_env::sync_scope(env, Bridge::from_env)
+    };
+    std::fs::write(&record, "dev:desk").unwrap();
+    let a = run().unwrap();
+    std::fs::write(&record, "").unwrap();
+    let b = run().unwrap();
+    assert_eq!(a.space.as_ref().unwrap().as_str(), "dev:desk");
+    assert!(a.cloud.is_none() && a.origin.is_none());
+    assert!(b.space.is_none());
+    std::fs::write(&record, "bad space").unwrap();
+    assert!(run().is_err());
+    std::fs::remove_file(&record).unwrap();
+    assert!(run().is_err(), "missing record on an arbitrary home");
+    #[cfg(unix)]
+    {
+        let other = root.join("other");
+        std::fs::write(&other, "dev:other").unwrap();
+        std::os::unix::fs::symlink(other, &record).unwrap();
+        assert!(run().is_err());
+    }
+}
+
+#[test]
+fn a_chief_route_in_an_isolated_home_needs_its_space_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("isolated/desk");
+    let get = |key: &str| match key {
+        "CMUX_CHIEF_HOME" => Some(home.display().to_string()),
+        "CMUX_SOCKET_PATH" => Some(home.join("state/app.sock").display().to_string()),
+        "CMUX_CHIEF_OWNER_SOCKET" => Some(home.join("optchat/owner.sock").display().to_string()),
+        _ => None,
+    };
+    let owner = crate::config::chief_builtins::cloud::App::from_env(get).unwrap();
+    assert!(owner.space().is_err());
+}
+
+#[test]
+fn a_chief_route_without_a_record_must_be_a_known_shared_home() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [
+        "com.cmuxterm.app.debug.desk",
+        "com.cmuxterm.app.debug.desk.lia",
+        "com.cmuxterm.app.staging.probe",
+        "isolated/desk",
+        "arbitrary/shared",
+    ] {
+        let root = dir.path().join(".cmux/chief").join(name);
+        std::fs::create_dir_all(root.join("tui")).unwrap();
+        let get = |key: &str| match key {
+            "CMUX_CHIEF_HOME" => Some(root.display().to_string()),
+            "CMUX_SOCKET_PATH" => Some(root.join("state/app.sock").display().to_string()),
+            "CMUX_CHIEF_OWNER_SOCKET" => {
+                Some(root.join("optchat/owner.sock").display().to_string())
+            }
+            _ => None,
+        };
+        let app = crate::config::chief_builtins::cloud::App::from_env(get).unwrap();
+        assert!(app.space().is_err(), "{name} must never inherit the unscoped Cloud");
+        std::fs::write(root.join("tui/build-space"), "dev:verified").unwrap();
+        assert_eq!(app.space().unwrap().unwrap().as_str(), "dev:verified");
+    }
+}
+
+#[tokio::test]
+async fn a_chief_gateway_rechecks_its_owner_before_returning_a_cached_token() {
+    let root = tempfile::tempdir().unwrap();
+    let record = root.path().join("tui/build-space");
+    std::fs::create_dir(root.path().join("tui")).unwrap();
+    std::fs::write(&record, "dev:desk").unwrap();
+    let cli = script(
+        root.path(),
+        r#"printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'"#,
+    );
+    let env = std::collections::HashMap::from([
+        ("CMUX_BIN".into(), cli.to_string_lossy().into_owned()),
+        ("CMUX_CHIEF_HOME".into(), root.path().display().to_string()),
+        ("CMUX_SOCKET_PATH".into(), "/owned/control.sock".into()),
+        ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+    ]);
+    crate::tool_env::scope(env, async {
+        let mut bridge = Bridge::from_env().unwrap();
+        bridge.token(false).await.unwrap();
+        std::fs::write(&record, "dev:other").unwrap();
+        assert!(bridge.token(false).await.is_err(), "old token across a handoff");
+        assert!(bridge.token(true).await.is_err(), "mint crossed spaces");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_standalone_chief_box_keeps_machine_mcp_without_minting_an_app_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let answer = json!({"ok": true, "status": 200, "body": {"jsonrpc": "2.0", "id": 6,
+        "result": {"tools": [{"name": "linear_search"}]}}});
+    let (socket, seen) = cloud_agent(answer).await;
+    let owner = root.join("daemon.sock").display().to_string();
+    let run = |control: &str, daemon: &str, machine: bool| {
+        let env = std::collections::HashMap::from([
+            ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), owner.clone()),
+            ("CMUX_SOCKET_PATH".into(), root.join(control).display().to_string()),
+            ("CMUX_APP_DAEMON_SOCKET".into(), daemon.to_owned()),
+            ("CMUX_TUI_SOCKET".into(), owner.clone()),
+            ("CMUX_MUX_SOCKET".into(), owner.clone()),
+            (ORIGIN_ENV.into(), "http://localhost:9300".into()),
+        ]);
+        crate::tool_env::sync_scope(env, || {
+            Bridge::from_env_with_cloud(|| machine.then(|| socket.clone()))
+        })
+    };
+    let absent = "optchat/no-app.sock";
+    assert!(run(absent, &owner, false).is_err());
+    assert!(run(absent, "/some/app.sock", true).is_err());
+    assert!(run("state/app.sock", &owner, true).is_err());
+    assert!(run("other/optchat/no-app.sock", &owner, true).is_err());
+    let list = json!({"jsonrpc": "2.0", "id": 6, "method": "tools/list"});
+    for control in [absent, "c/sub/optchat/no-app.sock"] {
+        let mut bridge = run(control, &owner, true).unwrap();
+        assert!(bridge.owner.is_none() && bridge.origin.is_none());
+        let reply = bridge.handle(&list).await.unwrap();
+        assert_eq!(reply["result"]["tools"][0]["name"], "linear_search");
+    }
+    let lines = seen.lock().unwrap().clone();
+    assert_eq!(lines.len(), 2);
+    for line in lines {
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request, json!({"mcp.call": {"body": list}}));
+    }
+    let _ = std::fs::remove_file(socket);
+}
+
+#[tokio::test]
+async fn a_standalone_chief_box_uses_the_machine_from_a_real_stdio_process() {
+    const CHILD: &str = "ACPMUX_TEST_HEADLESS_STDIO";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(cmux_build_space::process().is_err());
+        let mut bridge = Bridge::from_env().unwrap();
+        let list = json!({"jsonrpc":"2.0","id":7,"method":"tools/list"});
+        let reply = bridge.handle(&list).await.unwrap();
+        assert_eq!(reply["result"]["tools"][0]["name"], "linear_search");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let owner = root.join("daemon.sock");
+    let (socket, seen) = cloud_agent(json!({"ok": true, "status": 200, "body":
+        {"jsonrpc":"2.0","id":7,"result":{"tools":[{"name":"linear_search"}]}}}))
+    .await;
+    let result = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["a_standalone_chief_box_uses_the_machine_from_a_real_stdio_process", "--nocapture"])
+        .env_clear()
+        .env(CHILD, "1")
+        .env("HOME", root)
+        .env("CMUX_CHIEF_HOME", root)
+        .env("CMUX_CHIEF_OWNER_SOCKET", &owner)
+        .env("CMUX_SOCKET_PATH", root.join("optchat/no-app.sock"))
+        .env("CMUX_TUI_SOCKET", &owner)
+        .env("CMUX_MUX_SOCKET", &owner)
+        .env("CMUX_APP_DAEMON_SOCKET", &owner)
+        .env("CMUX_BUILD_SPACE", "unavailable")
+        .env(CLOUD_SOCKET_ENV, &socket)
+        .output()
+        .await
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_file(socket);
+}
+
+#[test]
+fn a_standalone_chief_box_diagnostic_relay_is_not_a_token_issuer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let owner = root.join("daemon.sock").display().to_string();
+    let relay = root.join("relay.sock").display().to_string();
+    let run = |marker: &str| {
+        let env = std::collections::HashMap::from([
+            ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), owner.clone()),
+            ("CMUX_SOCKET_PATH".into(), relay.clone()),
+            ("CMUX_CHIEF_APP_SOCKET".into(), marker.to_owned()),
+            ("CMUX_APP_DAEMON_SOCKET".into(), owner.clone()),
+            ("CMUX_TUI_SOCKET".into(), owner.clone()),
+            ("CMUX_MUX_SOCKET".into(), owner.clone()),
+        ]);
+        crate::tool_env::sync_scope(env, || {
+            Bridge::from_env_with_cloud(|| Some(root.join("agent.sock")))
+        })
+    };
+    assert!(run("/other.sock").is_err());
+    let bridge = run(&relay).unwrap();
+    assert_eq!(bridge.cloud, Some(root.join("agent.sock")));
+    assert!(bridge.owner.is_none() && bridge.space.is_none());
+}

@@ -9,11 +9,13 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
+import { manualRailFrames } from "./support/manualRailFrames";
+import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
-// Each test renders the whole transcript once per scroll step; jsdom takes about 5 s for that.
-setDefaultTimeout(60_000);
+// Each test renders the whole transcript once per scroll step; jsdom takes about 5 s for that, and
+// 40 to 60 s on a loaded machine. A test past its timeout skips its teardown, failing every one after.
+setDefaultTimeout(180_000);
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -21,6 +23,7 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
   virtualConsole: new VirtualConsole(),
 });
 
+const runFrame = manualRailFrames(dom.window);
 const scope = globalThis as Record<string, unknown>;
 const replacements: Record<string, unknown> = {
   window: dom.window,
@@ -51,6 +54,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -60,26 +64,21 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { config
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 1040 });
 const offsets = new WeakMap<object, number>();
 // Read the pitch the mounted rail gives CSS; jsdom does not lay out its rows.
-const railPitch = () =>
-  Number.parseFloat(
-    dom.window.document
-      .querySelector<HTMLElement>(".acpmux-minimap__list")!
-      .style.getPropertyValue("--acpmux-minimap-pitch"),
-  );
+const railPitch = (list: HTMLElement) => Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-pitch"));
 /// The rail's list clamps its offset as a browser does: rows use the mounted pitch, the list as tall as the rail.
-const listRoom = (node: HTMLElement) =>
-  Math.max(
+const listRoom = (node: HTMLElement) => {
+  const pitch = railPitch(node);
+  return Math.max(
     0,
     // A spacer stands for the rows the list does not draw, as tall as its style says (tickWindow.ts).
     [...node.children].reduce(
       (sum, child) =>
         sum +
-        (child.querySelector("[data-tick]")
-          ? railPitch()
-          : Number.parseFloat((child as HTMLElement).style.height) || 0),
+        (child.querySelector("[data-tick]") ? pitch : Number.parseFloat((child as HTMLElement).style.height) || 0),
       0,
     ) - Number.parseFloat(node.parentElement?.style.height ?? "0"),
   );
+};
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   configurable: true,
   get(this: object) {
@@ -94,17 +93,25 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
 });
 
 const { act } = await import("react");
+// Keep the scroll cadence on the reader's clock without sleeping for a
+// display refresh at each offset. Leave the real elapsed work on the clock.
+const realNow = performance.now.bind(performance);
+let readerClock = 0;
+performance.now = () => realNow() + readerClock;
 // The minimap places its band in the frame after a scroll event, as a browser runs it.
 const scrolledFrame = (target: EventTarget) =>
   act(async () => {
     target.dispatchEvent(new dom.window.Event("scroll"));
-    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+    readerClock += 1000 / 60;
+    runFrame(performance.now());
+    await Promise.resolve();
   });
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { TRANSCRIPT_FADE_BOTTOM, TRANSCRIPT_FADE_TOP } = await import("../src/agent-session/acpmux/threadMinimap/model");
 
 afterAll(async () => {
+  performance.now = realNow;
   await teardownDom(saved, { window: dom.window, scope });
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
@@ -135,6 +142,7 @@ test("the band shows whole while the reader scrolls down, and reaches the rail's
         />,
       ),
     );
+    await railFrame();
     const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const rail = () => document.querySelector<HTMLElement>(".acpmux-minimap__rail")!;
     const list = () => document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
@@ -144,7 +152,7 @@ test("the band shows whole while the reader scrolls down, and reaches the rail's
     expect(rail()).not.toBeNull();
     const height = Number.parseFloat(rail().style.height);
     // The rail's rows scroll: there are more than it has room for.
-    expect(TURNS * railPitch()).toBeGreaterThan(height);
+    expect(TURNS * railPitch(list())).toBeGreaterThan(height);
     /// Where each lit tick draws in the rail, checked to be inside it and clear of any fade.
     const check = (at: number) => {
       const node = list();
@@ -154,9 +162,10 @@ test("the band shows whole while the reader scrolls down, and reaches the rail's
       expect(current.length).toBeGreaterThan(0);
       const top = node.hasAttribute("data-fade-top") ? FADE : 0;
       const end = height - (node.hasAttribute("data-fade-bottom") ? FADE : 0);
+      const pitch = railPitch(node);
       for (const index of current) {
-        const y = index * railPitch() - node.scrollTop;
-        if (y < top || y + railPitch() > end)
+        const y = index * pitch - node.scrollTop;
+        if (y < top || y + pitch > end)
           throw new Error(
             `at ${at} px the lit tick ${index} draws at ${y} px, outside ${top} to ${end} px of the rail`,
           );
@@ -180,7 +189,7 @@ test("the band shows whole while the reader scrolls down, and reaches the rail's
     await scrollTo(bottom);
     // At the bottom the last prompt is lit, the list is at its own end, and no fade is over it.
     expect(check(bottom).at(-1)).toBe(TURNS - 1);
-    expect(list().scrollTop + height).toBe(TURNS * railPitch());
+    expect(list().scrollTop + height).toBe(TURNS * railPitch(list()));
     expect(list().hasAttribute("data-fade-bottom")).toBe(false);
   } finally {
     await act(async () => root.unmount());
@@ -208,6 +217,7 @@ for (const how of ["hover", "focus"] as const)
           />,
         ),
       );
+      await railFrame();
       const scroller = host.querySelector<HTMLElement>(".acpmux-scroll")!;
       const list = () => host.querySelector<HTMLElement>(".acpmux-minimap__list")!;
       const rail = () => host.querySelector<HTMLElement>(".acpmux-minimap__rail")!;
@@ -235,9 +245,10 @@ for (const how of ["hover", "focus"] as const)
         const fade = Number.parseFloat(node.style.getPropertyValue("--acpmux-minimap-fade")) || FADE;
         const from = node.hasAttribute("data-fade-top") ? fade : 0;
         const to = height - (node.hasAttribute("data-fade-bottom") ? fade : 0);
+        const pitch = railPitch(node);
         for (const lit of node.querySelectorAll<HTMLElement>('[data-tick][aria-current="true"]')) {
-          const y = Number(lit.dataset.tick) * railPitch() - node.scrollTop;
-          if (y < from || y + railPitch() > to)
+          const y = Number(lit.dataset.tick) * pitch - node.scrollTop;
+          if (y < from || y + pitch > to)
             outside.push(`at ${top} px tick ${lit.dataset.tick} at ${y} px, outside ${from} to ${to}`);
         }
         if (outside.length > 5) break;
@@ -287,6 +298,7 @@ async function pointerOnRail(sessionId: string) {
       />,
     ),
   );
+  await railFrame();
   const scroller = host.querySelector<HTMLElement>(".acpmux-scroll")!;
   const list = () => host.querySelector<HTMLElement>(".acpmux-minimap__list")!;
   const bottom = scroller.scrollTop;
@@ -296,7 +308,7 @@ async function pointerOnRail(sessionId: string) {
   };
   await scrollTo(0);
   placeList(list());
-  const y = LIST_TOP + 3.5 * railPitch();
+  const y = LIST_TOP + 3.5 * railPitch(list());
   const Event = (dom.window as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? dom.window.MouseEvent;
   await act(async () => {
     list()
@@ -306,7 +318,7 @@ async function pointerOnRail(sessionId: string) {
   /// The magnified tick and the one under the pointer, as the list now sits.
   const read = () => ({
     active: list().querySelector('[data-tone="active"]')?.getAttribute("data-tick"),
-    under: String(Math.floor((y - LIST_TOP + list().scrollTop) / railPitch())),
+    under: String(Math.floor((y - LIST_TOP + list().scrollTop) / railPitch(list()))),
   });
   const close = async () => {
     await act(async () => root.unmount());
@@ -351,9 +363,9 @@ test("a key that focuses a tick off the list, with the pointer still on the rail
     const list = this.closest<HTMLElement>(".acpmux-minimap__list");
     if (!list || options?.preventScroll) return;
     const room = Number.parseFloat(list.parentElement?.style.height ?? "0");
-    const at = Number(this.dataset.tick) * railPitch();
-    const top =
-      at < list.scrollTop ? at : at + railPitch() > list.scrollTop + room ? at + railPitch() - room : list.scrollTop;
+    const pitch = railPitch(list);
+    const at = Number(this.dataset.tick) * pitch;
+    const top = at < list.scrollTop ? at : at + pitch > list.scrollTop + room ? at + pitch - room : list.scrollTop;
     if (top === list.scrollTop) return;
     list.scrollTop = top;
     list.dispatchEvent(new dom.window.Event("scroll"));
@@ -397,21 +409,28 @@ function maskFades() {
       .filter((px) => px > 0);
   const top = values("--acpmux-fade-top");
   const bottom = values("--acpmux-fade-bottom");
-  return { top: Math.max(...top), bottom: Math.min(...bottom), jump: Math.max(...bottom) };
+  // No bottom band at all (Lucas, 2026-11-17: rows keep full ink down to the composer): 0 px.
+  return {
+    top: Math.max(...top),
+    bottom: bottom.length ? Math.min(...bottom) : 0,
+    jump: bottom.length ? Math.max(...bottom) : 0,
+  };
 }
 
 test("the rail keeps clear of the transcript's widest fades (the model reads the CSS's bands)", () => {
   const fades = maskFades();
   expect(fades.top).toBeGreaterThan(0);
-  expect(fades.bottom).toBeGreaterThan(0);
+  expect(fades.bottom).toBe(0);
   expect(TRANSCRIPT_FADE_TOP).toBeGreaterThanOrEqual(fades.top);
   expect(TRANSCRIPT_FADE_BOTTOM).toBe(fades.jump);
 });
 
-// The rail is inside the transcript, so the transcript's mask fades it too: 18 px under the top once
-// scrolled from the start, and 18 px above the foot while more lies below, including with Jump to latest.
+// The rail is inside the transcript, so the transcript's mask fades it too: 24 px under the top once
+// scrolled from the start. The foot has no band; the mask only cuts the rows under the stack.
 // In a short pane the rail filled the view less 8 px each end, so the first and last lit ticks drew
 // in those fades at every offset short of the chat's two ends.
+// About 590 scroll steps, each moving the list with the band as the app does: past the default
+// timeout on a loaded machine.
 test("in a short pane every lit tick stays clear of the transcript's faded edges, at any offset", async () => {
   const document = dom.window.document;
   viewport = 320;
@@ -435,6 +454,7 @@ test("in a short pane every lit tick stays clear of the transcript's faded edges
         />,
       ),
     );
+    await railFrame();
     const scroller = host.querySelector<HTMLElement>(".acpmux-scroll")!;
     const end = scroller.scrollTop;
     expect(end).toBeGreaterThan(0);
@@ -451,9 +471,10 @@ test("in a short pane every lit tick stays clear of the transcript's faded edges
       const band = scroller.hasAttribute("data-jump-shown") ? fades.jump : fades.bottom;
       const to = viewport - (scroller.hasAttribute("data-fade-bottom") ? band : 0);
       const railTop = Number.parseFloat(rail.style.top);
+      const pitch = railPitch(list);
       for (const tick of list.querySelectorAll<HTMLElement>('[data-tick][aria-current="true"]')) {
-        const y = railTop + Number(tick.dataset.tick) * railPitch() - list.scrollTop;
-        if (y < from || y + railPitch() > to)
+        const y = railTop + Number(tick.dataset.tick) * pitch - list.scrollTop;
+        if (y < from || y + pitch > to)
           clipped.push(`at ${at} px tick ${tick.dataset.tick} draws at ${y} px, outside ${from} to ${to} px`);
       }
     }
@@ -464,4 +485,4 @@ test("in a short pane every lit tick stays clear of the transcript's faded edges
     viewport = 600;
     scope.innerHeight = windowBefore;
   }
-});
+}, 180_000);

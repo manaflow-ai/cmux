@@ -192,11 +192,11 @@ fn at_the_bound_a_loopback_open_names_the_long_limit_and_not_its_own() {
     let _long = fill_long_lane(&connections);
     let permit = claim_terminal_connection_from(&connections, 1).expect("a short slot");
     let (writer, outbound) = writer_of(&permit);
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let target = loopback_forward::classify_target("127.0.0.1").unwrap();
-    assert!(mux.control_clients.loopback.reserve_for_test(client, 1));
+    assert!(mux.control_clients().loopback.reserve_for_test(client, 1));
     loopback_forward::open_for_test(&mux, client, 1, port, target, &writer);
 
     let refused = pop_json(&outbound);
@@ -207,7 +207,7 @@ fn at_the_bound_a_loopback_open_names_the_long_limit_and_not_its_own() {
         refused["error"].as_str().is_some_and(|text| text.contains("limit 256")),
         "the refusal does not name the limit of the long connections: {refused}"
     );
-    assert_eq!(mux.control_clients.loopback.open_streams_for_test(), 0);
+    assert_eq!(mux.control_clients().loopback.open_streams_for_test(), 0);
     assert!(!permit.lease().is_long());
     assert_eq!(held(&connections), (1, LONG));
     assert!(disconnect_client(&mux, client, false));
@@ -306,7 +306,7 @@ fn at_the_bound_a_wait_and_an_event_stream_get_an_error_and_the_connection_goes_
     let connections = mux.connection_stats().clone();
     let permit = claim_terminal_connection_from(&connections, 1).expect("a short slot");
     let (writer, outbound) = writer_of(&permit);
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let send = |id: &str, operation: &str, params: Value, idempotency_key: Option<&str>| {
@@ -380,7 +380,7 @@ fn at_the_bound_a_wait_and_an_event_stream_get_an_error_and_the_connection_goes_
         "the refusal does not name the limit: {refused}"
     );
     assert_eq!(
-        mux.control_clients.resource_wait_admission.active(),
+        mux.control_clients().resource_wait_admission.active(),
         0,
         "a wait refused at the bound took a wait worker"
     );
@@ -439,4 +439,87 @@ fn at_the_bound_a_wait_and_an_event_stream_get_an_error_and_the_connection_goes_
     assert!(handle_connection_message(&mux, client, &waiting, &writer, &scheduler));
     assert_eq!(held(&connections), (0, LONG));
     assert!(disconnect_client(&mux, client, false));
+}
+
+/// The params of a hand-off wait against an API at `origin`.
+#[cfg(unix)]
+fn handoff_wait(origin: &str, timeout_ms: u64) -> Value {
+    json!({
+        "machine":"current",
+        "session":"current",
+        "api":origin,
+        "auth":"owner",
+        "access_token":"test-access",
+        "args":{"id":"ho_0123456789abcdef0123","after":0,"timeoutMs":timeout_ms},
+    })
+}
+
+/// 48 agents that each waited for a hand-off (`cloud.owner.handoff_wait`) held the 48 places of
+/// the terminals' lane, and every hook and typed command was refused until one wait ended. 60
+/// waits now leave the lane free, and a command from another terminal is answered.
+#[cfg(unix)]
+#[test]
+fn sixty_handoff_waits_leave_the_short_lane_and_commands_are_answered() {
+    const WAITS: u64 = 60;
+    let mux = test_mux();
+    let connections = mux.connection_stats().clone();
+    let scheduler =
+        Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+    // An API that takes the connection and never answers: each wait stays open.
+    let api = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", api.local_addr().unwrap());
+    let mut waiting = Vec::new();
+    for terminal in 0..WAITS {
+        let permit = claim_terminal_connection_from(&connections, terminal as u32)
+            .unwrap_or_else(|| panic!("terminal {terminal} was refused behind the waits"));
+        let (writer, outbound) = writer_of(&permit);
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let id = format!("wait-{terminal}");
+        let request =
+            resource_request(&id, "cloud.owner.handoff_wait", handoff_wait(&origin, 60_000), None);
+        assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
+        waiting.push((permit, writer, outbound));
+    }
+    assert_eq!(held(&connections), (0, WAITS));
+
+    let permit = claim_terminal_connection_from(&connections, 9000).expect("a short slot");
+    let (writer, outbound) = writer_of(&permit);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let started = Instant::now();
+    let request = json!({"id": 1, "cmd": "list-workspaces"}).to_string();
+    assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
+    assert_eq!(pop_json(&outbound)["ok"], true);
+    eprintln!("a command beside {WAITS} waits: {:?}", started.elapsed());
+    assert!(waiting.iter().all(|(_, _, outbound)| outbound.try_pop().is_none()));
+}
+
+/// At the bound of the long connections a hand-off wait gets the sentence that names the limit,
+/// its connection goes on, and the short lane still takes commands.
+#[cfg(unix)]
+#[test]
+fn at_the_bound_a_handoff_wait_names_the_limit_and_commands_are_answered() {
+    let mux = test_mux();
+    let connections = mux.connection_stats().clone();
+    let scheduler =
+        Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+    let api = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", api.local_addr().unwrap());
+    let _long = fill_long_lane(&connections);
+    let permit = claim_terminal_connection_from(&connections, 1).expect("a short slot");
+    let (writer, outbound) = writer_of(&permit);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+
+    let request =
+        resource_request("wait", "cloud.owner.handoff_wait", handoff_wait(&origin, 60_000), None);
+    assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
+    let refused = pop_json(&outbound);
+    let error = &refused["error"];
+    assert_eq!(refused["id"], "wait", "{refused}");
+    assert_eq!(error["details"]["extra"]["reason_code"], "long_connection_capacity", "{refused}");
+    assert!(error["message"].as_str().is_some_and(|text| text.contains("limit 256")), "{refused}");
+    assert_eq!(held(&connections), (1, LONG));
+
+    let request = json!({"id": 2, "cmd": "list-workspaces"}).to_string();
+    assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
+    assert_eq!(pop_json(&outbound)["ok"], true);
 }

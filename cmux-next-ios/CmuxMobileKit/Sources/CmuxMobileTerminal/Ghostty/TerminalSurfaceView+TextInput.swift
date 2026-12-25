@@ -18,8 +18,24 @@ extension TerminalSurfaceView: UITextInput {
 
     public var hasText: Bool { true }
 
+    // perf-hot: 1ms ios-terminal-native-key (every key the software keyboard types)
     public func insertText(_ text: String) {
-        withTextChange { perform(input.insertText(text)) }
+        // The keyboard typed this and already counts it in its context: telling it the text
+        // changed makes it read the whole document again (about 11 ms of main thread a key
+        // while an agent streams on the fleet simulator, against 0.2 ms without;
+        // TerminalTypingWhileStreamingUITests). Re-announced, as before: a commit of marked
+        // text; whitespace, so a space after a space never reads as the "." shortcut and the
+        // context returns to the anchor at each word; and the first key after input the
+        // keyboard did not type (the key bar's Return, a paste), so an input method that
+        // rewrites the previous letters (Vietnamese Telex) never reaches past the prompt.
+        if input.markedText == nil, !keyboardContextStale, !text.contains(where: \.isWhitespace) {
+            perform(input.insertText(text))
+        } else {
+            withTextChange { perform(input.insertText(text)) }
+        }
+        // Keys held behind this text went out with it (Return after a typed burst): the
+        // keyboard did not type those.
+        keyboardContextStale = input.releasedHeldKeys
     }
 
     public func deleteBackward() {
@@ -140,7 +156,10 @@ extension TerminalSurfaceView: UITextInput {
     public var smartDashesType: UITextSmartDashesType { get { .no } set { _ = newValue } }
     public var smartInsertDeleteType: UITextSmartInsertDeleteType { get { .no } set { _ = newValue } }
     public var inlinePredictionType: UITextInlinePredictionType { get { .no } set { _ = newValue } }
-    public var keyboardType: UIKeyboardType { get { keyboardKind } set { _ = newValue } }
+    /// `.default`, the composer's type, so the person's own keyboard comes up. `.asciiCapable` makes iOS
+    /// swap a third-party keyboard that does not declare `IsASCIICapable` (its Info.plist default is
+    /// NO), and every non-Latin keyboard, for Apple's.
+    public var keyboardType: UIKeyboardType { get { .default } set { _ = newValue } }
     public var keyboardAppearance: UIKeyboardAppearance { get { .dark } set { _ = newValue } }
     public var returnKeyType: UIReturnKeyType { get { .default } set { _ = newValue } }
 }

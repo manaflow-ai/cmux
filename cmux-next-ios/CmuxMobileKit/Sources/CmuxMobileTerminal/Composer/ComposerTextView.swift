@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -31,6 +32,9 @@ struct ComposerTextView: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): it becomes an attachment. Nil: the composer takes none.
     var onPasteAttachments: (() -> Void)?
+    /// A finger on the field, at a point in its visible bounds, or nil when it lifted
+    /// (`ComposerFieldPress.touchWatcher`): the drawn field surface lights under it.
+    var onPress: (@MainActor (CGPoint?) -> Void)?
 
     /// Classic cmux iOS's 14 lines (#41900 cut it to six; the iOS owner
     /// kept the classic design, 2026-11-13).
@@ -72,6 +76,9 @@ struct ComposerTextView: UIViewRepresentable {
         view.accessibilityIdentifier = "terminal.composer.field"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
+        view.addGestureRecognizer(ComposerFieldPress.touchWatcher { [weak coordinator = context.coordinator] point in
+            coordinator?.parent.onPress?(point)
+        })
         context.coordinator.lastFocusRequest = focusRequest
         view.focusWhenInWindow = focusOnAppear
         return view
@@ -108,6 +115,12 @@ struct ComposerTextView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
+    /// A finger still on the field when it goes (find takes its place) never lifts for it: end
+    /// the touch light here, so it is not held when the field comes back.
+    static func dismantleUIView(_ uiView: ComposerUITextView, coordinator: Coordinator) {
+        coordinator.parent.onPress?(nil)
+    }
+
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerTextView
         var lastFocusRequest = 0
@@ -125,6 +138,9 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            #if DEBUG
+            ComposerKeyTrace.changed(textView.text)
+            #endif
             parent.text = textView.text
             (textView as? ComposerUITextView)?.updatePlaceholder()
             textView.invalidateIntrinsicContentSize()
@@ -139,6 +155,13 @@ struct ComposerTextView: UIViewRepresentable {
 /// The terminal composer's text view: Return starts a new line.
 final class ComposerUITextView: ComposerReturnTextView {
     var focusWhenInWindow = false
+
+    #if DEBUG
+    override func insertText(_ text: String) {
+        ComposerKeyTrace.key(text)
+        super.insertText(text)
+    }
+    #endif
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

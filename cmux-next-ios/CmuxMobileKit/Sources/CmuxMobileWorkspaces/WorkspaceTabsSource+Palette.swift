@@ -36,6 +36,9 @@ public struct PaletteCommand: Identifiable {
     /// move to another workspace's page was dropped (rig run of pq_palette.py searchtabs). Rows
     /// that present something (a dialog, a sheet, a page) wait for the sheet to go instead.
     public var navigates = false
+    /// Agent ids whose logos the row shows as one trio mark (``PaletteCommandIcon``) in place of
+    /// `systemImage`: New Agent Chat's rows. Empty: the symbol.
+    public var agents: [String] = []
     let run: @MainActor () -> Void
 
     /// Case- and diacritic-insensitive: every word of `query` is in the title or subtitle.
@@ -67,6 +70,10 @@ extension WorkspaceTabsSource {
     /// is gone (`paletteDismissed`).
     public func pick(_ command: PaletteCommand) {
         guard command.isEnabled else { return }
+        #if DEBUG
+        // Only the prototype palette styles (Command Palette Style, DEBUG) read recents.
+        PaletteRecents.note(command.id)
+        #endif
         if command.navigates {
             pendingPaletteRun = nil
             palette = nil
@@ -113,7 +120,7 @@ extension WorkspaceTabsSource {
         // The + menu's options (New Agent Chat, New Terminal, New Browser Tab, …).
         for option in newTabOptions where seen.insert("new.\(option.id)").inserted {
             out.append(PaletteCommand(id: "new.\(option.id)", title: option.title, systemImage: option.systemImage,
-                                      section: .actions) { [weak self] in
+                                      section: .actions, agents: option.agents) { [weak self] in
                 Task { @MainActor in _ = await self?.createTab(option) }
             })
         }
@@ -164,14 +171,7 @@ extension WorkspaceTabsSource {
         return tab.title
     }
 
-    static func symbol(_ tab: WorkspaceTab) -> String {
-        switch tab.kind {
-        case .agent: "sparkle"
-        case .terminal: "apple.terminal"
-        case .browser: "globe"
-        case .simulator: "iphone"
-        }
-    }
+    static func symbol(_ tab: WorkspaceTab) -> String { tab.systemImage }
 
     /// Shows `tabID`: here when it is this workspace's, else in its own workspace's page.
     public func go(toTab tabID: String, in workspaceID: String) {
@@ -184,7 +184,7 @@ extension WorkspaceTabsSource {
             return show("That workspace is no longer listed.")
         }
         store.requestOpen(tabID: tabID, in: destination.id)
-        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.") }
+        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.", symbol: ToastSymbol.info) }
         openWorkspace(destination)
     }
 
@@ -204,8 +204,8 @@ extension WorkspaceTabsSource {
         guard let backend = attentionBackend else { return }
         let macs = Array(Set(store.activeWorkspaces.map(\.macID))).sorted()
         let place = kind == .unread ? backend.latestUnreadTab(on: macs) : backend.lastPromptedTab(on: macs)
-        guard let place, store.workspace(id: place.workspaceID)?.tabs.contains(where: { $0.id == place.tabID }) == true else {
-            return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt)
+        guard let place, store.workspace(id: place.workspaceID)?.tabStubs.contains(where: { $0.id == place.tabID }) == true else {
+            return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt, symbol: ToastSymbol.info)
         }
         go(toTab: place.tabID, in: place.workspaceID)
     }
@@ -240,7 +240,8 @@ extension WorkspaceTabsSource {
             })
         case .prompt(let prompt):
             rows.append(PaletteCommand(id: "newTab.chat", title: "Ask in New Agent Chat", subtitle: prompt,
-                                       systemImage: "sparkle", section: .text) { [weak self] in
+                                       systemImage: CmuxSymbol.agent, section: .text,
+                                       agents: newChatTrios.agents(mac: workspaceSnapshot?.macID)) { [weak self] in
                 self?.submitText(.prompt(prompt))
             })
         }
@@ -261,7 +262,7 @@ extension WorkspaceTabsSource {
     /// screen (`new-browser-tab {url, pane}`), a terminal with the command typed, or a new
     /// agent chat that sends the prompt.
     func submitText(_ meaning: NewTabText) {
-        if let pending = pendingTabTitle { return show("Still opening \(pending). Try again once it's open.") }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         switch meaning {
         case .none: return
         case .address(let url):
@@ -313,8 +314,8 @@ extension WorkspaceTabsSource {
                                 title: muted ? "Unmute Chat Notifications" : "Mute Chat Notifications",
                                 systemImage: muted ? "bell" : "bell.slash") { [weak self] in
             mutes.setMuted(!muted, mac: workspace.macID, session: session)
-            self?.show(muted ? "Notifications from this chat are on again on this iPhone."
-                             : "This chat's notifications arrive quietly on this iPhone.")
+            self?.show(muted ? "Notifications from this chat are on again on this \(CmuxMobileDevice.name)."
+                             : "This chat's notifications arrive quietly on this \(CmuxMobileDevice.name).", symbol: ToastSymbol.done)
         }]
     }
 }

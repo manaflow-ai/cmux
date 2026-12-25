@@ -1,6 +1,10 @@
 //! Part of `Hub`; see `hub/mod.rs`. The model and effort a new chat starts
 //! on when its request names none (cx-qtmy2, cx-fusxy; Lawrence 2026-10-13):
 //!
+//! 0. the cmux settings `agents.defaults.<family>.model` and `.effort`
+//!    (`model_settings.rs`, Settings > Agents): what the person chose for every
+//!    new chat of Claude Code or Codex. Above the saved default, which every
+//!    pick in a chat rewrites; shown to the app as `saved`, the person's choice;
 //! 1. the saved default in config.json `defaults` (family, then profile):
 //!    what `acpmux defaults <family> model=… effort=…` sets, and what the
 //!    person's pick in a chat writes (`note_pick`: the app pane's
@@ -16,10 +20,8 @@
 //!    snapshot), with the config's effort, as raw `codex` does (user
 //!    2026-10-20). The file is read only when the saved default leaves a
 //!    value open;
-//! 3. the curated catalog's `defaultModel` for the harness and that model's
-//!    `defaultEffort` (Claude Code: Opus 5.5, Codex: GPT-6.1 Sol, both
-//!    medium). acpmux sets the start value on every new chat, so what a cmux
-//!    chat runs never depends on a harness default it cannot show.
+//! 3. the model and effort Codex advertises for this profile, falling back
+//!    to the curated catalog when the profile supplies no answer.
 //!
 //! An explicit value in the request, a preset, a folder profile, a
 //! profile's own `model`/`effort` (or a model in its argv or env) and an
@@ -36,13 +38,9 @@ use cmux_json::JsonSet as _;
 /// Longest model id or effort a pick saves (the pane's own limits).
 const MAX_VALUE: usize = 256;
 
-/// The option ids that carry thinking effort (`model_options::resolve_config_id`).
-const EFFORT_IDS: [&str; 5] =
-    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level"];
-
 /// Whether `id` (a harness's own option id) carries thinking effort.
 pub(super) fn is_effort_id(id: &str) -> bool {
-    EFFORT_IDS.contains(&id)
+    super::model_options::EFFORT_OPTION_IDS.contains(&id)
 }
 
 /// The effort a `session/set_config_option` sets, if it sets one: an effort
@@ -61,6 +59,16 @@ pub(super) fn model_applied(session: &Session, model: &str) {
     let mut applied = session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     applied.model = Some(model.to_owned());
     applied.effort = None;
+}
+
+/// An attaching new chat already has an authoritative start effort. Keep that answer in
+/// its first listed/attached summary until any options arrive, including an empty list.
+/// No config read on the render path; the create resolved the value before publishing it.
+pub(super) fn pending_effort(session: &Session, meta: &SessionMeta) -> Option<String> {
+    if meta.turn_count != 0 || meta.config_options.is_some() {
+        return None;
+    }
+    session.pending_start_effort.get().cloned()
 }
 
 /// Env keys that choose a harness's main model (not a background or
@@ -104,11 +112,12 @@ pub(super) fn profile_sets_model(
 /// Where a start value came from (`_acpmux/harnesses` `start.*Source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StartSource {
-    /// config.json `defaults` (an `acpmux defaults` write or a pick).
+    /// config.json `defaults` (an `acpmux defaults` write or a pick), or the
+    /// person's Settings row (`model_settings.rs`): both are their own choice.
     Saved,
     /// The profile's own `model`/`effort`.
     Profile,
-    /// The harness CLI's own config (`harness_config`).
+    /// The harness CLI's own config or advertised default.
     Harness,
     /// The curated catalog's default.
     Catalog,
@@ -133,20 +142,33 @@ pub(super) struct StartValue {
     pub source: StartSource,
 }
 
-fn usable(value: &str) -> bool {
-    !value.is_empty() && value.len() <= MAX_VALUE && value != "default"
+/// The effort the person picked (a Settings row or their saved pick) that the
+/// model the chat starts on does not offer. The chat starts on the model's own
+/// level instead, the model stays as picked, and the pick itself is kept: the
+/// app shows the mismatch on the effort chip (`start.effortUnfit`) and the chat
+/// logs it (`start_default_skipped`) instead of changing anything silently
+/// (Leo 2026-11-28: "never silently change the model when reasoning effort is
+/// unsupported; show the incompatibility and keep the human's choice").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct UnfitEffort {
+    pub effort: String,
+    pub model: String,
 }
 
-/// Whether the curated catalog lists `effort` for `model` (true when the
-/// catalog does not describe the model's efforts: the harness decides).
-fn effort_fits(curated: Option<&CatalogHarness>, model: Option<&str>, effort: &str) -> bool {
-    let Some(entry) = curated.and_then(|c| c.models.iter().find(|m| Some(m.id.as_str()) == model))
-    else {
-        return true;
-    };
-    // Claude Code's Ultracode runs at xhigh.
-    let level = if effort == "ultracode" { "xhigh" } else { effort };
-    entry.efforts.as_ref().is_none_or(|list| list.iter().any(|e| e == level))
+/// The request and its defaults, resolved once before creating the session.
+pub(super) struct SessionStart {
+    pub model: Option<String>,
+    pub model_from_catalog: bool,
+    pub model_soft: bool,
+    pub effort: Option<String>,
+    pub effort_soft: bool,
+    pub service_tier: Option<String>,
+    pub retry_effort: Option<String>,
+    pub unfit_effort: Option<UnfitEffort>,
+}
+
+fn usable(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_VALUE && value != "default"
 }
 
 impl Hub {
@@ -160,17 +182,29 @@ impl Hub {
         model: &str,
         pick: bool,
     ) -> Result<Value, RpcError> {
+        // As the catalog names it (`model_alias.rs`); the reply's `modelRewrite` says so, for
+        // the CLI's `model X -> Y` line.
+        let given = model;
+        let canonical = self.rewrite_session_model(session, given, "set_model").await?;
+        let model = canonical.as_str();
+        let rewrite = (model != given.trim()).then(|| json!({"from": given.trim(), "to": model}));
+        let with_rewrite = |mut r: Value| {
+            if let (Some(rewrite), Some(obj)) = (&rewrite, r.as_object_mut()) {
+                obj.insert("modelRewrite".into(), rewrite.clone());
+            }
+            r
+        };
         let runs = super::model_options::current_model(&session.meta()).or_else(|| {
             session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).model.clone()
         });
         if runs.as_deref() == Some(model) {
-            return Ok(json!({}));
+            return Ok(with_rewrite(json!({})));
         }
         let r = self.set_model(session, model).await?;
         if pick {
             self.note_pick(session, Some(model), None).await;
         }
-        Ok(r)
+        Ok(with_rewrite(r))
     }
 
     /// `session/set_config_option`. From the app pane (`pick`), an effort the
@@ -244,6 +278,82 @@ impl Hub {
         );
     }
 
+    /// Tells open pages every harness's `start` may have changed (a Settings row of
+    /// `model_settings.rs`), so a prewarmed New Tab draws the new start model and effort.
+    pub(super) async fn start_settings_changed(&self) {
+        let cfg = self.config.read().await;
+        let names: Vec<&String> = cfg.harnesses.keys().collect();
+        self.send_harness_change(
+            json!({"harnesses": names, "diagnostics": cfg.profile_diagnostics}),
+        );
+    }
+
+    pub(super) fn resolve_session_start(
+        &self,
+        agent: &str,
+        profile: &HarnessProfile,
+        defaults: &crate::config::SessionDefaults,
+        settings: Option<crate::model_settings::ChatDefaults>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> SessionStart {
+        // Presets, folder profiles and adopted conversations skip chat defaults.
+        let eligible = settings.is_some();
+        let model_pinned = model.is_some()
+            || !eligible
+            || profile.model.is_some()
+            || profile_sets_model(profile, &defaults.env);
+        let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
+        let pinned_model =
+            if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
+        // Keep the same settings snapshot until the session can confirm a level missing
+        // from the catalog. A Settings choice takes priority over an earlier chat pick.
+        let mut retry_effort = None;
+        let (start_model, start_effort, unfit_effort, service_tier) = if let Some(chosen) = settings
+        {
+            if !effort_pinned && crate::config::derive_family(agent, profile) == "codex" {
+                retry_effort = chosen.effort.clone().or_else(|| defaults.effort.clone());
+            }
+            self.start_defaults_with_settings(
+                agent,
+                profile,
+                defaults,
+                pinned_model.as_deref(),
+                chosen,
+            )
+        } else {
+            (None, None, None, None)
+        };
+        let retry_effort = retry_effort.filter(|level| {
+            usable(level) && start_effort.as_ref().is_none_or(|start| start.value != *level)
+        });
+        // Only a start whose effort acpmux chose passed the person's level over.
+        let unfit_effort = unfit_effort.filter(|_| !effort_pinned);
+        // A catalog default (not a saved pick) is skipped when the harness doesn't offer it.
+        let model_from_catalog =
+            !model_pinned && start_model.as_ref().is_some_and(|s| s.source == StartSource::Catalog);
+        let (model, model_soft) = match (model_pinned, start_model) {
+            (true, _) | (false, None) => (pinned_model, false),
+            (false, Some(start)) => (Some(start.value), true),
+        };
+        let (effort, effort_soft) = match (effort_pinned, start_effort) {
+            // A level the model rejected must not return as a mandatory request.
+            (false, None) if unfit_effort.is_some() || retry_effort.is_some() => (None, false),
+            (true, _) | (false, None) => (effort.or_else(|| defaults.effort.clone()), false),
+            (false, Some(start)) => (Some(start.value), true),
+        };
+        SessionStart {
+            model,
+            model_from_catalog,
+            model_soft,
+            effort,
+            effort_soft,
+            service_tier,
+            retry_effort,
+            unfit_effort,
+        }
+    }
+
     /// The model and effort a new chat on `agent` starts on when nothing
     /// pins them (module docs). `model`: the model the chat runs when the
     /// request or a pin names it, which only the effort then follows.
@@ -253,10 +363,24 @@ impl Hub {
         profile: &HarnessProfile,
         saved: &crate::config::SessionDefaults,
         model: Option<&str>,
-    ) -> (Option<StartValue>, Option<StartValue>) {
+    ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>) {
+        let family = crate::config::derive_family(agent, profile);
+        let chosen = crate::model_settings::ChatDefaults::current(&family);
+        let (model, effort, unfit, _) =
+            self.start_defaults_with_settings(agent, profile, saved, model, chosen);
+        (model, effort, unfit)
+    }
+
+    pub(super) fn start_defaults_with_settings(
+        &self,
+        agent: &str,
+        profile: &HarnessProfile,
+        saved: &crate::config::SessionDefaults,
+        model: Option<&str>,
+        chosen: crate::model_settings::ChatDefaults,
+    ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>, Option<String>) {
         let curated = super::models_view::curated_for(&self.catalog, agent, profile);
-        // The harness's own config, read (blocking file IO) only when the request and the saved
-        // pick leave a value open.
+        // Share one config read across model, effort and speed.
         let read = std::cell::OnceCell::new();
         // Never a capture fixture's harness (`harness_fixture.rs`): this host's config would show.
         let fixture = crate::harness_fixture::active().is_some_and(|f| f.names(agent));
@@ -287,14 +411,18 @@ impl Hub {
         // harness's own default, its config's model, instead (cnx-ios full verify D4).
         let reported = self.reported_model_ids(agent);
         // Codex: a config model the catalog does not list still runs (module docs).
-        let codex = crate::config::derive_family(agent, profile) == "codex";
+        let family = crate::config::derive_family(agent, profile);
+        let codex = family == "codex";
+        let live = if codex { self.live_models_for(agent) } else { None };
+        let live = live.as_deref().unwrap_or_default();
         let own_unlisted =
             || own().model.clone().filter(|m| codex && !m.is_empty() && own_model().is_none());
         let start_model = match model {
             Some(_) => None,
-            None => saved
+            None => chosen
                 .model
                 .clone()
+                .or_else(|| saved.model.clone())
                 .map(|value| StartValue { value, source: StartSource::Saved })
                 .or_else(|| {
                     own_model()
@@ -302,6 +430,15 @@ impl Hub {
                 })
                 .or_else(|| {
                     own_unlisted().map(|value| StartValue { value, source: StartSource::Harness })
+                })
+                .or_else(|| {
+                    live.iter()
+                        .find(|m| {
+                            m.is_default
+                                && usable(&m.id)
+                                && !curated.as_ref().is_some_and(|c| c.disabled.contains(&m.id))
+                        })
+                        .map(|m| StartValue { value: m.id.clone(), source: StartSource::Harness })
                 })
                 .or_else(|| {
                     curated
@@ -315,17 +452,41 @@ impl Hub {
                 }),
         };
         let runs = model.or(start_model.as_ref().map(|m| m.value.as_str()));
-        // A saved effort the running model lacks (a pick made on another
-        // model) gives way to that model's own default; a model the catalog
-        // does not describe (a router's own model) takes no saved effort.
+        // The same profile can add or withdraw levels on an existing release. Follow the
+        // picker overlay even when the bundled catalog already contains the model.
+        let entry = runs.and_then(|id| {
+            curated
+                .as_ref()?
+                .models
+                .iter()
+                .find(|m| m.id == id || (codex && m.aliases.iter().flatten().any(|a| a == id)))
+        });
+        let advertised = live.iter().find(|m| {
+            Some(m.id.as_str()) == runs
+                || entry.is_some_and(|row| {
+                    row.id == m.id || row.aliases.iter().flatten().any(|a| a == &m.id)
+                })
+        });
+        let live_levels = advertised.map(|m| &m.efforts).filter(|l| !l.is_empty());
+        let levels = live_levels.or_else(|| entry.and_then(|m| m.efforts.as_ref()));
         let described =
-            |m: &str| curated.as_ref().is_none_or(|c| c.models.iter().any(|x| x.id == m));
-        let fits =
-            |e: &String| runs.is_none_or(described) && effort_fits(curated.as_ref(), runs, e);
-        let start_effort = saved
+            runs.is_none() || curated.is_none() || entry.is_some() || live_levels.is_some();
+        let fits = |e: &String| {
+            let level = if !codex && e == "ultracode" { "xhigh" } else { e.as_str() };
+            described && levels.is_none_or(|list| list.iter().any(|v| v == level))
+        };
+        let unfit =
+            chosen.effort.clone().or_else(|| saved.effort.clone()).filter(|e| usable(e)).and_then(
+                |e| {
+                    let m = runs.filter(|_| described)?;
+                    (!fits(&e)).then(|| UnfitEffort { effort: e, model: m.to_owned() })
+                },
+            );
+        let start_effort = chosen
             .effort
             .clone()
             .filter(fits)
+            .or_else(|| saved.effort.clone().filter(fits))
             .map(|value| StartValue { value, source: StartSource::Saved })
             .or_else(|| {
                 // Codex applies its effort to whatever model runs, so an effort with no model
@@ -337,27 +498,33 @@ impl Hub {
                 own()
                     .effort
                     .clone()
-                    .filter(|e| own_runs || (paired && fits(e)))
+                    .filter(|e| {
+                        (own_runs && live_levels.is_none()) || ((own_runs || paired) && fits(e))
+                    })
                     .map(|value| StartValue { value, source: StartSource::Harness })
             })
             .or_else(|| {
-                curated
-                    .as_ref()
-                    .and_then(|c| c.models.iter().find(|m| Some(m.id.as_str()) == runs))
+                advertised
                     .and_then(|m| m.default_effort.clone())
+                    .filter(fits)
+                    .map(|value| StartValue { value, source: StartSource::Harness })
+            })
+            .or_else(|| {
+                entry
+                    .and_then(|m| m.default_effort.clone())
+                    .filter(fits)
                     .map(|value| StartValue { value, source: StartSource::Catalog })
             });
-        (start_model, start_effort)
+        let tier = own().service_tier.clone();
+        (start_model, start_effort, unfit, tier)
     }
 
     /// The model ids `agent` itself reported (its last session or probe);
     /// empty when it reported none (Claude Code, a harness not probed yet).
     pub(super) fn reported_model_ids(&self, agent: &str) -> Vec<String> {
-        self.known_models
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(agent)
-            .map(|list| list.iter().map(|(id, _)| id.clone()).collect())
+        self.model_lists
+            .acp(agent)
+            .map(|list| list.into_iter().map(|(id, _)| id).collect())
             .unwrap_or_default()
     }
 
@@ -385,8 +552,8 @@ impl Hub {
             return None;
         }
         let pinned = profile.model.clone();
-        let (model, effort) = self.start_defaults(agent, profile, &saved, pinned.as_deref());
-        let model = match pinned {
+        let (model, effort, unfit) = self.start_defaults(agent, profile, &saved, pinned.as_deref());
+        let model = match pinned.clone() {
             Some(value) => Some(StartValue { value, source: StartSource::Profile }),
             None => model,
         };
@@ -394,7 +561,7 @@ impl Hub {
             Some(value) => Some(StartValue { value: value.clone(), source: StartSource::Profile }),
             None => effort,
         };
-        if model.is_none() && effort.is_none() {
+        if model.is_none() && effort.is_none() && unfit.is_none() {
             return None;
         }
         let mut v = json!({});
@@ -402,9 +569,42 @@ impl Hub {
             v.set("model", json!(m.value));
             v.set("modelSource", json!(m.source.as_str()));
         }
+        // A profile's own effort pins it: nothing of the person's was passed over.
+        let unfit = unfit.filter(|_| profile.effort.is_none());
         if let Some(e) = effort {
             v.set("effort", json!(e.value));
             v.set("effortSource", json!(e.source.as_str()));
+        }
+        if let Some(u) = unfit {
+            v.set("effortUnfit", json!({"effort": u.effort, "model": u.model}));
+        }
+        // New Tab's own start model (Leo 2026-11-27: "it should purely just be new tab"): the one
+        // above without the saved default a pick in a chat rewrites (`note_pick`), so a chat's pick
+        // never becomes New Tab's model. Settings rows and the profile still decide it. Sent only
+        // when it differs; the page then asks for it by name.
+        if pinned.is_none() && saved.model.is_some() {
+            let own = crate::config::SessionDefaults { model: None, ..saved.clone() };
+            let (new_tab, level, mismatch) = self.start_defaults(agent, profile, &own, None);
+            let shown = v.get("model").and_then(Value::as_str);
+            match new_tab {
+                Some(m) if shown == Some(m.value.as_str()) => {}
+                Some(m) => {
+                    // New Tab changes the model, not the person's effort preference. Resolve it
+                    // against that model just as a request naming that model will.
+                    let mut tab = json!({"model": m.value, "modelSource": m.source.as_str()});
+                    if let Some(e) = profile.effort.clone().or_else(|| level.map(|e| e.value)) {
+                        tab.set("effort", json!(e));
+                    }
+                    if let Some(u) = mismatch.filter(|_| profile.effort.is_none()) {
+                        tab.set("effortUnfit", json!({"effort": u.effort, "model": u.model}));
+                    }
+                    v.set("newTab", tab);
+                }
+                // Nothing below the saved pick names a model: New Tab names none either.
+                None => {
+                    v.set("newTab", json!({}));
+                }
+            }
         }
         Some(v)
     }
@@ -418,7 +618,7 @@ fn c_ids(curated: Option<&CatalogHarness>) -> Vec<String> {
 /// Whether reported id `id` names `model`: the same id, or a DSH route
 /// (`["provider","model"]`) for `model` or `provider/model`, as
 /// `model_catalog::resolve` accepts them.
-fn names(id: &str, model: &str) -> bool {
+pub(super) fn names(id: &str, model: &str) -> bool {
     id == model
         || serde_json::from_str::<Vec<String>>(id)
             .is_ok_and(|p| p.len() == 2 && (p[1] == model || format!("{}/{}", p[0], p[1]) == model))
@@ -434,4 +634,47 @@ pub(super) fn offers(reported: &[String], curated: &[String], model: &str) -> bo
         return true;
     }
     reported.iter().any(|r| names(r, model))
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod pending_effort_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pending_effort_summary_carries_only_the_owning_sessions_start_value() {
+        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "pending-effort", "name": "pending-effort",
+            "harness": "claude", "cwd": "/tmp", "status": crate::store::SessionStatus::Idle,
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        let session = hub.make_session(meta);
+        // A restored session has no new-start promise, even when it has never had a turn.
+        assert!(hub.session_summary(&session).get("pendingEffort").is_none());
+        session.pending_start_effort.set("high".into()).unwrap();
+        assert_eq!(hub.session_summary(&session)["pendingEffort"], "high");
+        assert_eq!(hub.session_detail(&session)["pendingEffort"], "high");
+        // A remote-origin session carries its own answer; no viewer's cache participates.
+        session.meta.lock().unwrap().remote_origin = true;
+        assert_eq!(hub.session_summary(&session)["pendingEffort"], "high");
+        // Any reported options end the promise, even when no effort option is offered.
+        session.meta.lock().unwrap().config_options = Some(json!([]).into());
+        assert!(hub.session_summary(&session).get("pendingEffort").is_none());
+        session.meta.lock().unwrap().config_options = Some(
+            json!([{
+                "id": "effort", "currentValue": "low", "options": [{"value": "low"}]
+            }])
+            .into(),
+        );
+        let settled = hub.session_summary(&session);
+        assert!(settled.get("pendingEffort").is_none());
+        assert_eq!(settled["effort"], "low");
+        // A later restart with options temporarily absent cannot revive a first-start label.
+        let mut meta = session.meta.lock().unwrap();
+        meta.config_options = None;
+        meta.turn_count = 1;
+        drop(meta);
+        assert!(hub.session_summary(&session).get("pendingEffort").is_none());
+    }
 }

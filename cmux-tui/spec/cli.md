@@ -96,9 +96,12 @@ dropped and the attempt asks; any line that is not an answer is `bad_request` (6
 
 `carrier key --public` prints this device's carrier Noise static public key on stdout as
 one line of unpadded base64url (43 characters), the `carrier.noise_key` of a create
-request, and exits 0. It is the key dial and serve use: on a Mac the login Keychain item
-`com.cmuxterm.app.next.carrier-noise-key` (account `device`), made the same way when
-missing. Nothing private is printed. Elsewhere no key lasts past one dial, so it prints
+request, and exits 0. It is the key dial and serve use: on a Mac, for a Team-signed build,
+the login Keychain item `com.cmuxterm.app.next.carrier-noise-key` (account `device`, read
+with prompts off, so a locked or foreign item fails at once); for a build with no Team ID
+(an ad-hoc DEV build), never the Keychain but the 0600 file
+`~/Library/Application Support/cmux-next/builds/<build key>/carrier/noise-key`, one per
+build and tag. Either is made the same way when missing. Nothing private is printed. Elsewhere no key lasts past one dial, so it prints
 nothing and writes the dial's failure line (`handshake`, exit 5); other arguments are
 `bad_request` (64).
 
@@ -276,20 +279,22 @@ from `cmux terminal list` and renders only that terminal, without session
 chrome or unrelated event traffic. Startup attach does not accept internal
 runtime identifiers, abbreviated identifiers, names, or `current`.
 
-Interactive and headless ownership are intentionally separate:
+Interactive and headless ownership have explicit lifecycle commands:
 
 | Form | Contract |
 | --- | --- |
-| `cmux` or `cmux --session NAME` | Create or attach an interactive session. |
-| `cmux daemon start --session NAME` | Start a headless owner. |
+| `cmux` or `cmux --session NAME` | Start or reuse a detached owner and attach interactively by default. |
+| `cmux daemon ensure --session NAME` | Start or reuse a detached owner without attaching. |
+| `cmux daemon start --session NAME` | Run a headless owner in the foreground. |
 | `cmux attach --session NAME` | Attach an existing owner and fail if it is absent. |
 
-The explicit split prevents two clients from silently creating competing
-owners. A future attach-or-create shortcut needs a readiness and concurrency
-contract before it can be added safely.
+The ordinary interactive path uses the same detached-owner readiness contract
+as ensure; competing clients converge on one owner. A session normally
+survives its clients detaching. Set `server.detached_owner` to `false` to host
+it in the first TUI process instead. Modes requiring in-process ownership,
+including ephemeral state, retain that path.
 
-Migration from tmux or Zellij keeps the owner and client steps visible. Run the
-owner in one terminal:
+For callers supervising a foreground owner, run it in one terminal:
 
 ```bash
 cmux daemon start --session agents
@@ -301,8 +306,8 @@ Then attach from another terminal:
 cmux attach --session agents
 ```
 
-Callers supervise the owner. A blind attach retry cannot distinguish a missing
-owner from an owner still starting.
+The caller supervises the foreground owner and waits for readiness before
+attaching. For unattended start-or-reuse, use `daemon ensure`.
 
 `daemon` is the local durable mux owner for exactly one named session
 (`cmux-tui server …` is the same scope; on `cmux`, `server` is the machine
@@ -310,10 +315,11 @@ server, see `cmux help server`):
 
 ```text
 cmux daemon start [START OPTIONS]
+cmux daemon ensure [--session <name>] [--socket <path>] [--restore-progress]
 cmux daemon status [--session <name>] [--socket <path>]
 cmux daemon stats [--session <name>] [--socket <path>] [--json]
 cmux daemon stop [--session <name>] [--socket <path>] [--force] [--end-terminals]
-  [--restore-wait-seconds <n>]
+  [--if-idle] [--restore-wait-seconds <n>]
 cmux daemon reload-config [--session <name>] [--socket <path>]
 ```
 
@@ -324,27 +330,51 @@ admission); see `docs/journal-operations.md` for how to read it.
 `daemon start` is the canonical foreground spelling of `--headless`.
 The shared `--session` and `--socket` routing options can also precede the
 scope, for example `cmux --session agents daemon start --socket /path/to.sock`.
-Detached startup is deferred until cmux has explicit supervisor ownership,
-readiness, log, PID/state, crash, and stop contracts.
+Detached startup uses the owner readiness and identity checks described below.
 The owner binds its local socket before it restores its session (registry,
 terminal host adoption). While it restores, the socket accepts connections
-and holds them unanswered; when the restore ends, every held connection is
-served by the normal protocol handler. `identify` then reports
-`lifecycle_ready: false` until the owner finishes startup. `daemon stop` waits
+and answers an `identify` with `restore_progress: true` at once:
+`lifecycle_ready: false`, empty `registry_id` and `generation`, and
+`restore`: `phase` (`registry_open`, `schema`,
+`migrations`, `integrity`, `snapshot`, `agent_roster`, `mux_build`,
+`browsers`, `host_adoption`, `reconcile`, `finish`), `done` and `total` (null
+when the phase does not count; `agent_roster` counts journal rows),
+`elapsed_ms` and `last_advance_ms` (when the restore last moved, in ms since it
+began: a restore that hangs keeps it while `elapsed_ms` grows). A
+`server-stats` with `restore_progress: true` fails with `server.restoring`
+and the same `restore` in `error_details`. A connection's first other
+request (an `identify` without the flag included) is held unanswered; when the restore ends,
+every held connection is served by the normal protocol handler, from that
+request on. `identify` then reports `lifecycle_ready: false` until the owner
+finishes startup. `server ensure --restore-progress` adds the owner's
+`restore` to its progress lines when the owner reports one. `daemon stop` waits
 for a restoring owner, through both phases, and then stops it: up to
 `--restore-wait-seconds` (1 to 3600, default 120, the bound `server ensure`
 gives a restore). While it waits it prints a progress line on stderr after the
 first second and then every 5 s (with `--json`, one JSON object per line:
-`progress: "restoring"`, `session`, `phase` (`restoring`: the owner holds the
-connection unanswered; `starting`: it restored and reports
-`lifecycle_ready: false`), `pid` when known, `waited_ms`, `message`). Past the
+`progress: "restoring"`, `session`, `phase` (`restoring`: the owner restores
+its session (it reports its `restore`, or an older owner holds the connection
+unanswered); `starting`: it restored and reports `lifecycle_ready: false`), `pid` when known, `waited_ms`, `message`). Past the
 bound it fails with `server.stop_restoring` (exit 3, retryable; `details`:
 `reason`, `phase`, `pid`, `waited_ms`, and `retry`, the stop command with a
 longer wait, also named in the message) and leaves the owner running. Other
 lifecycle commands fail fast while `lifecycle_ready` is `false` and can be
-retried after the owner is ready. `server ensure` waits for a restoring
+retried after the owner is ready. `daemon stop --if-idle` stops the owner only
+while no other client is connected (the owner's own journal plugin aside) and
+no terminal is launching, adopting or running; otherwise it fails with
+`server.in_use` (exit 1; `details`: `clients`, each `client`, `name` and
+`kind`, and `terminals`, the live count), names them in the message and leaves
+the owner running. A client that connects meanwhile is refused, and no
+terminal may start between the check and the stop. An owner without
+`daemon-stop-if-idle-v1` (an older build) is left running: the stop fails with
+`server.if_idle_unsupported` (exit 4). `server ensure` waits for a restoring
 owner (up to 2 minutes, then `server.restore_timeout`) instead of starting
-another. An owner at its connection limit refuses each new connection with a
+another. Its `status` is `started` only for an owner this call
+spawned, that announced itself on its ready pipe (Unix) and that answers with
+the pid this call spawned (a DEV build that runs the owner under its launcher
+checks only the announcement). When that owner lost the bind to a racing
+ensure's owner, or a successor replaced it, the owner that answers is reported
+as `running` (this call started none). An owner at its connection limit refuses each new connection with a
 `type: "refused"`, `code: "server.busy"` line; `server ensure` waits for
 capacity instead of starting another owner and fails with `server.busy` after
 10 seconds of continuous refusals. `server ensure --replace-unresponsive` replaces an
@@ -531,12 +561,21 @@ resolves to the caller's own session socket (`CMUX_TUI_SOCKET` or
 request routes to the caller's own session, so an agent never acts on the
 workspace or pane the person is looking at. It is the session's focused object
 when no caller is known or the caller cannot be found (a shell outside cmux, a
-stale terminal id, an app that does not answer), under `--socket`, `--session`
-or `--machine`, below an explicit parent that is not the caller's, above an
-explicit id or name, and for a browser target. The daemon itself only knows
-`current` as focused. `cmux agents` keeps `current` focused and does not take
-`caller`. The MCP tools resolve `current` to the chat's own place themselves,
+stale terminal id, an app that does not answer), on a route to another session
+or machine, below an explicit parent that is not the caller's, or above an
+explicit id or name. A known agent chat that the app cannot place is refused.
+The daemon itself only knows `current` as its active object. `cmux agents`
+keeps `current` focused and does not take `caller`. The MCP tools resolve
+`current` to the chat's own place themselves, refuse an unresolved chat,
 use `focused` for the object the person looks at, and do not take `caller`.
+
+Browser requests have separate caller resolution: when the app identifies a
+caller and its nearby browser, a `current` browser with implicit or `current`
+parents follows that browser. A placed caller with an explicit no-browser
+answer receives `selector.not_found`; a reported browser in another session
+receives `selector.invalid`. An explicit parent keeps its own scope. When
+caller-browser resolution is unavailable, the daemon's active selection can
+apply; name a browser tab id for a deterministic target.
 
 An agent name (`cmux agent start NAME`) and any tab name that is unique in the
 session select that tab's terminal, tab or pane wherever such a selector goes:
@@ -719,6 +758,7 @@ machine list
 machine <selector> show
 machine <selector> session list
 machine <selector> session <selector> open
+machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for "why" [--until DONE|2h] [--json]
 
 session list
 session <selector> open|show|snapshot|events|ping|shutdown
@@ -754,8 +794,20 @@ agent message release <message-id> --recipient <agent> --approve|--decline
 agent message unsend <message-id> [--recipient <agent>]
 agent inbox [<agent>] [--state <state>] [--limit <n>] [--ack]
 agent report --terminal <selector> --state working|blocked|idle|ended|unknown --source <source>
-agent hook emit --source <provider> --event <native-event> [--terminal <id>]
+agent hook emit --source <provider> --event <native-event> [--terminal <id>] [--deadline-ms <n>]
 agent hook install|uninstall|status [provider...]
+
+agent ls [--all] [--json]
+agent send [--no-wait] SESSION MESSAGE
+agent history SESSION [-n COUNT]
+agent search QUERY... [-n COUNT]
+agent resolve NAME|ID|LINK
+agent register NAME [--code CODE]
+agent open SESSION_ID
+agent open-tab SESSION_ID [--target PANE_OR_TAB]
+agent bg start [--cwd DIR] [--description TEXT] COMMAND
+agent bg list [--all]
+agent notices [SESSION] [--thread THREAD [--mark-read]]
 
 client list
 client <selector> show|detach
@@ -763,7 +815,7 @@ client <selector> metadata set
 client <selector> sizing set|release
 client <selector> cell pixels set
 
-workspace list [--order session|personal] [--name <name>] [--cwd <path>]
+workspace list [--order session|personal] [--name <name>] [--cwd <path>] [--id <id,...>] [--tree]
 workspace create
 workspace create --worktree <name> [--repo <path>] [--base <revision>] [workspace create options]
 workspace <selector> show|rename|move|focus|close|run
@@ -806,7 +858,7 @@ terminal <selector> send --text <message|-> [--wait idle|prompt|none] [--pattern
 terminal <selector> run [--pattern <regex>] [--timeout <d>] [--force] -- <command...>
 terminal <selector> state read
 terminal <selector> history read|clear
-terminal <selector> output read [--after <offset>] [--max-bytes <n>]
+terminal <selector> output read [--after <offset>|end] [--max-bytes <n>]
 terminal <selector> process show|wait
 terminal <selector> viewport scroll
 
@@ -826,6 +878,9 @@ notification clear [--terminal <term_id> | --workspace <ws_id> | --notification 
 notification ack --client <id> <notification-id>...
 notification banners
 notification open <banner-id>
+feedback
+feedback --email <email> --body <text> [--image <path> ...]
+welcome [--json]
 attention request --tab <tab_…> --reason <text>
 attention clear --tab <tab_…>
 attention next [--after <tab_…>] [--focus]
@@ -853,9 +908,14 @@ git worktree create [TARGET] [--name <name>] [--base <revision>]
 git worktree apply [TARGET]
 git worktree remove [TARGET] [--discard]
 git worktree setup [TARGET] [--since <offset>]
+git review start [TARGET] <pull-request-url>
+git review comment [TARGET] --file <path> --line <n> [--start-line <n>] [--side new|old] --message <text>
 git comments list [--root <path>]
 git comments save [--root <path>] --comment <json-object>
 git comments delete [--root <path>] <comment-id>... [--versions-json <json-object>]
+git comments send [--root <path>] <comment-id>... --threads --acp-session <id> [--text <note>]
+git comments reply [--root <path>] <comment-id> --text <answer> [--author agent|reviewer]
+git comments resolve [--root <path>] <comment-id> [--reopen]
 notify [--title <text>] [--subtitle <text>] [--body <text>] [--clear] [--surface <term_id|current>] [--workspace <ws_id|current>]
 conversation list                                             (cmux-tui only)
 conversation <conv_id> get [--tail <0..500>]
@@ -926,12 +986,38 @@ passkey, pairing, attention or Run banner acts on the person's own click, so
 opening one is `person_required`. Release
 builds serve both, so a probe can check a Nightly's banners from outside the app.
 
+`feedback` is cmux Classic's feedback verb. With no flags it opens the app's
+Send Feedback composer (`action.run sendFeedback` with `focus`, as Help > Send
+Feedback does). With `--email` and `--body` (both required, `--image` up to 10
+times, paths relative to the caller's directory) it sends the report without
+the composer through the app's `feedback.submit {email, body, image_paths}`,
+which posts what the composer's Send posts (cmux.com/api/feedback, or
+`CMUX_FEEDBACK_API_URL` in the app's environment) and answers `{submitted:
+true, attachment_count}`. A draft Send would refuse (bad email, empty or too
+long message, more than 10 images, a file that is not an image) is
+`invalid_params` and posts nothing; a failed post is `request_failed`, with the
+composer's own words. It shows nothing and moves no focus.
+
+`welcome` is cmux Classic's welcome banner, updated for cmux NEXT. It prints
+the true-color gradient logo, cmux NEXT's default keyboard shortcuts read
+directly from `cmux-action-catalog` (in the active locale), the docs/community
+links, and the footer commands (`cmux --help`, `cmux settings
+keyboard-shortcuts`, `cmux feedback`). It needs no running daemon or cmux app,
+honors `NO_COLOR` and `TERM=dumb`, adapts subtle colors to macOS dark/light
+appearance, and returns a structured JSON object under `--json`/`--jsonl`.
+
 `terminal <selector> output read` returns a bounded plain-text window of the
 terminal's journaled output stream: `{text, start_offset, next_offset,
-complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
-`next_offset` as `--after` to resume exactly, and omit it to read from the
-earliest still-retained byte. `complete` is false when `--max-bytes` (default
-262144, maximum 4194304) truncated the window. The command works on live
+end_offset, complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
+`next_offset` as `--after` to resume exactly, `--after end` to read only output
+printed from now on, and omit it to read from the
+earliest still-retained byte (offset 0 when the whole stream is kept, near the
+end when only the in-memory tail is). `complete` means nothing more to read
+now, never that the terminal ended: it is false when `--max-bytes` (default
+262144, maximum 4194304, larger is refused as usage.invalid) or the
+projection's history budget cut the window (a shorter page; go on from
+`next_offset`), or when `gap` is true (a host reconnect lost earlier bytes).
+`next_offset` equal to `end_offset` is caught up. The command works on live
 terminals and on exited ones under both exit policies; after exit, reads
 before the durable exit snapshot's coverage answer with the snapshot's screen
 projection (`start_offset` 0), so the read never needs unbounded record
@@ -952,6 +1038,15 @@ joined, and `text` is then that new text: the echo of a command typed on that
 line and older output never match. Output printed before the wait starts is
 not new, so start the wait before the command, or use `terminal send
 --pattern`.
+
+A terminal whose tab, pane, screen or workspace was closed keeps its shell
+until the reap grace ends (unless it is kept), so `closed reopen` can show it
+again. Until then input to it (`write`, `keys`, `mouse`, `focus`, `send`) fails
+with `terminal.closed`, whose message names `closed list` and `closed <id>
+reopen`, and `screen read` still answers its last screen with `"closed": true`.
+A `selector.not_found` for a closed workspace, screen, pane, tab, terminal or
+browser id says it was closed and names `closed <id> reopen`; any other unknown
+id names the `list` command of its kind.
 
 `terminal <t> send` reads with soft wraps joined when the daemon can, and an
 older daemon gets row reads. With OSC 133 shell integration the terminal
@@ -1075,7 +1170,8 @@ status and line counts, adds patches only with `--patch` (each cut at
 `--max-patch-bytes`, 262144 by default, and marked `patch_truncated`; each
 hunk keeps `--context-lines` unchanged lines around it, 3 by default), lists at
 most `--max-files` (500) files with the rest counted in `files_omitted`, and
-counts at most 200 untracked files, reporting the rest as `untracked_skipped`.
+counts the lines of untracked text files up to 16 MiB of them per read, in
+path order, reporting the files past it as `untracked_uncounted`.
 `--after-path` (`after_path`) lists the files after a path, so the reply's
 `next_path` reads the next page. With `--patch` and exactly one file path,
 `--patch-offset` (`patch_offset`, a decimal byte offset; start at 0) returns a
@@ -1087,6 +1183,9 @@ one `git worktree create` recorded for the current branch
 (`branch.<branch>.cmuxBase`) while it still names a commit, else origin's
 default branch, else `origin/main`, `origin/master`, `main` or `master`. In a
 linked worktree `git status` adds `worktree.main_root`, its main checkout.
+While a merge, rebase, cherry-pick or revert is stopped partway in the
+checkout, `git status` adds `in_progress` (`merge`, `rebase`, `cherry-pick` or
+`revert`), read from the checkout's own git directory with no extra run.
 `git fingerprint` (`git.fingerprint`, capability `git-fingerprint-v1`) prints
 64 hex digits that stay equal while the scope's `git diff` stays equal, for a
 view that asks often if its diff is still current. It runs no patch: the
@@ -1119,7 +1218,9 @@ for a file explorer: each candidate `git files` would rank folds into its
 first path component, a `directory` when paths sit below it or it is a
 submodule, else a `file`. Directories come first, then names
 case-insensitively. It prints at most `--limit` (2000, up to 5000) entries
-and sets `truncated` when more exist.
+and sets `truncated` when more exist. A folder in no repository lists too, from
+one read of the folder on disk: its children only, names
+that start with `.` left out, a symlink a `file`.
 A repository's filter drivers never run: every configured `filter.<driver>` is
 blanked for the read. One reply carries at most 8 MiB of patches.
 
@@ -1244,6 +1345,31 @@ uncommitted changes are untouched. The result is the worktree's `root`,
 worktree the first attempt made. A failing post-checkout hook does not undo
 the worktree, so it is reported as made.
 
+`git review start <url>` (`git.review.start`, capability `git-review-v1`)
+checks a GitHub pull request out for review, only on this machine. `gh pr view`
+reads the pull request and `git fetch` brings its head and base branch from the
+remote of TARGET's repository that is `OWNER/REPO` on github.com, both in the
+user's environment. The worktree is `git worktree create`'s, named
+`review-<number>`, at the head, and the merge-base with the base branch is
+recorded as its `cmuxBase`, so the diff viewer's branch scope shows exactly the
+pull request's change. The result is the worktree's `root`, `branch`, `head`,
+`base` (the merge-base), the pull request's `url`, `repo`, `number` and
+`title`, and `diff`, the git command that prints its diff. A worktree an
+earlier review made on the same head is reused with its drafts (`reused`). It
+refuses with `no_remote`, `gh_unavailable`, `gh_failed`, `fetch_failed`,
+`pull_request_moved` or `git_failed`.
+
+`git review comment` (`git.review.comment`), run in such a worktree, saves one
+draft review comment on lines `--start-line` to `--line` of `--file`, on the
+pull request's version (`--side new`, default) or the base's (`--side old`).
+The diff viewer shows it with its other comments. The lines must lie in one
+hunk of the pull request's diff as GitHub shows it (three lines of context);
+otherwise it refuses with `not_in_diff`, whose `extra.new_lines` or
+`extra.old_lines` lists the lines that side shows. `not_a_review` names a
+worktree `review start` did not make. Nothing here posts: the person posts the
+drafts as one review from the diff viewer (`git.review.post`, which is not a
+`cmux` verb or an MCP tool).
+
 `git worktree apply` (`git.worktree.apply`, capability `git-worktree-apply-v1`),
 run in a worktree whose branch `git worktree create` recorded a base for, brings
 its work back to the main checkout, in the user's environment and only on this
@@ -1317,6 +1443,15 @@ session host sets `createdAt` and `updatedAt`. `delete` names the ids to
 remove (at most 500); `--versions-json` maps an id to the `updatedAt` read, and
 a comment edited since is kept. Unknown ids are ignored.
 
+`git comments send --threads` (`diff.comments.send` with `threads`, capability
+`diff-comments-threads-v1`) hands the named comments to the acpmux session
+`--acp-session` as review threads: one prompt the session host writes from
+what each thread holds that the agent has not read (a new comment, reviewer
+replies, a resolve), `--text` an optional note at its top. Nothing is
+removed. The agent answers each thread with `git comments reply <id> --text`
+(author `agent` by default) and closes one with `git comments resolve <id>`
+(`--reopen` undoes it); both are `diff.comments.thread`.
+
 ## Waiting for one event
 
 `cmux events` (the app's event stream) and `cmux agents events` (the
@@ -1368,6 +1503,26 @@ takes `until` and `match` (an object of path to value) within its 60 s bound.
 `sidebar plugin` commands read and write local plugin installation state. They
 never open a protocol connection or send a plugin ID to a session. Optional
 plugin names are slugs matching `[a-z0-9-_]+`.
+
+## Agent sessions
+
+`cmux agent ls` lists named sessions on this host and its peers. Use a session
+name or `HOST/NAME` with `cmux agent history` to read its turns or with
+`cmux agent send` to message it. `cmux agent resolve` accepts a name, an ID or
+a session link.
+
+`cmux agent search "failing test"` finds prompts and replies in the session
+history on this host and its peers. Results include the session, host, UTC turn
+time ending in `Z`, and a one-line preview. Open a result by passing its session
+ID to `cmux agent open` or `cmux agent open-tab`. Include `--host HOST` for
+a session on a peer.
+
+From inside a session, `cmux agent bg start 'make test'` starts a background
+shell command owned by that session. `cmux agent bg list` shows its tasks.
+`cmux agent notices` shows the session's inbox threads. Pass a thread ID
+with `--thread` to read its messages.
+
+The engine, acpmux, also accepts its existing standalone commands.
 
 ## Agent list
 

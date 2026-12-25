@@ -1,0 +1,14 @@
+[step.remote-daemon-behavior]
+job = "linux"
+# reads_diff = false: pure-tree Go module tests over daemon/remote/** (no external replace deps); never reads git diff or HEAD^1.
+reads_diff = false
+timeout = 300
+title = "cmux-next remote daemon behavior"
+about = "Go tests for cmuxd-remote run with the race detector on pull requests that change the daemon"
+needs = ["go"]
+# Set up Go on the runner and include this step in the affected PR's landing route.
+tier = "push"
+land_gate = true
+inputs = ["daemon/remote/**", "ci/steps.d/remote-daemon-behavior.toml", "scripts/ci/tailnet-go.sh"]
+ignore = ["**/*.md"]
+run = "env -u CLAUDE_CODE_SHELL -u CMUX_CLAUDE_TEAMS_ORIGINAL_SHELL -u CMUX_CLAUDE_HOOKS_DISABLED -u CMUX_WORKSPACE_ID -u CMUX_SURFACE_ID -u CMUX_TTY_NAME -u OPENCODE_PORT -u OPENCODE_CONFIG_DIR go -C daemon/remote test -race ./..."

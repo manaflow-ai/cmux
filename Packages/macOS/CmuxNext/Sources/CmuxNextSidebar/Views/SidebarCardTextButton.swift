@@ -14,6 +14,7 @@ final class SidebarCardTextButton: NSView {
     private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     private var isKeyFocused = false { didSet { if isKeyFocused != oldValue { needsDisplay = true } } }
     private lazy var keyRepaint = KeyWindowRepaint(self)
+    private var trackingArea: NSTrackingArea?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -37,13 +38,13 @@ final class SidebarCardTextButton: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    static var font: NSFont { Typography.system(size: Typography.caption.pointSize, weight: .medium) }
+    static var font: NSFont { Typography.cardButton }
     static var height: CGFloat { ceil(font.boundingRectForFont.height) + Metrics.space1 }
 
-    /// `title` drawn and `help` as the tooltip; VoiceOver reads `help` as the label (nil: the title).
+    /// `title` drawn; VoiceOver reads `help` as the label (nil: the title). No tooltip: the button shows its title
+    /// (a1315's cut 2).
     func configure(title: String, help: String?) {
         label.stringValue = title
-        themedToolTip = help
         setAccessibilityLabel(help ?? title)
         setAccessibilityHelp(nil)
         needsLayout = true
@@ -83,8 +84,7 @@ final class SidebarCardTextButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
@@ -117,7 +117,7 @@ final class SidebarCardTextButton: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         var view = superview
         while let current = view {
-            if let menu = current.menu(for: event) { return menu }
+            if let menu = current.menu(for: event) { return NSMenu.withoutSystemItems(menu) }
             view = current.superview
         }
         return nil

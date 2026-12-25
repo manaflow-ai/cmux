@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import Foundation
 import WebKit
 
@@ -19,13 +19,13 @@ extension WebKitDriver {
         })
     }
 
-    func tabsOpen(_ params: DriverParams) async throws(DriverError) -> DriverJSON {
+    func tabsOpen(_ params: DriverParams, place: AutomationTabPlace) async throws(DriverError) -> DriverJSON {
         guard let provider else { throw DriverError(.closed, "tabs.open: the browser is gone") }
         let raw = try params.optionalString("url")
         let url = try raw.map { raw throws(DriverError) in try Self.navigableURL(raw, method: "tabs.open") }
-        let tab: WebKitTab
+        let tab: any BrowserAutomationWebKitTab
         do {
-            tab = try await provider.openAutomationTab(url: nil)
+            tab = try await provider.openAutomationTab(url: nil, place: place)
         } catch {
             throw DriverError(.unsupported, "tabs.open: \(error.localizedDescription)")
         }
@@ -61,7 +61,7 @@ extension WebKitDriver {
         return .null
     }
 
-    private func tabClosedByDriver(_ tab: WebKitTab) {
+    private func tabClosedByDriver(_ tab: any BrowserAutomationWebKitTab) {
         AgentWorld.uninstall(from: tab.webView.configuration.userContentController)
         tabClosed(tab.id)
         provider?.closeAutomationTab(tab.id)
@@ -137,7 +137,7 @@ extension WebKitDriver {
 
     /// `status`: the HTTP status of the page the tab shows, when it came over
     /// HTTP (`page.goto()` returns a `Response` only then).
-    static func status(_ tab: WebKitTab) -> [String: DriverJSON] {
+    static func status(_ tab: any BrowserAutomationWebKitTab) -> [String: DriverJSON] {
         guard let url = tab.webView.url, let status = tab.mainFrameStatuses.status(for: url) else { return [:] }
         return ["status": .number(Double(status))]
     }

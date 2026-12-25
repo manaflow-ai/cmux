@@ -26,15 +26,15 @@ import Testing
         #expect(plan.mcp?.isOffered == true, "\(id): no MCP tool")
     }
 
-    /// The row menu lists them in the close rows' order, after the close rows.
-    @Test func theRowMenuListsThemAfterTheCloseRowsInTheSameOrder() throws {
+    /// The redesigned row menu has no More (#76346): the bulk closes and their archive counterparts are in the
+    /// palette, and the menu of several selected rows keeps the closes (ContextMenuEssentials.selectionMenus).
+    @Test func theRowMenuLeavesTheBulkRowsToThePalette() throws {
         let shown = ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: .workspaceRow))
-        let rowPairs = Self.pairs.filter { shown.contains($0.close) }
-        #expect(rowPairs.count == 4, "the row menu has Close Other, Other in Group, Below and Above")
-        let closes = try rowPairs.map { pair in try #require(shown.firstIndex(of: pair.close)) }
-        let archives = try rowPairs.map { pair in try #require(shown.firstIndex(of: pair.archive), "\(pair.archive) is not in the row menu") }
-        #expect(closes == closes.sorted(), "the close rows keep their order")
-        #expect(archives == archives.sorted(), "archive rows are not in the close rows' order")
-        #expect((archives.min() ?? 0) > (closes.max() ?? 0), "archive rows come after the close rows")
+        #expect(shown.contains("workspace.toggleArchive") && shown.contains("closeWorkspace"))
+        for id in Self.pairs.map(\.archive) + ["palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"] {
+            #expect(!shown.contains(id), "\(id) is back in the row menu")
+            let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
+            #expect(descriptor.isPaletteVisible, "\(id) is in neither the row menu nor the palette")
+        }
     }
 }

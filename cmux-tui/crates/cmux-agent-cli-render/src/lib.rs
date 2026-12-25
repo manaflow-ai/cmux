@@ -20,6 +20,8 @@ pub mod lean;
 pub mod stream;
 pub mod vt;
 
+mod wire;
+
 /// A cell color as the CLI authored it, before a theme resolves it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Color {
@@ -43,6 +45,14 @@ pub const BLINK: u16 = 0x0040;
 /// Not a protocol-v7 bit (render mode sends underline as its own field): the hybrid stream's
 /// own bit for an underlined cell, from the reserved range.
 pub const UNDERLINE: u16 = 0x0100;
+/// With [`UNDERLINE`]: which underline, also from the reserved range (0 is a single line, so a
+/// viewer that reads only [`UNDERLINE`] draws what it drew before): [`UNDERLINE_DOUBLE`],
+/// [`UNDERLINE_CURLY`], [`UNDERLINE_DOTTED`] or [`UNDERLINE_DASHED`] (SGR `4:2` to `4:5`).
+pub const UNDERLINE_STYLE: u16 = 0x0e00;
+pub const UNDERLINE_DOUBLE: u16 = 0x0200;
+pub const UNDERLINE_CURLY: u16 = 0x0400;
+pub const UNDERLINE_DOTTED: u16 = 0x0600;
+pub const UNDERLINE_DASHED: u16 = 0x0800;
 
 /// One cell's style.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -233,6 +243,9 @@ pub fn xterm_palette() -> [(u8, u8, u8); 256] {
 /// Terminal columns `c` takes: 2 for East Asian wide and emoji ranges, 0 for combining marks,
 /// else 1. Enough for agent transcripts; a grapheme the table gets wrong shows as a parity gap.
 pub fn char_width(c: char) -> usize {
+    if c.is_ascii() {
+        return 1;
+    }
     let u = u32::from(c);
     match u {
         0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F => 0,
@@ -256,6 +269,9 @@ pub fn char_width(c: char) -> usize {
 
 /// Columns `s` takes.
 pub fn str_width(s: &str) -> usize {
+    if s.is_ascii() {
+        return s.len();
+    }
     s.chars().map(char_width).sum()
 }
 
@@ -274,32 +290,50 @@ impl Line {
         self.cells.len()
     }
 
-    /// Appends `text` in `style`, a cell per column.
-    pub fn push(&mut self, text: &str, style: Style) -> &mut Line {
-        for c in text.chars() {
-            match char_width(c) {
-                0 => {
-                    if let Some(last) =
-                        self.cells.iter_mut().rev().find(|cell| !cell.text.is_empty())
-                    {
-                        last.text.push(c);
-                    }
-                }
-                w => {
-                    self.cells.push(Cell { text: c.to_string(), style });
-                    for _ in 1..w {
-                        self.cells.push(Cell { text: String::new(), style });
-                    }
+    /// Appends one scalar in `style` without allocating a temporary string.
+    pub(crate) fn push_char(&mut self, c: char, style: Style) {
+        match char_width(c) {
+            0 => {
+                if let Some(last) = self.cells.iter_mut().rev().find(|cell| !cell.text.is_empty()) {
+                    last.text.push(c);
                 }
             }
+            w => {
+                let mut text = String::with_capacity(c.len_utf8());
+                text.push(c);
+                self.cells.push(Cell { text, style });
+                for _ in 1..w {
+                    self.cells.push(Cell { text: String::new(), style });
+                }
+            }
+        }
+    }
+
+    /// Appends `text` in `style`, a cell per column.
+    pub fn push(&mut self, text: &str, style: Style) -> &mut Line {
+        if text.is_ascii() {
+            self.cells.reserve(text.len());
+            for byte in text.bytes() {
+                let mut s = String::with_capacity(1);
+                s.push(char::from(byte));
+                self.cells.push(Cell { text: s, style });
+            }
+            return self;
+        }
+        self.cells.reserve(text.len() / 2);
+        for c in text.chars() {
+            self.push_char(c, style);
         }
         self
     }
 
     /// Pads with `style` spaces to `width` columns.
     pub fn pad_to(&mut self, width: usize, style: Style) -> &mut Line {
-        while self.cells.len() < width {
-            self.cells.push(Cell { text: " ".to_owned(), style });
+        if self.cells.len() < width {
+            self.cells.reserve(width - self.cells.len());
+            while self.cells.len() < width {
+                self.cells.push(Cell { text: " ".to_owned(), style });
+            }
         }
         self
     }
@@ -336,38 +370,37 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
             let word = rest.get(..word_end).unwrap_or_default();
             let spaces = rest.get(word_end..space_end).unwrap_or_default();
             rest = rest.get(space_end..).unwrap_or_default();
-            let ww = str_width(word);
+            let mut ww = str_width(word);
             if line_w > 0 && line_w + ww > width {
                 out.push(std::mem::take(&mut line));
                 line_w = 0;
             }
-            // A word longer than a line is cut at the width.
-            let mut word = word.to_owned();
-            while str_width(&word) > width {
-                let mut head = String::new();
+            // A word longer than a line is cut at the width without cloning per word.
+            let mut slice = word;
+            while ww > width {
                 let mut head_w = 0;
                 let mut cut = 0;
-                for (i, c) in word.char_indices() {
-                    if line_w + head_w + char_width(c) > width {
+                for (i, c) in slice.char_indices() {
+                    let cw = char_width(c);
+                    if line_w + head_w + cw > width {
                         cut = i;
                         break;
                     }
-                    head.push(c);
-                    head_w += char_width(c);
+                    head_w += cw;
                 }
-                line.push_str(&head);
+                line.push_str(slice.get(..cut).unwrap_or_default());
                 out.push(std::mem::take(&mut line));
                 line_w = 0;
-                word = word.get(cut..).unwrap_or_default().to_owned();
+                slice = slice.get(cut..).unwrap_or_default();
+                ww = ww.saturating_sub(head_w);
             }
-            line.push_str(&word);
-            line_w += str_width(&word);
+            line.push_str(slice);
+            line_w += ww;
             // The spaces after a word stay with it while they fit.
-            for c in spaces.chars() {
-                if line_w < width {
-                    line.push(c);
-                    line_w += 1;
-                }
+            let fit = spaces.len().min(width.saturating_sub(line_w));
+            if fit > 0 {
+                line.push_str(spaces.get(..fit).unwrap_or_default());
+                line_w += fit;
             }
         }
         out.push(line);
@@ -376,34 +409,5 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wrap_keeps_the_space_before_the_break_on_the_line() {
-        assert_eq!(wrap("aa bb cc", 6), vec!["aa bb ".to_owned(), "cc".to_owned()]);
-        assert_eq!(wrap("abcdefgh", 3), vec!["abc".to_owned(), "def".to_owned(), "gh".to_owned()]);
-        assert_eq!(wrap("a\n\nb", 5), vec!["a".to_owned(), String::new(), "b".to_owned()]);
-    }
-
-    #[test]
-    fn a_blank_cell_looks_the_same_whatever_its_foreground() {
-        let a = Cell { text: " ".into(), style: Style::fg(246) };
-        let b = Cell { text: "\u{a0}".into(), style: Style::PLAIN };
-        assert!(a.looks_same(&b));
-        let c = Cell { text: "x".into(), style: Style::fg(246) };
-        let d = Cell { text: "x".into(), style: Style::PLAIN };
-        assert!(!c.looks_same(&d));
-    }
-
-    #[test]
-    fn runs_merge_cells_of_one_style() {
-        let mut line = Line::new();
-        line.push("ab", Style::fg(1)).push("c", Style::PLAIN);
-        let grid = Grid { cols: 4, rows: 1, cells: vec![line.into_row(4)] };
-        let runs = grid.runs(&xterm_palette());
-        let texts: Vec<&str> = runs.iter().flatten().map(|r| r.text.as_str()).collect();
-        assert_eq!(texts, vec!["ab", "c "]);
-        assert_eq!(runs.first().and_then(|r| r.first()).and_then(|r| r.fg), Some((205, 0, 0)));
-    }
-}
+#[path = "tests.rs"]
+mod tests;

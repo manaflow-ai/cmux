@@ -45,7 +45,8 @@
 //! ```
 //!
 //! A marker that says `serialized by NAME` must name a `static NAME: Mutex<()>` (std or tokio) in
-//! the same file. Any other marker states why the hook cannot race (one process per test, say), in
+//! the same file, or (in [`judge_tree`]) in a file module it declares at its top level, such as the
+//! `#[cfg(test)] #[path = "x_tests.rs"] mod tests;` that holds its tests. Any other marker states why the hook cannot race (one process per test, say), in
 //! at least three words.
 
 use std::borrow::Cow;
@@ -55,7 +56,8 @@ use std::fmt;
 use std::path::Path;
 
 use crate::source::{
-    ReadError, line_of, read_source, rel_path, rust_files, snippet, visit_macro_body,
+    ReadError, line_of, module_of, par_map, read_source, rel_path, rust_files, snippet,
+    visit_macro_body,
 };
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
@@ -181,33 +183,89 @@ impl fmt::Display for Finding {
 /// a source it skipped would read as clean.
 pub fn judge_tree(crate_dir: &Path) -> Result<Vec<Finding>, ReadError> {
     let src = crate_dir.join("src");
-    let mut files = Vec::new();
-    let mut krate = Crate::default();
-    for path in rust_files(&src)? {
-        let rel = rel_path(crate_dir, &path);
-        let text = read_source(&path)?;
-        let module = module_of(&rel_path(&src, &path));
-        let parsed = syn::parse_file(&text);
-        if let (Ok(file), Some(module)) = (&parsed, &module) {
+    let loaded = par_map(&rust_files(&src)?, |path| {
+        let (text, from_src) = (read_source(path)?, rel_path(&src, path));
+        let ok = syn::parse_file(&text).is_ok();
+        let active = !ok || text.contains("static");
+        Ok((rel_path(crate_dir, path), from_src, text, ok, active))
+    });
+    let (mut krate, mut active) = (Crate::default(), Vec::new());
+    for item in loaded {
+        let (rel, from_src, text, ok, is_active) = item?;
+        let module = module_of(&from_src);
+        if is_active {
+            let parsed = syn::parse_file(&text);
+            active.push((rel, from_src, text.clone(), parsed, module.clone()));
+        }
+        if ok && let Some(module) = module {
             krate
                 .files
-                .insert(module.join("::"), Indexed { names: names_of(file), text: text.clone() });
+                .insert(module.join("::"), Indexed { names: std::cell::OnceCell::new(), text });
         }
-        files.push((rel, text, parsed, module));
     }
     let memo = Memo::default();
+    let mut serializers: HashMap<String, HashSet<String>> = HashMap::with_capacity(active.len());
+    for (_, from_src, text, parsed, module) in &active {
+        let at = module.as_deref().map(|m| (&krate, m, &memo));
+        serializers.insert(from_src.clone(), serializers_of(text, parsed, at));
+    }
     let mut found = Vec::new();
-    for (rel, text, parsed, module) in &files {
-        let at = module.as_deref().map(|module| (&krate, module, &memo));
-        found.extend(judge_parsed(&format!("{CRATE_REL}{rel}"), text, parsed, at));
+    for (rel, from_src, text, parsed, module) in &active {
+        let at = module.as_deref().map(|m| (&krate, m, &memo));
+        let children: HashSet<String> = parsed
+            .as_ref()
+            .map(|f| child_files(from_src, f))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|c| serializers.get(c))
+            .flatten()
+            .cloned()
+            .collect();
+        found.extend(judge_parsed(&format!("{CRATE_REL}{rel}"), text, parsed, at, &children));
     }
     Ok(found)
+}
+
+/// The files (from `src/`) of the modules `rel`'s file declares without a body at its top level:
+/// `#[path = "p"]` relative to its directory, else `name.rs` or `name/mod.rs` beside a `mod.rs` or
+/// `lib.rs`, under `stem/` beside any other file.
+fn child_files(rel: &str, file: &syn::File) -> Vec<String> {
+    let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+    let join = |dir: &str, tail: &str| {
+        if dir.is_empty() { tail.to_string() } else { format!("{dir}/{tail}") }
+    };
+    let owns_dir = matches!(name, "mod.rs" | "lib.rs" | "main.rs");
+    let child_dir =
+        if owns_dir { dir.to_string() } else { join(dir, name.trim_end_matches(".rs")) };
+    let mut out = Vec::new();
+    for item in &file.items {
+        let Item::Mod(m) = item else { continue };
+        if m.content.is_some() {
+            continue;
+        }
+        let path = m.attrs.iter().find_map(|a| match &a.meta {
+            syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
+                _ => None,
+            },
+            _ => None,
+        });
+        match path {
+            Some(path) => out.push(join(dir, &path)),
+            None => {
+                let ident = m.ident.to_string();
+                out.push(join(&child_dir, &format!("{ident}.rs")));
+                out.push(join(&child_dir, &format!("{ident}/mod.rs")));
+            }
+        }
+    }
+    out
 }
 
 /// The findings of one file, `rel` its path from the repository root. A name from another file
 /// of the crate is `unresolved` here; [`judge_tree`] follows it.
 pub fn judge_source(rel: &str, text: &str) -> Vec<Finding> {
-    judge_parsed(rel, text, &syn::parse_file(text), None)
+    judge_parsed(rel, text, &syn::parse_file(text), None, &HashSet::new())
 }
 
 /// The crate's files by module path (`crate::a::b`), for following a path of the crate into the
@@ -220,24 +278,8 @@ pub struct Crate {
 }
 
 struct Indexed {
-    names: Names,
+    names: std::cell::OnceCell<Names>,
     text: String,
-}
-
-/// The module path of the file at `rel` (from `src/`), or None for a binary's (`main.rs`,
-/// `bin/...`).
-fn module_of(rel: &str) -> Option<Vec<String>> {
-    let stem = rel.strip_suffix(".rs")?;
-    let mut parts: Vec<&str> = stem.split('/').collect();
-    match parts.as_slice() {
-        ["lib"] => parts.clear(),
-        ["main"] | ["bin", ..] => return None,
-        _ if parts.last() == Some(&"mod") => {
-            parts.pop();
-        }
-        _ => {}
-    }
-    Some(std::iter::once("crate").chain(parts).map(String::from).collect())
 }
 
 fn names_of(file: &syn::File) -> Names {
@@ -246,11 +288,42 @@ fn names_of(file: &syn::File) -> Names {
     names
 }
 
+/// The names of the `static NAME: Mutex<()>` serializers a file defines, at any depth.
+fn serializers_of(
+    text: &str,
+    parsed: &syn::Result<syn::File>,
+    krate: Option<(&Crate, &[String], &Memo)>,
+) -> HashSet<String> {
+    let Ok(file) = parsed else { return HashSet::new() };
+    let names = names_of(file);
+    let mut sites = Sites { out: Vec::new(), test_depth: 0, test_file: false, scope: Vec::new() };
+    sites.visit_file(file);
+    let lines: Vec<&str> = text.lines().collect();
+    let one_file = Memo::default();
+    let file_module = krate.map(|(_, module, _)| module.to_vec()).unwrap_or_default();
+    let resolver = Resolver {
+        names: &names,
+        lines: &lines,
+        krate: krate.map(|(krate, _, _)| krate),
+        file: file_module.clone(),
+        module: file_module,
+        at: Vec::new(),
+        memo: krate.map_or(&one_file, |(_, _, memo)| memo),
+    };
+    sites
+        .out
+        .iter()
+        .filter(|s| resolver.within(&s.scope).is_serializer(&s.ty, 0))
+        .map(|s| s.name.clone())
+        .collect()
+}
+
 fn judge_parsed(
     rel: &str,
     text: &str,
     parsed: &syn::Result<syn::File>,
     krate: Option<(&Crate, &[String], &Memo)>,
+    child_serializers: &HashSet<String>,
 ) -> Vec<Finding> {
     let file = match parsed {
         Ok(file) => file,
@@ -284,6 +357,7 @@ fn judge_parsed(
         .iter()
         .filter(|s| resolver.within(&s.scope).is_serializer(&s.ty, 0))
         .map(|s| s.name.as_str())
+        .chain(child_serializers.iter().map(String::as_str))
         .collect();
     let mut found = Vec::new();
     for site in &sites.out {
@@ -311,7 +385,8 @@ fn judge_parsed(
             ))),
             Some(reason) => match serialized_by(&reason) {
                 Some(lock) if !serializers.contains(lock.as_str()) => found.push(finding(format!(
-                    "its test-hook-allow names {lock}, which is no `static {lock}: Mutex<()>` in this file"
+                    "its test-hook-allow names {lock}, which is no `static {lock}: Mutex<()>` in this file \
+                     or a file module it declares"
                 ))),
                 Some(_) => {}
                 None if reason.split_whitespace().count() < 3 => found.push(finding(
@@ -955,9 +1030,12 @@ impl<'a> Resolver<'a> {
         let krate = self.krate?;
         let (name, module) = segs.split_last()?;
         let file = krate.files.get(&module.join("::"))?;
+        let fnames = file
+            .names
+            .get_or_init(|| syn::parse_file(&file.text).map(|f| names_of(&f)).unwrap_or_default());
         let lines: Vec<&str> = file.text.lines().collect();
         let target = Resolver {
-            names: &file.names,
+            names: fnames,
             lines: &lines,
             krate: Some(krate),
             file: module.to_vec(),
@@ -965,12 +1043,11 @@ impl<'a> Resolver<'a> {
             at: Vec::new(),
             memo: self.memo,
         };
-        if let Some(def) = file.names.top.get(name) {
+        if let Some(def) = fnames.top.get(name) {
             return Some(target.def(caller, name, def, args, env, stack, facts));
         }
         // A re-export at the file's top (`pub use x::Name;`).
-        let at_top: Vec<&String> = file
-            .names
+        let at_top: Vec<&String> = fnames
             .candidates
             .get(name)?
             .iter()
@@ -980,7 +1057,7 @@ impl<'a> Resolver<'a> {
         let [full] = at_top.as_slice() else {
             return None;
         };
-        if !file.names.local(full, &mut Vec::new()) {
+        if !fnames.local(full, &mut Vec::new()) {
             let last = full.rsplit("::").next().unwrap_or(full);
             return Some(caller.foreign(last, args, env, stack, facts));
         }

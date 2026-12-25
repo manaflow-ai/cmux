@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "liveCustomize.failedUnpublished": {
+      "comment": "Agent pane: safe error when a PR or branch customization is not published yet",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذه المعاينة غير جاهزة بعد. انتظر دقيقة حتى يكتمل البناء، ثم حاول مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj pregled još nije spreman. Pričekajte minutu da se izrada završi, pa pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne forhåndsvisning er ikke klar endnu. Vent et minut på, at den bliver bygget færdig, og prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Vorschau ist noch nicht bereit. Warte eine Minute, bis der Build fertig ist, und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This preview is not ready yet. Wait a minute for it to finish building, then try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta vista previa aún no está lista. Espera un minuto a que termine de compilarse e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet aperçu n’est pas encore prêt. Patientez une minute le temps de la compilation, puis réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa anteprima non è ancora pronta. Attendi un minuto che la build termini, poi riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このプレビューはまだ準備ができていません。ビルドが完了するまで少し待ってからもう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការមើលជាមុននេះមិនទាន់រួចរាល់ទេ។ សូមរង់ចាំមួយនាទីឱ្យការបង្កើតបញ្ចប់ រួចសាកល្បងម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 미리보기는 아직 준비되지 않았습니다. 빌드가 끝날 때까지 잠시 기다린 후 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne forhåndsvisningen er ikke klar ennå. Vent et minutt til den er ferdig bygget, og prøv igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten podgląd nie jest jeszcze gotowy. Poczekaj minutę na zakończenie budowania i spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta prévia ainda não está pronta. Aguarde um minuto até a compilação terminar e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот предпросмотр ещё не готов. Подождите минуту, пока завершится сборка, и попробуйте снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตัวอย่างนี้ยังไม่พร้อม กรุณารอสักครู่ให้สร้างเสร็จแล้วลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu önizleme henüz hazır değil. Derlemenin bitmesi için bir dakika bekleyip tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей попередній перегляд ще не готовий. Зачекайте хвилину, доки завершиться збірка, і спробуйте знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bản xem trước này chưa sẵn sàng. Hãy đợi một phút để hoàn tất bản dựng rồi thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此预览尚未就绪。请稍等片刻待构建完成后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此預覽尚未就緒。請稍候片刻待建置完成後再試一次。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

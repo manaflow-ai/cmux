@@ -19,55 +19,145 @@ public struct RemoteAnnexB {
         public var sliceCount = 0
     }
 
+    /// Zero-copy scan of one Annex-B access unit: extracts parameter sets (only on keyframes)
+    /// and records byte ranges of payload NAL units so the decoder can write length-prefixed
+    /// bytes straight into a single `CMBlockBuffer` without intermediate `[UInt8]` copies.
+    nonisolated struct Scanned: Sendable, Equatable {
+        var parameterSets: [[UInt8]] = []
+        /// Inline first payload NAL range so single-NAL P-frames allocate zero arrays.
+        var firstSampleRange: Range<Int>?
+        var extraSampleRanges: [Range<Int>] = []
+        var sampleByteCount = 0
+        var isRandomAccess = false
+        var sliceCount = 0
+
+        var hasSampleData: Bool { sampleByteCount > 0 }
+
+        mutating func appendSampleRange(_ range: Range<Int>) {
+            if firstSampleRange == nil {
+                firstSampleRange = range
+            } else {
+                extraSampleRanges.append(range)
+            }
+            sampleByteCount += 4 + range.count
+        }
+    }
+
     /// Ranges of the NAL units in `bytes`, start codes removed. Accepts 3- and
     /// 4-byte start codes; trailing zero bytes before a start code belong to
     /// the start code.
     public nonisolated func nalRanges(_ bytes: [UInt8]) -> [Range<Int>] {
-        var starts: [(code: Int, nal: Int)] = []
-        var i = 0
-        let n = bytes.count
-        while i + 3 <= n {
-            if bytes[i] == 0, bytes[i + 1] == 0 {
-                if bytes[i + 2] == 1 {
-                    starts.append((i, i + 3))
-                    i += 3
-                    continue
-                }
-                if i + 4 <= n, bytes[i + 2] == 0, bytes[i + 3] == 1 {
-                    starts.append((i, i + 4))
-                    i += 4
-                    continue
-                }
+        bytes.withUnsafeBufferPointer { buffer in
+            var ranges: [Range<Int>] = []
+            forEachNALRange(in: buffer) { range in
+                ranges.append(range)
             }
-            i += 1
+            return ranges
         }
-        var ranges: [Range<Int>] = []
-        for (index, start) in starts.enumerated() {
-            let isLast = index + 1 == starts.count
-            var end = isLast ? n : starts[index + 1].code
-            while !isLast, end > start.nal, bytes[end - 1] == 0 { end -= 1 }
-            if end > start.nal { ranges.append(start.nal..<end) }
-        }
-        return ranges
     }
 
-    public nonisolated func parse(_ data: Data, codec: RemoteVideoCodec) -> Parsed {
-        parse([UInt8](data), codec: codec)
+    /// Scans `bytes` in a single pass using `memchr` to jump straight to `0x00`
+    /// start-code prefixes instead of inspecting every entropy-coded byte.
+    private nonisolated func forEachNALRange(
+        in bytes: UnsafeBufferPointer<UInt8>,
+        _ body: (Range<Int>) -> Void
+    ) {
+        let count = bytes.count
+        guard count >= 3, let base = bytes.baseAddress else { return }
+        let limit = count - 2
+        var index = 0
+        var nalStart = -1
+
+        while index < limit {
+            guard let found = memchr(base + index, 0, limit - index) else { break }
+            let zero = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(found))
+            if base[zero + 1] == 0 {
+                let nextStart: Int
+                if base[zero + 2] == 1 {
+                    nextStart = zero + 3
+                } else if zero + 3 < count, base[zero + 2] == 0, base[zero + 3] == 1 {
+                    nextStart = zero + 4
+                } else {
+                    index = zero + 1
+                    continue
+                }
+                if nalStart >= 0 {
+                    var end = zero
+                    while end > nalStart, base[end - 1] == 0 { end -= 1 }
+                    if end > nalStart { body(nalStart..<end) }
+                }
+                nalStart = nextStart
+                index = nextStart
+                continue
+            }
+            index = zero + 1
+        }
+
+        if nalStart >= 0, count > nalStart {
+            body(nalStart..<count)
+        }
     }
 
-    public nonisolated func parse(_ bytes: [UInt8], codec: RemoteVideoCodec) -> Parsed {
-        var parsed = Parsed()
-        parsed.lengthPrefixed.reserveCapacity(bytes.count + 16)
+    /// Scans `data` in-place with zero payload copies, returning parameter sets (when present)
+    /// and the byte ranges of every NAL unit to emit into a length-prefixed `CMBlockBuffer`.
+    nonisolated func scan(_ data: Data, codec: RemoteVideoCodec) -> Scanned {
+        data.withUnsafeBytes { raw in
+            scan(raw.bindMemory(to: UInt8.self), codec: codec)
+        }
+    }
+
+    private nonisolated func scan(_ bytes: UnsafeBufferPointer<UInt8>, codec: RemoteVideoCodec) -> Scanned {
+        var scanned = Scanned()
         var vps: [UInt8]?
         var sps: [UInt8]?
         var pps: [UInt8]?
-        for range in nalRanges(bytes) {
+        forEachNALRange(in: bytes) { range in
             let nal = NALType(header: bytes[range.lowerBound], codec: codec)
             switch nal {
             case .vps: vps = Array(bytes[range])
             case .sps: sps = Array(bytes[range])
             case .pps: pps = Array(bytes[range])
-            case .delimiter: continue
+            case .delimiter: return
+            case let .other(isSlice, isRandomAccess):
+                if isSlice { scanned.sliceCount += 1 }
+                if isRandomAccess { scanned.isRandomAccess = true }
+                scanned.appendSampleRange(range)
+            }
+        }
+        switch codec {
+        case .h264:
+            if let sps, let pps { scanned.parameterSets = [sps, pps] }
+        case .hevc:
+            if let vps, let sps, let pps { scanned.parameterSets = [vps, sps, pps] }
+        }
+        return scanned
+    }
+
+    public nonisolated func parse(_ data: Data, codec: RemoteVideoCodec) -> Parsed {
+        data.withUnsafeBytes { raw in
+            parse(raw.bindMemory(to: UInt8.self), codec: codec)
+        }
+    }
+
+    public nonisolated func parse(_ bytes: [UInt8], codec: RemoteVideoCodec) -> Parsed {
+        bytes.withUnsafeBufferPointer { buffer in
+            parse(buffer, codec: codec)
+        }
+    }
+
+    private nonisolated func parse(_ bytes: UnsafeBufferPointer<UInt8>, codec: RemoteVideoCodec) -> Parsed {
+        var parsed = Parsed()
+        parsed.lengthPrefixed.reserveCapacity(bytes.count + 16)
+        var vps: [UInt8]?
+        var sps: [UInt8]?
+        var pps: [UInt8]?
+        forEachNALRange(in: bytes) { range in
+            let nal = NALType(header: bytes[range.lowerBound], codec: codec)
+            switch nal {
+            case .vps: vps = Array(bytes[range])
+            case .sps: sps = Array(bytes[range])
+            case .pps: pps = Array(bytes[range])
+            case .delimiter: return
             case let .other(isSlice, isRandomAccess):
                 if isSlice { parsed.sliceCount += 1 }
                 if isRandomAccess { parsed.isRandomAccess = true }
@@ -83,7 +173,7 @@ public struct RemoteAnnexB {
         return parsed
     }
 
-    private nonisolated func appendLengthPrefixed(_ nal: ArraySlice<UInt8>, to out: inout [UInt8]) {
+    private nonisolated func appendLengthPrefixed(_ nal: Slice<UnsafeBufferPointer<UInt8>>, to out: inout [UInt8]) {
         let length = UInt32(nal.count)
         out.append(UInt8(length >> 24))
         out.append(UInt8((length >> 16) & 0xFF))

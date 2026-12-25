@@ -1,0 +1,23 @@
+{
+  "id": "chief-media-returns-alone",
+  "title": "A photo or video returns to its bubble alone on every iOS: the viewer's page fades evenly over the transcript and never travels with the picture, so no rectangle shows around it or over the messages beside the bubble, and on iOS 27 the picture itself is opaque all the way out and back (a video's playing frame flies back and gives way to its poster and play button), by Close and by a released drag, light and dark",
+  "source": [
+    "regression:chief-media-returns-alone"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ConversationPhotoReturnsAloneTests"
+  ],
+  "ui": [
+    "ChiefMediaOpenUITests"
+  ],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationPhotoFlightTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationPhotoFlight.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoViewer.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Apps.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ConversationPhotoReturnsAloneTests.swift",
+    "cmux-next-ios/UITests/ChiefMediaOpenUITests.swift"
+  ]
+}

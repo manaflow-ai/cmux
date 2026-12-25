@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { type TranscriptView } from "./transcriptView";
 import { forgetThoughtChoices } from "./thoughtChoices";
+import { notifyDisclosure, subscribeDisclosure } from "./disclosureStore";
 
 /**
  * Disclosure state for transcript details. Rows are virtualized, so the state cannot live in a
@@ -18,7 +19,6 @@ type SessionChoices = Map<string, boolean>;
 type Choices = Map<string, SessionChoices>;
 
 let choices: Choices | undefined;
-const listeners = new Set<() => void>();
 
 function parseChoices(value: unknown): Choices {
   const result: Choices = new Map();
@@ -46,39 +46,155 @@ function load(): Choices {
 }
 
 function storageValue(): Record<string, Record<string, boolean>> {
-  return Object.fromEntries([...load()].map(([sessionId, session]) => [sessionId, Object.fromEntries(session)]));
+  const out = Object.create(null) as Record<string, Record<string, boolean>>;
+  for (const [sessionId, session] of load()) {
+    const entries = Object.create(null) as Record<string, boolean>;
+    for (const [key, value] of session) entries[key] = value;
+    out[sessionId] = entries;
+  }
+  return out;
 }
 
-function notify(): void {
-  for (const listener of listeners) listener();
+/// Per chat (with its views), each id a stored key names to the choices that name it. Keep at
+/// most SESSION_LIMIT cached indexes, including indexes for chats with no stored choices.
+const named = new Map<string, Map<string, string>>();
+
+function addNamedEntry(index: Map<string, string>, part: string, entry: string): void {
+  if (part === "") return;
+  const before = index.get(part);
+  index.set(part, before === undefined ? entry : `${before},${entry}`);
 }
 
-function save(sessionId: string, key: string, value: boolean): void {
+function addChoiceParts(index: Map<string, string>, key: string, entry: string): void {
+  const c1 = key.indexOf(":");
+  if (c1 < 0) {
+    addNamedEntry(index, key, entry);
+    return;
+  }
+  const c2 = key.indexOf(":", c1 + 1);
+  if (c2 < 0) {
+    const p0 = key.slice(0, c1);
+    const p1 = key.slice(c1 + 1);
+    addNamedEntry(index, p0, entry);
+    if (p1 !== p0) addNamedEntry(index, p1, entry);
+    return;
+  }
+  const c3 = key.indexOf(":", c2 + 1);
+  if (c3 < 0) {
+    const p0 = key.slice(0, c1);
+    const p1 = key.slice(c1 + 1, c2);
+    const p2 = key.slice(c2 + 1);
+    addNamedEntry(index, p0, entry);
+    if (p1 !== p0) addNamedEntry(index, p1, entry);
+    if (p2 !== p0 && p2 !== p1) addNamedEntry(index, p2, entry);
+    return;
+  }
+  const seen = new Set<string>();
+  let start = 0;
+  for (;;) {
+    const colon = key.indexOf(":", start);
+    const part = colon < 0 ? key.slice(start) : key.slice(start, colon);
+    if (part !== "" && !seen.has(part)) {
+      seen.add(part);
+      addNamedEntry(index, part, entry);
+    }
+    if (colon < 0) break;
+    start = colon + 1;
+  }
+}
+
+/// An index reads the chat's own choices and those of every view prefixed by that chat.
+function invalidateNamed(sessionId: string): void {
+  if (named.size === 0) return;
+  for (const chat of named.keys()) {
+    if (
+      sessionId === chat ||
+      (sessionId.length > chat.length && sessionId.charCodeAt(chat.length) === 35 && sessionId.startsWith(chat))
+    ) {
+      named.delete(chat);
+    }
+  }
+}
+
+/// The reader's choices on the lines of chat `sessionId` (all its views) whose keys name one of `ids`
+/// (a row's id, its calls' ids), as one string: "" when there are none. A row's placed height and
+/// remembered estimate hold only for the string they were taken with (rowOpenState.ts). O(ids) after
+/// one O(choices) index per affected chat change.
+export function choicesNaming(sessionId: string | undefined, ids: Iterable<string>): string {
+  const chat = sessionId || DEFAULT_SESSION;
+  let index = named.get(chat);
+  if (!index) {
+    index = new Map();
+    const chatLen = chat.length;
+    for (const [id, session] of load()) {
+      if (id !== chat && !(id.length > chatLen && id.charCodeAt(chatLen) === 35 && id.startsWith(chat))) continue;
+      const view = id.length === chatLen ? "" : id.slice(chatLen);
+      for (const [key, value] of session) {
+        addChoiceParts(index, key, `${view}${key}=${value ? 1 : 0}`);
+      }
+    }
+    named.set(chat, index);
+    while (named.size > SESSION_LIMIT) named.delete(named.keys().next().value!);
+  }
+  if (index.size === 0) return "";
+  let out = "";
+  for (const id of ids) {
+    const found = index.get(id);
+    if (found !== undefined) out += out === "" ? found : `;${found}`;
+  }
+  return out;
+}
+
+function save(sessionId: string, key: string, value: boolean, rows?: Iterable<string>): void {
   const all = load();
   let session = all.get(sessionId);
   if (!session) all.set(sessionId, (session = new Map()));
   session.delete(key);
   session.set(key, value);
   while (session.size > DISCLOSURE_LIMIT) session.delete(session.keys().next().value!);
-  while (all.size > SESSION_LIMIT) all.delete(all.keys().next().value!);
+  invalidateNamed(sessionId);
+  while (all.size > SESSION_LIMIT) {
+    const evicted = all.keys().next().value!;
+    all.delete(evicted);
+    invalidateNamed(evicted);
+  }
   try {
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(storageValue()));
   } catch {
     // The in-memory choice still lasts for this page when storage is unavailable.
   }
-  notify();
+  notifyDisclosure(sessionId, rows);
 }
 
 /// Whether disclosure key `key` names one of `ids`: a call's (`row:<id>`), a group's or run's line
 /// (`group:<kind>:<id>`, `run:<id>`, with `<row id>:<n>` when no call names it), a thought
 /// (`<row id>:thought:<n>`). Every stretch between two colons, or from one to the end, is tried.
 function namesOne(key: string, ids: ReadonlySet<string>): boolean {
-  const marks = [-1];
-  for (let at = key.indexOf(":"); at >= 0; at = key.indexOf(":", at + 1)) marks.push(at);
+  if (ids.has(key)) return true;
+  const c1 = key.indexOf(":");
+  if (c1 < 0) return false;
+  const c2 = key.indexOf(":", c1 + 1);
+  if (c2 < 0) {
+    return ids.has(key.slice(0, c1)) || ids.has(key.slice(c1 + 1));
+  }
+  const c3 = key.indexOf(":", c2 + 1);
+  if (c3 < 0) {
+    return (
+      ids.has(key.slice(0, c1)) ||
+      ids.has(key.slice(0, c2)) ||
+      ids.has(key.slice(c1 + 1)) ||
+      ids.has(key.slice(c1 + 1, c2)) ||
+      ids.has(key.slice(c2 + 1))
+    );
+  }
+  const marks = [-1, c1, c2, c3];
+  for (let at = key.indexOf(":", c3 + 1); at >= 0; at = key.indexOf(":", at + 1)) marks.push(at);
   for (let from = 0; from < marks.length; from += 1) {
-    if (ids.has(key.slice(marks[from]! + 1))) return true;
-    for (let to = from + 1; to < marks.length; to += 1)
-      if (ids.has(key.slice(marks[from]! + 1, marks[to]))) return true;
+    const start = marks[from]! + 1;
+    if (from > 0 && ids.has(key.slice(start))) return true;
+    for (let to = from + 1; to < marks.length; to += 1) {
+      if (ids.has(key.slice(start, marks[to]))) return true;
+    }
   }
   return false;
 }
@@ -111,9 +227,14 @@ function forgetInside(
   let changed = false;
   for (const [id, session] of load()) {
     if (id !== sessionId && !(views && id.startsWith(`${sessionId}#`))) continue;
+    let changedView = false;
     for (const [key, value] of session) {
       if (!value || keep.has(key) || level(key) >= below || level(key) < from || !namesOne(key, ids)) continue;
       session.delete(key);
+      changedView = true;
+    }
+    if (changedView) {
+      invalidateNamed(id);
       changed = true;
     }
   }
@@ -123,7 +244,8 @@ function forgetInside(
   } catch {
     // The in-memory change still lasts for this page when storage is unavailable.
   }
-  notify();
+  // The rows the fold holds are the ones whose lines changed (`ids` names them, and its calls).
+  notifyDisclosure(sessionId, ids);
 }
 
 /// A turn's "Worked for" closed (App.tsx): every line inside it closes, in every view of the chat,
@@ -144,14 +266,44 @@ function read(sessionId: string, key: string): boolean | undefined {
   return load().get(sessionId)?.get(key);
 }
 
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-};
+const subscribe = subscribeDisclosure;
 
 export const DisclosureSession = createContext<string>(DEFAULT_SESSION);
+/// The transcript row a disclosure is drawn in (VirtualTranscript.tsx's row frame): a change to it is
+/// credited to that row in the store (disclosureStore.ts `rowRevision`), which the list's state
+/// signature reads. Undefined outside the transcript (a gallery, a card elsewhere).
+export const DisclosureRow = createContext<string | undefined>(undefined);
+/// What the transcript gives its rows to run a disclosure's change as one transition of its motion
+/// owner (VirtualTranscript.tsx; motionOwner.ts `transition({ cause: "disclosure", anchorRow, apply })`).
+/// Every setter here runs through it, so each toggle is one transition and one `layoutWatch.expect`.
+export type RunDisclosure = (anchorRow: string, apply: () => void) => void;
+export const DisclosureMotion = createContext<RunDisclosure | undefined>(undefined);
 /** The chat's transcript view (transcriptView.ts), read once here for every row under it. */
 export const ViewContext = createContext<TranscriptView>("normal");
+/** Whether the shown chat keeps thoughts visible in Normal mode (Gemini / Antigravity sessions). */
+export const KeepThoughtsContext = createContext<boolean>(false);
+
+const KEEP_THOUGHTS_LIMIT = 256;
+const keptThoughtsBySession = new Map<string, boolean>();
+
+/// Records whether `sessionId` keeps thoughts visible in Normal mode (Gemini / Antigravity) so
+/// DOM-free height estimates (`model.ts` `foldedRunSteps`) open thought-holding runs and groups on
+/// frame 1, matching `ToolRun.tsx` and `ToolGroupRow.tsx`.
+export function setSessionKeepThoughts(sessionId: string | undefined, keep: boolean): void {
+  const key = sessionId || DEFAULT_SESSION;
+  if (keptThoughtsBySession.get(key) === keep) return;
+  keptThoughtsBySession.delete(key);
+  keptThoughtsBySession.set(key, keep);
+  if (keptThoughtsBySession.size > KEEP_THOUGHTS_LIMIT) {
+    const oldest = keptThoughtsBySession.keys().next().value;
+    if (oldest !== undefined) keptThoughtsBySession.delete(oldest);
+  }
+}
+
+/// Whether `sessionId` keeps thoughts visible in Normal mode (`setSessionKeepThoughts`).
+export function sessionKeepThoughts(sessionId: string | undefined): boolean {
+  return keptThoughtsBySession.get(sessionId || DEFAULT_SESSION) === true;
+}
 
 /// The chat a transcript's disclosure id belongs to, whose view the chat menu sets: a subagent's
 /// transcript (`<chat>:subagent:<id>`) and a replay (`replay:<chat>`) follow their chat's view.
@@ -164,29 +316,59 @@ export function viewChat(sessionId: string | undefined): string | undefined {
 
 /** The chat's transcript view: Normal, Thinking (thoughts open) or Verbose (tool output open too). */
 export const useTranscriptViewContext = (): TranscriptView => useContext(ViewContext);
+/** Whether thoughts are kept visible in Normal mode so tool groups/runs holding thoughts stay open. */
+export const useKeepThoughtsContext = (): boolean => useContext(KeepThoughtsContext);
 
 export type DisclosureSetter = (value: boolean | ((current: boolean) => boolean)) => void;
-
-const NONE: readonly string[] = [];
 
 /// The value a disclosure reads before the reader set its own: its default, or open when the reader
 /// opened any of the keys it `inherits` (a fold that took the place of those, as a run's line takes
 /// the place of the group it grew from). Keys are joined with "\n" so the memo compares a string.
-function inherited(sessionId: string, inherits: string): boolean {
-  return inherits !== "" && inherits.split("\n").some((key) => read(sessionId, key) === true);
+function inherited(session: SessionChoices, inherits: string): boolean {
+  if (inherits === "") return false;
+  let start = 0;
+  for (;;) {
+    const nl = inherits.indexOf("\n", start);
+    const key = nl < 0 ? (start === 0 ? inherits : inherits.slice(start)) : inherits.slice(start, nl);
+    if (session.get(key) === true) return true;
+    if (nl < 0) return false;
+    start = nl + 1;
+  }
 }
 
 /// Whether the reader closed every line in `closedBy` (joined with "\n"), each after they last set
 /// `key`: then `key` reads closed whatever it held or would open to. A choice on `key` made after them
 /// is the newer one and stands. The store keeps each session's choices in the order they were made
 /// (`save` moves a key to the end), so the order of its keys is the order of the reader's choices.
-function closedOver(sessionId: string, key: string, closedBy: string): boolean {
+function closedOver(session: SessionChoices, key: string, closedBy: string): boolean {
   if (closedBy === "") return false;
-  const lines = closedBy.split("\n");
-  if (!lines.every((line) => read(sessionId, line) === false)) return false;
-  const session = load().get(sessionId);
-  if (session?.get(key) === undefined) return true;
-  const pending = new Set(lines);
+  const firstNl = closedBy.indexOf("\n");
+  if (firstNl < 0) {
+    if (session.get(closedBy) !== false) return false;
+    if (session.get(key) === undefined) return true;
+    for (const stored of session.keys()) {
+      if (stored === key) return true;
+      if (stored === closedBy) return false;
+    }
+    return true;
+  }
+  let start = 0;
+  for (;;) {
+    const nl = closedBy.indexOf("\n", start);
+    const line = nl < 0 ? closedBy.slice(start) : closedBy.slice(start, nl);
+    if (session.get(line) !== false) return false;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  if (session.get(key) === undefined) return true;
+  const pending = new Set<string>();
+  start = 0;
+  for (;;) {
+    const nl = closedBy.indexOf("\n", start);
+    pending.add(nl < 0 ? closedBy.slice(start) : closedBy.slice(start, nl));
+    if (nl < 0) break;
+    start = nl + 1;
+  }
   let after = false;
   for (const stored of session.keys()) {
     if (stored === key) after = true;
@@ -200,16 +382,53 @@ function closedOver(sessionId: string, key: string, closedBy: string): boolean {
 /// opened stays open when another takes its place: an MCP group they opened in a run whose other
 /// groups they closed one by one keeps the run's line open at the turn's end. An earlier opening loses
 /// to a later choice on `key`, as `closedOver` orders them.
-function openedOver(sessionId: string, key: string, inherits: string): boolean {
+function openedOver(session: SessionChoices, key: string, inherits: string): boolean {
   if (inherits === "") return false;
-  const opened = new Set(inherits.split("\n").filter((line) => read(sessionId, line) === true));
-  if (opened.size === 0) return false;
-  const session = load().get(sessionId)!;
-  if (session.get(key) === undefined) return true;
+  const hasOwn = session.get(key) !== undefined;
+  const firstNl = inherits.indexOf("\n");
+  if (firstNl < 0) {
+    if (session.get(inherits) !== true) return false;
+    if (!hasOwn) return true;
+    let after = false;
+    for (const stored of session.keys()) {
+      if (stored === key) after = true;
+      else if (after && stored === inherits) return true;
+    }
+    return false;
+  }
+  let firstOpened: string | undefined;
+  let openedSet: Set<string> | undefined;
+  let start = 0;
+  for (;;) {
+    const nl = inherits.indexOf("\n", start);
+    const line = nl < 0 ? inherits.slice(start) : inherits.slice(start, nl);
+    if (session.get(line) === true) {
+      if (!hasOwn) return true;
+      if (firstOpened === undefined) {
+        firstOpened = line;
+      } else if (line !== firstOpened) {
+        if (!openedSet) {
+          openedSet = new Set<string>();
+          openedSet.add(firstOpened);
+        }
+        openedSet.add(line);
+      }
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  if (firstOpened === undefined) return false;
   let after = false;
+  if (!openedSet) {
+    for (const stored of session.keys()) {
+      if (stored === key) after = true;
+      else if (after && stored === firstOpened) return true;
+    }
+    return false;
+  }
   for (const stored of session.keys()) {
     if (stored === key) after = true;
-    else if (after && opened.has(stored)) return true;
+    else if (after && openedSet.has(stored)) return true;
   }
   return false;
 }
@@ -237,6 +456,94 @@ export type DisclosureLinks = {
 
 const NO_LINKS: DisclosureLinks = {};
 
+/// Whether line `key` of chat `sessionId` (its Normal view) reads open now, as `useTranscriptDisclosure`
+/// draws it, outside React: the transcript's estimates (model.ts `foldedRunSteps`) place a run line or
+/// group the reader opened at its open height, so a row whose drawn height is gone (another width, a
+/// fold closed and opened again, history paged out and back) is not placed as its closed line.
+function joinLinks(list: readonly string[] | undefined): string {
+  if (!list || list.length === 0) return "";
+  return list.length === 1 ? list[0]! : list.join("\n");
+}
+
+export function disclosureOpen(
+  sessionId: string | undefined,
+  key: string,
+  defaultOpen = false,
+  links: DisclosureLinks = NO_LINKS,
+): boolean {
+  const session = load().get(sessionId || DEFAULT_SESSION);
+  if (!session) return defaultOpen;
+  if (links === NO_LINKS) return session.get(key) ?? defaultOpen;
+  return readOpenFromSession(
+    session,
+    key,
+    defaultOpen,
+    joinLinks(links.inherits),
+    joinLinks(links.members),
+    joinLinks(links.closedBy),
+  );
+}
+
+function readOpenFromSession(
+  session: SessionChoices,
+  key: string,
+  opens: boolean,
+  from: string,
+  held: string,
+  by: string,
+): boolean {
+  return (
+    openedOver(session, key, from) ||
+    (!closedOver(session, key, by) &&
+      (session.get(key) ?? (opens || inherited(session, from) || inherited(session, held))))
+  );
+}
+
+/// `useTranscriptDisclosure`'s value: `from`, `held` and `by` are its links' keys joined with "\n".
+function readOpen(sessionId: string, key: string, opens: boolean, from: string, held: string, by: string): boolean {
+  const session = load().get(sessionId);
+  if (!session) return opens;
+  return readOpenFromSession(session, key, opens, from, held, by);
+}
+
+/// The reader set line `key` of `sessionId` to `next` (`useTranscriptDisclosure`'s setter): `down`,
+/// `held`, `by` and `thoughts` are its links joined with "\n"; `rowId` the row it is drawn in, which
+/// the change is credited to (disclosureStore.ts `rowRevision`).
+function applyChoice(
+  sessionId: string,
+  key: string,
+  next: boolean,
+  rowId: string | undefined,
+  down: string,
+  held: string,
+  by: string,
+  thoughts: string,
+): void {
+  // Closed, the fold forgets what the reader opened inside it: its calls and the lines among them
+  // (an edits group in a run), never itself, the run around it or the lines that take its place.
+  if (!next && thoughts !== "") {
+    const inside = new Set(thoughts.split("\n"));
+    forgetThoughtChoices((id) => inside.has(id));
+  }
+  if (!next && held !== "")
+    forgetInside(
+      sessionId,
+      new Set(held.split("\n").map((member) => member.slice(CALL_PREFIX.length))),
+      level(key),
+      // The group lines this one splits back into are its other form, never its children; an
+      // edits group drawn inside a run is a child (it is not in `passesDown`), so it is forgotten.
+      new Set([key, ...(down ? down.split("\n") : []), ...(by ? by.split("\n") : [])]),
+    );
+  // A run's line the reader set takes the place of the group lines it hands down to: one they had
+  // set takes the same choice, so a run line they closed never reopens as its group's line when the
+  // run splits back into groups. A line they never set keeps its own default, and a group's line
+  // passes nothing up, so closing one group never closes its sibling through the run's key.
+  const rows = rowId === undefined ? undefined : [rowId];
+  if (down !== "")
+    for (const other of down.split("\n")) if (read(sessionId, other) !== undefined) save(sessionId, other, next, rows);
+  save(sessionId, key, next, rows);
+}
+
 /**
  * Returns a persisted disclosure value and a React-compatible setter. `verboseOpen` opens it by
  * default in the Verbose view (a tool's output). The reader's toggles are kept per view, so each
@@ -253,47 +560,28 @@ export function useTranscriptDisclosure(
 ): [boolean, DisclosureSetter] {
   const view = useContext(ViewContext);
   const sessionId = useDisclosureSessionId();
+  const rowId = useContext(DisclosureRow);
+  const motion = useContext(DisclosureMotion);
   const opens = defaultOpen || (verboseOpen && view === "verbose");
-  const from = (links.inherits ?? NONE).join("\n");
-  const down = (links.passesDown ?? NONE).join("\n");
-  const held = (links.members ?? NONE).join("\n");
-  const by = (links.closedBy ?? NONE).join("\n");
-  const thoughts = (links.thoughts ?? NONE).join("\n");
+  const from = joinLinks(links.inherits);
+  const down = joinLinks(links.passesDown);
+  const held = joinLinks(links.members);
+  const by = joinLinks(links.closedBy);
+  const thoughts = joinLinks(links.thoughts);
   const current = useCallback(
-    () =>
-      openedOver(sessionId, key, from) ||
-      (!closedOver(sessionId, key, by) &&
-        (read(sessionId, key) ?? (opens || inherited(sessionId, from) || inherited(sessionId, held)))),
+    () => readOpen(sessionId, key, opens, from, held, by),
     [sessionId, key, opens, from, held, by],
   );
   const open = useSyncExternalStore(subscribe, current, () => opens);
   const setOpen = useCallback<DisclosureSetter>(
     (value) => {
       const next = typeof value === "function" ? value(current()) : value;
-      // Closed, the fold forgets what the reader opened inside it: its calls and the lines among them
-      // (an edits group in a run), never itself, the run around it or the lines that take its place.
-      if (!next && thoughts !== "") {
-        const inside = new Set(thoughts.split("\n"));
-        forgetThoughtChoices((id) => inside.has(id));
-      }
-      if (!next && held !== "")
-        forgetInside(
-          sessionId,
-          new Set(held.split("\n").map((member) => member.slice(CALL_PREFIX.length))),
-          level(key),
-          // The group lines this one splits back into are its other form, never its children; an
-          // edits group drawn inside a run is a child (it is not in `passesDown`), so it is forgotten.
-          new Set([key, ...(down ? down.split("\n") : []), ...(by ? by.split("\n") : [])]),
-        );
-      // A run's line the reader set takes the place of the group lines it hands down to: one they had
-      // set takes the same choice, so a run line they closed never reopens as its group's line when the
-      // run splits back into groups. A line they never set keeps its own default, and a group's line
-      // passes nothing up, so closing one group never closes its sibling through the run's key.
-      if (down !== "")
-        for (const other of down.split("\n")) if (read(sessionId, other) !== undefined) save(sessionId, other, next);
-      save(sessionId, key, next);
+      const apply = () => applyChoice(sessionId, key, next, rowId, down, held, by, thoughts);
+      // One transition of the transcript's motion owner, anchored on the row this line is drawn in.
+      if (motion && rowId !== undefined) motion(rowId, apply);
+      else apply();
     },
-    [sessionId, key, current, down, held, by, thoughts],
+    [motion, rowId, current, sessionId, key, down, held, by, thoughts],
   );
   return [open, setOpen];
 }
@@ -308,6 +596,10 @@ function useDisclosureSessionId(): string {
 /// The key of a tool call's own line (a lone call, a command, an MCP call), the same wherever the call
 /// draws: on its own, in a group, in a run (TurnRows.tsx). A fold that holds the call opens for it.
 export const callDisclosureKey = (id: string) => `${CALL_PREFIX}${id}`;
+
+/// The key of an `acpmux send`'s message row (SentMessageLine.tsx `AcpmuxSendLine`): the call's id,
+/// and the message's place in a batch (sentMessageLineModel.ts `sendKey`).
+export const sendDisclosureKey = (id: string, index?: number) => `send:${index === undefined ? id : `${id}#${index}`}`;
 
 /// The keys of the calls among `items` (`callDisclosureKey`), for the fold that holds them (`members`).
 export function callDisclosureKeys(items: readonly { tool?: { id: string } }[]): string[] {
@@ -327,11 +619,13 @@ export const FoldPin = createContext<() => void>(() => {});
 /// it, unless the reader already set it), then the folds around it. Keyed reads only.
 export function useFoldPin(key: string): () => void {
   const sessionId = useDisclosureSessionId();
+  const rowId = useContext(DisclosureRow);
   const outer = useContext(FoldPin);
   return useCallback(() => {
     outer();
-    if (key !== "" && read(sessionId, key) === undefined) save(sessionId, key, true);
-  }, [outer, sessionId, key]);
+    if (key !== "" && read(sessionId, key) === undefined)
+      save(sessionId, key, true, rowId === undefined ? undefined : [rowId]);
+  }, [outer, sessionId, key, rowId]);
 }
 
 /**
@@ -359,12 +653,17 @@ export function resetTranscriptDisclosure(sessionId?: string): void {
   if (sessionId) {
     // With the views' own toggles (`session#view`).
     for (const id of load().keys()) if (id === sessionId || id.startsWith(`${sessionId}#`)) load().delete(id);
-  } else choices = new Map();
+    keptThoughtsBySession.delete(sessionId);
+  } else {
+    choices = new Map();
+    keptThoughtsBySession.clear();
+  }
   try {
     if (sessionId) globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(storageValue()));
     else globalThis.localStorage?.removeItem(STORAGE_KEY);
   } catch {
     // Nothing to persist.
   }
-  notify();
+  named.clear();
+  notifyDisclosure();
 }

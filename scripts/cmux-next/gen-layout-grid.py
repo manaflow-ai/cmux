@@ -50,6 +50,8 @@ def validate(data):
             raise ValueError('menus use menu-metrics; do not duplicate them in layout-grid')
         if not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', name):
             raise ValueError(f'invalid CSS token name: {name}')
+        if 'cssVar' in metric and not re.fullmatch(r'--(?!grid-)[a-z][a-z0-9]*(?:-[a-z0-9]+)*', metric['cssVar']):
+            raise ValueError(f'{name}: cssVar names a property outside --grid-*')
         if not number(pt) or pt < 0 or type(metric['scaled']) is not bool:
             raise ValueError(f'{name}: expected a nonnegative finite length and explicit scale policy')
         kind = metric['kind']
@@ -93,11 +95,17 @@ def lengths(data):
             yield f'optical-{glyph}-{axis}', value, True, f'Measured optical offset for {glyph}'
 
 
+def css_vars(data):
+    """{token: the CSS property it is written as}: --grid-NAME, or its `cssVar` when readers use another name."""
+    return {metric['name']: metric['cssVar'] for metric in data['metrics'] if 'cssVar' in metric}
+
+
 def css_block(data):
+    renamed = css_vars(data)
     lines = [BEGIN, ':root {', '  /* Scaled lengths follow the interface scale; native values remain points. */']
     for name, pt, scaled, description in lengths(data):
         value = f'calc({pt:g}px * var(--cmux-interface-scale, 1))' if scaled else f'{pt:g}px'
-        lines.append(f'  --grid-{name}: {value}; /* {description}. */')
+        lines.append(f'  {renamed.get(name, f"--grid-{name}")}: {value}; /* {description}. */')
     lines.extend(['}', END])
     return '\n'.join(lines)
 
@@ -119,8 +127,10 @@ def swift_drift(data, source):
     declared = {name: float(value) for name, value in re.findall(
         r'public static let (\w+): CGFloat = (-?\d+(?:\.\d+)?)\s*(?://[^\n]*)?$', source, re.MULTILINE)}
     wanted = {swift_name(name): pt for name, pt, _, _ in lengths(data)}
-    return [f'{name} is {declared.get(name, "missing")}, expected {pt:g}'
-            for name, pt in wanted.items() if declared.get(name) != pt] + [
+    # Swift declares only the tokens it reads (#62038 deleted the unread ones). A token Swift lacks cannot drift:
+    # a use of it fails to compile. So only a declared token's value is checked, and a declared name the schema lacks.
+    return [f'{name} is {declared[name]:g}, expected {pt:g}'
+            for name, pt in wanted.items() if name in declared and declared[name] != pt] + [
                 f'{name} has no schema token' for name in declared.keys() - wanted.keys()]
 
 

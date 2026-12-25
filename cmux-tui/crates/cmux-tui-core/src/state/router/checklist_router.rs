@@ -24,10 +24,11 @@ pub(super) fn handles(operation: ResourceOperation) -> bool {
 }
 
 /// Who created an item when the request does not say: an agent for a
-/// process in a cmux terminal or an ACP session, else the person.
+/// process in a cmux terminal, an ACP session or a helper app, else the
+/// person.
 fn default_origin(actor: &Actor) -> &'static str {
     match actor {
-        Actor::Terminal { .. } | Actor::AcpSession { .. } => "agent",
+        Actor::Terminal { .. } | Actor::AcpSession { .. } | Actor::Helper { .. } => "agent",
         _ => "user",
     }
 }

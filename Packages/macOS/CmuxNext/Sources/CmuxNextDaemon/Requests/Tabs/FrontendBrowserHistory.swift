@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// A frontend browser tab's session history (`frontend-browser-history-v1`):
 /// its back/forward entries, oldest first, the current one, and where each
@@ -68,7 +69,7 @@ public struct FrontendBrowserHistory: Codable, Sendable, Equatable {
     public func with(engineState state: EngineState?, maxStoredBytes: Int = Self.maxStoredBytes) -> Self {
         var history = self
         history.engineState = state
-        guard state != nil, let encoded = try? JSONEncoder().encode(history), encoded.count <= maxStoredBytes else {
+        guard state != nil, let encoded = try? JSONCoders.encode(history), encoded.count <= maxStoredBytes else {
             history.engineState = nil
             return history
         }
@@ -111,38 +112,9 @@ extension FrontendBrowserHistory.Entry {
     var byteCount: Int { url.utf8.count + (title?.utf8.count ?? 0) + 48 }
 }
 
-/// Stores (or with nil, clears) a frontend browser tab's session history.
-public struct SetFrontendBrowserHistoryRequest: DaemonRequest {
-    public typealias Response = EmptyResponse
-    public static let command = "set-frontend-browser-history"
-    public static let requiredCapability: String? = DaemonCapability.frontendBrowserHistory.rawValue
-    public var surface: SurfaceID
-    public var history: FrontendBrowserHistory?
-
-    public init(surface: SurfaceID, history: FrontendBrowserHistory?) {
-        self.surface = surface
-        self.history = history
-    }
-
-    enum CodingKeys: String, CodingKey { case surface, history }
-    public func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(surface, forKey: .surface)
-        // An explicit null clears it.
-        try c.encode(history, forKey: .history)
-    }
-}
-
 /// A frontend browser tab's stored session history, nil when none.
-public struct GetFrontendBrowserHistoryRequest: DaemonRequest {
+extension GetFrontendBrowserHistoryRequest {
     public struct Response: Decodable, Sendable, Equatable {
         public var history: FrontendBrowserHistory?
-    }
-    public static let command = "get-frontend-browser-history"
-    public static let requiredCapability: String? = DaemonCapability.frontendBrowserHistory.rawValue
-    public var surface: SurfaceID
-
-    public init(surface: SurfaceID) {
-        self.surface = surface
     }
 }

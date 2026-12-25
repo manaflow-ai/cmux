@@ -6,12 +6,13 @@ import CmuxNextDesign
 /// keeps one instance.
 @MainActor
 public final class ScreenEmojiIcon {
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private var cache: [String: TabImage] = [:]
 
     public init() {}
 
     public func icon(_ emoji: String) -> TabIcon {
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let scale = WindowlessScale.current ?? 2
         let key = "\(emoji)@\(scale)"
         if let image = cache[key] { return .image(image) }
         guard let image = Self.render(emoji, scale: scale) else { return .none }
@@ -24,7 +25,7 @@ public final class ScreenEmojiIcon {
         let side = TabStripMetrics.standard.iconSize
         let pixels = Int((side * scale).rounded())
         guard pixels > 0, let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-                                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                                  space: Self.srgbSpace,
                                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.scaleBy(x: scale, y: scale)
         NSGraphicsContext.saveGraphicsState()

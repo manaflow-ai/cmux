@@ -5,6 +5,7 @@ edition = "2024"
 description = "An OptChat Chief for cmux-next Home: the brain-host contract of mux/host, with OptChat memory and one fresh acpmux session per turn"
 license = "GPL-3.0-or-later"
 publish = false
+autotests = false
 
 # The OptChat workspace and its one lockfile (like Native/DiffSidecar, apart from
 # cmux-tui's): the Chief ships in the app bundle. The other OptChat crates it
@@ -22,10 +23,268 @@ path = "src/lib.rs"
 name = "optchat-chief"
 path = "src/main.rs"
 
+# Consolidated integration test harness + standalone targets that require their own binary
+# (CI/eval `--test` pins, process env/cwd mutation, nested submodules, or crate-level `#![...]`).
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "acpmux_ended"
+path = "tests/acpmux_ended.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "acpmux_leftover_handoff"
+path = "tests/acpmux_leftover_handoff.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "acpmux_peer_moved"
+path = "tests/acpmux_peer_moved.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "acpmux_peer_not_dumpable"
+path = "tests/acpmux_peer_not_dumpable.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "backup_gitleaks"
+path = "tests/backup_gitleaks.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "brain_daemon"
+path = "tests/brain_daemon.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "brain_gateway"
+path = "tests/brain_gateway.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "channels_daemon"
+path = "tests/channels_daemon.rs"
+
+# referenced by --test in CI/scripts; owns submodule(s): live_grants
+[[test]]
+name = "chiefs_daemon"
+path = "tests/chiefs_daemon.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "cloud"
+path = "tests/cloud.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "cloud_pair"
+path = "tests/cloud_pair.rs"
+
+# referenced by --test in CI/scripts; mutates process env/cwd
+[[test]]
+name = "compactor_setup_acpmux"
+path = "tests/compactor_setup_acpmux.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "crash"
+path = "tests/crash.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "default_chief_keeps_existing"
+path = "tests/default_chief_keeps_existing.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "dm_daemon"
+path = "tests/dm_daemon.rs"
+
+# owns submodule(s): queued
+[[test]]
+name = "done_marker"
+path = "tests/done_marker.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "drafts_daemon"
+path = "tests/drafts_daemon.rs"
+
+# owns submodule(s): change_harness
+[[test]]
+name = "engine_offer"
+path = "tests/engine_offer.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_acp"
+path = "tests/eval_acp.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_assistant_memory"
+path = "tests/eval_assistant_memory.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute
+[[test]]
+name = "eval_assistant_remember_e2e"
+path = "tests/eval_assistant_remember_e2e.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_automations"
+path = "tests/eval_automations.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_links"
+path = "tests/eval_links.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute; owns submodule(s): citations
+[[test]]
+name = "eval_memory_files"
+path = "tests/eval_memory_files.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; referenced by --test in CI/scripts
+[[test]]
+name = "eval_memory_follows_move"
+path = "tests/eval_memory_follows_move.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_replies"
+path = "tests/eval_replies.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute
+[[test]]
+name = "eval_tenacity_followup"
+path = "tests/eval_tenacity_followup.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_upsell"
+path = "tests/eval_upsell.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "fresh_chief_first_run"
+path = "tests/fresh_chief_first_run.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "fresh_chief_placement"
+path = "tests/fresh_chief_placement.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "home_view_daemon"
+path = "tests/home_view_daemon.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "live"
+path = "tests/live.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "live_subagent_goal"
+path = "tests/live_subagent_goal.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "mcp_code_runtime"
+path = "tests/mcp_code_runtime.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "mcp_hub"
+path = "tests/mcp_hub.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "memory_files_cli"
+path = "tests/memory_files_cli.rs"
+
+# owns submodule(s): relay
+[[test]]
+name = "mid_turn_message"
+path = "tests/mid_turn_message.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "no_shell_daemon"
+path = "tests/no_shell_daemon.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "person_profile"
+path = "tests/person_profile.rs"
+
+# referenced by --test in CI/scripts; owns submodule(s): live_grants
+[[test]]
+name = "profile_daemon"
+path = "tests/profile_daemon.rs"
+
+# referenced by --test in CI/scripts; mutates process env/cwd
+[[test]]
+name = "replay_live"
+path = "tests/replay_live.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "runs_daemon"
+path = "tests/runs_daemon.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "slash_skills"
+path = "tests/slash_skills.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_auto_pick"
+path = "tests/spawn_auto_pick.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "spawn_groups_daemon"
+path = "tests/spawn_groups_daemon.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_harness_route"
+path = "tests/spawn_harness_route.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_route_fixforward"
+path = "tests/spawn_route_fixforward.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_route_settings"
+path = "tests/spawn_route_settings.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "turn_caller_updated_host"
+path = "tests/turn_caller_updated_host.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "turn_hooks_skills"
+path = "tests/turn_hooks_skills.rs"
+
 [dependencies]
 optchat-core = { path = "../optchat-core" }
 chief-kernel = { path = "../chief-kernel" }
 optchat-host = { path = "../optchat-host" }
+# What an upstream error says (529, 503, retry-after), shared with acpmux and optchat-host.
+cmux-upstream-error = { path = "../../../cmux-tui/crates/cmux-upstream-error" }
 # Claude Code's stream-json lines and token counts, shared with the Cloud
 # Chief's turn runner (Native/OptChat/chief-turn); the library only.
 chief-turn = { path = "../chief-turn", default-features = false }
@@ -60,17 +319,30 @@ sha2 = "0.10"
 # rusqlite optchat-host links.
 rusqlite = { version = "0.32", features = ["bundled"] }
 # The four fingerprint words, the same list and derivation the app shows.
-cmux-server-core = { path = "../../../cmux-tui/crates/cmux-server-core" }
+cmux-server-core = { path = "../../../cmux-tui/crates/cmux-server-core", default-features = false }
+# A dev build's cloud build space (src/build_space.rs): the one rule every Rust cloud client
+# of the Mac shares.
+cmux-build-space = { path = "../../../cmux-tui/crates/cmux-build-space" }
 # The longest socket path every host binds (src/acpmux_daemon.rs).
 cmux-unix-socket = { path = "../../../cmux-tui/crates/cmux-unix-socket" }
-# The settings file's path and JSONC dialect (src/agent_memory/settings.rs),
-# the daemon's own reader.
-cmux-config = { path = "../../../cmux-tui/crates/cmux-config" }
+# The settings file's path, managed reader, and JSONC dialect (src/agent_memory/settings.rs,
+# src/analytics/consent.rs), without schema/theme/layout/watcher crates.
+cmux-config = { path = "../../../cmux-tui/crates/cmux-config", default-features = false, features = ["managed-read"] }
+# The machine's cores and load for the helper limit (src/machine_limits.rs); no tokio.
+cmux-host-budget = { path = "../../../cmux-tui/crates/cmux-host-budget", default-features = false }
 # The panic log the cmux-next app sends to Sentry under the telemetry choice
 # (`<optchat root>/panics.jsonl`, RustPanicSource.chief).
 cmux-panic-log = { path = "../../../cmux-tui/crates/cmux-panic-log" }
 # The MCP hub (src/mcp_hub): URL, command and OAuth rules, tool screening.
 cmux-mcp-connect = { path = "../../../cmux-tui/crates/cmux-mcp-connect" }
+# Image downscales in linear light (model copies, link preview pictures).
+cmux-image-linear = { path = "../../../cmux-tui/crates/cmux-image-linear" }
+# Inflate build-time raw-DEFLATE bundled assets (inspector.html, skills, toolpacks, pricing/routing).
+# Already resolved in Cargo.lock (via png/ureq); zero new external crates.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+
+[build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 [features]
 # Only the tests' in-process fake acpmux daemons: a socket peer that is this
@@ -81,8 +353,6 @@ test-in-process-peer = []
 [dev-dependencies]
 optchat-chief = { path = ".", features = ["test-in-process-peer"] }
 tempfile = "3"
-# The Chief fast evals (examples/chief_eval.rs): check regexes.
-regex = "1"
 
 # The Chief ships in the app bundle (Resources/bin): fat LTO with one codegen
 # unit, like the cmux-tui client, keeps it small.
@@ -94,12 +364,34 @@ codegen-units = 1
 # against 0.398 ms. "z" was -31% for +31% append time. Nothing in Chief runs per frame.
 opt-level = "s"
 
-# optchat-wasm's release build for the hosted placement (experiments/chief-optmem/
-# scripts/build-optchat-wasm.sh: --profile wasm-release): the settings it had as
+# Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
+# Mach-O without padding its LINKEDIT string pool to 8 bytes (rust-lang/rust#157750),
+# and macOS 27 dyld refuses such an image built against the Xcode 27 SDK, so rustc
+# reports `E0463 can't find crate` for the macro (cmux#17311; the app FFI release
+# after the fleet's move to Xcode 27.2, #60808). Only build-time code: what ships
+# is unchanged.
+[profile.release.build-override]
+strip = false
+
+# optchat-wasm's release build for the hosted placement (--profile wasm-release,
+# see backend/apps/api/src/chief-brain/optchat-wasm/SOURCE.md): the settings it had as
 # its own workspace (opt-level "s", lto, the default codegen units). A member's
 # own [profile] is ignored, so they live here.
 [profile.wasm-release]
 inherits = "release"
 opt-level = "s"
 lto = true
+codegen-units = 16
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+
+[profile.dev.package."*"]
 codegen-units = 16

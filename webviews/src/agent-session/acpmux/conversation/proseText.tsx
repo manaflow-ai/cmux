@@ -9,11 +9,65 @@ import { StartedSessionChip } from "../started/StartedSessionCard";
 import { splitMentions } from "../started/startedSessions";
 import { splitSkillText } from "./skillWords";
 import { SkillWord } from "./SkillWord";
+import { ToolBadge } from "../chips/ToolBadge";
+import { toolOfHref, toolWords } from "../toolMentions";
 import { TimeHover } from "./timeHover";
 import { splitTimeTokens } from "./timeHoverModel";
 import type { InlineOptions } from "./inlineMarkdown";
 import { ClaimMark } from "./ClaimMark";
 import { splitClaims } from "./claimMarks";
+import { AnnotationRef } from "../annotations/AnnotationRef";
+import { DIRECTIVE_RE } from "../annotations/annotationModel";
+import { HelperLinkChip } from "./HelperLinkChip";
+import type { HelperLinkIndex } from "./helperLinks";
+import {
+  PROSE_ANNOTATION,
+  PROSE_IDS_MASK,
+  PROSE_LINKS_MASK,
+  PROSE_LONG_TOKEN,
+  PROSE_ONLY_MASK,
+  PROSE_TIME,
+  scanProseFlags,
+} from "./proseScan";
+
+const GITHUB_PULL_OR_ISSUE_URL =
+  /(?<![\w-])github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/(?:pull|issues)\/([1-9][0-9]{0,9})(?![0-9])/gi;
+const GITHUB_REF_HREF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/([1-9][0-9]{0,9})$/i;
+
+function digitCount(n: number): number {
+  return n >= 1 ? Math.floor(Math.log10(n)) : 0;
+}
+
+/// Outside a transcript (`ReferenceScopeContext === null`), bare `#N` should not link to a
+/// fallback repository when the same text names another repository or explicitly mentions a
+/// larger-magnitude PR/issue in that repository (e.g. `manaflow-ai/cmux#87149` followed by `#1`).
+function bareFallbackBounds(
+  text: string,
+  repository: string,
+  refs: readonly { kind: string; bare?: number; href: string }[],
+): { otherRepo: boolean; minDigits: number | undefined } {
+  const lower = repository.toLowerCase();
+  let otherRepo = false;
+  let minDigits: number | undefined;
+  const note = (repo: string, number: number) => {
+    if (repo.toLowerCase() !== lower) {
+      otherRepo = true;
+      return;
+    }
+    const d = digitCount(number);
+    minDigits = minDigits === undefined ? d : Math.min(minDigits, d);
+  };
+  for (const ref of refs) {
+    if (ref.kind !== "reference" || ref.bare !== undefined) continue;
+    const match = GITHUB_REF_HREF.exec(ref.href);
+    if (match) note(match[1]!, Number(match[2]!));
+  }
+  if (text.includes("github.com/")) {
+    GITHUB_PULL_OR_ISSUE_URL.lastIndex = 0;
+    for (const match of text.matchAll(GITHUB_PULL_OR_ISSUE_URL)) note(match[1]!, Number(match[2]!));
+  }
+  return { otherRepo, minDigits };
+}
 
 function linkedGithubText(
   text: string,
@@ -22,17 +76,42 @@ function linkedGithubText(
   enabled = true,
   quietCommits = false,
   bare = true,
+  links = true,
+  helpers?: HelperLinkIndex,
+  allowBareFallback = true,
+  flags?: number,
 ): ReactNode[] {
-  if (!enabled) return linkedText(text, key);
-  // Every id the prose names, in reading order (proseIds.ts): a pull request or issue, a commit,
-  // a nightly build or an Actions run. An id inside a URL or a path is part of it.
-  const refs = proseIds(text, { repository, quietCommits, bare });
-  if (!refs.length) return linkedText(text, key);
+  // A link's label: its paths and URLs are its text, inside the link's one chip.
+  if (!links) return [text];
+  const hasHelpers = Boolean(helpers?.targets.length);
+  if ((!enabled && !hasHelpers) || (flags !== undefined && !hasHelpers && (flags & PROSE_IDS_MASK) === 0)) {
+    return flags !== undefined && (flags & PROSE_LINKS_MASK) === 0 ? [text] : linkedText(text, key, flags);
+  }
+  // Every id the prose names, in reading order (proseIds.ts): a child helper, a pull request or
+  // issue, a commit, a nightly build or an Actions run. An id inside a URL or a path is part of it.
+  const refs = proseIds(text, { repository, quietCommits, bare, github: enabled, helpers }, flags);
+  if (!refs.length) {
+    return flags !== undefined && (flags & PROSE_LINKS_MASK) === 0 ? [text] : linkedText(text, key, flags);
+  }
+  const fallbackRepo = allowBareFallback ? repository : undefined;
+  const hasBare = fallbackRepo !== undefined && refs.some((ref) => ref.kind === "reference" && ref.bare !== undefined);
+  const bounds = hasBare ? bareFallbackBounds(text, fallbackRepo, refs) : undefined;
   const out: ReactNode[] = [];
+  const noLinks = flags !== undefined && (flags & PROSE_LINKS_MASK) === 0;
   let at = 0;
   refs.forEach((reference, index) => {
-    if (reference.start > at) out.push(...linkedText(text.slice(at, reference.start), `${key}-${index}-before`));
-    if (reference.kind === "commit" && reference.quiet)
+    if (reference.start > at) {
+      const slice = text.slice(at, reference.start);
+      if (noLinks) out.push(slice);
+      else out.push(...linkedText(slice, `${key}-${index}-before`, flags));
+    }
+    if (reference.kind === "helper")
+      out.push(
+        <HelperLinkChip key={`${key}-${index}`} helper={reference.helper}>
+          {reference.text}
+        </HelperLinkChip>,
+      );
+    else if (reference.kind === "commit" && reference.quiet)
       out.push(
         reference.href ? (
           <a key={`${key}-${index}`} className="cv-sha" href={reference.href} rel="noreferrer">
@@ -44,17 +123,23 @@ function linkedGithubText(
           </span>
         ),
       );
-    else if (reference.kind === "reference" && reference.bare)
+    else if (reference.kind === "reference" && reference.bare) {
       // A bare `#N` names the repository the transcript's evidence says, not only `repository`.
+      const bareRepo =
+        fallbackRepo &&
+        !bounds?.otherRepo &&
+        (bounds?.minDigits === undefined || digitCount(reference.bare) >= bounds.minDigits)
+          ? fallbackRepo
+          : undefined;
       out.push(
         <BareReferenceChip
           key={`${key}-${index}`}
           number={reference.bare}
-          href={repository ? reference.href : undefined}
+          repository={bareRepo}
           text={reference.text}
         />,
       );
-    else
+    } else
       out.push(
         <UrlChip
           key={`${key}-${index}`}
@@ -67,12 +152,56 @@ function linkedGithubText(
       );
     at = reference.end;
   });
-  if (at < text.length) out.push(...linkedText(text.slice(at), `${key}-after`));
+  if (at < text.length) {
+    const tail = text.slice(at);
+    if (noLinks) out.push(tail);
+    else out.push(...linkedText(tail, `${key}-after`, flags));
+  }
   return out;
 }
 
 /// Plain prose: a started chat's name is its chip; the rest links GitHub references and URLs.
-export function proseText(text: string, key: string, opts: InlineOptions): ReactNode[] {
+export function proseText(text: string, key: string, opts: InlineOptions, preScannedFlags?: number): ReactNode[] {
+  const flags = preScannedFlags ?? scanProseFlags(text);
+  const hasTools = Boolean(opts.tools);
+  const hasClaims = Boolean(opts.claims?.length);
+  const hasStarted = Boolean(opts.started?.mentions.length);
+  const hasSkills = Boolean(opts.skills?.size);
+  const hasHelpers = Boolean(opts.helpers?.targets.length);
+  if ((flags & PROSE_ONLY_MASK) === 0 && !hasTools && !hasClaims && !hasStarted && !hasSkills && !hasHelpers) {
+    return [text];
+  }
+  // A reply's `:cmux-annotation{index="N" id="ID"}` draws as "Annotation N" (annotations/AnnotationRef.tsx).
+  if ((flags & PROSE_ANNOTATION) !== 0 && text.includes(":cmux-annotation{")) {
+    const out: ReactNode[] = [];
+    let at = 0;
+    let index = 0;
+    for (const match of text.matchAll(DIRECTIVE_RE)) {
+      if (match.index > at) out.push(...proseText(text.slice(at, match.index), `${key}-an${index}`, opts));
+      out.push(<AnnotationRef key={`${key}-ar${index++}`} index={Number(match[1])} id={match[2] || undefined} />);
+      at = match.index + match[0].length;
+    }
+    if (index) {
+      if (at < text.length) out.push(...proseText(text.slice(at), `${key}-ant`, opts));
+      return out;
+    }
+  }
+  // A sent prompt's `@computer-use` / `@browser-use` draws as its badge (chips/ToolBadge.tsx).
+  if (opts.tools) {
+    const tools = toolWords(text);
+    if (tools.length) {
+      const rest = { ...opts, tools: undefined };
+      const out: ReactNode[] = [];
+      let at = 0;
+      tools.forEach((word, index) => {
+        if (word.start > at) out.push(...proseText(text.slice(at, word.start), `${key}-tw${index}`, rest));
+        out.push(<ToolBadge key={`${key}-tb${index}`} tool={toolOfHref(word.href)!.id} />);
+        at = word.end;
+      });
+      if (at < text.length) out.push(...proseText(text.slice(at), `${key}-twt`, rest));
+      return out;
+    }
+  }
   // A checked claim's phrase draws inside its mark (ClaimMark.tsx), the rest as any prose.
   if (opts.claims?.length) {
     const pieces = splitClaims(text, opts.claims);
@@ -89,9 +218,56 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
       );
     }
   }
+  if ((flags & PROSE_TIME) === 0 && !hasStarted && !hasSkills) {
+    const nodes = linkedGithubText(
+      text,
+      `${key}-0`,
+      opts.githubRepository,
+      opts.linkGithubReferences !== false,
+      opts.commits === "quiet",
+      opts.linkBareReferences !== false,
+      !opts.insideLink,
+      opts.helpers,
+      opts.allowBareFallback !== false,
+      flags,
+    );
+    return (flags & PROSE_LONG_TOKEN) !== 0 ? softBreakNodes(nodes, `${key}-0`) : nodes;
+  }
   const out: ReactNode[] = [];
   let index = 0;
-  for (const part of splitTimeTokens(text)) {
+  const parts = splitTimeTokens(text);
+  if (!hasStarted && !hasSkills) {
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      if (typeof part !== "string") {
+        out.push(<TimeHover key={`${key}-${index++}`} token={part} />);
+        continue;
+      }
+      const partFlags = scanProseFlags(part);
+      if ((partFlags & PROSE_ONLY_MASK) === 0 && !hasHelpers) {
+        out.push(part);
+        index += 1;
+        continue;
+      }
+      const current = `${key}-${index++}`;
+      const nodes = linkedGithubText(
+        part,
+        current,
+        opts.githubRepository,
+        opts.linkGithubReferences !== false,
+        opts.commits === "quiet",
+        opts.linkBareReferences !== false,
+        !opts.insideLink,
+        opts.helpers,
+        opts.allowBareFallback !== false,
+        partFlags,
+      );
+      const broken = (partFlags & PROSE_LONG_TOKEN) !== 0 ? softBreakNodes(nodes, current) : nodes;
+      for (let j = 0; j < broken.length; j += 1) out.push(broken[j]);
+    }
+    return out;
+  }
+  for (const part of parts) {
     if (typeof part !== "string") {
       out.push(<TimeHover key={`${key}-${index++}`} token={part} />);
       continue;
@@ -113,6 +289,9 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                       opts.linkGithubReferences !== false,
                       opts.commits === "quiet",
                       opts.linkBareReferences !== false,
+                      !opts.insideLink,
+                      opts.helpers,
+                      opts.allowBareFallback !== false,
                     ),
                     `${current}-${at}`,
                   )
@@ -128,6 +307,9 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                 opts.linkGithubReferences !== false,
                 opts.commits === "quiet",
                 opts.linkBareReferences !== false,
+                !opts.insideLink,
+                opts.helpers,
+                opts.allowBareFallback !== false,
               ),
               current,
             )

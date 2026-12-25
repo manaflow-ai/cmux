@@ -2,7 +2,8 @@
 //! messages to one conversation go as one send, the next agent message waits
 //! out the owner's gap, and an `agent_rate` reject is retried under the same
 //! key with a growing backoff and never dropped (G11, crate::pacing). Any other
-//! reject (`agent_budget` included) is dropped so it never loops, and
+//! reject (`agent_budget` included) is dropped so it never loops (and kept
+//! in `refused` until the Chief's next `send` tells it, send.rs), and
 //! `actor_mismatch` (the app replaced the token) keeps the entry and
 //! reconnects, which binds again.
 
@@ -29,7 +30,12 @@ impl Brain {
             if self.daemon.is_none() {
                 return;
             }
-            pacing::coalesce(&mut self.state.outbox);
+            for (from, into) in pacing::coalesce(&mut self.state.outbox) {
+                // A `send` resolves its key through this (send.rs).
+                if from.starts_with("send-") {
+                    self.merged_sends.insert(from, into);
+                }
+            }
             // An original may take arbitrarily long to upload. Keep its
             // conversation in order while other conversations can send.
             let mut uploading = HashSet::new();
@@ -87,23 +93,36 @@ impl Brain {
             let Some(daemon) = self.daemon.as_mut() else {
                 return;
             };
-            match daemon.op(&conversation, &key, &op) {
+            // Keep the complete answer set in durable state until the owner
+            // accepts the visible reply. A retry uses the same wire op.
+            let (wire, overflow) = bounded_answers(&conversation, &key, &op);
+            match daemon.op(&conversation, &key, &wire) {
                 Ok(change) => {
                     self.reply_posted(&conversation, &key, &op);
                     if key.starts_with("send-")
                         || key.starts_with("reply-")
                         || key.starts_with("turn:optchat:")
+                        || key.starts_with(super::outcome_ledger::HOST_OUTCOME_KEY)
+                        || key.starts_with(super::outcome_ledger::HOST_SPAWN_KEY)
                     {
                         self.outcome_posted(&op);
+                        // The guard took the Chief's own words (budget_hold.rs).
+                        self.note_budget_open(&conversation);
                     }
                     if is_message {
                         self.last_agent_send = Some(now_ms());
                     }
                     if let Some(cmux_conversation::Change::Message { message }) = change {
+                        if self.state.conversation.as_deref() == Some(conversation.as_str()) {
+                            self.guard_row(&message);
+                        }
                         self.home_approval_posted(&conversation, &key, &op, &message);
                         self.note_posted(&conversation, &key, &message);
                         self.sent(&key, &message.id);
                     }
+                    // Replace the accepted entry and persist its remaining
+                    // receipts together, with no intervening save.
+                    self.state.outbox.splice(at + 1..at + 1, overflow);
                 }
                 Err(OpError::Rejected(reason)) if reason.contains("actor_mismatch") => {
                     (self.log)(&format!(
@@ -133,7 +152,8 @@ impl Brain {
                     // Dropped so it never loops, but loudly.
                     (self.log)(&format!(
                         "error: the owner refused op {key} as a reused key with different content ({reason}); the message was not posted"
-                    ))
+                    ));
+                    self.note_refused(&conversation, &key, &op, &reason);
                 }
                 Err(OpError::Rejected(reason))
                     if self.state.outbox[at].plain_text.is_some() && has_cards(&op) =>
@@ -151,13 +171,30 @@ impl Brain {
                     // A card rejection must not discard originals that
                     // already uploaded successfully alongside the card.
                     if let (
-                        Op::MessageSend { parts, .. },
+                        Op::MessageSend {
+                            parts,
+                            answers,
+                            answers_pending,
+                            thread_root,
+                            reply_to,
+                            ..
+                        },
                         Op::MessageSend {
                             parts: fallback_parts,
+                            answers: retry_answers,
+                            answers_pending: retry_pending,
+                            reply_to: retry_to,
+                            thread_root: retry_root,
                             ..
                         },
                     ) = (&op, &mut fallback.op)
                     {
+                        // Only the card changed. Preserve the original
+                        // thread, recipients and outstanding work.
+                        retry_answers.clone_from(answers);
+                        retry_pending.clone_from(answers_pending);
+                        retry_to.clone_from(reply_to);
+                        retry_root.clone_from(thread_root);
                         fallback_parts.extend(
                             parts
                                 .iter()
@@ -208,7 +245,13 @@ impl Brain {
                     continue;
                 }
                 Err(OpError::Rejected(reason)) => {
-                    (self.log)(&format!("dropping rejected op {key}: {reason}"))
+                    (self.log)(&format!("dropping rejected op {key}: {reason}"));
+                    // The refusal is noted first: a loop-guard refusal holds
+                    // a host post's news for the person instead of a turn.
+                    self.note_refused(&conversation, &key, &op, &reason);
+                    if self.host_post_refused(&key) || self.host_spawn_refused(&key) {
+                        self.save();
+                    }
                 }
                 Err(OpError::Transport(e)) => {
                     // Kept: retried on the next connect (the owner dedupes by key).
@@ -223,6 +266,108 @@ impl Brain {
     }
 }
 
+/// A busy turn can answer more messages than fit in one send. Keep
+/// the latest batch with the text and close the rest without duplicating
+/// the text, its attachments or the thread. A mixed answer stays mixed.
+fn bounded_answers<'a>(
+    conversation: &str,
+    key: &str,
+    op: &'a Op,
+) -> (std::borrow::Cow<'a, Op>, Vec<crate::state::OutboxEntry>) {
+    use cmux_conversation::MAX_ANSWERS;
+    use std::borrow::Cow;
+    let Op::MessageSend {
+        answers,
+        answers_pending,
+        ..
+    } = op
+    else {
+        return (Cow::Borrowed(op), vec![]);
+    };
+    if answers.len() <= MAX_ANSWERS {
+        return (Cow::Borrowed(op), vec![]);
+    }
+    let pending = |ids: &[String]| {
+        ids.iter()
+            .filter(|id| answers_pending.contains(id))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let (older, latest) = answers.split_at(answers.len() - MAX_ANSWERS);
+    let mut wire = op.clone();
+    if let Op::MessageSend {
+        answers,
+        answers_pending,
+        ..
+    } = &mut wire
+    {
+        *answers = latest.to_vec();
+        *answers_pending = pending(latest);
+    }
+    let label = format!("chief-receipt-{:016x}", super::replies::fnv(key.as_bytes()));
+    let receipts = older
+        .chunks(MAX_ANSWERS)
+        .enumerate()
+        .map(|(index, ids)| {
+            super::turns::done_entry(
+                conversation.to_owned(),
+                &format!("{label}-{index}"),
+                ids.to_vec(),
+                pending(ids),
+                label.clone(),
+            )
+        })
+        .collect();
+    (Cow::Owned(wire), receipts)
+}
+
+/// A message the owner refused and the outbox dropped, until the Chief is
+/// told (`send`'s answer, send.rs): nothing of it was posted.
+#[derive(Clone, Debug)]
+pub(super) struct Refused {
+    /// Its idempotency key.
+    pub key: String,
+    /// Its text, as sent (empty for a message of files only).
+    pub text: String,
+    /// The owner's reject code (`agent_budget`, ...).
+    pub reason: String,
+}
+
+/// The most refusals kept for the Chief: older ones are only in the log.
+const REFUSED_KEPT: usize = 20;
+
+impl Brain {
+    /// Keeps a dropped message's refusal for the Chief (a message send only:
+    /// a refused cursor or reaction is the host's own business).
+    fn note_refused(&mut self, conversation: &str, key: &str, op: &Op, reason: &str) {
+        let Op::MessageSend { parts, .. } = op else {
+            return;
+        };
+        // The loop guard: the nags to tell wait for the person (budget_hold.rs).
+        self.note_budget_refusal(conversation, reason);
+        let text = parts
+            .iter()
+            .filter_map(|p| match p {
+                cmux_conversation::Part::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.refused.push(Refused {
+            key: key.to_owned(),
+            text,
+            reason: reason.to_owned(),
+        });
+        let over = self.refused.len().saturating_sub(REFUSED_KEPT);
+        self.refused.drain(..over);
+    }
+
+    /// Takes every refusal the Chief has not been told yet, oldest first.
+    pub(super) fn take_all_refused(&mut self) -> Vec<Refused> {
+        std::mem::take(&mut self.refused)
+    }
+}
+
 /// Whether `op` sends link cards (a reply the preview thread filled).
 /// Whether a send carries parts an owner may refuse where text would pass:
 /// link cards, or an approval card (a `question` part).
@@ -234,4 +379,41 @@ fn has_cards(op: &Op) -> bool {
     parts
         .iter()
         .any(|p| matches!(p, Part::LinkPreview { .. } | Part::Question(_)))
+}
+
+#[test]
+fn coalescing_preserves_the_audience_of_each_answer() {
+    use super::answer_entry;
+    let answer = |key: &str, id: Option<&str>| {
+        answer_entry(
+            "home".to_owned(),
+            key,
+            key,
+            id.into_iter().map(str::to_owned).collect(),
+            Vec::new(),
+        )
+    };
+    for (a, b) in [
+        (None, Some("q")),
+        (Some("q"), None),
+        (Some("q"), Some("other")),
+    ] {
+        let mut queue = vec![answer("first", a), answer("second", b)];
+        assert!(crate::pacing::coalesce(&mut queue).is_empty());
+        assert_eq!(queue.len(), 2);
+    }
+    // Top-level fallbacks must retain their original explicit target
+    // semantics even through link-preview retries.
+    for key in ["send-1:top", "send-1:top:text", "reply-chat-top-2"] {
+        for (a, b) in [("send-2", key), (key, "send-2")] {
+            let mut queue = vec![answer(a, None), answer(b, None)];
+            assert!(crate::pacing::coalesce(&mut queue).is_empty());
+            assert_eq!(queue.len(), 2);
+        }
+    }
+    for id in [None, Some("q")] {
+        let mut queue = vec![answer("first", id), answer("second", id)];
+        assert_eq!(crate::pacing::coalesce(&mut queue).len(), 1);
+        assert_eq!(queue.len(), 1);
+    }
 }

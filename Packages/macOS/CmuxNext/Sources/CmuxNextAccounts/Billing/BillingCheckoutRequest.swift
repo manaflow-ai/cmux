@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The body of `POST /api/billing/checkout` (web, native checkout): the plan,
 /// the team for a Team plan, and the app's callback scheme, so the success page's "Open cmux"
@@ -19,7 +19,9 @@ package nonisolated struct BillingCheckoutRequest: Sendable {
     package let scheme: String?
 
     package init(plan: String, team: String?, scheme: String? = nil) throws {
-        guard ["go", "pro", "max", "team"].contains(plan) else { throw Invalid(description: BillingStrings.badPlan) }
+        guard ["go", "pro", "max", "team", "next_plus", "next_pro", "next_max"].contains(plan) else {
+            throw Invalid(description: BillingStrings.badPlan)
+        }
         let team = team?.trimmingCharacters(in: .whitespacesAndNewlines)
         if plan == "team", team?.isEmpty ?? true { throw Invalid(description: BillingStrings.teamRequired) }
         self.plan = plan

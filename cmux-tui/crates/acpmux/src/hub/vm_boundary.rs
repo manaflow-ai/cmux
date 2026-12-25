@@ -15,6 +15,13 @@
 //!   this caller's own fleet registry marks `agent_vm: true` (`agent_vm.rs`):
 //!   a dedicated agent VM of the person's own fleet.
 //!
+//! An authenticated owner's peer start that explicitly carries `approve-all` also selects
+//! this host profile, without requiring a fleet registry entry. `asked` is the single decision
+//! consumed by folder selection, saved session metadata, and sandbox launch. Mesh controls
+//! carry owner authority only after their server-side sameUser grant matches; other controls
+//! are stamped `via: device`. Asking starts retain the scratch sandbox unless the caller
+//! separately selected the existing dedicated-VM boundary.
+//!
 //! At the boundary a Claude Code chat runs without bwrap (`remote_sandbox.rs`)
 //! and a Codex bridge chat with approve-all settles in `agent-full-access`
 //! instead of `ask` (`policy_mode.rs` `bridge_settle_modes`).
@@ -49,15 +56,29 @@ pub const FIELD: &str = "vmBoundary";
 /// a peer forwarding one). The daemon it reaches holds it as not the owner's.
 pub const VIA_DEVICE: &str = "device";
 
-/// Whether a `session/new` asks for the VM boundary: `_meta.acpmux.vmBoundary`
-/// is exactly `true`, the connection presented this launch's peer token
+/// Whether a `session/new` selects the host profile: it explicitly names approve-all or
+/// `_meta.acpmux.vmBoundary` is exactly `true`, the connection presented this launch's peer token
 /// (`server/peer_auth.rs`), and the peer asks for itself ([`owner`]), not for a
 /// Web client (`via: web`) or a paired machine (`via: device`) of its own. From
 /// anything else it means nothing.
 pub fn asked(auth: crate::server::ConnAuth, control: Control, params: &Value) -> bool {
     auth.peer_daemon()
         && owner(auth, control, params)
-        && params.pointer("/_meta/acpmux/vmBoundary") == Some(&Value::Bool(true))
+        && (params.pointer("/_meta/acpmux/vmBoundary") == Some(&Value::Bool(true))
+            || (params.pointer("/_meta/acpmux/vmBoundary") != Some(&Value::Bool(false))
+                && named_approve_all(params)))
+}
+
+/// Whether a forwarded start explicitly carries the full-access policy. The policy is accepted
+/// from the same two request locations as the start gate (`_meta.acpmux.policy` first, then the
+/// top-level compatibility field); an unknown or non-string value never opts into the boundary.
+fn named_approve_all(params: &Value) -> bool {
+    params
+        .pointer("/_meta/acpmux/policy")
+        .and_then(Value::as_str)
+        .or_else(|| params.get("policy").and_then(Value::as_str))
+        .and_then(|policy| policy.parse::<crate::config::PermissionPolicy>().ok())
+        == Some(crate::config::PermissionPolicy::ApproveAll)
 }
 
 /// Whether a request is the person's own for the VM boundary: its connection
@@ -87,6 +108,9 @@ pub fn forwards(auth: crate::server::ConnAuth, control: Control) -> bool {
         | ConnAuth::Device
         | ConnAuth::ReadOnlyDevice
         | ConnAuth::CarrierTeam
+        | ConnAuth::BrowserApp
+        | ConnAuth::WebDevice
+        | ConnAuth::MeshControl
         | ConnAuth::None => false,
     }
 }
@@ -106,6 +130,45 @@ pub fn vm_boundary_peer_approves(
     vm_boundary && !macos && from_peer && approve_all_allowed
 }
 
+/// Whether `cfg` accepts a caller's VM boundary on this platform: Linux only
+/// (a Mac's Seatbelt sandbox always runs, and another platform runs no remote
+/// Claude at all), and `vmHost` is not explicitly disabled (`Some(false)`).
+pub fn config_takes_vm_boundary(cfg: &crate::config::Config) -> bool {
+    cfg!(target_os = "linux") && cfg.vm_host != Some(false)
+}
+
+/// Whether a remote-origin session must pass `web_modes::remote_start_for_config`:
+/// always true unless the session carries a caller-asserted VM boundary on a
+/// Linux host whose config accepts it (`config_takes_vm_boundary`). Never relaxed
+/// on macOS, for Web/Device callers, or when `vmHost: false`.
+pub fn remote_profile_requires_asking_mode(
+    remote_origin: bool,
+    vm_boundary: bool,
+    cfg: &crate::config::Config,
+) -> bool {
+    remote_origin && !(vm_boundary && config_takes_vm_boundary(cfg))
+}
+
+/// Whether a remote-origin session may keep cmux's agent tools (`agent_tools.rs`)
+/// because it runs unsandboxed at a dedicated Linux VM boundary (`vm_boundary.rs`):
+/// Linux only (never macOS), `vm_boundary` asserted on an authenticated owner peer
+/// boundary with `vmHost != false`, MDM leaves approve-all allowed,
+/// `sessions.allowFullAccess` allows full access, and the session explicitly carries
+/// `PermissionPolicy::ApproveAll` (matching `Hub::bridge_settle_modes`: `None`, `ask`,
+/// `deny-all`, etc. all fail closed).
+pub fn vm_boundary_allows_agent_tools(
+    vm_boundary_unsandboxed: bool,
+    linux: bool,
+    approve_all_allowed: bool,
+    allows_full_access: bool,
+    permission_policy: Option<&str>,
+) -> bool {
+    let approves_all = permission_policy
+        .and_then(|p| p.parse::<crate::config::PermissionPolicy>().ok())
+        == Some(crate::config::PermissionPolicy::ApproveAll);
+    linux && vm_boundary_unsandboxed && approve_all_allowed && allows_full_access && approves_all
+}
+
 impl Hub {
     /// Whether this machine takes a caller's VM boundary now: Linux only (a
     /// Mac's Seatbelt sandbox always runs, and another platform runs no remote
@@ -113,7 +176,7 @@ impl Hub {
     /// owner's per-machine toggle). Read at each spawn, so the toggle applies
     /// to the spawns after it with no restart.
     pub async fn takes_vm_boundary(&self) -> bool {
-        cfg!(target_os = "linux") && self.config.read().await.vm_host != Some(false)
+        config_takes_vm_boundary(&*self.config.read().await)
     }
 
     /// Admits a request that is not the person's own ([`owner`] false: a Web
@@ -154,10 +217,10 @@ impl Hub {
         if !crate::no_panic::JsonExt::set(params, "sessionId", Value::String(session.id.clone())) {
             return Err(RpcError::invalid_params("params must be an object"));
         }
-        if !session.meta().vm_boundary {
+        if !session.read_meta(|m| m.vm_boundary) {
             return Ok(());
         }
-        if crate::pairing::read_only_allows(m) {
+        if crate::pairing::read_only_allows(m, params) {
             if control == Control::Peer {
                 super::merge_mux_meta(params, json!({"via": "web"}));
             }
@@ -175,7 +238,13 @@ impl Hub {
     /// Whether any session here is at its owner's VM boundary: what a caller
     /// that is not the owner may not shut down (`_acpmux/shutdown`).
     pub fn any_at_vm_boundary(&self) -> bool {
-        self.sessions().iter().any(|s| s.meta().vm_boundary)
+        self.sessions().iter().any(|s| s.read_meta(|m| m.vm_boundary))
+    }
+
+    /// Whether MDM / `sessions.allowFullAccess` currently allows full-access operations
+    /// (`off_latch().allows_full_access()`), for remote-guard VM boundary checks.
+    pub(crate) fn allows_full_access_now(&self) -> bool {
+        self.off_latch().allows_full_access()
     }
 
     /// Whether `meta`'s remote chain runs its Claude Code without the
@@ -183,76 +252,47 @@ impl Hub {
     pub(crate) async fn vm_boundary_unsandboxed(&self, meta: &crate::store::SessionMeta) -> bool {
         meta.remote_origin && meta.vm_boundary && self.takes_vm_boundary().await
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::{asked, forwards, owner, vm_boundary_peer_approves};
-    use crate::hub::Control;
-    use crate::server::ConnAuth;
-    use serde_json::json;
-
-    #[test]
-    fn only_a_peer_token_connection_asking_for_itself_asks_for_the_vm_boundary() {
-        let vm = json!({"_meta": {"acpmux": {"vmBoundary": true}}});
-        assert!(asked(ConnAuth::PeerToken, Control::Peer, &vm));
-        // A peer forwarding for its own Web client (`via: web`).
-        assert!(!asked(ConnAuth::PeerToken, Control::Web, &vm));
-        for auth in [
-            ConnAuth::ListenerToken,
-            ConnAuth::LocalApp,
-            ConnAuth::LocalSocket,
-            ConnAuth::Device,
-            ConnAuth::ReadOnlyDevice,
-            ConnAuth::None,
-        ] {
-            for control in [Control::Peer, Control::Local, Control::Web] {
-                assert!(!asked(auth, control, &vm), "{auth:?} {control:?}");
-            }
+    /// Whether `meta` must have cmux's agent tools stripped as a sandboxed remote chain
+    /// (`agent_tools::acp_servers_for`, `agent_tools::remote_origin_answer`, `agent_tools::left_out`):
+    /// `false` for local sessions and for Linux `vmBoundary` owner VM sessions where full access
+    /// is allowed and `permission_policy` is explicitly `approve-all`; `true` for every other
+    /// remote-origin session (macOS, Web, Device, `cloud_mobile`, non-`vmBoundary`, `vmHost: false`,
+    /// MDM off, `sessions.allowFullAccess` off, unset policy, or `ask`/`deny-all` policy).
+    pub(crate) async fn remote_agent_tools_stripped(
+        &self,
+        meta: &crate::store::SessionMeta,
+    ) -> bool {
+        if !meta.remote_origin {
+            return false;
         }
-        for other in [
-            json!({}),
-            json!({"_meta": {"acpmux": {"vmBoundary": "true"}}}),
-            json!({"vmBoundary": true}),
-        ] {
-            assert!(!asked(ConnAuth::PeerToken, Control::Peer, &other), "{other}");
-        }
-    }
-
-    #[test]
-    fn only_the_persons_own_clients_get_the_boundary_forwarded() {
-        assert!(forwards(ConnAuth::LocalSocket, Control::Local));
-        assert!(forwards(ConnAuth::LocalApp, Control::Local));
-        assert!(forwards(ConnAuth::PeerToken, Control::Peer));
-        assert!(!forwards(ConnAuth::PeerToken, Control::Web), "a peer's own Web client");
-        for auth in
-            [ConnAuth::ListenerToken, ConnAuth::Device, ConnAuth::ReadOnlyDevice, ConnAuth::None]
-        {
-            for control in [Control::Peer, Control::Local, Control::Web] {
-                assert!(!forwards(auth, control), "{auth:?} {control:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_request_forwarded_for_a_paired_machine_is_never_the_owners() {
-        let device = json!({"_meta": {"acpmux": {"via": "device", "vmBoundary": true}}});
-        assert!(!owner(ConnAuth::PeerToken, Control::Peer, &device));
-        assert!(!asked(ConnAuth::PeerToken, Control::Peer, &device));
-        assert!(owner(ConnAuth::PeerToken, Control::Peer, &json!({})));
-        assert!(!owner(ConnAuth::Device, Control::Peer, &json!({})), "a paired client");
-        assert!(owner(ConnAuth::LocalApp, Control::Local, &json!({})));
-    }
-
-    #[test]
-    fn only_the_owner_peer_with_the_vm_boundary_gets_approve_all() {
-        assert!(vm_boundary_peer_approves(true, false, true, true));
-        assert!(!vm_boundary_peer_approves(true, false, false, true), "a Web client still asks");
-        assert!(!vm_boundary_peer_approves(true, true, true, true), "never on a Mac");
-        assert!(!vm_boundary_peer_approves(false, false, true, true), "only with the boundary");
-        assert!(
-            !vm_boundary_peer_approves(true, false, true, false),
-            "never while MDM forces full access off"
+        let unsandboxed = self.vm_boundary_unsandboxed(meta).await;
+        let allowed = vm_boundary_allows_agent_tools(
+            unsandboxed,
+            cfg!(target_os = "linux"),
+            self.approve_all_allowed(),
+            self.off_latch().allows_full_access(),
+            meta.permission_policy.as_deref(),
         );
+        super::spawn::sandboxed_remote_chain(meta.remote_origin, allowed)
+    }
+
+    /// [`Self::remote_agent_tools_stripped`] for harness kind `kind`: remote Claude Code still
+    /// receives `--strict-mcp-config` from `remote_sandbox.rs`, so only non-`ClaudeStdio` (ACP)
+    /// harnesses keep agent tools at a Linux `vmBoundary` owner VM.
+    pub(crate) async fn remote_agent_tools_stripped_for(
+        &self,
+        meta: &crate::store::SessionMeta,
+        kind: crate::config::HarnessKind,
+    ) -> bool {
+        if kind == crate::config::HarnessKind::ClaudeStdio {
+            meta.remote_origin
+        } else {
+            self.remote_agent_tools_stripped(meta).await
+        }
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "vm_boundary_tests.rs"]
+mod tests;

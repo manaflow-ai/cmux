@@ -24,7 +24,7 @@ pub struct PolicyKey {
 }
 
 /// Every policy key, in documentation order.
-pub const POLICY_KEYS: [PolicyKey; 8] = [
+pub const POLICY_KEYS: [PolicyKey; 11] = [
     PolicyKey {
         name: "EnrollmentToken",
         ty: PolicyType::String,
@@ -72,6 +72,21 @@ pub const POLICY_KEYS: [PolicyKey; 8] = [
         ty: PolicyType::Boolean,
         help: "Turn off automatic updates (also honored in the legacy com.cmuxterm.app domain).",
     },
+    PolicyKey {
+        name: "DisableTelemetry",
+        ty: PolicyType::Boolean,
+        help: "Turn off anonymous telemetry, crash reports included, whatever the user chose (also honored in the legacy com.cmuxterm.app domain).",
+    },
+    PolicyKey {
+        name: "ComputerUseActsAsPerson",
+        ty: PolicyType::Boolean,
+        help: "Computer use can act as me: clicks and key presses computer use makes in a chat count as the person's for Send, Retry and Approve, and nothing else. Off by default. Honored only as a forced value from an installed profile; the person can still turn it off until cmux restarts, and every action it lets through is logged.",
+    },
+    PolicyKey {
+        name: "HelpersAllowedSources",
+        ty: PolicyType::Choice(&["any", "developerID"]),
+        help: "Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code.",
+    },
 ];
 
 /// Keys whose values never leave the owner: every read a client can ask for
@@ -91,6 +106,7 @@ pub struct Policy {
     pub minimum_version: Option<String>,
     pub allowed_sign_in_methods: Option<Vec<String>>,
     pub disable_auto_update: Option<bool>,
+    pub helpers_allowed_sources: Option<String>,
     pub raw: BTreeMap<String, Value>,
 }
 
@@ -132,6 +148,7 @@ impl Policy {
             minimum_version: string(check("MinimumVersion")),
             allowed_sign_in_methods: strings(check("AllowedSignInMethods")),
             disable_auto_update: boolean(check("DisableAutoUpdate")),
+            helpers_allowed_sources: string(check("HelpersAllowedSources")),
             raw,
         }
     }

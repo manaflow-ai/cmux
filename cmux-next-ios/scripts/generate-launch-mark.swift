@@ -1,8 +1,9 @@
 #!/usr/bin/env swift
 // Writes the launch screen's cmux mark (App/Assets.xcassets/LaunchMark.imageset)
-// from the chevron layer of the cmux app icon: the layer image of
-// AppIcon.icon (the Icon Composer icon the Mac and iPhone apps ship), pixels
-// unchanged apart from scaling, its glow included.
+// from the cmux app icon's flat artwork, design/cmux-icon-chevron.png (split
+// into the chevron and glow layers of AppIcon.icon, the Icon Composer icon the
+// Mac and iPhone apps ship), pixels unchanged apart from scaling, its glow
+// included.
 //
 // The solid chevron (alpha >= 250) is 72 pt tall, the size the launch mark
 // has always had, and sits at the image's center: the layer's glow margins
@@ -23,20 +24,12 @@ import UniformTypeIdentifiers
 private let chevronHeight: CGFloat = 72
 
 private let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-private let icon = root.appendingPathComponent("../AppIcon.icon").standardizedFileURL
+private let artwork = root.appendingPathComponent("../design/cmux-icon-chevron.png").standardizedFileURL
 private let out = root.appendingPathComponent("App/Assets.xcassets/LaunchMark.imageset")
 
 private func layerImage() -> CGImage {
-    let json = icon.appendingPathComponent("icon.json")
-    guard let doc = try? JSONSerialization.jsonObject(with: Data(contentsOf: json)) as? [String: Any],
-          let groups = doc["groups"] as? [[String: Any]], groups.count == 1,
-          let layers = groups[0]["layers"] as? [[String: Any]], layers.count == 1,
-          let name = layers[0]["image-name"] as? String else {
-        fatalError("\(json.path): expected one group with one layer (the chevron)")
-    }
-    let url = icon.appendingPathComponent("Assets/\(name)")
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fatalError("cannot read \(url.path)") }
+    guard let source = CGImageSourceCreateWithURL(artwork as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fatalError("cannot read \(artwork.path)") }
     return image
 }
 

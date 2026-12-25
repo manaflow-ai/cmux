@@ -21,6 +21,8 @@ export interface MockTunable {
   help: string;
   control: TunableControl;
   default: TunableValue;
+  /** Read only at launch: the row says it needs a relaunch. */
+  launch?: boolean;
 }
 
 export interface MockSection {
@@ -161,20 +163,6 @@ export const SAMPLE_TUNABLES: MockTunable[] = [
     control: { type: "bool", on: "On", off: "Off" },
     default: true,
   },
-  {
-    key: "coderouter.surface",
-    section: "pages",
-    label: "CodeRouter page",
-    help: "Opens the CodeRouter app as the React page. New tabs use it.",
-    control: {
-      type: "choice",
-      options: [
-        { value: "native", title: "Native (Swift page)" },
-        { value: "web", title: "Web (React page)" },
-      ],
-    },
-    default: "native",
-  },
 ];
 
 const UNIT_TEXT: Record<string, (value: number) => string> = {
@@ -220,7 +208,16 @@ function clamp(value: unknown, control: TunableControl): TunableValue | null {
   }
 }
 
-const same = (a: TunableValue, b: TunableValue) => JSON.stringify(a) === JSON.stringify(b);
+const sameJsonNumber = (a: number, b: number) => a === b || (!Number.isFinite(a) && !Number.isFinite(b));
+
+export function sameTunableValue(a: TunableValue, b: TunableValue): boolean {
+  if (a === b) return true;
+  if (typeof a === "number" && typeof b === "number") return sameJsonNumber(a, b);
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  return sameJsonNumber(a.response, b.response) && sameJsonNumber(a.dampingFraction, b.dampingFraction);
+}
+
+const same = sameTunableValue;
 
 export class MockDebugTunablesProvider implements PageClient {
   readonly calls: Array<{ op: string; params: unknown }> = [];
@@ -341,6 +338,7 @@ export class MockDebugTunablesProvider implements PageClient {
       changed: !same(value, tunable.default),
       value_text: display(value, tunable.control),
       default_text: `Default: ${display(tunable.default, tunable.control)}`,
+      ...(tunable.launch ? { relaunch_text: "Needs a relaunch" } : {}),
     };
   }
 

@@ -34,13 +34,21 @@ pub(super) use wait::{
     DEFAULT_TIMEOUT_SECONDS as DEFAULT_WAIT_SECONDS, MAX_TIMEOUT_SECONDS as MAX_WAIT_SECONDS,
 };
 
-const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|dialog|chat|wait|events|doctor>\n\nAgent-facing JSON topology. Mutations return the changed result and a fresh topology snapshot. Palette and dialogs are owned by the cmux app.\n\n  cmux agents snapshot\n  cmux agents workspace select <workspace-id>\n  cmux agents workspace create [--name <name>] [--empty] [--top]\n  cmux agents tab select <tab-id>\n  cmux agents terminal focus <tab-id>\n  cmux agents terminal split <left|right|up|down> [--surface <pane-id>]\n  cmux agents palette open\n  cmux agents dialog list [--all]\n  cmux agents dialog answer <request-id> --mode <mode>\n  cmux agents dialog answer <request-id> --selection <value> [--selection <value> ...]\n  cmux agents chat new [--workspace <ws>|--pane <pane>|--top] [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] [--attach <file>]... [--] [<prompt>]\n  cmux agents chat send <chat> [--] <text>\n  cmux agents chat read <chat> [--after <item-id>] [--limit <n>]\n  cmux agents chat state <chat>\n  cmux agents chat interrupt <chat>\n  cmux agents chat continue <chat> [[--] <text>]\n  cmux agents wait --until idle|dialog|text [--target <id>] [--text <text> [--regex]] [--timeout <seconds>]\n  cmux agents events [--after <cursor>] [--kind dialog|notification|tab|workspace|agent ...] [--timeout <seconds>] [--limit <n>] [--json]\n  cmux agents events --until <kind>.<change>|<prefix>* [--match <path>=<value> ...] [--timeout <duration>] [--json]   (the first matching event; exit 124 on timeout)\n  cmux agents doctor [--json]\n";
+const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|dialog|chat|wait|events|doctor>\n\nAgent-facing JSON topology. Mutations return the changed result and a fresh topology snapshot. Palette and dialogs are owned by the cmux app.\n\n  cmux agents snapshot\n  cmux agents workspace select <workspace-id>\n  cmux agents workspace create [--name <name>] [--empty] [--top]\n  cmux agents tab select <tab-id>\n  cmux agents terminal focus <tab-id>\n  cmux agents terminal split <left|right|up|down> [--surface <pane-id>]\n  cmux agents palette open\n  cmux agents dialog list [--all]\n  cmux agents dialog answer <request-id> --mode <mode>\n  cmux agents dialog answer <request-id> --selection <value> [--selection <value> ...]\n  cmux agents chat new [--workspace <ws>|--pane <pane>|--top] [--harness <h>] [--model <m>] [--effort <e>] [--service-tier <tier>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] [--attach <file>]... [--] [<prompt>]\n  cmux agents chat send <chat> [--] <text>\n  cmux agents chat read <chat> [--after <item-id>] [--limit <n>]\n  cmux agents chat state <chat>\n  cmux agents chat interrupt <chat>\n  cmux agents chat continue <chat> [[--] <text>]\n  cmux agents chat set-model <chat> <model>\n  cmux agents chat set-mode <chat> <mode>\n  cmux agents chat set-effort <chat> <effort>\n  cmux agents chat set-config <chat> <config> <value>\n  cmux agents wait --until idle|dialog|text [--target <id>] [--text <text> [--regex]] [--timeout <seconds>]\n  cmux agents events [--after <cursor>] [--kind dialog|notification|tab|workspace|agent ...] [--timeout <seconds>] [--limit <n>] [--json]\n  cmux agents events --until <kind>.<change>|<prefix>* [--match <path>=<value> ...] [--timeout <duration>] [--json]   (the first matching event; exit 124 on timeout)\n  cmux agents doctor [--json]\n";
 
 /// Handles the `agents` namespace before the normal daemon grammar.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, mut command_args) = parse_globals(args).ok()?;
     if command_args.first().map(String::as_str) != Some("agents") {
         return None;
+    }
+    // `agents chat new --on TARGET`: the start `cmux chat --on TARGET` makes (a Cloud chat with
+    // its folder or none, harness, model, effort and mode, as the composer starts one).
+    if let Some(words) = chat_control::on_target_words(args) {
+        return Some(match words {
+            Ok(words) => super::chat_start::run_if_requested(&words).unwrap_or(2),
+            Err(error) => print_usage(&global, &error.0),
+        });
     }
     // A local, read-only report: its human table stays the default.
     if command_args.get(1).map(String::as_str) == Some("doctor") {
@@ -114,7 +122,7 @@ fn normalize_qualified_target(
 
 fn run(global: GlobalArgs, args: &[String], lines: bool) -> i32 {
     if args.is_empty() || asks_help(args) {
-        println!("{HELP}");
+        println!("{}", verb_help(args).unwrap_or_else(|| HELP.to_owned()));
         return 0;
     }
     // The CLI waits longer than an MCP tool call may (wait.rs `MAX_CLI_TIMEOUT_SECONDS`).
@@ -183,6 +191,38 @@ fn events_ran_out(command: &AgentCommand, value: &Value) -> bool {
 }
 
 /// `--help` or `-h` before any `--` (chat text after `--` may hold either).
+/// `cmux agents chat new --help`: the lines of [`HELP`] for the verb asked about (the longest
+/// run of its words that has any), `None` for the whole help. Before, every verb printed it all
+/// (the Cloud and remote command matrix).
+fn verb_help(args: &[String]) -> Option<String> {
+    let words = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .filter(|arg| !arg.starts_with('-'))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let (verb, lines) = (1..=words.len()).rev().find_map(|count| {
+        let verb = words.get(..count)?.join(" ");
+        let prefix = format!("  cmux agents {verb}");
+        let lines = HELP
+            .lines()
+            .filter(|line| {
+                line.strip_prefix(&prefix)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+            .collect::<Vec<_>>();
+        (!lines.is_empty()).then_some((verb, lines))
+    })?;
+    let mut text = format!("Usage: cmux agents {verb}\n\n{}", lines.join("\n"));
+    if verb == "chat new" || verb == "chat" {
+        text.push_str(
+            "\n\n`cmux agents chat new --on vm:ID|NAME|new` starts the chat on a Cloud machine, as \
+             `cmux chat --on` does (`cmux chat --help`).",
+        );
+    }
+    Some(text)
+}
+
 fn asks_help(args: &[String]) -> bool {
     args.iter().take_while(|arg| *arg != "--").any(|arg| matches!(arg.as_str(), "--help" | "-h"))
 }
@@ -198,7 +238,7 @@ pub(super) enum AgentCommand {
         args: Vec<String>,
     },
     Wait(wait::WaitRequest),
-    Events(events::EventsRequest),
+    Events(Box<events::EventsRequest>),
     /// Prompt another agent chat or read its transcript (chat.rs).
     Chat(chat::ChatCommand),
 }
@@ -279,7 +319,9 @@ fn command_capped(args: &[String], wait_max: u64) -> Result<AgentCommand, UsageE
                 .collect(),
         }),
         ["wait", rest @ ..] => wait::parse(rest, wait_max).map(AgentCommand::Wait),
-        ["events", rest @ ..] => events::parse(rest).map(AgentCommand::Events),
+        ["events", rest @ ..] => {
+            events::parse(rest).map(|request| AgentCommand::Events(Box::new(request)))
+        }
         _ => Err(UsageError::new("unknown agents command; run `cmux agents --help`")),
     }
 }
@@ -425,10 +467,28 @@ fn follow_app_focus<B: Backend>(
     let Some(id) = app_focus::reply_id(&result) else { return Ok(result) };
     let params = app_focus::focus_params(&focus, &id);
     match backend.app("action.run", params, app::WAITING_RUN_TIMEOUT, None, true) {
-        Ok(_) => Ok(result),
-        Err(failure) if app_focus::is_not_found(&failure.error) || no_app(&failure) => Ok(result),
+        Ok(_) => Ok(app_shown(result, None)),
+        // The daemon moved its focus; no window shows it, which is not a failure (a headless
+        // session, an app on another session). Say so in the result, so a caller that needs a
+        // window (a probe watching the app) can tell instead of reading exit 0 as shown.
+        Err(failure) if app_focus::is_not_found(&failure.error) || no_app(&failure) => {
+            Ok(app_shown(result, Some(&failure.error)))
+        }
         Err(failure) => Err(AgentFailure::Owner(failure)),
     }
+}
+
+/// `result` with `app_shown`: whether a cmux window now shows the selected object, and when not,
+/// `app_not_shown`, the app's error code (`not_found`: the app has no such object; `app.not_found`
+/// or `app.unreachable`: no app answered).
+fn app_shown(mut result: Value, error: Option<&Value>) -> Value {
+    if let Some(object) = result.as_object_mut() {
+        object.insert("app_shown".into(), Value::Bool(error.is_none()));
+        if let Some(code) = error.and_then(|e| e.get("code")).cloned() {
+            object.insert("app_not_shown".into(), code);
+        }
+    }
+    result
 }
 
 /// No app answers on its control socket, so no window follows.
@@ -876,56 +936,8 @@ fn tab_belongs_to_workspace(
     workspace_ids.is_none_or(|ids| tab_workspace.is_some_and(|id| ids.contains(id)))
 }
 
-/// Page whole objects, never silently truncate relationship arrays inside an
-/// object. MCP's shared size limiter can shrink `items` and advance the cursor.
-pub(super) fn snapshot_page(mut snapshot: Value, offset: usize, limit: usize) -> Value {
-    let Some(object) = snapshot.as_object_mut() else {
-        return snapshot;
-    };
-    let mut items = Vec::new();
-    let mut total = 0;
-    for (collection, kind) in [
-        ("windows", "window"),
-        ("workspaces", "workspace"),
-        ("screens", "screen"),
-        ("panes", "pane"),
-        ("tabs", "tab"),
-        ("terminals", "terminal"),
-        ("browsers", "browser"),
-    ] {
-        if let Some(Value::Array(values)) = object.remove(collection) {
-            for value in values {
-                if total >= offset && items.len() < limit {
-                    items.push(json!({"kind": kind, "value": value}));
-                }
-                total += 1;
-            }
-        }
-    }
-    let returned = items.len();
-    let next = offset.saturating_add(returned);
-    snapshot.set("items", Value::Array(items));
-    snapshot.set("offset", json!(offset));
-    snapshot.set("limit", json!(limit));
-    snapshot.set("total", json!(total));
-    snapshot.set("returned", json!(returned));
-    snapshot.set("next_offset", if next < total { json!(next) } else { Value::Null });
-    snapshot.set("truncated", json!(offset > 0 || next < total));
-    snapshot
-}
-
-pub(super) fn snapshot_error(snapshot: &Value) -> Option<Value> {
-    (snapshot["sources"]["daemon"]["available"] == false
-        && snapshot["sources"]["app"]["available"] == false)
-        .then(|| {
-            json!({
-                "code": "agents.unavailable",
-                "message": "neither the cmux app nor its session daemon answered",
-                "details": snapshot["sources"],
-                "retryable": true,
-            })
-        })
-}
+mod snapshot_page;
+pub(super) use snapshot_page::{snapshot_error, snapshot_page};
 
 fn selection(
     topology: Option<&Value>,

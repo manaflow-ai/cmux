@@ -11,6 +11,7 @@ pub enum MirrorError {
     /// The database is not shaped like a Messages database this reader knows.
     Schema(String),
     /// SQLite refused a statement or a step.
+    #[cfg(feature = "reader")]
     Sqlite(rusqlite::Error),
 }
 
@@ -21,6 +22,7 @@ impl MirrorError {
             Self::NotPermitted(_) => "not_permitted",
             Self::Missing(_) => "missing",
             Self::Schema(_) => "schema",
+            #[cfg(feature = "reader")]
             Self::Sqlite(_) => "sqlite",
         }
     }
@@ -36,6 +38,7 @@ impl fmt::Display for MirrorError {
             ),
             Self::Missing(path) => write!(f, "messages mirror: no database at {}", path.display()),
             Self::Schema(message) => write!(f, "messages mirror: unexpected schema: {message}"),
+            #[cfg(feature = "reader")]
             Self::Sqlite(error) => write!(f, "messages mirror: sqlite: {error}"),
         }
     }
@@ -43,13 +46,21 @@ impl fmt::Display for MirrorError {
 
 impl std::error::Error for MirrorError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Sqlite(error) => Some(error),
-            _ => None,
+        #[cfg(feature = "reader")]
+        {
+            match self {
+                Self::Sqlite(error) => Some(error),
+                _ => None,
+            }
+        }
+        #[cfg(not(feature = "reader"))]
+        {
+            None
         }
     }
 }
 
+#[cfg(feature = "reader")]
 impl From<rusqlite::Error> for MirrorError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Sqlite(error)

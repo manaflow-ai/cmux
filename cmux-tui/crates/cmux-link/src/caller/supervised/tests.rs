@@ -45,6 +45,7 @@ fn connected_child() -> (SupervisedChild, UnixStream, cmux_unix_socket::TestDir)
 fn supervised_link_accepts_only_the_live_child_and_enables_its_stamp_policy() {
     let (child, mut stream, _directory) = connected_child();
     child.verify(&stream).unwrap();
+    #[cfg(feature = "full")]
     assert!(
         crate::token::StampChecks::at_supervised_daemon_start(
             crate::token::VerifierConfig::ControlPlane,

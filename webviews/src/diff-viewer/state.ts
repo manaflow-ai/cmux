@@ -103,7 +103,7 @@ export type AppAction =
   | { type: "remove-comments"; ids: readonly string[] }
   | { type: "rename-item"; oldId: string; newId: string }
   | { type: "set-active-item"; itemId: string; treePath?: string }
-  | { type: "replace-comments"; comments: DiffCommentRecord[] }
+  | { type: "replace-comments"; comments: DiffCommentRecord[]; preserveDraft?: boolean }
   | { type: "set-copy-feedback"; message: string }
   | { type: "set-draft"; draft: CommentDraft | null }
   | { type: "set-file-search-open"; open: boolean }
@@ -232,9 +232,23 @@ export function itemCollapsedFileKey(item: DiffItem, scopeKey: string): string {
   return collapsedFileKey(viewedScopeKeyRepoRoot(scopeKey), fileName(item.fileDiff ?? {}, ""));
 }
 
+// `collapsedFiles` stays an array (it is what viewer prefs persist); a lookup goes through a Set built
+// once per array, so building the items is O(items), not O(items x collapsed) (RFD 0199 section 11).
+const collapsedFileSets = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+export function collapsedFileSet(collapsedFiles: readonly string[]): ReadonlySet<string> {
+  let set = collapsedFileSets.get(collapsedFiles);
+  if (set == null) {
+    set = new Set(collapsedFiles);
+    collapsedFileSets.set(collapsedFiles, set);
+  }
+  return set;
+}
+
 function isUserCollapsed(item: DiffItem, state: Pick<AppState, "collapsedFiles" | "viewedScopeKey">): boolean {
   return (
-    state.collapsedFiles.length > 0 && state.collapsedFiles.includes(itemCollapsedFileKey(item, state.viewedScopeKey))
+    state.collapsedFiles.length > 0 &&
+    collapsedFileSet(state.collapsedFiles).has(itemCollapsedFileKey(item, state.viewedScopeKey))
   );
 }
 
@@ -470,13 +484,15 @@ export function reducer(state: AppState, action: AppAction): AppState {
         activeItemId: action.itemId,
         activeTreePath: action.treePath ?? state.activeTreePath,
       };
-    case "replace-comments":
+    case "replace-comments": {
+      const draft = action.preserveDraft ? state.draft : null;
       return {
         ...state,
         comments: action.comments,
-        draft: null,
-        items: applyCommentAnnotations(state.items, action.comments, null),
+        draft,
+        items: applyCommentAnnotations(state.items, action.comments, draft),
       };
+    }
     case "set-copy-feedback":
       return { ...state, copyFeedback: action.message };
     case "set-draft":

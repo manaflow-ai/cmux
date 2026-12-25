@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What a password store did with one batch. Counts only, never values.
 public struct PasswordStoreReply: Sendable, Equatable, Codable {

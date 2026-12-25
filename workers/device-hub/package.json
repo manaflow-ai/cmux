@@ -9,6 +9,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "types": "wrangler types --env-interface WranglerEnv worker-configuration.d.ts",
+    "generate-api": "bun scripts/generate-api.mjs",
     "dev-secrets": "node scripts/gen-dev-secrets.mjs"
   },
   "devDependencies": {

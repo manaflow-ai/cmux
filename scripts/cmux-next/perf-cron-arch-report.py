@@ -94,6 +94,8 @@ RATCHET_PATH = "plans/cmux-next/arch-ratchet.json"
 EXCEPTIONS_DIR = "plans/cmux-next/arch-exceptions"
 COUNTS_DIR = "scripts/cmux-next"
 COUNTS_SCRIPT = f"{COUNTS_DIR}/arch_counts.py"
+# arch_counts.py loads its git reads from git_batch.py beside it (#53561), so a count exports both when the commit has it.
+COUNTS_HELPER = f"{COUNTS_DIR}/git_batch.py"
 COUNTS_METHOD = "arch_counts"
 # The first fetch (count_files): what a count before method v5 reads (the CmuxNext sources, the layer map) and what
 # this script reads (the ratchet file, the count script), with every Package.swift of the commit (MANIFEST_NAME):
@@ -101,7 +103,7 @@ COUNTS_METHOD = "arch_counts"
 # closure), which the second fetch brings. (path, suffix, recursive); suffix None: exactly this file.
 FIRST_PATHS = (("Packages/macOS/CmuxNext/Sources", ".swift", True),
                ("plans/cmux-next", ".json", False),
-               (COUNTS_SCRIPT, None, False))
+               (COUNTS_SCRIPT, None, False), (COUNTS_HELPER, None, False))
 MANIFEST_NAME = "Package.swift"
 STATE_KEY = "arch_history"
 ISSUE_KEY = "arch_issue"
@@ -167,9 +169,40 @@ class Deadline:
 
 # ---------- git ----------
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def run(dl, args, **kw):
     """subprocess.run with the time left as its timeout (TimeoutExpired when the deadline passes during it)."""
     return subprocess.run(args, timeout=dl.left(), **kw)
+
+
+_ORIG_RUN = run
+
+
+def _cat_file_batch_oids(dl, root, oids):
+    """Read multiple blob oids in one `git cat-file --batch` subprocess."""
+    if not oids:
+        return {}
+    specs = "".join(f"{oid}\n" for oid in oids).encode("utf-8")
+    proc = run(dl, ["git", "-C", root, "cat-file", "--batch"], input=specs, capture_output=True, check=True)
+    raw = proc.stdout
+    out, pos, total = {}, 0, len(raw)
+    for oid in oids:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        hdr = raw[pos:nl].decode("utf-8", "replace")
+        pos = nl + 1
+        parts = hdr.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            continue
+        size = int(parts[2])
+        if pos + size > total:
+            break
+        out[oid] = raw[pos:pos + size]
+        pos += size + 1
+    return out
 
 
 def git(dl, root, *args, check=True, env=None):
@@ -270,7 +303,7 @@ def read_paths_at(dl, root, sha, listing):
     if script is None:
         return None
     with tempfile.TemporaryDirectory(prefix="arch-report-paths-") as tree:
-        export_file(dl, root, script, COUNTS_SCRIPT, tree)
+        export_counts_script(dl, root, listing, tree)
         try:
             proc = run(dl, [sys.executable, "-I", os.path.join(tree, COUNTS_SCRIPT), "--repo", root, "--rev", sha,
                             "--read-paths"], cwd=tree, capture_output=True, text=True, env=count_env())
@@ -299,7 +332,7 @@ def count_files(dl, root, sha, listing=None):
     paths = read_paths_at(dl, root, sha, listing)
     if paths is None:
         return first
-    paths += [(COUNTS_SCRIPT, None, False), (RATCHET_PATH, None, False)]
+    paths += [(COUNTS_SCRIPT, None, False), (COUNTS_HELPER, None, False), (RATCHET_PATH, None, False)]
     files = [(oid, name) for oid, name in listing if wanted(name, paths)]
     have = set(first)
     prefetch_blobs(dl, root, [f for f in files if f not in have])
@@ -329,6 +362,13 @@ def prefetch_blobs(dl, root, files):
     return len(oids)
 
 
+def export_counts_script(dl, root, files, dest):
+    """Write the commit's COUNTS_SCRIPT, and COUNTS_HELPER when FILES ([(oid, path)]) has it, into dest."""
+    for oid, name in files:
+        if name in (COUNTS_SCRIPT, COUNTS_HELPER):
+            export_file(dl, root, oid, name, dest)
+
+
 def export_file(dl, root, oid, name, dest):
     """Write one blob into dest/name."""
     blob = run(dl, ["git", "-C", root, "cat-file", "blob", oid], capture_output=True, check=True).stdout
@@ -342,6 +382,9 @@ def file_at(dl, root, sha, path):
     """The text of path at sha, or None when the commit has no such file."""
     proc = run(dl, ["git", "-C", root, "show", f"{sha}:{path}"], capture_output=True, text=True)
     return proc.stdout if proc.returncode == 0 else None
+
+
+_ORIG_FILE_AT = file_at
 
 
 def ancestor_code(dl, root, old, new):
@@ -514,7 +557,7 @@ def counts_at(dl, root, sha, files):
     if script is None:
         raise CountError(f"{COUNTS_SCRIPT} is not in the commit (the ratchet-file slice has not landed there)")
     with tempfile.TemporaryDirectory(prefix="arch-report-") as tree:
-        export_file(dl, root, script, COUNTS_SCRIPT, tree)
+        export_counts_script(dl, root, files, tree)
         # -I: the contract makes arch_counts.py self-contained (standard library only), so neither its directory
         # nor PYTHON* nor the user site is on the path.
         try:
@@ -539,15 +582,30 @@ def exception_files_at(dl, root, sha):
     proc = run(dl, ["git", "-C", root, "ls-tree", "-z", sha, "--", EXCEPTIONS_DIR + "/"], capture_output=True, text=True)
     if proc.returncode != 0:
         return []
-    paths = []
+    items = []
     for item in proc.stdout.split("\0"):
         meta, _, path = item.partition("\t")
+        parts = meta.split()
         rest = path[len(EXCEPTIONS_DIR) + 1:]
-        if (meta.split()[1:2] == ["blob"] and path.startswith(EXCEPTIONS_DIR + "/") and rest.endswith(".json")
-                and "/" not in rest):
-            paths.append(path)
+        if (len(parts) >= 3 and parts[1] == "blob" and path.startswith(EXCEPTIONS_DIR + "/")
+                and rest.endswith(".json") and "/" not in rest):
+            items.append((path, parts[2]))
+    items.sort(key=lambda pair: pair[0])
+    if (len(items) > 1 and file_at is _ORIG_FILE_AT and run is _ORIG_RUN
+            and subprocess.run is _ORIG_SUBPROCESS_RUN):
+        blobs = _cat_file_batch_oids(dl, root, [oid for _, oid in items])
+        entries = []
+        for _, oid in items:
+            raw = blobs.get(oid)
+            if raw is None:
+                continue
+            try:
+                entries.append(json.loads(raw.decode("utf-8", "replace")))
+            except ValueError:
+                continue
+        return entries
     entries = []
-    for path in sorted(paths):
+    for path, _ in items:
         try:
             entries.append(json.loads(file_at(dl, root, sha, path) or ""))
         except ValueError:

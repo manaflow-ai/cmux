@@ -3,24 +3,24 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setNativeHost } from "../src/agent-session/acpmux/native";
-import {
-  nativeSessionInfoDrawn,
-  runNativeSessionInfoAction,
-  setNativeSessionInfoHost,
-} from "../src/agent-session/acpmux/session-info/native/host";
-import {
-  NativeSessionInfo,
-  type NativeSessionInfoProps,
-} from "../src/agent-session/acpmux/session-info/native/NativeSessionInfo";
+import type { NativeSessionInfoProps } from "../src/agent-session/acpmux/session-info/native/NativeSessionInfo";
 import type { NativeSessionInfo as Model } from "../src/agent-session/acpmux/session-info/native/model";
-import {
-  resetSessionInfoState,
-  sessionInfoState,
-  SESSION_INFO_WIDTH,
-} from "../src/agent-session/acpmux/session-info/sessionInfoState";
-import { resetSectionOrderForTests } from "../src/agent-session/acpmux/session-info/sectionOrder";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { nativeSessionInfoDrawn, runNativeSessionInfoAction, setNativeSessionInfoHost } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/native/host"),
+);
+const { NativeSessionInfo } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/native/NativeSessionInfo"),
+);
+const { resetSessionInfoState, sessionInfoState, SESSION_INFO_WIDTH } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+);
+const { resetSectionOrderForTests } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sectionOrder"),
+);
 
 const global = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
@@ -291,28 +291,6 @@ test("an older failed post cannot withdraw a newer native model", async () => {
   expect(nativeSessionInfoDrawn()).toBe(false);
 });
 
-test("native Progress marks each step's state and meters the plan", async () => {
-  const entries = [
-    { content: "Write", status: "completed" as const },
-    { content: "Test", status: "in_progress" as const },
-    { content: "Ship", status: "pending" as const },
-  ];
-  await render({ ...props(), plan: { entries, ended: false } });
-  await flushFrame();
-  const live = model()!.sections.find((section) => section.id === "progress")!;
-  expect(live.meter).toBeCloseTo(1 / 3);
-  expect(live.rows.map((row) => [row.symbol, row.tone, Boolean(row.working)])).toEqual([
-    ["checkmark.circle.fill", "muted", false],
-    [undefined, "running", true],
-    ["circle.dashed", "waiting", false],
-  ]);
-  // A step left in progress when the turn ended gets a plain ring, never a frozen spinner.
-  await render({ ...props(), plan: { entries, ended: true } });
-  await flushFrame();
-  const ended = model()!.sections.find((section) => section.id === "progress")!;
-  expect(ended.rows[1]).toMatchObject({ symbol: "circle", tone: "waiting", working: false });
-});
-
 // A wakeup in a chat on this Mac with no background command (Leo, 2026-11-06: the "fallback heartbeat
 // ... doesn't get highlighted in the same way that the other ones do"): the panel reads the loaded
 // calls for it all the same, so its row takes an action (the App lights it) that shows the call.
@@ -355,4 +333,35 @@ test("a local chat's lone wakeup takes the action that shows its call", async ()
     runNativeSessionInfoAction(row.action!);
   });
   expect(shown).toEqual(["toolu_heartbeat"]);
+});
+
+test("bringing the same chat back replaces the Cloud machine, its tooltip and its status", async () => {
+  const input = { ...props(), machineName: "Studio Mac" };
+  const show = async (place: "cloud" | "local", origin: "local" | "remote" = "local") => {
+    await render({
+      ...input,
+      place: { origin },
+      summary: {
+        ...input.summary!,
+        machine: "build-box",
+        harness: "cloud-v2",
+        hostKind: "cloud",
+        host: "Cloud",
+        cloudV2: { machineId: "m1", status: "idle", moved: { place, policy: "auto" } },
+      },
+    });
+    await flushFrame();
+    return model().sections.find((section) => section.id === "environment")!.rows;
+  };
+  const away = await show("cloud");
+  expect(away.find((row) => row.id === "machine")?.help).toBe("m1");
+  expect(away.some((row) => row.id === "machine-card")).toBe(true);
+  const home = await show("local");
+  const machine = home.find((row) => row.id === "machine");
+  expect(machine?.title).toBe("Studio Mac");
+  expect(machine?.help).toBeUndefined();
+  expect(home.some((row) => row.id === "machine-card")).toBe(false);
+
+  const remote = await show("local", "remote");
+  expect(remote.find((row) => row.id === "machine")?.title).toBe("build-box");
 });

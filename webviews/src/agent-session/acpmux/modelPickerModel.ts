@@ -1,4 +1,5 @@
 import { knownMark } from "../shared/AgentMark";
+import { agentKey } from "../shared/agentKey";
 import { agentName } from "./agents";
 import { type ModelPickerProps } from "./modelPickerLayout";
 
@@ -17,25 +18,37 @@ export type HarnessChoice = {
     shortName?: string;
     family?: string;
     unavailable?: string;
+    codexUpdateVersion?: string;
     efforts?: string[];
     effortsDeclared?: boolean;
     defaultEffort?: string;
     fast?: boolean;
     inlineFast?: boolean;
     release?: string;
+    /** The Cloud plan's included model: its note, and its row leads (cloudV2Inference.ts). */
+    included?: string;
+    /** That note in full, its tooltip. */
+    includedTitle?: string;
   }[];
   unavailable?: string;
+  /** `unavailable` is the agent's own sign-in (acpmux's `probeSignIn`): the picker offers its login. */
+  signInRefusal?: true;
   acpmuxHarness?: string;
+  login?: string;
   /** The catalog's launcher kind (`_acpmux/models` `kind`): acpmux's own Claude Code backend is
    * CLAUDE_STDIO_KIND. */
   kind?: string;
   pickable: boolean;
   /** A catalog harness this machine does not have: its tab lists, its models cannot start. */
   notInstalled?: boolean;
+  /** acpmux is retrying a failed model probe of it: its tab says Checking…, never Unavailable. */
+  checking?: true;
   /** A profile from the chat's folder and its state. */
   folder?: ModelPickerProps["catalog"][number]["folder"];
   /** The brand the row's mark draws (a folder profile's icon or family, else its id). */
   mark?: string;
+  /** What its models run on when that is no login of the harness's ("Included with your plan"). */
+  accountName?: string;
   /** The curated models listed first (topModels/); the rest fold under More models. */
   top?: readonly string[];
 };
@@ -62,6 +75,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
       },
       unavailable: entry.unavailable,
       acpmuxHarness: entry.id,
+      login: entry.auth?.login,
       ...(entry.kind ? { kind: entry.kind } : {}),
       pickable: entry.pickable !== false,
       folder: entry.folder,
@@ -76,7 +90,13 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
   for (const entry of ordered) {
     if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
     const name = agentName(entry.id, entry.name);
-    const existing = byName.get(name);
+    // Distinct agent families that share a display name (e.g. legacy `gemini` and `antigravity`,
+    // both named "Antigravity") must stay separate routes for `familyTabs` / `leadRoute`, never
+    // collapse into one entry where Gemini CLI's effort-less catalog models or failed probe poison
+    // Antigravity's probed list.
+    const family = entry.family ?? agentKey(entry.id) ?? entry.id;
+    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}\u0000${family}`;
+    const existing = byName.get(key);
     // An installed harness of the same name already stands for it.
     if (existing && entry.notInstalled) continue;
     if (!existing) {
@@ -91,27 +111,49 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
           if (!models) {
             models = [...sources[0]!.models];
             for (const source of sources.slice(1)) {
-              const known = new Set(models.map((model) => model.id));
-              for (const model of source.models) if (!known.has(model.id)) models.push(model);
+              const byId = new Map(models.map((model, index) => [model.id, index] as const));
+              for (const model of source.models) {
+                const index = byId.get(model.id);
+                if (index === undefined) {
+                  byId.set(model.id, models.length);
+                  models.push(model);
+                } else if (!models[index]!.efforts?.length && model.efforts?.length) {
+                  models[index] = {
+                    ...models[index]!,
+                    efforts: model.efforts,
+                    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+                    ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
+                  };
+                }
+              }
             }
           }
           return models;
         },
         unavailable: entry.unavailable,
+        ...(entry.signInRefusal ? { signInRefusal: true as const } : {}),
         acpmuxHarness: entry.id,
+        login: entry.auth?.login,
         ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
+        ...(entry.checking && !entry.signInRefusal ? { checking: true as const } : {}),
         ...(entry.top ? { top: entry.top } : {}),
+        ...(entry.mark ? { mark: entry.mark } : {}),
+        ...(entry.accountName ? { accountName: entry.accountName } : {}),
       };
       result.push(next);
-      byName.set(name, { choice: next, sources });
+      byName.set(key, { choice: next, sources });
       continue;
     }
     existing.sources.push(entry);
     existing.choice.ids.push(entry.id);
     existing.choice.family ??= entry.family;
-    existing.choice.unavailable ??= entry.unavailable;
+    // A healthy source keeps the merged entry available; a secondary stale source never poisons it.
+    if (!entry.unavailable) {
+      existing.choice.unavailable = undefined;
+      delete existing.choice.signInRefusal;
+    }
     existing.choice.top ??= entry.top;
   }
   return [...result, ...profiles];

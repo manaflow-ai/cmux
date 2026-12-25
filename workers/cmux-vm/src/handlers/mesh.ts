@@ -124,7 +124,7 @@ const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms));
  * indexed ownership query so this remains a gate rather than a tenant-wide
  * scan.
  */
-const meshEnabledFor = (tenantId: Principal["tenantId"], actor: string) =>
+export const meshEnabledFor = (tenantId: Principal["tenantId"], actor: string) =>
   Effect.gen(function* () {
     const config = yield* MeshConfig;
     if (!config.experiment) return false;
@@ -419,17 +419,20 @@ const reconcile = <C, M>(
           })),
         )
         .pipe(
-          // Unrecorded, a rule could never be deleted by the ACL. A tunnel rule still goes with its tunnel and is
-          // logged for the operator; an address rule names no tunnel, so it is deleted here at once.
+          // Unrecorded, a rule could never be deleted by future ACL updates: discard every rule created in this batch
+          // (both tunnel and address rules) at once, and log any whose discard fails for the operator.
           Effect.tapError(() =>
             Effect.forEach(
               made,
               ({ rule, created }) =>
-                rule.cidr === null
-                  ? logEvent("mesh_rule_record_failed", { meshId: mesh.value, ruleKey: rule.key })
-                  : upstream.discardCreatedRule(created).pipe(
-                      Effect.catchAll(() => logEvent("mesh_address_rule_discard_failed", { meshId: mesh.value, ruleKey: rule.key })),
-                    ),
+                upstream.discardCreatedRule(created).pipe(
+                  Effect.catchAll(() =>
+                    logEvent(rule.cidr === null ? "mesh_rule_discard_failed" : "mesh_address_rule_discard_failed", {
+                      meshId: mesh.value,
+                      ruleKey: rule.key,
+                    }),
+                  ),
+                ),
               { concurrency: 8, discard: true },
             ),
           ),
@@ -1323,7 +1326,7 @@ export const meshEnrollHandlers = HttpApiBuilder.group(CmuxVmApi, "meshEnroll", 
         Effect.gen(function* () {
           const scope = keyHasScope(caller, "mesh:join");
           if (scope === null) return yield* Effect.fail(missingScope("mesh:join"));
-          yield* rateLimit(principal, "write");
+          yield* rateLimit(principal, "mesh");
           return yield* name(parsed.value, (mesh) =>
             audited(
               "device.create",
@@ -1355,13 +1358,13 @@ export const meshEnrollHandlers = HttpApiBuilder.group(CmuxVmApi, "meshEnroll", 
 export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =>
   handlers
     .handle("createMeshIntent", ({ payload, headers }) =>
-      withMeshCaller("mesh:write", "write", (caller, scope) => audited("mesh.create", null, Effect.gen(function* () {
+      withMeshCaller("mesh:write", "mesh", (caller, scope) => audited("mesh.create", null, Effect.gen(function* () {
         yield* requireAdmin(caller.value, "mesh:write");
         return yield* createMeshWithKey(caller, scope, headers["idempotency-key"], payload);
       }), (mesh) => mesh.id)),
     )
     .handle("createMesh", ({ payload, headers }) =>
-      withMeshCaller("mesh:write", "write", (caller, scope) =>
+      withMeshCaller("mesh:write", "mesh", (caller, scope) =>
         audited(
           "mesh.create",
           null,
@@ -1452,7 +1455,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       ),
     )
     .handle("deleteMesh", ({ path }) =>
-      withOwnedMesh(path.meshId, "mesh:write", "write", (caller, mesh, proofs) =>
+      withOwnedMesh(path.meshId, "mesh:write", "mesh", (caller, mesh, proofs) =>
         audited(
           "mesh.delete",
           mesh.value,
@@ -1487,7 +1490,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       ),
     )
     .handle("enrollDevice", ({ path, payload }) =>
-      withOwnedMesh(path.meshId, "mesh:join", "write", (caller, mesh, proofs) =>
+      withOwnedMesh(path.meshId, "mesh:join", "mesh", (caller, mesh, proofs) =>
         audited(
           "device.create",
           mesh.value,
@@ -1497,7 +1500,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       ),
     )
     .handle("createEnrollmentCode", ({ path }) =>
-      withOwnedMesh(path.meshId, "mesh:join", "write", (caller, mesh) =>
+      withOwnedMesh(path.meshId, "mesh:join", "mesh", (caller, mesh) =>
         audited(
           "enrollment_code.create",
           mesh.value,
@@ -1544,7 +1547,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       ),
     )
     .handle("rotateDeviceKey", ({ path, payload }) =>
-      withOwnedDevice(path.deviceId, "mesh:join", "write", (caller, device, proofs, row) =>
+      withOwnedDevice(path.deviceId, "mesh:join", "mesh", (caller, device, proofs, row) =>
         audited(
           "device.rotate_key",
           device.value,
@@ -1579,7 +1582,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
     )
     .handle("getDevice", ({ path }) => withOwnedDevice(path.deviceId, "mesh:read", "read", (_caller, _device, _proofs, row) => Effect.succeed(toDevice(row))))
     .handle("revokeDeviceIntent", ({ path }) =>
-      withOwnedMesh(path.meshId, "mesh:join", "write", (caller, mesh, proofs) =>
+      withOwnedMesh(path.meshId, "mesh:join", "mesh", (caller, mesh, proofs) =>
         audited(
           "device_intent.revoke",
           mesh.value,
@@ -1637,7 +1640,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       ),
     )
     .handle("deleteDevice", ({ path }) =>
-      withOwnedDevice(path.deviceId, "mesh:join", "write", (caller, device, proofs, row) =>
+      withOwnedDevice(path.deviceId, "mesh:join", "mesh", (caller, device, proofs, row) =>
         audited(
           "device.delete",
           device.value,
@@ -1700,7 +1703,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       // runs after the attach, so timedAttach times it (auditMs) inside totalMs.
       const entered = yield* Clock.currentTimeMillis;
       const phases: Phases = {};
-      return yield* timedAttach(phases, (begin) => withOwnedMesh(path.meshId, "mesh:write", "write", (caller, mesh, proofs) =>
+      return yield* timedAttach(phases, (begin) => withOwnedMesh(path.meshId, "mesh:write", "mesh", (caller, mesh, proofs) =>
         audited(
           "mesh.vm.attach",
           mesh.value,
@@ -1762,7 +1765,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       }),
     )
     .handle("detachMeshVm", ({ path }) =>
-      withOwnedMesh(path.meshId, "mesh:write", "write", (caller, mesh, proofs) =>
+      withOwnedMesh(path.meshId, "mesh:write", "mesh", (caller, mesh, proofs) =>
         audited(
           "mesh.vm.detach",
           mesh.value,
@@ -1814,7 +1817,7 @@ export const meshHandlers = HttpApiBuilder.group(CmuxVmApi, "mesh", (handlers) =
       ),
     )
     .handle("putMeshAcl", ({ path, payload }) =>
-      withOwnedMesh(path.meshId, "acl:write", "write", (caller, mesh, proofs) =>
+      withOwnedMesh(path.meshId, "acl:write", "mesh", (caller, mesh, proofs) =>
         audited(
           "acl.apply",
           mesh.value,
@@ -1995,7 +1998,7 @@ export const meshDeviceHandlers = HttpApiBuilder.group(CmuxVmApi, "meshDevice", 
       withSignedDevice(
         path.deviceId,
         { purpose: "rotate-key", wgPublicKey: payload.newPublicKey, name: "", signedAt: payload.signedAt, nonce: payload.nonce, signature: payload.signature },
-        "write",
+        "mesh",
         (caller, device, proofs, row) => audited("device.rotate_key", device.value, rotateWith(caller, device, proofs, row, payload.newPublicKey)),
       ),
     )
@@ -2016,7 +2019,7 @@ export const meshDeviceHandlers = HttpApiBuilder.group(CmuxVmApi, "meshDevice", 
         return yield* withSignedDevice(
           path.deviceId,
           { purpose: "address", wgPublicKey: "", name: payload.publicIpv6 ?? "", signedAt: payload.signedAt, nonce: payload.nonce, signature: payload.signature },
-          "write",
+          "mesh",
           (caller, device, _proofs, row) => audited("device.publish_address", device.value, publishAddress(caller, device, row, address)),
         );
       }),

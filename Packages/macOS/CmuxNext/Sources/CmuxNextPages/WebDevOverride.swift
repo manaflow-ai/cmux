@@ -50,6 +50,11 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
     /// Why the overlay is not served, nil when it is: its manifest's `abi` (the native interface its
     /// bundles need) is not this app's. The overlay stays watched, so an install that fits is served.
     public var refusal: String?
+    /// The change came on its own (`"trigger": "background"`: a layer rebuilt after an app update, a
+    /// waiter's swap, an expiry), not from the person asking for it (`"asked"`, the default when the
+    /// file names none: `customize use|try|library on|off`, a `cmux live` edit). A page in sight
+    /// takes a background change only once it is out of sight (``WebDevOverrideWatcher``).
+    public var background = false
 
     public init(server: PageDevServer? = nil, overlay: URL? = nil, stamp: Data? = nil, gallery: URL? = nil,
                 refusal: String? = nil) {
@@ -65,6 +70,51 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
 
     /// Whether pages load from a server or an overlay (an empty override serves the bundle).
     public var isActive: Bool { server != nil || overlay != nil }
+
+    /// Where pages load their files from: the dev server's root and the overlay install, when it is
+    /// not refused. Only a change of this reloads pages: a new server token, the gallery, or a refused
+    /// overlay's install (a new stamp, or another refusal) leaves every page where it loads from.
+    public nonisolated struct Source: Sendable, Equatable {
+        public var server: URL?
+        public var overlay: URL?
+        public var stamp: Data?
+    }
+
+    /// What pages are served from now (``Source``).
+    public var source: Source {
+        refusal == nil ? Source(server: server?.root, overlay: overlay, stamp: stamp) : Source(server: server?.root)
+    }
+
+    /// What changed from `before` to `after`, in one line for the log: the dev server (on, off, another
+    /// one, a new token), the overlay (on, off, another install, refused or served) and the gallery.
+    /// "nothing" when they are the same.
+    public static func describeChange(from before: WebDevOverride, to after: WebDevOverride) -> String {
+        var parts: [String] = []
+        let server = { (value: WebDevOverride) in value.server?.root.absoluteString ?? "off" }
+        if before.server?.root != after.server?.root {
+            parts.append("server \(server(before)) -> \(server(after))")
+        } else if before.server != after.server {
+            parts.append("server \(server(after)) new token")
+        }
+        if overlayChanged(from: before, to: after) {
+            let overlay = { (value: WebDevOverride) -> String in
+                guard let path = value.overlay?.path else { return "off" }
+                return value.refusal.map { "\(path) (refused: \($0))" } ?? path
+            }
+            let sameFolder = before.overlay == after.overlay
+            parts.append(sameFolder && before.refusal == after.refusal
+                ? "overlay \(overlay(after)) new install" : "overlay \(overlay(before)) -> \(overlay(after))")
+        }
+        if before.gallery != after.gallery {
+            parts.append("gallery \(before.gallery?.absoluteString ?? "off") -> \(after.gallery?.absoluteString ?? "off")")
+        }
+        return parts.isEmpty ? "nothing" : parts.joined(separator: "; ")
+    }
+
+    /// Whether the overlay itself changed: its folder, its install (stamp) or its refusal.
+    public static func overlayChanged(from before: WebDevOverride, to after: WebDevOverride) -> Bool {
+        before.overlay != after.overlay || before.stamp != after.stamp || before.refusal != after.refusal
+    }
 
     /// The file's name, next to `cmux-next.json`.
     public static let fileName = "web-dev.json"
@@ -126,14 +176,13 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
         }
     }
 
+    // Lock carve-out: the scheme handlers read the override synchronously off the main actor while
+    // the watcher writes it on the main actor; each access is one short copy, never a wait.
     private static let state = Mutex(Held())
 
     /// Whether cmux Live (`updates.liveWebReload`) lets `web-dev.json` apply, and this run does not
     /// ignore it (``ignoreThisRun()``).
     public static var isAllowed: Bool { state.withLock { $0.allowed && !$0.ignoredThisRun } }
-
-    /// Whether this run ignores every layer (`--no-customizations`, ``ignoreThisRun()``).
-    public static var isIgnoredThisRun: Bool { state.withLock { $0.ignoredThisRun } }
 
     /// The override in force: what the watcher read from `web-dev.json`, or empty while cmux Live is
     /// off or this run ignores it. An install a page did not start from is refused.
@@ -163,19 +212,20 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
         let reason = "\(page) did not start: \(why)"
         guard state.withLock({ $0.fallBack(from: install, reason: reason) }) else { return false }
         Logger(subsystem: "com.cmuxterm.app.next", category: "web-dev").error("overlay fell back to the bundled pages: \(reason, privacy: .public)")
-        WebDevOverrideWatcher.reloadPages()
+        WebDevOverrideWatcher.reloadPages(why: "overlay fell back to the bundled pages")
         WebDevOverrideWatcher.shared.onFallBack?(reason)
         return true
     }
 
-    /// Applies `edit` and reloads every page when the override in force changed.
+    /// Applies `edit` and reloads every page when where pages load from changed (``source``).
     @MainActor private static func change(_ edit: (inout Held) -> Void) {
-        let reload = state.withLock { held in
+        let (before, after) = state.withLock { held in
             let before = held.inForce
             edit(&held)
-            return held.inForce != before
+            return (before, held.inForce)
         }
-        if reload { WebDevOverrideWatcher.reloadPages() }
+        guard before.source != after.source else { return }
+        WebDevOverrideWatcher.reloadPages(why: describeChange(from: before, to: after))
     }
 
     /// The live gallery's server for Gallery Stage: web-dev.json's `gallery`, else ``defaultGallery``.
@@ -196,7 +246,15 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
     /// The override `data` (the file's bytes) describes: nil fields for a missing or invalid
     /// value, an empty override for invalid JSON or `"enabled": false`. `server` and `gallery` must pass
     /// ``PageDevServer/loopbackURL(_:)``; `overlay` is an absolute path or one under `~`.
-    public static func parse(_ data: Data, home: URL) -> WebDevOverride {
+    ///
+    /// `sharedFor`: this app's bundle id when `data` is the shared `~/.config/cmux-next/web-dev.json`
+    /// every installed build (NIGHTLY, NEXT, release) reads (``isSharedFile(_:home:)``), nil for a file
+    /// of this build's own (a DEV build's or a `cmux app try` side copy's config folder). In the shared
+    /// file a `server` is followed only when its `apps` names this bundle id: any checkout's dev server
+    /// writes that file, and on a Mac many lanes share, every installed app loaded whichever lane wrote
+    /// it last (2026-12-10: a NIGHTLY served another checkout's Vite server). The overlay
+    /// (Customization Library, hand installs) is not keyed: it is ABI-checked and falls back on its own.
+    public static func parse(_ data: Data, home: URL, sharedFor bundleID: String? = nil) -> WebDevOverride {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (object["enabled"] as? Bool) ?? true
         else { return WebDevOverride() }
@@ -204,14 +262,32 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
         // A server without its token is ignored: any local process could hold a port a stale file
         // names (``PageDevServer/token``). `web-overlay.sh` writes one.
         if let server = object["server"] as? String, let root = PageDevServer.loopbackURL(server),
-           let token = (object["token"] as? String).flatMap(validToken) {
+           let token = (object["token"] as? String).flatMap(validToken),
+           serverIsFor(object["apps"], sharedFor: bundleID) {
             value.server = PageDevServer(root: root, token: token)
         }
         if let overlay = object["overlay"] as? String, let url = overlayURL(overlay, home: home) {
             value.overlay = url
         }
         if let gallery = object["gallery"] as? String { value.gallery = PageDevServer.loopbackURL(gallery) }
+        value.background = (object["trigger"] as? String) == "background"
         return value
+    }
+
+    /// Whether this app follows the file's `server`: always in a file of its own (`sharedFor` nil);
+    /// in the shared file only when `apps` (bundle ids, `web-overlay.sh` writes it) lists `sharedFor`.
+    /// A shared file with no `apps` (a writer from before the key) points no installed app anywhere.
+    static func serverIsFor(_ apps: Any?, sharedFor bundleID: String?) -> Bool {
+        guard let bundleID else { return true }
+        return (apps as? [String])?.contains(bundleID) ?? false
+    }
+
+    /// Whether `file` is the shared `web-dev.json` in `~/.config/cmux-next`, the folder every build
+    /// without its own state reads (``BuildStatePaths/configDirectory``).
+    public static func isSharedFile(_ file: URL, home: URL) -> Bool {
+        let shared = home.appending(path: ".config/cmux-next", directoryHint: .isDirectory)
+        return file.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+            == shared.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     /// `raw` as a dev server token: at least 32 characters of `[A-Za-z0-9_-]`, else nil.
@@ -231,9 +307,11 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
 
     /// Reads `file` and the overlay's manifest (blocking file reads: call it off the main actor).
     /// A missing file is an empty override. `appABI` is the native interface this app's pages need.
-    static func read(file: URL, home: URL, appABI: Int? = bundledABI()) -> WebDevOverride {
+    /// `bundleID` is this app's; it is asked only of the shared file (``parse(_:home:sharedFor:)``).
+    static func read(file: URL, home: URL, appABI: Int? = bundledABI(),
+                     bundleID: String? = Bundle.main.bundleIdentifier) -> WebDevOverride {
         guard let data = try? Data(contentsOf: file) else { return WebDevOverride() }
-        var value = parse(data, home: home)
+        var value = parse(data, home: home, sharedFor: isSharedFile(file, home: home) ? (bundleID ?? "") : nil)
         if let overlay = value.overlay {
             value.stamp = try? Data(contentsOf: overlay.appending(path: manifestName))
             value.refusal = value.stamp.flatMap { abiRefusal(manifest: $0, appABI: appABI) }
@@ -247,7 +325,7 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
         guard let pages = WebBundleOverlay.bundledPages,
               let data = try? Data(blockingContentsOf: pages.appending(path: "web-abi.json"))
         else { return nil }
-        return (try? JSONDecoder().decode(File.self, from: data))?.abi
+        return (try? JSONCoders.decode(File.self, from: data))?.abi
     }
 
     /// Why an overlay with `manifest` is refused by an app whose pages need `appABI`: a manifest that
@@ -255,7 +333,7 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
     /// nothing, so both are served as before.
     static func abiRefusal(manifest: Data, appABI: Int?) -> String? {
         nonisolated struct Manifest: Decodable { var abi: Int?; var commit: String? }
-        guard let appABI, let read = try? JSONDecoder().decode(Manifest.self, from: manifest),
+        guard let appABI, let read = try? JSONCoders.decode(Manifest.self, from: manifest),
               let abi = read.abi, abi != appABI
         else { return nil }
         return "the overlay (\(read.commit ?? "unknown commit")) needs web ABI \(abi); this app has \(appABI)"

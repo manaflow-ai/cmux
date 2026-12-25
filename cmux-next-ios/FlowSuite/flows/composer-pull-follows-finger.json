@@ -1,0 +1,23 @@
+{
+  "id": "composer-pull-follows-finger",
+  "title": "Pulling a composer bar down takes the keyboard with the finger, frame by frame, in Chief, the agent chat and the terminal: the bar and the newest message stay on the keyboard through a slow drag, a let-go partway and a flick, with no jump and no display frame skipped, and the next show docks at the same gap",
+  "source": [
+    "regression:composer-pull-follows-finger"
+  ],
+  "kit": [],
+  "ui": [
+    "ComposerPullDownFramesUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileComposerPull.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+KeyboardDismiss.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TGList/TGChatController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+    "cmux-next-ios/UITests/ComposerPullDownFramesUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift"
+  ]
+}

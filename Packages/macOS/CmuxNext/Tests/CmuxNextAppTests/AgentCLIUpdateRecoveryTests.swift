@@ -9,7 +9,7 @@ import Testing
 
 /// The production registry path with a retained ledger shared by two UI instances.
 @MainActor struct AgentCLIUpdateRecoveryTests {
-    typealias JSONValue = CmuxNextSettings.JSONValue
+    typealias JSONValue = CmuxNextDaemon.JSONValue
 
     @MainActor final class Ledger {
         var rows: [String: AgentCLIStoredIntent] = [:]
@@ -72,8 +72,8 @@ import Testing
         }
     }
 
-    private func gesture(_ key: String = "original-intent", user: Bool = true) -> PageCallContext {
-        .init(page: "cmux.settings", opid: key, userGesture: user, gestureEvent: user ? 1 : nil)
+    private func gesture(_ key: String = "original-intent", user: Bool = true) -> AgentCLIUpdatePageContext {
+        .init(authorized: user, opid: key)
     }
 
     @Test func aLedgerFailurePreventsEveryOwnerStart() async throws {
@@ -137,7 +137,7 @@ import Testing
         do {
             _ = try await actions.resumeRetained(key: input.key, context: gesture(user: false), registry: registry)
             Issue.record("untrusted resume")
-        } catch let error as PageError { #expect(error.code == PageNativeOp.userOnlyCode) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.code == PageNativeOp.userOnlyCode) }
         #expect(h.owner.starts.isEmpty)
         _ = try await actions.resumeRetained(key: input.key, context: gesture("new-click"), registry: registry)
         #expect(h.owner.starts.count == 1)
@@ -292,7 +292,7 @@ import Testing
         do {
             _ = try await actions.runPage(dismiss, context: gesture(user: false), registry: registry)
             Issue.record("a script dismissed an intent")
-        } catch let error as PageError { #expect(error.code == PageNativeOp.userOnlyCode) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.code == PageNativeOp.userOnlyCode) }
         #expect(h.ledger.rows[foreign.key] != nil)
         _ = try await actions.runPage(dismiss, context: gesture("dismiss-orphan"), registry: registry)
         #expect(h.ledger.rows[foreign.key] == nil && actions.state.arrayValue?.isEmpty == true)
@@ -321,7 +321,7 @@ import Testing
         do {
             _ = try await actions.runSettings(id: nil, context: gesture("attach-fails"), registry: registry)
             Issue.record("a failed attach reported success")
-        } catch let error as PageError { #expect(error.message.contains("claude") && error.message.contains("codex")) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.message.contains("claude") && error.message.contains("codex")) }
         #expect(h.owner.starts.map { $0.0.rawValue } == ["claude", "codex"])
         let jobs = try #require(actions.state.arrayValue)
         #expect(jobs.map { $0["cli"] } == ["claude", "codex"] && jobs.allSatisfy { $0["state"] == "created" })
@@ -461,7 +461,7 @@ import Testing
         do {
             _ = try await batch.value
             Issue.record("a batch that lost its route reported success")
-        } catch let error as PageError { #expect(error.message.contains("claude") && error.message.contains("codex")) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.message.contains("claude") && error.message.contains("codex")) }
         #expect(h.owner.starts.map(\.0) == [.claude])
     }
 
@@ -477,7 +477,7 @@ import Testing
         do {
             _ = try await actions.runPage(dismiss, context: gesture(user: false), registry: registry)
             Issue.record("a script dismissed an intent")
-        } catch let error as PageError { #expect(error.code == PageNativeOp.userOnlyCode) }
+        } catch let error as AgentCLIUpdatePageError { #expect(error.code == PageNativeOp.userOnlyCode) }
         do { _ = try await actions.runPage(dismiss, context: gesture("dismiss-click"), registry: registry) } catch {}
         #expect(h.ledger.rows.isEmpty == (state != "pending"))
         #expect(actions.state.arrayValue?.isEmpty == (state != "pending"))

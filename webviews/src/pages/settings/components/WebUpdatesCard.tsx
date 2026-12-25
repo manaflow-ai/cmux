@@ -4,17 +4,16 @@
 // updates.web.check and updates.web.rollback. Which updates it takes is the schema row updates.web.
 import { useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import type { WebUpdatesState, WebUpdateVersion } from "../ops";
 import { locale, t } from "../strings";
 import { ActionRow } from "./ActionRow";
+import { intl } from "../../../ui/intl";
 
 type Run = "check" | "rollback";
 
 function when(seconds: number): string {
-  return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(
-    new Date(seconds * 1000),
-  );
+  return intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(seconds * 1000));
 }
 
 function versionText(version: WebUpdateVersion | null): string {
@@ -44,10 +43,9 @@ function rollBackText(state: WebUpdatesState): string {
 
 export function WebUpdatesCard() {
   const store = useStore();
-  const { host } = useSettingsState();
+  const state = useSettingsSelector((s) => s.host?.web_updates, deepEqual);
   const [running, setRunning] = useState<Run | null>(null);
   const [failed, setFailed] = useState<Run | null>(null);
-  const state = host?.web_updates;
   if (!state) return null;
   const busy = running !== null || state.phase === "checking" || state.phase === "downloading";
   const run = async (action: Run) => {

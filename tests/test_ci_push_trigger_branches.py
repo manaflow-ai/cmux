@@ -12,11 +12,18 @@ filter or a catch-all pattern fails here unless ARBITRARY_BRANCH_PUSH says why.
 
 from __future__ import annotations
 
+import functools
 import re
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +48,12 @@ ARBITRARY_BRANCH_PUSH = {
         "skips a push whose tree is already published, and any non-trunk head no open "
         "pull request has (scripts/ci/cmux_tui_superseded_push.py)"
     ),
+}
+
+# Lane pushes do not publish cmux-tui trees. The feat-cmux-next tree-request
+# workflow remains the explicit repair path when a consumer needs one.
+EXCLUDED_BRANCH_PUSH = {
+    "cmux-tui-artifacts.yml": ("lane/no-open-pr", "lane/open-pr"),
 }
 
 
@@ -88,10 +101,11 @@ def push_matches(push: dict, branch: str) -> bool:
     return matched
 
 
+@functools.lru_cache(maxsize=1)
 def push_triggers() -> dict[str, dict]:
     found = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         on = doc.get("on", doc.get(True))
         if isinstance(on, str):
             on = {on: None}
@@ -142,6 +156,18 @@ class PushTriggerBranchesTest(unittest.TestCase):
                     any(push_matches(triggers[name], b) for b in ARBITRARY_BRANCHES),
                     f"{name} no longer matches arbitrary branches; drop it from ARBITRARY_BRANCH_PUSH",
                 )
+
+    def test_excluded_branches_start_no_run(self) -> None:
+        triggers = push_triggers()
+        for name, branches in EXCLUDED_BRANCH_PUSH.items():
+            with self.subTest(workflow=name):
+                self.assertIn(name, triggers)
+                for branch in branches:
+                    with self.subTest(branch=branch):
+                        self.assertFalse(
+                            push_matches(triggers[name], branch),
+                            f"{name}: a push of excluded branch {branch} starts a run",
+                        )
 
 
 if __name__ == "__main__":

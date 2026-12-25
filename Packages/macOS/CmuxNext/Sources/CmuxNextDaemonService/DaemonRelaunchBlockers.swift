@@ -1,5 +1,6 @@
 import CoreGraphics
-import CmuxNextBridge
+public import CmuxNextCompat
+public import CmuxNextDaemon
 public import CmuxUpdater
 
 /// Computes the safe-to-relaunch snapshot for an app update beside ``DaemonService`` so the
@@ -10,7 +11,7 @@ public extension DaemonService {
     /// quiet window (`quietInput`, nil for ``UpdateRelaunchBlockers/quietInputPeriod``) protects a
     /// focused typing session.
     @MainActor
-    func currentRelaunchBlockers(quietInput: Duration? = nil) -> UpdateRelaunchBlockers {
+    func currentRelaunchBlockers(quietInput: Duration? = nil, tabActivity: @MainActor (TabModel) -> RelaunchTabActivity) -> UpdateRelaunchBlockers {
         let quietInput = quietInput ?? UpdateRelaunchBlockers.quietInputPeriod
         guard store.isLoaded,
               case .connected = store.connectionState,
@@ -25,18 +26,19 @@ public extension DaemonService {
         var busyAgents = Set<String>()
         var runningCommands = Set<String>()
         for tab in tabs {
-            for report in StatusMapping.shared.reports(tab) {
-                switch report.source {
-                case .agent where report.state.isWorking:
-                    busyAgents.insert(tab.id)
-                case .command, .run, .program, .terminalProgress:
-                    guard report.state.isLoading || report.state.isWorking else { continue }
-                    runningCommands.insert(tab.id)
-                default:
-                    break
-                }
-            }
+            let activity = tabActivity(tab)
+            if activity.busyAgent { busyAgents.insert(tab.id) }
+            if activity.runningCommand { runningCommands.insert(tab.id) }
         }
+        let quietSeconds = Double(quietInput.components.seconds) + Double(quietInput.components.attoseconds) / 1e18
+        let userInputActive = Self.secondsSinceInput() < quietSeconds
+        return UpdateRelaunchBlockers(busyAgentCount: busyAgents.count,
+                                      runningCommandCount: runningCommands.count,
+                                      userInputActive: userInputActive)
+    }
+
+    /// Seconds since the last keyboard, pointer or scroll input anywhere in this login session.
+    nonisolated static func secondsSinceInput() -> Double {
         let inputTimes = [
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown),
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved),
@@ -45,10 +47,6 @@ public extension DaemonService {
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .rightMouseDown),
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .otherMouseDown),
         ]
-        let quietSeconds = Double(quietInput.components.seconds) + Double(quietInput.components.attoseconds) / 1e18
-        let userInputActive = inputTimes.min() ?? .infinity < quietSeconds
-        return UpdateRelaunchBlockers(busyAgentCount: busyAgents.count,
-                                      runningCommandCount: runningCommands.count,
-                                      userInputActive: userInputActive)
+        return inputTimes.min() ?? .infinity
     }
 }

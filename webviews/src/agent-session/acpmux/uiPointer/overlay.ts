@@ -3,6 +3,8 @@
 // fixed host with no pointer events on the document's root, so the page under it neither reflows nor
 // loses a hover. The outline and the label move together; the first show of either is instant (no
 // fly-in from the corner), later moves follow the motion settings through the stylesheet.
+import { hasDeliveredInitialResize, observeElementResize } from "../../../ui/sharedResizeObserver";
+import { keyHintElement } from "../../../ui/keyHintModel";
 import { translate } from "../i18n";
 import { hintEdge, labelFacts, placeLabel, type Box, type LabelDensity, type LabelPlacement } from "./labelModel";
 
@@ -38,7 +40,7 @@ function buildHint(doc: Document): HTMLElement {
   const row = make(doc, "span", "cmux-ui-pointer-hint__keys");
   for (const [cap, action] of keys) {
     const key = make(doc, "span", "cmux-ui-pointer-hint__key");
-    key.append(make(doc, "kbd", "cmux-ui-pointer-kbd", cap), doc.createTextNode(translate(action)));
+    key.append(keyHintElement(doc, cap), doc.createTextNode(translate(action)));
     row.append(key);
   }
   hint.append(row);
@@ -138,16 +140,13 @@ export function createOverlay(doc: Document, options: OverlayOptions): UiPointer
       mutations.observe(element, { subtree: true, childList: true, characterData: true, attributes: true });
       watching.push(mutations);
     }
-    if (typeof view.ResizeObserver === "function") {
-      // Its first report is the size it has now, already drawn.
-      let first = true;
-      const resizes = new view.ResizeObserver(() => {
-        if (first) first = false;
-        else changed();
-      });
-      resizes.observe(element);
-      watching.push(resizes);
-    }
+    // Its first report is the size it has now, already drawn.
+    let first = !hasDeliveredInitialResize(element);
+    const stopResize = observeElementResize(element, () => {
+      if (first) first = false;
+      else changed();
+    });
+    watching.push({ disconnect: stopResize });
   };
 
   const viewport = () => ({ width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight });

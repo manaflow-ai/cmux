@@ -230,9 +230,25 @@ pub(super) fn run_remote_sidecar(args: &[String]) -> anyhow::Result<()> {
     )?;
     let mut mux_disappeared = false;
     let mut monitor_error = None;
+    let shutdown_fd = {
+        let fd = crate::SIGNAL_WAKE_READER.load(std::sync::atomic::Ordering::Acquire);
+        (fd >= 0).then_some(fd)
+    };
+    let mut waiter = mux_monitor::MuxMonitorWaiter::new(
+        &mux_monitor,
+        &mux_socket,
+        runtime.finished_wake_fd(),
+        shutdown_fd,
+    );
     while !crate::shutdown_requested() && !runtime.is_finished() {
         match mux_monitor_disconnected(&mut mux_monitor, &mux_socket) {
-            Ok(false) => {}
+            Ok(false) => {
+                if let Err(error) = waiter.wait(None) {
+                    mux_disappeared = true;
+                    monitor_error = Some(error.into());
+                    break;
+                }
+            }
             Ok(true) => {
                 mux_disappeared = true;
                 break;
@@ -541,7 +557,7 @@ pub(super) fn open_mux_monitor(path: &Path) -> anyhow::Result<UnixStream> {
     let stream = connect_same_user_socket(path).with_context(|| {
         format!("cannot attach remote sidecar to mux socket {}", path.display())
     })?;
-    stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+    stream.set_nonblocking(true)?;
     Ok(stream)
 }
 
@@ -558,30 +574,34 @@ pub(super) fn mux_monitor_disconnected(
         Err(error) => return Err(error.into()),
     }
 
-    let mut byte = [0_u8; 1];
-    match stream.read(&mut byte) {
-        Ok(0) => Ok(true),
-        Ok(_) => Ok(false),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-            ) =>
-        {
-            Ok(false)
+    let mut buf = [0_u8; 64];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => return Ok(true),
+            Ok(_) => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Ok(false);
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::NotConnected
+                ) =>
+            {
+                return Ok(true);
+            }
+            Err(error) => return Err(error.into()),
         }
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::ConnectionAborted
-                    | io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::NotConnected
-            ) =>
-        {
-            Ok(true)
-        }
-        Err(error) => Err(error.into()),
     }
 }
 

@@ -182,7 +182,7 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
       // A tight item (no paragraphs of its own) keeps its nested list on the next line.
       const body = blocks(child, depth + 1).join(child.querySelector(":scope > p") ? "\n\n" : "\n");
       const indent = " ".repeat(marker.length);
-      items.push(marker + body.replace(/\n/g, `\n${indent}`).replace(new RegExp(`\n${indent}(?=\n)`, "g"), "\n"));
+      items.push(marker + body.replace(/\n/g, `\n${indent}`).replace(blankIndentRegex(marker.length), "\n"));
     }
     return items.join("\n");
   };
@@ -248,4 +248,22 @@ function copyEvent(entry: Record<string, string>): boolean {
 /// Copies a message as Claude and ChatGPT do: its Markdown as the plain text, its HTML beside it.
 export function copyMarkdownResult(markdown: string): Promise<boolean> {
   return copyEntry({ "text/plain": markdown, "text/html": markdownHtml(markdown) });
+}
+
+const BLANK_INDENT_CACHE_LIMIT = 64;
+const blankIndentCache = new Map<number, RegExp>();
+function blankIndentRegex(length: number): RegExp {
+  const existing = blankIndentCache.get(length);
+  if (existing !== undefined) {
+    blankIndentCache.delete(length);
+    blankIndentCache.set(length, existing);
+    return existing;
+  }
+  const re = new RegExp(`\\n${" ".repeat(length)}(?=\\n)`, "g");
+  if (blankIndentCache.size >= BLANK_INDENT_CACHE_LIMIT) {
+    const oldest = blankIndentCache.keys().next().value;
+    if (oldest !== undefined) blankIndentCache.delete(oldest);
+  }
+  blankIndentCache.set(length, re);
+  return re;
 }

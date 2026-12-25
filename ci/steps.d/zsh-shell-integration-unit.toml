@@ -1,0 +1,30 @@
+# cmux-next-tooling-tests-batch.yml (tooling-tests) zsh shell integration unit suites:
+# runs cli-path-folder-access.test.sh and test_issue_4148_remote_p10k_keyboard_reset.py
+# directly in the step-table linux job and land gates.
+[step.zsh-shell-integration-unit]
+job = "linux"
+# reads_diff = false: pure-tree shell/Python tests over Resources/cmux-cli-path/zsh and Resources/shell-integration; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "Zsh CLI-path and shell-integration unit tests"
+about = "run cli-path-folder-access.test.sh and test_issue_4148_remote_p10k_keyboard_reset.py from cmux-next-tooling-tests-batch.yml"
+needs = []
+inputs = [
+  "ci/steps.d/zsh-shell-integration-unit.toml",
+  "Resources/cmux-cli-path/zsh/**",
+  "Resources/shell-integration/cmux-zsh-integration.zsh",
+  "scripts/cmux-next/tests/cli-path-folder-access.test.sh",
+  "tests/test_issue_4148_remote_p10k_keyboard_reset.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+bash scripts/cmux-next/tests/cli-path-folder-access.test.sh
+python3 tests/test_issue_4148_remote_p10k_keyboard_reset.py
+'''

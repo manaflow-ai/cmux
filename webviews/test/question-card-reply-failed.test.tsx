@@ -9,14 +9,16 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { AcpmuxRpcError } from "../src/agent-session/acpmux/handoff/protocol";
-import { NativeError } from "../src/agent-session/acpmux/nativeError";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { RequestBudget } from "../src/agent-session/acpmux/requestBudget";
 import type { AgentQuestion } from "../src/agent-session/acpmux/question/model";
-import { QuestionCard } from "../src/agent-session/acpmux/question/QuestionCard";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { AcpmuxRpcError } = await importWithDom(() => import("../src/agent-session/acpmux/handoff/protocol"));
+const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
+const { RequestBudget } = await importWithDom(() => import("../src/agent-session/acpmux/requestBudget"));
+const { QuestionCard } = await importWithDom(() => import("../src/agent-session/acpmux/question/QuestionCard"));
+const { directClientStub } = await importWithDom(() => import("./support/directClientStub"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -212,11 +214,11 @@ async function nativeReturnCard() {
     field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
     field.focus();
   });
-  const client = Object.assign(Object.create(AcpmuxDirectClient.prototype), {
+  const client = directClientStub<NativeReplyClient>({
     pending: new Map(),
     budget: new RequestBudget(),
     wire: { received: () => undefined },
-  }) as NativeReplyClient;
+  });
   nativeClients.push(client);
   const card = container.querySelector<HTMLElement>(".acpmux-question")!;
   const announce = async (id: string, sessionId = question.source.session) => {
@@ -318,4 +320,96 @@ test("a late native Return failure cannot overwrite a newer request's state", as
   await answer("question-key-new-connection");
   expect(container.querySelector("[role=alert]")).toBeNull();
   expect(container.querySelector<HTMLButtonElement>(".acpmux-question-submit")?.disabled).toBe(true);
+});
+
+test("switching to a new question clears a prior refusal alert and ignores late rejections from the old ask", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  let rejectFirst!: (reason: unknown) => void;
+  const makeAsk = (id: string, prompt: string, previewText: string): AgentQuestion => ({
+    id,
+    source: {
+      harness: "claude",
+      session: "sess_claude_1",
+      permission: id,
+      agentName: "Claude Code",
+      answerOption: "allow_once",
+      rejectOption: "reject_once",
+    },
+    items: [
+      {
+        id: "q0",
+        prompt,
+        multiSelect: false,
+        allowsOther: false,
+        options: [
+          { id: "a", label: "Option A", preview: { text: `${previewText} A`, format: "monospace" } },
+          { id: "b", label: "Option B", preview: { text: `${previewText} B`, format: "monospace" } },
+        ],
+      },
+    ],
+    state: { kind: "pending" },
+  });
+  const firstAsk = makeAsk("ask-1", "First question?", "Preview 1");
+  const secondAsk = makeAsk("ask-2", "Second question?", "Preview 2");
+
+  await act(async () =>
+    root!.render(
+      <QuestionCard
+        question={firstAsk}
+        onReply={() =>
+          new Promise<void>((_, reject) => {
+            rejectFirst = reject;
+          })
+        }
+      />,
+    ),
+  );
+  // Hover row 1 of first ask (item id "q0") and submit an in-flight reply that will reject late.
+  const firstRows = container.querySelectorAll<HTMLButtonElement>(".acpmux-question-row");
+  await act(async () => {
+    firstRows[1]!.dispatchEvent(new dom!.window.MouseEvent("mouseover", { bubbles: true }));
+  });
+  expect(container.querySelector(".acpmux-question-preview")?.textContent).toContain("Preview 1 B");
+  await act(async () => firstRows[0]!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(".acpmux-question-submit")!.click());
+
+  // Switch to second ask (same item id "q0") before the first ask rejects.
+  let rejectSecond!: (reason: unknown) => void;
+  await act(async () =>
+    root!.render(
+      <QuestionCard
+        question={secondAsk}
+        onReply={() =>
+          new Promise<void>((_, reject) => {
+            rejectSecond = reject;
+          })
+        }
+      />,
+    ),
+  );
+  // Stale hover from first ask must not leak onto second ask preview.
+  expect(container.querySelector(".acpmux-question-preview")?.textContent).toContain("Preview 2 A");
+  expect(container.querySelector("[role=alert]")).toBeNull();
+
+  // Late rejection from ask-1 must not show an alert on ask-2.
+  await act(async () => {
+    rejectFirst(new NativeError({ code: "transport.intent_invalid" }));
+    await Promise.resolve();
+  });
+  expect(container.querySelector("[role=alert]")).toBeNull();
+
+  // Now fail ask-2, then switch to ask-3: ask-2 refusal alert must not persist onto ask-3.
+  const secondRows = container.querySelectorAll<HTMLButtonElement>(".acpmux-question-row");
+  await act(async () => secondRows[0]!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(".acpmux-question-submit")!.click());
+  await act(async () => {
+    rejectSecond(new NativeError({ code: "transport.intent_invalid" }));
+    await Promise.resolve();
+  });
+  expect(container.querySelector("[role=alert]")?.textContent?.trim()).toContain(translate("question.replyFailed"));
+
+  const thirdAsk = makeAsk("ask-3", "Third question?", "Preview 3");
+  await act(async () => root!.render(<QuestionCard question={thirdAsk} onReply={() => {}} />));
+  expect(container.querySelector("[role=alert]")).toBeNull();
 });

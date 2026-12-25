@@ -21,6 +21,7 @@ import { useTranscriptDisclosure } from "../conversation/transcriptDisclosureMod
 import { useT } from "../i18n";
 import { useAnchoredCollapse } from "../conversation/useAnchoredCollapse";
 import { AgentTag } from "../conversation/AgentTag";
+import "../conversation/cardFit.css";
 import "./DisclosureRow.css";
 import { openSessionAttributes } from "../conversation/menuParts";
 
@@ -108,7 +109,13 @@ export function DisclosureRow({
   );
   // Search opens directly: anchoring here would fight Find's scroll to the selected match.
   useFindReveal(findItems, () => setOpen(true));
-  const collapse = useAnchoredCollapse({ open: held ? open : stored, onOpenChange: setOpen, animates, fadeIn });
+  const collapse = useAnchoredCollapse({
+    open: held ? open : stored,
+    onOpenChange: setOpen,
+    animates,
+    fadeIn,
+  });
+  const { headerRef } = collapse;
   const bodyId = useId();
   const t = useT();
   const content = (
@@ -131,21 +138,24 @@ export function DisclosureRow({
         <span className="cv-disclosure__label">{label}</span>
       )}
       {meta && <span className="cv-disclosure__meta">{meta}</span>}
-      {status && (chevron || !onOpen) && <span className="cv-disclosure__status">{status}</span>}
+      {status && (chevron || !onOpen) && <span className="cv-disclosure__status">{statusText(status)}</span>}
     </>
   );
+  // A row with actions measures its own width (conversation/cardFit.css): they wrap under the line
+  // when it is narrow and shrink to icons when it is narrower, never over the label.
+  const fit = actions !== undefined && actions !== null && actions !== false;
   const arrow = chevron && <ChevronRight size={14} className={`cv-rotor${collapse.open ? " is-open" : ""}`} />;
   return (
     <div
-      className={className ? `cv-disclosure ${className}` : "cv-disclosure"}
+      className={`cv-disclosure${fit ? " cv-fit" : ""}${className ? ` ${className}` : ""}`}
       data-open={collapse.open || undefined}
       {...attributes}
     >
       {/* The line summarizes indexed content in the panel; it adds no Find occurrences. */}
       <TranscriptActivityRowShell
-        className={`cv-disclosure__line${lineClassName ? ` ${lineClassName}` : ""}`}
+        className={`cv-disclosure__line${fit ? " cv-fit-row" : ""}${lineClassName ? ` ${lineClassName}` : ""}`}
         attributes={{ "data-find-skip": "", [HEADER_TOGGLE_ATTRIBUTE]: "" }}
-        headerRef={onOpen ? collapse.headerRef : undefined}
+        headerRef={onOpen ? headerRef : undefined}
         onClick={headerToggleClick(collapse.toggle)}
       >
         {leading}
@@ -161,12 +171,16 @@ export function DisclosureRow({
               aria-label={toggleLabel ?? (chevron ? t("message.details") : undefined)}
               onClick={collapse.toggle}
             >
-              {chevron ? arrow : <span className="cv-disclosure__status">{status ?? t("message.details")}</span>}
+              {chevron ? (
+                arrow
+              ) : (
+                <span className="cv-disclosure__status">{statusText(status ?? t("message.details"))}</span>
+              )}
             </button>
           </>
         ) : (
           <button
-            ref={collapse.headerRef}
+            ref={headerRef}
             type="button"
             className="cv-disclosure__toggle"
             aria-expanded={collapse.open}
@@ -178,7 +192,7 @@ export function DisclosureRow({
             {arrow}
           </button>
         )}
-        {actions}
+        {fit && <span className="cv-disclosure__actions cv-fit-actions">{actions}</span>}
       </TranscriptActivityRowShell>
       {below !== undefined && below !== null && below !== "" && (
         // The toggle's label reads these words for a screen reader; this is the pointer's target.
@@ -199,4 +213,10 @@ export function DisclosureRow({
       )}
     </div>
   );
+}
+
+/// A plain-text status in its own box: the status is inline-flex (for a leading glyph), and a flex
+/// container's bare text clips mid-letter instead of ending in an ellipsis on a narrow pane.
+function statusText(status: ReactNode): ReactNode {
+  return typeof status === "string" ? <span className="cv-disclosure__status-text">{status}</span> : status;
 }

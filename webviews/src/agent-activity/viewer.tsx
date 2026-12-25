@@ -7,8 +7,21 @@
 // whose full size is still on its way shows its thumbnail in the same place, so the stage is never
 // blank. Dragging across the frame or the filmstrip scrubs through the frames, and Full Screen (F)
 // fills the page with the viewer until Escape or the button again.
-import { createContext, use, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { hasIntersectionObserver, observeElementIntersection } from "../ui/sharedIntersectionObserver";
+import {
+  createContext,
+  memo,
+  use,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import { Dialog } from "../ui/Dialog";
+import { watchPress } from "../ui/pressRelease";
 import { keyedIconProps } from "../ui/DialogButton";
 import {
   displayFrame,
@@ -24,6 +37,7 @@ import {
   type ActivitySession,
   type ActivityState,
 } from "./model";
+import { intl } from "../ui/intl";
 
 /** Reads one frame from the host as an image URL (`cmux.agentActivity.frame`). */
 export type FrameLoader = (frame: ActivityFrame, size: ActivityFrameSize, session: string) => Promise<string>;
@@ -51,21 +65,19 @@ function ownsArrows(target: EventTarget | null): boolean {
   );
 }
 
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
-export const frameTime = (event: ActivityEvent) => timeFormat.format(new Date(event.time));
+const timeFormat = intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+export const frameTime = (event: ActivityEvent) => timeFormat.format(event.time);
 
 /** Whether `element` is in view of its scroller (always, where IntersectionObserver is missing). */
 function useInView(): [(element: Element | null) => void, boolean] {
   const [element, setElement] = useState<Element | null>(null);
   const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
   useEffect(() => {
-    if (!element || typeof IntersectionObserver === "undefined") return;
+    if (!element || !hasIntersectionObserver(element)) return;
     // A margin past each edge, so a thumbnail is there by the time a scroll shows it.
-    const observer = new IntersectionObserver((entries) => setInView(entries.some((entry) => entry.isIntersecting)), {
+    return observeElementIntersection(element, (entry) => setInView(entry.isIntersecting), {
       rootMargin: "200px",
     });
-    observer.observe(element);
-    return () => observer.disconnect();
   }, [element]);
   return [setElement, inView];
 }
@@ -123,6 +135,8 @@ function useFrameImage(frame: ActivityFrame | undefined, size: ActivityFrameSize
   return image?.key === key ? image?.src : undefined;
 }
 
+const EMPTY_IDS = new Set<string>();
+
 /** The full frames of the window around `index` (frameWindow), by `session|blob`: each asked for once
  * while it is wanted (a quick run of steps does not ask again for a frame on its way), and dropped
  * when the viewer moves away from it. */
@@ -131,9 +145,14 @@ function useFrameWindow(frames: readonly ActivityEvent[], index: number, session
   const [images, setImages] = useState<Map<string, string>>(() => new Map());
   const wanted = frameWindow(frames, index).map((frame) => ({ frame, id: `${session}|${frame.blob}` }));
   const key = wanted.map((entry) => entry.id).join("\n");
-  const wantedIDs = useRef<Set<string>>(new Set());
+  const wantedIDs = useRef<Set<string>>(EMPTY_IDS);
   const pending = useRef<Set<string>>(new Set());
   useEffect(() => {
+    if (wanted.length === 0) {
+      wantedIDs.current = EMPTY_IDS;
+      setImages((current) => (current.size === 0 ? current : new Map()));
+      return;
+    }
     const ids = new Set(wanted.map((entry) => entry.id));
     wantedIDs.current = ids;
     setImages((current) => {
@@ -177,22 +196,29 @@ function FullGlyph({ exit }: { exit?: boolean }) {
  * step of the stage's width over the frame count (at least 12 px, at most 80 px). */
 function useDragScrub(count: number, index: number, goTo: (index: number) => void) {
   const drag = useRef<{ x: number; from: number; perFrame: number } | undefined>(undefined);
-  const end = () => {
-    drag.current = undefined;
-  };
+  // The scrub ends on its pointerup or pointercancel, and also where the page never hears one: the
+  // window's blur, or a move with no button down (pressRelease.ts).
+  const stopPress = useRef<() => void>(undefined);
+  useEffect(() => () => stopPress.current?.(), []);
   return {
     onPointerDown(event: PointerEvent<HTMLElement>) {
       if (event.button !== 0 || count < 2) return;
       const width = event.currentTarget.clientWidth || 0;
       drag.current = { x: event.clientX, from: index, perFrame: Math.min(Math.max(width / count, 12), 80) };
       event.currentTarget.setPointerCapture?.(event.pointerId);
+      stopPress.current?.();
+      stopPress.current = watchPress(event.currentTarget.ownerDocument, {
+        pointerId: event.pointerId,
+        end: () => {
+          stopPress.current = undefined;
+          drag.current = undefined;
+        },
+      });
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {
       const start = drag.current;
       if (start) goTo(start.from + Math.round((event.clientX - start.x) / start.perFrame));
     },
-    onPointerUp: end,
-    onPointerCancel: end,
   };
 }
 
@@ -205,7 +231,7 @@ function CloseGlyph() {
 }
 
 /** A frame's thumbnail, loaded while it is in view. The caller supplies the button around it. */
-export function FrameThumb({ event, session }: { event: ActivityEvent; session: string }) {
+export const FrameThumb = memo(function FrameThumb({ event, session }: { event: ActivityEvent; session: string }) {
   const frame = displayFrame(event);
   const [ref, inView] = useInView();
   const src = useFrameImage(frame, "thumb", session, inView);
@@ -215,9 +241,44 @@ export function FrameThumb({ event, session }: { event: ActivityEvent; session: 
       {src ? <img src={src} alt="" draggable={false} /> : null}
     </span>
   );
-}
+});
 
-function Filmstrip({
+const FilmstripItem = memo(function FilmstripItem({
+  event,
+  at,
+  current,
+  currentRef,
+  session,
+  strings,
+  onPick,
+}: {
+  event: ActivityEvent;
+  at: number;
+  current: boolean;
+  currentRef: RefObject<HTMLButtonElement | null> | undefined;
+  session: string;
+  strings: ActivityState["strings"];
+  onPick(index: number): void;
+}) {
+  const label = stepLabel(event, strings);
+  const time = frameTime(event);
+  return (
+    <button
+      type="button"
+      data-at={at}
+      ref={currentRef}
+      className={`film ${event.ok ? "" : "bad"}`}
+      aria-current={current || undefined}
+      aria-label={`${label}, ${time}`}
+      title={`${label} · ${time}`}
+      onClick={() => onPick(at)}
+    >
+      <FrameThumb event={event} session={session} />
+    </button>
+  );
+});
+
+const Filmstrip = memo(function Filmstrip({
   frames,
   index,
   session,
@@ -243,23 +304,20 @@ function Filmstrip({
   return (
     <div className="filmstrip" onPointerMove={scrub}>
       {frames.map((event, at) => (
-        <button
+        <FilmstripItem
           key={event.seq}
-          type="button"
-          data-at={at}
-          ref={at === index ? current : undefined}
-          className={`film ${event.ok ? "" : "bad"}`}
-          aria-current={at === index || undefined}
-          aria-label={`${stepLabel(event, strings)}, ${frameTime(event)}`}
-          title={`${stepLabel(event, strings)} · ${frameTime(event)}`}
-          onClick={() => onPick(at)}
-        >
-          <FrameThumb event={event} session={session} />
-        </button>
+          event={event}
+          at={at}
+          current={at === index}
+          currentRef={at === index ? current : undefined}
+          session={session}
+          strings={strings}
+          onPick={onPick}
+        />
       ))}
     </div>
   );
-}
+});
 
 /** The viewer over the selected session: the frame, its bar, and the filmstrip. */
 export function FrameViewer({
@@ -274,23 +332,54 @@ export function FrameViewer({
   /** Shown over the page: a Close button in the bar (the dialog owns the keys). */
   onClose?: () => void;
 }) {
-  const strings = state.strings;
   const frames = frameEvents(selectedEvents(state));
   const index = frameIndex(state);
+  return (
+    <FrameViewerInner
+      frames={frames}
+      index={index}
+      full={state.fullFrame === true}
+      session={session}
+      strings={state.strings}
+      dispatch={dispatch}
+      onClose={onClose}
+    />
+  );
+}
+
+const FrameViewerInner = memo(function FrameViewerInner({
+  frames,
+  index,
+  full,
+  session,
+  strings,
+  dispatch,
+  onClose,
+}: {
+  frames: readonly ActivityEvent[];
+  index: number;
+  full: boolean;
+  session: ActivitySession;
+  strings: ActivityState["strings"];
+  dispatch: (action: any) => void;
+  onClose?: () => void;
+}) {
   const event = frames[index];
   const frame = event && displayFrame(event);
   const images = useFrameWindow(frames, index, session.id);
   const src = frame && images.get(`${session.id}|${frame.blob}`);
   // The thumbnail stands in only while the full frame is on its way.
   const thumb = useFrameImage(frame, "thumb", session.id, !src);
-  const full = state.fullFrame === true;
   const setFull = (on: boolean) => {
     if (event || !on) dispatch({ type: "full", on });
   };
-  const goTo = (target: number) => {
-    const next = frames[Math.min(Math.max(target, 0), frames.length - 1)];
-    if (next && next.seq !== event?.seq) dispatch({ type: "scrub", seq: next.seq });
-  };
+  const navRef = useRef({ frames, eventSeq: event?.seq, dispatch });
+  navRef.current = { frames, eventSeq: event?.seq, dispatch };
+  const goTo = useCallback((target: number) => {
+    const { frames: currentFrames, eventSeq, dispatch: send } = navRef.current;
+    const next = currentFrames[Math.min(Math.max(target, 0), currentFrames.length - 1)];
+    if (next && next.seq !== eventSeq) send({ type: "scrub", seq: next.seq });
+  }, []);
   const step = (delta: number) => goTo(index + delta);
   // With no frame there is nothing to fill the page with, so F stays a plain key (unless it is on).
   useFrameKeys(step, full, event || full ? setFull : undefined);
@@ -384,7 +473,7 @@ export function FrameViewer({
       )}
     </div>
   );
-}
+});
 
 /** The viewer over the timeline or grid: a frame clicked there opens here; Escape or Close ends it. */
 export function FrameDialog({
@@ -396,6 +485,7 @@ export function FrameDialog({
   dispatch: (action: any) => void;
   session: ActivitySession;
 }) {
+  const close = useCallback(() => dispatch({ type: "close" }), [dispatch]);
   return (
     <Dialog
       open
@@ -411,7 +501,7 @@ export function FrameDialog({
         <strong>{session.agentName}</strong>
         <span>{session.label}</span>
       </header>
-      <FrameViewer state={state} dispatch={dispatch} session={session} onClose={() => dispatch({ type: "close" })} />
+      <FrameViewer state={state} dispatch={dispatch} session={session} onClose={close} />
     </Dialog>
   );
 }

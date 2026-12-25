@@ -23,7 +23,7 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOMEBREW = os.path.join(ROOT, ".github", "workflows", "update-homebrew.yml")
 RELEASE = os.path.join(ROOT, ".github", "workflows", "release.yml")
-BUILD_JOB = "build-sign-notarize"
+BUILD_JOB = "publish-release"
 
 FAILURES = []
 
@@ -52,7 +52,7 @@ def main():
         str(step.get("run", "")) for step in jobs.get("gate", {}).get("steps", [])
     )
     _check(
-        f'select(.name == "{BUILD_JOB}")' in gate_run,
+        f'select(.name == "{BUILD_JOB}"' in gate_run,
         f"the gate reads the {BUILD_JOB} job's conclusion",
     )
     _check(

@@ -1,10 +1,12 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { experimentArm } from "../../experiments/experiment";
 import { Tooltip } from "../../ui/Tooltip";
 import { Clock as ClockText } from "../../ui/Typography";
 import type { TaskGoal } from "./goal";
 import { usePaneLanguage, useT } from "./i18n";
-import { ChevronDown, Close, PauseCircle, Pencil, PlayTriangle } from "./conversation/icons";
+import { Close, PauseCircle, Pencil, PlayTriangle } from "./conversation/icons";
+import { HatChevron } from "./subagents/HatChevron";
 import { formatDuration } from "./conversation/turns";
 import { goalHatPlace } from "./goalHat.experiment";
 import { cssTimeMs } from "./conversation/fold";
@@ -86,8 +88,10 @@ function GoalStrip({
   const canControl = provider === "codex";
   const live = goal.status === "running" || goal.status === "active";
   const done = goal.status === "done" || goal.status === "complete";
+  // A live goal is just "Goal": its mark says it runs; only met, paused and stalled are worded
+  // (Leo, 2026-11-23: ""running" doesn't need text. it can usually just be.").
   const status = live
-    ? t("goal.headRunning")
+    ? t("goal.label")
     : done
       ? t("goal.headMet")
       : goal.status === "paused"
@@ -195,10 +199,8 @@ function GoalStrip({
     if (!node) return;
     const measure = () => setCut(clamped && !shown && node.scrollWidth > node.clientWidth + 0.5);
     measure();
-    if (!clamped || shown || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!clamped || shown) return;
+    return observeElementResize(node, measure);
   }, [goal.objective, clamped, shown]);
   const toggle = () => {
     if (editing) return;
@@ -364,7 +366,7 @@ function GoalStrip({
         </span>
         <GoalTime goal={goal} live={live} />
         <span className="acpmux-goal-chevron" aria-hidden="true">
-          <ChevronDown size={14} />
+          <HatChevron />
         </span>
       </span>
       {error && (

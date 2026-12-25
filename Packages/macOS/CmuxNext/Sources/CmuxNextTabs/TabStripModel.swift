@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 public import Foundation
 public import Observation
 import CmuxNextDesign
@@ -18,7 +18,7 @@ public enum TabStripStyle: Hashable, Sendable {
 public final class TabStripModel {
     /// Identifies this strip in cross-strip drags.
     public let stripID: UUID
-    public var tabs: [TabItem] { didSet { followTabs() } }
+    public var tabs: [TabItem] { didSet { followTabs(); syncSelectedPresence() } }
     /// The strip holds one tab: a pane whose chat shares its row shows that row as no band over the chat,
     /// the transcript running up under the tab and tools (Leo, 2026-11-03: "isn't it kinda arbitrary anyway
     /// if you literally only have one tab there?"). Two or more tabs keep the row as before.
@@ -29,7 +29,10 @@ public final class TabStripModel {
     /// in the tab row (#33132; `PaneTabRowSharing.tabRowTakesLoneTab`). Off by default (Leo 2026-11-03: "leave it as an optional toggle").
     public var hidesLoneTab: Bool { DesignSettings.shared.hideLoneChatTab && tabs.count == 1 && groups.isEmpty }
     /// The active tab. One outside `multiSelection` ends that selection.
-    public var selectedID: TabID? { didSet { if selectedID != oldValue { followActive() } } }
+    public var selectedID: TabID? { didSet { if selectedID != oldValue { followActive(); syncSelectedPresence() } } }
+    /// The selected tab's agent presence, kept in sync with `tabs` and `selectedID` so observers
+    /// wake only when the selected tab's presence changes (never on unrelated tab updates).
+    public private(set) var selectedPresence: TabPresence?
     /// Cmd- and Shift-click's selection (`TabMultiSelection`); empty while only `selectedID` is selected.
     public var multiSelection = TabMultiSelection()
     /// Cmd- and Shift-click select several tabs. Off for a strip whose App takes no multi-tab
@@ -43,6 +46,13 @@ public final class TabStripModel {
     /// The strip's pane is zoomed: the pane shows ``PaneZoomIndicatorView`` at its top-right, whose
     /// click restores the layout (`TabStripIntent.toggleZoom`), and VoiceOver reads the selected tab
     /// as zoomed. The tabs draw nothing for it, so a zoom never changes the strip's width or moves a tab.
+    ///
+    /// The layout that shows the pane writes it, not the store (``PaneZoomIndicatorView/show(zoomed:controls:)``). A
+    /// zoom key changes the store in the key's turn, and the screen shows the zoom some frames later (a zoom's dim
+    /// comes first, then the panes hear their sizes): a mark that followed the store showed over the layout before
+    /// the zoom for those frames, and went before an unzoom showed. One case stays with the store: a page that has
+    /// the whole window shows its pane alone, as a zoom does, whatever the store's zoom is, so while the pane
+    /// presents its page the layout leaves this alone and the pane's snapshot of the store writes it.
     public var zoomsSelected = false
 
     /// Receives every intent. Set by the App (or the demo).
@@ -57,11 +67,23 @@ public final class TabStripModel {
     /// position and group (no opener is known).
     @ObservationIgnored public var closeSuccessor: ((_ closed: TabID, _ old: [TabID], _ surviving: [TabID], _ shown: Set<TabID>,
                                                      _ groups: [TabID: String]) -> TabID?)?
-    /// Tabs leaving this strip by a move to another pane, not a close (`TabMoves.depart` in the App):
+    /// Tabs leaving this strip by a move to another pane, not a close (`TabMoves.depart` in the App, and
+    /// ``take(_:movedAway:)`` for a move this client did not make):
     /// each leaves at once with no close, and the tabs left close up on the strip's move (Leo
     /// 2026-11-07: "you have a thing that you already dragged, and yet you're playing the closed tab
     /// animation. You should play no animation there").
     @ObservationIgnored public var departures: Set<TabID> = []
+
+    /// Takes the App's new `tabs`. A tab that leaves the list while `movedAway` says that another pane holds it
+    /// left by a move, not a close (a move that another client of the daemon made marks nothing here before the
+    /// store reports it): it joins ``departures``, so its strip drops it at once and keeps it for no leaving pane.
+    /// A tab that comes into the list is no departure: one that moved away and came back before a sync loses its mark.
+    public func take(_ items: [TabItem], movedAway: (TabID) -> Bool) {
+        let had = Set(tabs.map(\.id)), kept = Set(items.map(\.id))
+        departures.subtract(kept.subtracting(had))
+        for id in had.subtracting(kept) where movedAway(id) { departures.insert(id) }
+        tabs = items
+    }
 
     public init(
         stripID: UUID = UUID(),
@@ -79,6 +101,12 @@ public final class TabStripModel {
         self.style = style
         self.showsNewTabButton = showsNewTabButton
         self.allowsMultiSelection = allowsMultiSelection
+        self.selectedPresence = selectedID.flatMap { id in tabs.first { $0.id == id }?.presence }
+    }
+
+    private func syncSelectedPresence() {
+        let next = selectedID.flatMap { id in tabs.first { $0.id == id }?.presence }
+        if next != selectedPresence { selectedPresence = next }
     }
 
     /// Display order: pinned tabs first, then unpinned tabs in `tabs` order

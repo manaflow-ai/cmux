@@ -1,5 +1,6 @@
-public import CmuxNextCloud
+import CmuxNextCompat
 public import Foundation
+import os
 
 /// What `cmux-tui acp --json daemon status` says about a machine's agent daemon (acpmux), read
 /// over ssh. The app's keyed restart, its handoff after an install and its update check read it
@@ -25,13 +26,6 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
         personInstance = object["personInstance"] as? String
     }
 
-    /// The status of a Cloud machine's daemon, through the authenticated Cloud machine route (`api`'s exec), for older
-    /// cmux-tui builds that do not serve `agent-session-start-keyed-reason-v1`. Nil when it could not be read.
-    public static func read(cloudMachine machine: String, api: CloudAPIClient) async -> RemoteAgentDaemonStatus? {
-        guard let result = try? await api.exec(machine, command: cloudStatusCommand, timeoutMs: 10_000), result.exitCode == 0 else { return nil }
-        return RemoteAgentDaemonStatus(json: result.stdout)
-    }
-
     /// The machine's exec script of ``read(cloudMachine:api:)``: the status as `cmux-tui` prints it; exit 82 with no cmux-tui.
     /// A provider's exec may run with no login profile (HOME unset, or the provider's own `/root`), so HOME is the exec
     /// user's home from the passwd database, else the image's work user's: the daemon's socket is under it. Read from
@@ -46,11 +40,27 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
         #""$b" acp --json daemon status </dev/null"#,
     ].joined(separator: "; ")
 
-    public static func read(_ host: SSHHost, environment: [String: String]) async -> RemoteAgentDaemonStatus? {
-        guard let status = try? await SSHProcessRunner.run(
+    /// Whether an answer to `acp daemon status` comes from a cmux-tui with no `acp` command: it is
+    /// older than the agent daemon and cannot run one, which is a readable answer.
+    static func predatesAgentDaemon(_ answer: String) -> Bool {
+        answer.contains("unknown resource scope") && answer.contains("acp")
+    }
+
+    /// ``mayUpdateAutomatically(ownInstance:)`` for the machine's daemon; an unreadable status is false.
+    @concurrent public static func mayUpdateAutomatically(_ host: SSHHost, ownInstance: String?, environment: [String: String]) async -> Bool {
+        guard let result = await run(host, environment: environment) else { return false }
+        if result.status != 0 { return predatesAgentDaemon(result.stdout + result.stderr) }
+        return RemoteAgentDaemonStatus(json: result.stdout)?.mayUpdateAutomatically(ownInstance: ownInstance) == true
+    }
+
+    @concurrent private static func run(_ host: SSHHost, environment: [String: String]) async -> SSHProcessResult? {
+        try? await SSHProcessRunner.run(
             SSHCommandLine().command(host, "\(host.remoteBinary) acp --json daemon status </dev/null"),
-            environment: environment, deadline: .seconds(10), label: "acpmux status \(host.destination)"),
-            status.status == 0 else { return nil }
+            environment: environment, deadline: .seconds(10), label: "acpmux status \(host.destination)")
+    }
+
+    @concurrent public static func read(_ host: SSHHost, environment: [String: String]) async -> RemoteAgentDaemonStatus? {
+        guard let status = await run(host, environment: environment), status.status == 0 else { return nil }
         return RemoteAgentDaemonStatus(json: status.stdout)
     }
 
@@ -79,6 +89,14 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
         return nil
     }
 
+    /// Whether a new chat's start may hand a run with live agents over to a keyed one: every agent is
+    /// adopted (``handoffBlocker``), and no other client loses its key (the run holds none, or
+    /// `ownInstance`, the run this app keyed, also before a relaunch: ``RemoteKeyedRuns``).
+    public func mayHandOffForNewChat(ownInstance: String?) -> Bool {
+        guard running else { return true }
+        return ready && handoffBlocker == nil && (!personKey || (ownInstance != nil && personInstance == ownInstance))
+    }
+
     /// cx-3r9mt: whether an automatic update may run: none runs, or it holds no other client's
     /// person key (none, or `ownInstance`). Live agents and peer sessions do not hold it back (Leo,
     /// 2026-10-21: the daemon update never waits for idle): the install hands terminals to the new
@@ -100,9 +118,25 @@ public struct RemotePersonHoldsReply: Sendable {
 }
 
 extension SSHHost {
+    /// Stops the machine's agent daemon for a handoff and starts it with the key `writeKey` writes to the
+    /// start command's stdin (never argv, env, a file or a log). `instance`: the run that took it, else nil
+    /// and the start's last error line.
+    @concurrent public func restartAgentDaemonKeyed(environment: [String: String],
+                                                    writeKey: @escaping @Sendable (Int32) -> Void) async throws -> (instance: String?, error: String?) {
+        let commandLine = SSHCommandLine()
+        _ = try await SSHProcessRunner.run(commandLine.script(self), input: .data(Data(RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: remoteBinary).utf8)),
+                                           environment: environment, deadline: .seconds(60), label: "acpmux shutdown \(destination)")
+        let started = try await SSHProcessRunner.run(
+            commandLine.command(self, "\(remoteBinary) acp --json daemon start --person-key-fd 0"),
+            input: .writer(writeKey), environment: environment, deadline: .seconds(60), label: "acpmux keyed start \(destination)")
+        let status = (try? JSONSerialization.jsonObject(with: Data(started.stdout.utf8))) as? [String: Any]
+        guard started.status == 0, status?["personKey"] as? Bool == true else { return (nil, started.lastStderrLine) }
+        return (status?["personInstance"] as? String, started.lastStderrLine)
+    }
+
     /// `_acpmux/person_holds` for `nonce` over the machine's `cmux-tui acp stdio`; a nil reply when
     /// the ssh call gave none (a dropped call: cx-hd3rw asks again), with the call's last error line.
-    public func personHolds(nonce: String, environment: [String: String]) async -> (reply: RemotePersonHoldsReply?, error: String) {
+    @concurrent public func personHolds(nonce: String, environment: [String: String]) async -> (reply: RemotePersonHoldsReply?, error: String) {
         let frames = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"# + "\n"
             + #"{"jsonrpc":"2.0","id":2,"method":"_acpmux/person_holds","params":{"nonce":""# + nonce + #""}}"# + "\n"
         let held = try? await SSHProcessRunner.run(SSHCommandLine().command(self, "\(remoteBinary) acp stdio"),
@@ -127,7 +161,7 @@ extension SSHHost {
     /// ``updateCheck(binary:environment:)`` for another cmux-tui on the machine (the person's own
     /// `SSHHost.staticInstallBinary`). A file that is not cmux-tui (classic cmux's relay CLI at the
     /// same path) gives nil: it is never touched.
-    public func updateCheck(remoteBinary: String, binary: URL, environment: [String: String]) async -> (probe: RemoteProbe, need: RemoteUpdateNeed)? {
+    @concurrent public func updateCheck(remoteBinary: String, binary: URL, environment: [String: String]) async -> (probe: RemoteProbe, need: RemoteUpdateNeed)? {
         guard let facts = try? await SSHProcessRunner.run(
             SSHCommandLine().command(self, "\(remoteBinary) remote-probe --json --build-facts </dev/null"),
             environment: environment, deadline: .seconds(20), label: "remote-probe \(destination)"),
@@ -145,33 +179,104 @@ extension SSHHost {
 public actor RemoteApprovalPreparations {
     public static let shared = RemoteApprovalPreparations()
     private var running: [String: Task<Bool, Never>] = [:]
+    /// How long a Cloud start waits on approvals preparation it does not own (another's in-flight key, a status read): past
+    /// it the chat starts unkeyed (its Allow shows the restart notice). A prod start took 37 s with 13 s here and a 15 s keyed
+    /// retry in the start step; Leo's budget is <30 s from start to response.
+    public static let startWait: Duration = .seconds(5)
     private var busyUntil: [String: ContinuousClock.Instant] = [:]
+    /// Machines whose preparation is in its keyed restart (a start that joins it waits it out), and machines a start gave up
+    /// waiting on (their preparation restarts nothing after that: the start's chat may be on the daemon by then).
+    private var restarting: Set<String> = [], gaveUp: Set<String> = []
 
-    public func run(machine: String, keepBusy: Bool, _ work: @escaping @Sendable () async -> Bool) async -> Bool {
+    /// Called by a preparation right before its keyed restart: false when a start gave up on it (no restart then), else the
+    /// restart is marked begun.
+    func mayRestart(_ machine: String) -> Bool {
+        guard !gaveUp.contains(machine) else { return false }
+        restarting.insert(machine)
+        return true
+    }
+
+    /// `joinBudget` (a Cloud start): a caller that finds another's preparation running waits at most that long for it, then
+    /// answers false (its chat starts unkeyed); the preparation itself keeps running for its owner.
+    public func run(machine: String, keepBusy: Bool, joinBudget: Duration? = nil, _ work: @escaping @Sendable () async -> Bool) async -> Bool {
         if keepBusy, let until = busyUntil[machine], ContinuousClock.now < until { return false }
-        if let task = running[machine] { return await task.value }
+        if let task = running[machine] {
+            guard let joinBudget else { return await task.value }
+            if let answer = await Self.value(of: task, within: joinBudget) { return answer }
+            // Its restart already began: the daemon is going down under it, so a chat started now would die with it. Wait it out.
+            if restarting.contains(machine), running[machine] == task { return await task.value }
+            // Not restarting yet: it never will (`mayRestart`), so this chat starts on the daemon as it is.
+            if running[machine] == task { gaveUp.insert(machine) }
+            return false
+        }
         // task-owner: the machine's one preparation; every caller awaits it
+        gaveUp.remove(machine)
         let task = Task { await work() }
         running[machine] = task
         let bound = await task.value
         running[machine] = nil
+        restarting.remove(machine)
+        gaveUp.remove(machine)
         if keepBusy || bound { busyUntil[machine] = bound ? nil : ContinuousClock.now.advanced(by: .seconds(60)) }
         return bound
     }
 
     /// A new chat's keyed restart. `daemonSaidSafe` (the daemon answered that it may restart): at once. Else (an older
     /// daemon, or a start turning approvals on ahead of its chat): done when a run already holds the key (`held`), and
-    /// only an `idle` daemon restarts, a busy answer kept for a minute. False: the chat starts unkeyed, and its Allow
-    /// shows the normal restart notice.
-    public func prepare(machine: String, daemonSaidSafe: Bool, held: Bool, idle: @escaping @Sendable () async -> Bool,
-                        restart: @escaping @Sendable () async -> Bool) async -> Bool {
-        if daemonSaidSafe { return await run(machine: machine, keepBusy: false, restart) }
-        if held { return true }
-        return await run(machine: machine, keepBusy: true) {
-            guard await idle() else { return false }
-            return await restart()
+    /// only an `idle` daemon restarts, a busy answer kept for a minute. False: the chat starts unkeyed, and its Allow shows
+    /// the normal restart notice.
+    ///
+    /// `enroll` (cmux#73990), when given, goes first: the running daemon takes the key and nothing restarts, so it needs
+    /// no status read and no idle daemon. True or false is the answer; nil (the machine takes the key only by a restart)
+    /// goes on as above. `enrollOnly`: nil is false, and nothing is kept busy (a start keying beside its connect, which
+    /// tries again after it).
+    public func prepare(machine: String, daemonSaidSafe: Bool, held: Bool, joinBudget: Duration? = nil, enroll: (@Sendable () async -> Bool?)? = nil,
+                        enrollOnly: Bool = false, idle: @escaping @Sendable () async -> Bool, restart: @escaping @Sendable () async -> Bool) async -> Bool {
+        let keyed = Self.timed("approvals.key") { [self] in guard await mayRestart(machine) else { return false }; return await restart() }
+        let idleNow = Self.timed("approvals.status", idle)
+        let classic: @Sendable () async -> Bool
+        if daemonSaidSafe { classic = keyed } else { classic = { @Sendable in guard await idleNow() else { return false }; return await keyed() } }
+        if !daemonSaidSafe, held { return true }
+        guard let enroll else {
+            if enrollOnly { return false }
+            return await run(machine: machine, keepBusy: !daemonSaidSafe, joinBudget: joinBudget, classic)
+        }
+        let enrolled = Self.timed("approvals.key", enroll)
+        return await run(machine: machine, keepBusy: !daemonSaidSafe && !enrollOnly, joinBudget: joinBudget) {
+            if let answer = await enrolled() { return answer }
+            if enrollOnly { return false }
+            return await classic()
         }
     }
+
+    /// `task`'s value, or nil when it has not finished within `budget` (the task is left running).
+    public static func value<T: Sendable>(of task: Task<T, Never>, within budget: Duration) async -> T? {
+        let wait = RemoteApprovalBudgetWait<T>()
+        Task { wait.finish(await task.value) } // task-owner: hands the shared task's end to this one waiter; ends with `task`
+        let timer = Task {
+            // wakeup-allow: one-shot budget, cancelled once the wait ends; concurrency-allow: never on the main thread
+            do { try await Task.sleep(for: budget) } catch { return }
+            wait.finish(nil)
+        }
+        let value = await withCheckedContinuation { wait.store($0) }
+        timer.cancel()
+        return value
+    }
+
+    /// `work`'s answer, or nil when it gave none within `budget` (a read that is cancelled then: it changes nothing).
+    public static func bounded<T: Sendable>(_ budget: Duration, _ work: @escaping @Sendable () async -> T?) async -> T? {
+        await value(of: Task { await work() }, within: budget) ?? nil
+    }
+
+    /// `work`, marked as its own step `name` (its span from its own start) of the Cloud start whose
+    /// ``CloudStartStepRecord`` is current in the task that runs it (`cloud start-session`'s `stages_detail_ms`):
+    /// the preparation runs beside the start's other steps, so its parts are timed on a clock of their own.
+    /// Outside a recorded start (a pane's Allow) it marks and logs nothing.
+    static func timed<T: Sendable>(_ name: String, _ work: @escaping @Sendable () async -> T) -> @Sendable () async -> T {
+        work
+    }
+
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
 
     /// Runs `body` while `prep` (a start's keyed-restart prep) runs beside it. The prep belongs to the caller: it is awaited
     /// before this returns, and cancelled first on an error exit, so no restart outlives the start that asked (#39069's review).
@@ -186,6 +291,23 @@ public actor RemoteApprovalPreparations {
             _ = await task.value
             throw error
         }
+    }
+
+    /// A start's preparation, owned as ``owned(_:_:)``, read once: with `early`, `prepare(true)` runs beside `connect`
+    /// (which, when it throws, cancels and awaits it first) and its answer stands, a busy one too (each status read is a
+    /// provider exec of 1 to 3 s; reading it again after the connect held the start on a second one); without, `prepare(false)`
+    /// runs beside `body`. `again` (cmux#73990: an early enroll on a machine not linked yet, which may not answer before
+    /// its daemon is up): a false early answer is followed by `prepare(false)` beside `body`.
+    @MainActor public static func owned<T>(early: Bool, again: Bool = false, connect: @MainActor () async throws -> Void,
+                                           prepare: @escaping @MainActor @Sendable (_ early: Bool) async -> Bool, _ body: @MainActor () async throws -> T) async throws -> T {
+        let ahead: Task<Bool, Never>? = early ? Task { await prepare(true) } : nil // task-owner: awaited (or cancelled, then awaited) on every exit
+        do { try await connect() } catch { ahead?.cancel(); _ = await ahead?.value; throw error }
+        return try await owned({
+            guard let ahead else { return await prepare(false) }
+            let answer = await withTaskCancellationHandler(operation: { await ahead.value }, onCancel: { ahead.cancel() })
+            guard !answer, again, !Task.isCancelled else { return answer }
+            return await prepare(false)
+        }, body)
     }
 }
 
@@ -202,4 +324,42 @@ public struct RemoteAutoUpdateLedger: Sendable {
     }
     public mutating func done(_ key: String) { entries[key] = .some(nil) }
     public mutating func retry(_ key: String, after delay: Duration) { entries[key] = .some(ContinuousClock.now.advanced(by: delay)) }
+}
+
+/// One caller's budgeted wait on a task others share (``RemoteApprovalPreparations/value(of:within:)``): the first end
+/// (the task's value, or nil when the budget ran out) counts; the task itself goes on.
+nonisolated final class RemoteApprovalBudgetWait<Value: Sendable>: Sendable {
+    private enum State {
+        case idle
+        case waiting(CheckedContinuation<Value?, Never>)
+        case ended(Value?)
+    }
+
+    private let state = Mutex(State.idle)
+
+    /// The continuation of the wait; an end that came first resumes it at once.
+    func store(_ continuation: CheckedContinuation<Value?, Never>) {
+        let ended: Value?? = state.withLock { state in
+            if case .ended(let value) = state { return .some(value) }
+            state = .waiting(continuation)
+            return .none
+        }
+        if let ended { continuation.resume(returning: ended) }
+    }
+
+    /// Ends the wait with `value`; only the first end counts.
+    func finish(_ value: Value?) {
+        let waiting: CheckedContinuation<Value?, Never>? = state.withLock { state in
+            switch state {
+            case .ended: return nil
+            case .waiting(let continuation):
+                state = .ended(value)
+                return continuation
+            case .idle:
+                state = .ended(value)
+                return nil
+            }
+        }
+        waiting?.resume(returning: value)
+    }
 }

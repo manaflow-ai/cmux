@@ -2,6 +2,7 @@
 
 use super::{Hub, PromptOutcome, Session};
 use crate::rpc::RpcError;
+use crate::store::EventRecord;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -77,6 +78,7 @@ pub(crate) const PROMPT_STATE_KINDS: &[&str] = &[
     "turn_started",
     "turn_result",
     "prompt_refused",
+    "steer_withdrawn",
     "queue_declined",
     "queue_removed",
     "dequeued",
@@ -99,7 +101,8 @@ pub(crate) fn keep_prompt(prompt_id: &str) -> impl FnMut(&crate::store::KindHead
         if h.kind == "turn_stop_requested" && !joined {
             return true;
         }
-        if !joined && !h.names_many {
+        // A list joins it only by naming one of its prompts (a digest's `took`).
+        if !joined && !h.names(|p| prompts.contains(p)) {
             return false;
         }
         for p in [h.prompt_id, h.digest_prompt_id].into_iter().flatten() {
@@ -112,6 +115,15 @@ pub(crate) fn keep_prompt(prompt_id: &str) -> impl FnMut(&crate::store::KindHead
     }
 }
 
+/// A resend response can be a transient receipt or a summary that
+/// omits the original RPC error. Read its outcome from the journal.
+pub(super) fn incomplete_snapshot(value: &Value) -> bool {
+    let Some(meta) = value.pointer("/_meta/acpmux") else { return false };
+    meta.get("awaitingSteer").and_then(Value::as_bool) == Some(true)
+        || (meta.get("duplicate").and_then(Value::as_bool) == Some(true)
+            && meta.get("status").and_then(Value::as_str) == Some("failed"))
+}
+
 impl Hub {
     /// Read an accepted prompt without submitting another turn. An adopted active turn
     /// may have no in-memory ledger entry: its persisted completion wakes this wait.
@@ -121,7 +133,7 @@ impl Hub {
         prompt_id: &str,
     ) -> Result<Value, RpcError> {
         // Subscribe before reading either source so completion cannot fall in a lookup gap.
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         self.wait_adopted(session).await;
         self.session_log(session).await;
         loop {
@@ -133,12 +145,17 @@ impl Hub {
                 .find(|(id, _)| id == prompt_id)
                 .map(|(_, outcome)| outcome.subscribe());
             if let Some(mut pending) = pending {
-                return pending
+                let result = pending
                     .wait_for(Option::is_some)
                     .await
                     .map_err(|_| RpcError::internal("the first run of this prompt was dropped"))?
                     .clone()
-                    .ok_or_else(|| RpcError::internal("prompt outcome is missing"))?;
+                    .ok_or_else(|| RpcError::internal("prompt outcome is missing"))??;
+                // The duplicate caller can publish a snapshot to existing
+                // subscribers even after evicting it from the ledger.
+                if !incomplete_snapshot(&result) {
+                    return Ok(result);
+                }
             }
             let (result, settled) =
                 self.logged_prompt_state(session, prompt_id, true).ok_or_else(|| {
@@ -173,7 +190,9 @@ impl Hub {
                     result.pointer("/_meta/acpmux/turnId").and_then(Value::as_str) == Some(id)
                 })
             });
-            if !active {
+            let awaiting =
+                result.pointer("/_meta/acpmux/awaitingSteer") == Some(&Value::Bool(true));
+            if !active && !awaiting {
                 // Completion may have overtaken the first log read before its status settled.
                 if self
                     .logged_prompt_state(session, prompt_id, true)
@@ -183,7 +202,7 @@ impl Hub {
                 }
                 // A compacted old failure can retain only lastTurn. Once no matching turn
                 // can still finish, preserve that failure instead of returning a success.
-                if let Some(last) = session.meta().last_turn.filter(|last| {
+                if let Some(last) = session.read_meta(|m| m.last_turn.clone()).filter(|last| {
                     last.get("promptId").and_then(Value::as_str) == Some(prompt_id)
                         && last.get("status").and_then(Value::as_str) == Some("failed")
                 }) {
@@ -196,15 +215,23 @@ impl Hub {
                 match events.recv().await {
                     Ok(event)
                         if event.session_id == session.id
-                            && matches!(
-                                event.record.kind.as_str(),
-                                "turn_result"
-                                    | "queue_removed"
-                                    | "queued"
-                                    | "dequeued"
-                                    | "prompt_refused"
-                                    | "status"
-                            ) =>
+                            && (awaiting
+                                && matches!(
+                                    event.record.kind.as_str(),
+                                    "steer_read"
+                                        | "steer_withdrawn"
+                                        | "response"
+                                        | "response.replay"
+                                )
+                                || matches!(
+                                    event.record.kind.as_str(),
+                                    "turn_result"
+                                        | "queue_removed"
+                                        | "queued"
+                                        | "dequeued"
+                                        | "prompt_refused"
+                                        | "status"
+                                )) =>
                     {
                         break;
                     }
@@ -257,7 +284,7 @@ impl Hub {
         let mut closed_window = false;
         let mut prompt_hash = None::<String>;
         let mut permissions = HashSet::<String>::new();
-        let scanned = self.store.scan_strict(&session.id, 0, &mut |rec| {
+        let scanned = self.scan_strict_off(&session.id, 0, &mut |rec| {
             let field = |key: &str| rec.msg.get(key).and_then(Value::as_str);
             let mux = rec.dir == "mux";
             // Only daemon-authored admission records bind a delivery. A human prompt
@@ -451,11 +478,35 @@ impl Hub {
         } else if let Some(inbox) = self.logged_inbox(session, prompt_id) {
             return Some((Ok(inbox), None));
         }
+        self.logged_prompt_records(session, prompt_id, outcome)
+    }
+
+    /// [`Self::logged_prompt`] for a prompt the caller already knows no inbox record answers
+    /// (`turns.rs`: a resend asks [`Hub::logged_inbox_answer`] first), so the chat's inbox
+    /// records are not read a second time.
+    pub(super) fn logged_prompt_past_inbox(
+        &self,
+        session: &Session,
+        prompt_id: &str,
+    ) -> Option<Result<Value, crate::rpc::RpcError>> {
+        self.logged_prompt_records(session, prompt_id, false).map(|(result, _)| result)
+    }
+
+    /// [`Self::logged_prompt_state`] from the prompt's own records, past the inbox's.
+    fn logged_prompt_records(
+        &self,
+        session: &Session,
+        prompt_id: &str,
+        outcome: bool,
+    ) -> Option<(Result<Value, RpcError>, Option<Value>)> {
         // The last completed turn may predate a later queued/declined incarnation reusing
         // this client id. Reconstruct the latest incarnation from its ordered durable records.
         let mut turn_id: Option<String> = None;
         let mut stopped_turns = HashSet::new();
         let mut started = false;
+        let mut steered = false;
+        let mut private_seq = None;
+        let mut refused_steer = None;
         let mut ended: Option<Value> = None;
         // The owner declined it (`queue_approve.rs`): its resend is told so, after a restart too.
         let mut declined = false;
@@ -467,9 +518,9 @@ impl Hub {
         // (`store/kind_index.rs`), never the log.
         // Only this prompt's records, as the arms below join them, are read whole: those naming
         // it, those of a turn or digest one of them names, every Stop (`stopped_turns`), and
-        // those naming prompts by a list (a digest's `took`), which the head does not hold.
-        let (kinds, mut keep) = (PROMPT_STATE_KINDS, keep_prompt(prompt_id));
-        let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut |rec| {
+        // those whose list (a digest's `took`) names one of its prompts.
+        let kinds = PROMPT_STATE_KINDS;
+        let mut visit = |rec: EventRecord| {
             let field = |k: &str| rec.msg.get(k).and_then(Value::as_str);
             // Admission installs the live turn before user_message is durable. Stop can
             // therefore be journaled before we learn which turn owns this prompt.
@@ -482,9 +533,34 @@ impl Hub {
                 if rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)
                     && !started
                     && ended.is_none()
+                    && refused_steer.is_none()
                 {
                     turn_id = Some(id.to_owned());
                 }
+            }
+            // A refused steer can be admitted directly as the next
+            // turn, without a queued record. The parent result is not
+            // the outcome of this incarnation. A crash before its
+            // turn_started must leave it eligible for reconstruction.
+            if matches!(rec.kind.as_str(), "user_message" | "queued")
+                && field("promptId") == Some(prompt_id)
+            {
+                private_seq = (rec.kind == "user_message"
+                    && rec.msg.get("steer") == Some(&Value::Bool(true))
+                    && rec.msg.get("hiddenContext").is_some())
+                .then_some(rec.seq);
+            }
+            if (steered || rec.msg.get("steer") == Some(&Value::Bool(true)))
+                && matches!(rec.kind.as_str(), "user_message" | "queued")
+                && field("promptId") == Some(prompt_id)
+                && field("turnId").is_some()
+                && field("turnId") != turn_id.as_deref()
+            {
+                started = false;
+                ended = None;
+                steered = false;
+                declined = false;
+                digest = None;
             }
             match (rec.kind.as_str(), &turn_id) {
                 // Put back after the turn it joined failed (`digest.rs` `requeue_joined`): it
@@ -506,13 +582,16 @@ impl Hub {
                         && ended.is_none()
                         && rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) =>
                 {
+                    // This incarnation now owns the ID, even if it crashes before turn_started.
+                    refused_steer = None;
                     // An earlier message may be an orphan from a crash before admission.
                     // Follow this ID's later resend to the turn that actually ran it.
                     turn_id = rec.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
                     // A steer is accepted into an already-running parent turn and
                     // therefore has no turn_started of its own. Its user_message is
                     // the durable execution record for duplicate suppression.
-                    started |= rec.msg.get("steer") == Some(&Value::Bool(true));
+                    steered = rec.msg.get("steer") == Some(&Value::Bool(true));
+                    started |= steered;
                 }
                 // A new incarnation under its client-chosen id, once the last one ran or left the
                 // queue (a daemon whose ledger forgot it took the id as new): its records are this
@@ -554,20 +633,77 @@ impl Hub {
                 {
                     ended = Some(rec.msg);
                 }
-                ("prompt_refused", _)
-                    if outcome
-                        && rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) =>
+                // A queued fallback stopped between dequeue and start records a
+                // refusal with reason "stopped". No model ran this prompt.
+                ("steer_withdrawn" | "prompt_refused", Some(id))
+                    if field("promptId") == Some(prompt_id)
+                        && field("turnId") == Some(id.as_str())
+                        && (rec.kind == "steer_withdrawn"
+                            || rec.msg.pointer("/data/reason").and_then(Value::as_str)
+                                == Some("stopped")) =>
                 {
-                    turn_id = rec
-                        .msg
-                        .get("turnId")
-                        .and_then(Value::as_str)
+                    // Preserve the terminal decision separately. No later
+                    // result (or retry) of the parent owns this correction.
+                    let withdrawn = json!({"stopReason":"cancelled","status":"withdrawn"});
+                    refused_steer = Some((id.clone(), withdrawn));
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    private_seq = None;
+                    turn_id = None;
+                    ended = None;
+                }
+                // A refused steer with omitted context can run only
+                // when its sender supplies the whole prompt again. Do
+                // not clear its parent or any other steer on that turn.
+                ("prompt_refused", Some(id))
+                    if field("promptId") == Some(prompt_id)
+                        && field("steerTurnId").or_else(|| field("turnId"))
+                            == Some(id.as_str())
+                        && rec.msg.get(super::open_delivery::RERUN_ON_RESEND)
+                            == Some(&Value::Bool(true)) =>
+                {
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    if outcome {
+                        refused_steer = Some((id.clone(), rec.msg));
+                    }
+                    turn_id = None;
+                    ended = None;
+                }
+                // Send now's queue wrapper has a different turn ID from
+                // the running turn. Its final stopped error reports the
+                // same withdrawal. A fresh submission above resets this.
+                ("prompt_refused", None)
+                    if field("promptId") == Some(prompt_id)
+                        && rec.msg.pointer("/data/reason").and_then(Value::as_str)
+                            == Some("stopped")
+                        && refused_steer
+                            .as_ref()
+                            .is_some_and(|(_, prior)| prior["status"] == "withdrawn") => {}
+                // A hidden parent can be eligible for a complete resend.
+                // That must not reopen a correction with no receipt.
+                ("prompt_refused", _)
+                    if (outcome || field("errorCode") == Some("correction_unconfirmed"))
+                        && field("promptId") == Some(prompt_id) =>
+                {
+                    // Remember the failure independently of the parent. Keep scanning:
+                    // a later admission can reuse the id after the ledger ages out.
+                    let old = field("turnId")
+                        .or_else(|| field("steerTurnId"))
                         .map(str::to_owned)
                         .or(turn_id.take());
                     let mut failure = rec.msg;
                     failure.set("status", json!("failed"));
-                    ended = Some(failure);
-                    return false;
+                    refused_steer = old.map(|id| (id, failure));
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    ended = None;
                 }
                 ("turn_stop_requested", Some(id))
                     if rec.msg.get("turnId").and_then(Value::as_str) == Some(id) =>
@@ -576,7 +712,11 @@ impl Hub {
                     // Its message is no longer an eligible orphan: cancellation consumed
                     // the prompt even though the harness never received it. Keep scanning
                     // so an eventual result can provide the final outcome.
-                    ended = Some(json!({"stopReason": "cancelled", "status": "cancelled"}));
+                    // Stop during result delivery can arrive after a
+                    // durable completion. Keep the actual result then.
+                    ended.get_or_insert_with(
+                        || json!({"stopReason": "cancelled", "status": "cancelled"}),
+                    );
                 }
                 ("queue_declined" | "queue_removed", Some(id))
                     if rec.msg.get("turnId").and_then(Value::as_str) == Some(id) =>
@@ -607,7 +747,7 @@ impl Hub {
                 {
                     digest = field("digestPromptId").map(str::to_owned);
                 }
-                ("queued", Some(_))
+                ("queued", _)
                     if digest.is_none()
                         && super::digest::inbox_digest::took(&rec.msg)
                             .iter()
@@ -616,7 +756,7 @@ impl Hub {
                     digest = field("promptId").map(str::to_owned);
                 }
                 // The digest it went into was withdrawn before its turn: so was it.
-                ("queue_removed", Some(_))
+                ("queue_removed", _)
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     ended = Some(json!({"stopReason": "cancelled", "status": "withdrawn"}));
@@ -625,14 +765,14 @@ impl Hub {
                 // The digest's turn started, as the queue's restore reads it (`queue_waiting.rs`
                 // `Digests`): its `turn_started`, or its steer's `user_message` (a steer goes into
                 // the turn that ran then). That turn is this prompt's.
-                ("turn_started", Some(_))
+                ("turn_started", _)
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     turn_id = field("turnId").map(str::to_owned);
                     started = true;
                     ended = None;
                 }
-                ("user_message", Some(_))
+                ("user_message", _)
                     if digest.is_some()
                         && field("promptId") == digest.as_deref()
                         && rec.msg.get("steer") == Some(&Value::Bool(true)) =>
@@ -647,7 +787,23 @@ impl Hub {
                 ended = Some(json!({"stopReason": "cancelled", "status": "cancelled"}));
             }
             true
-        });
+        };
+        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds, false) {
+            for record in records {
+                if !visit(record) {
+                    break;
+                }
+            }
+        } else {
+            let mut keep = keep_prompt(prompt_id);
+            let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut visit);
+        }
+        if turn_id.is_none()
+            && let Some((id, failure)) = refused_steer
+        {
+            turn_id = Some(id);
+            ended = Some(failure);
+        }
         let Some(turn_id) = turn_id else {
             return if outcome { self.last_turn_outcome(session, prompt_id) } else { None };
         };
@@ -659,6 +815,18 @@ impl Hub {
         // prompt that has not run and must remain eligible for recovery/resend.
         if !started && ended.is_none() && !outcome {
             return None;
+        }
+        if steered
+            && let Some(seq) = private_seq
+            && self.waiting_for_steer(session, prompt_id, seq)
+        {
+            return Some((
+                Ok(json!({"stopReason":null,"_meta":{"acpmux":{
+                    "promptId":prompt_id,"turnId":turn_id,"status":"interrupted",
+                    "duplicate":true,"awaitingSteer":true
+                }}})),
+                None,
+            ));
         }
         let status = ended
             .as_ref()
@@ -681,7 +849,7 @@ impl Hub {
         session: &Session,
         prompt_id: &str,
     ) -> Option<(Result<Value, RpcError>, Option<Value>)> {
-        let last = session.meta().last_turn;
+        let last = session.read_meta(|m| m.last_turn.clone());
         let last = last.filter(|l| l.get("promptId").and_then(Value::as_str) == Some(prompt_id))?;
         let result = json!({
             "stopReason": last.get("stopReason").cloned().unwrap_or(Value::Null),
@@ -689,471 +857,35 @@ impl Hub {
         });
         let mut settled = Some(last.clone());
         if last.get("status").and_then(Value::as_str) == Some("failed") {
-            settled = None;
-            let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
-                if record.msg.get("turnId") == last.get("turnId") {
-                    settled = Some(record.msg);
-                }
-                true
-            });
+            let turn_id = last.get("turnId").and_then(Value::as_str);
+            settled =
+                match turn_id.and_then(|id| self.prompt_dedupe_stored_turn_result(session, id)) {
+                    Some(stored) => stored,
+                    None => {
+                        let mut stored = None;
+                        let _ = self.store.scan_kinds_keyed(
+                            &session.id,
+                            &["turn_result"],
+                            &mut |h| h.unread || turn_id.is_none() || h.turn_id == turn_id,
+                            &mut |record| {
+                                if record.msg.get("turnId") == last.get("turnId") {
+                                    stored = Some(record.msg);
+                                }
+                                true
+                            },
+                        );
+                        stored
+                    }
+                };
         }
         Some((Ok(result), settled))
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::sync::Arc;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "prompt_ledger_tests.rs"]
+mod tests;
 
-    fn chat() -> (Arc<Hub>, Arc<Session>) {
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        let meta = serde_json::from_value(json!({
-            "schema": crate::store::META_SCHEMA, "id": "s", "name": "s", "harness": "fake",
-            "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2,
-        }))
-        .unwrap();
-        store.save(&meta).unwrap();
-        let hub = Hub::new(cfg, store);
-        let session = hub.resolve("s").unwrap();
-        // Normal status writes cannot reopen a closed session. Exercise finishing states
-        // on an open session, as the adopted-turn path does in production.
-        assert!(hub.reopen(&session, session.stops.load(std::sync::atomic::Ordering::SeqCst)));
-        (hub, session)
-    }
-
-    #[tokio::test]
-    async fn prompt_outcome_reads_pending_success_errors_and_unknown_without_submitting() {
-        let (hub, session) = chat();
-        let outcome: PromptOutcome = Arc::new(tokio::sync::watch::channel(None).0);
-        session.prompts.lock().unwrap().push_back(("p".into(), outcome.clone()));
-        let query = hub.prompt_outcome(&session, "p");
-        tokio::pin!(query);
-        tokio::select! {
-            result = &mut query => panic!("pending outcome answered early: {result:?}"),
-            () = tokio::task::yield_now() => {}
-        }
-        let result = json!({"stopReason": "end_turn", "_meta": {"acpmux": {"promptId": "p"}}});
-        outcome.send_replace(Some(Ok(result.clone())));
-        assert_eq!(query.await.unwrap(), result);
-        let error = RpcError::internal("original failure").with_data(json!({"reason": "failed"}));
-        outcome.send_replace(Some(Err(error)));
-        let error = hub.prompt_outcome(&session, "p").await.unwrap_err();
-        assert_eq!(error.message, "original failure");
-        assert_eq!(error.data, Some(json!({"reason": "failed"})));
-        session.meta.lock().unwrap().last_turn = Some(json!({
-            "promptId": "persisted", "turnId": "t", "stopReason": "end_turn", "status": "completed",
-        }));
-        let logged = hub.prompt_outcome(&session, "persisted").await.unwrap();
-        assert_eq!(logged["stopReason"], "end_turn");
-        assert_eq!(logged["_meta"]["acpmux"]["promptId"], "persisted");
-        let unknown = hub.prompt_outcome(&session, "unknown").await.unwrap_err();
-        assert_eq!(unknown.data.unwrap()["reason"], "prompt_outcome_unknown");
-        assert_eq!(session.prompts.lock().unwrap().len(), 1);
-        assert_eq!(session.meta().turn_count, 0);
-        hub.shutdown_all().await;
-    }
-
-    #[tokio::test]
-    async fn prompt_outcome_waits_for_adopted_turn_without_a_ledger_entry() {
-        let (hub, session) = chat();
-        hub.append(&session, "mux", "user_message", json!({"promptId": "p", "turnId": "t"}));
-        hub.append(&session, "mux", "turn_started", json!({"promptId": "p", "turnId": "t"}));
-        assert!(session.prompts.lock().unwrap().is_empty());
-        *session.turn.lock().unwrap() = Some(super::super::TurnInfo {
-            started_at: 1,
-            client: "test".into(),
-            prompt_preview: String::new(),
-            masked_preview: String::new(),
-            turn_id: "t".into(),
-            prompt_id: "p".into(),
-            turn_seq: 1,
-            control: super::super::Control::Local,
-            doing: Default::default(),
-            trigger: false,
-            notice: false,
-            persons: true,
-            accepted: true,
-            device: None,
-        });
-        // Legacy resend behavior stays intact, but recovery must not answer interrupted.
-        assert_eq!(
-            hub.logged_prompt(&session, "p").unwrap().unwrap()["_meta"]["acpmux"]["status"],
-            "interrupted"
-        );
-        let query = hub.prompt_outcome(&session, "p");
-        tokio::pin!(query);
-        tokio::select! {
-            biased;
-            result = &mut query => panic!("active adopted prompt answered early: {result:?}"),
-            () = tokio::task::yield_now() => {}
-        }
-        *session.turn.lock().unwrap() = None;
-        hub.set_status(&session, crate::store::SessionStatus::Running);
-        assert_eq!(session.status(), crate::store::SessionStatus::Running);
-        tokio::select! {
-            biased;
-            result = &mut query => panic!("finishing adopted prompt answered early: {result:?}"),
-            () = tokio::task::yield_now() => {}
-        }
-        hub.append(
-            &session,
-            "mux",
-            "turn_result",
-            json!({
-                "promptId": "p", "turnId": "t", "stopReason": "end_turn", "status": "completed",
-            }),
-        );
-        let result =
-            tokio::time::timeout(std::time::Duration::from_secs(1), query).await.unwrap().unwrap();
-        assert_eq!(result["stopReason"], "end_turn");
-        assert_eq!(result["_meta"]["acpmux"]["status"], "completed");
-        assert!(session.prompts.lock().unwrap().is_empty());
-        hub.shutdown_all().await;
-    }
-
-    #[tokio::test]
-    async fn prompt_outcome_waits_for_failed_summarys_original_record() {
-        let (hub, session) = chat();
-        hub.append(&session, "mux", "user_message", json!({"promptId": "p", "turnId": "t"}));
-        hub.append(&session, "mux", "turn_started", json!({"promptId": "p", "turnId": "t"}));
-        // finish_turn has taken TurnInfo and recorded lastTurn, but has not appended
-        // turn_result yet. A reconnect must wait for its original code and error data.
-        hub.set_status(&session, crate::store::SessionStatus::Running);
-        assert_eq!(session.status(), crate::store::SessionStatus::Running);
-        session.meta.lock().unwrap().last_turn = Some(json!({
-            "promptId": "p", "turnId": "t", "status": "failed", "errorText": "summary only",
-        }));
-        let query = hub.prompt_outcome(&session, "p");
-        tokio::pin!(query);
-        tokio::select! {
-            biased;
-            result = &mut query => panic!("failed summary answered before its record: {result:?}"),
-            () = tokio::task::yield_now() => {}
-        }
-        hub.append(&session, "mux", "turn_result", json!({
-            "promptId": "p", "turnId": "t", "status": "failed", "code": -32042,
-            "error": "original error", "data": {"reason": "original_reason"}, "recovery": "retry later",
-        }));
-        let error = tokio::time::timeout(std::time::Duration::from_secs(1), query)
-            .await
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(error.code, -32042);
-        assert_eq!(error.message, "original error");
-        assert_eq!(error.data.as_ref().unwrap()["reason"], "original_reason");
-        assert_eq!(error.data.unwrap()["recovery"], "retry later");
-        hub.shutdown_all().await;
-    }
-
-    #[tokio::test]
-    async fn prompt_outcome_returns_persisted_failure_with_its_original_code_and_message() {
-        let (hub, session) = chat();
-        hub.append(&session, "mux", "user_message", json!({"promptId": "p", "turnId": "t"}));
-        hub.append(&session, "mux", "turn_result", json!({
-            "promptId": "p", "turnId": "t", "status": "failed", "code": -32042, "error": "original error", "errorKind": "disk.full", "recovery": "free space",
-        }));
-        for last in [
-            None,
-            Some(
-                json!({"promptId": "p", "turnId": "t", "status": "failed", "errorText": "original error"}),
-            ),
-        ] {
-            session.meta.lock().unwrap().last_turn = last;
-            let error = hub.prompt_outcome(&session, "p").await.unwrap_err();
-            assert_eq!(error.code, -32042);
-            assert_eq!(error.message, "original error");
-            assert_eq!(error.data.as_ref().unwrap()["errorKind"], "disk.full");
-            assert_eq!(error.data.unwrap()["recovery"], "free space");
-        }
-        session.meta.lock().unwrap().last_turn = Some(json!({
-            "promptId": "compacted", "turnId": "older", "status": "failed", "errorText": "retained error",
-        }));
-        let compacted = hub.prompt_outcome(&session, "compacted").await.unwrap_err();
-        assert_eq!(compacted.message, "retained error");
-        assert!(session.prompts.lock().unwrap().is_empty());
-        hub.shutdown_all().await;
-    }
-
-    #[tokio::test]
-    async fn prompt_outcome_settles_orphans_and_persisted_refusals() {
-        let (hub, session) = chat();
-        hub.append(&session, "mux", "queued", json!({"promptId": "p", "turnId": "t"}));
-        let orphan = hub.prompt_outcome(&session, "p").await.unwrap();
-        assert_eq!(orphan["_meta"]["acpmux"]["status"], "interrupted");
-        hub.append(
-            &session,
-            "mux",
-            "turn_started",
-            json!({"promptId": "other", "turnId": "other-turn"}),
-        );
-        hub.set_status(&session, crate::store::SessionStatus::Running);
-        assert_eq!(session.status(), crate::store::SessionStatus::Running);
-        let orphan = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            hub.prompt_outcome(&session, "p"),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            orphan["_meta"]["acpmux"]["status"], "interrupted",
-            "another finishing turn held this orphan"
-        );
-        hub.append(&session, "mux", "prompt_refused", json!({"promptId": "p", "turnId": "t", "error": "refused", "data": {"reason": "trust_required", "recovery": "trust the folder"}}));
-        let refused = hub.prompt_outcome(&session, "p").await.unwrap_err();
-        assert_eq!(refused.message, "refused");
-        assert_eq!(refused.data.as_ref().unwrap()["reason"], "trust_required");
-        assert_eq!(refused.data.unwrap()["recovery"], "trust the folder");
-        hub.shutdown_all().await;
-    }
-
-    #[tokio::test]
-    async fn durable_prompt_admission_and_terminal_records_suppress_only_consumed_prompts() {
-        // Records are in crash order. A plain user_message precedes admission, whereas
-        // steer and joined messages use an existing turn. Withdrawal consumes an ID
-        // without admission. These distinctions must survive an empty in-memory ledger.
-        for (point, expected_status) in [
-            ("message", None),
-            ("queued", None),
-            ("started", Some("interrupted")),
-            ("steer", Some("interrupted")),
-            ("joined", Some("interrupted")),
-            ("withdrawn", Some("withdrawn")),
-            ("stopped_before_start", Some("cancelled")),
-            ("stopped_before_message", Some("cancelled")),
-            ("stopped_without_message", Some("cancelled")),
-            ("orphan_stopped_without_message", Some("cancelled")),
-            ("unrelated_stop_before_message", None),
-            ("stopped_then_result", Some("failed")),
-            ("completed", Some("completed")),
-            ("orphan_resend", Some("completed")),
-            ("orphan_steer", Some("interrupted")),
-            ("requeued", None),
-        ] {
-            let mut cfg = crate::config::Config::default();
-            cfg.store.mode = crate::config::StoreMode::Memory;
-            let store =
-                crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-            store.save(&serde_json::from_value(json!({
-                "schema": crate::store::META_SCHEMA, "id": "ledger", "name": "ledger",
-                "harness": "claude", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2
-            })).unwrap()).unwrap();
-            let hub = Hub::new(cfg, store);
-            let session = hub.resolve("ledger").unwrap();
-            if point == "stopped_before_message" {
-                hub.append(&session, "mux", "turn_stop_requested", json!({"turnId": "t"}));
-            }
-            // A later cancellation of another turn must neither replace nor create
-            // cancellation for the prompt we are looking up.
-            hub.append(&session, "mux", "turn_stop_requested", json!({"turnId": "unrelated"}));
-            let queued = ["queued", "joined", "withdrawn"].contains(&point);
-            if point == "orphan_stopped_without_message" {
-                hub.append(
-                    &session,
-                    "in",
-                    "user_message",
-                    json!({"turnId": "orphan", "promptId": "p"}),
-                );
-            }
-            if ["stopped_without_message", "orphan_stopped_without_message"].contains(&point) {
-                hub.append(
-                    &session,
-                    "mux",
-                    "turn_stop_requested",
-                    json!({"turnId": "t", "promptId": "p"}),
-                );
-            } else {
-                hub.append(
-                &session,
-                "in",
-                if queued { "queued" } else { "user_message" },
-                json!({"promptId": "p", "turnId": "t", "steer": point == "steer", "text": "hello"}),
-            );
-            }
-            if ["started", "completed", "requeued"].contains(&point) {
-                hub.append(
-                    &session,
-                    "mux",
-                    "turn_started",
-                    json!({"promptId": "p", "turnId": "t"}),
-                );
-            }
-            match point {
-                "stopped_before_start" | "stopped_then_result" => {
-                    hub.append(&session, "mux", "turn_stop_requested", json!({"turnId": "t"}));
-                    if point == "stopped_then_result" {
-                        hub.append(
-                            &session,
-                            "mux",
-                            "turn_result",
-                            json!({
-                                "turnId": "t", "status": "failed", "stopReason": "cancelled"
-                            }),
-                        );
-                    }
-                }
-                "joined" => {
-                    hub.append(
-                        &session,
-                        "mux",
-                        "dequeued",
-                        json!({"promptId": "p", "turnId": "t", "joinedTurnId": "head"}),
-                    );
-                    hub.append(
-                        &session,
-                        "mux",
-                        "turn_started",
-                        json!({"promptId": "digest-head", "turnId": "head"}),
-                    );
-                }
-                "withdrawn" => {
-                    hub.append(
-                        &session,
-                        "mux",
-                        "queue_removed",
-                        json!({"promptId": "p", "turnId": "t"}),
-                    );
-                }
-                "completed" => {
-                    hub.append(
-                        &session,
-                        "mux",
-                        "turn_result",
-                        json!({"turnId": "t", "status": "completed", "stopReason": "end_turn"}),
-                    );
-                }
-                "orphan_resend" | "orphan_steer" => {
-                    hub.append(
-                        &session,
-                        "in",
-                        "user_message",
-                        json!({
-                            "promptId": "p", "turnId": "actual", "steer": point == "orphan_steer"
-                        }),
-                    );
-                    if point == "orphan_resend" {
-                        hub.append(
-                            &session,
-                            "mux",
-                            "turn_started",
-                            json!({"promptId": "p", "turnId": "actual"}),
-                        );
-                        hub.append(
-                            &session,
-                            "mux",
-                            "turn_result",
-                            json!({"promptId": "p", "turnId": "actual", "status": "completed"}),
-                        );
-                    }
-                    // The result cannot come from lastTurn's shortcut or the live ledger.
-                    session.meta.lock().unwrap().last_turn = Some(json!({
-                        "promptId": "different", "turnId": "newer", "status": "completed"
-                    }));
-                }
-                "requeued" => {
-                    hub.append(
-                        &session,
-                        "mux",
-                        "turn_result",
-                        json!({"turnId": "t", "status": "failed"}),
-                    );
-                    hub.append(
-                        &session,
-                        "mux",
-                        "queued",
-                        json!({"promptId": "p", "turnId": "again", "requeued": true}),
-                    );
-                }
-                _ => {}
-            }
-            assert!(session.prompts.lock().unwrap().is_empty());
-            let logged = hub.logged_prompt(&session, "p").map(|l| l.unwrap());
-            assert_eq!(
-                logged
-                    .as_ref()
-                    .and_then(|v| v.pointer("/_meta/acpmux/status"))
-                    .and_then(Value::as_str),
-                expected_status,
-                "crash after {point}: {logged:?}"
-            );
-            assert_eq!(
-                hub.knows_prompt(&session, "p", true),
-                expected_status.is_some(),
-                "resend after {point}"
-            );
-            if ["orphan_resend", "orphan_steer"].contains(&point) {
-                assert_eq!(logged.unwrap()["_meta"]["acpmux"]["turnId"], "actual");
-            }
-        }
-    }
-
-    /// A message an inbox digest took, put back when the digest was refused before its turn,
-    /// then run on its own turn: a resend answers from that turn, not as withdrawn with the
-    /// digest whose removal is logged after the message went back (`inbox_digest.rs`).
-    #[tokio::test]
-    async fn a_message_a_refused_digest_put_back_answers_from_its_own_turn() {
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        store.save(&serde_json::from_value(json!({
-            "schema": crate::store::META_SCHEMA, "id": "ledger", "name": "ledger",
-            "harness": "claude", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2
-        })).unwrap()).unwrap();
-        let hub = Hub::new(cfg, store);
-        let session = hub.resolve("ledger").unwrap();
-        let digest = json!({"promptId": "d", "turnId": "td", "took": [{"promptId": "p"}],
-            "_meta": {"provenance": {"kind": crate::hub::digest::inbox_digest::KIND}}});
-        for (kind, msg) in [
-            ("queued", json!({"promptId": "p", "turnId": "t"})),
-            ("queued", digest),
-            ("dequeued", json!({"promptId": "p", "turnId": "t", "digestPromptId": "d"})),
-            ("prompt_refused", json!({"promptId": "d", "turnId": "td"})),
-            ("queued", json!({"promptId": "p", "turnId": "back", "requeued": true})),
-            ("queue_removed", json!({"promptId": "d", "turnId": "td"})),
-            ("turn_started", json!({"promptId": "p", "turnId": "back"})),
-            (
-                "turn_result",
-                json!({"turnId": "back", "status": "completed", "stopReason": "end_turn"}),
-            ),
-        ] {
-            hub.append(&session, "mux", kind, msg);
-        }
-        let logged = hub.logged_prompt(&session, "p").unwrap().unwrap();
-        assert_eq!(logged["_meta"]["acpmux"]["status"], "completed", "{logged}");
-        assert_eq!(logged["_meta"]["acpmux"]["turnId"], "back", "{logged}");
-        assert_eq!(logged["stopReason"], "end_turn", "{logged}");
-    }
-
-    #[test]
-    fn prompt_ledger_keeps_pending_and_bounds_completed_outcomes_as_they_settle() {
-        let outcomes: Vec<PromptOutcome> =
-            (0..130).map(|_| Arc::new(tokio::sync::watch::channel(None).0)).collect();
-        let mut ledger: VecDeque<_> = outcomes
-            .iter()
-            .enumerate()
-            .map(|(i, outcome)| (i.to_string(), outcome.clone()))
-            .collect();
-        prune(&mut ledger);
-        assert_eq!(ledger.len(), 130, "pending prompts were evicted");
-
-        // Settle newer prompts first: pending entries at the front must not be evicted.
-        for i in (0..130).rev() {
-            outcomes[i].send_replace(Some(Ok(json!({"promptId": i}))));
-            prune(&mut ledger);
-            let pending = i;
-            let completed = (130 - i).min(64);
-            assert_eq!(ledger.len(), pending + completed, "settled prompt {i}");
-            let ids: Vec<_> = ledger.iter().map(|(id, _)| id.parse::<usize>().unwrap()).collect();
-            let expected: Vec<_> = (0..pending).chain((130 - completed)..130).collect();
-            assert_eq!(ids, expected, "pruning changed pending or recent completed identities");
-        }
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "trigger_delivery_tests.rs"]
 mod trigger_delivery_tests;

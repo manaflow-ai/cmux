@@ -7,9 +7,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod paths;
 #[cfg(unix)]
 mod peer_process;
+mod runtime_dir;
 pub mod transport;
+
+#[allow(unused_imports)]
+use paths::env_path;
+pub use paths::{home_dir, workspace_state_dir};
+pub use runtime_dir::{RUNTIME_SCOPE_ENV, runtime_scope, valid_runtime_scope};
+#[cfg(unix)]
+pub use runtime_dir::{fallback_runtime_dir, fallback_runtime_dir_scoped};
+use runtime_dir::{runtime_component, user_id_component};
 
 /// The effective uid that owns this process's private sockets.
 #[cfg(unix)]
@@ -123,7 +133,7 @@ fn peer_uid_of(_fd: std::os::fd::RawFd) -> io::Result<u32> {
 /// The path to exec THIS running build again (terminal hosts, headless
 /// daemons). On Linux this is the open inode via `/proc/self/exe`, so an
 /// in-place binary upgrade can never break a running process's self-spawns:
-/// `std::env::current_exe()` resolves to "<path> (deleted)" after the file
+/// `std::env::current_exe()` resolves to `"<path> (deleted)"` after the file
 /// is replaced and exec then fails, which broke every new tab on a
 /// long-lived daemon. Elsewhere it is the resolved executable path.
 pub fn self_exe_for_spawn() -> io::Result<PathBuf> {
@@ -145,17 +155,12 @@ pub fn runtime_dir() -> PathBuf {
 /// The runtime directory an owner started with `TMPDIR=base` (and no
 /// `XDG_RUNTIME_DIR`) uses, for a client whose own environment differs.
 pub fn runtime_dir_for_base(base: &Path) -> PathBuf {
-    base.join(format!("cmux-tui-{}", user_id_component()))
+    runtime_dir_for_base_scoped(base, runtime_scope().as_deref())
 }
 
-/// Short, user-private runtime directory used when the preferred runtime
-/// directory would make a Unix-domain socket path too long for `sockaddr_un`.
-///
-/// Keep this path stable across frontends: clients must derive the same
-/// fallback without first connecting to the server.
-#[cfg(unix)]
-pub fn fallback_runtime_dir() -> PathBuf {
-    PathBuf::from("/tmp").join(format!("cmux-tui-{}", user_id_component()))
+/// [`runtime_dir_for_base`] for an owner of the given runtime scope.
+pub fn runtime_dir_for_base_scoped(base: &Path, scope: Option<&str>) -> PathBuf {
+    base.join(format!("cmux-tui-{}", runtime_component(scope)))
 }
 
 /// Preferred root for socket paths that need a fixed-length digest leaf.
@@ -174,7 +179,12 @@ pub fn fallback_hashed_runtime_dir() -> PathBuf {
 /// Construct the digest root below an explicit runtime base. This keeps the
 /// path resolver testable without mutating process environment.
 pub fn hashed_runtime_dir_for_base(base: &Path) -> PathBuf {
-    base.join(format!("cmux-tui-hashed-{}", user_id_component()))
+    hashed_runtime_dir_for_base_scoped(base, runtime_scope().as_deref())
+}
+
+/// [`hashed_runtime_dir_for_base`] for an owner of the given runtime scope.
+pub fn hashed_runtime_dir_for_base_scoped(base: &Path, scope: Option<&str>) -> PathBuf {
+    base.join(format!("cmux-tui-hashed-{}", runtime_component(scope)))
 }
 
 /// Private root for compatibility paths produced from invalid session text.
@@ -185,43 +195,6 @@ pub fn invalid_runtime_dir() -> PathBuf {
     #[cfg(not(windows))]
     let base = PathBuf::from("/tmp");
     base.join(format!("cmux-tui-invalid-{}", user_id_component()))
-}
-
-/// Default root for durable workspace/session state. Runtime sockets stay in
-/// the short-lived runtime directory; canonical identities and mutation
-/// ledgers live here across daemon and machine reboots.
-pub fn workspace_state_dir() -> Option<PathBuf> {
-    if let Some(path) = env_path("CMUX_TUI_STATE_DIR") {
-        return Some(path);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().map(|home| {
-            home.join("Library").join("Application Support").join("cmux-tui").join("sessions")
-        })
-    }
-    #[cfg(target_os = "linux")]
-    {
-        env_path("XDG_STATE_HOME").map(|state| state.join("cmux-tui").join("sessions")).or_else(
-            || {
-                home_dir()
-                    .map(|home| home.join(".local").join("state").join("cmux-tui").join("sessions"))
-            },
-        )
-    }
-    #[cfg(windows)]
-    {
-        return env_path("LOCALAPPDATA").map(|dir| dir.join("cmux-tui").join("sessions"));
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "linux"), not(windows)))]
-    {
-        env_path("XDG_STATE_HOME").map(|state| state.join("cmux-tui").join("sessions")).or_else(
-            || {
-                home_dir()
-                    .map(|home| home.join(".local").join("state").join("cmux-tui").join("sessions"))
-            },
-        )
-    }
 }
 
 /// Return a path that every state-file owner can use without hitting the
@@ -493,11 +466,16 @@ pub fn config_path() -> Option<PathBuf> {
     config_dir().map(preferred_config_path)
 }
 
+/// cmux's folder under the config base: `cmux-next` on macOS, where `cmux`
+/// is cmux Classic's; `cmux` elsewhere.
+#[cfg(not(windows))]
+const CONFIG_DIR_NAME: &str = if cfg!(target_os = "macos") { "cmux-next" } else { "cmux" };
+
 #[cfg(not(windows))]
 fn config_dir() -> Option<PathBuf> {
     env_path("XDG_CONFIG_HOME")
-        .map(|config_home| config_home.join("cmux"))
-        .or_else(|| home_dir().map(|home| home.join(".config").join("cmux")))
+        .map(|config_home| config_home.join(CONFIG_DIR_NAME))
+        .or_else(|| home_dir().map(|home| home.join(".config").join(CONFIG_DIR_NAME)))
 }
 
 #[cfg(windows)]
@@ -944,6 +922,12 @@ pub fn foreground_cwd(pid: u32) -> Option<String> {
     process_cwd(foreground_process_group(pid)?)
 }
 
+/// The working directory of process `pid`, read from the system now; `None`
+/// when it is gone or the platform denies the lookup.
+pub fn process_cwd_of(pid: u32) -> Option<String> {
+    process_cwd(pid)
+}
+
 /// Executable path or name of a terminal's live foreground process-group
 /// leader (see [`foreground_cwd`] for the leader resolution contract). Exposed
 /// as generic terminal metadata so userland plugins can identify their own
@@ -992,6 +976,65 @@ pub fn foreground_job_name(pid: u32) -> Option<String> {
 pub fn shell_holds_foreground(pid: u32) -> bool {
     foreground_process_group(pid)
         .is_some_and(|leader| leader == pid || crate::kinfo_proc::login_session_shell(pid, leader))
+}
+
+/// Whether the shell of a terminal whose PTY child is `pid` runs any process of its own: a
+/// foreground job, a background job (`cmd &`), a suspended one (vim after ^Z), or a program its
+/// startup files left running. On macOS a terminal's PTY child can be login(1), whose one child
+/// is the shell: the shell's children are read then. `None` when it cannot be told (the process
+/// table did not answer, login(1) has no or several children, or the platform has no reader):
+/// a caller that would end the shell keeps it running then.
+pub fn shell_has_children(pid: u32) -> Option<bool> {
+    let children = child_pids(pid)?;
+    #[cfg(target_os = "macos")]
+    if crate::kinfo_proc::KinfoProc::read(pid).is_some_and(|child| child.command() == b"login") {
+        return match children.as_slice() {
+            [shell] => child_pids(*shell).map(|children| !children.is_empty()),
+            [] => None,
+            _ => Some(true),
+        };
+    }
+    Some(!children.is_empty())
+}
+
+/// The pids whose parent is `pid`; `None` when the kernel did not answer.
+#[cfg(target_os = "linux")]
+pub fn child_pids(pid: u32) -> Option<Vec<u32>> {
+    // A shell is one thread, so its main thread's list holds every child.
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
+    Some(children.split_whitespace().filter_map(|child| child.parse::<u32>().ok()).collect())
+}
+
+/// The pids whose parent is `pid`; `None` when the kernel did not answer.
+#[cfg(target_os = "macos")]
+pub fn child_pids(pid: u32) -> Option<Vec<u32>> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    // SAFETY: a null buffer asks libproc for the size it needs.
+    let count = unsafe { libc::proc_listchildpids(pid, std::ptr::null_mut(), 0) };
+    let count = usize::try_from(count).ok()?;
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    let mut children = vec![0 as libc::pid_t; count];
+    let bytes =
+        libc::c_int::try_from(children.len().saturating_mul(size_of::<libc::pid_t>())).ok()?;
+    // SAFETY: `children` owns a writable buffer of exactly `bytes` bytes.
+    let written = unsafe { libc::proc_listchildpids(pid, children.as_mut_ptr().cast(), bytes) };
+    let written = usize::try_from(written).ok()?;
+    Some(
+        children
+            .into_iter()
+            .take(written.min(count))
+            .filter(|child| *child > 0)
+            .filter_map(|child| u32::try_from(child).ok())
+            .collect(),
+    )
+}
+
+/// The pids whose parent is `pid`; `None`: this platform has no reader.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn child_pids(_pid: u32) -> Option<Vec<u32>> {
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -1111,22 +1154,6 @@ fn runtime_base_dir() -> PathBuf {
 #[cfg(windows)]
 fn runtime_base_dir() -> PathBuf {
     std::env::temp_dir()
-}
-
-#[cfg(not(windows))]
-pub fn home_dir() -> Option<PathBuf> {
-    env_path("HOME")
-}
-
-#[cfg(windows)]
-pub fn home_dir() -> Option<PathBuf> {
-    env_path("USERPROFILE").or_else(|| {
-        let drive = std::env::var_os("HOMEDRIVE")?;
-        let path = std::env::var_os("HOMEPATH")?;
-        let mut home = PathBuf::from(drive);
-        home.push(path);
-        Some(home)
-    })
 }
 
 static LAUNCH_CWD: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -1345,24 +1372,9 @@ pub fn local_hostname() -> Option<String> {
     std::env::var("COMPUTERNAME").ok().filter(|value| !value.is_empty())
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    let value = std::env::var_os(name)?;
-    (!value.is_empty()).then(|| PathBuf::from(value))
-}
-
 #[cfg(not(windows))]
 fn env_string(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.trim().is_empty())
-}
-
-#[cfg(unix)]
-fn user_id_component() -> String {
-    unsafe { libc::getuid() }.to_string()
-}
-
-#[cfg(windows)]
-fn user_id_component() -> String {
-    std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string())
 }
 
 fn push_path_candidates(candidates: &mut Vec<PathBuf>, names: &[&str]) {
@@ -1408,6 +1420,8 @@ mod codex_daemon;
 pub use codex_daemon::descends_from_codex_app_server_daemon;
 mod job_launch;
 pub use job_launch::{JobLaunch, foreground_job_launch, process_launch};
+mod open_files;
+pub use open_files::open_file_paths;
 
 #[cfg(test)]
 mod tests;

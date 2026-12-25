@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHistory
-import Observation
 
 /// The toolbar band in the window's top row, right of the traffic lights
 /// (R68/R69, spec titlebar-area.md): the sidebar toggle first (it lives in
@@ -28,6 +27,8 @@ final class TitlebarToolbarBand: NSView {
             needsLayout = true
         }
     }
+    /// Back, Forward and the apps' items, with a presence of their own under ``presence`` (`TitlebarBandTrail`).
+    let trail = TitlebarBandTrail(frame: .zero)
     /// Where the icon choice is read (tests pass their own store).
     var iconStore: TunableStore = .shared {
         didSet { followIcon() }
@@ -44,6 +45,7 @@ final class TitlebarToolbarBand: NSView {
     /// Back and Forward through the location trail (R69).
     let backButton = TitlebarBandButton(symbol: "chevron.left")
     let forwardButton = TitlebarBandButton(symbol: "chevron.right")
+    var appButtons: () -> [TitlebarBandButton] = { [] } // the apps' items after Forward (`contributes.toolbarItems`, CmuxNextApps)
     /// Runs the toggle's action (the registry's `toggleSidebar`).
     var onToggleSidebar: (() -> Void)?
     /// Runs Back or Forward (`focusHistoryBack` / `focusHistoryForward`).
@@ -68,7 +70,7 @@ final class TitlebarToolbarBand: NSView {
         // A dimmed arrow (nowhere to go) still lists Recently Closed and Show Full History.
         backButton.opensMenuWhenDisabled = true
         forwardButton.opensMenuWhenDisabled = true
-        [sidebarToggle, backButton, forwardButton].forEach(addSubview)
+        [sidebarToggle, trail].forEach(addSubview); [backButton, forwardButton].forEach(trail.addSubview)
         sidebarToggle.setAccessibilityIdentifier("cmux.titlebar.toggleSidebar")
         backButton.setAccessibilityIdentifier("cmux.titlebar.back")
         forwardButton.setAccessibilityIdentifier("cmux.titlebar.forward")
@@ -150,11 +152,11 @@ final class TitlebarToolbarBand: NSView {
     }
 
     private let ink = GlyphInkMeasure()
-    /// The buttons' slots: one ink gap between glyphs (`TopRowSpacing`); each item and gap is `presence` of it.
-    var slots: TopRowSpacing.Slots { ink.slots(for: [sidebarToggle, backButton, forwardButton].map(\.image), gap: TopRowSpacing.glyphGap) }
+    /// The buttons' slots: one ink gap between this density's glyphs (`TopRowSpacing`); each item and gap is `presence` of it.
+    func slots() -> TopRowSpacing.Slots { ink.slots(for: [sidebarToggle, backButton, forwardButton] + appButtons(), gap: TopRowSpacing.glyphGap) }
     override func layout() {
         super.layout()
-        for (button, frame) in zip([sidebarToggle, backButton, forwardButton], slots.frames(presence: presence, height: bounds.height)) { button.frame = frame }
+        trail.place([sidebarToggle, backButton, forwardButton] + appButtons(), in: slots(), band: presence, bounds: bounds)
     }
 
     /// Names the toggle with its action title and bound key.

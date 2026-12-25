@@ -5,7 +5,9 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import { appPopupHost } from "../shared/pagePopupHost";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
@@ -14,6 +16,7 @@ import table from "./generated/strings.json";
 import { routeItem, withoutRouteItem } from "./model";
 import { MockFeedProvider } from "./mockProvider";
 import { FeedStore } from "./store";
+import { HubApprovals } from "./hubApprovals";
 import "../shared/pageBase.css";
 import "../../ui/controls.css";
 import "./styles.css";
@@ -23,10 +26,10 @@ export function mountFeedPage(
   client: PageClient | null = defaultClient(),
   hash = location.hash || "#/inbox",
 ): FeedStore {
-  const strings = createStrings(table);
+  let currentStrings = createStrings(table);
   const { feedSurface, feedStyle } = document.documentElement.dataset;
   const store = new FeedStore(client, hash, {
-    rejectText: (reject) => rejectText(reject, strings),
+    rejectText: (reject) => rejectText(reject, currentStrings),
     attributes: { surface: feedSurface, style: feedStyle },
   });
   const surface = () => (document.documentElement.dataset.feedSurface = store.getSnapshot().route.surface);
@@ -54,11 +57,20 @@ export function mountFeedPage(
     consumeItem();
     surface();
   });
-  document.title = strings.t(store.getSnapshot().route.view === "inbox" ? "feed.inboxTitle" : "feed.title");
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-      <FeedPage store={store} strings={strings} />
-    </UiProvider>,
+  // Only Needs you draws the hub's approvals; the provider is routed only where Chief pins it.
+  const hub = store.getSnapshot().route.view === "needs-you" ? new HubApprovals(client) : undefined;
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => {
+      currentStrings = strings;
+      return (
+        <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
+          <FeedPage store={store} strings={strings} hub={hub} />
+        </UiProvider>
+      );
+    },
+    (strings) => strings.t(store.getSnapshot().route.view === "inbox" ? "feed.inboxTitle" : "feed.title"),
   );
   return store;
 }
@@ -71,4 +83,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "feed") mountFeedPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "feed") {
+  void holdFirstPaint(mountFeedPage(root).start());
+}

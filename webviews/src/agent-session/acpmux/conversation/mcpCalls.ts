@@ -16,6 +16,8 @@ import {
   toolResult,
 } from "./toolResult";
 import { stripAnsi } from "./toolOutputModel";
+import { experimentArm } from "../../../experiments/experiment";
+import { toolRowWords } from "./toolRowWords.experiment";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -24,26 +26,86 @@ export type McpCall = {
   tool: string;
   /// The tool's arguments, as the harness passed them.
   args: unknown;
+  /// The description retained on a normalized activity, including sparse updates.
+  description?: string;
 };
 
 /// Claude Code's MCP tool name: `mcp__<server>__<tool>`.
-const CLAUDE_NAME = /^mcp__(.+?)__(.+)$/;
+const CLAUDE_NAME = /^(?:Run\s+)?mcp__(.+?)__(.+)$/;
+/// Antigravity / Gemini single-underscore MCP names for known cmux/acpmux servers
+/// (`Run mcp_cmux_cmux_exec`, `mcp_cmux_cu_click`, `mcp_cmux_computer_use_screenshot`).
+const ANTIGRAVITY_NAME =
+  /^(?:Run\s+)?mcp_(cmux[-_]computer[-_]use|cmux[-_]subsessions|cmux[-_]forum|cmux[-_]cloud[-_]repos|cmux[-_]sessions|cmux(?:[-_](?:next|app|dev))?|acpmux)_(.+)$/i;
 
 /// The MCP server and tool a call ran, or nil for any other call. Claude Code names the call
 /// `mcp__<server>__<tool>` with the arguments as its input; Codex nests them under
 /// `{server, tool, arguments}`.
 export function mcpCall(tool: Tool): McpCall | undefined {
-  const name = CLAUDE_NAME.exec(tool.title.trim());
-  if (name) return { server: name[1]!, tool: name[2]!, args: parseJSON(tool.inputSummary) };
-  const input = parseJSON(tool.inputSummary);
+  // Asked of every tool row on every reshape of the running turn, by several readers each; a row
+  // that did not change keeps its object, so its input is parsed once, not on every record.
+  // The key is every field readMcpCall reads, so an edited row is read again.
+  const kept = mcpCalls.get(tool);
   if (
-    isRecord(input) &&
-    typeof input.server === "string" &&
-    typeof input.tool === "string" &&
-    "arguments" in input &&
-    !tool.command
+    kept &&
+    kept.title === tool.title &&
+    kept.inputSummary === tool.inputSummary &&
+    kept.command === tool.command &&
+    kept.description === tool.description &&
+    kept.kind === tool.kind &&
+    kept.provenance === tool.provenance
   )
-    return { server: input.server, tool: input.tool, args: input.arguments };
+    return kept.call;
+  const call = readMcpCall(tool);
+  const { title, inputSummary, command, description, kind, provenance } = tool;
+  mcpCalls.set(tool, { title, inputSummary, command, description, kind, provenance, call });
+  return call;
+}
+
+type KeptCall = Pick<Tool, "title" | "inputSummary" | "command" | "description" | "kind" | "provenance"> & {
+  call: McpCall | undefined;
+};
+const mcpCalls = new WeakMap<Tool, KeptCall>();
+
+const LEGACY_TITLE = /^([\w.-]+): ([\w.-]+)$/;
+
+function hasMcpNamePrefix(title: string): boolean {
+  const c = title.charCodeAt(0);
+  if (c === 109 || c === 77) {
+    return (
+      title.length > 4 &&
+      (title.charCodeAt(1) | 32) === 99 &&
+      (title.charCodeAt(2) | 32) === 112 &&
+      title.charCodeAt(3) === 95
+    );
+  }
+  if (c === 82 || c === 114) {
+    return title.length > 8 && (title.charCodeAt(1) | 32) === 117 && (title.charCodeAt(2) | 32) === 110;
+  }
+  return false;
+}
+
+function readMcpCall(tool: Tool): McpCall | undefined {
+  const title = tool.title.trim();
+  const name = hasMcpNamePrefix(title) ? (CLAUDE_NAME.exec(title) ?? ANTIGRAVITY_NAME.exec(title)) : null;
+  if (name)
+    return { server: name[1]!, tool: name[2]!, args: parseJSON(tool.inputSummary), description: tool.description };
+  const raw = tool.inputSummary;
+  if (!raw) return undefined;
+  const canEnvelope = !tool.command && (raw.includes("arguments") || raw.includes("Arguments") || raw.includes("\\u"));
+  const legacy = tool.kind === "other" && !tool.provenance ? LEGACY_TITLE.exec(tool.title) : null;
+  if (!canEnvelope && !legacy) return undefined;
+  const input = parseJSON(raw);
+  if (!isRecord(input)) return undefined;
+  if (!tool.command) {
+    if (typeof input.server === "string" && typeof input.tool === "string" && "arguments" in input)
+      return { server: input.server, tool: input.tool, args: input.arguments, description: tool.description };
+    // Antigravity (`agy acp`) lazy MCP tool calls wrap server/tool/arguments in PascalCase
+    // (`call_mcp_tool` with `{ ServerName, ToolName, Arguments }`).
+    if (typeof input.ServerName === "string" && typeof input.ToolName === "string" && "Arguments" in input)
+      return { server: input.ServerName, tool: input.ToolName, args: input.Arguments, description: tool.description };
+  }
+  // Older adopted Codex calls kept just the arguments and named the pair in their title.
+  if (legacy) return { server: legacy[1]!, tool: legacy[2]!, args: input, description: tool.description };
   return undefined;
 }
 
@@ -149,7 +211,20 @@ export function mcpIsObservational(call: McpCall): boolean {
 }
 
 /// Arguments that name what a call acts on, in the order they are tried.
-const NAME_KEYS = ["title", "name", "subject", "path", "file_path", "filePath", "url", "query", "q", "to", "recipient"];
+const NAME_KEYS = [
+  "title",
+  "name",
+  "subject",
+  "path",
+  "file_path",
+  "filePath",
+  "url",
+  "query",
+  "q",
+  "pattern",
+  "to",
+  "recipient",
+];
 /// A message is named by whom it went to, never by its subject or body.
 const MESSAGE_KEYS = ["to", "recipient", "title", "name"];
 /// Arguments holding an id the run's other calls may name (`id`, `chat_id`, `threadId`), not words
@@ -193,8 +268,18 @@ export function mcpNames(items: readonly AcpmuxActivity[] | undefined): McpNames
     }
     for (const [id, title] of found) if (!names.has(id)) names.set(id, title);
   }
+  // A run whose names did not change gets the same map back: a chunk streamed to one call leaves
+  // the context every MCP row reads (McpNamesContext) as it was, so no other row draws again.
+  for (const prior of recentNames) if (sameNames(prior, names)) return prior;
+  recentNames.unshift(names);
+  if (recentNames.length > RECENT_NAMES) recentNames.pop();
   return names;
 }
+
+/// The last maps `mcpNames` handed out, newest first: one per row whose calls change at a time.
+const RECENT_NAMES = 8;
+const recentNames: McpNames[] = [];
+const sameNames = (a: McpNames, b: McpNames) => a.size === b.size && [...a].every(([id, title]) => b.get(id) === title);
 
 /// What a call acts on: a name among its arguments, or an id the run's names resolve.
 export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
@@ -213,7 +298,7 @@ export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
 /// `<server>.<tool>`. Rows keep it in their opened details.
 export function mcpRawName(tool: Tool, call: McpCall): string {
   const title = tool.title.trim();
-  return CLAUDE_NAME.test(title) ? title : `${call.server}.${call.tool}`;
+  return CLAUDE_NAME.test(title) || ANTIGRAVITY_NAME.test(title) ? title : `${call.server}.${call.tool}`;
 }
 
 /// An MCP server's name in plain words: `codex_apps` reads "codex apps".
@@ -253,9 +338,77 @@ function toolNoun(call: McpCall): string {
   return rest.join(" ") || call.tool;
 }
 
+/// Verbs of tool names that are no English verb `VERBS` knows (`repo_grep`, `rg`), for the plain arm.
+const PLAIN_VERBS: Record<string, McpAction> = { ...VERBS, grep: "search", rg: "search", ls: "list", cat: "read" };
+/// Arguments that hold what a search looked for.
+const QUERY_KEYS = ["query", "q", "pattern", "regex", "search", "text"];
+
+/// A call's tool words without the server's name it repeats (`repo` + `repo_grep` reads "grep"),
+/// and what those words do (`PLAIN_VERBS`).
+function plainWords(call: McpCall): { words: string[]; action: McpAction } {
+  const server = new Set(words(call.server));
+  const all = words(call.tool);
+  let at = 0;
+  while (at < all.length - 1 && server.has(all[at]!)) at += 1;
+  const rest = all.slice(at);
+  return { words: rest, action: PLAIN_VERBS[rest[0] ?? ""] ?? "call" };
+}
+
+/// The plain arm of tool-row-words: a verb and what it acted on, the server named once: "Searched
+/// repo for “retry”", "Used repo: blame", "Used Linear". Undefined where today's line already reads
+/// plainly (any call whose tool starts with a verb, or a message), which then keeps it.
+function plainLabel(t: Translate, calls: readonly McpCall[], names: McpNames): string | undefined {
+  const first = calls[0]!;
+  if (mcpAction(first) !== "call") return undefined;
+  const { words: rest, action } = plainWords(first);
+  // A message keeps today's line: its words name whom it went to.
+  if (action === "message") return undefined;
+  const server = serverWords(first.server);
+  const n = calls.length;
+  const times = (line: string) => (n > 1 ? `${line} ×${n}` : line);
+  if (action === "search") {
+    const queries = new Set(
+      calls.map((call) => {
+        const callArgs = isRecord(call.args) ? call.args : {};
+        const key = QUERY_KEYS.find(
+          (name) => typeof callArgs[name] === "string" && String(callArgs[name]).trim() !== "",
+        );
+        return key ? String(callArgs[key]).replace(/\s+/g, " ").trim() : undefined;
+      }),
+    );
+    const query = queries.size === 1 ? [...queries][0] : undefined;
+    if (query && query.length <= 120) return times(t("tools.mcp.searchedFor", { server, query }));
+    return times(t("tools.mcp.search", { target: server }));
+  }
+  if (action !== "call") {
+    const target = mcpTarget(first, names);
+    const noun = rest.slice(1).join(" ");
+    const object = target ?? (noun ? `${server} ${noun}` : server);
+    return times(t(`tools.mcp.${action}`, { target: object }));
+  }
+  const target = mcpTarget(first, names);
+  const tool = rest.join(" ");
+  if (!tool || tool === server)
+    return times(target ? t("tools.mcp.used", { server, tool: target }) : t("tools.mcp.usedServer", { server }));
+  return times(t("tools.mcp.used", { server, tool: target ? `${tool} ${target}` : tool }));
+}
+
+/// A finished call's line in tool-row-words' plain arm, or undefined on today's arm, for a call in
+/// flight (it keeps its words), or where today's line already reads plainly.
+export function mcpPlainLine(
+  t: Translate,
+  calls: readonly McpCall[],
+  names: McpNames,
+  running = false,
+): string | undefined {
+  return !running && experimentArm(toolRowWords) === "plain" ? plainLabel(t, calls, names) : undefined;
+}
+
 /// One line for a run of calls to one MCP tool.
 export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpNames, running = false): string {
   const first = calls[0]!;
+  const plain = mcpPlainLine(t, calls, names, running);
+  if (plain) return plain;
   const targets = new Set(calls.map((call) => mcpTarget(call, names)));
   const target = targets.size === 1 ? [...targets][0] : undefined;
   const n = calls.length;
@@ -269,7 +422,10 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
   const object = target ? (action === "start" && noun !== first.tool ? `${noun} ${target}` : target) : noun;
   const line =
     action === "call"
-      ? t(running ? "tools.mcp.using" : "tools.mcp.used", { server: serverWords(first.server), tool: noun })
+      ? t(running ? "tools.mcp.using" : "tools.mcp.used", {
+          server: serverWords(first.server),
+          tool: target ? `${noun} ${target}` : noun,
+        })
       : t(`tools.mcp.${action}`, { target: object });
   return n > 1 ? `${line} ×${n}` : line;
 }
@@ -281,7 +437,7 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
 /// them seem kinda good? we should bea bel to do that AND have condensed tools that are callable in
 /// acpmux/cmux-next").
 export function mcpDescription(call: McpCall): string | undefined {
-  const value = isRecord(call.args) ? call.args.description : undefined;
+  const value = call.description?.trim() || (isRecord(call.args) ? call.args.description : undefined);
   if (typeof value !== "string") return undefined;
   const line = value.replace(/\s+/g, " ").trim();
   return line || undefined;
@@ -322,12 +478,21 @@ export function mcpOutcome(output: string | undefined, call: McpCall): McpOutcom
 
 /// A text's first non-empty line, or nil; a line of JSON is not a summary.
 function firstLine(text: string): string | undefined {
-  const line = text
-    .split("\n")
-    .map((part) => part.trim())
-    .find(Boolean);
-  if (!line || /^[[{]/.test(line)) return undefined;
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+  let start = 0;
+  const len = text.length;
+  while (start <= len) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(start, end).trim();
+    if (line) {
+      const first = line.charCodeAt(0);
+      if (first === 91 || first === 123) return undefined;
+      return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return undefined;
 }
 
 /// Tags of context a host injects into what an agent sees, never meant for the reader.
@@ -338,6 +503,8 @@ const INTERNAL_TAGS = [
   "ide_selection",
   "ide_opened_file",
 ];
+const CLOSING_INTERNAL_TAGS = INTERNAL_TAGS.map((tag) => `</${tag}>`);
+const WS_CHAR = /\s/;
 /// One closed block (text that merely names a tag keeps everything after it), never reaching into
 /// another of its tag: anchored at the end, a lazy match would otherwise start at a block in the
 /// middle and swallow the text up to the last one.
@@ -345,20 +512,53 @@ const BLOCK = `<(${INTERNAL_TAGS.join("|")})\\b[^>]*>(?:(?!<\\1\\b)[\\s\\S])*?</
 const LEADING_BLOCK = new RegExp(`^\\s*${BLOCK}\\s*`);
 const TRAILING_BLOCK = new RegExp(`\\s*${BLOCK}\\s*$`);
 
+function isWsChar(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+  if (c < 128) return false;
+  return WS_CHAR.test(text[index]!);
+}
+
+function hasLeadingInternalTag(text: string): boolean {
+  let i = 0;
+  const len = text.length;
+  while (i < len && isWsChar(text, i)) i += 1;
+  if (i >= len || text.charCodeAt(i) !== 60) return false;
+  for (let t = 0; t < INTERNAL_TAGS.length; t += 1) {
+    if (text.startsWith(INTERNAL_TAGS[t]!, i + 1)) return true;
+  }
+  return false;
+}
+
+function hasTrailingInternalTag(text: string): boolean {
+  let end = text.length;
+  while (end > 0 && isWsChar(text, end - 1)) end -= 1;
+  if (end === 0 || text.charCodeAt(end - 1) !== 62) return false;
+  for (let t = 0; t < CLOSING_INTERNAL_TAGS.length; t += 1) {
+    const close = CLOSING_INTERNAL_TAGS[t]!;
+    if (end >= close.length && text.startsWith(close, end - close.length)) return true;
+  }
+  return false;
+}
+
 /// `text` without the internal context blocks a host injected at its start or end. A block in the
 /// middle is the text's own (a template or a file that quotes one) and stays.
 export function cleanText(text: string): string {
-  if (!text.includes("<")) return text;
+  if (!text.includes("</")) return text;
   let out = text;
-  for (let found = true; found;) {
-    const next = out.replace(LEADING_BLOCK, "");
-    found = next !== out;
-    out = next;
+  if (hasLeadingInternalTag(out)) {
+    for (let found = true; found;) {
+      const next = out.replace(LEADING_BLOCK, "");
+      found = next !== out;
+      out = next;
+    }
   }
-  for (let found = true; found;) {
-    const end = TRAILING_BLOCK.exec(out);
-    found = Boolean(end);
-    if (end) out = `${out.slice(0, end.index)}${/\n\s*$/.test(end[0]) ? "\n" : ""}`;
+  if (hasTrailingInternalTag(out)) {
+    for (let found = true; found;) {
+      const end = TRAILING_BLOCK.exec(out);
+      found = Boolean(end);
+      if (end) out = `${out.slice(0, end.index)}${/\n\s*$/.test(end[0]) ? "\n" : ""}`;
+    }
   }
   return out;
 }
@@ -368,7 +568,7 @@ function deepClean(value: unknown, depth = 0): unknown {
   if (typeof value === "string") {
     // Parsed before it is cleaned: inside JSON text a block's line breaks are still escaped.
     // JSON holding a number a double would change stays the text it is, never parsed and rounded.
-    if (depth < 8 && /^\s*[[{]/.test(value) && !losesNumbers(value)) {
+    if (depth < 8 && startsWithJsonContainer(value) && !losesNumbers(value)) {
       const parsed = parseJSON(value);
       if (parsed !== undefined) return deepClean(parsed, depth + 1);
     }
@@ -377,10 +577,19 @@ function deepClean(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return value.map((entry) => deepClean(entry, depth + 1));
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) out[key] = deepClean(entry, depth + 1);
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) out[key] = deepClean(value[key], depth + 1);
+    }
     return out;
   }
   return value;
+}
+
+function unwrapMcpEnvelope(parsed: unknown, peeled: ReturnType<typeof peelEnvelope>): unknown {
+  if (!peeled || peeled.rest.length) return parsed;
+  const texts = peeled.texts.filter((text) => text.trim());
+  if (!texts.length) return parsed;
+  return texts.length === 1 ? texts[0] : texts;
 }
 
 /// An MCP response as a value: an envelope that says only text unwrapped to its texts.
@@ -388,11 +597,7 @@ function mcpValue(output: string | undefined): unknown {
   if (!output) return undefined;
   const parsed = parseJSON(output);
   if (parsed === undefined) return output;
-  const peeled = oneLine(output) ? peelEnvelope(parsed) : undefined;
-  if (!peeled || peeled.rest.length) return parsed;
-  const texts = peeled.texts.filter((text) => text.trim());
-  if (!texts.length) return parsed;
-  return texts.length === 1 ? texts[0] : texts;
+  return unwrapMcpEnvelope(parsed, oneLine(output) ? peelEnvelope(parsed) : undefined);
 }
 
 /// Whether the output is an envelope that holds more than text (structured content, an error's
@@ -404,33 +609,54 @@ function holdsMore(output: string, depth = 0): boolean {
   const peeled = parsed === undefined ? undefined : peelEnvelope(parsed);
   if (!peeled) return false;
   if (peeled.rest.length) return true;
-  return holdsMore(cleanText(peeled.texts.join("\n\n")).replace(/\n$/, ""), depth + 1);
+  return holdsMore(stripTrailingNewline(cleanText(peeled.texts.join("\n\n"))), depth + 1);
+}
+
+function stripTrailingNewline(text: string): string {
+  return text.length > 0 && text.charCodeAt(text.length - 1) === 10 ? text.slice(0, -1) : text;
+}
+
+function isEmptyRecord(value: Record<string, unknown>): boolean {
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) return false;
+  }
+  return true;
 }
 
 /// A value as the opened call shows it: text as itself, anything else as indented JSON.
 export function prettyValue(value: unknown): string | undefined {
   // Nested too deep to indent (each level would indent every line below it): on one line, as it came.
   const raw = typeof value === "string" ? parseJSON(value) : value;
-  if (raw !== undefined && !printable(raw)) return typeof value === "string" ? value.replace(/\n$/, "") : flat(value);
+  if (raw !== undefined && !printable(raw))
+    return typeof value === "string" ? stripTrailingNewline(value) : flat(value);
   const clean = deepClean(value);
   if (clean === undefined || clean === null || clean === "") return undefined;
-  if (typeof clean === "string") return clean.replace(/\n$/, "");
-  if (isRecord(clean) && Object.keys(clean).length === 0) return undefined;
+  if (typeof clean === "string") return stripTrailingNewline(clean);
+  if (isRecord(clean) && isEmptyRecord(clean)) return undefined;
   return JSON.stringify(clean, null, 2);
 }
 
 /// The opened call's response. `strip`: whether the call's strip shows its envelope's images
 /// (toolImages.ts `stripsEnvelopeImages`).
 export function prettyOutput(output: string | undefined, strip = false): string | undefined {
+  if (!output) return undefined;
+  const parsed = parseJSON(output);
   // JSON holding a number a double would change (a 64-bit ID) shows as it came, never parsed and
   // rounded, as toolResult.ts shows it.
-  if (output && parseJSON(output) !== undefined && losesNumbers(output)) return output.replace(/\n$/, "");
+  if (parsed !== undefined && losesNumbers(output)) return stripTrailingNewline(output);
   // An envelope whose images the strip shows reads as the tool row reads it: its text, without them.
-  if (output && strip && envelopeImages(output).length) return toolResult(output, cleanText, true).text || undefined;
+  if (strip && envelopeImages(output).length) return toolResult(output, cleanText, true).text || undefined;
+  if (parsed === undefined) {
+    const clean = cleanText(output);
+    return clean ? stripTrailingNewline(clean) : undefined;
+  }
+  const peeled = oneLine(output) ? peelEnvelope(parsed) : undefined;
   // An envelope that holds more than text reads exactly as the tool row reads it: its text, then
   // each other part as the JSON it is, never cleaned or parsed again (toolResult.ts).
-  if (output && holdsMore(output)) return toolResult(output, cleanText).text || undefined;
-  return prettyValue(mcpValue(output));
+  if (peeled && (peeled.rest.length > 0 || holdsMore(stripTrailingNewline(cleanText(peeled.texts.join("\n\n"))), 1))) {
+    return toolResult(output, cleanText).text || undefined;
+  }
+  return prettyValue(unwrapMcpEnvelope(parsed, peeled));
 }
 
 /// The response as both its readable body and Find see it. Keep the MCP reader's recursive
@@ -448,8 +674,38 @@ function flat(value: unknown): string | undefined {
   }
 }
 
+function startsWithJsonContainer(text: string): boolean {
+  let i = 0;
+  const len = text.length;
+  while (i < len && isWsChar(text, i)) i += 1;
+  if (i >= len) return false;
+  const c = text.charCodeAt(i);
+  return c === 123 || c === 91;
+}
+
 function parseJSON(text: string | undefined): unknown {
   if (!text) return undefined;
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    i += 1;
+  }
+  if (i >= len) return undefined;
+  const first = text.charCodeAt(i);
+  if (
+    first !== 123 &&
+    first !== 91 &&
+    first !== 34 &&
+    first !== 45 &&
+    (first < 48 || first > 57) &&
+    first !== 116 &&
+    first !== 102 &&
+    first !== 110
+  ) {
+    return undefined;
+  }
   try {
     return JSON.parse(text);
   } catch {

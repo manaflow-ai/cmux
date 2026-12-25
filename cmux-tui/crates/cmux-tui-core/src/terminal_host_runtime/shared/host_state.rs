@@ -138,12 +138,12 @@ fn read_host_orphan_grace() -> Option<Duration> {
 
 /// Since when this host process (one terminal per process) has had no
 /// client stream, as the accept loop last saw it.
-static ORPHAN_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+static ORPHAN_SINCE: Mutex<Option<OrphanSince>> = Mutex::new(None);
 /// The host ended its terminal because its owner was gone: its exit record
 /// says [`crate::terminal_end::EXIT_OWNER_GONE`].
 static OWNER_GONE: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn set_orphan_since(since: Option<Instant>) {
+pub(crate) fn set_orphan_since(since: Option<OrphanSince>) {
     *ORPHAN_SINCE.lock().recover_poison() = since;
 }
 
@@ -151,6 +151,38 @@ pub(crate) fn set_orphan_since(since: Option<Instant>) {
 pub(crate) fn orphaned_for(min: Duration) -> bool {
     ORPHAN_SINCE.lock().recover_poison().is_some_and(|since| since.elapsed() >= min)
 }
+
+/// When an orphan wait began, by two clocks. `Instant` is the awake clock on
+/// a Mac (`CLOCK_UPTIME_RAW`): it stops while the Mac sleeps, so a laptop
+/// that sleeps every night took weeks to count [`ABANDONED_HOST_GRACE`],
+/// and abandoned hosts 8 to 11 days old were still running on Leo's Mac
+/// (cmuxterm-hq#8377, 2026-11-21). The wall clock counts sleep; a wall clock
+/// set back counts nothing, and the awake time still does.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OrphanSince {
+    awake: Instant,
+    wall: std::time::SystemTime,
+}
+
+impl OrphanSince {
+    pub(crate) fn now() -> Self {
+        Self { awake: Instant::now(), wall: std::time::SystemTime::now() }
+    }
+
+    /// The longer of the awake and the wall time since the wait began.
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.elapsed_at(Instant::now(), std::time::SystemTime::now())
+    }
+
+    pub(crate) fn elapsed_at(&self, awake: Instant, wall: std::time::SystemTime) -> Duration {
+        let awake = awake.saturating_duration_since(self.awake);
+        awake.max(wall.duration_since(self.wall).unwrap_or_default())
+    }
+}
+
+/// The longest one orphan wait blocks: a sleep the awake clock never counts
+/// is seen by the wall clock within this long of waking.
+pub(crate) const ORPHAN_RECHECK: Duration = Duration::from_secs(60 * 60);
 
 /// Record that the terminal is ended because the owner is gone.
 pub(crate) fn mark_owner_gone() {
@@ -176,14 +208,15 @@ pub(crate) fn record_root_removed() -> bool {
 }
 
 /// How long a host serves no client before it ends its terminal in every
-/// build, normal installs included: no cmux has shown the terminal for a
-/// week, so no daemon will adopt it again (a renamed tag's or a deleted
-/// build's record directory). A running daemon keeps a stream to every host
-/// it adopted. The holder's `cmux_holder::ABANDONED_GRACE` is the same week;
-/// the holder builds only on Unix, so this host-side copy stands on its own.
-/// Leo, 2026-11-09, on 35 terminal processes, some weeks old: "well those
-/// need to get auto cleaned up...".
-pub(crate) const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// build, normal installs included. A replacement daemon has this bounded
+/// window to adopt the host after its owner dies. A running daemon keeps a
+/// stream to every host it adopted, so active terminals are unaffected.
+/// Keep this aligned with `cmux_holder::ABANDONED_GRACE`.
+///
+/// Leo, 2026-11-21: a dead owner must not leave terminal hosts behind for
+/// days. Ten minutes matches the existing DEV/staging orphan window while
+/// leaving enough time for a restart on a loaded machine.
+pub(crate) const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(10 * 60);
 
 /// Whether a stray `SIGTERM` may end an orphaned host: only in a build with
 /// an orphan grace of its own, or once its record directory is gone. A
@@ -238,7 +271,7 @@ pub(crate) fn kitty_graphics_limits_within(
 }
 
 pub(crate) fn input_request_is_supported(selected_version: u16, request_id: u64) -> bool {
-    request_id == 0 || selected_version >= PROTOCOL_VERSION
+    request_id == 0 || selected_version >= INPUT_ACK_PROTOCOL_VERSION
 }
 
 pub(crate) fn persist_and_claim_host_exit_after_drain(
@@ -444,6 +477,58 @@ pub(crate) struct SmartStreamState {
     pub(crate) source_cursor: AtomicU64,
     pub(crate) applied_cursor: AtomicU64,
     pub(crate) retained: Mutex<SmartRetention>,
+    pub(crate) successor_hold: SuccessorHold,
+}
+
+/// The longest a host holds its PTY reader for a successor owner that has
+/// not subscribed yet; past it the host reads on, as before the hold.
+pub(crate) const SUCCESSOR_HOLD_MAX: Duration = Duration::from_secs(5);
+
+/// Set by a daemon's `Detach` for a successor ([`DETACH_FOR_SUCCESSOR`]):
+/// the PTY reader waits before publishing until the next owner mirror
+/// subscribes, so the bytes between the old owner's fence and the new
+/// owner's subscribe stay in the PTY and reach the new owner as output.
+#[derive(Default)]
+pub(crate) struct SuccessorHold {
+    until: Mutex<Option<Instant>>,
+    released: Condvar,
+}
+
+impl SuccessorHold {
+    pub(crate) fn hold(&self) {
+        *self.until.lock().recover_poison() = Some(Instant::now() + SUCCESSOR_HOLD_MAX);
+    }
+
+    pub(crate) fn release(&self) {
+        if self.until.lock().recover_poison().take().is_some() {
+            self.released.notify_all();
+        }
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        let mut until = self.until.lock().recover_poison();
+        match *until {
+            Some(deadline) if Instant::now() < deadline => true,
+            Some(_) => {
+                *until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Block until released or the bound passes.
+    pub(crate) fn wait(&self) {
+        let mut until = self.until.lock().recover_poison();
+        while let Some(deadline) = *until {
+            let now = Instant::now();
+            if now >= deadline {
+                *until = None;
+                break;
+            }
+            until = self.released.wait_timeout(until, deadline - now).recover_poison().0;
+        }
+    }
 }
 
 impl SmartStreamState {
@@ -454,6 +539,7 @@ impl SmartStreamState {
             source_cursor: AtomicU64::new(0),
             applied_cursor: AtomicU64::new(0),
             retained: Mutex::new(SmartRetention::default()),
+            successor_hold: SuccessorHold::default(),
         }
     }
 
@@ -803,10 +889,11 @@ pub(crate) fn snapshot_cwd(
     // belongs to this host. Use only the authenticated spawn fallback.
     let _ = term;
     let path = spawn_cwd.and_then(crate::platform::spawn_cwd_to_local_path)?;
-    // Only the negotiated current protocol understands authenticated
-    // provenance markers. Treat legacy and unknown values as legacy wire
-    // format so peers never receive a marker they cannot decode.
-    if protocol_version != PROTOCOL_VERSION {
+    // Authenticated provenance markers arrived with
+    // SPAWN_CWD_MARKER_PROTOCOL_VERSION and every version this build knows
+    // keeps them. Older and unknown versions get the legacy wire format, so
+    // a peer never receives a marker it cannot decode.
+    if !(SPAWN_CWD_MARKER_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol_version) {
         return Some(path.to_string_lossy().into_owned());
     }
     Some(format!(
@@ -818,33 +905,5 @@ pub(crate) fn snapshot_cwd(
 }
 
 #[cfg(test)]
-mod orphan_grace_tests {
-    use super::*;
-
-    #[test]
-    fn a_normal_install_ends_an_abandoned_host_after_a_week() {
-        assert_eq!(orphan_grace_in_force(None, false), ABANDONED_HOST_GRACE);
-        assert_eq!(ABANDONED_HOST_GRACE, Duration::from_secs(7 * 24 * 60 * 60));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn hosts_and_holders_end_abandoned_terminals_after_the_same_grace() {
-        assert_eq!(ABANDONED_HOST_GRACE, cmux_holder::ABANDONED_GRACE);
-    }
-
-    #[test]
-    fn a_build_grace_and_a_removed_record_directory_only_shorten_it() {
-        assert_eq!(
-            orphan_grace_in_force(Some(DEV_HOST_ORPHAN_GRACE), false),
-            DEV_HOST_ORPHAN_GRACE
-        );
-        let month = Duration::from_secs(30 * 24 * 60 * 60);
-        assert_eq!(orphan_grace_in_force(Some(month), false), ABANDONED_HOST_GRACE);
-        assert_eq!(orphan_grace_in_force(None, true), RECORD_ROOT_REMOVED_ORPHAN_GRACE);
-        assert_eq!(
-            orphan_grace_in_force(Some(Duration::from_secs(1)), true),
-            Duration::from_secs(1)
-        );
-    }
-}
+#[path = "host_state_orphan_grace_tests.rs"]
+mod orphan_grace_tests;

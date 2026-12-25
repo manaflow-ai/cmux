@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. Cold archive of old agent chats.
 //!
-//! Leo, 2026-11-09: "why the hell is it even so big anyways? just bc of claude? is there a way for
+//! Leo, 2026-11-09: "why is it even so big anyways? just bc of claude? is there a way for
 //! us to compress super hard? potentially auto compress old history to save disk? some sort of
 //! cold archival thing, like a TRUE \"archive chat\" type thing that you can stil preview a sliver
 //! of but otherwise just... like, essentially put the same kinda scrutiny we do on RAM as we do for
@@ -30,6 +30,15 @@
 //! (`hub/retention.rs`, same wakes and stop condition) also archives every chat idle for
 //! `agents.chats.coldArchiveAfterDays` (default 30): no record logged and no metadata change in
 //! that long. The settings are read from the settings file at each pass.
+//!
+//! A chat brought back is not archived again by an automatic pass (this one or the store
+//! pressure pass, `store_pressure.rs`) for [`REARCHIVE_HOLD_MS`] after ([`Recent`]). A read
+//! leaves `updated_at` as it was, so the 30-day pass took the same chat again at its next
+//! wake, and the next read brought it back: on a lane VM, 2026-11-26 20:10Z to
+//! 2026-11-27 01:34Z, 2,249 rehydrates of 453 chats (one 14 times), 11.0 GB decompressed, and
+//! passes archiving 391, 305 and 289 chats each, beside the 1 h when the daemon grew 752 MB.
+//! `_acpmux/cold_archive` still archives a chat when asked. `daemon status` shows the churn
+//! as `gauges.coldRehydrates`.
 
 use super::*;
 use crate::store::{ColdPreview, PreviewMessage};
@@ -42,7 +51,7 @@ pub(crate) const COLD_CHANGED: &str = "cold_archive";
 /// An unlogged event of `session`'s row: `dir` routes it (`server::deliver`), `kind` names it.
 fn unlogged_row_event(session: &Session, kind: &str) -> HubEvent {
     HubEvent {
-        session_id: session.id.clone(),
+        session_id: session.id_shared.clone(),
         record: Arc::new(EventRecord {
             seq: 0,
             at: now_ms(),
@@ -53,8 +62,10 @@ fn unlogged_row_event(session: &Session, kind: &str) -> HubEvent {
         }),
         remote: None,
         update_line: Default::default(),
+        event_params: Default::default(),
         row: Default::default(),
         list_seq: 0,
+        peer_batch: false,
     }
 }
 
@@ -70,6 +81,87 @@ pub(crate) const SETTING_ON: &str = "agents.chats.coldArchive";
 /// After how many idle days.
 pub(crate) const SETTING_DAYS: &str = "agents.chats.coldArchiveAfterDays";
 const DEFAULT_DAYS: u64 = 30;
+
+/// How long a chat brought back from its archive stays out of the automatic passes.
+pub(crate) const REARCHIVE_HOLD_MS: u64 = 6 * 60 * 60 * 1000;
+/// Grace period after daemon startup before the automatic cold-archive pass begins, so agent
+/// adoption, warm-pool starts, and interactive work after launch/takeover are not starved.
+pub(super) const STARTUP_DELAY: std::time::Duration = std::time::Duration::from_secs(120);
+/// Maximum idle chats archived in a single automatic pass; any remaining backlog continues after
+/// [`CONTINUATION_DELAY`].
+pub(super) const PASS_MAX_CHATS: u64 = 16;
+/// Maximum uncompressed log bytes archived in a single automatic pass (always allowing the first
+/// eligible chat so a single large chat still makes progress).
+pub(super) const PASS_MAX_BYTES: u64 = 128 * 1024 * 1024;
+/// Pause between chats inside an automatic pass when the host is quiet.
+pub(super) const INTER_CHAT_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+/// Longer pause between chats when an interactive turn is active or host load exceeds core count.
+pub(super) const BUSY_INTER_CHAT_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+/// Delay before resuming an automatic cold-archive pass that hit its per-pass cap.
+pub(super) const CONTINUATION_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether a log whose newest segment was written at `written_at` came back lately while the
+/// chat itself stayed as it was (`updated_at` older): a rehydrate writes every segment anew
+/// (`store/cold.rs` `thaw`), and so does a compaction; a new record moves `updated_at` too.
+/// The hold [`Recent`] keeps, read from the disk, so it outlives the daemon.
+pub(crate) fn log_back_lately(written_at: Option<u64>, updated_at: u64, now: u64) -> bool {
+    written_at.is_some_and(|written| {
+        updated_at < written && now.saturating_sub(written) < REARCHIVE_HOLD_MS
+    })
+}
+
+/// The most chats [`Recent`] remembers; past it the oldest go first (counted as `evicted`).
+pub(crate) const RECENT_CAP: usize = 4096;
+
+/// The chats brought back from their cold archive lately (`Hub::cold_recent`), each with when:
+/// at most [`RECENT_CAP`], none older than [`REARCHIVE_HOLD_MS`] once a newer one comes.
+#[derive(Default)]
+pub(crate) struct Recent {
+    at: std::collections::HashMap<String, u64>,
+    /// `(when, id)` in the order they came; an entry whose `when` is no longer the chat's own
+    /// in `at` was replaced by a later rehydrate and is skipped.
+    order: std::collections::VecDeque<(u64, String)>,
+}
+
+impl Recent {
+    /// Notes `id` brought back at `now`, and lets go what is past the hold or over the cap:
+    /// how many it let go while still inside the hold.
+    pub(crate) fn note(&mut self, id: &str, now: u64) -> u64 {
+        self.at.insert(id.to_owned(), now);
+        self.order.push_back((now, id.to_owned()));
+        let mut evicted = 0;
+        while let Some((when, front)) = self.order.front() {
+            let current = self.at.get(front) == Some(when);
+            let old = now.saturating_sub(*when) >= REARCHIVE_HOLD_MS;
+            if current && !old && self.at.len() <= RECENT_CAP {
+                break;
+            }
+            if current {
+                self.at.remove(front);
+                evicted += u64::from(!old);
+            }
+            self.order.pop_front();
+        }
+        // One chat brought back again and again leaves replaced entries mid-queue: rebuild
+        // the queue from the map before it holds more than twice the cap.
+        if self.order.len() > 2 * RECENT_CAP {
+            let mut order: Vec<(u64, String)> =
+                self.at.iter().map(|(id, when)| (*when, id.clone())).collect();
+            order.sort();
+            self.order = order.into();
+        }
+        evicted
+    }
+
+    /// Whether `id` came back less than [`REARCHIVE_HOLD_MS`] before `now`.
+    pub(crate) fn lately(&self, id: &str, now: u64) -> bool {
+        self.at.get(id).is_some_and(|when| now.saturating_sub(*when) < REARCHIVE_HOLD_MS)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.at.len()
+    }
+}
 
 /// How long a chat stays idle before a pass archives it, from the settings document; None when
 /// automatic archiving is off.
@@ -90,6 +182,22 @@ fn auto_after_now() -> Option<std::time::Duration> {
         crate::user_settings::Settings::Parsed(doc) => auto_after(&doc),
         _ => None,
     }
+}
+
+/// Fast conservative byte filter for `Store::scan_matching` when building a cold-archive preview:
+/// skips non-message records before JSON parsing and avoids writing throwaway `search-index/`
+/// files that `commit_cold` would immediately delete.
+fn preview_line_may_match(line: &[u8]) -> bool {
+    if let Some(pos) = memchr::memmem::find(line, b"\"kind\":\"")
+        && let Some(rest) = line.get(pos + 8..)
+        && let Some(end) = memchr::memchr(b'"', rest)
+        && let Some(kind) = rest.get(..end)
+    {
+        return crate::session_search::KINDS.iter().any(|k| k.as_bytes() == kind);
+    }
+    crate::session_search::KINDS
+        .iter()
+        .any(|kind| memchr::memmem::find(line, kind.as_bytes()).is_some())
 }
 
 /// A preview's messages: each of `entries` (the log's last ones) cut to [`PREVIEW_CHARS`].
@@ -156,30 +264,63 @@ impl Hub {
         cutoff: Option<u64>,
         hosted: &std::collections::HashSet<String>,
     ) -> Result<ColdPreview, &'static str> {
+        self.cold_archive_chat_at(session, cutoff, hosted, false)
+    }
+
+    /// [`Self::cold_archive_chat`], with `background` lowering the lock-free preview scan and zstd
+    /// staging to [`crate::qos::background`] while keeping the locked commit at normal priority.
+    fn cold_archive_chat_at(
+        &self,
+        session: &Arc<Session>,
+        cutoff: Option<u64>,
+        hosted: &std::collections::HashSet<String>,
+        background: bool,
+    ) -> Result<ColdPreview, &'static str> {
         let seen = self.coldable(session, cutoff, hosted)?;
-        // The whole log is read once for its messages; only the last few are held.
-        let mut count = 0u64;
-        let mut entries = std::collections::VecDeque::with_capacity(PREVIEW_MESSAGES + 1);
-        let read = self.store.text_entries(&session.id, &mut |entry| {
-            count += 1;
-            entries.push_back(entry);
-            if entries.len() > PREVIEW_MESSAGES {
-                entries.pop_front();
-            }
-        });
-        if let Err(e) = read {
-            tracing::warn!(session = %session.id, "cold archive: preview: {e:#}");
-            return Err("error");
-        }
-        let (messages, last) = (count, preview_messages(entries));
-        let staged = match self.store.stage_cold(&session.id) {
-            Ok(Some(staged)) => staged,
-            Ok(None) => return Err("no log"),
-            Err(e) => {
-                tracing::warn!(session = %session.id, "cold archive: {e:#}");
-                return Err("error");
-            }
-        };
+        // Stream the log once for its preview without writing throwaway `search-index/` files or
+        // buffering every entry in memory, then stage the zstd archive; neither holds any lock
+        // chat traffic takes, so automatic passes run them in background QoS.
+        let stage =
+            || -> Result<(u64, Vec<PreviewMessage>, crate::store::StagedCold), &'static str> {
+                let mut count = 0u64;
+                let mut entries = std::collections::VecDeque::with_capacity(PREVIEW_MESSAGES + 1);
+                let read = crate::session_search::project_records(
+                    |feed| {
+                        self.store.scan_matching(
+                            &session.id,
+                            0,
+                            &preview_line_may_match,
+                            &mut |rec| {
+                                feed(rec);
+                                true
+                            },
+                        )
+                    },
+                    &mut |entry| {
+                        count += 1;
+                        entries.push_back(entry);
+                        if entries.len() > PREVIEW_MESSAGES {
+                            entries.pop_front();
+                        }
+                    },
+                );
+                if let Err(e) = read {
+                    tracing::warn!(session = %session.id, "cold archive: preview: {e:#}");
+                    return Err("error");
+                }
+                let (messages, last) = (count, preview_messages(entries));
+                let staged = match self.store.stage_cold(&session.id) {
+                    Ok(Some(staged)) => staged,
+                    Ok(None) => return Err("no log"),
+                    Err(e) => {
+                        tracing::warn!(session = %session.id, "cold archive: {e:#}");
+                        return Err("error");
+                    }
+                };
+                Ok((messages, last, staged))
+            };
+        let (messages, last, staged) =
+            if background { crate::qos::background(stage) } else { stage() }?;
         let stats = staged.stats;
         let committed = {
             let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -216,6 +357,8 @@ impl Hub {
             self.cold_changed(session);
             return Err("changed");
         }
+        // Release per-session log caches now that the chat's log is cold on disk.
+        self.forget_cold_session_caches(session);
         // A failed save leaves the chat archived without its preview: it lists as before, and its
         // first read brings it back.
         self.save_meta(session);
@@ -227,6 +370,15 @@ impl Hub {
             "cold-archived a chat"
         );
         Ok(preview)
+    }
+
+    /// Drops in-memory log-derived caches on `session` after its log moved into `cold.zst`:
+    /// each reloads lazily if the chat is ever reopened and rehydrated.
+    fn forget_cold_session_caches(&self, session: &Session) {
+        self.forget_history_fold(session);
+        *session.reply_slot.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        *session.message_ids.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *session.prompt_index.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Brings `session`'s log back from its cold archive and drops its preview. Whether it was
@@ -255,15 +407,35 @@ impl Hub {
         let _ = self.events.send_row(session, unlogged_row_event(session, kind));
     }
 
-    /// Installs the store's rehydrate hook: the chat's id goes in `cold_rehydrated` and the
-    /// worker wakes. The hook runs inside the store's locks (an append's, a read's), so it takes
-    /// only that set's lock, which nothing else holds across a call.
+    /// Installs the store's rehydrate hook: the chat's id goes in `cold_rehydrated` and in
+    /// `cold_recent`, and the worker wakes. The hook runs inside the store's locks (an append's,
+    /// a read's), so it takes only those two leaf locks, which nothing else holds across a call.
     pub(super) fn watch_rehydrates(&self) {
         let (set, wake) = (self.cold_rehydrated.clone(), self.cold_wake.clone());
+        let recent = self.cold_recent.clone();
         self.store.on_rehydrate(Arc::new(move |id: &str| {
             set.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned());
+            {
+                let mut recent = recent.lock().unwrap_or_else(|e| e.into_inner());
+                let evicted = recent.note(id, now_ms());
+                crate::gauges::cold_rehydrates().rehydrated(recent.len(), RECENT_CAP, evicted);
+            }
             wake.notify_one();
         }));
+    }
+
+    /// Whether an automatic pass leaves `session` alone: it came back from its archive less
+    /// than [`REARCHIVE_HOLD_MS`] ago (counted as `heldBack`).
+    pub(super) fn rehydrated_lately(&self, session: &Session) -> bool {
+        let lately = self
+            .cold_recent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lately(&session.id, now_ms());
+        if lately {
+            crate::gauges::cold_rehydrates().held_back(1);
+        }
+        lately
     }
 
     /// Drops the preview of every chat the store brought back since the last call, in memory and
@@ -339,7 +511,7 @@ impl Hub {
 
     /// [`Self::warm_chat`] by id, for a chat the hub holds.
     pub(super) fn warm_chat_id(&self, id: &str) {
-        let live = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+        let live = self.session_get(id);
         if let Some(session) = live {
             self.warm_chat(&session);
         }
@@ -409,43 +581,191 @@ impl Hub {
             && !self.importing.lock().unwrap_or_else(|e| e.into_inner()).contains(&session.id)
     }
 
-    /// The automatic pass, on the retention worker (`hub/retention.rs`): every chat idle past
-    /// the setting, oldest first, one at a time, stopping between two chats at a shutdown. A
-    /// preview whose chat a store read brought back is dropped here. Nothing when the setting is
-    /// off.
-    pub(super) fn cold_pass(self: &Arc<Self>) {
-        if let Some(after) = auto_after_now() {
-            self.cold_pass_after(after);
+    /// Whether interactive turns are active or the machine's 1-minute load average exceeds its
+    /// logical core count: used to pace background cold-archiving more gently while the host is
+    /// busy.
+    fn cold_pass_host_busy(&self) -> bool {
+        let active_turn = self
+            .live_session_handles()
+            .iter()
+            .any(|s| s.turn().is_some() || s.turn_claimed.load(Ordering::SeqCst));
+        if active_turn {
+            return true;
         }
+        #[cfg(unix)]
+        {
+            let mut load = [0.0_f64; 1];
+            let cores =
+                std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get) as f64;
+            // SAFETY: `getloadavg` writes at most 1 `c_double` into `load`.
+            if unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1 && load[0] >= cores {
+                return true;
+            }
+        }
+        false
     }
 
-    /// [`Self::cold_pass`] for chats idle longer than `after`: how many it archived.
-    fn cold_pass_after(self: &Arc<Self>, after: std::time::Duration) -> u64 {
+    /// Whether `session` should be skipped before archiving in an automatic pass, settling stale
+    /// cold metadata and counting recently-rehydrated hold-backs.
+    fn cold_pass_skip(
+        &self,
+        session: &Arc<Session>,
+        cutoff: u64,
+        hosted: &std::collections::HashSet<String>,
+    ) -> bool {
+        if session.read_meta(|m| m.cold.clone()).is_some() {
+            if !self.store.is_cold(&session.id) {
+                self.warm_chat(session);
+            }
+            return true;
+        }
+        if self.rehydrated_lately(session) {
+            return true;
+        }
+        // `Recent` is in memory: a restart forgot every chat a read brought back, and this
+        // pass (on the retention worker, minutes after the start) archived them all again.
+        // A developer Mac, 2026-12-08..10: 45 daemon starts, about 17k rehydrates and 17k
+        // archives, 70% of them in the 10 minutes after a start, one 34 MB chat archived 7
+        // times byte for byte the same; the daemon sat at 100-110% CPU in `stage_cold`
+        // (zstd and sha256) after each start. The log's own write time holds it across one.
+        let updated_at = session.read_meta(|m| m.updated_at);
+        if log_back_lately(self.store.log_written_at(&session.id), updated_at, now_ms()) {
+            crate::gauges::cold_rehydrates().held_back(1);
+            return true;
+        }
+        self.coldable(session, Some(cutoff), hosted).is_err()
+    }
+
+    /// The automatic pass, on the retention worker (`hub/retention.rs`): archives at most
+    /// [`PASS_MAX_CHATS`] chats and [`PASS_MAX_BYTES`] uncompressed bytes per pass, oldest first,
+    /// one chat per blocking turn at background QoS with a yield pause between chats. Returns
+    /// whether more eligible chats remain so the worker can resume after [`CONTINUATION_DELAY`].
+    pub(super) async fn cold_pass_async(self: &Arc<Self>) -> bool {
+        let Some(after) = auto_after_now() else { return false };
+        self.cold_pass_async_with(
+            after,
+            PASS_MAX_CHATS,
+            PASS_MAX_BYTES,
+            INTER_CHAT_PAUSE,
+            BUSY_INTER_CHAT_PAUSE,
+        )
+        .await
+        .1
+    }
+
+    async fn cold_pass_async_with(
+        self: &Arc<Self>,
+        after: std::time::Duration,
+        max_chats: u64,
+        max_bytes: u64,
+        pause: std::time::Duration,
+        busy_pause: std::time::Duration,
+    ) -> (u64, bool) {
         let cutoff = now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX));
-        let hosted = Self::live_host_sessions();
-        let mut sessions = self.sessions();
-        sessions.sort_by_key(|s| s.meta().updated_at);
-        let (mut archived, mut before, mut after_bytes) = (0u64, 0u64, 0u64);
+        let hub = self.clone();
+        let Ok((hosted, sessions)) = tokio::task::spawn_blocking(move || {
+            let hosted = Arc::new(Self::live_host_sessions());
+            let mut sessions = hub.sessions();
+            sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+            (hosted, sessions)
+        })
+        .await
+        else {
+            return (0, false);
+        };
+        let (mut archived, mut before, mut after_bytes, mut has_more) = (0u64, 0u64, 0u64, false);
         for session in sessions {
             if self.shutting_down() {
                 break;
             }
-            if session.meta().cold.is_some() {
-                if !self.store.is_cold(&session.id) {
-                    self.warm_chat(&session);
+            let at_budget = archived >= max_chats || (archived > 0 && before >= max_bytes);
+            let hub = self.clone();
+            let s = session.clone();
+            let hosted_ref = hosted.clone();
+            let step = tokio::task::spawn_blocking(move || {
+                if hub.cold_pass_skip(&s, cutoff, &hosted_ref) {
+                    return None;
                 }
+                if at_budget {
+                    return Some(Err("budget"));
+                }
+                Some(hub.cold_archive_chat_at(&s, Some(cutoff), &hosted_ref, true))
+            })
+            .await;
+            match step {
+                Ok(None) => continue,
+                Ok(Some(Err("budget"))) => {
+                    has_more = true;
+                    break;
+                }
+                Ok(Some(Ok(preview))) => {
+                    archived += 1;
+                    before += preview.bytes_before;
+                    after_bytes += preview.bytes_after;
+                    let delay = if self.cold_pass_host_busy() { busy_pause } else { pause };
+                    if !delay.is_zero() && !self.shutting_down() {
+                        tokio::time::sleep(delay).await;
+                    }
+                }
+                Ok(Some(Err(_))) => {}
+                Err(e) => {
+                    tracing::warn!("cold archive pass: {e}");
+                    break;
+                }
+            }
+        }
+        if archived > 0 {
+            crate::heap_return::return_freed();
+            tracing::info!(
+                "cold archive: {archived} idle chats, {before} bytes to {after_bytes}{}",
+                if has_more { "; more eligible, continuing after cooldown" } else { "" }
+            );
+        }
+        (archived, has_more)
+    }
+
+    /// Synchronous [`Self::cold_pass_async`] for unit tests: archives up to `max_chats` and
+    /// `max_bytes` (always allowing the first eligible chat) and reports `(archived, has_more)`.
+    #[cfg(test)]
+    fn cold_pass_after_capped(
+        self: &Arc<Self>,
+        after: std::time::Duration,
+        max_chats: u64,
+        max_bytes: u64,
+    ) -> (u64, bool) {
+        let cutoff = now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX));
+        let hosted = Self::live_host_sessions();
+        let mut sessions = self.sessions();
+        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+        let (mut archived, mut before, mut after_bytes, mut has_more) = (0u64, 0u64, 0u64, false);
+        for session in sessions {
+            if self.shutting_down() {
+                break;
+            }
+            if self.cold_pass_skip(&session, cutoff, &hosted) {
                 continue;
             }
-            if let Ok(preview) = self.cold_archive_chat(&session, Some(cutoff), &hosted) {
+            if archived >= max_chats || (archived > 0 && before >= max_bytes) {
+                has_more = true;
+                break;
+            }
+            if let Ok(preview) = self.cold_archive_chat_at(&session, Some(cutoff), &hosted, true) {
                 archived += 1;
                 before += preview.bytes_before;
                 after_bytes += preview.bytes_after;
             }
         }
         if archived > 0 {
+            crate::heap_return::return_freed();
             tracing::info!("cold archive: {archived} idle chats, {before} bytes to {after_bytes}");
         }
-        archived
+        (archived, has_more)
+    }
+
+    /// [`Self::cold_pass_after_capped`] with no cap, for existing unit tests.
+    #[cfg(test)]
+    fn cold_pass_after(self: &Arc<Self>, after: std::time::Duration) -> u64 {
+        self.cold_pass_after_capped(after, u64::MAX, u64::MAX).0
     }
 }
 
@@ -465,6 +785,6 @@ fn after_cold_commit(hub: &Hub, session: &Session) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "cold_archive_tests.rs"]
 mod tests;

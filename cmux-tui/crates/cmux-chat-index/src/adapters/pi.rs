@@ -14,7 +14,9 @@ use serde_json::Value;
 
 use super::{PathRole, argv, files_one_level_down, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record};
+use memchr::memmem;
+
+use crate::lines::OpenedSession;
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::text::{prompt_text, title_line};
@@ -49,7 +51,9 @@ pub(super) fn read(
     stamp: FileStamp,
     prev: Option<&FileState>,
 ) -> io::Result<FileRead> {
-    let header = read_first_record(path)?
+    let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
+    let header = session
+        .first_record()?
         .filter(|record| record.get("type").and_then(Value::as_str) == Some("session"));
     let Some(header) = header else {
         return Ok(FileRead {
@@ -57,9 +61,11 @@ pub(super) fn read(
             state: FileState { stamp, offset: stamp.size, ..FileState::default() },
         });
     };
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
-        if contains(line, br#""type":"message""#) {
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let message_finder = memmem::Finder::new(br#""type":"message""#);
+    let info_finder = memmem::Finder::new(br#""type":"session_info""#);
+    let offset = session.fold_from(from, |line| {
+        if message_finder.find(line).is_some() {
             tally.messages += 1;
             if tally.first_prompt.is_none() {
                 let record: Option<Value> = serde_json::from_slice(line).ok();
@@ -71,7 +77,7 @@ pub(super) fn read(
                         message.and_then(|message| message.get("content")).and_then(prompt_text);
                 }
             }
-        } else if contains(line, br#""type":"session_info""#)
+        } else if info_finder.find(line).is_some()
             && let Ok(record) = serde_json::from_slice::<Value>(line)
         {
             tally.name = record.get("name").and_then(Value::as_str).and_then(title_line);
@@ -105,7 +111,8 @@ pub(super) fn read(
             cwd_needed: false,
         },
     });
-    Ok(FileRead { entry, state: FileState::folded(path, stamp, offset, tally) })
+    let state = session.folded_state(stamp, offset, tally);
+    Ok(FileRead { entry, state })
 }
 
 pub(super) fn classify(parts: &[&str]) -> PathRole {

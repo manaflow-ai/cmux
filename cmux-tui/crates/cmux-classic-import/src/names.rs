@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::limits::objects;
+use crate::model::MAX_KEY_BYTES;
 
 /// The longest workspace name the daemon takes, in UTF-8 bytes.
 pub const MAX_NAME_BYTES: usize = 1024;
@@ -90,6 +91,13 @@ pub fn clues(value: &Map<String, Value>, home: &str) -> Clues {
     }
 }
 
+/// Whether the person gave `value` its title. Classic marks a title it chose
+/// itself `auto`; a save from before that mark holds only typed ones.
+pub fn named_by_person(value: &Map<String, Value>) -> bool {
+    non_empty(value, &["customTitle"]).is_some()
+        && value.get("customTitleSource").and_then(Value::as_str) != Some("auto")
+}
+
 /// The person's own title; else a running command or tab title, the agent
 /// it ran, or the folder's name. Names several workspaces share take each
 /// one's branch, and a number only as the last resort.
@@ -107,12 +115,16 @@ pub fn names(clues: &[Clues]) -> Vec<String> {
             fitting(name, MAX_NAME_BYTES - 128)
         })
         .collect();
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut counts: HashMap<&str, usize> = HashMap::with_capacity(names.len());
     for name in &names {
-        *counts.entry(name.clone()).or_default() += 1;
+        *counts.entry(name.as_str()).or_default() += 1;
     }
-    for (name, clue) in names.iter_mut().zip(clues) {
-        if counts.get(name.as_str()).is_some_and(|count| *count > 1)
+    let duplicated: Vec<bool> = names
+        .iter()
+        .map(|name| counts.get(name.as_str()).is_some_and(|&count| count > 1))
+        .collect();
+    for ((name, clue), is_dup) in names.iter_mut().zip(clues).zip(duplicated) {
+        if is_dup
             && clue.custom.is_none()
             && let Some(branch) = clue.branch.as_ref().filter(|branch| *branch != name)
         {
@@ -120,7 +132,9 @@ pub fn names(clues: &[Clues]) -> Vec<String> {
             name.push_str(branch);
         }
         // Cut before numbering, with room for ` <n>`, so a number always tells two apart.
-        *name = fitting(name, MAX_NAME_BYTES - NUMBER_ROOM);
+        if name.len() > MAX_NAME_BYTES - NUMBER_ROOM {
+            *name = fitting(name, MAX_NAME_BYTES - NUMBER_ROOM);
+        }
     }
     let mut used: HashSet<String> = HashSet::new();
     let mut next: HashMap<String, usize> = HashMap::new();
@@ -148,20 +162,25 @@ pub fn fitting(name: &str, bytes: usize) -> String {
     if name.len() <= bytes {
         return name.to_string();
     }
-    name.char_indices()
-        .take_while(|(index, character)| index + character.len_utf8() <= bytes)
-        .map(|(_, character)| character)
-        .collect()
+    let mut end = bytes;
+    while end > 0 && !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.get(..end).unwrap_or("").to_string()
 }
 
 /// The workspace's identity across classic saves: `stableId`, else
-/// `workspaceId`, else (a very old snapshot) an FNV-1a digest of its folder,
-/// its name and its panel ids.
+/// `workspaceId`, else (a very old snapshot, or ids too long for the ledger
+/// step that records them) an FNV-1a digest of its folder, its name and its
+/// panel ids.
 pub fn key(value: &Map<String, Value>, name: &str, home: &str) -> String {
-    // The first field holding a non-empty string wins.
-    let id = ["stableId", "stable_id", "workspaceId", "workspace_id"]
-        .iter()
-        .find_map(|field| value.get(*field).and_then(Value::as_str).filter(|id| !id.is_empty()));
+    // The first field holding a non-empty string that fits a ledger step wins.
+    let id = ["stableId", "stable_id", "workspaceId", "workspace_id"].iter().find_map(|field| {
+        value
+            .get(*field)
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= MAX_KEY_BYTES)
+    });
     if let Some(id) = id {
         return id.to_string();
     }
@@ -175,70 +194,25 @@ pub fn key(value: &Map<String, Value>, name: &str, home: &str) -> String {
     format!("derived:{hash:x}")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn clue(title: &str, branch: Option<&str>) -> Clues {
-        Clues {
-            custom: None,
-            titles: vec![title.into()],
-            agent: None,
-            branch: branch.map(str::to_string),
-            folder: "f".into(),
+/// Stable ledger key for a classic window's Dock (`window.dock`, cmux#74660): `dock:<windowId>`
+/// when the window has an id that fits, else an FNV-1a digest of the window index and dock panel ids.
+pub fn dock_key(window_id: Option<&str>, window_index: usize, dock: &Map<String, Value>) -> String {
+    if let Some(id) = window_id.filter(|id| !id.is_empty()) {
+        let candidate = format!("dock:{id}");
+        if candidate.len() <= MAX_KEY_BYTES {
+            return candidate;
         }
     }
-
-    #[test]
-    fn shared_names_take_their_branch_then_a_number() {
-        let names = names(&[
-            clue("vim", Some("main")),
-            clue("vim", Some("dev")),
-            clue("vim", None),
-            clue("zsh", Some("x")),
-        ]);
-        assert_eq!(names, ["vim · main", "vim · dev", "vim", "zsh"]);
-        let names = super::names(&[clue("vim", None), clue("vim", None)]);
-        assert_eq!(names, ["vim", "vim 2"]);
+    let panels = objects(dock.get("panels")).unwrap_or_default();
+    let mut parts = vec![format!("dock-window-{window_index}")];
+    parts.extend(panels.iter().filter_map(|panel| panel.get("id")?.as_str().map(str::to_string)));
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in parts.join("\u{1f}").bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
     }
-
-    #[test]
-    fn a_name_over_the_daemons_limit_is_cut_at_a_character_and_stays_unique() {
-        let long = "é".repeat(800);
-        let names = names(&[clue(&long, None), clue(&long, None)]);
-        assert!(names.iter().all(|name| name.len() <= MAX_NAME_BYTES));
-        assert_eq!(names[0].len(), 896);
-        assert_ne!(names[0], names[1]);
-    }
-
-    /// Two long names that differ only past the limit still come out different.
-    #[test]
-    fn names_cut_at_the_limit_stay_unique() {
-        let long = "x".repeat(1_000);
-        let (a, b) = (format!("{}a", "b".repeat(200)), format!("{}b", "b".repeat(200)));
-        let names = names(&[
-            clue(&long, Some(&a)),
-            clue(&long, Some(&b)),
-            clue("vim 2", None),
-            clue("vim", None),
-            clue("vim", None),
-        ]);
-        assert!(names.iter().all(|name| name.len() <= MAX_NAME_BYTES));
-        assert_ne!(names[0], names[1]);
-        assert_eq!(names[2..], ["vim 2", "vim", "vim 3"]);
-    }
-
-    #[test]
-    fn path_titles_are_not_names_and_the_folder_is_the_last_resort() {
-        let value: Value = serde_json::json!({
-            "currentDirectory": "/Users/me/proj/",
-            "processTitle": "~/proj",
-            "panels": [{"title": "/bin/zsh"}, {"title": "  "}]
-        });
-        let clues = clues(value.as_object().unwrap(), "/Users/me");
-        assert!(clues.titles.is_empty());
-        assert_eq!(clues.folder, "proj");
-        let root: Value = serde_json::json!({"currentDirectory": "/"});
-        assert_eq!(super::clues(root.as_object().unwrap(), "/h").folder, UNNAMED);
-    }
+    format!("dock:derived:{hash:x}")
 }
+
+#[cfg(test)]
+#[path = "names_tests.rs"]
+mod tests;

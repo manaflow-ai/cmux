@@ -11,6 +11,49 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CompactionNote } from "../src/agent-session/acpmux/conversation/CompactionNote";
 import { compactTokens } from "../src/agent-session/acpmux/conversation/compactionNoteModel";
+import { compactionOf } from "../src/agent-session/acpmux/direct/sessionUpdates";
+import { setExperimentSwitches } from "../src/experiments/switches";
+
+test("the threshold insight needs opt-in and an observed automatic boundary", () => {
+  const draw = (fields: Record<string, unknown> = {}) => {
+    const compaction = compactionOf({
+      state: "completed",
+      trigger: "auto",
+      preTokens: 386_000,
+      ...fields,
+    })!;
+    return renderToStaticMarkup(createElement(CompactionNote, { compaction }));
+  };
+  const message = "autoCompactWindow";
+  try {
+    setExperimentSwitches({});
+    expect(draw()).not.toContain(message);
+    setExperimentSwitches({ compactionThresholdInsight: true });
+    expect(draw()).toContain(message);
+    expect(draw()).toContain("386k");
+    const withSizes = draw({ postTokens: 24_000 });
+    expect(withSizes).toContain(message);
+    expect(withSizes).toContain("24k");
+    expect(withSizes.match(/386k/g)).toHaveLength(1);
+    for (const fields of [
+      { trigger: "manual" },
+      { trigger: undefined },
+      { reason: "cache_expiry" },
+      { state: "running" },
+      { state: "failed" },
+      { preTokens: undefined },
+      { preTokens: -1 },
+      { preTokens: 1.5 },
+      { preTokens: 0 },
+    ]) {
+      expect(draw(fields)).not.toContain(message);
+    }
+    setExperimentSwitches({ compactionThresholdInsight: false });
+    expect(draw()).not.toContain(message);
+  } finally {
+    setExperimentSwitches({});
+  }
+});
 
 const CHAT = "0190a000-0000-7000-8000-0000000000c7";
 const START = Date.UTC(2026, 9, 18, 9, 0, 0);
@@ -160,7 +203,7 @@ test("a compaction is one row: running, then how it ended", async () => {
     ),
   );
   expect(compactions().map((row) => [row.id, row.compaction])).toEqual([
-    [id, { state: "completed", reason: "account_switch", preTokens: 27183, postTokens: 2047 }],
+    [id, { state: "completed", trigger: "manual", reason: "account_switch", preTokens: 27183, postTokens: 2047 }],
   ]);
   expect(rows().some((row) => (row.text ?? "").includes("PLUM-42"))).toBe(false);
 
@@ -243,6 +286,30 @@ test("a live compaction stops running when its turn ends or the next turn starts
     ),
   );
   expect(states()?.map((compaction) => compaction?.state)).toEqual(["failed", "failed"]);
+});
+
+test("a late compaction result stays between the steer that settled it and the next steer", async () => {
+  const steps: Step[] = [
+    ["mux", "user_message", { text: "/compact" }],
+    ["mux", "turn_started", {}],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["mux", "user_message", { text: "first steer", steer: true }],
+    ["mux", "turn_started", {}],
+    ["mux", "user_message", { text: "second steer", steer: true }],
+  ];
+  const late: Step = ["in", "compaction", update({ sessionUpdate: "compaction", state: "completed" })];
+  const order = (rows: AcpmuxRow[]) =>
+    rows
+      .filter((row) => row.kind === "user" || row.kind === "compaction")
+      .map((row) => row.text ?? row.compaction?.state);
+  const daemon = fakeDaemon(record(steps));
+  const live = await connect(daemon);
+  expect(order(live.rows())).toEqual(["/compact", "first steer", "failed", "second steer"]);
+  daemon.push(record([late], steps.length + 1));
+  const completed = ["/compact", "first steer", "completed", "second steer"];
+  expect(order(live.rows())).toEqual(completed);
+  const reloaded = await connect(fakeDaemon(record([...steps, late])));
+  expect(order(reloaded.rows())).toEqual(completed);
 });
 
 test("a compaction that ends after a forced Stop ended its turn stays one row", async () => {
@@ -1269,7 +1336,7 @@ test("a compaction's repeated running updates stay its one row", async () => {
       7,
     ),
   );
-  expect(compactions()).toEqual([[3, { state: "completed", preTokens: 352235, postTokens: 24315 }]]);
+  expect(compactions()).toEqual([[3, { state: "completed", trigger: "auto", preTokens: 352235, postTokens: 24315 }]]);
 });
 
 // The same chat later: sr2 started an account-switch compaction between turns, the next prompt's
@@ -1440,7 +1507,8 @@ const spinners = (rows: AcpmuxRow[]) =>
     .filter((row) => row.kind === "compaction" && row.compaction)
     .map((row) => renderToStaticMarkup(createElement(CompactionNote, { compaction: row.compaction! })))
     .join("")
-    .split('class="cv-spinner"').length - 1;
+    // A running compaction draws the live line's shimmer, not a spinner icon (#66638); count those.
+    .split('data-compacting=""').length - 1;
 const compactionSteps = (prompt: string, preTokens: number): Step[] => [
   ["mux", "user_message", { text: prompt }],
   ["mux", "turn_started", {}],
@@ -1708,7 +1776,7 @@ test("a compaction running across three pages stays one row, and its live end en
   expect(spinners(rows())).toBe(0);
 });
 
-// Leo, 2026-10-21: "what the hell is this compaction fail? But it literally succeeded". A compaction
+// Leo, 2026-10-21: "what is this compaction fail? But it literally succeeded". A compaction
 // whose turn ended before its end was heard is noted as failed so it stops spinning, but Claude Code
 // never said it failed: the row says it ended, and only a failure Claude Code reports reads as one.
 test("a compaction whose end was never heard says it ended, not that it failed", () => {
@@ -1743,6 +1811,8 @@ const lateSteerHistory = (): Step[] => [
 ];
 const drawnKinds = (rows: AcpmuxRow[]) =>
   rows
+    // The hidden row opening the turn that carries the late steer draws nothing (#66969, `openCarriedTurn`).
+    .filter((row) => row.incoming?.kind !== "hidden")
     .filter((row) => row.kind === "user" || row.kind === "turnSummary" || row.kind === "notice")
     .map((row) => (row.kind === "user" ? row.text : row.kind));
 
@@ -1825,6 +1895,316 @@ test("a steer before the Stop stays in its turn, and an answered Stop marks noth
   try {
     expect(drawnKinds(rows())).toEqual(["migrate the parser", "also the lexer", "turnSummary"]);
     expect(rows().find((row) => row.kind === "turnSummary")?.stopForced).toBeUndefined();
+  } finally {
+    client.close();
+  }
+});
+
+test("older pages strictly before an active compactionFenceSeq fold incrementally via foldOlder and match whole-history reduction", async () => {
+  const history = record([
+    // Page 1 (oldest): includes a normal completed compaction and an unnamed legacy turn_result
+    // so any backward leak of `compactionFenceSeq` during `foldOlder` would drop them.
+    ["mux", "user_message", { text: "oldest prompt" }],
+    ["mux", "turn_started", {}],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "completed" })],
+    ["mux", "turn_result", { status: "completed" }],
+    // Page 2: another ordinary turn strictly before the fence.
+    ["mux", "user_message", { text: "middle prompt", turnId: "turn-mid" }],
+    ["mux", "turn_started", { turnId: "turn-mid" }],
+    ["mux", "turn_result", { turnId: "turn-mid", status: "completed" }],
+    // Initial held window: forced Stop during compaction followed by a new prompt that sets `compactionFenceSeq`.
+    ["mux", "user_message", { text: "stop this", turnId: "turn-old" }],
+    ["mux", "turn_started", { turnId: "turn-old" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["mux", "turn_result", { turnId: "turn-old", status: "cancelled", cancelForced: true }],
+    ["mux", "user_message", { text: "fenced prompt", turnId: "turn-new" }],
+    ["mux", "turn_started", { turnId: "turn-new" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+  ]);
+  const wholeDaemon = fakeDaemon([...history]);
+  const pagedDaemon = fakeDaemon([...history], 7, 5);
+  const whole = await connect(wholeDaemon);
+  const paged = await connect(pagedDaemon);
+  const internal = paged.client as any;
+  expect(internal.compactionFenceSeq).toBe(13);
+  const foldOlderSpy = jest.spyOn(internal, "foldOlder");
+  const rebuildSpy = jest.spyOn(internal, "rebuildKeepingLiveState");
+  const visible = (rows: AcpmuxRow[]) =>
+    rows
+      .filter((row) => row.kind === "user" || row.kind === "compaction" || row.kind === "turnSummary")
+      .map((row) => [row.id, row.kind, row.turnId, row.text, row.compaction, row.status]);
+  try {
+    await paged.client.loadOlder();
+    await paged.client.loadOlder();
+    expect(foldOlderSpy).toHaveBeenCalledTimes(2);
+    expect(rebuildSpy).not.toHaveBeenCalled();
+    expect(visible(paged.rows())).toEqual(visible(whole.rows()));
+    // The older completed compaction and unnamed legacy summary both survived intact.
+    expect(paged.rows().find((row) => row.id === "compaction-3")?.compaction).toEqual({ state: "completed" });
+    expect(paged.rows().find((row) => row.id === "summary-5")?.status).toBe("completed");
+    // The live fence stayed active after `foldOlder`: delayed unscoped completion & unnamed end are still ignored.
+    expect(internal.compactionFenceSeq).toBe(13);
+    const late = record(
+      [
+        ["in", "compaction", update({ sessionUpdate: "compaction", state: "completed" })],
+        ["mux", "turn_end", {}],
+      ],
+      history.length + 1,
+    );
+    wholeDaemon.push(late);
+    pagedDaemon.push(late);
+    expect(visible(paged.rows())).toEqual(visible(whole.rows()));
+    expect(paged.rows().find((row) => row.id === "compaction-15")?.compaction?.state).toBe("running");
+  } finally {
+    whole.client.close();
+    paged.client.close();
+  }
+});
+
+test("older pages strictly before an active retiredCompactionTurnId fold incrementally via foldOlder and preserve the pending fence", async () => {
+  const history = record([
+    // Older page: an explicit prompt + completed compaction that must NOT consume `retiredCompactionTurnId`.
+    ["mux", "user_message", { text: "older prompt", turnId: "turn-early" }],
+    ["mux", "turn_started", { turnId: "turn-early" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "completed" })],
+    ["mux", "turn_result", { turnId: "turn-early", status: "completed" }],
+    // Initial held window: forced Stop during compaction, no subsequent prompt yet (`retiredCompactionTurnId` is active).
+    ["mux", "user_message", { text: "stop this", turnId: "turn-old" }],
+    ["mux", "turn_started", { turnId: "turn-old" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["mux", "turn_result", { turnId: "turn-old", status: "cancelled", cancelForced: true }],
+  ]);
+  const wholeDaemon = fakeDaemon([...history]);
+  const pagedDaemon = fakeDaemon([...history], 4, 5);
+  const whole = await connect(wholeDaemon);
+  const paged = await connect(pagedDaemon);
+  const internal = paged.client as any;
+  expect(internal.retiredCompactionTurnId).toBe("turn-old");
+  expect(internal.compactionFenceSeq).toBeUndefined();
+  const foldOlderSpy = jest.spyOn(internal, "foldOlder");
+  const rebuildSpy = jest.spyOn(internal, "rebuildKeepingLiveState");
+  const visible = (rows: AcpmuxRow[]) =>
+    rows
+      .filter((row) => row.kind === "user" || row.kind === "compaction" || row.kind === "turnSummary")
+      .map((row) => [row.id, row.kind, row.turnId, row.text, row.compaction, row.status]);
+  try {
+    await paged.client.loadOlder();
+    expect(foldOlderSpy).toHaveBeenCalledTimes(1);
+    expect(rebuildSpy).not.toHaveBeenCalled();
+    expect(visible(paged.rows())).toEqual(visible(whole.rows()));
+    expect(internal.retiredCompactionTurnId).toBe("turn-old");
+    expect(internal.compactionFenceSeq).toBeUndefined();
+    // Next live prompt still activates the fence and rejects delayed unscoped completions.
+    const nextTurn = record(
+      [
+        ["mux", "user_message", { text: "next prompt", turnId: "turn-new" }],
+        ["mux", "turn_started", { turnId: "turn-new" }],
+        ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+        ["in", "compaction", update({ sessionUpdate: "compaction", state: "completed" })],
+      ],
+      history.length + 1,
+    );
+    wholeDaemon.push(nextTurn);
+    pagedDaemon.push(nextTurn);
+    expect(visible(paged.rows())).toEqual(visible(whole.rows()));
+    expect(internal.compactionFenceSeq).toBe(10);
+    expect(paged.rows().find((row) => row.id === "compaction-12")?.compaction?.state).toBe("running");
+  } finally {
+    whole.client.close();
+    paged.client.close();
+  }
+});
+
+test("a fenced held compaction never merges onto an unclosed pre-fence compaction during foldOlder", async () => {
+  const history = record([
+    // Older page leaves an unscoped running compaction open right before the held turns (within 90s).
+    ["mux", "user_message", { text: "early prompt", turnId: "turn-early" }],
+    ["mux", "turn_started", { turnId: "turn-early" }],
+    ["mux", "turn_result", { turnId: "turn-early", status: "completed" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    // Held window: forced Stop on `turn-old`, then fenced unnamed turn with its own running compaction.
+    ["mux", "user_message", { text: "stop this", turnId: "turn-old" }],
+    ["mux", "turn_started", { turnId: "turn-old" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["mux", "turn_result", { turnId: "turn-old", status: "cancelled", cancelForced: true }],
+    ["mux", "user_message", { text: "fenced prompt" }],
+    ["mux", "turn_started", {}],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+  ]);
+  const wholeDaemon = fakeDaemon([...history]);
+  const pagedDaemon = fakeDaemon([...history], 7, 4);
+  const whole = await connect(wholeDaemon);
+  const paged = await connect(pagedDaemon);
+  const internal = paged.client as any;
+  const foldOlderSpy = jest.spyOn(internal, "foldOlder");
+  const rebuildSpy = jest.spyOn(internal, "rebuildKeepingLiveState");
+  const compactions = (rows: AcpmuxRow[]) =>
+    rows.filter((row) => row.kind === "compaction").map((row) => [row.id, row.turnId, row.compaction]);
+  try {
+    await paged.client.loadOlder();
+    expect(foldOlderSpy).toHaveBeenCalledTimes(1);
+    expect(rebuildSpy).not.toHaveBeenCalled();
+    expect(compactions(paged.rows())).toEqual(compactions(whole.rows()));
+    expect(paged.rows().find((row) => row.id === "compaction-11")?.compaction?.state).toBe("running");
+  } finally {
+    whole.client.close();
+    paged.client.close();
+  }
+});
+
+test("pages crossing a forced Stop, touching retiredCompactionTurnId, or reaching compactionFenceSeq still rebuild chronologically", async () => {
+  // (a) Page carries the forced Stop above a held new turn (`crossesStop`).
+  const crossingHistory = record([
+    ["mux", "user_message", { text: "stop this", turnId: "turn-old" }],
+    ["mux", "turn_started", { turnId: "turn-old" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["mux", "turn_result", { turnId: "turn-old", status: "cancelled", cancelForced: true }],
+    ["mux", "user_message", { text: "new prompt", turnId: "turn-new" }],
+    ["mux", "turn_started", { turnId: "turn-new" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+  ]);
+  const wholeA = await connect(fakeDaemon([...crossingHistory]));
+  const pagedA = await connect(fakeDaemon([...crossingHistory], 3, 4));
+  const foldSpyA = jest.spyOn(pagedA.client as any, "foldOlder");
+  const rebuildSpyA = jest.spyOn(pagedA.client as any, "rebuildKeepingLiveState");
+  try {
+    await pagedA.client.loadOlder();
+    expect(rebuildSpyA).toHaveBeenCalledTimes(1);
+    expect(foldSpyA).not.toHaveBeenCalled();
+    expect((pagedA.client as any).compactionFenceSeq).toBe(5);
+    expect(
+      pagedA
+        .rows()
+        .filter((row) => row.kind === "compaction")
+        .map((row) => [row.id, row.compaction]),
+    ).toEqual(
+      wholeA
+        .rows()
+        .filter((row) => row.kind === "compaction")
+        .map((row) => [row.id, row.compaction]),
+    );
+  } finally {
+    wholeA.client.close();
+    pagedA.client.close();
+  }
+
+  // (b) Held window starts mid-turn inside `retiredCompactionTurnId`; older page brings earlier records of that turn.
+  const retiredHistory = record([
+    ["mux", "user_message", { text: "stop this", turnId: "turn-old" }],
+    ["mux", "turn_started", { turnId: "turn-old" }],
+    [
+      "in",
+      "agent_message_chunk",
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } }),
+    ],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["mux", "turn_result", { turnId: "turn-old", status: "cancelled", cancelForced: true }],
+  ]);
+  const wholeB = await connect(fakeDaemon([...retiredHistory]));
+  const pagedB = await connect(fakeDaemon([...retiredHistory], 2, 1));
+  const internalB = pagedB.client as any;
+  // Simulate held events already having `retiredCompactionTurnId = "turn-old"` while cut mid-turn.
+  internalB.retiredCompactionTurnId = "turn-old";
+  internalB.retiredCompactionSeq = 5;
+  const foldSpyB = jest.spyOn(internalB, "foldOlder");
+  const rebuildSpyB = jest.spyOn(internalB, "rebuildKeepingLiveState");
+  try {
+    // Inner page of the cut retired turn (seq 3, no `startsTurn` and no `turnId`) must still rebuild.
+    await pagedB.client.loadOlder();
+    expect(rebuildSpyB).toHaveBeenCalledTimes(1);
+    expect(foldSpyB).not.toHaveBeenCalled();
+    // Remaining page completes the cut turn and matches whole history.
+    await pagedB.client.loadOlder();
+    await pagedB.client.loadOlder();
+    expect(
+      pagedB
+        .rows()
+        .filter((row) => row.kind === "compaction")
+        .map((row) => [row.id, row.compaction]),
+    ).toEqual(
+      wholeB
+        .rows()
+        .filter((row) => row.kind === "compaction")
+        .map((row) => [row.id, row.compaction]),
+    );
+  } finally {
+    wholeB.client.close();
+    pagedB.client.close();
+  }
+
+  // (c) Older page reaching at or past an active `compactionFenceSeq` (e.g. inside a long fenced turn after older shedding).
+  const shedFenceHistory = record([
+    ["mux", "user_message", { text: "fenced prompt", turnId: "turn-new" }],
+    ["mux", "turn_started", { turnId: "turn-new" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "completed" })],
+    [
+      "in",
+      "agent_message_chunk",
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } }),
+    ],
+  ]);
+  const pagedC = await connect(fakeDaemon([...shedFenceHistory], 1, 1));
+  const internalC = pagedC.client as any;
+  internalC.compactionFenceSeq = 1;
+  const foldSpyC = jest.spyOn(internalC, "foldOlder");
+  const rebuildSpyC = jest.spyOn(internalC, "rebuildKeepingLiveState");
+  try {
+    // Page seq 3 has `pageMaxSeq >= compactionFenceSeq (1)` and must fall back to chronological rebuild.
+    await pagedC.client.loadOlder();
+    expect(rebuildSpyC).toHaveBeenCalledTimes(1);
+    expect(foldSpyC).not.toHaveBeenCalled();
+  } finally {
+    pagedC.client.close();
+  }
+});
+
+test("scrolling up across many older pages under an active compaction fence stays O(page) in reduce calls instead of O(N) rebuilds", async () => {
+  const olderPages = 5;
+  const turnsPerOlderPage = 3;
+  const heldTurns = 200;
+  const steps: Step[] = [];
+  for (let i = 0; i < olderPages * turnsPerOlderPage; i += 1) {
+    steps.push(
+      ["mux", "user_message", { text: `older-${i}`, turnId: `turn-older-${i}` }],
+      ["mux", "turn_started", { turnId: `turn-older-${i}` }],
+      ["mux", "turn_result", { turnId: `turn-older-${i}`, status: "completed" }],
+    );
+  }
+  for (let i = 0; i < heldTurns; i += 1) {
+    steps.push(
+      ["mux", "user_message", { text: `held-${i}`, turnId: `turn-held-${i}` }],
+      ["mux", "turn_started", { turnId: `turn-held-${i}` }],
+      ["mux", "turn_result", { turnId: `turn-held-${i}`, status: "completed" }],
+    );
+  }
+  // End the held window with a forced Stop during compaction + fenced live turn.
+  steps.push(
+    ["mux", "user_message", { text: "stop this", turnId: "turn-stop" }],
+    ["mux", "turn_started", { turnId: "turn-stop" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+    ["mux", "turn_result", { turnId: "turn-stop", status: "cancelled", cancelForced: true }],
+    ["mux", "user_message", { text: "fenced live", turnId: "turn-live" }],
+    ["mux", "turn_started", { turnId: "turn-live" }],
+    ["in", "compaction", update({ sessionUpdate: "compaction", state: "running" })],
+  );
+  const history = record(steps);
+  const olderEventCount = olderPages * turnsPerOlderPage * 3;
+  const heldEventCount = history.length - olderEventCount;
+  const daemon = fakeDaemon([...history], heldEventCount, turnsPerOlderPage * 3);
+  const { client } = await connect(daemon);
+  const internal = client as any;
+  expect(internal.compactionFenceSeq).toBeDefined();
+  const foldOlderSpy = jest.spyOn(internal, "foldOlder");
+  const rebuildSpy = jest.spyOn(internal, "rebuildKeepingLiveState");
+  const reduceSpy = jest.spyOn(internal, "reduce");
+  try {
+    for (let p = 0; p < olderPages; p += 1) await client.loadOlder();
+    expect(foldOlderSpy).toHaveBeenCalledTimes(olderPages);
+    expect(rebuildSpy).not.toHaveBeenCalled();
+    // Each scroll-up reduced only its own older page events (45 total), never re-reducing the 600+ held events (~3,000+ calls).
+    expect(reduceSpy).toHaveBeenCalledTimes(olderEventCount);
   } finally {
     client.close();
   }

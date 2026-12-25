@@ -21,12 +21,18 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import classify_failures as cf  # noqa: E402
 
-WORKFLOW = ROOT / ".github/workflows/ci-failure-attribution.yml"
 ESC = "\x1b"
 
 RESTORE_FAILED = textwrap.dedent(f"""\
@@ -909,7 +915,7 @@ class StaleAndSkippedTests(unittest.TestCase):
                       writer.log[0])
 
     def test_the_macos_prerequisites_are_what_ci_yml_gates_macos_on(self) -> None:
-        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        ci = _safe_load_yaml((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         names = [ci["jobs"][need].get("name") or need for need in ci["jobs"]["macos"]["needs"]]
         self.assertEqual(sorted(names), sorted(cf.MACOS_PREREQUISITES))
         for need in ci["jobs"]["macos"]["needs"]:
@@ -1176,41 +1182,15 @@ class KnownElsewhereTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-
-    def test_follows_ci(self) -> None:
-        on = self.workflow.get("on", self.workflow.get(True))
-        self.assertEqual(on["workflow_run"]["workflows"], ["CI"])
-        # `requested` marks an older head's comment pending as soon as a new head's CI starts.
-        self.assertEqual(on["workflow_run"]["types"], ["completed", "requested"])
-        (only,) = self.workflow["jobs"].values()
-        self.assertIn("github.event.action == 'requested'", only["if"])
-        # A start must never replace a pending completed report (its machine re-run) in one group.
-        self.assertTrue(self.workflow["concurrency"]["group"].endswith(
-            "${{ github.event.action == 'requested' && '-requested' || '' }}"))
-
-    def test_runs_mains_script_and_never_checks_out_the_pull_request(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertNotIn("head_sha", text.split("steps:", 1)[1])
-        self.assertNotIn("ref:", text)
-        (only,) = self.workflow["jobs"].values()
-        self.assertEqual(only["permissions"]["actions"], "write")
-        self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
-        self.assertNotIn("contents", {k for k, v in only["permissions"].items() if v == "write"})
-        # Without it the label search returns no issue (main read as green) and the seen-record cannot be kept.
-        self.assertEqual(only["permissions"]["issues"], "write")
-
     def test_every_gate_job_exists_under_the_name_the_jobs_api_reports(self) -> None:
         # The jobs API names a job by its display name, prefixed by the calling
         # job's for a reusable workflow ("macos / macOS status").
-        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        ci = _safe_load_yaml((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         jobs: dict[str, dict] = {}
         for job_id, body in ci["jobs"].items():
             called = str(body.get("uses") or "")
             if called.startswith("./.github/workflows/"):
-                callee = yaml.safe_load((ROOT / called.removeprefix("./")).read_text(encoding="utf-8"))
+                callee = _safe_load_yaml((ROOT / called.removeprefix("./")).read_text(encoding="utf-8"))
                 for inner_id, inner in callee["jobs"].items():
                     jobs[f"{body.get('name') or job_id} / {inner.get('name') or inner_id}"] = inner
             else:

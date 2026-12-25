@@ -15,9 +15,9 @@ import GhosttyNextKit
 ///   (``TerminalModifierMonitor``) reaches it focused or not.
 /// - A link Ghostty found across rows the terminal wrapped: Ghostty underlines
 ///   only the pointer's row; this underlines the rest (the press stays Ghostty's).
-/// - A URL the program broke onto several rows (``TerminalWrappedLink``): every
-///   piece is underlined, the pointer is the hand and either row opens the whole
-///   URL; Ghostty never sees that press.
+/// - A URL or a path the program broke onto several rows, or a commit hash
+///   (``TerminalWrappedLink``): every piece is underlined, the pointer is the hand
+///   and either row opens the whole link; Ghostty never sees that press.
 
 @MainActor final class TerminalLinkPointer {
     private weak var view: TerminalSurfaceView?
@@ -197,6 +197,23 @@ import GhosttyNextKit
         view.setCursor(.pointingHand)
     }
 
+    /// The viewport moved (a scroll, output that scrolled it): the underlines sit on the rows
+    /// the link had, over other text now. Look for the link under the pointer again (Leo,
+    /// 2026-11-24: "sometimes the highlights in terminal just float and dont move when i scroll?").
+    func viewportMoved() {
+        guard wrapped != nil else { return }
+        clearWrapped()
+        guard !buttonsDown, let view, let point = pointerLocation, view.bounds.contains(point) else { return }
+        hoverWrapped(at: point, flags: heldFlags, force: true)
+    }
+
+    #if DEBUG
+    /// The viewport rows the underlines are drawn on.
+    var underlinedRowsForTesting: [Int] {
+        underlines.isEmpty ? [] : wrapped?.segments.map(\.row) ?? []
+    }
+    #endif
+
     private func clearWrapped(keepCell: Bool = false) {
         if !keepCell { wrappedCell = nil }
         guard wrapped != nil else { return }
@@ -234,7 +251,17 @@ import GhosttyNextKit
         let last = min(Int(metrics.rows) - 1, cell.row + TerminalWrappedLink.reach)
         guard first <= last else { return nil }
         let rows = (first...last).map { rowText(surface, row: $0, columns: Int(metrics.columns)) }
-        return TerminalWrappedLink.find(rows: rows, firstRow: first, columns: Int(metrics.columns), column: cell.column, row: cell.row, hint: hint)
+        guard let link = TerminalWrappedLink.find(rows: rows, firstRow: first, columns: Int(metrics.columns),
+                                                  column: cell.column, row: cell.row, hint: hint) else { return nil }
+        // A hash inside a link Ghostty found (an OSC 8 link's text) is that link's.
+        if link.kind == .commit, hint != nil { return nil }
+        // A path or a hash is a link when it names a file or a commit, as the click's own
+        // resolver says. Not known yet: no link now; the answer sends the pointer again.
+        // With no check (a host without a delegate) nothing says it does: no link.
+        if link.kind != .web {
+            guard let filter = view?.bridge.takeUnretainedValue().linkFilter, filter.hasCheck, filter.isLink(link.text) else { return nil }
+        }
+        return link
     }
 
     /// The viewport cell under `point` (view coordinates), or nil off the grid.

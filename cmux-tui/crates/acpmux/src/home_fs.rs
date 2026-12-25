@@ -22,6 +22,12 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
+#[path = "home_fs_cow.rs"]
+mod cow;
+#[path = "home_fs_synced.rs"]
+mod synced;
+pub(crate) use synced::write_synced;
+
 /// `std::fs::OpenOptions`, with `mode` and `custom_flags` as on Unix (ignored elsewhere).
 #[derive(Clone, Debug)]
 pub(crate) struct OpenOptions {
@@ -679,6 +685,22 @@ pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
     replace_with(path, rewritten_mode(path), |file, tmp| fill(file, tmp, contents.as_ref()))
 }
 
+/// [`write`], made durable: the copy is synced before its rename and the folder after it. The
+/// copy's name is the file's and this process's (`.<name>.tmp-<pid>`), the same on every write,
+/// where a random name (`tempfile::NamedTempFile`) is one more path fseventsd keeps per write
+/// (`dead_temps`).
+pub(crate) fn write_durable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let path = path.as_ref();
+    replace_with(path, rewritten_mode(path), |file, tmp| {
+        fill(file, tmp, contents.as_ref())?;
+        file.sync_all()
+    })?;
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => sync_dir(dir),
+        _ => Ok(()),
+    }
+}
+
 /// `std::fs::File::create(path)`: made 0600 (an existing file narrowed to the owner's bits on
 /// the open descriptor) before it is cut to nothing and handed back to be written.
 pub(crate) fn create_file(path: impl AsRef<Path>) -> io::Result<File> {
@@ -721,30 +743,7 @@ fn open_private(path: &Path, truncate: bool) -> io::Result<File> {
 /// permissions ([`replace_with`]: made 0600 at most, given `from`'s mode before any byte goes
 /// in); the bytes copied. A failed copy leaves `to` as it was and no partial copy behind.
 pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
-    let mut source = OpenOptions::new().read(true).mode(0o600).open(from)?;
-    let permissions = source.metadata()?.permissions();
-    #[cfg(unix)]
-    let mode = {
-        use std::os::unix::fs::PermissionsExt as _;
-        permissions.mode() & PERMISSION_BITS
-    };
-    #[cfg(not(unix))]
-    let mode = 0o600;
-    replace_with(to.as_ref(), mode, |target, tmp| {
-        use std::io::{Read as _, Write as _};
-        // The first block, then the rest: a test fails the copy in between.
-        let mut block = vec![0; 64 << 10];
-        let first = source.read(&mut block)?;
-        block.truncate(first);
-        target.write_all(&block)?;
-        #[cfg(test)]
-        crate::config::seams::mid_write(tmp)?;
-        let _ = tmp;
-        let rest = io::copy(&mut source, target)?;
-        #[cfg(not(unix))]
-        target.set_permissions(permissions)?;
-        Ok((first as u64).saturating_add(rest))
-    })
+    cow::copy(from.as_ref(), to.as_ref())
 }
 
 /// `std::fs::set_permissions(path, permissions)`.
@@ -771,16 +770,6 @@ pub(crate) fn set_permissions(
 #[cfg(unix)]
 pub(crate) fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     unix::symlink(original.as_ref(), link.as_ref())
-}
-
-/// `std::fs::write(path, bytes)`, then synced: a copy written aside before a rename puts it in
-/// place. Made 0600 (an existing file narrowed to the owner's bits) before any byte goes in
-/// ([`open_private`]).
-pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-    let mut file = open_private(path, true)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// Syncs the folder `dir` itself (a rename in it is durable once it is synced).
@@ -860,11 +849,11 @@ mod unix {
     /// A name in an open folder (`dir`), or a path (`dir` `None`: `AT_FDCWD`).
     pub(super) struct At {
         dir: Option<OwnedFd>,
-        name: CString,
+        pub(super) name: CString,
     }
 
     impl At {
-        fn dirfd(&self) -> libc::c_int {
+        pub(super) fn dirfd(&self) -> libc::c_int {
             self.dir.as_ref().map_or(libc::AT_FDCWD, |dir| dir.as_raw_fd())
         }
     }
@@ -1106,8 +1095,38 @@ mod unix {
             return std::fs::symlink_metadata(path);
         };
         // SAFETY: a valid descriptor and a NUL-terminated name.
-        let fd = owned(unsafe { libc::openat(dir.as_raw_fd(), at.name.as_ptr(), flags) })?;
-        File::from(fd).metadata()
+        match owned(unsafe { libc::openat(dir.as_raw_fd(), at.name.as_ptr(), flags) }) {
+            Ok(fd) => File::from(fd).metadata(),
+            // Apple's systems open no Unix socket (`EOPNOTSUPP`), even for events only: a socket
+            // an earlier daemon left (`share-host/device.sock`) then read as "nothing to remove",
+            // so the next bind failed and the app's device channel never came up. Its metadata is
+            // read by path and kept only when it is the file the held home's folder names (same
+            // device and inode), so a replacement at the same path still never answers.
+            Err(error) if error.raw_os_error() == Some(libc::EOPNOTSUPP) => {
+                use std::os::unix::fs::MetadataExt as _;
+                // SAFETY: an all-zero `stat` is a valid value for fstatat to fill.
+                let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+                // SAFETY: a valid descriptor, a NUL-terminated name and a `stat` to fill.
+                check(unsafe {
+                    libc::fstatat(
+                        dir.as_raw_fd(),
+                        at.name.as_ptr(),
+                        &mut stat,
+                        libc::AT_SYMLINK_NOFOLLOW,
+                    )
+                })?;
+                let meta = std::fs::symlink_metadata(path)?;
+                #[allow(
+                    clippy::useless_conversion,
+                    clippy::unnecessary_fallible_conversions,
+                    reason = "st_dev and st_ino widths differ by system"
+                )]
+                let same = meta.dev() == u64::try_from(stat.st_dev).unwrap_or(u64::MAX)
+                    && meta.ino() == u64::from(stat.st_ino);
+                if same { Ok(meta) } else { Err(error) }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) fn read_dir(path: &Path) -> io::Result<Vec<super::DirEntry>> {
@@ -1314,3 +1333,7 @@ mod unix {
         done
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "home_fs_stable_copy_name_tests.rs"]
+mod stable_copy_name_tests;

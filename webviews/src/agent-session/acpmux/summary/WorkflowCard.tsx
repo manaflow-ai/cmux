@@ -8,16 +8,21 @@ import { useMemo, useSyncExternalStore } from "react";
 import { formatDuration } from "../conversation/turns";
 import { usePaneLanguage, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { StateMark } from "./StateMark";
 import { rowIconSize } from "../icons/iconSize";
 import { useNow } from "../subagents/subagentGroupModel";
 import type { Subagent } from "../subagents/subagentFold";
 import type { WorkflowAgent } from "./workflow";
-import { modelName, tally, workflowOf } from "./foldWorkflows";
-import { cardCount, cardLine, listNames, runningPhases, workflowModel } from "./workflowView";
+import { modelName, workflowOf } from "./foldWorkflows";
+import { cardCount, cardLine, listNames, runningPhases, workflowModel, workflowNoteLine } from "./workflowView";
 import "./WorkflowCard.css";
 import "./workflowDots.css";
+import { CountLine } from "./LiveCount";
+import { countParts, live } from "./countParts";
 import { opener, sideTabOpener, listeners } from "./workflowCardModel";
 import { Clock } from "../../../ui/Typography";
+import { intl } from "../../../ui/intl";
+import { WithFacts } from "../chips/FactsHoverCard";
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -50,7 +55,7 @@ const localizedState = (t: ReturnType<typeof useT>, state: WorkflowAgent["state"
 };
 const ROW_ICON = rowIconSize(12);
 const compactTokens = (value: number) =>
-  new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
 export function WorkflowCard({
   node,
   presentation = "selected",
@@ -63,8 +68,7 @@ export function WorkflowCard({
   const open = useSyncExternalStore(subscribe, current, current);
   const openSideTab = useSyncExternalStore(subscribe, currentSideTab, currentSideTab);
   const workflow = useMemo(() => workflowOf(node, ""), [node]);
-  const counts = tally(workflow.agents);
-  const running = workflow.state === "running" && counts.running > 0;
+  const running = workflow.state === "running";
   // The card's one clock: the workflow's elapsed time (Leo's screenshot had a second, an agent's,
   // that disagreed with it).
   const now = useNow(running);
@@ -78,20 +82,20 @@ export function WorkflowCard({
   const phases = runningPhases(workflow);
   const phaseNames = phases.map((phase) => phase.name).filter(Boolean);
   const latest = cardLine(workflow);
+  const noteLine = latest ? undefined : workflowNoteLine(workflow);
+  const showProgress = total > 0 || workflow.phases.length > 0;
   const model = workflowModel(workflow.agents);
   const tokens = workflow.tokens ?? workflow.projectedTokens;
-  // While agents may still spawn, a fraction would read as the total: say what is done and running.
-  const countText =
+  // While agents may still spawn, a fraction would read as the total: say what is done, and what
+  // runs as its mark and its number (LiveCount.tsx).
+  const progressParts =
     count.kind === "progress"
-      ? [
-          count.done > 0 ? t("summary.subagents.done", { n: count.done }) : undefined,
-          count.running > 0 ? t("summary.subagents.running", { n: count.running }) : undefined,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : total > 0
-        ? `${done}/${total}`
-        : "";
+      ? countParts(
+          count.done > 0 && t("summary.subagents.done", { n: count.done }),
+          live(count.running, t("summary.subagents.running", { n: count.running })),
+        )
+      : [];
+  const countText = count.kind === "progress" ? "" : total > 0 ? `${done}/${total}` : "";
   return (
     <div className="acpmux-workflow-card-wrap">
       <button
@@ -107,45 +111,22 @@ export function WorkflowCard({
           <Icon name="disclosure.collapsed" size={ROW_ICON} row />
         </span>
         <span className="acpmux-workflow-card__meta">
-          <span>{localizedState(t, workflow.state)}</span>
+          <StateMark state={workflow.state} label={localizedState(t, workflow.state)} mark />
           {/* The selected card names its running phases on its last row, where they have room. */}
           {presentation !== "selected" && phaseNames.length > 0 && (
             <span className="acpmux-workflow-card__running">{listNames(phaseNames, language)}</span>
+          )}
+          {progressParts.length > 0 && (
+            <span>
+              <CountLine parts={progressParts} />
+            </span>
           )}
           {countText && <span>{countText}</span>}
           <Clock text={formatDuration(elapsed)} />
           {tokens !== undefined && <span>{t("subagents.tokens", { n: tokens, tokens: compactTokens(tokens) })}</span>}
         </span>
         {presentation === "compact" ? (
-          <span
-            className="acpmux-workflow-card__progress"
-            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a styled bar; <progress> cannot take the fill span.
-            role="progressbar"
-            aria-label={t("summary.subagents.done", { n: done })}
-            aria-valuemin={0}
-            aria-valuemax={total}
-            aria-valuenow={done}
-          >
-            <span style={{ transform: `scaleX(${progress})` }} />
-          </span>
-        ) : presentation === "phases" ? (
-          <span className="acpmux-workflow-card__phases" aria-label={listNames(phaseNames, language)}>
-            {workflow.phases.map((phase) => (
-              <span key={phase.id} data-state={phase.state} title={phase.name} />
-            ))}
-          </span>
-        ) : (
-          <>
-            <span
-              className="acpmux-workflow-card__latest"
-              title={latest ? `${latest.agent}: ${latest.line}` : undefined}
-            >
-              {latest && (
-                <>
-                  <span className="acpmux-workflow-card__agent">{latest.agent}</span> {latest.line}
-                </>
-              )}
-            </span>
+          showProgress && (
             <span
               className="acpmux-workflow-card__progress"
               // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a styled bar; <progress> cannot take the fill span.
@@ -157,6 +138,41 @@ export function WorkflowCard({
             >
               <span style={{ transform: `scaleX(${progress})` }} />
             </span>
+          )
+        ) : presentation === "phases" ? (
+          <span className="acpmux-workflow-card__phases" aria-label={listNames(phaseNames, language)}>
+            {workflow.phases.map((phase) => (
+              <span key={phase.id} data-state={phase.state} title={phase.name} />
+            ))}
+          </span>
+        ) : (
+          <>
+            <WithFacts facts={[{ value: (latest ? `${latest.agent}: ${latest.line}` : noteLine) ?? "" }]}>
+              {(facts) => (
+                <span {...facts} className="acpmux-workflow-card__latest">
+                  {latest ? (
+                    <>
+                      <span className="acpmux-workflow-card__agent">{latest.agent}</span> {latest.line}
+                    </>
+                  ) : (
+                    noteLine
+                  )}
+                </span>
+              )}
+            </WithFacts>
+            {showProgress && (
+              <span
+                className="acpmux-workflow-card__progress"
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a styled bar; <progress> cannot take the fill span.
+                role="progressbar"
+                aria-label={t("summary.subagents.done", { n: done })}
+                aria-valuemin={0}
+                aria-valuemax={total}
+                aria-valuenow={done}
+              >
+                <span style={{ transform: `scaleX(${progress})` }} />
+              </span>
+            )}
             {/* Every phase that runs now, then the workflow's model. */}
             <span className="acpmux-workflow-card__focus">
               {phaseNames.length > 0 && (

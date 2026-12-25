@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "early-nightly-webviews",
+  "step": "Confirm clean tip webview checks",
+  "nightly_only": "runs only when the verify step found a reusable clean result and records it as this job's clean-proof step (#83853); tests/test_nightly_early_webviews.py checks it"
+}

@@ -2,6 +2,7 @@ import type { ComposerAttachment } from "./attachments";
 
 type ComposerRestoreHandle = {
   restore(text: string, attachments: ComposerAttachment[]): void;
+  restoreAll?(items: readonly HeldBackPrompt[]): void;
 };
 
 type ComposerQuoteHandle = {
@@ -9,6 +10,10 @@ type ComposerQuoteHandle = {
 };
 
 type HeldBackPrompt = { text: string; attachments: ComposerAttachment[] };
+
+/// Preserves per-item batches stored in `heldBack` when the composer unmounts mid-pull so replay
+/// restores each item's annotations, skills, marks, and duplicates intact.
+const batchedPrompts = new WeakMap<HeldBackPrompt, readonly HeldBackPrompt[]>();
 
 /// Restore a prompt after an async queue action, preserving it while the composer is unmounted.
 export function restoreComposerDraft(
@@ -23,6 +28,72 @@ export function restoreComposerDraft(
     return;
   }
   heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
+}
+
+/// Restore multiple pulled queue prompts at once in queue order without dropping duplicate texts.
+export function restoreComposerPrompts(
+  composer: { current: ComposerRestoreHandle | null },
+  heldBack: { current: HeldBackPrompt[] | undefined },
+  items: readonly HeldBackPrompt[],
+): void {
+  if (!items.length) return;
+  const handle = composer.current;
+  if (handle?.restoreAll) {
+    handle.restoreAll(items);
+    return;
+  }
+  const text = items
+    .map((item) => item.text)
+    .filter((entry) => entry.trim())
+    .join("\n\n");
+  const attachments = items.flatMap((item) => item.attachments);
+  if (handle) {
+    handle.restore(text, attachments);
+    return;
+  }
+  const entry: HeldBackPrompt = { text, attachments };
+  batchedPrompts.set(entry, [...items]);
+  heldBack.current = [...(heldBack.current ?? []), entry];
+}
+
+/// Queue removal can finish after another chat has taken the same composer.
+/// Keep returns with the originating chat in this pane until its own editor is mounted.
+export class QueueReturns {
+  private waiting = new Map<string, HeldBackPrompt[]>();
+  private chat: string | undefined;
+  private deliver: ((items: readonly HeldBackPrompt[]) => void) | undefined;
+
+  get pending(): boolean {
+    return this.waiting.size > 0;
+  }
+
+  detach(): void {
+    this.chat = undefined;
+    this.deliver = undefined;
+  }
+
+  show(chat: string, deliver: (items: readonly HeldBackPrompt[]) => void): void {
+    this.chat = chat;
+    this.deliver = deliver;
+    const items = this.waiting.get(chat);
+    if (!items) return;
+    this.waiting.delete(chat);
+    deliver(items);
+  }
+
+  put(chat: string, items: readonly HeldBackPrompt[]): void {
+    if (!items.length) return;
+    if (this.chat === chat && this.deliver) {
+      this.deliver(items);
+      return;
+    }
+    let list = this.waiting.get(chat);
+    if (!list) {
+      list = [];
+      this.waiting.set(chat, list);
+    }
+    for (let i = 0; i < items.length; i += 1) list.push(items[i]!);
+  }
 }
 
 /// Quote in Reply while the composer is away (a Sandboxed receipt, a handoff review): the quote
@@ -50,7 +121,11 @@ export function replayHeldForComposer(
   if (!handle) return;
   const waiting = heldBack.current;
   heldBack.current = undefined;
-  for (const back of waiting ?? []) handle.restore(back.text, back.attachments);
+  for (const back of waiting ?? []) {
+    const batch = batchedPrompts.get(back);
+    if (batch && handle.restoreAll) handle.restoreAll(batch);
+    else handle.restore(back.text, back.attachments);
+  }
   const quotes = heldQuotes.current;
   heldQuotes.current = undefined;
   for (const quote of quotes ?? []) handle.quoteReply(quote);

@@ -1,0 +1,20 @@
+{
+  "id": "mac-file-page-localhost",
+  "title": "A Mac's HTML file opened on the iPhone uses its Mac's localhost dev server: pictures, video (Range), fetch, a port only its script names, a tapped link and a target=_blank link, through the real forwarder and its request gate; a script still can't send the tab to a new port",
+  "source": [
+    "regression:mac-file-page-localhost"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/MacFileLocalhostTests",
+    "CmuxMobileBrowserStreamTests/LoopbackRequestGateTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFileScheme.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFileSchemeHandler.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/LocalhostForwarder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/LoopbackRequestGate.swift"
+  ]
+}

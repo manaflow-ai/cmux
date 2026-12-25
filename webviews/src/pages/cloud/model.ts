@@ -2,7 +2,9 @@
 // rows the list draws (OWNERSHIP-PRINCIPLES "Clients are projections": visible = mirror + pending
 // intents; an intent leaves the log on its echo or its reject). No I/O, no timers.
 import { format, L, type StringKey } from "./strings";
-import type { CloudMachine, CloudPlan, MachineEvent, MachineSize, MachineStatus } from "./ops";
+import type { CloudDiskHealth, CloudMachine, CloudPlan, MachineEvent, MachineSize, MachineStatus } from "./ops";
+import { intl } from "../../ui/intl";
+import { sameJson } from "../../sameJson";
 
 /** The machine list layout (Debug setting `cloud.machines.layout`, README.md). */
 export type MachineLayout = "rows" | "cards";
@@ -62,16 +64,24 @@ export function machineTitle(machine: CloudMachine): string {
   return machine.name || machine.id;
 }
 
-const STATUSES = new Set<string>([
-  "provisioning",
-  "starting",
-  "running",
-  "pausing",
-  "paused",
-  "deleting",
-  "failed",
-  "unknown",
-]);
+/**
+ * Each status the page knows, with its label. `MachineStatus` is the generated wire's status plus
+ * `unknown`, and a `Record` over it names every one, so this is the page's one status list.
+ * `powerTable.test.ts` replays schemas/cloud-machine-power/table.json (cmux-cloud-machine's power
+ * table) against it.
+ */
+export const StatusLabel: Record<MachineStatus, StringKey> = {
+  provisioning: L.statusProvisioning,
+  starting: L.statusStarting,
+  running: L.statusRunning,
+  pausing: L.statusPausing,
+  paused: L.statusPaused,
+  deleting: L.statusDeleting,
+  failed: L.statusFailed,
+  unknown: L.statusUnknown,
+};
+
+const STATUSES = new Set<string>(Object.keys(StatusLabel));
 
 /** A status the page does not know becomes `unknown`, like the server's decoder. */
 export function normalizeMachine(machine: CloudMachine): CloudMachine {
@@ -127,43 +137,85 @@ export function settled(intent: PendingIntent, machines: CloudMachine[], revisio
  */
 export const QUICK_INTENTS = new Set<IntentKind>(["rename", "idle", "keep"]);
 
+// Mirrors ECMAScript SerializeJSONProperty: invokes toJSON(key) at most once, then unboxes
+// boxed Number/String/Boolean primitives.
+/** A full list's machines, each unchanged one kept as the object already shown (one pass per list). */
+export function keptMachines(previous: readonly CloudMachine[], next: CloudMachine[]): CloudMachine[] {
+  if (previous.length === 0) return next;
+  const byId = new Map<string, CloudMachine>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const machine = previous[i]!;
+    byId.set(machine.id, machine);
+  }
+  return next.map((machine) => {
+    const old = byId.get(machine.id);
+    return old && sameJson(old, machine) ? old : machine;
+  });
+}
+
+type MachinePending = {
+  rename?: PendingIntent;
+  idle?: PendingIntent;
+  keep?: PendingIntent;
+  blocking?: IntentKind;
+};
+
 /** The rows the list draws: every mirrored machine with its newest pending intent, then creates. */
 export function visibleRows(machines: CloudMachine[], pending: PendingIntent[]): MachineRow[] {
+  if (pending.length === 0) {
+    return machines.map((machine) => ({
+      id: machine.id,
+      title: machineTitle(machine),
+      status: machine.status,
+      machine,
+      pending: undefined,
+      ...(machine.classic ? { classic: true } : {}),
+    }));
+  }
+  const byMachine = new Map<string, MachinePending>();
+  const creates: PendingIntent[] = [];
+  // Scan newest-first so the first seen per kind is the newest pending intent for that machine.
+  for (let i = pending.length - 1; i >= 0; i -= 1) {
+    const intent = pending[i]!;
+    if (intent.kind === "create") creates.push(intent);
+    const machineId = intent.machine;
+    if (machineId === undefined) continue;
+    let slot = byMachine.get(machineId);
+    if (!slot) {
+      slot = {};
+      byMachine.set(machineId, slot);
+    }
+    if (intent.kind === "rename") slot.rename ??= intent;
+    else if (intent.kind === "idle") slot.idle ??= intent;
+    else if (intent.kind === "keep") slot.keep ??= intent;
+    else slot.blocking ??= intent.kind;
+  }
+
+  const machineIds = creates.length > 0 ? new Set<string>() : undefined;
   const rows: MachineRow[] = machines.map((machine) => {
-    // Newest first.
-    const intents = pending.filter((intent) => intent.machine === machine.id).reverse();
-    const rename = intents.find((intent) => intent.kind === "rename");
-    const idle = intents.find((intent) => intent.kind === "idle");
-    const keep = intents.find((intent) => intent.kind === "keep");
+    machineIds?.add(machine.id);
+    const slot = byMachine.get(machine.id);
+    const rename = slot?.rename;
+    const idle = slot?.idle;
+    const keep = slot?.keep;
     return {
       id: machine.id,
       title: rename?.name ?? machineTitle(machine),
       status: machine.status,
       machine,
-      pending: intents.find((intent) => !QUICK_INTENTS.has(intent.kind))?.kind,
+      pending: slot?.blocking,
       ...(idle ? { idle: idle.idle ?? null } : {}),
       ...(keep ? { keep: !!keep.keep } : {}),
       ...(machine.classic ? { classic: true } : {}),
     };
   });
-  for (const intent of pending) {
-    if (intent.kind !== "create") continue;
-    if (intent.result_id && machines.some((machine) => machine.id === intent.result_id)) continue;
+  for (let i = creates.length - 1; i >= 0; i -= 1) {
+    const intent = creates[i]!;
+    if (intent.result_id && machineIds!.has(intent.result_id)) continue;
     rows.push({ id: `pending:${intent.key}`, title: intent.name ?? "", status: "provisioning", pending: "create" });
   }
   return rows;
 }
-
-export const StatusLabel: Record<MachineStatus, StringKey> = {
-  provisioning: L.statusProvisioning,
-  starting: L.statusStarting,
-  running: L.statusRunning,
-  pausing: L.statusPausing,
-  paused: L.statusPaused,
-  deleting: L.statusDeleting,
-  failed: L.statusFailed,
-  unknown: L.statusUnknown,
-};
 
 export const IntentLabel: Record<IntentKind, StringKey> = {
   create: L.pendingCreate,
@@ -207,8 +259,21 @@ export function moveSelection(rows: MachineRow[], selection: string | undefined,
 
 export function formatMegabytes(mb: number, t: (key: string) => string, language: string): string {
   const gb = mb / 1024;
-  const value = new Intl.NumberFormat(language, { maximumFractionDigits: gb < 10 ? 1 : 0 }).format(gb);
+  const value = intl.NumberFormat(language, { maximumFractionDigits: gb < 10 ? 1 : 0 }).format(gb);
   return format(t(L.gigabytes), { value });
+}
+
+export const DISK_HEALTH_MAX_AGE_MS = 15 * 60_000;
+
+export type DiskHealthState = "healthy" | "warning" | "stale" | "unknown";
+
+/** The API validates capacity and computes the state. The client only tracks freshness. */
+export function diskHealthState(health: CloudDiskHealth | null | undefined, now = Date.now()): DiskHealthState {
+  if (!health) return "unknown";
+  if (!Number.isFinite(now) || !Number.isFinite(health.observed_at)) return "unknown";
+  if (health.observed_at > now) return "unknown";
+  if (now - health.observed_at > DISK_HEALTH_MAX_AGE_MS) return "stale";
+  return health.state === "healthy" || health.state === "warning" ? health.state : "unknown";
 }
 
 /** "4 CPU · 8 GB memory · 64 GB disk" from the machine record's size. */
@@ -253,7 +318,7 @@ export function formatDate(value: number | null | undefined, language: string, w
   const options: Intl.DateTimeFormatOptions = withTime
     ? { dateStyle: "medium", timeStyle: "short" }
     : { dateStyle: "medium" };
-  return new Intl.DateTimeFormat(language, options).format(new Date(value));
+  return intl.DateTimeFormat(language, options).format(new Date(value));
 }
 
 export function percent(used: number | null | undefined, total: number | null | undefined): number | undefined {

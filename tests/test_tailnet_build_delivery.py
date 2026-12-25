@@ -4,6 +4,7 @@ import importlib.util
 import json
 import re
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -44,7 +45,7 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).touch()
     def tearDownClass(cls):
         cls.scratch.cleanup()
 
-    def invocation(self, target, host, **overrides):
+    def invocation(self, target, host, *, node_feature=True, **overrides):
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
             root = Path(tmp)
             source = root / "source"
@@ -53,13 +54,15 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).touch()
             output.mkdir()
             capture = root / "capture.json"
             env = {key: value for key, value in os.environ.items()
-                   if not key.startswith(("GO", "CC", "CGO", "LIBTAILSCALE", "TARGET", "HOST"))}
+                   if not key.startswith(("GO", "CC", "CGO", "LIBTAILSCALE", "TARGET", "HOST", "CARGO_FEATURE_"))}
             env.update(PATH=f"{self.fake_bin}:{env['PATH']}", CARGO_CFG_UNIX="",
                        OUT_DIR=str(output), LIBTAILSCALE_SRC=str(source),
                        CARGO_CFG_TARGET_ARCH=target.split("-")[0],
                        CARGO_CFG_TARGET_OS="macos" if "apple" in target else "linux",
                        TARGET=target, HOST=host, CAPTURE=str(capture),
                        CARGO_MANIFEST_DIR=str(CRATE))
+            if node_feature:
+                env["CARGO_FEATURE_NODE"] = "1"
             env.update(overrides)
             result = subprocess.run([str(self.executable)], env=env,
                                     capture_output=True, text=True)
@@ -95,6 +98,13 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).touch()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((env["GOOS"], env["GOARCH"]), ("linux", "amd64"))
 
+    def test_lean_build_without_node_feature_skips_go_and_c_build(self):
+        result, env = self.invocation("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
+                                      node_feature=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(env)
+        self.assertIn("cargo:rerun-if-changed=build.rs", result.stdout)
+
 
 class ShippingFeatureTests(unittest.TestCase):
     def flags(self, manifest, target, *dep):
@@ -110,7 +120,8 @@ class ShippingFeatureTests(unittest.TestCase):
         manifest = "[features]\ntailnet = []\nhub-carrier = []\n"
         self.assertEqual(self.flags(manifest, "aarch64-apple-darwin", "acpmux"),
                          "--features=acpmux/tailnet,acpmux/hub-carrier")
-        self.assertEqual(self.flags(manifest, "x86_64-pc-windows-gnu", "acpmux"), "")
+        # Windows ships the hub carrier and no tailnet (#67782: Screen Sharing's Open Terminal on that PC).
+        self.assertEqual(self.flags(manifest, "x86_64-pc-windows-gnu", "acpmux"), "--features=acpmux/hub-carrier")
         self.assertEqual(self.flags(manifest, "aarch64-apple-darwin"), "--features=tailnet,hub-carrier")
 
     def test_mac_ships_tailnet_when_supported(self):
@@ -152,15 +163,55 @@ class ShippedAcpmuxCarriesItsFeaturesTests(unittest.TestCase):
             self.assertEqual(features.get(name), [f"acpmux/{name}"], name)
 
     def test_every_shipped_unix_acpmux_build_passes_the_shipping_features(self):
+        # The Mac-built macOS legs' cargo builds are in scripts/ci/cmux-tui-mac-cargo-builds.sh.
+        count = 0
+        for path in (self.WORKFLOW, ROOT / "scripts/ci/cmux-tui-mac-cargo-builds.sh"):
+            lines = path.read_text().splitlines()
+            builds = [(n, line) for n, line in enumerate(lines, 1)
+                      if re.search(r"-p acpmux(-standalone)? --bin", line) and "windows" not in line]
+            count += len(builds)
+            for n, line in builds:
+                text = line + (lines[n] if line.rstrip().endswith("\\") else "")
+                # A build may consume the shared shell variable or resolve the same
+                # feature flags inline.  Both paths execute the shipping-feature
+                # helper; require the inline form to name the standalone manifest so
+                # it cannot silently calculate flags for a different package.
+                has_shipping_features = (
+                    "acpmux_features" in text
+                    or re.search(
+                        r"acpmux-build-features\.sh\s+crates/acpmux-standalone/Cargo\.toml\s+\"\$t\"",
+                        text,
+                    )
+                )
+                self.assertTrue(has_shipping_features,
+                                f"{path.name}:{n} builds acpmux without its shipping features")
+        self.assertGreaterEqual(count, 3)
+        self.assertIn("acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml", self.WORKFLOW.read_text())
+
+    def test_grouped_and_inline_builds_resolve_shipping_feature_arguments(self):
+        # Execute the workflow's actual command construction, without running Cargo.
+        # acpmux-standalone builds in group 1 beside cmux-tui (thin and fat), so its
+        # features are package-qualified in that one command.
         lines = self.WORKFLOW.read_text().splitlines()
-        builds = [(n, line) for n, line in enumerate(lines, 1)
-                  if re.search(r"-p acpmux(-standalone)? --bin", line) and "windows" not in line]
-        self.assertGreaterEqual(len(builds), 3, builds)
-        for n, line in builds:
-            text = line + (lines[n] if line.rstrip().endswith("\\") else "")
-            self.assertIn("acpmux_features", text, f"{self.WORKFLOW.name}:{n} builds acpmux without its features")
-        script = "\n".join(lines)
-        self.assertIn("acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml", script)
+        assignments = [line.strip() for line in lines
+                       if line.strip().startswith('lead+=') and '-p acpmux-standalone' in line]
+        self.assertEqual(len(assignments), 1, "expected the one combined build command")
+        script = '\n'.join([
+            'set -euo pipefail', 't=$1', 'lead=""',
+            *assignments, 'printf "%s\\n" "$lead"',
+        ])
+        for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+                       "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]:
+            with self.subTest(target=target):
+                commands = subprocess.check_output(
+                    ['bash', '-c', script, 'shipping-features', target],
+                    cwd=ROOT / 'cmux-tui', text=True, timeout=10).splitlines()
+                self.assertEqual(len(commands), 1)
+                required = ['hub-carrier']
+                if target.endswith('apple-darwin'):
+                    required.insert(0, 'tailnet')
+                args = shlex.split(commands[0])
+                self.assertIn('--features=' + ','.join('acpmux-standalone/' + n for n in required), args)
 
     def test_the_apps_acpmux_carries_the_hub_carrier(self):
         """The app's acpmux is the cmux binary (bin/acpmux aliases bin/cmux), which took acpmux with no features:
@@ -176,7 +227,7 @@ class ShippedAcpmuxCarriesItsFeaturesTests(unittest.TestCase):
         for path in scripts:
             lines = path.read_text().splitlines()
             for n, line in enumerate(lines, 1):
-                if not re.search(r"-p acpmux --bin acpmux\b", line):
+                if not re.search(r"-p acpmux(-standalone)? --bin acpmux(-standalone)?\b", line):
                     continue
                 found.add(path.name)
                 text = line + (lines[n] if line.rstrip().endswith("\\") and n < len(lines) else "")

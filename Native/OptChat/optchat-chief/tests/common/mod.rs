@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 
 pub const CONV: &str = "conv_chief";
 pub const WAIT: Duration = Duration::from_secs(30);
+/// How long `poll_step` waits for an input before its loop checks again.
+pub const POLL: Duration = Duration::from_millis(20);
 /// The turn session names' prefix of the test home (`optchat-<home id>`).
 pub const TURN_PREFIX: &str = "optchat-h0me";
 /// The turn sessions' acpmux preset of the test home.
@@ -37,6 +39,17 @@ impl CompactModel for Model {
     fn call(&self, request: &CompactRequest, _: &[Followup]) -> Result<Reply, ModelError> {
         Ok(Reply::text(format!("summary of {}", request.node.name())))
     }
+}
+
+/// The compactor's slots for a test: never over budget. `Slots::new` reads
+/// the machine's own load, so on a busy test runner no warm session started
+/// and the warm assertions failed (rust workspaces at 77ceb142, cmux#77196).
+pub fn slots() -> Arc<optchat_chief::compactor::Slots> {
+    optchat_chief::compactor::Slots::with_budget(
+        optchat_chief::compactor::COMPACTOR_SESSIONS,
+        optchat_chief::compactor::WARM_SESSIONS,
+        Box::new(|| false),
+    )
 }
 
 pub fn open_chat(dir: &Path) -> Arc<OptChat> {
@@ -125,6 +138,7 @@ pub struct Owner {
     /// Models a Cloud or older owner that never supports run storage.
     pub runs_unsupported: bool,
     pub reconnects: usize,
+    pub history_error: Option<OpError>,
     /// When set, `message.send` keys are remembered as the real owner does:
     /// a reused key with the same text replays (posts nothing), with other
     /// text it is refused with `idempotency_conflict`.
@@ -150,6 +164,8 @@ pub struct Owner {
     pub run_steps: Vec<(String, Value, Vec<Value>)>,
     /// When set, every attachment upload is refused with this code.
     pub refuse_uploads: Option<String>,
+    /// Every Send Later the brain queued: (conversation, op, send_at_ms).
+    pub scheduled: Vec<(String, Op, u64)>,
     /// Panics outside the owner lock during an original-file upload.
     pub panic_uploads: bool,
     /// Runs outside the owner lock before an original-file upload reads its bytes.
@@ -384,6 +400,9 @@ impl ConversationPort for FakeDaemon {
     ) -> Result<Vec<Message>, OpError> {
         let mut owner = self.0.lock().unwrap();
         owner.reads.push(conversation.to_owned());
+        if let Some(error) = owner.history_error.take() {
+            return Err(error);
+        }
         let messages = if owner.is_main(conversation) {
             &owner.messages
         } else {
@@ -496,6 +515,19 @@ impl ConversationPort for FakeDaemon {
         Ok(())
     }
 
+    fn schedule(
+        &mut self,
+        conversation: &str,
+        op: &Op,
+        send_at_ms: u64,
+    ) -> Result<String, OpError> {
+        let mut owner = self.0.lock().unwrap();
+        owner
+            .scheduled
+            .push((conversation.to_owned(), op.clone(), send_at_ms));
+        Ok(format!("sch_{}", owner.scheduled.len()))
+    }
+
     fn draft(
         &mut self,
         conversation: &str,
@@ -574,7 +606,7 @@ pub struct Agents {
     pub prompt_sets: Vec<(String, String)>,
     /// Each turn's prompt blocks.
     pub prompts: Vec<Vec<Value>>,
-    /// Every `probe_models` request, in order.
+    /// Every harness requested for discovery on a catalog read, in order.
     pub probed: Vec<String>,
     pub prompt_ids: Vec<String>,
     pub events: BTreeMap<String, Vec<AcpmuxEvent>>,
@@ -619,6 +651,9 @@ pub struct Agents {
     /// `new_session` of a session whose name contains the text takes this
     /// long (a Claude Code process that starts slowly).
     pub slow_session: Option<(String, Duration)>,
+    /// Slow session starts under way now, and the most there were at once.
+    pub slow_starting: usize,
+    pub slow_starting_max: usize,
     /// `new_session_watching` never answers: its wait runs, 10 s of it a call, until the watch
     /// ends it (a harness still working on a loaded machine).
     pub hold_starts: bool,
@@ -670,6 +705,27 @@ pub struct Agents {
     pub failed_steers: usize,
     /// Steers are answered only when the turn ends (codex-acp).
     pub steer_at_end: bool,
+    /// The write succeeds but the adapter replies that the turn has ended.
+    pub steer_refused: bool,
+    /// `withdraw_steer` drops an unread steer (Claude Code's
+    /// `cancel_async_message`); else it answers false, as an agent that
+    /// cannot take one back.
+    pub withdraws: bool,
+    /// Every `withdraw_steer`: (session, prompt id).
+    pub withdrawn: Vec<(String, String)>,
+    /// `background_work` moves the running call (Claude Code's Ctrl-B): the
+    /// steers waiting for the step are read at once.
+    pub backgrounds: bool,
+    /// Every `background_work` call's session.
+    pub backgrounded: Vec<String>,
+    /// The running call moved to the background: waiting steers are read.
+    pub moved: bool,
+    /// `background_work` holds its answer, after it moved the call, until
+    /// `answer_background`: acpmux's answer can come after the turn it moved
+    /// has ended, and the test says when.
+    pub background_answer_held: bool,
+    /// `background_work` calls that answered.
+    pub background_answers: usize,
     /// Turns whose prompt was answered.
     pub answered_turns: usize,
     /// Each prompt's session id, in prompt order.
@@ -677,6 +733,14 @@ pub struct Agents {
     /// Each session's `.claude/settings.json` in its cwd when it started
     /// (None: no file), in `specs` order.
     pub session_settings: Vec<Option<String>>,
+    /// The daemon (socket) this port talks to now (`AgentPort::daemon`);
+    /// None: the port cannot say, as before daemons were told apart.
+    pub daemon: Option<String>,
+    /// The daemon each session was made on: `events` finds a session only on
+    /// its own daemon (acpmux: "no session matches"), `events_on` reads there.
+    pub session_daemons: BTreeMap<String, String>,
+    /// Daemons that no longer answer (`session_on` finds nothing there).
+    pub daemons_down: BTreeSet<String>,
 }
 
 /// An `_acpmux/harnesses` answer as a machine with `sr` and `claude` on
@@ -731,6 +795,7 @@ impl FakeAgents {
         }
         inner.steers.push((session.to_owned(), blocks));
         inner.steer_ids.push((prompt_id.to_owned(), now));
+        let refused = inner.steer_refused;
         let at_end = inner.steer_at_end;
         let turn = inner.answered_turns;
         // acpmux echoes the steer (a mux `user_message`) to the turn.
@@ -744,10 +809,13 @@ impl FakeAgents {
         self.changed.notify_all();
         let me = self.me.upgrade().expect("alive");
         Ok(Box::new(move || {
-            // codex-acp answers a steer only when the turn ends.
+            // Some adapters answer a steer only when the turn ends.
             let mut inner = me.inner.lock().unwrap();
-            while at_end && inner.answered_turns == turn {
+            while at_end && inner.answered_turns == turn && !inner.moved {
                 inner = me.changed.wait(inner).unwrap();
+            }
+            if refused {
+                return Err("steer: no running turn".into());
             }
             Ok(())
         }))
@@ -762,8 +830,19 @@ impl FakeAgents {
         })
     }
 
+    /// Holds turns before they answer (`on`), or lets every held turn go:
+    /// a held turn waits on `changed`, so letting go wakes it (with no
+    /// wake it waited for some other call's, and a test that made none
+    /// timed out).
     pub fn hold(&self, on: bool) {
         self.inner.lock().unwrap().hold = on;
+        self.changed.notify_all();
+    }
+
+    /// Lets a held `background_work` answer.
+    pub fn answer_background(&self) {
+        self.inner.lock().unwrap().background_answer_held = false;
+        self.changed.notify_all();
     }
 
     /// Lets one held turn run.
@@ -886,7 +965,13 @@ impl AgentPort for FakeAgents {
         if let Some((part, delay)) = slow
             && spec.name.contains(&part)
         {
+            {
+                let mut inner = self.inner.lock().unwrap();
+                inner.slow_starting += 1;
+                inner.slow_starting_max = inner.slow_starting_max.max(inner.slow_starting);
+            }
             std::thread::sleep(delay);
+            self.inner.lock().unwrap().slow_starting -= 1;
         }
         // acpmux refuses any other session env key (acpmux session_env.rs ALLOWED_KEYS).
         if let Some(key) = spec.env.keys().find(|k| {
@@ -909,7 +994,11 @@ impl AgentPort for FakeAgents {
         let settings = std::fs::read_to_string(spec.cwd.join(".claude").join("settings.json")).ok();
         inner.session_settings.push(settings);
         inner.specs.push(spec.clone());
-        Ok(format!("s{}", inner.specs.len()))
+        let id = format!("s{}", inner.specs.len());
+        if let Some(daemon) = inner.daemon.clone() {
+            inner.session_daemons.insert(id.clone(), daemon);
+        }
+        Ok(id)
     }
 
     fn start_prompt(
@@ -977,10 +1066,55 @@ impl AgentPort for FakeAgents {
         Ok(())
     }
 
+    fn daemon(&self) -> Option<String> {
+        self.inner.lock().unwrap().daemon.clone()
+    }
+
+    fn session_on(
+        &self,
+        daemon: &str,
+        id: &str,
+    ) -> Result<Option<cmux_chief::acp::SessionSummary>, String> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.daemons_down.contains(daemon)
+                || inner.session_daemons.get(id).map(String::as_str) != Some(daemon)
+            {
+                return Ok(None);
+            }
+        }
+        self.session(id)
+    }
+
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        let inner = self.inner.lock().unwrap();
+        if inner.session_daemons.get(session).map(String::as_str) != Some(daemon) {
+            return Err(format!("events: no session matches {session}"));
+        }
+        Ok(inner
+            .events
+            .get(session)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.seq > after)
+            .cloned()
+            .collect())
+    }
+
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         let inner = self.inner.lock().unwrap();
         if let Some(e) = &inner.events_error {
             return Err(e.clone());
+        }
+        if let (Some(made), Some(here)) = (inner.session_daemons.get(session), &inner.daemon)
+            && made != here
+        {
+            return Err(format!("events: no session matches {session}"));
         }
         Ok(inner
             .events
@@ -1011,9 +1145,36 @@ impl AgentPort for FakeAgents {
         Ok(inner.taken.contains(name).then(|| name.to_owned()))
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
-        self.inner.lock().unwrap().probed.push(harness.to_owned());
-        Ok(())
+    fn session_names(&self) -> Result<Vec<String>, String> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .taken
+            .iter()
+            .cloned()
+            .chain(inner.specs.iter().map(|s| s.name.clone()))
+            .collect())
+    }
+
+    fn model_catalog(
+        &self,
+        _harness: &str,
+        probe: &[String],
+    ) -> Result<optchat_chief::acpmux::ModelCatalog, String> {
+        self.inner.lock().unwrap().probed.extend_from_slice(probe);
+        Ok(Default::default())
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["piCompaction"] == json!(home))
+    }
+
+    fn allows_opencode_compaction(
+        &self,
+        _home: &Path,
+        dir: &Path,
+        _data: &Path,
+    ) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["opencodeCompaction"] == json!(dir))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
@@ -1167,6 +1328,32 @@ impl AgentPort for FakeAgents {
         Ok(())
     }
 
+    fn background_work(&self, session: &str) -> Result<bool, String> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.backgrounded.push(session.to_owned());
+        let moved = inner.backgrounds;
+        inner.moved |= moved;
+        self.changed.notify_all();
+        let deadline = std::time::Instant::now() + WAIT;
+        while inner.background_answer_held {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "the held move answer was never let go");
+            inner = self.changed.wait_timeout(inner, left).unwrap().0;
+        }
+        inner.background_answers += 1;
+        drop(inner);
+        self.changed.notify_all();
+        Ok(moved)
+    }
+
+    fn withdraw_steer(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
+        let mut inner = self.inner.lock().unwrap();
+        inner
+            .withdrawn
+            .push((session.to_owned(), prompt_id.to_owned()));
+        Ok(inner.withdraws)
+    }
+
     fn remove_queued(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
         let mut inner = self.inner.lock().unwrap();
         inner
@@ -1234,6 +1421,9 @@ pub fn settings(dir: &Path) -> Settings {
         engine_file: None,
         families: Default::default(),
         codex_preset: None,
+        codex_default_model: None,
+        other_preset: None,
+        brains: Default::default(),
         settings_file: dir.join("settings.json"),
         trace_dir: Some(dir.join("traces")),
         cache_ttl: None,
@@ -1242,7 +1432,6 @@ pub fn settings(dir: &Path) -> Settings {
         membership: Default::default(),
         keep_turn_session: false,
         chief_inbox: None,
-        screen_share: Some(dir.join("screen")),
     }
 }
 
@@ -1332,6 +1521,10 @@ impl Harness {
     /// Both owners connected.
     pub fn connect(&mut self) {
         self.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        self.connect_home();
+    }
+
+    pub fn connect_home(&mut self) {
         let owner = self.owner.clone();
         let summary = owner.lock().unwrap().summary.clone().unwrap();
         let reconnects = owner.clone();
@@ -1442,6 +1635,36 @@ impl Harness {
         }
     }
 
+    /// One wait of a `while <condition> { h.poll_step(); }` loop: steps an input
+    /// if one comes within POLL, else returns so the loop checks again. The
+    /// condition is often set on another thread that sends the brain nothing
+    /// after it (the fake agent records a prompt on the turn thread after the
+    /// turn's last input), where a blocking `step` would wait out WAIT and
+    /// fail the test. Panics, as `step` does, once WAIT passes with no input.
+    pub fn poll_step(&mut self) {
+        // (first empty poll, last poll) of this thread's current wait; a poll
+        // long after the last one belongs to a new loop and starts afresh.
+        thread_local! {
+            static IDLE: std::cell::Cell<Option<(std::time::Instant, std::time::Instant)>> =
+                const { std::cell::Cell::new(None) };
+        }
+        match self.rx.recv_timeout(POLL) {
+            Ok(input) => {
+                IDLE.with(|c| c.set(None));
+                self.brain.step(input);
+            }
+            Err(_) => {
+                let now = std::time::Instant::now();
+                let since = match IDLE.with(|c| c.get()) {
+                    Some((since, last)) if now - last < POLL * 10 => since,
+                    _ => now,
+                };
+                IDLE.with(|c| c.set(Some((since, now))));
+                assert!(now - since < WAIT, "the brain got no input");
+            }
+        }
+    }
+
     /// Steps one input.
     pub fn step(&mut self) {
         let input = self.rx.recv_timeout(WAIT).expect("the brain got no input");
@@ -1471,4 +1694,18 @@ impl Harness {
             })
             .collect()
     }
+}
+
+/// Runs `child`, this test program again with one test named: that test must have run and
+/// passed. A name that matches no test exits 0 too, and would pass without testing anything.
+#[allow(dead_code)]
+pub fn runs_one_test(child: &mut std::process::Command) {
+    let out = child.output().expect("start the test program again");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("test result: ok. 1 passed; 0 failed;"),
+        "{child:?} did not run exactly one passing test: {}\n{text}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

@@ -19,9 +19,18 @@ vi.mock("../src/mux-wake-delivery.ts", () => ({ warmBrain: async () => {} }))
  * - nothing reaches CloudDO after its request ended (done or denied).
  */
 
-const sqliteStore = (db: DatabaseSync): SqlStore => ({
-  exec: <T>(q: string, ...params: Array<unknown>) => db.prepare(q).all(...(params as Array<never>)) as Array<T>,
-  transaction: <T>(fn: () => T): T => {
+const sqliteStore = (db: DatabaseSync): SqlStore => {
+  const stmts = new Map<string, ReturnType<DatabaseSync["prepare"]>>()
+  return {
+    exec: <T>(q: string, ...params: Array<unknown>) => {
+      let stmt = stmts.get(q)
+      if (!stmt) {
+        stmt = db.prepare(q)
+        stmts.set(q, stmt)
+      }
+      return stmt.all(...(params as Array<never>)) as Array<T>
+    },
+    transaction: <T>(fn: () => T): T => {
     db.exec("BEGIN")
     try {
       const r = fn()
@@ -32,7 +41,8 @@ const sqliteStore = (db: DatabaseSync): SqlStore => ({
       throw e
     }
   },
-})
+  }
+}
 
 const rng = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0
@@ -57,6 +67,7 @@ type State = "pending" | "running" | "done" | "denied"
 const history = async (seed: number, shared: boolean) => {
   const r = rng(seed)
   const db = new DatabaseSync(":memory:")
+  try {
   const engine = new OwnerEngine(sqliteStore(db), answers, { stream: "feed:user_p", now: () => Date.now() })
   const rows = new Map<string, { state: State; inFlight: number }>()
   const violations: string[] = []
@@ -136,11 +147,20 @@ const history = async (seed: number, shared: boolean) => {
     if (row.state === "running") violations.push(`${request} still running after the history quiesced`)
   }
   return violations
+  } finally {
+    db.close()
+  }
 }
 
 describe("a Cloud answer's delivery under interleaved prompt sends, alarms, duplicates and run failures", { timeout: 120_000 }, () => {
-  beforeEach(() => void vi.useFakeTimers({ now: 1_700_000_000_000 }))
-  afterEach(() => void vi.useRealTimers())
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1_700_000_000_000 })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
 
   it("never strands an approved create and never delivers after a terminal state (shared per-channel send lock)", async () => {
     const found: string[] = []

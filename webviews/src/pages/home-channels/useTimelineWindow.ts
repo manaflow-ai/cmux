@@ -9,10 +9,23 @@
 // the row at the top of the viewport keeps its place when rows above it change height or older
 // messages are prepended. A `focus` row (a message a link opened) is scrolled to the middle once,
 // after layout, and the reader stops following the bottom.
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
+import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../../ui/sharedResizeObserver";
 
 const NEAR_BOTTOM_PX = 48;
 const OVERSCAN_PX = 800;
+/// Hysteresis window for scroll-driven window recomputation: keeps >= 600 px overscan on both sides
+/// while avoiding a React commit + O(N) layout scan on every 120Hz scroll pixel.
+const SCROLL_PUBLISH_STEP_PX = 200;
 const LOAD_OLDER_PX = 200;
 
 interface Metrics {
@@ -24,7 +37,7 @@ interface Metrics {
 class TimelineMetrics {
   private snapshot: Metrics = { heights: new Map(), scrollTop: 0, viewport: 1200 };
   private readonly listeners = new Set<() => void>();
-  private observer?: ResizeObserver;
+  private observer?: SharedResizeObserverHandle;
 
   getSnapshot = (): Metrics => this.snapshot;
 
@@ -34,11 +47,18 @@ class TimelineMetrics {
   };
 
   /** Reads the scroller's position (a scroll event, or after the effect moved it). */
-  readScroll(element: HTMLElement): void {
+  readScroll(element: HTMLElement, force = false): void {
     const { scrollTop, clientHeight } = element;
     // A hidden scroller has no height: keep the last viewport, and publish only a real change.
     const viewport = clientHeight || this.snapshot.viewport;
     if (scrollTop === this.snapshot.scrollTop && viewport === this.snapshot.viewport) return;
+    if (
+      !force &&
+      viewport === this.snapshot.viewport &&
+      scrollTop > 0 &&
+      Math.abs(scrollTop - this.snapshot.scrollTop) < SCROLL_PUBLISH_STEP_PX
+    )
+      return;
     this.publish({ ...this.snapshot, scrollTop, viewport });
   }
 
@@ -51,7 +71,7 @@ class TimelineMetrics {
   /** A row's ref: its height is measured now and whenever it changes. */
   observe = (element: HTMLElement | null): (() => void) | undefined => {
     if (!element) return undefined;
-    this.observer ??= new ResizeObserver((entries) => {
+    this.observer ??= createSharedResizeBatchObserver((entries) => {
       const heights = new Map(this.snapshot.heights);
       let changed = false;
       for (const entry of entries) {
@@ -68,6 +88,11 @@ class TimelineMetrics {
     const observer = this.observer;
     return () => observer.unobserve(element);
   };
+
+  dispose(): void {
+    this.observer?.disconnect();
+    this.observer = undefined;
+  }
 
   private publish(next: Metrics): void {
     this.snapshot = next;
@@ -116,14 +141,28 @@ export function useTimelineWindow(
   const [metrics] = useState(() => new TimelineMetrics());
   const snapshot = useSyncExternalStore(metrics.subscribe, metrics.getSnapshot);
   const scroller = useRef<HTMLDivElement | null>(null);
-  const { starts, total } = layout(rows, snapshot.heights);
+  const { starts, total } = useMemo(() => layout(rows, snapshot.heights), [rows, snapshot.heights]);
+  const rowIndexByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) map.set(rows[i]!.key, i);
+    return map;
+  }, [rows]);
   const from = snapshot.scrollTop - OVERSCAN_PX;
   const to = snapshot.scrollTop + snapshot.viewport + OVERSCAN_PX;
+  useEffect(() => () => metrics.dispose(), [metrics]);
+
   const items: WindowItem[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
+  // O(log N) binary search for the first row whose end reaches `from`.
+  let first = 0;
+  let hi = rows.length;
+  while (first < hi) {
+    const mid = (first + hi) >>> 1;
+    const end = mid + 1 < rows.length ? starts[mid + 1]! : total;
+    if (end < from) first = mid + 1;
+    else hi = mid;
+  }
+  for (let index = first; index < rows.length; index += 1) {
     const start = starts[index]!;
-    const end = index + 1 < rows.length ? starts[index + 1]! : total;
-    if (end < from) continue;
     if (start > to) break;
     items.push({ index, key: rows[index]!.key, start });
   }
@@ -135,12 +174,23 @@ export function useTimelineWindow(
     anchor: undefined as { key: string; offset: number } | undefined,
     focused: undefined as string | undefined,
   });
-  const anchorFor = (element: HTMLElement) => {
-    const top = element.scrollTop;
-    const index = starts.findIndex((start, i) => (i + 1 < starts.length ? starts[i + 1]! : total) > top);
-    const row = index >= 0 ? rows[index] : undefined;
-    return row ? { key: row.key, offset: top - starts[index]! } : undefined;
-  };
+  const anchorFor = useCallback(
+    (element: HTMLElement) => {
+      const top = element.scrollTop;
+      // O(log N) binary search for the first row whose end exceeds `top`.
+      let lo = 0;
+      let hi = starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const end = mid + 1 < starts.length ? starts[mid + 1]! : total;
+        if (end <= top) lo = mid + 1;
+        else hi = mid;
+      }
+      const row = lo < rows.length ? rows[lo] : undefined;
+      return row ? { key: row.key, offset: top - starts[lo]! } : undefined;
+    },
+    [rows, starts, total],
+  );
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -153,7 +203,7 @@ export function useTimelineWindow(
       // The new rows re-render from estimates and re-measure; this effect runs again after that.
       if (!first) metrics.reset();
     }
-    const focusIndex = focus && focus !== state.focused ? rows.findIndex((row) => row.key === focus) : -1;
+    const focusIndex = focus && focus !== state.focused ? (rowIndexByKey.get(focus) ?? -1) : -1;
     if (focusIndex >= 0) {
       // Once per focus: the row's middle at the viewport's middle; then the anchor keeps it there.
       state.focused = focus;
@@ -163,7 +213,7 @@ export function useTimelineWindow(
     } else if (state.atBottom) {
       element.scrollTop = element.scrollHeight;
     } else if (state.anchor) {
-      const index = rows.findIndex((row) => row.key === state.anchor!.key);
+      const index = rowIndexByKey.get(state.anchor.key) ?? -1;
       if (index >= 0) {
         const wanted = starts[index]! + state.anchor.offset;
         if (Math.abs(element.scrollTop - wanted) >= 1) element.scrollTop = wanted;
@@ -171,8 +221,8 @@ export function useTimelineWindow(
     }
     state.anchor = anchorFor(element);
     // Sync, before paint: the window renders the rows at the new position in the same frame.
-    metrics.readScroll(element);
-  });
+    metrics.readScroll(element, true);
+  }, [rows, rowIndexByKey, conversation, focus, starts, total, metrics, anchorFor]);
 
   return {
     items,

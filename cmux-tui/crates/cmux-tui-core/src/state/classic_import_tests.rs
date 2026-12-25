@@ -68,6 +68,10 @@ fn plan(mux: &Arc<Mux>, home: &Home, mode: Mode) -> Value {
 }
 
 fn record(mux: &Arc<Mux>, home: &Home, fields: Value, key: &str) -> Value {
+    record_at(mux, &home.places(), fields, key)
+}
+
+fn record_at(mux: &Arc<Mux>, places: &Places, fields: Value, key: &str) -> Value {
     let mut fields = fields;
     fields["bundle_id"] = json!(BUNDLE);
     let record = Record::parse(fields.as_object().unwrap()).unwrap();
@@ -77,7 +81,7 @@ fn record(mux: &Arc<Mux>, home: &Home, fields: Value, key: &str) -> Value {
         crate::workspace_registry::Actor::Daemon,
     )
     .unwrap();
-    let commit = mux.classic_import_record(Some(&home.places()), &mutation, &record).unwrap();
+    let commit = mux.classic_import_record(Some(places), &mutation, &record).unwrap();
     json!({"value": commit.result, "replayed": commit.replayed})
 }
 
@@ -146,6 +150,98 @@ fn classic_import_plan_without_a_classic_session_has_no_plan() {
 }
 
 #[test]
+fn settings_presence_is_probeable_without_decoding_a_classic_session() {
+    let mux = Mux::new_for_test("classic-import-settings-probe", SurfaceOptions::default());
+    let home = home(false);
+    let mut places = home.places();
+    places.config_home = home.0.join("classic-xdg");
+    places.settings_directory = home.0.join("next-settings/cmux");
+    let classic = places.config_home.join("cmux");
+    std::fs::create_dir_all(&classic).unwrap();
+    // This is intentionally not valid session JSON. The metadata-only probe must
+    // still offer the settings import, while the consented workspace plan reports
+    // that there is no session to decode.
+    std::fs::write(classic.join("cmux.json"), b"{not a session").unwrap();
+
+    let probe = mux.classic_import_probe(Some(&places), BUNDLE, Mode::Manual).unwrap();
+    assert_eq!(probe["available"], true, "{probe}");
+    assert!(probe["source"].is_null() && probe["observed"].is_string(), "{probe}");
+
+    let plan = mux.classic_import_plan(Some(&places), BUNDLE, Mode::Manual, false).unwrap();
+    assert_eq!(plan["settings_only"], true, "{plan}");
+    assert!(plan["source"].is_null() && plan["plan"].is_null(), "{plan}");
+}
+
+#[cfg(unix)]
+#[test]
+fn consented_settings_record_imports_sidecars_once_then_finish_marks_observed() {
+    let mux = Mux::new_for_test("classic-import-settings-record", SurfaceOptions::default());
+    let home = home(false);
+    let mut places = home.places();
+    places.config_home = home.0.join("classic-xdg");
+    places.settings_directory = home.0.join("next-settings/cmux");
+
+    // Ghostty's source is in Classic Application Support. The ledger directory
+    // is present because a real import would have loaded it before recording.
+    std::fs::create_dir_all(home.ledger().parent().unwrap()).unwrap();
+    let ghostty = places.support.join(BUNDLE).join("config.ghostty");
+    std::fs::create_dir_all(ghostty.parent().unwrap()).unwrap();
+    std::fs::write(&ghostty, b"font-size = 17\n").unwrap();
+
+    let classic = places.config_home.join("cmux");
+    std::fs::create_dir_all(&classic).unwrap();
+    std::fs::write(
+        classic.join("cmux.json"),
+        br#"{"agents":{"harnesses":{"inline":{"command":"launch"}}}}"#,
+    )
+    .unwrap();
+
+    let probe = mux.classic_import_probe(Some(&places), BUNDLE, Mode::Manual).unwrap();
+    assert_eq!(probe["available"], true, "{probe}");
+    let plan = mux.classic_import_plan(Some(&places), BUNDLE, Mode::Manual, false).unwrap();
+    assert_eq!(plan["settings_only"], true, "{plan}");
+    let observed = probe["observed"].as_str().unwrap();
+
+    let first = record_at(&mux, &places, json!({"event": "settings"}), "settings");
+    assert_eq!(first["replayed"], false);
+    assert_eq!(first["value"]["changed"], false);
+    assert_eq!(
+        std::fs::read_to_string(places.settings_directory.join("classic-ghostty/config.ghostty"))
+            .unwrap(),
+        "font-size = 17\n"
+    );
+    assert!(places.settings_directory.join("classic-harnesses/profiles.json").is_file());
+
+    // A retry returns the first result and cannot overwrite an edit made after
+    // the accepted import.
+    std::fs::write(
+        places.settings_directory.join("classic-ghostty/config.ghostty"),
+        "font-size = 19\n",
+    )
+    .unwrap();
+    let replay = record_at(&mux, &places, json!({"event": "settings"}), "settings");
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(
+        std::fs::read_to_string(places.settings_directory.join("classic-ghostty/config.ghostty"))
+            .unwrap(),
+        "font-size = 19\n"
+    );
+
+    let finish = record_at(
+        &mux,
+        &places,
+        json!({"event": "finish", "observed": observed}),
+        "settings-finish",
+    );
+    assert_eq!(finish["value"]["state"], "completed");
+    assert_eq!(home.ledger_json()["observedClassicFiles"], observed);
+    assert_eq!(
+        mux.classic_import_probe(Some(&places), BUNDLE, Mode::Manual).unwrap()["already_imported"],
+        true
+    );
+}
+
+#[test]
 fn a_first_launch_plans_records_and_a_relaunch_makes_nothing() {
     let mux = Mux::new_for_test("classic-import-flow", SurfaceOptions::default());
     let home = home(true);
@@ -185,26 +281,62 @@ fn a_first_launch_plans_records_and_a_relaunch_makes_nothing() {
     assert_eq!(relaunch["decision"], json!({"decision": "skip", "reason": "unchanged"}));
     assert_eq!(relaunch["plan"], Value::Null);
 
+    // The metadata-only launch probe follows the same one-migration rule when
+    // Classic saves again. A later save waits for Import from cmux Classic.
+    let mut later: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
+    later["createdAt"] = json!(1_791_900_000.0);
+    std::fs::write(home.session(), serde_json::to_vec(&later).unwrap()).unwrap();
+    let changed_probe =
+        mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Automatic).unwrap();
+    assert_eq!(
+        changed_probe["decision"],
+        json!({"decision": "skip", "reason": "already_migrated"}),
+        "{changed_probe}"
+    );
+
     // Import from Classic brings back the ones closed here (none of next-<n> is open).
     let manual = plan(&mux, &home, Mode::Manual);
     assert_eq!(manual["decision"], Value::Null);
     assert_eq!(keys(&manual).len(), 4);
 }
 
+/// A baseline an earlier build recorded made nothing: the launch brings
+/// classic's save over anyway (it never asks), and a No recorded after it
+/// does not hold the save back either.
 #[test]
-fn first_contact_while_cmux_next_was_in_use_records_classic_as_seen() {
+fn a_baseline_or_a_no_does_not_hold_classics_save_back() {
     let mux = Mux::new_for_test("classic-import-baseline", SurfaceOptions::default());
     let home = home(true);
-    let reply = record(&mux, &home, json!({"event": "baseline"}), "baseline");
-    assert_eq!(reply["value"]["state"], "completed");
-    assert_eq!(reply["value"]["workspaces"], 5);
-    assert_eq!(
-        home.ledger_json()["workspaces"]["AAAAAAAA-0000-4000-8000-000000000001"]["reason"],
-        "baseline"
+    let probe =
+        || checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
+    let offer = probe();
+    let reply = checked_ok(
+        &mux,
+        &home,
+        "classic_import.record",
+        json!({"event": "baseline", "observed": offer["observed"]}),
+        Some("baseline"),
     );
-    assert_eq!(
-        plan(&mux, &home, Mode::Automatic)["decision"],
-        json!({"decision": "skip", "reason": "unchanged"})
+    assert_eq!(reply["value"]["state"], "completed");
+    assert_eq!(reply["value"]["workspaces"], 0);
+    assert_eq!(probe()["decision"], json!({"decision": "merge"}));
+    assert_eq!(keys(&plan(&mux, &home, Mode::Automatic)).len(), 4);
+    assert_ne!(
+        mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Manual).unwrap()["already_imported"],
+        true
+    );
+    assert_eq!(keys(&plan(&mux, &home, Mode::Manual)).len(), 4);
+    std::fs::write(home.session(), b"broken save").unwrap();
+    let changed = probe();
+    assert_ne!(offer["observed"], changed["observed"]);
+    assert_eq!(changed["decision"], json!({"decision": "merge"}));
+    assert!(changed["source"].is_null() && changed["error"].is_null());
+    assert!(plan(&mux, &home, Mode::Manual)["error"].is_string());
+    record(&mux, &home, json!({"event": "decline"}), "decline");
+    assert_eq!(probe()["decision"], json!({"decision": "merge"}));
+    assert_ne!(
+        mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Manual).unwrap()["already_imported"],
+        true
     );
     // A second first contact (a later launch) changes nothing.
     let before = std::fs::read(home.ledger()).unwrap();
@@ -286,6 +418,10 @@ fn a_resumed_run_plans_from_the_save_it_started_with() {
     record(&mux, &home, begin(&first), "cut-begin");
     let done = json!({"event": "workspace", "key": started[0], "stage": "done", "next_workspace": "next-0"});
     record(&mux, &home, done, "cut-d0");
+
+    let checkpoint = std::fs::read(home.ledger()).unwrap();
+    record(&mux, &home, json!({"event": "settings"}), "resume-settings");
+    assert_eq!(std::fs::read(home.ledger()).unwrap(), checkpoint);
 
     // Classic saves again without the last workspace.
     let mut later: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
@@ -389,32 +525,86 @@ fn begin_refuses_a_link_in_place_of_classics_session() {
     assert!(!home.ledger().parent().unwrap().join("backups").exists());
 }
 
-/// Cancel on the launch's preview stands: later launches skip with
-/// `declined` whatever classic saves, a cut-off run still resumes, and a
-/// manual run's `begin` or `finish` takes the No back.
+/// A retried `begin` that already ran replays its first result before any
+/// file is checked or copied: classic removing the file it read, or saving
+/// a newer archive, since does not turn the retry into a refusal.
 #[test]
-fn a_launchs_no_stands_until_a_manual_run() {
+fn a_replayed_begin_answers_before_checking_classics_files() {
+    let mux = Mux::new_for_test("classic-import-replay-first", SurfaceOptions::default());
+    let home = home(true);
+    let first = plan(&mux, &home, Mode::Automatic);
+    let once = record(&mux, &home, begin(&first), "early-begin");
+    assert_eq!(once["replayed"], false);
+    let backups = home.ledger().parent().unwrap().join("backups");
+    let count = |backups: &Path| std::fs::read_dir(backups).unwrap().count();
+    assert_eq!(count(&backups), 1);
+
+    std::fs::remove_file(home.session()).unwrap();
+    let history = home.session().parent().unwrap().join("session-history");
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(
+        history.join("session-com.cmuxterm.app-99999999999-w1-p1.json"),
+        r#"{"version":1,"createdAt":9,"windows":[]}"#,
+    )
+    .unwrap();
+    let again = record(&mux, &home, begin(&first), "early-begin");
+    assert_eq!(again["replayed"], true, "{again}");
+    assert_eq!(again["value"], once["value"]);
+    assert_eq!(count(&backups), 1);
+}
+
+/// A ledger that does not decode stops automatic runs at every later launch,
+/// not only the first: the copy moved aside keeps it unusable until a manual
+/// import writes a new ledger, so no launch makes every workspace again.
+#[test]
+fn a_damaged_ledger_stops_every_automatic_run_until_a_manual_import() {
+    let mux = Mux::new_for_test("classic-import-damaged-ledger", SurfaceOptions::default());
+    let home = home(true);
+    std::fs::create_dir_all(home.ledger().parent().unwrap()).unwrap();
+    std::fs::write(home.ledger(), "{not json").unwrap();
+    let skip = json!({"decision": "skip", "reason": "ledger_not_usable"});
+    for _ in 0..2 {
+        let launch = plan(&mux, &home, Mode::Automatic);
+        assert_eq!(launch["ledger"], "unreadable");
+        assert_eq!(launch["decision"], skip, "{launch}");
+        assert!(launch["plan"].is_null());
+    }
+
+    let manual = plan(&mux, &home, Mode::Manual);
+    assert!(!keys(&manual).is_empty(), "{manual}");
+    run(&mux, &home, &manual, "recover");
+    let relaunch = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(relaunch["ledger"], "ledger");
+    assert_eq!(relaunch["decision"], json!({"decision": "skip", "reason": "unchanged"}));
+}
+
+/// The launch imports without asking: a No an earlier build recorded on the
+/// launch's preview does not hold classic's save back, neither the save it was
+/// given on nor a later one. A manual run's `begin` or `finish` clears it.
+#[test]
+fn a_recorded_no_does_not_hold_the_launchs_import_back() {
     let mux = Mux::new_for_test("classic-import-decline", SurfaceOptions::default());
     let home = home(true);
     let first = plan(&mux, &home, Mode::Automatic);
     assert_eq!(first["decision"], json!({"decision": "first_run"}));
-    // First contact: the No is recorded with the save the preview showed.
+    // First contact: an earlier build recorded the No with the save the preview showed.
     record(&mux, &home, json!({"event": "decline", "source": first["source"]}), "no");
     let ledger = home.ledger_json();
     assert_eq!(ledger["state"], "completed");
     assert!(ledger["declinedAt"].is_f64(), "{ledger}");
     assert_eq!(ledger["source"], first["source"]);
-    assert_eq!(
-        plan(&mux, &home, Mode::Automatic)["decision"],
-        json!({"decision": "skip", "reason": "declined"})
-    );
-    // Classic saves again: still no question.
+    let probe = checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
+    assert_eq!(probe["decision"], json!({"decision": "merge"}));
+    let same = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(same["decision"], json!({"decision": "merge"}));
+    assert_eq!(keys(&same).len(), 4, "{same}");
+    // Classic saves again: still every workspace, with no question.
     let mut later: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
     later["createdAt"] = json!(1_791_900_000.0);
     std::fs::write(home.session(), serde_json::to_vec(&later).unwrap()).unwrap();
     let relaunch = plan(&mux, &home, Mode::Automatic);
-    assert_eq!(relaunch["decision"], json!({"decision": "skip", "reason": "declined"}));
-    assert_eq!(relaunch["plan"], Value::Null);
+    assert_eq!(relaunch["decision"], json!({"decision": "merge"}));
+    assert_eq!(keys(&relaunch).len(), 4, "{relaunch}");
 
     // Import Workspaces from Classic cmux still plans everything, and its begin clears the No.
     let manual = plan(&mux, &home, Mode::Manual);
@@ -453,6 +643,26 @@ fn the_plan_says_whether_classic_is_open() {
         .unwrap()
         .set_modified(std::time::SystemTime::now())
         .unwrap();
+    // Both sources exist and Classic is live. A probe must not inspect either content.
+    let unread_since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+    for path in [&home.session(), &sentinel] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_accessed(unread_since))
+            .unwrap();
+    }
+    for fields in [json!({"mode": "automatic"}), json!({"mode": "manual", "consented": false})] {
+        let probe = checked_ok(&mux, &home, "classic_import.plan", fields, None);
+        assert_eq!(probe["available"], true);
+        assert_eq!(probe["classic_running"], false);
+        assert_eq!(probe["backups"], json!([]));
+        assert!(probe["source"].is_null() && probe["plan"].is_null() && probe["preview"].is_null());
+    }
+    for path in [&home.session(), &sentinel] {
+        assert_eq!(std::fs::metadata(path).unwrap().accessed().unwrap(), unread_since);
+    }
     let open = plan(&mux, &home, Mode::Automatic);
     assert_eq!(open["classic_running"], true);
     assert_eq!(open["decision"], json!({"decision": "skip", "reason": "classic_running"}));
@@ -523,6 +733,9 @@ fn the_newest_channel_is_read_and_a_broken_one_falls_back() {
     let home = home(true);
     let nightly = home.session().with_file_name("session-com.cmuxterm.app.nightly.json");
     std::fs::copy(home.session(), &nightly).unwrap();
+    // Nightly saved just now. A copy can keep its source's modified time (macOS clones the file).
+    let now = std::time::SystemTime::now();
+    std::fs::File::options().write(true).open(&nightly).unwrap().set_modified(now).unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     std::fs::File::options().write(true).open(home.session()).unwrap().set_modified(old).unwrap();
     let newest = plan(&mux, &home, Mode::Manual);
@@ -537,8 +750,104 @@ fn the_newest_channel_is_read_and_a_broken_one_falls_back() {
     assert_eq!(keys(&fallback).len(), 4);
 }
 
+/// The stable app updated in place while classic NIGHTLY stays open and saved last: stable's own
+/// workspaces come over instead of the launch waiting for NIGHTLY to quit. With NIGHTLY closed,
+/// the newest save still wins.
+#[cfg(unix)]
+#[test]
+fn an_open_other_channel_does_not_hold_back_the_updated_apps_own_save() {
+    let mux = Mux::new_for_test("classic-import-other-open", SurfaceOptions::default());
+    let home = home(true);
+    let nightly = home.session().with_file_name("session-com.cmuxterm.app.nightly.json");
+    std::fs::copy(home.session(), &nightly).unwrap();
+    let now = std::time::SystemTime::now();
+    std::fs::File::options().write(true).open(&nightly).unwrap().set_modified(now).unwrap();
+    let old = now - std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(home.session()).unwrap().set_modified(old).unwrap();
+    assert_eq!(
+        plan(&mux, &home, Mode::Automatic)["source"]["bundleID"],
+        "com.cmuxterm.app.nightly"
+    );
+
+    let lock = home.0.join(".local/state/cmux/cmux-nightly.sock.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    let holder = cmux_file_lock::FileLock::try_take(
+        std::fs::File::open(&lock).unwrap(),
+        cmux_file_lock::Kind::Exclusive,
+    )
+    .unwrap();
+    let own = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(own["source"]["bundleID"], BUNDLE, "{own}");
+    assert_eq!(own["decision"], json!({"decision": "first_run"}));
+    assert_eq!(keys(&own).len(), 4);
+    // By hand the person still gets the newest save.
+    assert_eq!(plan(&mux, &home, Mode::Manual)["source"]["bundleID"], "com.cmuxterm.app.nightly");
+    drop(holder);
+}
+
 /// `outline: true` plans the same workspaces with every tab's scrollback left
 /// out; without it a terminal's scrollback is its replay text.
+/// The way back for a Claude tab an earlier import left at a shell: close
+/// its workspace, then Import Workspaces from Classic cmux. Classic's save is
+/// never changed, so the manual run reopens the workspace from it, and the
+/// Claude classic saved at its prompt as not running resumes on its own, in
+/// the folder Claude filed the conversation under.
+#[test]
+fn a_reimport_after_closing_resumes_the_claude_an_earlier_import_left_waiting() {
+    let mux = Mux::new_for_test("classic-import-claude-again", SurfaceOptions::default());
+    let home = home(true);
+    // Folders that exist: a missing one opens at home instead.
+    let repo = home.0.join("repo");
+    let feature = repo.join("worktrees/feature");
+    std::fs::create_dir_all(&feature).unwrap();
+    let (repo, feature) = (repo.to_string_lossy(), feature.to_string_lossy());
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
+    let panel = saved["windows"][0]["tabManager"]["workspaces"][0]["panels"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|panel| panel["type"] == "terminal")
+        .unwrap();
+    panel["terminal"] = json!({
+        "workingDirectory": feature,
+        "wasAgentRunning": false,
+        "agent": {"kind": "claude", "sessionId": "e1d5db88-aee2-4bd4-bd53-496152785a85",
+                  "hadActivePromptTurn": false, "workingDirectory": feature},
+        "resumeBinding": {"source": "agent-hook", "kind": "claude", "autoResume": true,
+                          "checkpointId": "e1d5db88-aee2-4bd4-bd53-496152785a85",
+                          "cwd": repo, "launchFlavor": {"kind": "local"}}
+    });
+    std::fs::write(home.session(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    let agents = |reply: &Value| -> Vec<Value> {
+        let mut found = Vec::new();
+        fn walk(node: &Value, found: &mut Vec<Value>) {
+            match node {
+                Value::Object(map) => {
+                    if let Some(agent) = map.get("agent").filter(|agent| !agent.is_null()) {
+                        found.push(agent.clone());
+                    }
+                    map.values().for_each(|value| walk(value, found));
+                }
+                Value::Array(items) => items.iter().for_each(|value| walk(value, found)),
+                _ => {}
+            }
+        }
+        walk(&reply["plan"], &mut found);
+        found
+    };
+    let first = plan(&mux, &home, Mode::Automatic);
+    run(&mux, &home, &first, "update");
+    assert_eq!(plan(&mux, &home, Mode::Automatic)["plan"], Value::Null);
+    // None of next-<n> is open here: the person closed the workspace.
+    let again = plan(&mux, &home, Mode::Manual);
+    let claude = agents(&again);
+    assert_eq!(claude.len(), 1, "{again}");
+    assert_eq!(claude[0]["session_id"], "e1d5db88-aee2-4bd4-bd53-496152785a85");
+    assert_eq!(claude[0]["auto_resume"], true);
+    assert_eq!(claude[0]["working_directory"], json!(repo));
+}
+
 #[test]
 fn an_outline_plan_leaves_scrollback_out() {
     let mux = Mux::new_for_test("classic-import-outline", SurfaceOptions::default());
@@ -648,22 +957,43 @@ fn checked_ok(
 fn classic_import_replies_match_the_embedded_catalog() {
     let mux = Mux::new_for_test("classic-import-catalog", SurfaceOptions::default());
     let none = home(false);
-    let empty = checked_ok(&mux, &none, "classic_import.plan", json!({"mode": "automatic"}), None);
+    let empty = checked_ok(
+        &mux,
+        &none,
+        "classic_import.plan",
+        json!({"mode": "automatic", "consented": true}),
+        None,
+    );
     assert_eq!(empty["classic_running"], false, "{empty}");
 
     let home = home(true);
-    let first = checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
+    let probe = checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
+    assert_eq!(probe["available"], true);
+    assert!(probe["plan"].is_null() && probe["preview"].is_null() && probe["source"].is_null());
+    let first = checked_ok(
+        &mux,
+        &home,
+        "classic_import.plan",
+        json!({"mode": "automatic", "consented": true}),
+        None,
+    );
     assert_eq!(first["decision"], json!({"decision": "first_run"}));
     assert_eq!(first["classic_running"], false);
     assert!(first["plan"].is_object(), "{first}");
-    let manual = checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "manual"}), None);
+    let manual = checked_ok(
+        &mux,
+        &home,
+        "classic_import.plan",
+        json!({"mode": "manual", "consented": true}),
+        None,
+    );
     assert_eq!(keys(&manual).len(), 4, "{manual}");
     for outline in [false, true] {
         let reply = checked_ok(
             &mux,
             &home,
             "classic_import.plan",
-            json!({"mode": "manual", "outline": outline}),
+            json!({"mode": "manual", "consented": true, "outline": outline}),
             None,
         );
         assert_eq!(keys(&reply), keys(&manual));
@@ -678,9 +1008,15 @@ fn classic_import_replies_match_the_embedded_catalog() {
     );
     assert_eq!(declined["value"]["state"], "completed", "{declined}");
     assert!(home.ledger_json()["declinedAt"].is_f64());
-    let skipped =
-        checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
-    assert_eq!(skipped["decision"], json!({"decision": "skip", "reason": "declined"}));
+    // A recorded No no longer holds the launch's import back.
+    let merged = checked_ok(
+        &mux,
+        &home,
+        "classic_import.plan",
+        json!({"mode": "automatic", "consented": true}),
+        None,
+    );
+    assert_eq!(merged["decision"], json!({"decision": "merge"}));
     // A decline without a source (a resumed run's No) passes too.
     checked_ok(
         &mux,
@@ -702,8 +1038,158 @@ fn classic_import_replies_match_the_embedded_catalog() {
         &mux,
         &home,
         "classic_import.plan",
-        json!({"mode": "manual", "outline": "yes"}),
+        json!({"mode": "manual", "consented": true, "outline": "yes"}),
         None,
     );
     assert_eq!(error_code(bad), "validation.invalid");
+}
+
+/// A DEV build never imports the person's classic data: its launch names its own folder
+/// (`CMUX_NEXT_CLASSIC_IMPORT_DIR`, BuildStatePaths), which stands for classic's Application Support. Classic's
+/// files there (none until someone puts a test session in) are the only ones read, and the ledger goes there too.
+#[test]
+fn dev_build_own_classic_import_never_reads_the_persons_classic() {
+    let mux = Mux::new_for_test("classic-import-dev-build", SurfaceOptions::default());
+    let home = home(true);
+    let own = home.0.join("dev-build/classic-import");
+    let settings = home.0.join("dev-build/settings/cmux-next.json");
+    let (home_path, own_path) = (home.0.clone(), own.clone());
+    let places = Places::from_vars(|name| match name {
+        "CMUX_NEXT_CONFIG_FILE" => Some(settings.clone().into_os_string()),
+        "HOME" => Some(home_path.clone().into_os_string()),
+        "CMUX_NEXT_CLASSIC_IMPORT_DIR" => Some(own_path.clone().into_os_string()),
+        _ => None,
+    })
+    .expect("places");
+    assert_eq!(places.config_home, own.join(".config"));
+    assert_eq!(places.settings_directory, settings.parent().unwrap());
+    let empty = mux.classic_import_plan(Some(&places), BUNDLE, Mode::Manual, false).unwrap();
+    assert_eq!(
+        empty["source"],
+        Value::Null,
+        "a DEV build read the person's classic session: {empty}"
+    );
+    assert_eq!(empty["plan"], Value::Null);
+
+    // A classic session put in the build's own folder is the one it imports.
+    let session = own.join("cmux/session-com.cmuxterm.app.json");
+    std::fs::create_dir_all(session.parent().unwrap()).unwrap();
+    std::fs::copy(home.session(), &session).unwrap();
+    let own_plan = mux.classic_import_plan(Some(&places), BUNDLE, Mode::Manual, false).unwrap();
+    assert_eq!(own_plan["source"]["path"], session.to_string_lossy().as_ref(), "{own_plan}");
+
+    let fields = json!({"event": "seen", "bundle_id": BUNDLE});
+    let record = Record::parse(fields.as_object().unwrap()).unwrap();
+    let mutation = WorkspaceMutation::new(
+        "dev-build-seen".to_string(),
+        "resource-api",
+        crate::workspace_registry::Actor::Daemon,
+    )
+    .unwrap();
+    mux.classic_import_record(Some(&places), &mutation, &record).unwrap();
+    assert!(
+        own.join("cmux-next/com.cmuxterm.app/classic-migration/ledger.json").is_file(),
+        "the ledger is not in the build's own folder"
+    );
+    assert!(
+        !home.ledger().exists(),
+        "the DEV build wrote a ledger beside the person's classic data"
+    );
+}
+
+/// First-run findings, new row (clean macOS 26 VM, no classic cmux ever installed): cmux NEXT
+/// NIGHTLY's first launch asked "Import from classic cmux?". NIGHTLY shares classic nightly's
+/// bundle id, so the preferences file it had just written itself
+/// (`~/Library/Preferences/com.cmuxterm.app.nightly.plist`) read as classic settings. This app's
+/// own preferences file is never a sign of classic; another channel's still is.
+#[test]
+fn this_apps_own_preferences_file_is_not_classic_settings() {
+    let mux = Mux::new_for_test("classic-import-own-prefs", SurfaceOptions::default());
+    let home = home(false);
+    let mut places = home.places();
+    places.config_home = home.0.join("classic-xdg");
+    let prefs = home.0.join("Library/Preferences");
+    std::fs::create_dir_all(&prefs).unwrap();
+    let nightly = "com.cmuxterm.app.nightly";
+    std::fs::write(prefs.join(format!("{nightly}.plist")), b"bplist00").unwrap();
+
+    let probe = mux.classic_import_probe(Some(&places), nightly, Mode::Automatic).unwrap();
+    assert_eq!(probe["available"], false, "{probe}");
+    assert_eq!(probe["decision"]["reason"], "no_classic_session", "{probe}");
+    let own_only = probe["observed"].clone();
+
+    std::fs::write(prefs.join("com.cmuxterm.app.plist"), b"bplist00").unwrap();
+    let probe = mux.classic_import_probe(Some(&places), nightly, Mode::Automatic).unwrap();
+    assert_eq!(probe["available"], true, "classic stable's settings still count: {probe}");
+    // Review of the first-run fixes: the stamp a ledger records still counts the app's own
+    // file, as earlier builds did, so a person who already decided is not asked again.
+    assert_eq!(probe["observed"], own_only, "the observed stamp is the one earlier builds wrote");
+}
+
+/// The Mac or the daemon can stop before an imported session is typed on its
+/// new prompt: the terminal's relaunch record already names it, with its
+/// account, so the terminal's respawn resumes it.
+#[test]
+fn an_imported_session_is_kept_for_the_next_respawn_before_it_is_typed() {
+    let session = super::tests::Session::new("classic-resume-kept");
+    let mux = session.open();
+    let created = super::tests::mutate(
+        &mux,
+        "workspace.create",
+        json!({"name": "imported", "initial_content": "terminal"}),
+        "create-imported",
+    );
+    let id = created["workspace_id"].as_str().unwrap();
+    let key = mux
+        .with_state(|state| {
+            let mut all = state.workspaces.iter();
+            all.find(|workspace| workspace.public_id.as_str() == id).map(|w| w.key.clone())
+        })
+        .unwrap();
+    let terminal: String = mux
+        .read_registry_state(|connection| {
+            Ok(connection.query_row(
+                "SELECT terminal_id FROM terminal_hosts WHERE workspace_key = ?1",
+                [&key],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    let surface = mux.with_state(|state| *state.surfaces.keys().next().unwrap());
+    let agent = |harness: &str, account: Option<&str>| cmux_classic_import::model::Agent {
+        harness: harness.into(),
+        session_id: "0000-not-a-session".into(),
+        account_directory: account.map(Into::into),
+        working_directory: None,
+        auto_resume: true,
+    };
+    let record = |mux: &Mux| {
+        let registry = mux.workspace_registry.lock().unwrap();
+        let record = registry.terminal_relaunch_record(&terminal).unwrap();
+        (record.expect("a relaunch record"), registry.relaunch_agent_is_pending(&terminal).unwrap())
+    };
+    mux.resume_classic_terminal(&key, surface, &agent("codex", Some("/account one")));
+    let (kept, pending) = record(&mux);
+    assert!(pending, "not typed yet");
+    assert_eq!(kept.agent, Some(("codex".into(), "0000-not-a-session".into())));
+    assert_eq!(
+        kept.agent_launch.unwrap().env,
+        vec![("CODEX_HOME".to_string(), "/account one".to_string())]
+    );
+    // A CLI resumed by its fixed command only is kept too.
+    mux.resume_classic_terminal(&key, surface, &agent("pi", None));
+    let (kept, pending) = record(&mux);
+    assert!(pending && kept.agent_launch.is_some());
+    assert_eq!(kept.agent, Some(("pi".into(), "0000-not-a-session".into())));
+    // Typed: an ordinary record, which a later start does not type again by itself.
+    let public_id = mux.surface(surface).unwrap().terminal_public_id().unwrap().clone();
+    mux.workspace_registry
+        .lock()
+        .unwrap()
+        .settle_pending_relaunch_agent(public_id.as_str())
+        .unwrap();
+    let (kept, pending) = record(&mux);
+    assert!(!pending);
+    assert_eq!(kept.agent, Some(("pi".into(), "0000-not-a-session".into())));
+    mux.shutdown();
 }

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Every palette scope and how scopes enter each other: which prefix or
 /// keyword enters which child from a given parent. Pure and immutable; the

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp check --no-fmt --no-lint && vp build",
-    "check": "vp fmt --check && vp lint && vp check --no-fmt --no-lint",
+    "check": "vp fmt --check && vp lint",
     "check:fix": "vp check --fix",
     "fmt": "vp fmt",
     "test": "vp test",
@@ -18,10 +18,12 @@
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "^6.0.0",
     "cmux": "file:../../bindings/typescript",
+    "ghostty-web": "0.4.0",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
   "devDependencies": {
+    "@playwright/test": "1.62.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.1",
     "@types/react": "^19.2.7",

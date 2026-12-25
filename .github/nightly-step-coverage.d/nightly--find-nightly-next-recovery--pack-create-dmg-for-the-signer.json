@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "find-nightly-next-recovery",
+  "step": "Pack create-dmg for the signer",
+  "plumbing": true
+}

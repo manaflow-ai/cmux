@@ -92,6 +92,9 @@ pub struct Topology {
     panes_by_id: HashMap<String, usize>,
     #[serde(skip)]
     tabs_by_id: HashMap<String, (usize, usize)>,
+    /// True once `index()` has populated `panes_by_id` and `tabs_by_id`.
+    #[serde(skip)]
+    indexed: bool,
 }
 
 /// The decoded shape; `From` builds the indexes.
@@ -123,15 +126,36 @@ impl Eq for Topology {}
 
 impl Topology {
     pub fn new(workspace: Option<String>, panes: Vec<Pane>, screens: Vec<Vec<Column>>) -> Topology {
-        let mut topology = Topology {
+        let mut topology = Self::from_parts_unindexed(workspace, panes, screens);
+        topology.index();
+        topology
+    }
+
+    /// Builds a topology without allocating its id lookup maps yet. Callers
+    /// that pass it straight to `set_topology` avoid indexing when the state is
+    /// already settled on an equal topology; `apply_topology` calls
+    /// `ensure_indexed()` before storing it.
+    pub fn from_parts_unindexed(
+        workspace: Option<String>,
+        panes: Vec<Pane>,
+        screens: Vec<Vec<Column>>,
+    ) -> Topology {
+        Topology {
             workspace,
             panes,
             screens,
             panes_by_id: HashMap::new(),
             tabs_by_id: HashMap::new(),
-        };
-        topology.index();
-        topology
+            indexed: false,
+        }
+    }
+
+    /// Populates `panes_by_id` and `tabs_by_id` if this topology was created
+    /// unindexed.
+    pub fn ensure_indexed(&mut self) {
+        if !self.indexed {
+            self.index();
+        }
     }
 
     /// Rebuilds the id indexes from `panes` (after a decode). The first pane
@@ -139,12 +163,16 @@ impl Topology {
     pub fn index(&mut self) {
         self.panes_by_id.clear();
         self.tabs_by_id.clear();
+        let total_tabs: usize = self.panes.iter().map(|pane| pane.tabs.len()).sum();
+        self.panes_by_id.reserve(self.panes.len());
+        self.tabs_by_id.reserve(total_tabs);
         for (p, pane) in self.panes.iter().enumerate() {
             self.panes_by_id.entry(pane.id.clone()).or_insert(p);
             for (t, tab) in pane.tabs.iter().enumerate() {
                 self.tabs_by_id.entry(tab.id.clone()).or_insert((p, t));
             }
         }
+        self.indexed = true;
     }
 
     /// The columns of the screen that holds `pane`.
@@ -180,7 +208,7 @@ impl Topology {
     }
 
     pub fn pane(&self, id: &str) -> Option<&Pane> {
-        self.panes_by_id.get(id).map(|&index| &self.panes[index])
+        self.panes_by_id.get(id).and_then(|&index| self.panes.get(index))
     }
 
     pub fn contains_pane(&self, id: &str) -> bool {
@@ -193,7 +221,10 @@ impl Topology {
 
     /// Pane and tab holding the tab with this id.
     pub fn location_of_tab(&self, id: &str) -> Option<(String, String)> {
-        self.tabs_by_id.get(id).map(|&(pane, _)| (self.panes[pane].id.clone(), id.to_owned()))
+        self.tabs_by_id
+            .get(id)
+            .and_then(|&(pane, _)| self.panes.get(pane))
+            .map(|p| (p.id.clone(), id.to_owned()))
     }
 
     /// Pane and tab showing this daemon surface.
@@ -210,10 +241,50 @@ impl Topology {
         self.panes.iter().flat_map(|pane| pane.tabs.iter().map(|tab| tab.id.clone())).collect()
     }
 
+    /// O(1) lookup of `tab` inside `pane` via a single `tabs_by_id` probe,
+    /// falling back to a pane-local scan only when duplicate tab ids exist across panes.
+    pub fn tab_in_pane(&self, pane: &str, tab: &str) -> Option<&Tab> {
+        let &(tab_pane, tab_idx) = self.tabs_by_id.get(tab)?;
+        if let Some(model) = self.panes.get(tab_pane)
+            && model.id == pane
+        {
+            return model.tabs.get(tab_idx);
+        }
+        let &pane_idx = self.panes_by_id.get(pane)?;
+        self.panes.get(pane_idx)?.tab(tab)
+    }
+
+    /// O(1) lookup of `pane`'s currently selected tab via the topology indexes.
+    pub fn selected_tab_of(&self, pane: &str) -> Option<&Tab> {
+        let &pane_idx = self.panes_by_id.get(pane)?;
+        self.selected_tab_at(pane_idx)
+    }
+
+    /// Resolves `pane` and its currently selected tab in a single `panes_by_id` lookup.
+    pub(crate) fn pane_and_selected_tab(&self, pane: &str) -> Option<Option<&Tab>> {
+        let &pane_idx = self.panes_by_id.get(pane)?;
+        Some(self.selected_tab_at(pane_idx))
+    }
+
+    fn selected_tab_at(&self, pane_idx: usize) -> Option<&Tab> {
+        let model = self.panes.get(pane_idx)?;
+        let selected = model.selected.as_deref()?;
+        if model.tabs.len() <= 8 {
+            return model.tab(selected);
+        }
+        let &(tab_pane, tab_idx) = self.tabs_by_id.get(selected)?;
+        if tab_pane == pane_idx { model.tabs.get(tab_idx) } else { model.tab(selected) }
+    }
+
     /// Selects `tab` in `pane` in this copy (the applier makes it real).
     pub fn select(&mut self, tab: &str, pane: &str) {
-        if let Some(&index) = self.panes_by_id.get(pane) {
-            self.panes[index].selected = Some(tab.to_owned());
+        if let Some(&index) = self.panes_by_id.get(pane)
+            && let Some(model) = self.panes.get_mut(index)
+        {
+            match &mut model.selected {
+                Some(selected) => tab.clone_into(selected),
+                slot => *slot = Some(tab.to_owned()),
+            }
         }
     }
 
@@ -222,6 +293,88 @@ impl Topology {
     }
 
     pub(crate) fn selected_kind(&self, pane: Option<&str>) -> Option<Kind> {
-        pane.and_then(|p| self.pane(p)).and_then(Pane::selected_tab).map(|tab| tab.kind)
+        pane.and_then(|p| self.selected_tab_of(p)).map(|tab| tab.kind)
+    }
+}
+
+#[cfg(test)]
+mod indexed_lookup_tests {
+    use super::*;
+    use crate::{
+        event::{FocusEvent, Source},
+        reducer::{reduce, set_topology},
+        state::FocusState,
+    };
+
+    fn make_tab(id: &str, kind: Kind) -> Tab {
+        Tab { id: id.to_owned(), surface: None, kind, terminal: None }
+    }
+
+    #[test]
+    fn tab_in_pane_and_selected_tab_of_match_linear_including_duplicate_tab_ids() {
+        let topology = Topology::new(
+            Some("ws-1".into()),
+            vec![
+                Pane {
+                    id: "p1".into(),
+                    tabs: vec![make_tab("shared", Kind::Terminal), make_tab("t1", Kind::Browser)],
+                    selected: Some("t1".into()),
+                },
+                Pane {
+                    id: "p2".into(),
+                    tabs: vec![make_tab("t2", Kind::Agent), make_tab("shared", Kind::Page)],
+                    selected: Some("shared".into()),
+                },
+            ],
+            vec![],
+        );
+
+        assert_eq!(topology.tab_in_pane("p1", "t1").map(|t| t.kind), Some(Kind::Browser));
+        assert_eq!(topology.tab_in_pane("p1", "shared").map(|t| t.kind), Some(Kind::Terminal));
+        assert_eq!(topology.tab_in_pane("p2", "shared").map(|t| t.kind), Some(Kind::Page));
+        assert_eq!(topology.tab_in_pane("p1", "t2"), None);
+        assert_eq!(topology.tab_in_pane("missing", "t1"), None);
+        assert_eq!(topology.tab_in_pane("p1", "missing"), None);
+
+        assert_eq!(topology.selected_tab_of("p1").map(|t| t.kind), Some(Kind::Browser));
+        assert_eq!(topology.selected_tab_of("p2").map(|t| t.kind), Some(Kind::Page));
+        assert_eq!(topology.selected_tab_of("missing"), None);
+    }
+
+    #[test]
+    fn unindexed_topology_skips_indexing_when_settled_and_indexes_when_applied() {
+        let panes = vec![Pane {
+            id: "p1".into(),
+            tabs: vec![make_tab("t1", Kind::Terminal), make_tab("t2", Kind::Browser)],
+            selected: Some("t1".into()),
+        }];
+        let mut state = FocusState::default();
+        let mut effects = Vec::new();
+
+        // First apply: unindexed topology changes state and gets indexed automatically.
+        let first = Topology::from_parts_unindexed(Some("ws-1".into()), panes.clone(), vec![]);
+        assert!(!first.indexed);
+        assert!(set_topology(&mut state, first, &mut effects));
+        assert!(state.topology.indexed);
+        assert_eq!(state.topology.selected_tab_of("p1").map(|t| t.id.as_str()), Some("t1"));
+
+        // Second apply with equal unindexed topology: settled fast-path returns false cleanly.
+        let repeat = Topology::from_parts_unindexed(Some("ws-1".into()), panes, vec![]);
+        assert!(!set_topology(&mut state, repeat, &mut effects));
+        assert!(effects.is_empty());
+
+        // Subsequent tab switch uses O(1) indexed lookup and updates selection in place.
+        assert!(reduce(
+            &mut state,
+            &FocusEvent::SelectTab {
+                pane: "p1".into(),
+                tab: "t2".into(),
+                workspace: None,
+                source: Source::Keyboard,
+            },
+            &mut effects,
+        ));
+        assert_eq!(state.topology.selected_tab_of("p1").map(|t| t.id.as_str()), Some("t2"));
+        assert_eq!(state.derived.resolved.tab(), Some("t2"));
     }
 }

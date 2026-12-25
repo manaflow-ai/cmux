@@ -2,9 +2,9 @@
 //! The server runs in inetd mode over the client's private pipe, with no listening port.
 
 use super::*;
-use crate::cli::host_candidates;
-use crate::cli::host_enroll::SshFailure;
 use crate::harness_health::channel::quote as shell_quote;
+use crate::host_candidates;
+use crate::host_enroll::SshFailure;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -121,9 +121,31 @@ impl Fixture {
 fn passed_host_key_check(result: std::result::Result<(), String>) {
     // Some fleet accounts are locked for direct SSH login. Authentication rejection
     // still proves the host-key check completed; no account changes are needed.
+    // Others log in but have a nologin shell (a CI step user does), so the remote
+    // `true` exits 1. ssh exits 255 for every failure of its own, host-key ones
+    // included; any other exit status is the remote command's, which runs only
+    // after the host key was accepted and the session opened.
     if let Err(stderr) = result {
+        if remote_command_exit(&stderr).is_some() {
+            return;
+        }
         assert_eq!(SshFailure::of(&stderr), SshFailure::KeyRejected, "{stderr}");
     }
+}
+
+/// The remote command's exit status from `bounded_ok`'s "it exited with exit
+/// status: N" (said only when ssh wrote no stderr), or None for ssh's own 255.
+fn remote_command_exit(why: &str) -> Option<i32> {
+    let code: i32 = why.trim().strip_prefix("it exited with exit status: ")?.parse().ok()?;
+    (code != 255).then_some(code)
+}
+
+#[test]
+fn a_remote_exit_is_a_passed_host_key_check_and_ssh_own_255_is_not() {
+    assert_eq!(remote_command_exit("it exited with exit status: 1"), Some(1));
+    assert_eq!(remote_command_exit("it exited with exit status: 255"), None);
+    assert_eq!(remote_command_exit("Host key verification failed."), None);
+    assert_eq!(remote_command_exit("no answer within 15 s"), None);
 }
 
 #[test]
@@ -134,6 +156,29 @@ fn first_contact_quiet_probe_keeps_diagnostics() {
     let unknown = f.run(&probe).expect_err("strict probe must reject an unknown key");
     assert_eq!(SshFailure::of(&unknown), SshFailure::HostKeyUnknown, "{unknown}");
     assert_eq!(f.stored(), empty);
+}
+
+/// OpenSSH's default `StrictHostKeyChecking ask` under BatchMode names nothing but "Host key
+/// verification failed." for an unknown key; the strict re-check names it and records nothing.
+#[test]
+fn first_contact_default_policy_unknown_key_needs_the_strict_recheck() {
+    let Some(f) = Fixture::new() else { return };
+    let empty = f.stored();
+    let config = std::fs::read_to_string(&f.client).unwrap();
+    std::fs::write(
+        &f.client,
+        config.replace("StrictHostKeyChecking yes", "StrictHostKeyChecking ask"),
+    )
+    .unwrap();
+    let bare = f.contact(false).expect_err("BatchMode cannot ask about an unknown key");
+    assert_eq!(SshFailure::of(&bare), SshFailure::HostKeyUntrusted, "{bare}");
+    let strict = f
+        .run(&strict_host_key_check_argv("first-contact-test").unwrap())
+        .expect_err("strict re-check must reject an unknown key");
+    assert_eq!(SshFailure::of(&strict), SshFailure::HostKeyUnknown, "{strict}");
+    assert_eq!(f.stored(), empty);
+    passed_host_key_check(f.contact(true));
+    assert!(!f.stored().is_empty());
 }
 
 #[test]

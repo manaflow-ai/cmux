@@ -6,11 +6,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import { KEPT_ATTACHMENTS_SETTLE_MS, type KeptAttachments } from "../src/agent-session/acpmux/composer/keptAttachments";
+import type { KeptAttachments } from "../src/agent-session/acpmux/composer/keptAttachments";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { KEPT_ATTACHMENTS_SETTLE_MS } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composer/keptAttachments"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -54,6 +59,11 @@ beforeAll(() => {
     requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
     cancelAnimationFrame: (id: number) => clearTimeout(id),
     localStorage: window.localStorage,
+  });
+  const box = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) });
+  Object.assign(window.Range.prototype, {
+    getClientRects: () => Object.assign([box()], { item: () => box() }),
+    getBoundingClientRect: box,
   });
   host = window.document.getElementById("root")!;
 });
@@ -121,16 +131,16 @@ const notes: ComposerAttachment = {
 
 /// One chat page: a composer for `sessionId` with the host's store, as App.tsx renders it.
 async function openPage(
-  sessionId: string,
+  sessionId: string | undefined,
   store: KeptAttachments | undefined,
-  options: { switching?: boolean; sent?: () => void } = {},
+  options: { switching?: boolean; sent?: (attachments: ComposerAttachment[]) => void; settle?: boolean } = {},
 ) {
   const { createRoot } = await import("react-dom/client");
   const { Composer } = await import("../src/agent-session/acpmux/Composer");
   const handle = createRef<ComposerHandle>();
   const snapshot = noChat([], {
     sessionId,
-    summary: { sessionId, harness: "codex", cwd: "/Users/you/src/app", turnCount: 0 },
+    ...(sessionId ? { summary: { sessionId, harness: "codex", cwd: "/Users/you/src/app", turnCount: 0 } } : {}),
   });
   root ??= createRoot(host);
   await act(async () =>
@@ -139,8 +149,8 @@ async function openPage(
         snapshot={snapshot}
         sessionId={sessionId}
         chips={Chips}
-        onSend={() => {
-          options.sent?.();
+        onSend={(_text, attachments) => {
+          options.sent?.(attachments ?? []);
           return true;
         }}
         onStop={() => {}}
@@ -154,7 +164,7 @@ async function openPage(
       />,
     ),
   );
-  await settle();
+  if (options.settle !== false) await settle();
   return handle;
 }
 
@@ -412,4 +422,116 @@ test("a page going away sends a write still resting", async () => {
     window.dispatchEvent(new window.Event("pagehide"));
   });
   expect(store.writes.map((write) => write.attachments.map((chip) => chip.id))).toEqual([["shot-1"]]);
+});
+
+// Leo 2026-11-22: "there's prob additional lifecycle stuff with making sure they dont get lost
+// sometimes if random state happens". The pane's store keeps the chips in acpmux with the session
+// (composer/draftAttachmentsStore.ts), the host's store only for an older daemon: the composer's
+// chips go there and come back from there through a reopen, a refusal's put-back and a reconnect.
+test("through acpmux's store: a reopen, a refused send's put-back and a reconnect keep chips in order", async () => {
+  const { draftAttachmentsStore } = await import("../src/agent-session/acpmux/composer/draftAttachmentsStore");
+  // acpmux's session folder: contents once per chip, `[]` forgets.
+  const disk = new Map<string, ComposerAttachment[]>();
+  const connection = () => ({
+    read: async (sessionId: string) => ({ sessionId, draft: null, attachments: disk.get(sessionId) ?? [] }),
+    write: async (sessionId: string, attachments: ComposerAttachment[]) => {
+      const had = disk.get(sessionId) ?? [];
+      const kept = attachments.map((chip) =>
+        chip.data || chip.text ? chip : { ...chip, data: had.find((old) => old.id === chip.id)?.data },
+      );
+      if (kept.length) disk.set(sessionId, kept);
+      else disk.delete(sessionId);
+      return { sessionId, held: kept.filter((chip) => chip.data || chip.text).map((chip) => chip.id) };
+    },
+  });
+  let actions = connection();
+  const host = new Host();
+  const store = draftAttachmentsStore(() => actions, host);
+  const page = await openPage("chat-a", store);
+  act(() => {
+    for (const index of [1, 2, 3]) page.current!.attach(screenshot(index));
+  });
+  await settle();
+  expect(disk.get("chat-a")?.map((chip) => chip.id)).toEqual(["shot-1", "shot-2", "shot-3"]);
+  expect(host.chats.size).toBe(0);
+  // Sent, and refused: the composer gets the chips back as they were.
+  act(() => {
+    page.current!.send();
+  });
+  act(() => page.current!.restore("", [screenshot(1), screenshot(2), screenshot(3)]));
+  await settle();
+  closePage();
+  // A reconnect: the new client's actions read the same folder.
+  actions = connection();
+  const reopened = await openPage(
+    "chat-a",
+    draftAttachmentsStore(() => actions, new Host()),
+  );
+  expect(shown(reopened).map((chip) => chip.id)).toEqual(["shot-1", "shot-2", "shot-3"]);
+  expect(shown(reopened).map((chip) => chip.data)).toEqual([1, 2, 3].map((index) => btoa(`png-bytes-${index}`)));
+});
+
+test("switching chats clears prior chips while the next chat read is pending and keeps chips added meanwhile", async () => {
+  const store = new Host();
+  store.chats.set("chat-b", [screenshot(2)]);
+  let releaseB: (() => void) | undefined;
+  const slowB: KeptAttachments = {
+    read: (sessionId) =>
+      sessionId === "chat-b"
+        ? new Promise((resolve) => {
+            releaseB = () => resolve(store.read(sessionId));
+          })
+        : store.read(sessionId),
+    write: (sessionId, attachments) => store.write(sessionId, attachments),
+  };
+  const sentBatches: ComposerAttachment[][] = [];
+  const onA = await openPage("chat-a", slowB, { sent: (items) => sentBatches.push(items) });
+  act(() => onA.current!.attach(screenshot(1)));
+  await settle();
+
+  // Switch to chat-b while its read is still pending: chat-a's chip is cleared immediately.
+  const onB = await openPage("chat-b", slowB, { sent: (items) => sentBatches.push(items), settle: false });
+  expect(shown(onB)).toEqual([]);
+  // Sending in chat-b right now cannot leak chat-a's attachment.
+  act(() => {
+    onB.current!.prefill("hello in b");
+    onB.current!.send();
+  });
+  expect(sentBatches).toEqual([[]]);
+
+  // Attach a new chip into chat-b before its async read resolves: it survives when the read lands.
+  act(() => onB.current!.attach(screenshot(3)));
+  expect(shown(onB).map((chip) => chip.id)).toEqual(["shot-3"]);
+  await act(async () => releaseB?.());
+  await settle();
+  expect(
+    shown(onB)
+      .map((chip) => chip.id)
+      .sort(),
+  ).toEqual(["shot-2", "shot-3"]);
+  expect(
+    store.chats
+      .get("chat-b")
+      ?.map((chip) => chip.id)
+      .sort(),
+  ).toEqual(["shot-2", "shot-3"]);
+});
+
+test("switching from a chat to New Chat flushes the old chat and clears staged chips", async () => {
+  const store = new Host();
+  const sentBatches: ComposerAttachment[][] = [];
+  const onA = await openPage("chat-a", store, { sent: (items) => sentBatches.push(items) });
+  // Attach without waiting for the 300ms settle timer.
+  act(() => onA.current!.attach(screenshot(1)));
+  expect(store.chats.has("chat-a")).toBe(false);
+
+  // Switch to New Chat (sessionId = undefined): chat-a flushes and New Chat starts empty.
+  const onNew = await openPage(undefined, store, { sent: (items) => sentBatches.push(items), settle: false });
+  expect(store.chats.get("chat-a")?.map((chip) => chip.id)).toEqual(["shot-1"]);
+  expect(shown(onNew)).toEqual([]);
+  act(() => {
+    onNew.current!.prefill("fresh prompt");
+    onNew.current!.send();
+  });
+  expect(sentBatches).toEqual([[]]);
 });

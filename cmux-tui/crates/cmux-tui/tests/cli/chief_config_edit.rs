@@ -29,7 +29,7 @@ fn revs(history: &Value) -> Vec<u64> {
 
 #[test]
 fn every_change_is_a_revision_the_person_can_undo() {
-    let server = HeadlessServer::start("chief-history");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-history");
     let mut home = Conn::open(&server.socket);
     let made = ok(&v2(
         &mut home,
@@ -141,7 +141,7 @@ fn every_change_is_a_revision_the_person_can_undo() {
 
 #[test]
 fn a_chief_undoes_only_what_it_may_change_and_never_on_a_locked_chief() {
-    let server = HeadlessServer::start("chief-undo-rules");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-undo-rules");
     let mut home = Conn::open(&server.socket);
     let make = |home: &mut Conn, key: &str, fields: Value| {
         ok(&v2(home, "chief.profile.create", fields, Some(key)))["value"].clone()
@@ -264,7 +264,7 @@ fn a_chief_undoes_only_what_it_may_change_and_never_on_a_locked_chief() {
 
 #[test]
 fn the_cli_shows_history_undoes_and_locks() {
-    let server = HeadlessServer::start("chief-history-cli");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-history-cli");
     let made = stdout_json(&chief_cli(
         &server,
         &["new", "--name", "Ops", "--role", "Release captain", "--json"],
@@ -313,4 +313,30 @@ fn the_cli_shows_history_undoes_and_locks() {
     }
     let mut home = Conn::open(&server.socket);
     assert_eq!(get(&mut home, &id)["rev"], unlocked["rev"]);
+}
+
+#[test]
+fn profile_harness_edits_clear_stale_options_and_undo_restores_exact_engine() {
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-engine-change");
+    let mut home = Conn::open(&server.socket);
+    let made = ok(&v2(
+        &mut home,
+        "chief.profile.create",
+        json!({"display_name":"Review","role":"Research","harness":"antigravity","model":"gemini-4-neon","effort":"medium"}),
+        Some("qa-create"),
+    ));
+    let id = made["value"]["id"].as_str().unwrap().to_owned();
+    let mut edit = |key: &str, mut fields: Value| {
+        fields["chief"] = json!(id);
+        ok(&v2(&mut home, "chief.profile.update", fields, Some(key)))["value"]["engine"].clone()
+    };
+    let initial = json!({"harness":"antigravity","model":"gemini-4-neon","effort":"medium"});
+    assert_eq!(edit("qa-same", json!({"harness":"antigravity"})), initial);
+    assert_eq!(edit("qa-switch", json!({"harness":"claude"})), json!({"harness":"claude"}));
+    let explicit = json!({"harness":"pi","model":"shared","effort":"high"});
+    assert_eq!(edit("qa-explicit", explicit.clone()), explicit);
+    let other = json!({"harness":"opencode","model":"shared","effort":"high"});
+    assert_eq!(edit("qa-again", other.clone()), other);
+    let undo = ok(&v2(&mut home, "chief.profile.undo", json!({"chief":id}), Some("qa-undo")));
+    assert_eq!(undo["value"]["engine"], explicit, "{undo}");
 }

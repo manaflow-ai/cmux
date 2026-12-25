@@ -59,6 +59,10 @@ export interface EditorState {
   look: EditorLookState;
   /** Why the file did not open, as the host says it (its machine is offline); null: the generic message. */
   failure: string | null;
+  /** The failed read may clear by reading again (a lost link, a machine offline: a retryable refusal); the
+   *  page reads again on its own and says nothing until it lasts. False: the file cannot open (not found,
+   *  too large, not allowed), said at once. */
+  transient: boolean;
   /** The file's machine stopped answering (the host's reason); the page keeps what it last read. */
   unavailable: string | null;
 }
@@ -144,6 +148,7 @@ export class EditorStore {
     revision: 0,
     look: EMPTY_LOOK,
     failure: null,
+    transient: false,
     unavailable: null,
   };
   private readonly listeners = new Set<() => void>();
@@ -164,6 +169,8 @@ export class EditorStore {
   private recovered: string | null = null;
   /** Where the cursor goes once the file is in the view (the config's `reveal`, an early command). */
   private pendingReveal: RevealPosition | null = null;
+  /** Run once the first screen is in (`firstScreen`). */
+  private readonly firstScreenWaiters: (() => void)[] = [];
   private readonly reporter;
 
   constructor(
@@ -198,6 +205,29 @@ export class EditorStore {
     // Text not on disk holds the page against app health's repair reloads (pageHealth.ts).
     if ("status" in patch) markUnsavedEdits(this.state.status !== "saved");
     for (const listener of this.listeners) listener();
+    this.noteFirstScreen();
+  }
+
+  /**
+   * Settles once the page's first screen is in: the file in Monaco, or a state that shows no file (the
+   * empty state, a file that did not open, no link to the app). The page holds its first frame report on it
+   * (`holdFirstPaint`): its pane keeps the tab before it until that report, so the frame the page is shown
+   * with is the file rather than "Loading…" over a blank editor.
+   */
+  firstScreen(): Promise<void> {
+    if (this.firstScreenIn()) return Promise.resolve();
+    return new Promise((resolve) => this.firstScreenWaiters.push(resolve));
+  }
+
+  /** A loaded file waits for Monaco (`attachView`); any other phase shows as it is. */
+  private firstScreenIn(): boolean {
+    const { phase } = this.state;
+    return phase !== "loading" && (phase !== "ready" || this.view !== null);
+  }
+
+  private noteFirstScreen(): void {
+    if (this.firstScreenWaiters.length === 0 || !this.firstScreenIn()) return;
+    for (const waiter of this.firstScreenWaiters.splice(0)) waiter();
   }
 
   /** The host reports the owner link: back up while the page is disconnected, it reads again (a
@@ -210,7 +240,9 @@ export class EditorStore {
   async start(): Promise<void> {
     const client = this.client;
     if (!client) return this.set({ phase: "disconnected" });
-    this.set({ phase: "loading" });
+    // Reading again after a failure keeps the failed state until the answer, so the page's automatic
+    // asks never flash the loading frame.
+    if (this.state.phase !== "failed" && this.state.phase !== "disconnected") this.set({ phase: "loading" });
     let value: unknown;
     try {
       value = await client.call<unknown>(EDITOR_CONFIG_OP, {});
@@ -219,6 +251,7 @@ export class EditorStore {
       return this.set({
         phase: isPageError(error) && error.code === "cmux.protocol.closed" ? "disconnected" : "failed",
         failure: isPageError(error) && error.code === EDITOR_UNAVAILABLE ? error.message : null,
+        transient: isPageError(error) && (error.retryable || error.code.startsWith("cmux.protocol.")),
       });
     }
     if (editorConfigNeedsPick(value)) {
@@ -229,7 +262,7 @@ export class EditorStore {
     }
     if (!isEditorConfig(value)) {
       console.error("cmux editor config is malformed");
-      return this.set({ phase: "failed" });
+      return this.set({ phase: "failed", failure: null, transient: false });
     }
     await this.loadConfig(client, value);
   }
@@ -341,6 +374,7 @@ export class EditorStore {
     if (!view) return;
     const pending = this.pending;
     if (pending) this.show(pending);
+    this.noteFirstScreen();
   }
 
   /** The host re-sent part of the look; the rest stays. Applied in place, never by reloading. */
@@ -386,7 +420,9 @@ export class EditorStore {
     if (this.state.readOnly || this.state.phase !== "ready") return;
     this.reporter.edited();
     const dirty = this.isDirty();
-    if (this.state.status !== "saving") this.set({ status: dirty ? "edited" : "saved" });
+    // Each key lands here; setting the same status again would wake every subscriber for nothing.
+    const status = dirty ? "edited" : "saved";
+    if (this.state.status !== "saving" && this.state.status !== status) this.set({ status });
     this.cancelAutosave?.();
     this.cancelAutosave = null;
     if (!dirty || this.state.conflict) return;

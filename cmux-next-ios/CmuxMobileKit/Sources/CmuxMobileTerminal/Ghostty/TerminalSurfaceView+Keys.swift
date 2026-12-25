@@ -29,6 +29,12 @@ extension TerminalSurfaceView {
         navigationInputs.contains { $0.usage == usage }
     }
 
+    /// Command alone on a key of the Mac terminal's line editing (⌘⌫ ⌘← ⌘→).
+    static func isCommandLineEdit(_ key: UIKey) -> Bool {
+        TerminalKeyMods(key.modifierFlags) == .command
+            && TerminalInputRouter.commandLineEdit(usage: UInt16(truncatingIfNeeded: key.keyCode.rawValue)) != nil
+    }
+
     /// The navigation key commands (none while an input method composes).
     func navigationKeyCommands() -> [UIKeyCommand]? {
         guard input.markedText == nil else { return nil }
@@ -49,7 +55,27 @@ extension TerminalSurfaceView {
         sticky.remove(.command)
         mods.formUnion(sticky)
         let event = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(usage), mods: mods)
-        perform([.key(event), .key(event.released)])
+        perform(input.inOrder([.key(event), .key(event.released)]))
+        sendHeldKeysWhenDue()
+    }
+
+    /// Keys pressed while the text system still held earlier ones wait in the router and go
+    /// out behind that text (`insertText`). This sends them when the text system hands
+    /// nothing more over (``TerminalInputRouter/textSystemWait``): a key it swallowed must
+    /// not keep Return back for good.
+    func sendHeldKeysWhenDue() {
+        guard let deadline = input.heldKeysDeadline else { return }
+        let overdue = input.releaseOverdueKeys()
+        if !overdue.isEmpty { return perform(overdue) }
+        guard !heldKeysTimerArmed else { return }
+        heldKeysTimerArmed = true
+        let wait = max(deadline - ProcessInfo.processInfo.systemUptime, 0.01)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.heldKeysTimerArmed = false
+                self?.sendHeldKeysWhenDue()
+            }
+        }
     }
 
     /// Sends the presses the router handles; returns the ones for UIKit.
@@ -61,8 +87,9 @@ extension TerminalSurfaceView {
                 continue
             }
             let usage = UInt16(truncatingIfNeeded: key.keyCode.rawValue)
-            // Navigation keys arrive through their key commands.
-            if Self.isNavigation(usage) { continue }
+            // Navigation keys arrive through their key commands; ⌘← and ⌘→ have none (they are
+            // the router's line editing, `commandLineEdit`).
+            if Self.isNavigation(usage), !Self.isCommandLineEdit(key) { continue }
             switch input.pressBegan(usage: usage, mods: TerminalKeyMods(key.modifierFlags), characters: key.characters,
                                     unmodified: key.charactersIgnoringModifiers) {
             case .system:
@@ -70,6 +97,7 @@ extension TerminalSurfaceView {
             case .handled(let actions):
                 handledPresses[ObjectIdentifier(press)] = actions
                 perform(actions)
+                sendHeldKeysWhenDue()
             }
         }
         return unhandled
@@ -81,7 +109,8 @@ extension TerminalSurfaceView {
         for press in presses {
             if let actions = handledPresses.removeValue(forKey: ObjectIdentifier(press)) {
                 perform(input.pressEnded(actions))
-            } else if let key = press.key, Self.isNavigation(UInt16(truncatingIfNeeded: key.keyCode.rawValue)) {
+            } else if let key = press.key, Self.isNavigation(UInt16(truncatingIfNeeded: key.keyCode.rawValue)),
+                      !Self.isCommandLineEdit(key) {
                 continue
             } else {
                 unhandled.insert(press)

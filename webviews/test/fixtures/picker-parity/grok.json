@@ -1,0 +1,4752 @@
+{
+  "harness": "grok",
+  "family": "grok",
+  "captured": "grok agent stdio, signed in, 2026-12-14",
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {},
+    "authMethods": [],
+    "agentInfo": null
+  },
+  "sessionNew": {
+    "sessionId": "parity-1",
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "grok-4.7",
+        "options": [
+          {
+            "value": "default",
+            "name": "Auto"
+          },
+          {
+            "value": "grok-4.7",
+            "name": "Grok 4.7"
+          },
+          {
+            "value": "grok-4.6",
+            "name": "Grok 4.6"
+          },
+          {
+            "value": "composer-2.5",
+            "name": "Composer 2.5"
+          },
+          {
+            "value": "claude-opus-5-5",
+            "name": "Claude Opus 5.5"
+          },
+          {
+            "value": "claude-opus-5",
+            "name": "Claude Opus 5"
+          },
+          {
+            "value": "claude-opus-4-8",
+            "name": "Claude Opus 4.8"
+          },
+          {
+            "value": "gemini-4-neon",
+            "name": "Gemini 4 Neon"
+          },
+          {
+            "value": "gpt-6.2-sol",
+            "name": "GPT-6.2 Sol"
+          },
+          {
+            "value": "gpt-6.1-sol",
+            "name": "GPT-6.1 Sol"
+          },
+          {
+            "value": "gpt-6-sol",
+            "name": "GPT-6 Sol"
+          },
+          {
+            "value": "gemini-4-carbon",
+            "name": "Gemini 4 Carbon"
+          },
+          {
+            "value": "gemini-4-hydrogen",
+            "name": "Gemini 4 Hydrogen"
+          },
+          {
+            "value": "gemini-4-argon",
+            "name": "Gemini 4 Argon"
+          },
+          {
+            "value": "gpt-5.6-sol",
+            "name": "GPT-5.6 Sol"
+          },
+          {
+            "value": "gpt-5.5",
+            "name": "GPT-5.5"
+          },
+          {
+            "value": "claude-fable-5-2",
+            "name": "Claude Fable 5.2"
+          },
+          {
+            "value": "gpt-6.3-astra",
+            "name": "GPT-6.3 Astra"
+          },
+          {
+            "value": "gpt-6.2-astra",
+            "name": "GPT-6.2 Astra"
+          },
+          {
+            "value": "gpt-6-astra",
+            "name": "GPT-6 Astra"
+          },
+          {
+            "value": "claude-fable-5-1",
+            "name": "Claude Fable 5.1"
+          },
+          {
+            "value": "claude-fable-5",
+            "name": "Claude Fable 5"
+          },
+          {
+            "value": "grok-4.5",
+            "name": "Grok 4.5"
+          },
+          {
+            "value": "gemini-3.8-flash",
+            "name": "Gemini 3.8 Flash"
+          },
+          {
+            "value": "muse-spark-1.3",
+            "name": "Muse Spark 1.3"
+          },
+          {
+            "value": "gpt-6.1-terra",
+            "name": "GPT-6.1 Terra"
+          },
+          {
+            "value": "gpt-5.6-terra",
+            "name": "GPT-5.6 Terra"
+          },
+          {
+            "value": "claude-sonnet-5-5",
+            "name": "Claude Sonnet 5.5"
+          },
+          {
+            "value": "muse-wonder-1.0",
+            "name": "Muse Wonder"
+          },
+          {
+            "value": "claude-sonnet-5",
+            "name": "Claude Sonnet 5"
+          },
+          {
+            "value": "claude-sonnet-4-6",
+            "name": "Claude Sonnet 4.6"
+          },
+          {
+            "value": "gpt-5.3-codex",
+            "name": "Codex 5.3"
+          },
+          {
+            "value": "claude-opus-4-7",
+            "name": "Claude Opus 4.7"
+          },
+          {
+            "value": "gpt-5.4",
+            "name": "GPT-5.4"
+          },
+          {
+            "value": "claude-opus-4-6",
+            "name": "Claude Opus 4.6"
+          },
+          {
+            "value": "claude-opus-4-5",
+            "name": "Claude Opus 4.5"
+          },
+          {
+            "value": "gpt-5.2",
+            "name": "GPT-5.2"
+          },
+          {
+            "value": "gpt-6-luna",
+            "name": "GPT-6 Luna"
+          },
+          {
+            "value": "gpt-5.6-luna",
+            "name": "GPT-5.6 Luna"
+          },
+          {
+            "value": "gemini-3.1-pro",
+            "name": "Gemini 3.1 Pro"
+          },
+          {
+            "value": "gpt-5.4-mini",
+            "name": "GPT-5.4 Mini"
+          },
+          {
+            "value": "gpt-5.4-nano",
+            "name": "GPT-5.4 Nano"
+          },
+          {
+            "value": "claude-haiku-5-5",
+            "name": "Claude Haiku 5.5"
+          },
+          {
+            "value": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5"
+          },
+          {
+            "value": "gpt-5.1",
+            "name": "GPT-5.1"
+          },
+          {
+            "value": "gemini-3-flash",
+            "name": "Gemini 3 Flash"
+          },
+          {
+            "value": "gemini-3.5-flash",
+            "name": "Gemini 3.5 Flash"
+          },
+          {
+            "value": "claude-sonnet-4",
+            "name": "Claude Sonnet 4"
+          },
+          {
+            "value": "gemini-2.5-flash",
+            "name": "Gemini 2.5 Flash"
+          },
+          {
+            "value": "kimi-k3",
+            "name": "Kimi K3"
+          },
+          {
+            "value": "kimi-k2.7-code",
+            "name": "Kimi K2.7 Code"
+          },
+          {
+            "value": "glm-5.2",
+            "name": "GLM 5.2"
+          },
+          {
+            "value": "glm-5p3",
+            "name": "GLM 5.3"
+          },
+          {
+            "value": "glm-5p3-flash",
+            "name": "GLM 5.3 Flash"
+          },
+          {
+            "value": "deepseek-v41-flash-1017",
+            "name": "DeepSeek V4.1 Flash 1017"
+          },
+          {
+            "value": "muse-ember-1.1",
+            "name": "Muse Ember 1.1"
+          }
+        ]
+      },
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "models": {
+      "currentModelId": "grok-4.7",
+      "availableModels": [
+        {
+          "modelId": "default",
+          "name": "Auto"
+        },
+        {
+          "modelId": "grok-4.7",
+          "name": "Grok 4.7",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "grok-4.6",
+          "name": "Grok 4.6",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "composer-2.5",
+          "name": "Composer 2.5",
+          "_meta": {
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-opus-5-5",
+          "name": "Claude Opus 5.5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-opus-5",
+          "name": "Claude Opus 5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-opus-4-8",
+          "name": "Claude Opus 4.8",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "gemini-4-neon",
+          "name": "Gemini 4 Neon",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-6.1-sol",
+          "name": "GPT-6.1 Sol",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-6-sol",
+          "name": "GPT-6 Sol",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gemini-4-carbon",
+          "name": "Gemini 4 Carbon",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium"
+          }
+        },
+        {
+          "modelId": "gemini-4-hydrogen",
+          "name": "Gemini 4 Hydrogen",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "gemini-4-argon",
+          "name": "Gemini 4 Argon",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium"
+          }
+        },
+        {
+          "modelId": "gpt-5.6-sol",
+          "name": "GPT-5.6 Sol",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-5.5",
+          "name": "GPT-5.5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-fable-5-2",
+          "name": "Claude Fable 5.2",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-6.2-astra",
+          "name": "GPT-6.2 Astra",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-6-astra",
+          "name": "GPT-6 Astra",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-fable-5-1",
+          "name": "Claude Fable 5.1",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "claude-fable-5",
+          "name": "Claude Fable 5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "grok-4.5",
+          "name": "Grok 4.5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              }
+            ],
+            "reasoningEffort": "high",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gemini-3.8-flash",
+          "name": "Gemini 3.8 Flash",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "muse-spark-1.3",
+          "name": "Muse Spark 1.3",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "minimal",
+                "value": "minimal",
+                "label": "Minimal",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "gpt-6.1-terra",
+          "name": "GPT-6.1 Terra",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-5.6-terra",
+          "name": "GPT-5.6 Terra",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-sonnet-5-5",
+          "name": "Claude Sonnet 5.5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "muse-wonder-1.0",
+          "name": "Muse Wonder",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "minimal",
+                "value": "minimal",
+                "label": "Minimal",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "claude-sonnet-5",
+          "name": "Claude Sonnet 5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "claude-sonnet-4-6",
+          "name": "Claude Sonnet 4.6",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium"
+          }
+        },
+        {
+          "modelId": "gpt-5.3-codex",
+          "name": "Codex 5.3",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-opus-4-7",
+          "name": "Claude Opus 4.7",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "xhigh",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-5.4",
+          "name": "GPT-5.4",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "claude-opus-4-6",
+          "name": "Claude Opus 4.6",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "claude-opus-4-5",
+          "name": "Claude Opus 4.5"
+        },
+        {
+          "modelId": "gpt-5.2",
+          "name": "GPT-5.2",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-6-luna",
+          "name": "GPT-6 Luna",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gpt-5.6-luna",
+          "name": "GPT-5.6 Luna",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium",
+            "modelOptions": [
+              {
+                "id": "fast",
+                "name": "Speed",
+                "kind": "boolean",
+                "values": [
+                  {
+                    "value": "false",
+                    "name": "Standard"
+                  },
+                  {
+                    "value": "true",
+                    "name": "Fast"
+                  }
+                ],
+                "currentValue": "false"
+              }
+            ]
+          }
+        },
+        {
+          "modelId": "gemini-3.1-pro",
+          "name": "Gemini 3.1 Pro"
+        },
+        {
+          "modelId": "gpt-5.4-mini",
+          "name": "GPT-5.4 Mini",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium"
+          }
+        },
+        {
+          "modelId": "gpt-5.4-nano",
+          "name": "GPT-5.4 Nano",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium"
+          }
+        },
+        {
+          "modelId": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "claude-haiku-4-5",
+          "name": "Claude Haiku 4.5"
+        },
+        {
+          "modelId": "gpt-5.1",
+          "name": "GPT-5.1",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "medium"
+          }
+        },
+        {
+          "modelId": "gemini-3-flash",
+          "name": "Gemini 3 Flash"
+        },
+        {
+          "modelId": "gemini-3.5-flash",
+          "name": "Gemini 3.5 Flash"
+        },
+        {
+          "modelId": "claude-sonnet-4",
+          "name": "Claude Sonnet 4"
+        },
+        {
+          "modelId": "gemini-2.5-flash",
+          "name": "Gemini 2.5 Flash"
+        },
+        {
+          "modelId": "kimi-k3",
+          "name": "Kimi K3",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": true
+              }
+            ],
+            "reasoningEffort": "max"
+          }
+        },
+        {
+          "modelId": "kimi-k2.7-code",
+          "name": "Kimi K2.7 Code"
+        },
+        {
+          "modelId": "glm-5.2",
+          "name": "GLM 5.2",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "glm-5p3",
+          "name": "GLM 5.3",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "glm-5p3-flash",
+          "name": "GLM 5.3 Flash",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "deepseek-v41-flash-1017",
+          "name": "DeepSeek V4.1 Flash 1017",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "none",
+                "value": "none",
+                "label": "None",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": true
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": false
+              }
+            ],
+            "reasoningEffort": "high"
+          }
+        },
+        {
+          "modelId": "muse-ember-1.1",
+          "name": "Muse Ember 1.1",
+          "_meta": {
+            "supportsReasoningEffort": true,
+            "reasoningEfforts": [
+              {
+                "id": "minimal",
+                "value": "minimal",
+                "label": "Minimal",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "low",
+                "value": "low",
+                "label": "Low",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "medium",
+                "value": "medium",
+                "label": "Medium",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "high",
+                "value": "high",
+                "label": "High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "xhigh",
+                "value": "xhigh",
+                "label": "Extra High",
+                "description": null,
+                "default": false
+              },
+              {
+                "id": "max",
+                "value": "max",
+                "label": "Max",
+                "description": null,
+                "default": true
+              }
+            ],
+            "reasoningEffort": "max"
+          }
+        }
+      ]
+    },
+    "modes": {
+      "currentModeId": "default",
+      "availableModes": [
+        {
+          "id": "default",
+          "name": "Agent"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        },
+        {
+          "id": "ask",
+          "name": "Ask"
+        }
+      ]
+    }
+  },
+  "selected": {
+    "default": [],
+    "grok-4.7": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "grok-4.6": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "composer-2.5": [
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-opus-5-5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-opus-5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-opus-4-8": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "gemini-4-neon": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      }
+    ],
+    "gpt-6.2-sol": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-6.1-sol": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-6-sol": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gemini-4-carbon": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      }
+    ],
+    "gemini-4-hydrogen": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      }
+    ],
+    "gemini-4-argon": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      }
+    ],
+    "gpt-5.6-sol": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-5.5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-fable-5-2": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-6.3-astra": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-6.2-astra": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-6-astra": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-fable-5-1": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "claude-fable-5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "grok-4.5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gemini-3.8-flash": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      }
+    ],
+    "muse-spark-1.3": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "minimal",
+            "name": "Minimal"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "gpt-6.1-terra": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-5.6-terra": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-sonnet-5-5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "muse-wonder-1.0": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "minimal",
+            "name": "Minimal"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "claude-sonnet-5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "claude-sonnet-4-6": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "gpt-5.3-codex": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-opus-4-7": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-5.4": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "claude-opus-4-6": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "claude-opus-4-5": [],
+    "gpt-5.2": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-6-luna": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gpt-5.6-luna": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "fast",
+        "name": "Speed",
+        "type": "select",
+        "currentValue": "false",
+        "options": [
+          {
+            "value": "false",
+            "name": "Standard"
+          },
+          {
+            "value": "true",
+            "name": "Fast"
+          }
+        ]
+      }
+    ],
+    "gemini-3.1-pro": [],
+    "gpt-5.4-mini": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      }
+    ],
+    "gpt-5.4-nano": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          }
+        ]
+      }
+    ],
+    "claude-haiku-5-5": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "claude-haiku-4-5": [],
+    "gpt-5.1": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      }
+    ],
+    "gemini-3-flash": [],
+    "gemini-3.5-flash": [],
+    "claude-sonnet-4": [],
+    "gemini-2.5-flash": [],
+    "kimi-k3": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "kimi-k2.7-code": [],
+    "glm-5.2": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "glm-5p3": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "glm-5p3-flash": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "deepseek-v41-flash-1017": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "none",
+            "name": "None"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ],
+    "muse-ember-1.1": [
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning Effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "minimal",
+            "name": "Minimal"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "id": "default",
+      "name": "Auto",
+      "levels": []
+    },
+    {
+      "id": "grok-4.7",
+      "name": "Grok 4.7",
+      "levels": ["low", "medium", "high", "xhigh"],
+      "speed": true
+    },
+    {
+      "id": "grok-4.6",
+      "name": "Grok 4.6",
+      "levels": ["low", "medium", "high", "xhigh"],
+      "speed": true
+    },
+    {
+      "id": "composer-2.5",
+      "name": "Composer 2.5",
+      "levels": [],
+      "speed": true
+    },
+    {
+      "id": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "claude-opus-5",
+      "name": "Claude Opus 5",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "claude-opus-4-8",
+      "name": "Claude Opus 4.8",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "levels": ["low", "medium", "high", "xhigh"]
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "name": "GPT-6.1 Sol",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-6-sol",
+      "name": "GPT-6 Sol",
+      "levels": ["none", "low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gemini-4-carbon",
+      "name": "Gemini 4 Carbon",
+      "levels": ["low", "medium", "high"]
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "levels": ["low", "medium", "high", "xhigh"]
+    },
+    {
+      "id": "gemini-4-argon",
+      "name": "Gemini 4 Argon",
+      "levels": ["low", "medium", "high"]
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "name": "GPT-5.6 Sol",
+      "levels": ["none", "low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-5.5",
+      "name": "GPT-5.5",
+      "levels": ["none", "low", "medium", "high", "xhigh"],
+      "speed": true
+    },
+    {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "name": "GPT-6.2 Astra",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-6-astra",
+      "name": "GPT-6 Astra",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "claude-fable-5-1",
+      "name": "Claude Fable 5.1",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "claude-fable-5",
+      "name": "Claude Fable 5",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "grok-4.5",
+      "name": "Grok 4.5",
+      "levels": ["low", "medium", "high"],
+      "speed": true
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash",
+      "levels": ["low", "medium", "high"]
+    },
+    {
+      "id": "muse-spark-1.3",
+      "name": "Muse Spark 1.3",
+      "levels": ["minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "levels": ["none", "low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "name": "GPT-5.6 Terra",
+      "levels": ["none", "low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "muse-wonder-1.0",
+      "name": "Muse Wonder",
+      "levels": ["minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "claude-sonnet-5",
+      "name": "Claude Sonnet 5",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "claude-sonnet-4-6",
+      "name": "Claude Sonnet 4.6",
+      "levels": ["low", "medium", "high", "max"]
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "name": "Codex 5.3",
+      "levels": ["low", "medium", "high", "xhigh"],
+      "speed": true
+    },
+    {
+      "id": "claude-opus-4-7",
+      "name": "Claude Opus 4.7",
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-5.4",
+      "name": "GPT-5.4",
+      "levels": ["none", "low", "medium", "high", "xhigh"],
+      "speed": true
+    },
+    {
+      "id": "claude-opus-4-6",
+      "name": "Claude Opus 4.6",
+      "levels": ["low", "medium", "high", "max"]
+    },
+    {
+      "id": "claude-opus-4-5",
+      "name": "Claude Opus 4.5",
+      "levels": []
+    },
+    {
+      "id": "gpt-5.2",
+      "name": "GPT-5.2",
+      "levels": ["low", "medium", "high", "xhigh"],
+      "speed": true
+    },
+    {
+      "id": "gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "levels": ["none", "low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "name": "GPT-5.6 Luna",
+      "levels": ["none", "low", "medium", "high", "xhigh", "max"],
+      "speed": true
+    },
+    {
+      "id": "gemini-3.1-pro",
+      "name": "Gemini 3.1 Pro",
+      "levels": []
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "name": "GPT-5.4 Mini",
+      "levels": ["none", "low", "medium", "high", "xhigh"]
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "name": "GPT-5.4 Nano",
+      "levels": ["none", "low", "medium", "high", "xhigh"]
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "name": "Claude Haiku 5.5",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "name": "Claude Haiku 4.5",
+      "levels": []
+    },
+    {
+      "id": "gpt-5.1",
+      "name": "GPT-5.1",
+      "levels": ["low", "medium", "high"]
+    },
+    {
+      "id": "gemini-3-flash",
+      "name": "Gemini 3 Flash",
+      "levels": []
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "name": "Gemini 3.5 Flash",
+      "levels": []
+    },
+    {
+      "id": "claude-sonnet-4",
+      "name": "Claude Sonnet 4",
+      "levels": []
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "name": "Gemini 2.5 Flash",
+      "levels": []
+    },
+    {
+      "id": "kimi-k3",
+      "name": "Kimi K3",
+      "levels": ["low", "high", "max"]
+    },
+    {
+      "id": "kimi-k2.7-code",
+      "name": "Kimi K2.7 Code",
+      "levels": []
+    },
+    {
+      "id": "glm-5.2",
+      "name": "GLM 5.2",
+      "levels": ["high", "max"]
+    },
+    {
+      "id": "glm-5p3",
+      "name": "GLM 5.3",
+      "levels": ["low", "high", "max"]
+    },
+    {
+      "id": "glm-5p3-flash",
+      "name": "GLM 5.3 Flash",
+      "levels": ["low", "high", "max"]
+    },
+    {
+      "id": "deepseek-v41-flash-1017",
+      "name": "DeepSeek V4.1 Flash 1017",
+      "levels": ["none", "low", "medium", "high", "max"]
+    },
+    {
+      "id": "muse-ember-1.1",
+      "name": "Muse Ember 1.1",
+      "levels": ["minimal", "low", "medium", "high", "xhigh", "max"]
+    }
+  ]
+}

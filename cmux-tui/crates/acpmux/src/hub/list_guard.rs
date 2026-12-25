@@ -12,16 +12,26 @@
 //! at its page's bytes ([`bounded`]), and a follow builds the rows that changed. A request never
 //! waits for its turn and is never refused for its cost; it costs its own page.
 
+#[path = "control_bus.rs"]
+mod control_bus;
 use super::list_tee::TeeHandle;
 use super::session_pages::PageRow;
 use super::*;
 use cmux_json::JsonSet as _;
+#[cfg(test)]
+pub(crate) use control_bus::is_control_event;
+pub(crate) use control_bus::{
+    ControlBus, STREAM_TELL_EVERY, StreamedRows, reaches_other_rows, streamed_chunk,
+};
 use std::collections::HashSet;
+#[cfg(test)]
 use std::ops::Range;
 
 /// The hub's event channel. Every send is a change some list shows.
 pub(crate) struct Events {
     tx: broadcast::Sender<HubEvent>,
+    /// Control-plane broadcast channel carrying non-streaming-chunk events (`control_bus.rs`).
+    pub(super) control: ControlBus,
     /// Changes that may reach any closed row: a send with no session of its own
     /// ([`Events::send`], [`Events::changed`]), a parent's tags, a session coming or going.
     /// Closed summary bytes carry this generation and their own session's
@@ -36,21 +46,31 @@ pub(crate) struct Events {
     /// next, so no cursor a client took from a notice is past a change it was never sent
     /// (#42091 F1).
     untold: std::sync::Mutex<HashSet<String>>,
+    /// This daemon's rows only their agent's stream changed since they were last told (a chunk's
+    /// preview, a tool call's `turn.doing`): told at a read as `untold` are, but each at most once
+    /// per [`STREAM_TELL_EVERY`] ([`StreamedRows`]).
+    streamed: std::sync::Mutex<StreamedRows>,
     /// Records since the last list read that reach other rows: each one's session and its parent
     /// (`Hub::note_rows_reading`).
     reaching: std::sync::Mutex<Vec<(String, Option<String>)>>,
     /// This run's id for list positions: a cursor of another run is no cursor here.
     epoch: String,
     tee: std::sync::OnceLock<Arc<TeeHandle>>,
+    /// Which connections' fan-outs each event wakes (`server/interest.rs`): snapshots targets
+    /// under a shared read lock and drops it before pushing to inboxes or broadcasting.
+    router: Arc<crate::server::interest::Router>,
 }
 
 impl Events {
     pub(super) fn new(capacity: usize) -> Self {
         Self {
+            router: Arc::new(crate::server::interest::Router::new(capacity)),
             tx: broadcast::channel(capacity).0,
+            control: ControlBus::new(capacity),
             summary_generation: Arc::new(AtomicU64::new(0)),
             rows: Default::default(),
             untold: Default::default(),
+            streamed: std::sync::Mutex::new(StreamedRows::new(STREAM_TELL_EVERY)),
             reaching: Default::default(),
             epoch: super::row_log::new_epoch(),
             tee: Default::default(),
@@ -97,11 +117,25 @@ impl Events {
     /// Sends `event`, stamped with the list position of the row it changes, if any.
     fn stamped(&self, mut event: HubEvent) -> Result<usize, broadcast::error::SendError<HubEvent>> {
         let Some((key, gone)) = super::row_log::row_change(&event) else {
-            return self.tx.send(event);
+            return self.broadcast(event);
         };
         let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
         event.list_seq = rows.stamp(key, gone);
-        self.tx.send(event)
+        self.broadcast(event)
+    }
+
+    /// Broadcasts `event` and routes it to the connections that want it (`server/interest.rs`).
+    /// Every send goes through here.
+    fn broadcast(&self, event: HubEvent) -> Result<usize, broadcast::error::SendError<HubEvent>> {
+        self.router.send(event, |event| {
+            self.control.publish(&event);
+            self.tx.send(event)
+        })
+    }
+
+    /// The connections' routing table (`server/interest.rs`).
+    pub(crate) fn router(&self) -> &Arc<crate::server::interest::Router> {
+        &self.router
     }
 
     /// Marks `session`'s row changed with no notice a watcher hears (a streamed chunk's preview,
@@ -111,10 +145,31 @@ impl Events {
         self.untold.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_owned());
     }
 
+    /// Marks `session`'s row changed by its agent's stream alone (a chunk's preview, a tool
+    /// call's `turn.doing`): told at a read, at most once per [`STREAM_TELL_EVERY`].
+    fn stamp_streamed(&self, session: &str) {
+        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).waiting.insert(session.to_owned());
+    }
+
+    /// The rows waiting to be told for their agent's stream: their `updatedAt` may have moved
+    /// with no list position yet, so the kept list order (`list_order.rs`) places them again at
+    /// each read. As many as the chats streaming now.
+    pub(super) fn stream_waiting(&self) -> Vec<String> {
+        let streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
+        streamed.waiting.iter().cloned().collect()
+    }
+
     /// Stamps and tells every row changed with no notice since the last read: a follow after
     /// it sends each as it is now, and a watcher hears each as `session_changed`.
     fn tell_untold(&self) {
-        let untold = std::mem::take(&mut *self.untold.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut untold =
+            std::mem::take(&mut *self.untold.lock().unwrap_or_else(|e| e.into_inner()));
+        let due = {
+            let mut streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
+            let now = streamed.now();
+            streamed.due(&untold, now)
+        };
+        untold.extend(due);
         for session in untold {
             self.tell_row(&session);
         }
@@ -182,8 +237,8 @@ impl Events {
         &self,
         event: HubEvent,
     ) -> Result<usize, broadcast::error::SendError<HubEvent>> {
-        self.stamp_own(&event.session_id);
-        self.tx.send(event)
+        self.stamp_streamed(&event.session_id);
+        self.broadcast(event)
     }
 
     /// Sends a peer's change ([`HubEvent::remote`], `peers.rs`): every local closed row keeps its
@@ -197,6 +252,47 @@ impl Events {
             self.mark_remote_tee(&remote.peer, &event.session_id);
         }
         self.stamped(event)
+    }
+
+    /// Sends many changes of `peer`'s rows at once (`Hub::announce_remote_rows`), each marked
+    /// [`HubEvent::peer_batch`], then the batch's close ([`super::PEER_ROWS_CHANGED`]). They are
+    /// stamped and sent under one hold of the row log, so their positions are consecutive and
+    /// nothing goes out between them: a watcher that applied every notice before the close holds
+    /// a cursor below the batch's first row, and the close names the position before that row
+    /// (`afterSeq`) and its last (`listSeq`). A follow from `afterSeq` (or any cursor below it)
+    /// answers every row of the batch as it is when read.
+    pub(super) fn send_remote_batch(&self, peer: &str, events: Vec<HubEvent>) {
+        for event in &events {
+            self.mark_remote_tee(peer, &event.session_id);
+        }
+        let count = events.len();
+        let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let after = rows.head();
+        for mut event in events {
+            debug_assert!(event.remote.as_ref().is_some_and(|r| r.peer == peer));
+            if let Some((key, gone)) = super::row_log::row_change(&event) {
+                event.list_seq = rows.stamp(key, gone);
+            }
+            event.peer_batch = true;
+            let _ = self.broadcast(event);
+        }
+        let _ = self.broadcast(HubEvent {
+            session_id: SharedSessionId::default(),
+            record: Arc::new(EventRecord {
+                seq: 0,
+                at: crate::store::now_ms(),
+                dir: "peer".into(),
+                kind: super::PEER_ROWS_CHANGED.into(),
+                msg: json!({"count": count, "afterSeq": after}),
+                host_seq: None,
+            }),
+            remote: Some(RemoteRef { peer: peer.to_owned(), summary: Value::Null.into() }),
+            update_line: Default::default(),
+            event_params: Default::default(),
+            row: Default::default(),
+            list_seq: rows.head(),
+            peer_batch: false,
+        });
     }
 
     /// Sends a change of `session`'s own row, which no other row reads (`Hub::append`): of the
@@ -217,7 +313,12 @@ impl Events {
             self.mark_tee(&session.id);
         }
         if super::row_log::row_change(&event).is_none() {
-            self.stamp_own(&session.id);
+            if event.record.dir == "in" {
+                // The agent's own stream (a tool call and its updates, a plan), as a chunk is.
+                self.stamp_streamed(&session.id);
+            } else {
+                self.stamp_own(&session.id);
+            }
         }
         self.stamped(event)
     }
@@ -228,6 +329,16 @@ impl Events {
         self.stamp_own(&session.id);
         session.summary_gen.fetch_add(1, Ordering::SeqCst);
         self.mark_tee(&session.id);
+    }
+
+    /// A person's edit of `session`'s row that no record carries (a pin, a draft): stamped and
+    /// told now, not before the next list read as [`Self::row_changed`] is. A peer daemon follows
+    /// this list by its `session_changed` and reads no list of its own, so a row left untold
+    /// stayed as it was on the peer until some other change of it (two-daemon check, RFD 0140).
+    pub(super) fn row_changed_told(&self, session: &Session) {
+        session.summary_gen.fetch_add(1, Ordering::SeqCst);
+        self.mark_tee(&session.id);
+        self.tell_row(&session.id);
     }
 
     /// Every closed row's cached bytes go stale (a session came that may be another's parent).
@@ -252,22 +363,8 @@ impl Events {
     }
 }
 
-/// A streamed text chunk from the agent: what [`Events::send_live_stream`] sends for a live chat.
-pub(super) fn streamed_chunk(dir: &str, kind: &str) -> bool {
-    dir == "in"
-        && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk")
-}
-
-/// Whether a record may change another session's row: `tags` (a parent's `archived` and
-/// `spawnedBy` tags decide whether its children fold under it, `Hub::spawned_by`), and a session
-/// that comes or goes (a child names it as its parent). Every other record of a session changes
-/// its own row only; a child's count in its parent follows its status
-/// (`subsession_index::Index::generation`).
-pub(super) fn reaches_other_rows(dir: &str, kind: &str) -> bool {
-    dir == "mux" && matches!(kind, "tags" | "created" | "purged" | "reopened")
-}
-
 /// Where each row of a list's text is, and the paging keys of each (`at` its place).
+#[cfg(test)]
 pub(crate) type Built = (String, Vec<Range<usize>>, Vec<Value>);
 
 /// The reply to `params` that has no `limit` (the whole list, or a filter of it), of `sorted`
@@ -373,6 +470,7 @@ pub(crate) fn page_text<R: AsRef<str>>(next: Option<String>, rows: &[R]) -> Stri
 /// cut short by its bytes ends with the `nextCursor` of its last row, as a page of that many rows
 /// would: 1000 rows of a busy host with usage were more than one message, refused whole on every
 /// retry. A row larger than `budget` alone is trimmed ([`row_text`]).
+#[cfg(test)]
 pub(crate) fn cut_page(
     (text, spans): (&str, &[Range<usize>]),
     rows: &[Value],
@@ -398,11 +496,13 @@ pub(crate) fn cut_page(
 
 /// A list row built for a page (`Hub::session_page_rows`): this daemon's as a tree, or a peer's
 /// as its text (`PeerRow::listed`) with its row, whose paging keys are kept typed: never parsed.
+#[cfg(test)]
 pub(crate) enum BuiltRow {
     Tree(Value),
     Peer(String, Arc<RemoteSession>),
 }
 
+#[cfg(test)]
 impl PageRow for BuiltRow {
     fn session_id(&self) -> &str {
         match self {
@@ -431,14 +531,30 @@ impl PageRow for BuiltRow {
             Self::Peer(_, r) => r.summary.status(),
         }
     }
+
+    fn top_level(&self) -> bool {
+        match self {
+            Self::Tree(row) => PageRow::top_level(row),
+            Self::Peer(_, r) => r.summary.top_level(),
+        }
+    }
+
+    fn active(&self) -> bool {
+        match self {
+            Self::Tree(row) => PageRow::active(row),
+            Self::Peer(..) => true,
+        }
+    }
 }
 
 /// A row [`serialize_in_order`] writes: its text, and its paging keys.
+#[cfg(test)]
 pub(crate) trait InOrder {
     fn write(&self, out: &mut Vec<u8>);
     fn paging_keys(&self, at: usize) -> Value;
 }
 
+#[cfg(test)]
 impl InOrder for Value {
     fn write(&self, out: &mut Vec<u8>) {
         // A Value always serializes, and Vec's writer cannot fail.
@@ -450,6 +566,7 @@ impl InOrder for Value {
     }
 }
 
+#[cfg(test)]
 impl InOrder for BuiltRow {
     fn write(&self, out: &mut Vec<u8>) {
         match self {
@@ -471,6 +588,7 @@ impl InOrder for BuiltRow {
 
 /// `rows`, in the order given (not sorted), as a list's text, where each is in it, and the
 /// paging keys of each (`at` its place): what [`cut_page`] cuts.
+#[cfg(test)]
 pub(crate) fn serialize_in_order<R: InOrder>(rows: &[R]) -> Built {
     let prefix = br#"{"sessions":["#;
     let mut whole = Vec::from(&prefix[..]);
@@ -494,6 +612,7 @@ pub(crate) fn serialize_in_order<R: InOrder>(rows: &[R]) -> Built {
 pub(crate) const LINE_ROOM: usize = 256;
 
 /// Row `key` of `text` ([`fit_row`]).
+#[cfg(test)]
 fn row_text<'a>(
     text: &'a str,
     spans: &[Range<usize>],
@@ -510,7 +629,7 @@ fn row_text<'a>(
 /// `row` (whose paging keys are `key`): whole when it fits in `budget`, else trimmed to fit, its
 /// largest fields first (`reply_fit.rs`), or as [`too_large_stub`] when even the fields it keeps
 /// do not.
-fn fit_row<'a, K: PageRow + ?Sized>(
+pub(crate) fn fit_row<'a, K: PageRow + ?Sized>(
     row: &'a str,
     key: &K,
     budget: usize,
@@ -543,10 +662,10 @@ pub(crate) fn fit_text(row: String, budget: usize) -> String {
 
 /// The cursor of the page after `last`: a census's (`orderBy`, `s:<id>`) or the list's
 /// (`session_pages::cursor_after`).
-fn page_cursor(params: &Value, last: &Value) -> String {
+pub(crate) fn page_cursor<K: PageRow + ?Sized>(params: &Value, last: &K) -> String {
     let census = params.get("orderBy").and_then(Value::as_str).is_some_and(|o| !o.is_empty());
     if census {
-        format!("s:{}", last.get("sessionId").and_then(Value::as_str).unwrap_or(""))
+        format!("s:{}", last.session_id())
     } else {
         super::session_pages::cursor_after(last)
     }
@@ -648,12 +767,18 @@ impl Hub {
 pub(crate) struct ListGuard {
     /// A test's hold on requests (`Hub::hold_requests_for_tests`); unset in a daemon.
     pub(crate) hold: std::sync::OnceLock<RequestHold>,
+    /// Concurrent reads of one list reply, sharing its build (`list_flight.rs`).
+    pub(crate) flights: super::list_flight::ListFlights,
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "list_guard_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "list_scale_tests.rs"]
 mod scale_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stream_tell_tests.rs"]
+mod stream_tell_tests;

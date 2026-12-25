@@ -4,8 +4,10 @@
 // comes from the server (`hourly_rate_usd`, `paused_hourly_rate_usd`, `running_since`); this only
 // formats them.
 import { useEffect, useState } from "react";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import type { CloudMachine } from "./ops";
 import { format, L } from "./strings";
+import { intl } from "../../ui/intl";
 
 const MINUTE = 60_000;
 /** Hours in an average month (365 days / 12), for a paused machine's rate by the month. */
@@ -13,12 +15,14 @@ const MONTH_HOURS = 730;
 
 /** US dollars to the cent ("$0.26"). */
 function price(usd: number, language: string): string {
-  return new Intl.NumberFormat(language, {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(usd);
+  return intl
+    .NumberFormat(language, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
+    .format(usd);
 }
 
 /** Time running in at most two units ("2h 14m", "3d 4h"); under a minute reads as one. */
@@ -33,9 +37,7 @@ function duration(ms: number, language: string): string {
   return units
     .slice(first, first + 2)
     .filter(([, value]) => value > 0)
-    .map(([unit, value]) =>
-      new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "narrow" }).format(value),
-    )
+    .map(([unit, value]) => intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "narrow" }).format(value))
     .join(" ");
 }
 
@@ -106,8 +108,7 @@ export function useCostClock(ticking: boolean): number {
   useEffect(() => {
     if (!ticking) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), MINUTE);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => setNow(Date.now()), MINUTE);
   }, [ticking]);
   return now;
 }

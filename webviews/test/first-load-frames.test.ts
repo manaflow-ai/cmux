@@ -79,6 +79,19 @@ describe("first load frames", () => {
     expect(metrics.shiftFrames).toBe(1);
   });
 
+  test("a row above a bottom row that held still moving counts as a shift", () => {
+    // A code block drawn at another height than the copy's: the bottom row holds, the rows above it move.
+    const settled = [{ ...ROWS[0]!, top: 90 }, { ...ROWS[1]!, top: 230 }, ROWS[2]!];
+    const metrics = classifyFrames([
+      frame(40, { copyShown: true }),
+      frame(56, { rows: settled }),
+      frame(72, { rows: settled }),
+    ]);
+    expect(metrics.shiftFrames).toBe(1);
+    expect(metrics.shiftAt[0]!.why).toContain("row user-117");
+    expect(metrics.finalFirstPaintMs).toBe(56);
+  });
+
   test("finalFirstPaintMs is the first frame of the last state, not of an earlier equal one", () => {
     const moved = ROWS.map((row) => ({ ...row, top: row.top - 200 }));
     const frames = [frame(40), frame(56, { rows: moved }), frame(72), frame(88), frame(104)];
@@ -86,6 +99,29 @@ describe("first load frames", () => {
     // Frame 0 equals the final state, but the state changed after it, at 56 and back at 72.
     expect(metrics.finalFirstPaintMs).toBe(72);
     expect(metrics.shiftFrames).toBe(2);
+  });
+
+  // The takeover from the copy, judged by what each row shows (firstLoadFrames.ts `sameRowIn`): the check read
+  // only `data-row-id`, so a row renamed in place counted as replaced and another row drawn under the same id
+  // counted as nothing (Leo, 2026-12-01: "it shows me the cached thing and then it busts it by re-rendering it").
+  const KEYED: FrameRow[] = ROWS.map((row, at) => ({ ...row, key: `k${at}` }));
+  test("a bottom row renamed in place at the takeover is no shift", () => {
+    const renamed = [KEYED[0]!, KEYED[1]!, { ...KEYED[2]!, id: "assistant-120.renamed" }];
+    const metrics = classifyFrames([frame(40, { copyShown: true, rows: KEYED }), frame(56, { rows: renamed })]);
+    expect(metrics.shiftFrames).toBe(0);
+  });
+
+  test("a bottom row drawing other words under its id at the takeover counts as replaced", () => {
+    const other = [KEYED[0]!, KEYED[1]!, { ...KEYED[2]!, key: "k-other" }];
+    const metrics = classifyFrames([frame(40, { copyShown: true, rows: KEYED }), frame(56, { rows: other })]);
+    expect(metrics.shiftFrames).toBe(1);
+    expect(metrics.shiftAt[0]!.why).toContain("replaced");
+  });
+
+  test("a reply growing under its id in the live page is no shift", () => {
+    const grown = [KEYED[0]!, KEYED[1]!, { ...KEYED[2]!, key: "k2-longer" }];
+    const metrics = classifyFrames([frame(40, { rows: KEYED }), frame(56, { rows: grown })]);
+    expect(metrics.shiftFrames).toBe(0);
   });
 
   test("no frames give no times", () => {

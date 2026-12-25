@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The app an attachment came from, worn as a small icon at its chip's top-right corner. Leo,
 /// 2026-10-29: "Also, I guess it's, like, you know, be interesting to add, like, attributions for

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The engine one cmux page shows in, and why when it is WebKit although Chromium was asked for.
 public nonisolated struct PageEngineDecision: Sendable, Hashable {

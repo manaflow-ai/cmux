@@ -264,7 +264,7 @@ fn cmux_next_pinned_tabs_sort_first_and_survive_restart() {
     assert_eq!(durable.pinned_tabs.len(), 1);
     assert!(durable.pinned_tabs.contains(pinned_tab_id.as_str()));
     let decorations = mux.tree_decorations();
-    let tree = mux.with_state(|state| crate::server::workspaces_json(state, &decorations));
+    let tree = mux.with_state(|state| crate::tree_wire::workspaces_json(state, &decorations));
     let tabs = tree["workspaces"][0]["screens"][0]["panes"][0]["tabs"].as_array().unwrap().clone();
     assert_eq!(tabs[0]["pinned"], true);
     assert_eq!(tabs[1]["pinned"], false);
@@ -341,6 +341,12 @@ fn cmux_next_git_head_reads_branches_worktrees_and_detached_heads() {
         .unwrap();
     assert_eq!(read_git_head(&worktree), Some(GitHead { name: "0123456".into(), detached: true }));
     assert_eq!(read_git_head(&root.join("gitdirs")), None);
+    // The directory the HEAD cache watches for each: the git dir of the HEAD, else the
+    // directory where a `.git` would make a repository.
+    let real = |path: std::path::PathBuf| std::fs::canonicalize(path).unwrap();
+    assert_eq!(read_git_head_at(&nested).1, real(repo.join(".git")));
+    assert_eq!(read_git_head_at(&worktree).1, real(worktree_git));
+    assert_eq!(read_git_head_at(&root.join("gitdirs")).1, real(root.join("gitdirs")));
 
     let mux = Mux::new_for_test("git-heads", SurfaceOptions::default());
     let nested_path = nested.to_string_lossy().into_owned();
@@ -364,7 +370,7 @@ fn cmux_next_git_head_reads_branches_worktrees_and_detached_heads() {
 fn tab_json(mux: &Mux, surface: SurfaceId) -> Value {
     let decorations = mux.tree_decorations();
     mux.with_state(|state| {
-        crate::server::tree_entity_json(state, &decorations, TreeDeltaKind::TabChanged, surface)
+        crate::tree_wire::tree_entity_json(state, &decorations, TreeDeltaKind::TabChanged, surface)
     })
     .expect("tab is present in the tree")
 }
@@ -471,7 +477,7 @@ fn cmux_next_tab_notification_ack_is_explicit_and_durable() {
         .unwrap();
     assert!(mux.terminal_notification(&terminal).is_some_and(|marker| marker.unread));
     let decorations = mux.tree_decorations();
-    let tree = mux.with_state(|state| crate::server::workspaces_json(state, &decorations));
+    let tree = mux.with_state(|state| crate::tree_wire::workspaces_json(state, &decorations));
     assert_eq!(tree["workspaces"][0]["unread_count"], 1);
     assert_eq!(durable_unread(&mux), vec![true]);
 
@@ -500,6 +506,30 @@ fn cmux_next_tab_notification_ack_is_explicit_and_durable() {
 }
 
 #[test]
+fn a_page_tab_notification_row_reads_its_placement_marker() {
+    let session = PresentationTestSession::new("notification-placement-row");
+    let mux = session.open();
+    let first = mux.new_workspace(None, None).unwrap().id;
+    let pane = mux.with_state(|state| state.pane_of(first)).unwrap();
+    let page = mux
+        .new_browser_tab_with_fields("about:blank".into(), Some(pane), None, Map::new())
+        .unwrap()
+        .id;
+    mux.post_notification("chat finished".into(), "".into(), NotificationLevel::Info, Some(page))
+        .unwrap();
+    let session_id = mux.workspace_registry.lock().unwrap().session_id().clone();
+    let entry = mux.notification_ledger.lock().unwrap().back().cloned().expect("posted");
+
+    assert!(entry.terminal_id.is_none());
+    assert_eq!(durable_unread(&mux), vec![true]);
+    assert_eq!(mux.notification_snapshot_value(&entry, &session_id, &[])["unread"], true);
+
+    assert!(mux.acknowledge_tab_notifications(page).unwrap().cleared);
+    assert_eq!(durable_unread(&mux), vec![false]);
+    assert_eq!(mux.notification_snapshot_value(&entry, &session_id, &[])["unread"], false);
+}
+
+#[test]
 fn cmux_next_workspace_group_move_replays_by_mutation_id() {
     let session = PresentationTestSession::new("group-replay");
     let mux = session.open();
@@ -521,7 +551,7 @@ fn cmux_next_workspace_group_move_replays_by_mutation_id() {
         mux.move_workspace_to_group(None, Some(&a), None, None, None, None, &mutation).is_err()
     );
     let decorations = mux.tree_decorations();
-    let tree = mux.with_state(|state| crate::server::workspaces_json(state, &decorations));
+    let tree = mux.with_state(|state| crate::tree_wire::workspaces_json(state, &decorations));
     assert_eq!(tree["groups"][0]["id"], "g");
     assert_eq!(tree["workspaces"][0]["group"], "g");
     assert!(tree["workspaces"][1]["group"].is_null());

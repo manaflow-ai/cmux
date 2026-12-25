@@ -1,0 +1,34 @@
+[package]
+name = "cmux-pool-pod"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pods on a team's own VM pool behind the MachineProvider trait (bring-your-own-cloud, tier A)"
+
+[lints]
+workspace = true
+
+[features]
+# Default enables the async `MachineProvider` & `SystemdPodRuntime` layer (`provider`).
+# Callers that only need the pure slot allocator and bubblewrap argv builder (`slots`,
+# `bwrap_argv`, `sanitize`) can opt out of `provider` to avoid compiling `tokio` and `async-trait`.
+default = ["provider"]
+provider = ["dep:async-trait", "dep:cmux-tui-machine-protocol", "dep:tokio", "cmux-tui-machine-protocol/operations"]
+
+[dependencies]
+async-trait = { workspace = true, optional = true }
+cmux-process.workspace = true
+cmux-tui-machine-protocol = { path = "../cmux-tui-machine-protocol", default-features = false, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+# Only `tokio::task::spawn_blocking` is needed in normal builds (not macros/net/fs/process/io).
+tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[[test]]
+name = "live_host"
+required-features = ["provider"]

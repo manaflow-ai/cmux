@@ -1,4 +1,9 @@
+#if canImport(FoundationNetworking)
+import Foundation
+public import FoundationNetworking
+#else
 public import Foundation
+#endif
 
 /// Opens sockets for `WireHomeSource` (one per stream connection).
 public protocol HomeWireSocketConnecting: Sendable {

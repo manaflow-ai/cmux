@@ -71,8 +71,19 @@ for target in "$@"; do
       # The CLI's stdout stays the caller's (quiet: it prints nothing on success): a terminal
       # there is a person waiting (gh's "Press Enter to open ... in your browser"), so the
       # page opens in front. With /dev/null it opened in the background and Enter seemed dead.
-      if [ -x "$cli" ] && printf '%s\n' "$target" | "$cli" --quiet open --link --caller "${names:-unknown}" - 2>/dev/null; then
-        continue
+      if [ -x "$cli" ]; then
+        # The refusal goes to a variable; the CLI's stdout stays the caller's (fd 3, a copy of it).
+        exec 3>&1
+        refusal=$(printf '%s\n' "$target" | "$cli" --quiet open --link --caller "${names:-unknown}" - 2>&1 1>&3)
+        rc=$?
+        [ "$rc" -eq 0 ] && continue
+        # 4: an agent's link refused under browser.agents.openSignedOut. The system browser is where
+        # the person is signed in, so it gets no fallback: say why and fail.
+        if [ "$rc" -eq 4 ]; then
+          [ -n "$refusal" ] && printf '%s\n' "$refusal" >&2
+          status=4
+          continue
+        fi
       fi
       "$system_open" "$target" || status=$?
       ;;

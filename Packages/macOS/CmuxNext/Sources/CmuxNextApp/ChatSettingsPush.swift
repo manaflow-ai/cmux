@@ -1,4 +1,4 @@
-import CmuxNextAgentActivity
+import CmuxNextAgentActivity; import CmuxNextWakeups
 import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextSettings

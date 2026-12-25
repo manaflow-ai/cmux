@@ -37,6 +37,9 @@ public final class LocalhostForwarder {
         var v6: NWListener?
         /// The bind in flight: a second caller for the port waits for it.
         var binding: Task<Result<Void, Failure>, Never>?
+        /// A Mac file's page named the port: its pictures and video pass the gate
+        /// (`LoopbackRequestGate.macFilePage`), until the port stops.
+        var macFilePage = false
         init(macID: String?) { self.macID = macID }
 
         var isUp: Bool { v4?.state == .ready }
@@ -63,6 +66,9 @@ public final class LocalhostForwarder {
     /// Why the Mac last refused a connection to a port ("Nothing is listening on
     /// port 3000 on this Mac."), until a connection to it goes through.
     public private(set) var refusals: [UInt16: String] = [:]
+    /// Ports whose last refusal said nothing listens there on the Mac (its dev server
+    /// isn't running: `unavailable`), until a connection to it goes through.
+    public private(set) var serversDown: Set<UInt16> = []
     /// What happened to the connections pages made (tests and the log read it).
     struct Counts: Equatable {
         var accepted = 0
@@ -84,15 +90,19 @@ public final class LocalhostForwarder {
     }
 
     /// Forwards `port` to `macID`'s loopback: returns once this iPhone listens on it.
-    public func forward(port: UInt16, macID: String?) async throws(Failure) {
+    /// `macFilePage`: a Mac file's page names the port (its pictures and video use it).
+    public func forward(port: UInt16, macID: String?, macFilePage: Bool = false) async throws(Failure) {
         guard port != 0 else { throw .unavailable("port 0") }
         let forward: Forward
         if let existing = forwards[port] {
+            if existing.macID != macID { existing.macFilePage = false }
             existing.macID = macID
+            if macFilePage { existing.macFilePage = true }
             if existing.isUp { return }
             forward = existing
         } else {
             forward = Forward(macID: macID)
+            forward.macFilePage = macFilePage
             forwards[port] = forward
         }
         // Unlinked or in the background: nothing to forward to now.
@@ -112,6 +122,7 @@ public final class LocalhostForwarder {
         forward.binding?.cancel()
         close(forward.take(), port: port)
         refusals[port] = nil
+        serversDown.remove(port)
     }
 
     /// Cancels `listeners` and records their closing, which the port's next bind awaits.
@@ -133,6 +144,10 @@ public final class LocalhostForwarder {
     }
 
     /// Cancels a listener and returns once it gave up its address.
+    /// A listener someone else already cancelled (suspend() cancels a bind in flight
+    /// before queueing this) may have reported `.cancelled` to its earlier handler, and
+    /// never reports it again: the state is read again after this handler is set, and on
+    /// the listener's queue, so that close is not waited on forever.
     nonisolated static func closed(_ listener: NWListener) async {
         if case .cancelled = listener.state { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -141,6 +156,10 @@ public final class LocalhostForwarder {
                 if case .cancelled = state, once.take() { continuation.resume() }
             }
             listener.cancel()
+            if case .cancelled = listener.state, once.take() { continuation.resume(); return }
+            Self.queue.async {
+                if case .cancelled = listener.state, once.take() { continuation.resume() }
+            }
         }
     }
 
@@ -255,12 +274,18 @@ public final class LocalhostForwarder {
             await MainActor.run { self.counts.opened += 1 }
             return try await open(macID, port)
         }
-        let refusal = await Self.pump(connection, port: port, macID: forward.macID, open: opened) { @Sendable in
+        let refusal = await Self.pump(connection, port: port, macID: forward.macID, macFilePage: forward.macFilePage, open: opened) { @Sendable in
             await MainActor.run { self.counts.refused += 1 }
         }
         // Kept before the page hears the connection end, so its card can say why.
         if forwards[port] === forward {
-            if let refusal { refusals[port] = refusal } else if refusals[port] != nil { refusals[port] = nil }
+            if let refusal {
+                refusals[port] = refusal.message
+                if refusal.code == Self.notListening { serversDown.insert(port) } else { serversDown.remove(port) }
+            } else if refusals[port] != nil {
+                refusals[port] = nil
+                serversDown.remove(port)
+            }
         }
         connection.cancel()
     }
@@ -274,14 +299,16 @@ public final class LocalhostForwarder {
 
     /// The Mac's close codes that mean it refused the connection (with a sentence).
     nonisolated static let refusalCodes: Set<String> = ["unavailable", "bad_request", "unknown_service"]
+    /// The refusal for a port nothing listens on, on the Mac (`localhost.rs`).
+    nonisolated static let notListening = "unavailable"
 
     /// Passes one connection's bytes both ways until either side closes, every
-    /// request through the gate. Returns the Mac's refusal, if it refused the
-    /// connection before any reply. The caller cancels the connection.
-    nonisolated static func pump(_ connection: NWConnection, port: UInt16, macID: String?, open: Open,
-                                 refused: @Sendable () async -> Void = {}) async -> String? {
+    /// request through the gate. Returns the Mac's refusal (its code and sentence), if it
+    /// refused the connection before any reply. The caller cancels the connection.
+    nonisolated static func pump(_ connection: NWConnection, port: UInt16, macID: String?, macFilePage: Bool = false,
+                                 open: Open, refused: @Sendable () async -> Void = {}) async -> LinkError? {
         connection.start(queue: queue)
-        let gate = LoopbackRequestGate(port: port)
+        let gate = LoopbackRequestGate(port: port, macFilePage: macFilePage)
         // The Mac hears of the connection only once a whole request head passed.
         var first = Data()
         while first.isEmpty {
@@ -298,7 +325,7 @@ public final class LocalhostForwarder {
         do {
             channel = try await open(macID, port)
         } catch {
-            return (error as? LinkError).flatMap { refusalCodes.contains($0.code) && !$0.message.isEmpty ? $0.message : nil }
+            return (error as? LinkError).flatMap { refusalCodes.contains($0.code) && !$0.message.isEmpty ? $0 : nil }
         }
         let sentFirst = (try? await channel.send(first)) != nil
         // This iPhone → the Mac, every request through the gate.
@@ -325,7 +352,7 @@ public final class LocalhostForwarder {
         upstream.cancel()
         await channel.close(code: "eof", reason: "")
         guard !delivered, let closed = channel.closedBy, refusalCodes.contains(closed.code), !closed.message.isEmpty else { return nil }
-        return closed.message
+        return closed
     }
 
     nonisolated static func receive(_ connection: NWConnection) async -> Data? {

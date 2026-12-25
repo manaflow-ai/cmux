@@ -1,0 +1,12 @@
+{
+  "id": "files-links-chips-below-bar",
+  "title": "A terminal's Files and Links sheet shows its filter chips wholly below the sheet's navigation bar (the bar's background covered the top of All 0 on iOS 27.3): from the tab drawer at the medium and large detents, light and dark; empty (All 0) at both detents; with references of several kinds, another chip selected, the list scrolled, and at the largest text size",
+  "source": ["aziz:T95"],
+  "ui": ["FilesLinksChipClipUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Artifacts/ArtifactsSheet.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalDemo.swift",
+    "cmux-next-ios/UITests/FilesLinksChipClipUITests.swift"
+  ]
+}

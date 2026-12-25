@@ -1,6 +1,7 @@
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
-import { growthHoldsTop } from "./fieldGrowth";
+import { growthHoldsText } from "./fieldGrowth";
 
 // The prompt's caret stays in view when the draft rewraps under it (https://github.com/manaflow-ai/cmux/issues/28672).
 // ProseMirror scrolls the caret into view when a transaction asks for it, against the layout of
@@ -57,7 +58,7 @@ export function caretInView(margin: number): Plugin {
         scroller.addEventListener("pointerdown", scrollbarPress);
         let width = -1;
         let height = -1;
-        const observer = new ResizeObserver(() => {
+        const stopResize = observeElementsResize([view.dom, scroller], () => {
           const nextWidth = view.dom.clientWidth;
           const nextHeight = scroller.clientHeight;
           if (nextWidth === width && nextHeight === height) return;
@@ -65,15 +66,13 @@ export function caretInView(margin: number): Plugin {
           width = nextWidth;
           height = nextHeight;
           if (first || away || !view.hasFocus()) return;
-          // A line typed keeps the text's top on the field's moving edge (fieldGrowth.ts): the
+          // A move holds the text on the field's bottom edge (fieldGrowth.ts): the
           // caret's line comes into view with it.
-          if (growthHoldsTop(scroller)) return;
+          if (growthHoldsText(scroller)) return;
           revealCaret(view, scroller, margin);
         });
-        observer.observe(view.dom);
-        observer.observe(scroller);
         stop = () => {
-          observer.disconnect();
+          stopResize();
           scroller.removeEventListener("wheel", leave);
           scroller.removeEventListener("touchmove", leave);
           scroller.removeEventListener("pointerdown", scrollbarPress);

@@ -1,3 +1,4 @@
+#if canImport(SystemConfiguration)
 import Foundation
 import SystemConfiguration
 
@@ -73,12 +74,16 @@ public struct MacName: Sendable {
         return local.isEmpty ? kernel : local
     }
 
+    private nonisolated static let defaultNameRegexes = [
+        #"\b(?:MacBook|Mac[ -]?mini|Mac[ -]?Studio|Mac[ -]?Pro|iMac)\b"#,
+        #"['’]s Mac(?: \(\d+\))?$"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+
     /// Whether `name` looks like a name macOS made up: one that names the
     /// hardware ("Leo's MacBook Pro (3)", "Leos-Mac-mini-2", "iMac").
     nonisolated static func isDefaultName(_ name: String) -> Bool {
-        let model = #"\b(?:MacBook|Mac[ -]?mini|Mac[ -]?Studio|Mac[ -]?Pro|iMac)\b"#
-        let owned = #"['’]s Mac(?: \(\d+\))?$"#
-        return [model, owned].contains { name.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+        let full = NSRange(name.startIndex..., in: name)
+        return defaultNameRegexes.contains { $0.firstMatch(in: name, range: full) != nil }
     }
 
     /// Runs `read` off the main actor (it may do IPC) and applies the fallbacks.
@@ -145,3 +150,4 @@ public struct MacName: Sendable {
         return raw.split(separator: ".").first.map(String.init) ?? raw
     }
 }
+#endif

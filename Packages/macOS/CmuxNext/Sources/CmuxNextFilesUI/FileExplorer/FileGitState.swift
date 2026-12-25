@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// An item's git state in the Files tree, from `git status --porcelain=v1 -z`
 /// (the letters VS Code's explorer shows).
@@ -18,6 +18,16 @@ package nonisolated enum FileGitState: String, Equatable, Sendable {
         case .conflicted: "!"
         case .containsChanges: "•"
         }
+    }
+
+    /// The `git status` arguments that read the states of the repository whose top level is `top`. The home
+    /// folder's own repository (a dotfiles `~/.git`) lists no untracked file: its untracked files are the whole
+    /// home folder, and listing them reads the Photos library and Desktop, each a privacy prompt in cmux's name
+    /// (LAUNCH-NO-TCC-PROMPTS; cmux-git `home.rs`). Its tracked changes still show.
+    package static func statusArguments(top: String, home: String = NSHomeDirectory()) -> [String] {
+        let resolved = { (path: String) in URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path }
+        let untracked = resolved(top) == resolved(home) ? "--untracked-files=no" : "--untracked-files=all"
+        return ["status", "--porcelain=v1", "-z", untracked]
     }
 
     /// Each changed path (relative to the repository's top) and its state. A rename's second

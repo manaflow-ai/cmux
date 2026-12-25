@@ -52,6 +52,10 @@ pub struct Line {
     pub ts: u64,
     /// `turn`, `compactor` or `subagent`.
     pub kind: String,
+    /// A non-summary use of a compactor slot. The billing kind and
+    /// request ID stay stable when a trace is backfilled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     /// The turn key, the compactor node (`5236+4`) or the subagent id.
     pub key: String,
     /// The subagent id (`a241`) of a `subagent` line.
@@ -216,7 +220,8 @@ impl Fold {
                         .or_else(|| opt_s(event, "node"))
                         .unwrap_or_default(),
                 );
-                line.model = opt_s(event, "model");
+                line.purpose = crate::trace::auxiliary(event).map(str::to_owned);
+                line.model = opt_s(event, "served_model").or_else(|| opt_s(event, "model"));
                 line.status = Some(if event["ok"] == false { "error" } else { "ok" }.to_owned());
                 let timing = event.get("timing").unwrap_or(&Value::Null);
                 line.start_ms = opt_u(timing, "session_start_ms");
@@ -267,15 +272,88 @@ impl Fold {
     }
 }
 
+/// Tokens weighted by their usual price ratio (input 1, output 5, cache
+/// read 0.1, cache write 1.25): a turn's size in input-token units.
+pub fn weighted_tokens(u: &chief_turn::Usage) -> f64 {
+    u.input as f64 + 5.0 * u.output as f64 + 0.1 * u.cache_read as f64 + 1.25 * u.cache_write as f64
+}
+
+/// This Chief's measured dollars per weighted token, by model: its own
+/// turns of the last `days` days that the harness priced. Absolute prices
+/// come from what the harness charged, never from a table here.
+pub fn rates(root: &Path, days: u64) -> BTreeMap<String, f64> {
+    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let since = now.saturating_sub(days * 86_400_000);
+    let Ok(lines) = read(&dir(root), since, now) else {
+        return BTreeMap::new();
+    };
+    let mut sums: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    // Claude turns only: a codex turn's tokens are its last request's, so
+    // its dollars over them would overstate the rate. The model is the
+    // turn's API model id (its last request's), as a running turn names it.
+    let codex = |l: &Line| l.harness.as_deref().is_some_and(|h| h.contains("codex"));
+    for l in lines.iter().filter(|l| l.kind == "turn" && !codex(l)) {
+        let (Some(model), Some(usd)) = (l.model.as_ref(), l.usd) else {
+            continue;
+        };
+        let w = weighted_tokens(&chief_turn::Usage {
+            input: l.input,
+            cache_read: l.cache_read,
+            cache_write: l.cache_write,
+            output: l.output,
+        });
+        if w > 0.0 && usd > 0.0 {
+            let e = sums.entry(model.clone()).or_default();
+            e.0 += usd;
+            e.1 += w;
+        }
+    }
+    sums.into_iter()
+        .filter(|(_, (_, w))| *w > 0.0)
+        .map(|(m, (usd, w))| (m, usd / w))
+        .collect()
+}
+
 /// `<optchat root>/usage`.
 pub fn dir(root: &Path) -> PathBuf {
     root.join("usage")
 }
 
 fn local_month(ts: u64) -> String {
+    month_in(ts, &chrono::Local)
+}
+
+/// `YYYY-MM` of `ts` in `tz`, at most `9999-12`. Past year 9999 chrono writes
+/// `+10000-01`, which sorts before every real month: east of UTC the far
+/// bound [`read`] clamps to (9999-12-31 23:59 UTC) is already year 10000
+/// there, and every month file was skipped.
+fn month_in<Tz: chrono::TimeZone>(ts: u64, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    use chrono::Datelike;
     chrono::DateTime::from_timestamp_millis(i64::try_from(ts).unwrap_or(i64::MAX))
-        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m").to_string())
+        .map(|t| t.with_timezone(tz))
+        .filter(|t| t.year() <= 9999)
+        .map(|t| t.format("%Y-%m").to_string())
         .unwrap_or_else(|| "9999-12".to_owned())
+}
+
+#[cfg(test)]
+mod month_tests {
+    use super::month_in;
+
+    #[test]
+    fn the_far_bound_is_year_9999_in_every_zone() {
+        const FAR: u64 = 253_402_300_799_000; // 9999-12-31T23:59:59Z
+        for hours in [-12, 0, 1, 14] {
+            let tz = chrono::FixedOffset::east_opt(hours * 3600).unwrap();
+            assert_eq!(month_in(FAR, &tz), "9999-12", "UTC{hours:+}");
+            assert_eq!(month_in(u64::MAX, &tz), "9999-12", "UTC{hours:+}");
+        }
+        let berlin = chrono::FixedOffset::east_opt(3600).unwrap();
+        assert_eq!(month_in(1_792_281_600_000, &berlin), "2026-10");
+    }
 }
 
 fn now_ms() -> u64 {
@@ -888,7 +966,7 @@ fn group(by: By, chief: &Chief, line: &Line) -> (String, String) {
         By::Chief => return (chief.id.clone(), chief.label.clone()),
         By::Agent => match line.kind.as_str() {
             "turn" => "chief".to_owned(),
-            "compactor" => "compactor".to_owned(),
+            "compactor" => line.purpose.as_deref().unwrap_or("compactor").to_owned(),
             _ => line.agent.clone().unwrap_or_else(unknown),
         },
         By::Model => line.model.clone().unwrap_or_else(unknown),
@@ -993,6 +1071,7 @@ pub fn summarize(chiefs: &[(Chief, Vec<Line>)], q: &Query) -> Value {
             "ts": l.ts,
             "chief": c.id,
             "kind": l.kind,
+            "purpose": l.purpose,
             "agent": l.agent,
             "key": l.key,
             "model": l.model,
@@ -1237,7 +1316,10 @@ fn text(s: &Value, by: By) -> String {
                 "  {} {:>10}  {} {} {} {}\n",
                 clock(u(&row, "ts")),
                 usd(row["usd"].as_f64().unwrap_or(0.0)),
-                row["kind"].as_str().unwrap_or("?"),
+                row["purpose"]
+                    .as_str()
+                    .or_else(|| row["kind"].as_str())
+                    .unwrap_or("?"),
                 row["agent"]
                     .as_str()
                     .unwrap_or(row["key"].as_str().unwrap_or("")),

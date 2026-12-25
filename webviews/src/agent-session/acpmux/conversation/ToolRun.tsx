@@ -5,7 +5,7 @@ import { useFindReveal } from "./chatFind";
 import { useId, useMemo, type ReactNode } from "react";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
-import { ChevronRight, Globe, Magnifier, MultiTool, Pencil, TerminalSquare, ToolGroup } from "./icons";
+import { Globe, Magnifier, MultiTool, Pencil, TerminalSquare, ToolGroup } from "./icons";
 import { countsFailed, isRunning } from "./toolGroups";
 import { isMixedToolRun, mainToolRunCategory, toolRunSummary, type ToolRunCategory } from "./toolRunSummary";
 import { useToolRunLook } from "../toolRunLook";
@@ -13,6 +13,7 @@ import {
   callDisclosureKeys,
   FoldPin,
   useFoldPin,
+  useKeepThoughtsContext,
   useTranscriptDisclosure,
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
@@ -23,6 +24,7 @@ import { useEditTotals } from "./editCountsModel";
 import { FailedCount } from "./FailedCount";
 import { ToolLabel } from "./ToolVerb";
 import { RunScroll } from "./RunScroll";
+import { DisclosureChevron } from "./DisclosureChevron";
 
 /// The summary's glyph: its one kind of work's, with searches and reads both as the magnifier, or the
 /// several-tools mark when it did more than one kind.
@@ -70,9 +72,11 @@ export function ToolRun({
 }) {
   const t = useT();
   const look = useToolRunLook();
-  // The Verbose transcript view opens the run to its calls; Thinking opens a run that holds a
-  // thought, so the thought it opens is on screen.
-  const thinking = useTranscriptViewContext() === "thinking";
+  // The Verbose transcript view opens the run to its calls; Thinking (and Normal chats that keep
+  // thoughts, such as Gemini / Antigravity) opens a run that holds a thought so it stays on screen.
+  const view = useTranscriptViewContext();
+  const keepThoughts = useKeepThoughtsContext();
+  const thinking = view === "thinking" || keepThoughts;
   const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
   // A call in the run the reader opened keeps the run open when it folds (`members`); a choice inside
   // the run pins it (`pin`).
@@ -87,6 +91,7 @@ export function ToolRun({
   const pin = useFoldPin(disclosureKey);
   useFindReveal(items, () => setOpen(true));
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  const { headerRef } = fold;
   const list = useId();
   // Read once per run: the row draws again only when its version moves (App.tsx ToolActivityRow),
   // and then only a new list of calls counts again.
@@ -114,7 +119,7 @@ export function ToolRun({
         data-tool-run={disclosureKey}
         aria-expanded={open}
         aria-controls={open ? list : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={fold.toggle}
       >
         <span className="cv-tool__icon">{runIcon(pencil ? "edited" : main)}</span>
@@ -125,7 +130,7 @@ export function ToolRun({
           {totals && <EditCounts totals={totals} />}
           <FailedCount n={failures} />
         </span>
-        <ChevronRight size={14} className={`cv-tool__chevron cv-rotor${open ? " is-open" : " is-hover"}`} />
+        <DisclosureChevron open={open} />
       </button>
       {fold.present && (
         <FoldPin.Provider value={pin}>

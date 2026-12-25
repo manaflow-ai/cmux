@@ -61,7 +61,7 @@ ios_targets=()
 
 installed="$(cd "$crate_dir" && rustup target list --installed)"
 for target in "${mac_targets[@]}" ${ios_targets[@]+"${ios_targets[@]}"}; do
-  grep -Fxq "$target" <<<"$installed" || {
+  grep -Fxq "$target" < <(printf '%s\n' "$installed") || {
     echo "error: Rust target $target is not installed on this host; ask the host owner (no installs from jobs)" >&2
     exit 1
   }
@@ -72,9 +72,28 @@ export CARGO_TARGET_DIR="$out_root/cargo"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 
+if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
+
+# Each target's SDK comes from the selected Xcode, never an inherited SDKROOT or a Command Line
+# Tools xcode-select (its macOS SDK breaks any iOS dylib link: "building for 'iOS', but linking in
+# dylib ... MacOSX27.2.sdk"). Same rule as cmux-next-ios/rust/scripts/build-xcframework.sh.
+sdk_for() {
+  case "$1" in
+    *-apple-ios-sim) xcrun --sdk iphonesimulator --show-sdk-path ;;
+    *-apple-ios) xcrun --sdk iphoneos --show-sdk-path ;;
+    *) xcrun --sdk macosx --show-sdk-path ;;
+  esac
+}
+
 build() {
   echo "==> cargo build cmux-rd-ffi ($1)" >&2
-  (cd "$crate_dir" && cargo build --locked --release --target "$1")
+  local sdk
+  sdk="$(sdk_for "$1")"
+  (cd "$crate_dir" && SDKROOT="$sdk" cargo build --locked --release --target "$1")
   printf '%s\n' "$CARGO_TARGET_DIR/$1/release/$lib_name"
 }
 
@@ -107,12 +126,12 @@ check_symbols() {
     return 1
   }
   while read -r name; do
-    grep -Fxq "_$name" <<<"$symbols" || { echo "error: $lib does not export $name" >&2; missing=1; }
+    grep -Fxq "_$name" < <(printf '%s\n' "$symbols") || { echo "error: $lib does not export $name" >&2; missing=1; }
   done < <(grep -oE '\bcmux_rd_[a-z0-9_]+\(' "$crate_dir/include/cmux_rd_ffi.h" | tr -d '(' | sort -u)
   # Nothing else may be global: another Rust library in the same app (iroh-ffi)
   # defines the same std symbols, and the link fails on duplicates.
   local extra
-  extra="$(grep -v '^_cmux_rd_' <<<"$symbols" | grep -v -e '^$' -e ':$' | head -5 || true)"
+  extra="$(grep -v '^_cmux_rd_' < <(printf '%s\n' "$symbols") | grep -v -e '^$' -e ':$' | head -5 || true)"
   [[ -z "$extra" ]] || { echo "error: $lib exports more than the C ABI: $extra" >&2; missing=1; }
   [[ "$missing" -eq 0 ]]
 }
@@ -136,13 +155,55 @@ work_dirs=()
 cleanup_work_dirs() { (( ${#work_dirs[@]} == 0 )) || rm -rf -- "${work_dirs[@]}"; }
 trap cleanup_work_dirs EXIT
 
+hash_file() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+write_ref() {
+  local source_commit dirty
+  source_commit="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+  dirty="$( (git -C "$repo_root" status --porcelain -- cmux-tui/crates/cmux-rd-ffi cmux-tui/crates/cmux-rd-core cmux-tui/crates/cmux-rd-proto 2>/dev/null || true) | wc -l | tr -d ' ')"
+  printf '%s\n' "commit=$source_commit" "dirty_rd_files=$dirty" "macos=${mac_targets[*]}" "ios=${ios_targets[*]:-none}" \
+    > "$out_root/CCmuxRdFFI.ref"
+}
+
+mkdir -p "$out_root/macos" "$out_root/slices"
+built_mac=()
+for target in "${mac_targets[@]}"; do
+  built_mac+=("$(build "$target")")
+done
+built_ios=()
+for target in ${ios_targets[@]+"${ios_targets[@]}"}; do
+  built_ios+=("$(build "$target")")
+done
+
+stamp_file="$out_root/CCmuxRdFFI.xcframework.stamp"
+stamp="v1|macos=$MACOSX_DEPLOYMENT_TARGET|ios=$IPHONEOS_DEPLOYMENT_TARGET|mac=${mac_targets[*]}|ios_targets=${ios_targets[*]:-none}|script=$(hash_file "${BASH_SOURCE[0]}")|header=$(hash_file "$crate_dir/include/cmux_rd_ffi.h")"
+for lib in "${built_mac[@]}" ${built_ios[@]+"${built_ios[@]}"}; do
+  stamp="${stamp}|${lib}=$(hash_file "$lib")"
+done
+
+if [[ -f "$xcframework/Info.plist" && -f "$stamp_file" && "$(cat "$stamp_file" 2>/dev/null || true)" == "$stamp" ]] \
+  && find "$xcframework" -name "$lib_name" -type f 2>/dev/null | grep -q .; then
+  write_ref
+  echo "reused $xcframework (${mac_targets[*]}${ios_targets[*]:+ ${ios_targets[*]}})" >&2
+  [[ "$print_path" -eq 0 ]] || printf '%s\n' "$xcframework"
+  exit 0
+fi
+
+rm -f "$stamp_file"
 args=()
 mac_libs=()
-mkdir -p "$out_root/macos" "$out_root/slices"
+i=0
 for target in "${mac_targets[@]}"; do
   arch="${target%%-*}"; [[ "$arch" == aarch64 ]] && arch=arm64
-  hide_rust_symbols "$(build "$target")" "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" "$out_root/slices/$target.a"
+  hide_rust_symbols "${built_mac[$i]}" "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" "$out_root/slices/$target.a"
   mac_libs+=("$out_root/slices/$target.a")
+  i=$((i + 1))
 done
 if [[ ${#mac_libs[@]} -eq 1 ]]; then
   cp -f "${mac_libs[0]}" "$out_root/macos/$lib_name"
@@ -151,20 +212,20 @@ else
 fi
 check_symbols "$out_root/macos/$lib_name"
 args+=(-library "$out_root/macos/$lib_name" -headers "$headers")
+i=0
 for target in ${ios_targets[@]+"${ios_targets[@]}"}; do
   lib="$out_root/slices/$target.a"
   triple="arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET"
   [[ "$target" == *-sim ]] && triple="$triple-simulator"
-  hide_rust_symbols "$(build "$target")" "$triple" "$lib"
+  hide_rust_symbols "${built_ios[$i]}" "$triple" "$lib"
   check_symbols "$lib"
   args+=(-library "$lib" -headers "$headers")
+  i=$((i + 1))
 done
 
 rm -rf "$xcframework"
 xcodebuild -create-xcframework "${args[@]}" -output "$xcframework" >&2
-source_commit="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
-dirty="$(git -C "$repo_root" status --porcelain -- cmux-tui/crates/cmux-rd-ffi cmux-tui/crates/cmux-rd-core cmux-tui/crates/cmux-rd-proto 2>/dev/null | wc -l | tr -d ' ')"
-printf '%s\n' "commit=$source_commit" "dirty_rd_files=$dirty" "macos=${mac_targets[*]}" "ios=${ios_targets[*]:-none}" \
-  > "$out_root/CCmuxRdFFI.ref"
+write_ref
+printf '%s\n' "$stamp" > "$stamp_file.tmp.$$" && mv "$stamp_file.tmp.$$" "$stamp_file"
 echo "built $xcframework (${mac_targets[*]}${ios_targets[*]:+ ${ios_targets[*]}})" >&2
 [[ "$print_path" -eq 0 ]] || printf '%s\n' "$xcframework"

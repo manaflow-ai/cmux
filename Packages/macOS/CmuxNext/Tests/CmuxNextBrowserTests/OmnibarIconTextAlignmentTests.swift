@@ -6,7 +6,7 @@ import Testing
 
 /// Lucas 2026-11-16: "make sure that the search icon and the input text are aligned on the omnibar please, vertically
 /// aligned". The chip's icon and the URL's text share one center line at every density, whatever their sizes.
-@MainActor @Suite(.serialized) struct OmnibarIconTextAlignmentTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarIconTextAlignmentTests {
     private func capitalCenter(_ field: NSTextField) throws -> CGFloat {
         let size = field.bounds.size
         let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
@@ -28,7 +28,7 @@ import Testing
     @Test(arguments: DensityPreset.allCases)
     func theIconAndTheTextShareOneCenterLine(preset: DensityPreset) throws {
         try DensityTokens.$scoped.withValue(preset.tokens) {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+            let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
                                   backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.orderOut(nil) }

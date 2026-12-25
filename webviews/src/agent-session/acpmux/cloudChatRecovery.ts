@@ -18,7 +18,7 @@ export function cloudChatState(identity: CloudChatIdentity, reply: unknown): Clo
     value?.signedIn !== true ||
     value.loaded !== true ||
     !Array.isArray(value.machines) ||
-    JSON.stringify(value.account) !== JSON.stringify(identity.account)
+    !sameAccount(value.account, identity.account)
   )
     return undefined;
   if (!identity.account[0]) return undefined;
@@ -34,10 +34,17 @@ export function cloudChatUnavailable(
   unavailable: ChatUnavailable,
   state: CloudChatState | undefined,
   machine?: string,
+  resuming = false,
 ): ChatUnavailable {
   const named = machine ?? ("machine" in unavailable ? unavailable.machine : undefined);
   if (state === "deleted") return { reason: "machineDeleted", ...(named ? { machine: named } : {}) };
-  if (state === "paused") return { reason: "paused", ...(named ? { machine: named } : {}) };
+  // A resume the person asked for keeps its card, spinner and all, from the click until the chat opens:
+  // the machine reading live before its chat attaches no longer swaps the card for a blank page or
+  // "Reconnecting…" for a moment (cmux#55066: "a resume this machine weird thing").
+  // Only while the chat itself is just not reached yet: a definitive answer (deleted, not found) wins.
+  const stillReaching = unavailable.reason === "offline" || unavailable.reason === "connecting";
+  if (state === "paused" || (resuming && state === "live" && stillReaching))
+    return { reason: "paused", ...(named ? { machine: named } : {}) };
   return unavailable;
 }
 
@@ -51,4 +58,24 @@ export function cloudChatRecoveryActive(
   freshView = false,
 ): boolean {
   return unavailable || (!freshView && !!session && rowCount === 0 && !connected);
+}
+
+function sameAccount(a: unknown, b: readonly (string | null)[]): boolean {
+  if (!Array.isArray(a) || a.length !== b.length) return false;
+  for (let i = 0; i < b.length; i += 1) {
+    const av = a[i];
+    const bv = b[i];
+    if (av === bv) continue;
+    if (
+      bv === null &&
+      (av === undefined ||
+        typeof av === "function" ||
+        typeof av === "symbol" ||
+        (typeof av === "number" && !Number.isFinite(av)))
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
 }

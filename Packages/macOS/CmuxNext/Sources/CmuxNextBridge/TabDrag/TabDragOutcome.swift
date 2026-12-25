@@ -65,6 +65,9 @@ public nonisolated struct TabDragContext: Hashable, Sendable {
     /// 2026-10-09): they never become a new workspace or a new window. The
     /// other tabs of Home drag out like any (`TabPromotion`).
     public var sourceStaysPut = false
+    /// The source workspace is a window's Dock (Austin 2026-12-16): its last tab leaving never takes the workspace
+    /// with it nor closes it; the Dock stays, on its empty Dock page, and ⌥⌘B keeps toggling it.
+    public var sourceWorkspaceStays = false
 
     public init(sourcePaneID: String, sourcePaneTabCount: Int, sourceWorkspaceID: String,
                 sourceWorkspaceTabCount: Int, draggedTabCount: Int, sourceWindowWorkspaceCount: Int = 1,
@@ -100,7 +103,7 @@ public nonisolated struct TabDragContext: Hashable, Sendable {
     /// The drag carries every tab of its workspace (the last tab of the last
     /// pane): the workspace moves with it, or closes once they land in
     /// another workspace (coordinator decision 2026-09-30).
-    public var emptiesSourceWorkspace: Bool { draggedTabCount >= sourceWorkspaceTabCount }
+    public var emptiesSourceWorkspace: Bool { !sourceWorkspaceStays && draggedTabCount >= sourceWorkspaceTabCount }
 }
 
 /// Pure outcome resolution from drop-target proposals. The session asks
@@ -168,5 +171,26 @@ public nonisolated enum TabDragResolver {
         case .workspace(let id):
             return .workspace(id: id)
         }
+    }
+}
+
+extension TabDragOutcome {
+    /// The tab move a merge drop on `kind` makes for the workspace's first
+    /// tab; nil for targets a workspace never takes.
+    package static func workspaceMerge(_ kind: TabDropKind) -> TabDragOutcome? {
+        switch kind {
+        case .strip(let stripID, let index, _): .strip(stripID: stripID, index: index, groupID: nil)
+        case .newSplit(let pane, let edge): .newSplit(paneID: pane, edge: edge)
+        case .newColumn(let screen, let after?): .newColumn(screenID: screen, afterColumnID: after)
+        case .newDock(let screen, let edge): .newDock(screenID: screen, edge: edge)
+        case .newColumn(_, nil), .newWorkspace, .workspace: nil
+        }
+    }
+}
+
+extension TabDragContext {
+    /// Workspace drags never resolve tab outcomes; a neutral context.
+    package static func workspaces(count: Int) -> TabDragContext {
+        TabDragContext(sourcePaneID: "", sourcePaneTabCount: 0, sourceWorkspaceID: "", sourceWorkspaceTabCount: 0, draggedTabCount: count)
     }
 }

@@ -6,6 +6,7 @@
     ],
     "module": "ES2022",
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,

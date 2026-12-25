@@ -15,7 +15,12 @@
 //! run = ["bun install"]              # in order, bash -l, in the checkout; reruns only on change
 //! timeout_minutes = 30               # per command
 //! check = ["bun run typecheck"]      # reported, never a gate
+//! [idle]
+//! minutes = 5                        # 1 to 1439: paused this long after the last activity ([`idle`])
 //! ```
+//!
+//! A top-level `role = "lane"` (before the first table) gives an agent lane its 5-minute window
+//! without `[idle]`.
 //!
 //! The file is parsed on the machine, by the applier ([`applier`], Python's `tomllib`), never on
 //! the Mac: the applier also takes the checkout's own file, which the Mac never reads. Secret
@@ -34,17 +39,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::machine_bootstrap::{HOME_OF_USER, Plan, ROOT_HELPER, Step, USER, USER_HELPER};
 
+pub mod idle;
+
 pub const DIRECTORY: &str = "/home/cmux/.cmux/machine-config";
 /// The transient unit the applier runs in (`systemctl status cmux-machine-config`).
 pub const UNIT: &str = "cmux-machine-config";
 /// The largest file the applier takes.
 pub const MAX_BYTES: usize = 64 * 1024;
 
-const APPLIER: &str = include_str!("machine_config/applier.py");
+static APPLIER: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("machine_config/applier.py"));
 
 /// The applier (`~/.cmux/machine-config/apply`, run with `python3 -I`).
 pub fn applier() -> &'static str {
-    APPLIER.strip_suffix('\n').unwrap_or(APPLIER)
+    let applier = APPLIER.get();
+    applier.strip_suffix('\n').unwrap_or(applier)
 }
 
 pub fn status_path() -> String {

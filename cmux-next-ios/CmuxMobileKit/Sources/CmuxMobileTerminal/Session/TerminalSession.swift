@@ -9,13 +9,21 @@ public enum TerminalSessionEvent: Sendable, Equatable {
     case alternateScreen(Bool)
     /// The window title the program set (OSC 0/2), or the program name.
     case title(String)
-    /// The session ended.
+    /// The terminal's process exited (the Mac said so): the page's top toast says "Process
+    /// exited", the Mac's own status line. Nothing is written into the terminal: the phone shows
+    /// only what the Mac's terminal shows.
     case exited(code: Int32)
+    /// The Mac no longer has this terminal (its tab closed), or the stream ended with nothing to
+    /// ask the Mac about it by: said in the page's top toast, never into the terminal.
+    case closedOnMac
     /// The session's link to the Mac's terminal changed (see ``TerminalConnectionState``).
     case connection(TerminalConnectionState)
     /// Keys typed while the terminal was unreachable were dropped, not sent
     /// late (a command must never run long after it was typed).
     case inputNotSent(bytes: Int)
+    /// Keys the person typed reached the Mac's terminal (its `send` was
+    /// answered without an error). Never said for the terminal's own replies.
+    case inputSent(bytes: Int)
     /// The Mac's terminal has this grid from here on in the byte stream
     /// (`vt-state`, `resized`): the bytes after it are drawn for it, so the
     /// screen resizes its mirror (columns) and places it (rows) at exactly
@@ -27,8 +35,8 @@ public enum TerminalSessionEvent: Sendable, Equatable {
 }
 
 /// Whether the screen shows the Mac's terminal yet. Anything but `attached`
-/// draws the honest placeholder (a skeleton terminal, a spinner and a short
-/// label), never made-up output.
+/// draws the honest placeholder (the page as last seen, or the terminal's
+/// loading mark), never made-up output.
 public enum TerminalConnectionState: Sendable, Equatable {
     /// No terminal on the Mac yet: the link, the workspace tree or the first
     /// attach is still coming. `mac` names the Mac when it is known.
@@ -41,6 +49,10 @@ public enum TerminalConnectionState: Sendable, Equatable {
     case offline(mac: String?)
     /// Attachment failed; diagnostic output is not a successful connection.
     case failed(message: String)
+    /// Someone disconnected this view on purpose (another device, the Mac's person; or another
+    /// view took its place). The terminal runs on; only the person attaches again (Retry, or a
+    /// key). `line` is what the page's top toast says ("Taken over by Tim's iPad").
+    case disconnected(line: String)
     /// Attached: the screen mirrors the Mac's terminal.
     case attached
 
@@ -79,13 +91,15 @@ public enum TerminalConnectionState: Sendable, Equatable {
             return "\(mac) is offline"
         case .failed(let message):
             return message
+        case .disconnected(let line):
+            return line
         case .attached:
             return nil
         }
     }
 
-    /// The quiet line by the composer once an outage has lasted
-    /// `QuietStatusGate.threshold` (nil: attached). Plain words, never a
+    /// The quiet line in the page's top toast once an outage has lasted
+    /// `LinkNoticeGrace.delay` (nil: attached). Plain words, never a
     /// transport error ("daemon channel closed").
     public var quietLine: String? {
         func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
@@ -94,7 +108,22 @@ public enum TerminalConnectionState: Sendable, Equatable {
         case .reattaching(let mac): return "Reconnecting to \(named(mac))…"
         case .offline: return label
         case .failed: return "Can't reach this terminal"
+        case .disconnected(let line): return line
         case .attached: return nil
+        }
+    }
+
+    /// Whether a page with nothing of its terminal to show is loading it (the link is on its way,
+    /// or up with the rows still to draw): its loading mark moves. An offline Mac or a failed
+    /// attach is not a wait; the mark rests and the page's line says what happened.
+    public var marksLoading: Bool { isReaching || isAttached }
+
+    /// Whether the link is on its way (connecting or reconnecting), not given up or offline: the
+    /// quiet line's spinner shows only then.
+    public var isReaching: Bool {
+        switch self {
+        case .connecting, .reattaching: true
+        case .offline, .failed, .disconnected, .attached: false
         }
     }
 
@@ -103,7 +132,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     /// what is going on.
     public var keepsWarmFrame: Bool {
         switch self {
-        case .reattaching, .offline, .failed: true
+        case .reattaching, .offline, .failed, .disconnected: true
         case .connecting, .attached: false
         }
     }
@@ -113,6 +142,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     public var showsProgress: Bool {
         if case .offline = self { return false }
         if case .failed = self { return false }
+        if case .disconnected = self { return false }
         return true
     }
 
@@ -133,11 +163,33 @@ public enum TerminalConnectionState: Sendable, Equatable {
         // terminal never came (r13 review: a quick Send on a new tab was refused).
         case .connecting: return nil
         case .reattaching: return nil
+        // A send takes the view back (the session attaches again) and goes once it is attached.
+        case .disconnected: return nil
         }
     }
 
     /// Said once keys typed during an outage were dropped (``TerminalSessionEvent/inputNotSent(bytes:)``).
     public static let inputNotSentNotice = "Keys typed while your Mac was unreachable were not sent."
+
+    /// The composer notice once keys typed into this terminal reached the Mac
+    /// (``TerminalSessionEvent/inputSent(bytes:)``): "keys were not sent" goes,
+    /// since the terminal answers again, but not before it was on screen for
+    /// ``inputNotSentNoticeHold`` (`shownFor`: how long it has been). It outlives
+    /// the link's return on purpose (the lost keys are still news then). A
+    /// notice about the composer's own send stays for the composer to clear.
+    public static func noticeAfterInputSent(_ notice: String?, shownFor: TimeInterval) -> String? {
+        notice == inputNotSentNotice && shownFor >= inputNotSentNoticeHold ? nil : notice
+    }
+
+    /// How long "keys were not sent" stays whatever arrives (seconds). The next key that reached
+    /// the Mac used to take it down at once: someone still typing lost a key and could never read
+    /// that it happened (pair run L2, 2026-12-13: 1 of 50 keys dropped at a daemon restart, the
+    /// notice gone with the following key). A loss nobody can read is a silent one. It still goes
+    /// by itself after this when keys arrive (Aziz, 2026-12-12: it sat over a terminal that had
+    /// been working for 6 minutes), and at once when the person dismisses it.
+    public static let inputNotSentNoticeHold: TimeInterval = 8
+    /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
+    public static let composerSendNotSentNotice = "Your message was not sent."
 }
 
 /// One terminal on a Mac, as the phone sees it: bytes in, input out, resize and
@@ -160,6 +212,17 @@ public protocol TerminalSession: AnyObject {
     /// scroll or a tap. A session that holds keys through an outage drops these
     /// instead, and never reports them as ``TerminalSessionEvent/inputNotSent(bytes:)``.
     func sendReply(_ bytes: Data)
+    /// The composer's Send: `text` as one paste and Return, in one request to
+    /// where the terminal runs, which brackets the paste by its own live
+    /// DEC mode 2004 and writes Return right after it (a Mac daemon's
+    /// `send {text, paste:true, submit:true}`). The phone's mirror may have
+    /// lost mode 2004 in a replay, and its paste and its Return were two
+    /// writes 60 ms apart: a draft could stay unsent in the program's prompt.
+    /// Returns false when this session cannot (no Mac daemon, or one without
+    /// `send-expect-agent-v1`): the screen then pastes through its mirror.
+    /// `notSent` is called once, on the main actor, if the text is dropped,
+    /// refused or answered with an error: the screen then gives it back.
+    func sendPasteAndSubmit(_ text: String, notSent: @escaping @MainActor () -> Void) -> Bool
     /// The screen's grid in cells: what a TUI should draw (rows between the
     /// toolbar and the composer with the keyboard down).
     func resize(columns: Int, rows: Int)
@@ -183,11 +246,6 @@ public protocol TerminalSession: AnyObject {
     /// Mac releases its size when told false and claims it again on true).
     /// Driven by ``TerminalSizeClaimer``. Sessions without a Mac ignore it.
     func setClaimsSize(_ claims: Bool)
-    /// The app is leaving for the background or coming back with its claim
-    /// kept: a claimed size is reported again now, so the Mac's size lease
-    /// runs from this moment (its 45 s match the phone's background grace).
-    /// Sessions without a Mac ignore it.
-    func renewSizeClaim()
     /// The person tapped or typed in the terminal: on a Mac terminal this
     /// view becomes the active device for the Mac's sizing policy (sessions
     /// rate-limit it themselves). Sessions without a Mac ignore it.
@@ -208,16 +266,40 @@ public protocol TerminalSession: AnyObject {
     /// it asked (a mirror reset and a longer replay follow).
     @discardableResult
     func loadOlderHistory() -> Bool
+    /// The same, from a screen that holds `rows` rows of history above the terminal's screen:
+    /// the fetch brings rows older than those, however many the terminal wrote since the
+    /// screen attached (rows counted from the terminal's end alone brought fewer older rows
+    /// the longer it streamed, and none at 2,000 new rows).
+    @discardableResult
+    func loadOlderHistory(holding rows: Int) -> Bool
+    /// The same, for a reader whose gesture has the page `more` rows above the oldest row held
+    /// by the time a fetch asked now is in: the fetch brings at least that many.
+    @discardableResult
+    func loadOlderHistory(holding rows: Int, wanting more: Int) -> Bool
+    /// Rows of the terminal's history older than the oldest row the screen holds (0: it holds
+    /// the start of the history, or the session does not say). The oldest row held is the
+    /// start of the history only at 0: above it, rows are still to be fetched.
+    var historyRowsOmitted: Int { get }
+    /// Rows of history above the terminal's screen that the last attach asked its replay to hold
+    /// (nil: all of them, or the session does not say). With ``historyRowsOmitted`` above 0 the
+    /// replay held that many: a screen that holds fewer after it could not keep them.
+    var historyRowsAsked: Int? { get }
     /// Before the first attach: the screen will put a reader back on a row
     /// `rows` rows above the end (a tab back from the warm set,
     /// ``TerminalScrollPlace``), so a session that attaches with the latest
     /// screen first asks for at least that much history at once. Others ignore it.
     func requestHistoryRows(_ rows: Int)
+    /// When this session last took a key to send (``TerminalOutputBurst/now()``), so the
+    /// screen can show the key's echo without the burst hold. Nil: it does not say.
+    var lastKeyAt: TimeInterval? { get }
 }
 
 extension TerminalSession {
     /// Sessions that never hold keys send a reply as they send keys.
     public func sendReply(_ bytes: Data) { send(bytes) }
+
+    /// Sessions with no Mac daemon paste through the screen's mirror.
+    public func sendPasteAndSubmit(_ text: String, notSent: @escaping @MainActor () -> Void) -> Bool { false }
 
     /// Rows of the remote screen this session mirrors, when it mirrors one
     /// (a terminal on the Mac). The screen then maps the remote primary
@@ -233,8 +315,6 @@ extension TerminalSession {
 
     public func setClaimsSize(_ claims: Bool) {}
 
-    public func renewSizeClaim() {}
-
     public func noteInteraction() {}
 
     public var clearsHistory: Bool { false }
@@ -244,18 +324,52 @@ extension TerminalSession {
     @discardableResult
     public func loadOlderHistory() -> Bool { false }
 
+    @discardableResult
+    public func loadOlderHistory(holding rows: Int) -> Bool { loadOlderHistory() }
+
+    @discardableResult
+    public func loadOlderHistory(holding rows: Int, wanting more: Int) -> Bool { loadOlderHistory(holding: rows) }
+
+    public var historyRowsOmitted: Int { 0 }
+
+    public var historyRowsAsked: Int? { nil }
+
     public func requestHistoryRows(_ rows: Int) {}
 
     public var hostGridOwnerName: String? { nil }
+
+    public var lastKeyAt: TimeInterval? { nil }
 }
 
 /// Follows DEC private modes 47, 1047 and 1049 in a byte stream, across chunk
 /// boundaries. Sessions that only see bytes use it to derive `alternateScreen`.
+/// It also follows the input modes (``inputModeNumbers``), so a terminal that was
+/// reset can be put back in the modes the stream set (``restoringBytes``).
 public struct AlternateScreenDetector: Sendable {
+    /// The DEC private modes that change what the terminal's keys, pastes and touches
+    /// send: cursor keys (1), mouse tracking (1000, 1002, 1003), focus events (1004),
+    /// mouse encodings (1005, 1006, 1015) and bracketed paste (2004).
+    public static let inputModeNumbers: Set<Int> = [1, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 2004]
+
     public private(set) var isActive = false
+    /// The ``inputModeNumbers`` the stream set and has not reset since.
+    public private(set) var inputModes: Set<Int> = []
     private var pending: [UInt8] = []
 
     public init() {}
+
+    /// A stream that is already on the alternate screen (`active`) when it starts.
+    public init(active: Bool) {
+        isActive = active
+    }
+
+    /// The bytes that put a reset terminal back in the modes the stream set: the
+    /// alternate screen, then the input modes. Empty when it set none.
+    public var restoringBytes: Data {
+        var out = isActive ? "\u{1B}[?1049h" : ""
+        for mode in inputModes.sorted() { out += "\u{1B}[?\(mode)h" }
+        return Data(out.utf8)
+    }
 
     /// Scans `bytes`; returns the new state when it changed in this chunk.
     public mutating func scan(_ bytes: Data) -> Bool? {
@@ -290,6 +404,9 @@ public struct AlternateScreenDetector: Sendable {
                     if byte == 0x68 || byte == 0x6C {
                         if params.contains(where: { $0 == 47 || $0 == 1047 || $0 == 1049 }) {
                             isActive = byte == 0x68
+                        }
+                        for mode in params where Self.inputModeNumbers.contains(mode) {
+                            if byte == 0x68 { inputModes.insert(mode) } else { inputModes.remove(mode) }
                         }
                     }
                     complete = true

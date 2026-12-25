@@ -1,0 +1,215 @@
+{
+  "family": "team",
+  "ops": {
+    "team.agent_key.remove": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "destructive",
+      "digest": "0d7656a8307553c2"
+    },
+    "team.agent_key.set": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "71a6cece59d80e13"
+    },
+    "team.agent_key.status": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "f69f4574b2cc375d"
+    },
+    "team.ai_limit.get": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "8d8260ffaca728a2"
+    },
+    "team.ai_limit.member.set": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "money",
+      "digest": "eebbf609568369d5"
+    },
+    "team.ai_limit.set": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "money",
+      "digest": "ad5eb4cbd0aaeb25"
+    },
+    "team.audit.list": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "4f926d4f8e051e6e"
+    },
+    "team.device.compliance": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "7330d2c10092256c"
+    },
+    "team.device.enroll": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-own",
+      "digest": "77bbe3bc3d233873"
+    },
+    "team.device.policy": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "f6ddd37b5b7c2dc0"
+    },
+    "team.device.release": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-own",
+      "digest": "eea3f1f2da797031"
+    },
+    "team.device.report_status": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-own",
+      "digest": "907b56f7dd871ac0"
+    },
+    "team.directory": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "b28258d1f9315fee"
+    },
+    "team.enrollment_token.create": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "ad47e976989cca1b"
+    },
+    "team.enrollment_token.list": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "56536f910f62acfc"
+    },
+    "team.enrollment_token.revoke": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "destructive",
+      "digest": "490fc7e4fa6782f2"
+    },
+    "team.hosts.list": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "19ae0a33860843e5"
+    },
+    "team.integration.release_lock": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "6ef8ae4a1dec3984"
+    },
+    "team.members.list": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "3e342a543a9e69cc"
+    },
+    "team.members.remove": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "destructive",
+      "digest": "c1ef7ac842309098"
+    },
+    "team.models_policy.get": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "cec1cfafcf8f55ff"
+    },
+    "team.models_policy.set": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "dba9204d04fcc96a"
+    },
+    "team.policy.get": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "0fa2804e0d5c84e1"
+    },
+    "team.policy.history": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "aeed5ef46886426b"
+    },
+    "team.policy.rollback": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "26161c0ef6fef6ec"
+    },
+    "team.policy.update": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "9cfa9b897ecfa688"
+    },
+    "team.provider_key.remove": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "destructive",
+      "digest": "a694d66e47caa297"
+    },
+    "team.provider_key.set": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "c271c0d43f6eef18"
+    },
+    "team.provider_key.status": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "7ff11b0ec5fc6cd8"
+    },
+    "team.provider_key.test": {
+      "source": "cloud",
+      "owner": "cloud:TeamDO",
+      "class": "mutation",
+      "risk": "send-external",
+      "digest": "13c4f6e2cf1cf20a"
+    }
+  }
+}

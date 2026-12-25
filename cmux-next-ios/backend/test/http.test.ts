@@ -4,7 +4,7 @@ import { call, DEV_PROJECT, PROD_PROJECT, register, token } from "./helpers.ts"
 describe("HTTP API", () => {
   it("health is public", async () => {
     const r = await call("GET", "/v1/health", undefined)
-    expect(r).toMatchObject({ status: 200, json: { ok: true, version: "0.15.0", stackProjects: [DEV_PROJECT, PROD_PROJECT] } })
+    expect(r).toMatchObject({ status: 200, json: { ok: true, version: "0.21.0", capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: { enabled: true, sample_every: 1 }, stackProjects: [DEV_PROJECT, PROD_PROJECT] } })
     expect(r.json).toHaveProperty("colo")
   })
 
@@ -136,6 +136,14 @@ describe("dev and production Stack projects", () => {
     expect((await call("GET", "/v1/ice", await token("pat", { project: PROD_PROJECT, anonymous: true }))).status).toBe(401)
   })
 
+  it("accepts both names of Stack's API as the issuer, per project, and no other host", async () => {
+    const host = "https://api.hexclave.com"
+    expect((await call("GET", "/v1/ice", await token("pat", { host }))).status).toBe(200)
+    expect((await call("GET", "/v1/ice", await token("pat", { host, project: PROD_PROJECT }))).status).toBe(200)
+    expect((await call("GET", "/v1/ice", await token("pat", { host, project: PROD_PROJECT, audience: DEV_PROJECT }))).status).toBe(401)
+    expect((await call("GET", "/v1/ice", await token("pat", { host: "https://api.hexclave.com.evil.example" }))).status).toBe(401)
+  })
+
   it("membership comes from the caller's own project", async () => {
     const pat = await prod("pat")
     const mac = await register(pat, "mac", "team-p", "Pat's Mac")
@@ -167,7 +175,7 @@ describe("dev and production Stack projects", () => {
     expect((await call("GET", "/v1/teams/personal-alice/prefs", prodAlice)).json.color).toBe("#0000FF")
     // The device object keeps its PROTOCOL.md shape (the project is recorded, not returned).
     const r = await call("POST", "/v1/devices", prodAlice, { deviceId: prodMac, kind: "mac", name: "Prod Mac", teamId: "personal-alice" })
-    expect(Object.keys(r.json.device).sort()).toEqual(["createdAt", "deviceId", "kind", "lastSeenAt", "name", "ownerUserId", "teamId", "updatedAt", "wgPublicKey"])
+    expect(Object.keys(r.json.device).sort()).toEqual(["createdAt", "deviceId", "kind", "lastSeenAt", "modelKind", "name", "ownerUserId", "teamId", "updatedAt", "wgPublicKey"])
   })
 })
 

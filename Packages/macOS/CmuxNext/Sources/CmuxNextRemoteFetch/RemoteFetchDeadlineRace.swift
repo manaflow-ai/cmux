@@ -1,9 +1,9 @@
-import CmuxNextCompat
+import os
 import Foundation
 
 /// Resumes the caller once, with the fetch's result or the deadline's, and cancels the loser.
 nonisolated final class DeadlineRace: Sendable {
-    private struct State {
+    private struct State: Sendable {
         var continuation: CheckedContinuation<Result<RemoteFetchResponse, RemoteFetchFailure>, Never>?
         var result: Result<RemoteFetchResponse, RemoteFetchFailure>?
         var tasks: [Task<Void, Never>] = []
@@ -11,7 +11,7 @@ nonisolated final class DeadlineRace: Sendable {
 
     // carve-out: a cancel handler and two tasks race to resume one continuation; the lock keeps
     // that exactly-once and synchronous (an actor hop could not run inside onCancel).
-    private let state = Mutex(State())
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     func arm(_ continuation: CheckedContinuation<Result<RemoteFetchResponse, RemoteFetchFailure>, Never>) {
         let early = state.withLock { state -> Result<RemoteFetchResponse, RemoteFetchFailure>? in

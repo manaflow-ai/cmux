@@ -8,14 +8,13 @@ import Testing
 
 /// Lucas 2026-11-12 ("Plus button: same height and roundness as tabs. It looks like a pill now."; "it shouldnt have any
 /// colour/bakground on the group thing, only on hover"; "Sidebar row roundness must be exactly the same as tab
-/// roundness"): the tab bar's split `+ ⌄` is a tab's height with a tab's corner and curve, draws no fill at rest, and
+/// roundness"): the tab bar's split `+ ⌄` takes a tab's corner and curve (and the ⋮'s height, Lawrence 2026-11-20), draws no fill at rest, and
 /// the sidebar's rows round exactly as the tabs do.
 @MainActor struct TabSplitButtonLookTests {
-    @Test func theSplitControlIsATabsHeightAndCorner() {
-        // Lucas 2026-11-15: the tab's ratio on the +'s own short side, one shape at every density.
-        #expect(NewTabButtonView.splitCornerRadius == Metrics.buttonCornerRadius(proportionalTo: min(TitlebarBandButton.side, Metrics.tabHeight)))
-        #expect(NewTabButtonView.frameHeight(split: true, side: 22, tabHeight: 30) == 30, "the split + is a tab's height")
-        #expect(NewTabButtonView.frameHeight(split: false, side: 22, tabHeight: 30) == 22, "other looks keep the square")
+    @Test func theSplitControlIsTheMoreButtonsSizeWithATabsCorner() {
+        // Lawrence 2026-11-20: the + rounds as a tab and is the pane ⋮'s size, in every look.
+        #expect(NewTabButtonView.splitCornerRadius == min(Metrics.tabCornerRadius, Metrics.tabBarControlSide / 2))
+        #expect(NewTabButtonView.frameHeight == Metrics.tabHeight, "the + is a tab tall, as the ⋮")
     }
 
     @Test func sidebarRowsRoundExactlyAsTabsDo() {
@@ -52,5 +51,18 @@ import Testing
         #expect(!TabStripRevealController.joinsStripReveal(plusMode: .hover, isChooser: true, chooserOnHover: true))
         #expect(TabStripRevealController.joinsStripReveal(plusMode: .hover, isChooser: true, chooserOnHover: false))
         #expect(!TabStripRevealController.joinsStripReveal(plusMode: .always, isChooser: false, chooserOnHover: true))
+    }
+
+    @Test func compactSplitTrailingFillInsetTrimsFillAndCentersPlusGlyph() {
+        let bounds = CGRect(x: 0, y: 0, width: 28, height: 28)
+        let normal = PlusButtonLook.geometry(in: bounds, segment: .leading, hoverStyle: .plate,
+                                             showsChevron: false, roundsAsTabBarControl: true, scale: 2)
+        let trimmed = PlusButtonLook.geometry(in: bounds, segment: .leading, hoverStyle: .plate,
+                                              showsChevron: false, roundsAsTabBarControl: true,
+                                              trailingFillInset: 6, scale: 2)
+        #expect(normal.fill == bounds)
+        #expect(trimmed.fill == CGRect(x: 0, y: 0, width: 22, height: 28))
+        #expect(trimmed.glyphCenter.x == bounds.midX, "trimmed split fill keeps + dead-center with 0 pt shift")
+        #expect(trimmed.corners == [.layerMinXMinYCorner, .layerMinXMaxYCorner])
     }
 }

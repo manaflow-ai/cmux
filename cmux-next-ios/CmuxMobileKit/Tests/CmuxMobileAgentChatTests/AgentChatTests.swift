@@ -67,6 +67,29 @@ import Testing
         #expect(!MarkdownDocument(parsing: "It costs $5 and $6 today").needsWebRenderer)
     }
 
+    /// An acpmux notice's command line (Aziz's phone, 2026-12-14): `W=$PWD; F=...; S=$(mktemp -d)` drew from
+    /// `PWD;` to `delay_u` as italic math, and sent the whole card to the web renderer.
+    @Test func shellLinesAreNotMath() {
+        let notice = "it runs as bash -o pipefail -c 'set -uo pipefail; W=$PWD; F=cmux-tui/crates/cmux-wg/src/delay_window.rs; "
+            + "S=$(mktemp -d); cp bench-variants/before.rs bench-variants/v2.rs $S/ || exit 5; cmp -s $S/v2.rs $S/before.rs && exit 7"
+        #expect(!MarkdownDocument(parsing: notice).needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "export PATH=$HOME/bin:$PATH and $HOME/x$ too").needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "run `echo $a$b` then `x=$y$`").needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "a $x && y$ b").needsWebRenderer)
+    }
+
+    @Test func formulasStillAreMath() {
+        #expect(MarkdownDocument(parsing: "where $n$ is the count").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "so $a_1 + a_2$ holds").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "and $\\frac{a}{b}$ too").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the ratio $x/y$ stays").needsWebRenderer)
+        // A capital and a subscript, or two capitals, are a formula's (verifier 001, P5).
+        #expect(MarkdownDocument(parsing: "let $A_1$ be").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the series $X_t$ grows").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the segment $AB$ here").needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "cd $PWD$ now").needsWebRenderer)
+    }
+
     @Test func unclosedDisplayMathStaysSource() {
         let doc = MarkdownDocument(parsing: "$$\nT = \\frac{a")
         if case .code("tex", _, false) = doc.blocks.first?.kind {} else { Issue.record("expected tex source") }
@@ -177,7 +200,7 @@ import Testing
         #expect(turn.status == .completed)
         #expect(turn.changeSet?.files.count == 3)
         #expect(turn.rows.contains { if case .toolGroup = $0 { return true }; return false })
-        #expect(turn.answerMarkdown.contains("WireGuard"))
+        #expect(turn.answerMarkdown.contains("**Built-in** is the default on cellular"))
     }
 
     @Test func groupSummaryWording() {

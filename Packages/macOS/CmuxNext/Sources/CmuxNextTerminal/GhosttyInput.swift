@@ -103,6 +103,22 @@ nonisolated enum GhosttyInput {
         return scalar.value < 0x20
     }
 
+    /// The key's own command, handed back by an input method that committed on it. Korean 2-Set
+    /// commits the syllable, then asks for deleteBackward: or insertNewline: (iTerm2 issue 13030).
+    /// Japanese and Chinese input methods confirm on Return without handing it back.
+    static func isHandedBackAfterCommit(_ selector: Selector, by event: NSEvent) -> Bool {
+        let selectors: [Selector] = switch Int(event.keyCode) {
+        case kVK_Delete: [#selector(NSResponder.deleteBackward(_:))]
+        case kVK_Return, kVK_ANSI_KeypadEnter: [
+            #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertLineBreak(_:)),
+            #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+        ]
+        case kVK_Tab: [#selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:))]
+        default: []
+        }
+        return selectors.contains(selector)
+    }
+
     /// Arrow keys still move the cursor after an IME commits on them.
     /// Plain Left is excluded because Korean IMEs already leave the caret.
     static func shouldReplayAfterCommit(_ event: NSEvent) -> Bool {

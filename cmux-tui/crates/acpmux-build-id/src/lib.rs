@@ -4,11 +4,12 @@
 //! It lives in this leaf crate, not in acpmux, because the build script reruns
 //! on every new stamp and every commit, and Cargo recompiles every target of a
 //! package whose build script reruns. acpmux depends on this crate only with
-//! its default `build-id` feature (the acpmux package's own `acpmux` binary and
-//! its tests). The cmux-tui binary and the shipped standalone acpmux
-//! (acpmux-standalone) turn that feature off, depend on this crate themselves,
-//! and install the value at start (`acpmux::hub::install_build`), so a new
-//! stamp recompiles only this crate and those binaries.
+//! its opt-in `build-id` feature (off by default so `cargo test -p acpmux`
+//! stays cached across unrelated commits). The cmux-tui binary and the shipped
+//! standalone acpmux (`acpmux-standalone`) build `acpmux` without `build-id`,
+//! depend on this crate themselves, and install the value at start
+//! (`acpmux::hub::install_build`), so a new stamp recompiles only this crate
+//! and those binaries.
 
 #![forbid(unsafe_code)]
 
@@ -54,17 +55,5 @@ pub fn build() -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn the_stamp_is_the_version_and_the_build_id_in_one_string() {
-        let line = format!("{} ({})", env!("CARGO_PKG_VERSION"), super::build());
-        assert_eq!(super::STAMP, format!("acpmux {line}"));
-        assert_eq!(super::build(), env!("ACPMUX_BUILD"));
-    }
-
-    #[test]
-    fn the_commit_stamp_carries_the_commit_time() {
-        assert_eq!(super::COMMIT_STAMP, format!("acpmux-commit-time={};", super::commit_time()));
-        assert_eq!(super::commit_time().to_string(), env!("ACPMUX_COMMIT_TIME"));
-    }
-}
+#[path = "tests.rs"]
+mod tests;

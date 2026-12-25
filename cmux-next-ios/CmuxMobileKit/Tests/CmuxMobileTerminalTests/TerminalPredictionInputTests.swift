@@ -1,5 +1,6 @@
 #if os(iOS) && DEBUG
 import CmuxMobileArtifacts
+import CmuxMobileDesign
 import Foundation
 import Testing
 import UIKit
@@ -69,11 +70,15 @@ import UIKit
         let session: EchoSession
         let window: UIWindow
         let prediction: TerminalSurfacePrediction
+        /// The person's Settings → Terminal → Predictive echo before the test set it.
+        let storedSetting: Bool?
 
         func close() {
             session.echoes = false
             window.isHidden = true
             window.rootViewController = nil
+            let key = CmuxMobilePreferences.Key.predictiveEcho
+            if let storedSetting { UserDefaults.standard.set(storedSetting, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
         }
     }
 
@@ -84,8 +89,12 @@ import UIKit
         }
     }
 
-    /// A prompt on screen. `setup` is output the remote sends before it.
-    static func makeScreen(setup: String = "") async throws -> Screen {
+    /// A prompt on screen. `setup` is output the remote sends before it. `predictiveEcho`: the
+    /// Settings switch the surface starts with (nil: never set, the default, which is off).
+    static func makeScreen(setup: String = "", predictiveEcho: Bool? = true) async throws -> Screen {
+        let key = CmuxMobilePreferences.Key.predictiveEcho
+        let storedSetting = UserDefaults.standard.object(forKey: key) as? Bool
+        if let predictiveEcho { UserDefaults.standard.set(predictiveEcho, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
         let session = EchoSession()
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "prediction")
         let screen = TerminalViewController(model: model)
@@ -97,7 +106,7 @@ import UIKit
         let prediction = try #require(screen.surface.prediction, "the surface has no prediction")
         session.write(Data((setup + "$ ").utf8))
         try await Task.sleep(for: .milliseconds(300)) // test: the prompt's frames land
-        return Screen(screen: screen, session: session, window: window, prediction: prediction)
+        return Screen(screen: screen, session: session, window: window, prediction: prediction, storedSetting: storedSetting)
     }
 
     /// Whether `key` is drawn as a speculative glyph.
@@ -114,6 +123,22 @@ import UIKit
             try await Task.sleep(for: .milliseconds(400)) // test: the echo and its frame land
         }
         Issue.record("prediction never engaged (status \(screen.prediction.engine.status(nowUs: TerminalSurfacePrediction.now())))")
+    }
+
+    /// Predictive echo is off by default (Aziz, 2026-12-04): with the switch never set, a key
+    /// typed over a slow link shows only when the Mac echoes it, never ahead of it.
+    @Test func nothingIsPredictedByDefault() async throws {
+        await TerminalScreenTestLock.acquire()
+        defer { TerminalScreenTestLock.release() }
+        let screen = try await Self.makeScreen(predictiveEcho: nil)
+        defer { screen.close() }
+        for key in "lsabcdefgh" {
+            screen.screen.surface.perform([.text(String(key))])
+            #expect(!Self.predicts(key, screen.prediction), "\(key) was drawn before its echo")
+            #expect(screen.prediction.drawnLayout == nil, "something was drawn ahead of the Mac")
+            try await Task.sleep(for: .milliseconds(400)) // test: the echo and its frame land
+        }
+        #expect(screen.session.received.count >= 10, "the keys did not go out")
     }
 
     @Test func ghosttysOwnWritesLeavePredictionAlone() async throws {

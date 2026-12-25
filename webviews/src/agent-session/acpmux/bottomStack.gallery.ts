@@ -77,10 +77,9 @@ const grouped = {
 };
 const native = { "acp.trust.get": { cwd: CWD, level: "unknown" }, "acp.trust.set": { cwd: CWD, level: "trusted" } };
 
-// Real rendered accessibility surfaces, not guessed card heights. Includes the transcript viewport:
-// a floated queue or a flex-shrunk ask must not paint into a sibling's frame.
+// A flex-shrunk ask must not paint into a sibling's frame.
 function geometry(ctx: PlayContext) {
-  const selectors = [".acpmux-trust-ask", ".acpmux-permission-panel", ".acpmux-composer-queue", ".acpmux-composer-box"];
+  const selectors = [".acpmux-trust-ask", ".acpmux-permission-panel", ".acpmux-composer-box"];
   const layers = selectors.flatMap((selector) =>
     [...ctx.document.querySelectorAll(selector)].map((node) => ({
       selector,
@@ -92,9 +91,6 @@ function geometry(ctx: PlayContext) {
     for (let j = i + 1; j < layers.length; j++) {
       const a = layers[i]!;
       const b = layers[j]!;
-      // Containers intentionally contain their cards and the composer contains its queue. Only
-      // peer layers can overlap in the user-visible stack, so ancestor pairs are not geometry
-      // failures.
       if (a.node.contains(b.node) || b.node.contains(a.node)) continue;
       const width = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
       const height = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
@@ -110,20 +106,11 @@ const checkTrust: Play = async (ctx) => {
   geometry(ctx);
 };
 const checkPrQueue: Play = async (ctx) => {
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-composer-queue"));
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-scroll .acpmux-transcript-queue .acpmux-queued"));
   geometry(ctx);
-  await ctx.click({ selector: ".acpmux-queued" });
-  // Expanding a wrapped prompt animates the queue's height. Inspect the staged end state,
-  // after its ResizeObserver has reserved that height above the floating stack.
-  await ctx.waitFor(() =>
-    ctx
-      .find({ selector: ".acpmux-composer-queue" })
-      .getAnimations()
-      .every((animation) => animation.playState !== "running"),
-  );
-  geometry(ctx);
-  // A started chat has no folder/host strip (#20869, locationRow.ts): the queue is the composer's
-  // top strip, and no hidden slot for the strip may hold space above it.
+  if (ctx.document.querySelector(".acpmux-composer .acpmux-queued"))
+    throw new Error("The composer contains a pending prompt");
+  // A started chat has no folder/host strip (#20869, locationRow.ts).
   if (ctx.document.querySelector(".acpmux-composer-context, .acpmux-composer-strip-placeholder"))
     throw new Error("A started chat with a queue still draws the folder/host strip");
 };
@@ -151,11 +138,9 @@ const trustThenPermission: Play = async (ctx) => {
     )
   )
     throw new Error("Permission card is missing its unified request surface");
-  const individual = Boolean(ctx.document.querySelector(".acpmux-permission-ask"));
-  const allowOnce = "Allow once";
-  const allowAlways = individual ? "Always allow" : "Allow for this chat";
-  ctx.find({ role: "button", name: allowAlways });
-  ctx.find({ role: "button", name: allowOnce });
+  // Unified C2: the single card and the grouped panel answer with the same three words.
+  ctx.find({ role: "button", name: "Always Allow" });
+  ctx.find({ role: "button", name: "Allow" });
   geometry(ctx);
   // The granted trust is revoked from the chat menu's Revoke Granted Access (or Session Info's
   // Environment), never from the composer's mode menu
@@ -173,11 +158,9 @@ const trusted: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-trust-ask"));
   await ctx.click({ role: "button", name: "Trust folder" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-card"));
-  ctx.find({
-    role: "button",
-    name: ctx.document.querySelector(".acpmux-permission-ask") ? "Always allow" : "Allow for this chat",
-  });
-  if (ctx.document.querySelector(".acpmux-trust-ask")) throw new Error("Granted trust still renders in transcript");
+  ctx.find({ role: "button", name: "Always Allow" });
+  // It folds out on the fold's clock (App.tsx `trustFold`), then goes.
+  await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-trust-ask"));
   geometry(ctx);
 };
 // The chat's folder is a repository: the pane offers Trust repo first (one answer for every
@@ -190,9 +173,9 @@ const trustedRepo: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-trust-ask"));
   await ctx.click({ role: "button", name: "Trust repo" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-card"));
-  if (ctx.document.querySelector(".acpmux-trust-ask")) throw new Error("Granted trust still renders in transcript");
+  await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-trust-ask"));
 };
-// A short pane (Leo 2026-10-22: "the access to the composer got fucked"): the question, the
+// A short pane (Leo 2026-10-22: "the access to the composer got stuck"): the question, the
 // queue and a long draft over the composer still leave the card and the quiet row under it whole,
 // inside the pane, and clickable (test/agent-pane-bottom-stack.test.ts).
 const shortPane =
@@ -226,9 +209,38 @@ export default agentPaneEntry({
       play: checkPrQueue,
     },
     "trust-permission-queue": { snapshot: grouped, native, play: checkTrust },
+    "trust-declined-queue": {
+      snapshot: grouped,
+      native: { "acp.trust.get": { cwd: CWD, level: "untrusted" } },
+      play: checkTrust,
+    },
     "trust-individual-queue": { snapshot: individual, native, play: checkTrust },
     "trust-then-permission": { snapshot: grouped, native, play: trustThenPermission },
     "trust-then-individual": { snapshot: individual, native, play: trustThenPermission },
+    // The trust question's fold out once answered (App.tsx `trustFold`), the three looks over the
+    // permission card: `slide`, shipped, is trust-then-permission itself (the shared fold: its text
+    // fades over the exit lead, then the card slides down under the card below as its box closes);
+    // `wipe` holds the card still and cuts it from its top (bottomStack.css `data-trust-fold`);
+    // `fade` gives the text a whole quick step of exit lead before the box moves (exitLead.ts
+    // `quick`); `jump`, before, drops the card in one frame.
+    "trust-fold-wipe": {
+      snapshot: grouped,
+      native,
+      documentAttributes: { "trust-fold": "wipe" },
+      play: trustThenPermission,
+    },
+    "trust-fold-fade": {
+      snapshot: grouped,
+      native,
+      documentAttributes: { "exit-lead": "quick" },
+      play: trustThenPermission,
+    },
+    "trust-fold-jump": {
+      snapshot: grouped,
+      native,
+      documentAttributes: { "fold-look": "jump" },
+      play: trustThenPermission,
+    },
     "trusted-permission-queue": { snapshot: grouped, native, play: trusted },
     "trusted-individual-queue": { snapshot: individual, native, play: trusted },
     "trusted-individual-waiting": {

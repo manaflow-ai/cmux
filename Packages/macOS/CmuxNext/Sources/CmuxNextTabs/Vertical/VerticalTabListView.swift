@@ -57,15 +57,22 @@ public final class VerticalTabListView: NSView {
     var hoveredAudio: TabID?
     var press: VerticalTabPress?
     var drag: VerticalTabDrag?
+    /// Plays the trackpad tick when a vertical-tab drag snaps to a new drop position.
+    var performReorderHaptic: @MainActor (NSHapticFeedbackManager.FeedbackPattern) -> Void = {
+        $0.playForDragReorder()
+    }
     private var observation: Task<Void, Never>?
     private var tokenObservation: Task<Void, Never>?
     let hoverTimer = DemandTimer(owner: "VerticalTabList.hoverExpand")
     private(set) lazy var selectionEscape = VerticalTabSelectionEscape(list: self)
     private var trackingArea: NSTrackingArea?
+    private var shadowPathCache = TabShadowPathCache()
     var lastSelectedID: TabID?
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]
+    var accessibilityFramesDirty = false
     /// Set while a menu from the list is open (`trackMenu`): its end-of-tracking notice (``MenuTracking``).
     var menuEnd: MenuTracking?
+    let groupEditor = TabGroupEditorController()
 
     public init(model: TabStripModel) {
         self.model = model
@@ -100,11 +107,17 @@ public final class VerticalTabListView: NSView {
             observation = nil
             tokenObservation = nil
             selectionEscape.remove()
+            groupEditor.hide()
             endHoverExpansion()
             return
         }
         startObserving()
         relayout()
+    }
+
+    public override func viewDidHide() {
+        super.viewDidHide()
+        groupEditor.hide()
     }
 
     private func startObserving() {
@@ -139,6 +152,7 @@ public final class VerticalTabListView: NSView {
             lastSelectedID = model.selectedID
             if let id = model.selectedID { reveal(id) }
         }
+        groupEditor.sync(in: self)
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -156,12 +170,14 @@ public final class VerticalTabListView: NSView {
     public override func layout() {
         super.layout()
         if listLayout.width != bounds.width || listLayout.iconsOnly == showsTitles { relayout() }
+        updateExpandedShadowPath()
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize.width != frame.width
         super.setFrameSize(newSize)
         if changed { relayout() } else { clampScroll() }
+        updateExpandedShadowPath()
     }
 
     /// Builds the rows for the current model, width and collapse state, then redraws.
@@ -187,13 +203,15 @@ public final class VerticalTabListView: NSView {
     /// Scrolls the least that shows tab `id`'s row whole.
     func reveal(_ id: TabID) {
         guard let frame = listLayout.frame(of: id) else { return }
+        let before = scrollOffset
         if frame.minY < scrollOffset {
             scrollOffset = max(0, frame.minY - metrics.verticalPadding)
         } else if frame.maxY > scrollOffset + bounds.height {
             scrollOffset = frame.maxY + metrics.verticalPadding - bounds.height
         }
         clampScroll()
-        updateAccessibilityRows()
+        guard scrollOffset != before else { return }
+        accessibilityFramesDirty = true
         needsDisplay = true
     }
 
@@ -216,8 +234,8 @@ public final class VerticalTabListView: NSView {
 
     func pointerExited() {
         hoverTimer.cancel()
-        // A menu or drag from the list keeps it open; their end checks the pointer again.
-        guard press == nil, drag == nil else { return }
+        // A menu, editor bubble, or drag from the list keeps it open; their end checks the pointer again.
+        guard press == nil, drag == nil, !groupEditor.isVisible else { return }
         endHoverExpansion()
     }
 
@@ -247,6 +265,12 @@ public final class VerticalTabListView: NSView {
         layer.shadowOpacity = isHoverExpanded ? 0.25 : 0
         layer.shadowRadius = isHoverExpanded ? Metrics.space3 : 0
         layer.shadowOffset = .zero
+        updateExpandedShadowPath()
+    }
+
+    private func updateExpandedShadowPath() {
+        guard let layer else { return }
+        shadowPathCache.update(layer: layer, active: isHoverExpanded, cornerRadius: 0)
     }
 
     /// Ends the hover expansion once the pointer is no longer over the list (after a menu or drag).
@@ -260,7 +284,11 @@ public final class VerticalTabListView: NSView {
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
+        var kept = false
+        for area in trackingAreas {
+            if area === trackingArea { kept = true } else { removeTrackingArea(area) }
+        }
+        guard !kept else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)

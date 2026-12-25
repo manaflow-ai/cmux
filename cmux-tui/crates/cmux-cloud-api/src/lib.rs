@@ -2,7 +2,7 @@
 //! `server/cloud_api.rs`) and the cmux CLI (`cmux cloud api`, which sends its request to the
 //! daemon): a machine's SCP route, domains, publications, the person's hand-offs and acpmux
 //! routes, previews and a machine's files and exec. The macOS app sent these from Swift
-//! (`CloudAPIClient`, `CloudOwnerAPIClient`); the requests, their deadlines, the hand-off paging
+//! (`CloudDaemon`, `CloudOwnerAPIClient`); the requests, their deadlines, the hand-off paging
 //! and every refusal's reading live here. Sandboxed Runs are the daemon's own ([`sandbox`]): a
 //! Cloud chat on a machine made for the task, never classic Cloud's Run API.
 //!
@@ -17,7 +17,9 @@
 //! cmux-platform's `/v1/machines/{id}/chat-access` and `/v1/machines/{id}/chat-grants/{user}`
 //! (who may start app chats on a team machine, and Share with Me; [`chat`]); a `stack` call is
 //! refused before any request. `vm.scp_endpoint` is cmux-platform's
-//! `/v1/cloud/machines/{id}/ssh-endpoint` (a `stack` call is refused before any request).
+//! `/v1/cloud/machines/{id}/ssh-endpoint` and `machine.setup_desktop` its
+//! `/v1/cloud/machines/{id}/desktop` (a `stack` call of either is refused before any request).
+//! `vm.agent_key_create` is the cmux VM API's agent key mint (`POST /v1/agent-keys`, [`vm_agent_key`]).
 //!
 //! Classic cmux.com's `/api/vm` is gone from NEXT: the tunnel and firewall calls
 //! ([`NOT_ON_THIS_CLOUD`]) have no cmux-platform route yet, so each answers a 501
@@ -26,8 +28,44 @@
 //! `owner.acpmux_keyed_start` takes the person key as raw bytes beside the request (exactly
 //! `args.key_length` of them), so the key is never part of a JSON value here.
 //!
+//! `machine.chat_secrets` takes a chat's secrets the same way (exactly `args.body_length` bytes of
+//! cmux-platform's `/v1/machines/{id}/chat-secrets` body), so a value is never part of a JSON value
+//! here ([`chat_secrets`]); a `stack` call is refused before any request.
+//!
+//! `machine.fork` is cmux-platform's `POST /v1/machines/{id}/fork`: a running copy of a Cloud
+//! machine, memory and disk, that a new session or sub-agent is placed on ([`machine_fork`]).
+//!
+//! `machine.chief_resize` moves a Chief's own machine up the Chief ladder over cmux-platform's
+//! `cloud.machine.resize` ([`chief_resize`]).
+//!
+//! `owner.fork_run` is cmux-platform's fork runs (`args.verb`: `start`, `get` or `select`;
+//! [`fork_runs`]): one machine captured once, one copy-on-write child per harness, one kept.
+//!
+//! [`auto_sessions`] is not a call of [`perform`]: it is Auto mode's store as the owner, a typed
+//! client (`cmux_auto_session::AutoCloud`) the acpmux daemon holds while a chat has Auto on.
+//!
+//! `owner.op` is the feed's own `POST /v1/ops` or `/v1/read` (`args.route`) with `args.body` as
+//! sent, as the person's session or this Mac's install token: it answers `{status, reply}` for
+//! every status, and the app reads the reply (`FeedService`, `FeedInstallPrincipal`).
+//!
+//! `artifacts.read` is the Artifacts page's read of cmux-platform's `/v1/artifacts/{tree,history,file}`
+//! as the person's session: it answers `{status, content_type, commit, size, body_base64}` for
+//! every status ([`artifacts`]); a `stack` call is refused before any request.
+//!
 //! `owner.turn_checkpoint`, `owner.turn_rewind` and `owner.turns` are a Cloud chat's "back to
 //! before this turn": whole-machine turn checkpoints on cmux-platform (`turns.rs`).
+//!
+//! `owner.slack` and `owner.slack_awake` are Settings' Slack page: the connection, its install
+//! link, a bot of the person's own and a Chief's Slack awake time (`slack.rs`).
+//!
+//! `owner.account` is the Cloud control plane's four account routes (`args.method`, `args.path`:
+//! the plan's included models, the data tier's switch, the account's usage and a credit pack's
+//! payment page), on Cloud's mount of the API: it answers `{status, body}` for every status, and
+//! the app reads a refusal ([`account`]).
+//!
+//! `owner.flags` is cmux-next's feature flags: the evaluation, its exposures and product events,
+//! answered as `{status, body}`. It is the one call that runs signed out (an empty credential
+//! sends no `Authorization`; [`flags`]).
 //!
 //! An answer is `Ok(body)` or a [`Failure`]; [`answer_line`] writes `{"ok": true, "body": B}` or
 //! `{"ok": false, "error": E}`, where `E.kind` is `timed_out` (with `path`), `transport`
@@ -35,11 +73,11 @@
 //! `plan_required` (`message`, `upgrade_url`, `plan`) or `decoding` (`message`): the app's
 //! `CloudAPIError` cases one for one.
 //!
-//! Auth: `stack` is classic cmux.com's (only [`classic_runs`]' drain of a Run made before the
-//! daemon ran Runs sends it): the Stack access token as the
-//! bearer, the refresh token in `X-Stack-Refresh-Token`, the team in `X-Cmux-Team-Id`. `owner` is
-//! the cmux API Worker's person routes: `Authorization` and `x-cmux-team` only (the Worker's
-//! invocation log records every other header and the URL, so nothing else may carry a key).
+//! Auth: `stack` is classic cmux.com's, which no call sends to any more (a call under it is
+//! refused before any request): the Stack access token as the bearer, the refresh token in `X-Stack-Refresh-Token`, the team in `X-Cmux-Team-Id`. `owner` is
+//! the cmux API Worker's person routes: `Authorization` and `x-cmux-team` only, plus `owner.op`'s
+//! `x-cmux-client-version` (the app's version, no secret; the Worker's invocation log records
+//! every other header and the URL, so nothing else may carry a key).
 //! `worker` is the platform's machine routes through the generated client, `previews.*` and the
 //! publication calls (`vm.domains`, `vm.publications`, `vm.provision_api`,
 //! `vm.publication_api_keys`, `vm.revoke_publication_api_key`) among them. No redirect is followed
@@ -47,17 +85,33 @@
 
 #![cfg(unix)]
 
+mod account;
+mod artifacts;
+pub mod background;
 mod chat;
-pub mod classic_runs;
+mod chat_secrets;
+pub mod chief_machine;
+pub mod chief_resize;
+pub mod chief_turn;
+mod flags;
+mod fork_runs;
 mod http;
 mod machine;
+pub mod machine_destroy;
+pub mod machine_fork;
 pub mod machine_io;
+pub mod machine_resume;
+pub mod me_flags;
+#[cfg(test)]
+mod me_flags_tests;
 mod network;
 mod owner;
 mod previews;
 pub mod sandbox;
 pub mod session;
+mod slack;
 mod turns;
+mod vm_agent_key;
 
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
@@ -70,6 +124,95 @@ pub use http::{Auth, Failure};
 /// a huge body costs at most this much memory.
 pub const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 use session::redact;
+
+pub const CLOUD_BACKEND_REQUEST_HEADER: &str = "X-Cmux-Cloud-Backend";
+pub const CLOUD_BACKEND_RESOLVED_HEADER: &str = "X-Cmux-Resolved-Cloud-Backend";
+pub const CLOUD_COHORT_REASON_HEADER: &str = "X-Cmux-Cloud-Cohort-Reason";
+
+/// Parses `"v1"` or `"v3"` (case-insensitive); empty or unrecognized values fail closed to `None`.
+pub fn parse_cloud_backend(raw: Option<&str>) -> Option<&'static str> {
+    let trimmed = raw?.trim();
+    if trimmed.eq_ignore_ascii_case("v1") {
+        Some("v1")
+    } else if trimmed.eq_ignore_ascii_case("v3") {
+        Some("v3")
+    } else {
+        None
+    }
+}
+
+/// Whether `api` targets a production cmux origin (including trailing-dot FQDNs) or fails to parse.
+pub fn is_production_api_origin(raw: &str) -> bool {
+    let Some(raw_host) = reqwest::Url::parse(raw.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    else {
+        return true;
+    };
+    let host = raw_host.trim_end_matches('.');
+    host.is_empty()
+        || host == "cmux.com"
+        || host.ends_with(".cmux.com")
+        || matches!(
+            host,
+            "cloud-api.cmux.dev"
+                | "api.cmux.dev"
+                | "vm.cmux.dev"
+                | "platform.cmux.dev"
+                | "cmux-platform-production.debussy.workers.dev"
+        )
+}
+
+pub fn is_cloud_vm_call(call: &str) -> bool {
+    call.starts_with("machine.") || call.starts_with("vm.")
+}
+
+pub fn allows_debug_cloud_backend_override() -> bool {
+    cfg!(debug_assertions) || matches!(cmux_build_space::process(), Ok(Some(_)))
+}
+
+pub fn effective_cloud_backend_with_gate(
+    raw: Option<&str>,
+    api: &str,
+    call: &str,
+    allow_debug_override: bool,
+) -> Option<&'static str> {
+    (allow_debug_override && is_cloud_vm_call(call) && !is_production_api_origin(api))
+        .then(|| parse_cloud_backend(raw))
+        .flatten()
+}
+
+pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Option<&'static str> {
+    effective_cloud_backend_with_gate(raw, api, call, allows_debug_cloud_backend_override())
+}
+
+pub(crate) fn diagnostics_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    status_code: u16,
+) -> Option<CloudBackendDiagnostics> {
+    let resolved = parse_cloud_backend(
+        headers.get("x-cmux-resolved-cloud-backend").and_then(|v| v.to_str().ok()),
+    )?;
+    let cohort_reason = headers
+        .get("x-cmux-cloud-cohort-reason")
+        .and_then(|v| v.to_str().ok())
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty());
+    Some(CloudBackendDiagnostics {
+        resolved_backend: resolved.to_owned(),
+        cohort_reason,
+        status_code,
+    })
+}
+
+/// Server-reported Cloud backend resolution captured from response headers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CloudBackendDiagnostics {
+    pub resolved_backend: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohort_reason: Option<String>,
+    pub status_code: u16,
+}
 
 /// One call as the app sends it.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -88,6 +231,9 @@ pub struct Request {
     /// The build points at a loopback backend: a refused connection is `no_backend`.
     #[serde(default)]
     pub local_only: bool,
+    /// Debug-only Cloud VM backend cohort override (`"v1"` or `"v3"`). Unrecognized values fail closed.
+    #[serde(default)]
+    pub cloud_backend: Option<String>,
     #[serde(default)]
     pub args: Map<String, Value>,
 }
@@ -98,36 +244,74 @@ pub fn parse(input: &[u8]) -> Result<(Request, Zeroizing<Vec<u8>>), String> {
     let (head, tail) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
     let mut head: Map<String, Value> = serde_json::from_slice(head)
         .map_err(|_| "the request is not a cloud api request".to_owned())?;
-    // The app's classic Cloud session, when it has one (`classic`), or the word that it could not
-    // read it (`classic_unread`): [`classic_runs::attach`] decides which call takes it.
-    let classic = head.remove("classic");
-    let unread = head.remove("classic_unread").as_ref().and_then(Value::as_bool).unwrap_or(false);
+    // An app built before classic Cloud's Runs were deleted still sends its classic session
+    // (`classic`, `classic_unread`) beside a Runs call; no call reads it, so it is dropped here.
+    head.remove("classic");
+    head.remove("classic_unread");
     let mut request: Request = serde_json::from_value(Value::Object(head))
         .map_err(|_| "the request is not a cloud api request".to_owned())?;
     request.credential = request.credential.trim().to_owned();
     request.api = request.api.trim().to_owned();
-    classic_runs::attach(&mut request, classic.as_ref(), unread);
     Ok((request, Zeroizing::new(tail.to_vec())))
 }
 
 /// Runs one call.
 pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Value, Failure> {
-    // The GitHub App status sends Authorization alone: its team is in the query.
-    let http = if request.call == "owner.github_app" {
-        Http::new(&Request { team: None, ..request.clone() })?
-    } else {
-        Http::new(request)?
+    perform_with_diagnostics(request, tail).await.0
+}
+
+/// Runs one call and returns any valid `X-Cmux-Resolved-Cloud-Backend` diagnostic reported by the server.
+pub async fn perform_with_diagnostics(
+    request: &Request,
+    tail: Zeroizing<Vec<u8>>,
+) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
+    // The GitHub App status, repository list and clone token send Authorization alone: their team
+    // is in the query or the body. The feature flags send no team: the app's flags are the
+    // install's and the person's, never a team's. Connect GitHub names its team in the team header, as every op
+    // does: `team` when given, else the request's.
+    let http = match request.call.as_str() {
+        "owner.github_app" | "owner.github_repos" | "owner.github_clone_token" | "owner.flags" => {
+            Http::new(&Request { team: None, ..request.clone() })
+        }
+        "owner.github_connect" if request.args.contains_key("team") => {
+            let team = match text(&request.args, "team").and_then(owner::team_id) {
+                Ok(team) => team,
+                Err(err) => return (Err(err), None),
+            };
+            Http::new(&Request { team: Some(team.to_owned()), ..request.clone() })
+        }
+        _ => Http::new(request),
+    };
+    let http = match http {
+        Ok(http) => http,
+        Err(err) => return (Err(err), None),
     };
     let args = &request.args;
-    match request.call.as_str() {
-        "machine.io" if request.auth == Auth::Stack => Err(not_on_this_cloud("machine.io")),
-        "machine.io" => machine::worker(request).await,
+    if request.call == "machine.io" {
+        if request.auth == Auth::Stack {
+            return (Err(not_on_this_cloud("machine.io")), None);
+        }
+        return machine::worker_with_diagnostics(request).await;
+    }
+    let result = match request.call.as_str() {
+        "machine.chief_start" => chief_machine::perform(request, &http, &tail).await,
+        "machine.chief_resize" => chief_resize::perform(request, &http).await,
+        "machine.fork" if request.auth == Auth::Stack => Err(not_on_this_cloud("machine.fork")),
+        "machine.fork" => machine_fork::fork_machine(request, args).await,
         call if chat::CALLS.contains(&call) && request.auth == Auth::Stack => {
             Err(not_on_this_cloud(call))
         }
         call if chat::CALLS.contains(&call) => chat::run(request, call, args).await,
+        chat_secrets::CALL if request.auth == Auth::Stack => {
+            Err(not_on_this_cloud(chat_secrets::CALL))
+        }
+        chat_secrets::CALL => chat_secrets::run(request, args, tail).await,
+        "artifacts.read" if request.auth == Auth::Stack => Err(not_on_this_cloud("artifacts.read")),
+        "artifacts.read" => artifacts::read(&http, args).await,
         "vm.networks" => network::networks(&http, request.auth).await,
         "vm.scp_endpoint" => machine::scp_endpoint(&http, args).await,
+        "vm.agent_key_create" => vm_agent_key::create(&http, args).await,
+        "machine.setup_desktop" => machine::setup_desktop(&http, args).await,
         call if previews::PUBLICATION_CALLS.contains(&call) => {
             previews::publications(request, call, args).await
         }
@@ -137,13 +321,18 @@ pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Valu
             "{call} is the cmux daemon's own sandboxed Run; send it to the daemon"
         ))),
         "owner.acpmux_keyed_start" => owner::keyed_start(&http, args, tail).await,
+        "owner.slack" => slack::slack(&http, args).await,
+        "owner.slack_awake" => slack::slack_awake(&http, args).await,
+        "owner.account" => account::run(&http, args).await,
+        "owner.flags" => flags::run(&http, args).await,
         "owner.turn_checkpoint" | "owner.turn_rewind" | "owner.turns" => {
             turns::run(&http, request.call.as_str(), args).await
         }
         call if call.starts_with("owner.") => owner::run(&http, call, args).await,
         call if call.starts_with("previews.") => previews::run(request, call, args).await,
         other => Err(Failure::Transport(format!("no cloud api call {other:?}"))),
-    }
+    };
+    (result, http.take_diagnostics())
 }
 
 /// The calls classic cmux.com's `/api/vm` served that cmux-platform does not yet: each answers
@@ -171,15 +360,28 @@ fn not_on_this_cloud(call: &str) -> Failure {
 
 /// The answer line.
 pub fn answer_line(result: &Result<Value, Failure>) -> String {
-    match result {
-        Ok(body) => json!({ "ok": true, "body": body }).to_string(),
-        Err(failure) => json!({ "ok": false, "error": failure.json() }).to_string(),
+    answer_line_with_diagnostics(result, None)
+}
+
+/// The answer line, optionally attaching server-reported Cloud backend diagnostics when present.
+pub fn answer_line_with_diagnostics(
+    result: &Result<Value, Failure>,
+    diagnostics: Option<&CloudBackendDiagnostics>,
+) -> String {
+    let mut line = match result {
+        Ok(body) => json!({ "ok": true, "body": body }),
+        Err(failure) => json!({ "ok": false, "error": failure.json() }),
+    };
+    if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut line) {
+        object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
     }
+    line.to_string()
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 39] = [
+pub const CALLS: [&str; 56] = [
     "vm.scp_endpoint",
+    "vm.agent_key_create",
     "vm.tunnel_enroll",
     "vm.tunnel_revoke",
     "vm.tunnel_attach",
@@ -209,6 +411,16 @@ pub const CALLS: [&str; 39] = [
     "owner.handoff_begin_turn",
     "owner.harness_login_copy",
     "owner.github_app",
+    "owner.github_repos",
+    "owner.github_connect",
+    "owner.op",
+    "owner.github_complete",
+    "owner.github_list",
+    "owner.github_clone_token",
+    "owner.slack",
+    "owner.slack_awake",
+    "owner.account",
+    "owner.flags",
     "owner.turn_checkpoint",
     "owner.turn_rewind",
     "owner.turns",
@@ -218,6 +430,12 @@ pub const CALLS: [&str; 39] = [
     "machine.io",
     "machine.chat_access",
     "machine.share_chat",
+    "machine.chat_secrets",
+    "machine.chief_start",
+    "machine.chief_resize",
+    "machine.setup_desktop",
+    "machine.fork",
+    "artifacts.read",
 ];
 
 /// A bound past every fixed deadline of a call (the longest, a staged machine read's, is about
@@ -235,9 +453,31 @@ pub fn longest(request: &Request) -> std::time::Duration {
             .saturating_add(ms("teardownMs", sandbox::DEFAULT_TEARDOWN_MS))
             .saturating_add(ms("callsMarginMs", sandbox::DEFAULT_CALLS_MARGIN_MS)),
         "machine.io" => ms("timeout_ms", 0).saturating_add(5_000),
+        // A machine's boot, its pairing and its host: each wait is bounded in chief_machine.
+        "machine.chief_start" => 1_500_000,
         _ => 0,
     };
     std::time::Duration::from_millis(call_ms.max(LONGEST_FIXED_MS))
+}
+
+/// Whether `token` is an install token (`FeedInstallPrincipal.install(ofToken:)`: a JWT whose
+/// payload has an `inst` claim), not a person's session. Owner auth carries either (the app's
+/// feed sends this Mac's install token); `team.device.policy` answers for the install principal
+/// only, and `owner.account` refuses one ([`account`]).
+pub fn is_install_token(token: &str) -> bool {
+    use base64::Engine as _;
+    let mut parts = token.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|claims| claims.get("inst").and_then(|inst| inst.as_str()).map(str::len))
+        .is_some_and(|len| len > 0)
 }
 
 /// A refusal never carries the caller's credentials back (a server or proxy that echoed one).
@@ -275,6 +515,9 @@ pub(crate) fn optional_text<'a>(args: &'a Map<String, Value>, name: &str) -> Opt
 pub(crate) fn optional_int(args: &Map<String, Value>, name: &str) -> Option<i64> {
     args.get(name).and_then(Value::as_i64)
 }
+
+#[cfg(test)]
+mod cloud_backend_tests;
 
 #[cfg(test)]
 mod tests;

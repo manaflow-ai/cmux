@@ -1,3 +1,4 @@
+import CmuxEgress
 public import Foundation
 
 /// Gets a remote suggest response. The App uses `URLSessionSuggestFetcher`;
@@ -13,15 +14,16 @@ public nonisolated protocol OmniboxSuggestFetching: Sendable {
 /// (search engine cookies, such as a Kagi login, apply), an ephemeral one
 /// for private profiles. Neither logs the request.
 public nonisolated struct URLSessionSuggestFetcher: OmniboxSuggestFetching {
-    private static let privateSession = URLSession(configuration: .ephemeral)
+    private static let privateSession = CmuxEgress.session(site: "CmuxNextBrowser.OmniboxRemoteFetch", configuration: .ephemeral)
 
     public init() {}
 
-    public func fetch(_ url: URL, ephemeral: Bool) async throws -> Data {
+    @concurrent public func fetch(_ url: URL, ephemeral: Bool) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue("application/json, application/x-suggestions+json", forHTTPHeaderField: "Accept")
         request.cachePolicy = ephemeral ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
-        let session = ephemeral ? Self.privateSession : URLSession.shared
+        CmuxEgress.allowNamed(url)   // the suggest endpoint of the person's chosen search engine
+        let session = ephemeral ? Self.privateSession : CmuxEgress.shared(site: "CmuxNextBrowser.OmniboxRemoteFetch")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
@@ -58,7 +60,7 @@ extension OmniboxSuggestionEngine {
     /// Phase B for `text`: after `remote.debounce` without cancellation, one
     /// request to the engine's suggest endpoint, cancelled after
     /// `remote.timeout` or with the query; nil when anything fails.
-    static func remoteRows(_ text: String, engine: BrowserSearchEngine, remote: OmniboxRemoteConfiguration,
+    @concurrent nonisolated static func remoteRows(_ text: String, engine: BrowserSearchEngine, remote: OmniboxRemoteConfiguration,
                            answer: String? = nil) async -> [BrowserSuggestion]? {
         guard let fetcher = remote.fetcher, let url = engine.suggestURL(for: text) else { return nil }
         let clock = remote.clock, timeout = remote.timeout, ephemeral = remote.isPrivate

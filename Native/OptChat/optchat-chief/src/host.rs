@@ -15,7 +15,7 @@ use crate::acpmux::{Acpmux, AgentEvent, AgentPort, Family, Preset};
 use crate::brain::{Brain, Engine, Input, Settings, parent_tag};
 use crate::cli::{Flags, env};
 use crate::compactor::{
-    AcpmuxCompactor, CODEX_CACHE_KEY_ENV, CompactRoute, Slots, codex_cache_key, compact_route,
+    AcpmuxCompactor, CompactRoute, Slots, codex_cache_key, codex_preset_env, compact_route,
     compactor_presets, compactor_spec, probe_models,
 };
 use crate::daemon::{self, LinkConfig};
@@ -46,12 +46,19 @@ const NATIVE_MODEL: &str = "claude-opus-5-5";
 /// Longest one bash command of the native engine may run.
 const BASH_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The commit this binary was built from (`OPTCHAT_BUILD_COMMIT` at build
-/// time), so host.log shows which code a dogfood run is.
-const BUILD: &str = match option_env!("OPTCHAT_BUILD_COMMIT") {
-    Some(commit) => commit,
-    None => "unknown",
-};
+static INSTALLED_BUILD: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Records the commit this binary was built from (`OPTCHAT_BUILD_COMMIT`), read
+/// by the `optchat-chief` binary and installed at start so a new per-commit
+/// stamp recompiles only the thin binary and not `liboptchat_chief`.
+pub fn install_build_commit(commit: Option<&'static str>) {
+    let _ = INSTALLED_BUILD.set(commit.unwrap_or("unknown"));
+}
+
+/// The commit this binary was built from (`OPTCHAT_BUILD_COMMIT`), or `"unknown"`.
+pub fn build_commit() -> &'static str {
+    INSTALLED_BUILD.get().copied().unwrap_or("unknown")
+}
 
 /// The turn harness and the compactor harness: `OPTCHAT_CHIEF_HARNESS`, else
 /// `MUX_HARNESS`, else `DEFAULT_HARNESS`; the compactor's
@@ -67,11 +74,13 @@ pub fn harness_choice(
     (turn, compactor)
 }
 
-/// The compactor's harness when none is set (Lawrence 2026-10-09: "just
+/// The compactor's Claude route when none is set (Lawrence 2026-10-09: "just
 /// always use haiku for default compactor"): the turns' own when it is a
 /// Claude harness (claude-sr stays claude-sr), else `claude`, the Claude
-/// route acpmux has (the configured CodeRouter route, else the user's own
-/// login).
+/// route acpmux has (the user's own login). Memory compaction itself follows
+/// the turns' harness (compactor_follow.rs, Lucas 2026-12-08); this route
+/// describes images, judges reactions, and compacts when the turns run on a
+/// harness compaction cannot follow.
 pub fn default_compactor_harness(turn: &str, family: Family, claude: &str) -> String {
     if family == Family::Claude {
         turn.to_owned()
@@ -107,11 +116,39 @@ pub fn compactor_harness_for(
     default_compactor_harness(turn, family, default_harness(answer))
 }
 
+/// The subagents' harness at host start, from acpmux's start-up `answer`:
+/// the set one (`OPTCHAT_SUBAGENT_HARNESS`), else engine.json's `harness`
+/// when acpmux admits it as a Claude harness, else the host's `turn`. As the
+/// compactor (``compactor_harness_for``): engine.json is the person's choice
+/// of Claude, so a Chief whose turns run on `claude-sr2-pipe` never sends its
+/// subagents to a `claude` route the Mac refuses (reported 2026-12-08: every
+/// spawn said "Chief answers through Claude Code, which is not on this Mac
+/// yet" while every turn answered on Claude Code).
+pub fn subagent_harness_for(
+    answer: &serde_json::Value,
+    set: Option<&str>,
+    turn: &str,
+    engine: &crate::engine::EngineChoice,
+) -> String {
+    if let Some(set) = set {
+        return set.to_owned();
+    }
+    engine
+        .harness
+        .as_deref()
+        .filter(|h| {
+            let plan = crate::harness_gate::plan(answer, h);
+            plan.admitted.is_ok() && plan.family == Family::Claude
+        })
+        .unwrap_or(turn)
+        .to_owned()
+}
+
 /// `ACPMUX_PROBE_HARNESSES` of the acpmux daemon this host starts: the
 /// harnesses the Chief can use, so its model probes never start another
 /// harness's agent (a Claude-only Chief never starts codex-acp). The set
 /// turn, compactor and subagent harnesses and engine.json's, and always the
-/// Claude routes (`DEFAULT_HARNESS`, `CODEROUTER_HARNESS`, `SR2_HARNESS`): the default turn
+/// Claude routes (`DEFAULT_HARNESS`, `SR2_HARNESS`): the default turn
 /// harness, and the compactor of a turn harness that is not Claude.
 pub fn probe_harnesses(
     chief: Option<&str>,
@@ -119,17 +156,21 @@ pub fn probe_harnesses(
     sub: Option<&str>,
     engine: &crate::engine::EngineChoice,
 ) -> String {
-    let names: std::collections::BTreeSet<&str> = [
-        chief,
-        compactor,
-        sub,
-        engine.harness.as_deref(),
-        engine.compactor_harness.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .chain([DEFAULT_HARNESS, CODEROUTER_HARNESS, SR2_HARNESS])
-    .collect();
+    // A direct profile identifies a file. It never needs a coding agent
+    // just to populate the text summarizer's menu. Independently selected
+    // chat, subagent or environment overrides still get their own probes.
+    let saved = engine.compactor_harness.as_deref().filter(|_| {
+        !engine
+            .compactor_model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+    });
+    let names: std::collections::BTreeSet<&str> =
+        [chief, compactor, sub, engine.harness.as_deref(), saved]
+            .into_iter()
+            .flatten()
+            .chain([DEFAULT_HARNESS, SR2_HARNESS])
+            .collect();
     names.into_iter().collect::<Vec<_>>().join(",")
 }
 
@@ -138,39 +179,29 @@ pub fn probe_harnesses(
 /// is only an explicit choice.
 pub const DEFAULT_HARNESS: &str = "claude";
 
-/// The harness the Chief uses when none is set: the configured CodeRouter
-/// route (`claude-cr`, which acpmux has only when `coderouterClaudeRoute`
-/// names one) whether or not it can run, so an unavailable route is
-/// refused with its reason instead of silently moving to another account;
-/// else the user's own Claude CLI (`DEFAULT_HARNESS`: the `claude` acpmux
-/// finds on the login shell's PATH, run with the user's own
-/// `~/.claude/settings.json` and login; Lawrence 2026-10-19: "make sure
-/// Chief, by default, will talk to the correct Claude, using the user's
-/// Claude CLI"). The subrouter2 route (`claude-sr2`) is an explicit choice
-/// (`chief engine set --harness claude-sr2`), and the default only when
-/// acpmux has no usable `claude` but can run sr2.
-pub fn default_harness(answer: &serde_json::Value) -> &'static str {
-    let harnesses = answer.get("harnesses");
-    if harnesses.and_then(|h| h.get(CODEROUTER_HARNESS)).is_some() {
-        return CODEROUTER_HARNESS;
-    }
-    let runnable_stdio = |name: &str| {
-        harnesses.and_then(|h| h.get(name)).is_some_and(|p| {
-            p.get("kind").and_then(serde_json::Value::as_str) == Some("claude-stdio")
-                && p.get("unavailable").is_none()
-        })
-    };
-    if !runnable_stdio(DEFAULT_HARNESS) && runnable_stdio(SR2_HARNESS) {
-        SR2_HARNESS
-    } else {
-        DEFAULT_HARNESS
-    }
+/// The harness the Chief uses when none is set: the user's own Claude CLI
+/// (`DEFAULT_HARNESS`: the `claude` acpmux finds on the login shell's PATH,
+/// run with the user's own `~/.claude/settings.json` and login; Lawrence
+/// 2026-10-19: "make sure Chief, by default, will talk to the correct
+/// Claude, using the user's Claude CLI"). No other route is ever picked for
+/// the person: not the CodeRouter route (Leo: "For cmux next, just rip it out
+/// for now then"), and the subrouter2 route (`claude-sr2`) only as an
+/// explicit choice (`chief engine set --harness claude-sr2`): a missing
+/// `claude` is refused with its reason, never moved to another route (Leo
+/// 2026-11-26: "identify all the weird opinoinated fleet things we shipped
+/// into the app and remove them").
+pub fn default_harness(_answer: &serde_json::Value) -> &'static str {
+    DEFAULT_HARNESS
 }
 
 /// Records which executable (and its `--version`) the turns, compactor and
 /// subagents run, for `engine show` and host.log (Lawrence 2026-10-19: show
 /// which Claude the Chief talks to). A refused role is left out.
-fn record_resolved(home: &std::path::Path, plans: [&crate::harness_gate::Plan; 3]) {
+fn record_resolved(
+    home: &std::path::Path,
+    turn_route: &str,
+    plans: [&crate::harness_gate::Plan; 3],
+) {
     let mut versions: BTreeMap<String, String> = BTreeMap::new();
     let mut resolve = |plan: &crate::harness_gate::Plan| {
         plan.admitted.as_ref().ok().map(|a| {
@@ -187,6 +218,7 @@ fn record_resolved(home: &std::path::Path, plans: [&crate::harness_gate::Plan; 3
         })
     };
     let resolved = crate::engine::ResolvedEngine {
+        turn_route: Some(turn_route.to_owned()),
         turn: resolve(plans[0]),
         compactor: resolve(plans[1]),
         subagent: resolve(plans[2]),
@@ -231,9 +263,6 @@ fn trace_codex(paths: &Paths, trace: &crate::trace::Trace, log: &dyn Fn(String))
     }
 }
 
-/// acpmux's profile for a configured CodeRouter Claude route.
-pub const CODEROUTER_HARNESS: &str = "claude-cr";
-
 /// acpmux's profile for Claude Code through the subrouter2 gateway
 /// (`~/.config/cmux/harnesses/claude-sr2.toml`, command `sr2 claude`).
 pub const SR2_HARNESS: &str = "claude-sr2";
@@ -270,11 +299,15 @@ pub fn turn_preset(
         session_dir::TURN_TOOLS_ENV.to_owned(),
         session_dir::CHIEF_CMUX_TOOLS.join(","),
     );
+    // The cmux server reads the Chief's attached Cloud computer from its
+    // engine.json at each call: `cloud_computer`'s default machine (acpmux
+    // `agent_tools::CHIEF_ENGINE_ENV`, passed to the `cmux` server only).
+    env.insert(
+        session_dir::CHIEF_ENGINE_ENV.to_owned(),
+        crate::engine::path(home).display().to_string(),
+    );
     if family == Family::Codex {
-        env.insert(
-            CODEX_CACHE_KEY_ENV.to_owned(),
-            codex_cache_key(home, "turn"),
-        );
+        env.extend(codex_preset_env(home, "turn"));
         if let Some(codex) = crate::codex_home::chief_codex(paths) {
             env.insert(
                 crate::codex_home::CODEX_PATH_ENV.to_owned(),
@@ -397,7 +430,7 @@ pub fn subagent_preset(
     // Subagents' cmux calls reach the same app daemon as the Chief's.
     env.extend(pinned.clone());
     if family == Family::Codex {
-        env.insert(CODEX_CACHE_KEY_ENV.to_owned(), codex_cache_key(home, "sub"));
+        env.extend(codex_preset_env(home, "sub"));
     }
     if family == Family::Claude {
         env.insert(
@@ -446,13 +479,15 @@ pub fn subagent_claude_args() -> Vec<String> {
     vec!["--disallowedTools".to_owned(), denied.join(",")]
 }
 
-/// The turn preset's name: `optchat-chief-<home id>`, and
-/// `optchat-chief-codex-<home id>` for codex, so both can be installed and
-/// a turn can swap harness families (engine.rs).
+/// The turn preset's name: `optchat-chief-<home id>` for Claude,
+/// `optchat-chief-codex-<home id>` for codex, and `optchat-chief-other-<home id>`
+/// for any other harness (gemini, opencode, antigravity, pi, ...), so all three
+/// can be installed and a turn can swap between any harness families (engine.rs).
 pub fn turn_preset_name(home: &std::path::Path, family: Family) -> String {
     match family {
+        Family::Claude => format!("optchat-chief-{}", crate::paths::home_id(home)),
         Family::Codex => format!("optchat-chief-codex-{}", crate::paths::home_id(home)),
-        _ => format!("optchat-chief-{}", crate::paths::home_id(home)),
+        Family::Other => format!("optchat-chief-other-{}", crate::paths::home_id(home)),
     }
 }
 
@@ -498,6 +533,7 @@ pub fn session_env(
         && let Some(relay) =
             inherited(crate::cmux_env::REMOTE_APP_KEY).filter(|value| !value.is_empty())
     {
+        session_env.insert(crate::cmux_env::REMOTE_APP_KEY.to_owned(), relay.clone());
         session_env.insert("CMUX_SOCKET_PATH".to_owned(), relay);
     }
     // Its tabs open beside the Chief's chat (the app does not know a turn's
@@ -647,6 +683,19 @@ pub fn run(flags: &Flags, started_ms: u64) -> i32 {
             return 1;
         }
     };
+    // A memory handed to this machine over a projected folder (memory_place.rs) is taken in
+    // before anything opens the memory; a mounted hand-out that is not this machine's refuses.
+    {
+        let capability =
+            crate::memory_place::daemon_capability(Path::new(&daemon_socket)).unwrap_or(false);
+        match crate::memory_place::at_host_start(&home, capability) {
+            Ok(line) => log(line),
+            Err(why) => {
+                log(format!("not starting: {why}"));
+                return crate::migrate::MOVED_EXIT;
+            }
+        }
+    }
     // A status left by a host that crashed mid-wait says nothing true now.
     let settle = crate::settle_status::SettleStatus::new(&paths.settle_status);
     settle.clear();
@@ -748,10 +797,26 @@ fn start(
     daemon_socket: &str,
     source: Source,
 ) -> Result<String, String> {
+    // The memory files (memory_files.rs): notes, standing rules and open
+    // loops beside the chat. A store that cannot open is kept in memory for
+    // this start, so the tools still answer.
+    let memory_files = Arc::new(
+        crate::memory_files::MemoryFiles::open_in(&paths.root).unwrap_or_else(|e| {
+            log(format!(
+                "{e}; memory files kept in memory until the next start"
+            ));
+            crate::memory_files::MemoryFiles::open(Path::new(":memory:"))
+                .expect("an in-memory SQLite database")
+        }),
+    );
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| format!("finding this executable: {e}"))?;
     let acpmux_socket = crate::acpmux_daemon::socket_path();
+    #[cfg(unix)]
+    if let Err(e) = crate::cmux_env::publish_owner(&paths.root, Path::new(daemon_socket)) {
+        log(format!("publishing Chief owner socket: {e}"));
+    }
     let session_env = session_env(home, daemon_socket, &acpmux_socket, &exe, &env);
     let pinned = crate::cmux_env::pinned_subset(&session_env);
     // Each turn reads the person's Home workspace with the CLI the turns use (home_view).
@@ -763,14 +828,18 @@ fn start(
         ),
         env: pinned.clone(),
     };
-    // One setting picks the harness of turns and compactor alike.
-    // engine.json's compactor fields apply at host start (engine.rs).
+    // Prepare the initial compactor. FollowingCompactor reads the saved
+    // choice again for each new summary (compactor_follow.rs).
     let engine_choice_file = crate::engine::load(&crate::engine::path(home));
     let chief_set = env("OPTCHAT_CHIEF_HARNESS").or_else(|| env("MUX_HARNESS"));
-    let compactor_set = crate::engine::compactor_harness_setting(
-        env("OPTCHAT_COMPACTOR_HARNESS"),
-        &engine_choice_file,
-    );
+    let compactor_override = env("OPTCHAT_COMPACTOR_HARNESS");
+    let compactor_set =
+        crate::engine::compactor_harness_setting(compactor_override.clone(), &engine_choice_file);
+    let compactor_probe = if env("OPTCHAT_COMPACTOR_MODEL").is_some() {
+        compactor_set.as_deref()
+    } else {
+        compactor_override.as_deref()
+    };
     let sub_set = env("OPTCHAT_SUBAGENT_HARNESS");
     // The acpmux daemon this host starts runs the children: pinned too. Its
     // model probes start only the harnesses this Chief can use.
@@ -787,7 +856,7 @@ fn start(
         "ACPMUX_PROBE_HARNESSES".to_owned(),
         probe_harnesses(
             chief_set.as_deref(),
-            compactor_set.as_deref(),
+            compactor_probe,
             sub_set.as_deref(),
             &engine_choice_file,
         ),
@@ -889,7 +958,7 @@ fn start(
         fields.insert("process".into(), "optchat-chief".into());
         fields.insert("pid".into(), std::process::id().into());
         fields.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-        fields.insert("build".into(), BUILD.into());
+        fields.insert("build".into(), build_commit().into());
         cmux_panic_log::install(paths.root.join("panics.jsonl"), fields, |_| false);
     }
     // Product analytics (analytics/mod.rs): content-free events to PostHog
@@ -911,7 +980,7 @@ fn start(
                 None
             },
             team: if cloud { team.clone() } else { None },
-            build: BUILD.to_owned(),
+            build: build_commit().to_owned(),
             channel,
             app_version: env("CMUX_CHIEF_APP_VERSION"),
             engine: if engine_choice.as_deref() == Some("native") {
@@ -944,13 +1013,15 @@ fn start(
             "chief": chief.unwrap_or_else(|| crate::paths::home_id(home)),
         }),
     );
-    // Spec 4 (gist 3c190e0): a compaction sends the turns' own system
-    // prompt, so it reads it from the turns' cache entry.
+    // Turns read the full system prompt; compactions have their own small
+    // prompt with the view and compaction contract, without the Chief's turn
+    // and cmux instructions.
     let claude_text =
         crate::prompt::system_text(instructions.as_deref(), &crate::prompt::Tools::Mcp);
     let mut config = Config {
         agent: crate::prompt::AGENT.to_owned(),
-        prompt: optchat_host::CompactPrompt::Custom(claude_text.clone()),
+        compactor_jobs: Some(crate::compactor::compactor_sessions()),
+        prompt: optchat_host::CompactPrompt::Custom(crate::prompt::compactor_system_text()),
         reporter: Arc::new(|r: &Report| log(format!("memory: {r}"))),
         db: Some(paths.memory_db.clone()),
         ..Config::default()
@@ -977,7 +1048,11 @@ fn start(
     // compactor runs without acpmux.
     let uses_acpmux = !(engine_choice.as_deref() == Some("native") && route == CompactRoute::Api);
     let mut families = BTreeMap::new();
+    let mut default_summary_harness = harness.clone();
     let mut profiles_by_name: BTreeMap<String, String> = BTreeMap::new();
+    // The open-source brains (brain_home.rs): each one's state, and its home written for an
+    // installed one; read from acpmux's answer below.
+    let mut brain_states = crate::brain_home::States::new();
     // Claude only through acpmux's own Claude Code adapter (harness_gate):
     // each harness is found by kind and command, and a refused one leaves
     // the host up with each of its sessions refused in the chat.
@@ -1008,17 +1083,35 @@ fn start(
                 profiles_by_name.insert(name.clone(), p.profile.clone());
             }
         }
-        // Nothing set: the configured CodeRouter route when acpmux has one,
-        // else the user's own Claude CLI (default_harness).
+        {
+            let mut setup = crate::brain_home::BrainSetup::from_choice(&engine_choice_file, paths);
+            // OpenClaw takes no per-session MCP servers: cmux's go into its own config.
+            let cmux_cli = pinned
+                .get(crate::cmux_env::BUNDLED_CLI_KEY)
+                .map(std::path::PathBuf::from)
+                .or_else(|| exe.parent().map(|bin| bin.join("cmux")))
+                .filter(|cli| cli.is_file());
+            setup.mcp_servers = crate::brain_home::chief_mcp_servers(
+                paths,
+                &exe.display().to_string(),
+                cmux_cli.as_deref(),
+            );
+            brain_states = crate::brain_home::prepare(paths, &answer, &setup, &|line| log(line));
+        }
+        // Nothing set: the user's own Claude CLI (default_harness).
         if chief_set.is_none() {
             harness = default_harness(&answer).to_owned();
-            if sub_set.is_none() {
-                sub_harness = harness.clone();
-            }
         }
-        // The compactor runs on a Claude route unless set otherwise: the
-        // turns' engine harness when it is one, else the default route
-        // (engine.json may swap the turns to codex per turn).
+        // Subagents follow engine.json's Claude harness as the compactor does.
+        sub_harness =
+            subagent_harness_for(&answer, sub_set.as_deref(), &harness, &engine_choice_file);
+        // The compactor's Claude route unless set otherwise: the turns'
+        // engine harness when it is one, else the default route. Memory
+        // compaction follows the turns' harness (compactor_follow.rs).
+        // The fallback must survive clearing a memory-only choice, even on
+        // restart with a brain that has no deny-all sessions of its own.
+        default_summary_harness =
+            compactor_harness_for(&answer, None, &harness, &engine_choice_file);
         compactor_harness = compactor_harness_for(
             &answer,
             compactor_set.as_deref(),
@@ -1030,7 +1123,40 @@ fn start(
             plan(&compactor_harness, "compactor"),
             plan(&sub_harness, "subagent"),
         );
-        record_resolved(home, [&turn, &compactor, &sub]);
+        // If memory compaction follows the turns' harness at startup, record
+        // the active followed harness in engine-resolved.json (not the Claude
+        // fallback when engine.json already picked Codex or Antigravity).
+        let active_compactor = (route == CompactRoute::Acpmux
+            && env("OPTCHAT_COMPACTOR_HARNESS").is_none())
+        .then(|| {
+            let followable: BTreeMap<String, Family> = families
+                .iter()
+                .filter(|(name, _)| {
+                    crate::brain_home::brain(name).is_none()
+                        && !brain_states
+                            .values()
+                            .any(|s| s.harness.as_deref() == Some(name.as_str()))
+                })
+                .map(|(name, f)| (name.clone(), *f))
+                .collect();
+            let inputs = crate::compactor_follow::RouteInputs {
+                set_harness: None,
+                set_model: env("OPTCHAT_COMPACTOR_MODEL"),
+                set_speed: env("OPTCHAT_COMPACTOR_SPEED"),
+                followable,
+                families: families.clone(),
+                turn: harness.clone(),
+                claude: default_summary_harness.clone(),
+            };
+            crate::compactor_follow::route(&engine_choice_file, &inputs).harness
+        })
+        .filter(|h| h != &compactor_harness)
+        .map(|h| crate::harness_gate::plan(&answer, &h));
+        record_resolved(
+            home,
+            &harness,
+            [&turn, active_compactor.as_ref().unwrap_or(&compactor), &sub],
+        );
         (
             turn.family,
             compactor.family,
@@ -1051,17 +1177,45 @@ fn start(
     };
     // The profiles the presets name (the session itself asks by its route).
     let [turn_profile, compactor_profile, sub_profile] = profiles;
-    // The first harness of a family (the default harness when it is one):
-    // the other family's turn preset names it.
+    // Open-source brains get their own per-brain turn preset (`optchat-chief-<brain>-<id>`),
+    // never the generic `Family::Other` turn or subagent preset.
+    let is_brain = |name: &str| {
+        crate::brain_home::brain(name).is_some()
+            || brain_states
+                .values()
+                .any(|s| s.harness.as_deref() == Some(name))
+    };
+    // The first non-brain harness of a family (the default harness when it is one):
+    // each family's turn and subagent presets name it.
     let first_of = |f: Family| -> Option<String> {
-        if family == f {
+        if family == f && !(f == Family::Other && is_brain(&harness)) {
             return Some(harness.clone());
         }
         families
             .iter()
-            .find(|(_, v)| **v == f)
+            .find(|(k, v)| **v == f && !(f == Family::Other && is_brain(k)))
             .map(|(k, _)| k.clone())
     };
+    // Compaction (and image descriptions, reactions, and nightly memory
+    // review) follows the turns' harness (compactor_follow.rs) unless
+    // OPTCHAT_COMPACTOR_HARNESS pins it: any admitted harness but an
+    // open-source brain's, else the Claude route chosen above.
+    let mut follow = (uses_acpmux
+        && route == CompactRoute::Acpmux
+        && env("OPTCHAT_COMPACTOR_HARNESS").is_none())
+    .then(|| crate::compactor_follow::RouteInputs {
+        set_harness: None,
+        set_model: env("OPTCHAT_COMPACTOR_MODEL"),
+        set_speed: env("OPTCHAT_COMPACTOR_SPEED"),
+        followable: families
+            .iter()
+            .filter(|(name, _)| !is_brain(name))
+            .map(|(name, f)| (name.clone(), *f))
+            .collect(),
+        families: families.clone(),
+        turn: harness.clone(),
+        claude: default_summary_harness.clone(),
+    });
     let claude = family == Family::Claude;
     // A Claude Code harness reads the optchat MCP server from the session
     // directory; acpmux gives no other harness the optchat server (only its
@@ -1081,6 +1235,12 @@ fn start(
         chiefs_tool: chief_tools.grant().allows("chiefs"),
     };
     session_dir::write(paths, &setup).map_err(|e| format!("writing the session directory: {e}"))?;
+    // The open-source brains read the same instructions (brain_home.rs).
+    if let Err(e) = std::fs::read_to_string(paths.session.join("AGENTS.md"))
+        .and_then(|text| crate::brain_home::write_instructions(paths, &brain_states, &text))
+    {
+        log(format!("brains: writing the Chief's instructions: {e}"));
+    }
     // The skills cmux ships, shared by every Chief (skills.rs); a failure
     // costs only the skill, never the host.
     if let Err(e) = crate::skills::install_builtin(&crate::skills::shared_dir(&paths.home)) {
@@ -1116,6 +1276,9 @@ fn start(
         .map_err(|e| format!("writing the subagent directory: {e}"))?;
 
     let (base_url, api_key) = (config.base_url.clone(), config.api_key.clone());
+    let direct_base_url = optchat_host::DEFAULT_BASE_URL.to_owned();
+    let direct_api_key = optchat_host::api_key(&direct_base_url, env);
+    let has_direct_credentials = direct_api_key != optchat_host::SUBROUTER_KEY;
     let (payer, provider) = crate::usage::payer_provider("native", Some(&base_url));
     trace.emit(
         "usage.native_route",
@@ -1140,52 +1303,66 @@ fn start(
     // (the cached layout), with or without the isolation.
     let isolate = env("OPTCHAT_CHIEF_ISOLATE").as_deref() != Some("0");
     // The Claude turn preset carries the Claude system text (MCP tools).
-    let mut preset = turn_preset(paths, home, &turn_profile, family, isolate, &claude_text);
-    // A harness without the project settings' env (codex) reads its tools'
-    // env from the acpmux daemon and the preset: the preset pins cmux.
+    let mut preset = (!is_brain(&harness))
+        .then(|| turn_preset(paths, home, &turn_profile, family, isolate, &claude_text))
+        .flatten();
+    // A harness without the project settings' env (codex, gemini, ...) reads its
+    // tools' env from the acpmux daemon and the preset: the preset pins cmux.
     if let Some(preset) = preset.as_mut() {
         preset.env.extend(pinned.clone());
     }
     let claude_preset_name = turn_preset_name(home, Family::Claude);
-    // The other family's turn preset, for a swap between turns.
-    let other_family = if family == Family::Codex {
-        Family::Claude
-    } else {
-        Family::Codex
+    // Prepare turn presets for every family that has an admitted non-brain
+    // harness, so swapping between Claude, Codex, Gemini, OpenCode, etc. works
+    // regardless of which family the host started on.
+    let mut extra_turn_presets = Vec::new();
+    let mut prepare_family_preset = |target: Family| -> bool {
+        if family == target && preset.is_some() {
+            return true;
+        }
+        let Some(h) = first_of(target) else {
+            return false;
+        };
+        let p = profiles_by_name.get(&h).cloned().unwrap_or(h);
+        let Some(mut built) = turn_preset(paths, home, &p, target, isolate, &claude_text) else {
+            return false;
+        };
+        built.env.extend(pinned.clone());
+        extra_turn_presets.push(built);
+        true
     };
-    let other_preset = first_of(other_family)
-        .map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
-        .and_then(|p| turn_preset(paths, home, &p, other_family, isolate, &claude_text))
-        .map(|mut p| {
-            p.env.extend(pinned.clone());
-            p
-        });
-    let claude_installed =
-        family == Family::Claude || (other_family == Family::Claude && other_preset.is_some());
-    let codex_preset = (family == Family::Codex
-        || (other_family == Family::Codex && other_preset.is_some()))
-    .then(|| turn_preset_name(home, Family::Codex));
+    let claude_installed = prepare_family_preset(Family::Claude);
+    let codex_preset =
+        prepare_family_preset(Family::Codex).then(|| turn_preset_name(home, Family::Codex));
+    let other_preset =
+        prepare_family_preset(Family::Other).then(|| turn_preset_name(home, Family::Other));
     if codex_preset.is_some() || compactor_family == Family::Codex {
         trace_codex(paths, &trace, &log);
     }
-    if codex_preset.is_some()
-        && isolate
-        && let Err(e) = (|| {
-            // No turn survives a brain-host restart. Remove every old Codex
-            // transcript/database then recreate the stable config, sign-in
-            // link and installation id that prompt caching needs.
-            crate::codex_home::wipe_codex_home(&paths.turn_codex)?;
-            crate::codex_home::prepare_turn_codex_home(paths, &crate::codex_home::user_codex_home())
-                .map_err(std::io::Error::other)
-        })()
-    {
-        log(format!("the codex turns' CODEX_HOME: {e}"));
-    }
+    let codex_default_model = if codex_preset.is_some() && isolate {
+        // No turn survives a brain-host restart. Remove every old Codex
+        // transcript/database then recreate the stable config, sign-in
+        // link and installation id that prompt caching needs.
+        crate::codex_home::wipe_codex_home(&paths.turn_codex)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                crate::codex_home::prepare_turn_codex_home(
+                    paths,
+                    &crate::codex_home::user_codex_home(),
+                )
+            })
+            .unwrap_or_else(|e| {
+                log(format!("the codex turns' CODEX_HOME: {e}"));
+                None
+            })
+    } else {
+        None
+    };
     // Compactor sessions require their own presets and configuration, which
     // OPTCHAT_CHIEF_ISOLATE never turns off: without them, every node would
     // run the user's hooks, MCP servers and auto-memory on the chat's text.
-    // The compactor's speed (OPTCHAT_COMPACTOR_SPEED, else engine.json's
-    // compactor_speed), fixed at host start like its harness.
+    // The first route's tier. A following compactor reads the saved tier
+    // again for every new node and keeps in-flight nodes on their route.
     let compactor_speed =
         env("OPTCHAT_COMPACTOR_SPEED").or_else(|| engine_choice_file.compactor_speed.clone());
     let compactor_fast = match compactor_speed.as_deref() {
@@ -1199,6 +1376,10 @@ fn start(
         None => false,
     };
     let mut required = Vec::new();
+    // Each compactor family's first slot (`CompactorSpec::slot_offset`):
+    // the host's own family at 0, each other family compaction may follow
+    // after it.
+    let mut slot_offsets: Vec<(Family, usize)> = vec![(compactor_family, 0)];
     if route == CompactRoute::Acpmux {
         crate::compactor::prepare_config(&paths.compactor_config)
             .map_err(|e| format!("creating {}: {e}", paths.compactor_config.display()))?;
@@ -1206,7 +1387,9 @@ fn start(
             crate::compactor::prepare_codex_homes_at(
                 paths,
                 &crate::compactor::user_codex_home(),
-                compactor_fast,
+                // A dynamic slot can serve both speeds. Keep config.toml
+                // neutral and apply Fast on the session that requests it.
+                follow.is_none() && compactor_fast,
             )?;
         }
         required.extend(compactor_presets(
@@ -1215,6 +1398,49 @@ fn start(
             &compactor_profile,
             compactor_family,
         ));
+        // Each other family compaction may follow: its own presets on its
+        // own slot range (and codex its slot homes), so a pick needs no host
+        // restart. acpmux knows slots up to MAX_PRESET_SLOT only.
+        let count = crate::compactor::compactor_slot_count();
+        let mut unprepared = Vec::new();
+        for (name, f) in follow.iter().flat_map(|inputs| &inputs.followable) {
+            if slot_offsets.iter().any(|(done, _)| done == f) {
+                continue;
+            }
+            let offset = slot_offsets.len() * count;
+            if offset + count > crate::compactor::MAX_PRESET_SLOT + 1 {
+                log(format!(
+                    "compactor: {count} slots per family leave no slot range for {name}'s family; it does not follow the turns there"
+                ));
+                unprepared.push(*f);
+                continue;
+            }
+            if *f == Family::Codex
+                && let Err(e) = crate::compactor::prepare_codex_homes_in(
+                    paths,
+                    &crate::compactor::user_codex_home(),
+                    false,
+                    offset..offset + count,
+                )
+            {
+                log(format!(
+                    "compactor: preparing codex's slot homes: {e}; it does not follow the turns to codex"
+                ));
+                unprepared.push(*f);
+                continue;
+            }
+            let profile = profiles_by_name
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.clone());
+            required.extend(crate::compactor::compactor_presets_at(
+                paths, home, &profile, *f, offset,
+            ));
+            slot_offsets.push((*f, offset));
+        }
+        if let Some(inputs) = follow.as_mut() {
+            inputs.followable.retain(|_, f| !unprepared.contains(f));
+        }
     }
     // The subagent preset: required, so a subagent never falls back to the
     // turn preset (whose system prompt is the Chief's view).
@@ -1230,35 +1456,146 @@ fn start(
             &sub_text,
         ));
         // Subagents follow the turn's engine (engine.json) unless pinned:
-        // the other family's subagent preset, and its instructions.
-        let sub_other = if sub_family == Family::Codex {
-            Family::Claude
-        } else {
-            Family::Codex
-        };
-        if sub_set.is_none()
-            && let Some(name) = crate::subagents::family_preset(&sub_preset_name, sub_other)
-            && let Some(profile) =
-                first_of(sub_other).map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
-        {
-            let other_tools = if sub_other == Family::Claude {
-                crate::prompt::Tools::Mcp
-            } else {
-                crate::prompt::Tools::Cli(paths.bin.join("chief").display().to_string())
-            };
-            let other_text =
-                crate::prompt::subagent_system_text(sub_instructions.as_deref(), &other_tools);
-            if sub_other == Family::Codex
-                && let Err(e) = session_dir::write_subagent_agents_md(paths, &other_text)
-            {
-                log(format!("writing the subagent directory's AGENTS.md: {e}"));
+        // prepare the other families' subagent presets and instructions.
+        if sub_set.is_none() {
+            let mut wrote_agents_md = sub_family != Family::Claude;
+            for sub_other in [Family::Claude, Family::Codex, Family::Other] {
+                if sub_other == sub_family {
+                    continue;
+                }
+                let Some(name) = crate::subagents::family_preset(&sub_preset_name, sub_other)
+                else {
+                    continue;
+                };
+                let Some(profile) =
+                    first_of(sub_other).map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
+                else {
+                    continue;
+                };
+                let other_tools = if sub_other == Family::Claude {
+                    crate::prompt::Tools::Mcp
+                } else {
+                    crate::prompt::Tools::Cli(paths.bin.join("chief").display().to_string())
+                };
+                let other_text =
+                    crate::prompt::subagent_system_text(sub_instructions.as_deref(), &other_tools);
+                if sub_other != Family::Claude && !wrote_agents_md {
+                    if let Err(e) = session_dir::write_subagent_agents_md(paths, &other_text) {
+                        log(format!("writing the subagent directory's AGENTS.md: {e}"));
+                    } else {
+                        wrote_agents_md = true;
+                    }
+                }
+                required.push(sub_preset(name, &profile, sub_other, &other_text));
             }
-            required.push(sub_preset(name, &profile, sub_other, &other_text));
         }
     }
-    if let Some(other) = other_preset {
-        required.push(other);
+    required.extend(extra_turn_presets);
+    // Each installed brain's turn preset: the Chief's own home for it, cmux's Chief tools only.
+    let mut brains = crate::brain_home::BrainTurns {
+        root: Some(paths.root.clone()),
+        model: Some(crate::brain_home::BrainSetup::from_choice(&engine_choice_file, paths).model),
+        ..Default::default()
+    };
+    for brain in &crate::brain_home::BRAINS {
+        let Some(state) = brain_states.get(brain.family) else {
+            continue;
+        };
+        let ready = if state.state == "ready" {
+            Ok(())
+        } else {
+            Err(state.reason.clone().unwrap_or_else(|| state.state.clone()))
+        };
+        let harness = state
+            .harness
+            .clone()
+            .unwrap_or_else(|| brain.family.to_owned());
+        let admitted = families.contains_key(&harness);
+        let preset = (ready.is_ok() && admitted).then(|| {
+            let name = crate::brain_home::turn_preset_name(home, brain);
+            let mut env = session_dir::isolation_env(paths);
+            let (servers_key, servers) = session_dir::TURN_TOOL_SERVERS;
+            env.insert(servers_key.to_owned(), servers.to_owned());
+            env.insert(
+                session_dir::TURN_TOOLS_ENV.to_owned(),
+                session_dir::CHIEF_CMUX_TOOLS.join(","),
+            );
+            env.insert(
+                brain.home_env.to_owned(),
+                crate::brain_home::dir(paths, brain).display().to_string(),
+            );
+            for key in crate::brain_home::PROVIDER_KEYS {
+                env.insert(key.to_owned(), String::new());
+            }
+            env.extend(pinned.clone());
+            required.push(crate::acpmux::Preset {
+                name: name.clone(),
+                harness: profiles_by_name
+                    .get(&harness)
+                    .cloned()
+                    .unwrap_or(harness.clone()),
+                env,
+                args: Vec::new(),
+                system_prompt: None,
+            });
+            name
+        });
+        let ready = match ready {
+            Ok(()) if !admitted => Err(format!("acpmux does not run {harness}")),
+            other => other,
+        };
+        brains.by_harness.insert(
+            harness,
+            crate::brain_home::BrainTurn {
+                brain,
+                preset,
+                ready,
+                retry_at: None,
+                ran: 0,
+            },
+        );
     }
+    // OpenClaw's `acp` bridge needs its Gateway: one per Chief while this host runs.
+    let _openclaw_gateway = brain_states
+        .get("openclaw")
+        .filter(|s| s.state == "ready")
+        .and_then(|s| s.program.clone())
+        .and_then(|program| {
+            let brain = crate::brain_home::brain("openclaw")?;
+            crate::brain_home_openclaw::start_gateway(
+                std::path::Path::new(&program),
+                &crate::brain_home::dir(paths, brain),
+                &|line| log(line),
+            )
+            .map_err(|e| {
+                log(format!("openclaw: starting its Gateway: {e}"));
+                if let Some(state) = brain_states.get("openclaw").and_then(|s| s.harness.clone()) {
+                    brains.disable(&state, &format!("its Gateway did not start: {e}"));
+                }
+            })
+            .ok()
+        });
+    // Hermes' `acp` is a viewer of a gateway daemon it would otherwise start as a launchd job
+    // outside this host (brain_gateway.rs): this host runs it, one per Chief.
+    let _hermes_gateway = brain_states
+        .get("hermes")
+        .filter(|s| s.state == "ready")
+        .and_then(|s| s.program.clone())
+        .and_then(|program| {
+            let brain = crate::brain_home::brain("hermes")?;
+            crate::brain_gateway::start_hermes(
+                std::path::Path::new(&program),
+                &crate::brain_home::dir(paths, brain),
+                &|line| log(line),
+            )
+            .map_err(|e| {
+                log(format!("hermes: starting its gateway: {e}"));
+                if let Some(state) = brain_states.get("hermes").and_then(|s| s.harness.clone()) {
+                    brains.disable(&state, &format!("its gateway did not start: {e}"));
+                }
+            })
+            .ok()
+        });
     let agents = Acpmux::new(acpmux_socket.clone(), preset, required);
     // A Chief that moved here reaches the subagents its move handed to this
     // machine's default acpmux daemon (placed_agents.rs); the brain and the
@@ -1312,6 +1649,10 @@ fn start(
     // acpmux model on its own nodes; the Messages API route has none, so a
     // reaction there is a quiet note.
     let mut judge: Option<Arc<dyn crate::brain::ReactionJudge>> = None;
+    // The compactor that follows the turns' harness, when it does.
+    let mut follower: Option<Arc<crate::compactor_follow::FollowingCompactor>> = None;
+    // The compactor's startup route (used when `follower` is None).
+    let mut static_compactor_model: Option<String> = None;
     let (model, fallback, route_text, describer): Route = match route {
         CompactRoute::Api => (
             Arc::new(AnthropicModel::new(&config)),
@@ -1330,9 +1671,18 @@ fn start(
             // its own default model unless OPTCHAT_COMPACTOR_MODEL names one,
             // and has no refusal fallback model.
             let compactor_claude = compactor_family == Family::Claude;
-            let compactor_model = env("OPTCHAT_COMPACTOR_MODEL")
-                .or_else(|| engine_choice_file.compactor_model.clone())
-                .or_else(|| crate::compactor::compactor_model_for(compactor_family));
+            let compactor_model = crate::compactor::sanitize_model_for_family(
+                compactor_family,
+                env("OPTCHAT_COMPACTOR_MODEL"),
+            )
+            .or_else(|| {
+                crate::compactor::sanitize_model_for_family(
+                    compactor_family,
+                    engine_choice_file.compactor_model.clone(),
+                )
+            })
+            .or_else(|| crate::compactor::compactor_model_for(compactor_family));
+            static_compactor_model = compactor_model.clone();
             let compactor_effort = env("OPTCHAT_COMPACTOR_EFFORT");
             let port: Arc<dyn AgentPort> = agents.clone();
             // One gate: at most COMPACTOR_SESSIONS sessions across both models.
@@ -1357,13 +1707,6 @@ fn start(
             let effort = compactor_effort
                 .clone()
                 .or_else(|| crate::compactor::compactor_effort(compactor_family));
-            let text = format!(
-                "{} at effort {} in deny-all {compactor_harness} sessions through acpmux",
-                compactor_model
-                    .as_deref()
-                    .unwrap_or("the harness's default model"),
-                effort.as_deref().unwrap_or("default")
-            );
             let fallback = config
                 .fallback_model
                 .as_deref()
@@ -1387,19 +1730,122 @@ fn start(
                 .with_model_fallback(env("OPTCHAT_CHIEF_MODEL"))
                 .with_warm(crate::compactor::WARM_SESSIONS)
                 .shared();
-            let describer = main.clone() as Arc<dyn crate::brain::images::Describe>;
-            judge = Some(main.clone() as Arc<dyn crate::brain::ReactionJudge>);
-            (
-                main as Arc<dyn CompactModel>,
-                fallback,
-                text,
-                Some(describer),
-            )
+            let text = match main.direct_compactor_model() {
+                Some(id) => {
+                    format!("{id} via {compactor_harness} (direct text when allowed by acpmux)")
+                }
+                None => format!(
+                    "{} at effort {} in deny-all {compactor_harness} sessions through acpmux",
+                    compactor_model
+                        .as_deref()
+                        .unwrap_or("the harness's default model"),
+                    effort.as_deref().unwrap_or("default")
+                ),
+            };
+            // Memory compaction, image descriptions, reaction classification,
+            // and the nightly memory review all follow the turns' harness:
+            // `main` serves its own route, another route's compactor is built
+            // at its first call, on the same slots.
+            let (compact, text, describer): (
+                Arc<dyn CompactModel>,
+                String,
+                Arc<dyn crate::brain::images::Describe>,
+            ) = match follow.take() {
+                Some(inputs) => {
+                    let start = crate::compactor_follow::Route {
+                        harness: compactor_harness.clone(),
+                        family: compactor_family,
+                        model: compactor_model.clone(),
+                        fast: compactor_fast,
+                    };
+                    let build_route: crate::compactor_follow::Build = {
+                        let (paths, home) = (paths.clone(), home.to_path_buf());
+                        let (port, slots, trace) = (port.clone(), slots.clone(), trace.clone());
+                        let (log, ttl) = (compactor_log.clone(), shared_ttl.clone());
+                        let effort = compactor_effort.clone();
+                        let alternate = env("OPTCHAT_COMPACTOR_ALT_HARNESS");
+                        let model_fallback = env("OPTCHAT_CHIEF_MODEL");
+                        let admitted = admitted.clone();
+                        let slot_offsets = slot_offsets.clone();
+                        Box::new(move |r: &crate::compactor_follow::Route| {
+                            let spec = compactor_spec(
+                                &paths,
+                                &home,
+                                &r.harness,
+                                r.family,
+                                r.model.as_deref(),
+                            );
+                            let spec = crate::compactor::CompactorSpec {
+                                effort: effort.clone().or(spec.effort.clone()),
+                                fast: r.fast,
+                                // Every followed family has its range (the
+                                // others left `followable` above).
+                                slot_offset: slot_offsets
+                                    .iter()
+                                    .find(|(f, _)| *f == r.family)
+                                    .map_or(0, |(_, o)| *o),
+                                ..spec
+                            };
+                            // The env's alternate and model fallback are
+                            // for the host's own family; another route takes
+                            // only its derived alternate.
+                            let own = r.family == compactor_family;
+                            let alternate = alternate.clone().filter(|_| own).or_else(|| {
+                                crate::compactor::derived_alternate(&r.harness, &admitted)
+                            });
+                            AcpmuxCompactor::new(port.clone(), spec, slots.clone())
+                                .with_log(log.clone())
+                                .with_trace(trace.clone())
+                                .with_cache_ttl(ttl.clone())
+                                .with_alternate_harness(alternate)
+                                .with_model_fallback(model_fallback.clone().filter(|_| own))
+                                .with_warm(crate::compactor::WARM_SESSIONS)
+                                .shared()
+                                as Arc<dyn crate::compactor_follow::RouteCompactor>
+                        })
+                    };
+                    let following = Arc::new(
+                        crate::compactor_follow::FollowingCompactor::from_engine_with_default(
+                            crate::engine::path(home),
+                            inputs,
+                            env("OPTCHAT_CHIEF_MODEL"),
+                            build_route,
+                            compactor_log.clone(),
+                        )
+                        .with_built(start, main.clone()),
+                    );
+                    let now = following.route();
+                    follower = Some(following.clone());
+                    judge = Some(following.clone() as Arc<dyn crate::brain::ReactionJudge>);
+                    (
+                        following.clone() as Arc<dyn CompactModel>,
+                        format!(
+                            "follows the turns' harness (now {} with {})",
+                            now.harness,
+                            now.model.as_deref().unwrap_or("its default model")
+                        ),
+                        following as Arc<dyn crate::brain::images::Describe>,
+                    )
+                }
+                None => {
+                    judge = Some(main.clone() as Arc<dyn crate::brain::ReactionJudge>);
+                    let describer = main.clone() as Arc<dyn crate::brain::images::Describe>;
+                    (main as Arc<dyn CompactModel>, text, describer)
+                }
+            };
+            let fallback = match (&follower, fallback) {
+                (Some(f), Some(fb)) => Some(Arc::new(
+                    crate::compactor_follow::ClaudeOnlyFallback::new(f.clone(), fb),
+                ) as Arc<dyn CompactModel>),
+                (_, fb) => fb,
+            };
+            (compact, fallback, text, Some(describer))
         }
     };
     log(format!(
-        "optchat-chief {} (build {BUILD}); compactor: {route_text}",
+        "optchat-chief {} (build {}); compactor: {route_text}",
         env!("CARGO_PKG_VERSION"),
+        build_commit(),
     ));
     if route == CompactRoute::Acpmux {
         // Bounded: acpmux_daemon::ensure gives a starting daemon up to 60 s
@@ -1518,9 +1964,27 @@ fn start(
                     .map(|v| v.to_string())
                     .map_err(late)
             }
+            ControlRequest::Redescribe(notes) => {
+                let (reply, answer) = channel();
+                tx.send(Input::Redescribe { notes, reply })
+                    .map_err(stopping)?;
+                answer
+                    .recv_timeout(wait)
+                    .map(|v| v.to_string())
+                    .map_err(late)
+            }
             ControlRequest::StopAll => {
                 let (reply, answer) = channel();
                 tx.send(Input::StopAll { reply }).map_err(stopping)?;
+                answer
+                    .recv_timeout(wait)
+                    .map(|v| v.to_string())
+                    .map_err(late)
+            }
+            ControlRequest::Automations(request) => {
+                let (reply, answer) = channel();
+                tx.send(Input::Automations { request, reply })
+                    .map_err(stopping)?;
                 answer
                     .recv_timeout(wait)
                     .map(|v| v.to_string())
@@ -1630,6 +2094,32 @@ fn start(
     } else {
         "this Chief host could not reach a cmux session to make the workspace in".to_owned()
     };
+    let gateway = uses_acpmux.then(|| {
+        let probe = crate::auto_resume::TcpProbe::from_env(
+            env,
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .as_deref(),
+        );
+        let endpoint = probe
+            .endpoints
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "api.anthropic.com:443".into());
+        let fallback = if has_direct_credentials {
+            crate::gateway::GatewayFallback::DirectAnthropic
+        } else {
+            crate::gateway::GatewayFallback::Harness("codex".into())
+        };
+        Arc::new(
+            crate::gateway::GatewayHealth::new(
+                endpoint,
+                crate::gateway::DEFAULT_THRESHOLD,
+                fallback,
+            )
+            .with_probe(Arc::new(probe)),
+        )
+    });
     let mut sub_starter = None;
     let orchestrator = uses_acpmux.then(|| {
         let spawner = crate::subagents::Spawner::new(
@@ -1652,11 +2142,14 @@ fn start(
         )
         .with_trace(trace.clone())
         .with_person(paths.person.clone())
+        .with_memory_files(memory_files.clone())
         .with_pinned_harness(sub_set.is_some())
         // goal.rs: Claude subagents work under /goal on Opus 5.5 until done.
         .with_goal(true)
+        .with_background_start(std::env::var("OPTCHAT_SPAWN_BACKGROUND").as_deref() == Ok("1"))
         .with_engine_file(Some(crate::engine::path(home)))
         .with_families(families.clone())
+        .with_gateway(gateway.clone())
         .with_harness_grant(chief_tools.clone())
         .with_workspaces(workspaces.clone())
         .with_no_workspace_reason(no_workspace_reason.clone())
@@ -1722,8 +2215,11 @@ fn start(
     let memory_editor = crate::inspect::edit::Editor::open(chat.clone(), &paths.root);
     // The MCP hub (mcp_hub): servers the Chief adds itself; a task's result
     // and a subscribed event reach the brain as a note, as a peer Chief's do.
-    let mcp_hub = crate::mcp_hub::McpHub::new(
+    let mcp_hub = crate::mcp_hub::McpHub::new_for(
         paths.root.join("mcp"),
+        // One store of connections for the machine: every Chief home and
+        // acpmux's connect card (mcp_hub::store).
+        crate::mcp_hub::store::shared_dir(),
         Some(crate::skills::chief_dir(home)),
         {
             let tx = Mutex::new(tx.clone());
@@ -1734,6 +2230,8 @@ fn start(
                     .send(Input::PeerChiefNote { text });
             })
         },
+        // It sees the servers the person's scope on the connect card gives this Chief.
+        crate::mcp_hub::Viewer::Chief(crate::paths::home_id(home)),
     );
     mcp_hub.start();
     crate::tools::serve_all(
@@ -1792,40 +2290,50 @@ fn start(
     {
         log(format!("OPTCHAT_CACHE_TTL={v:?} is not 5m or 1h; ignored"));
     }
+    let build_native_engine = |model_base_url: &str, model_api_key: &str| {
+        let native_config = NativeConfig {
+            model: env("OPTCHAT_CHIEF_MODEL").unwrap_or_else(|| NATIVE_MODEL.into()),
+            effort: Some(crate::effort::native_effort(env("OPTCHAT_CHIEF_EFFORT"))),
+            max_tokens: 64_000,
+            server_fallback: env("OPTCHAT_CHIEF_SERVER_FALLBACK").as_deref() == Some("1"),
+            system: crate::prompt::claude_md(instructions.as_deref()),
+            cwd: paths.session.clone(),
+            env: native_env(&setup, paths),
+            bash_timeout: BASH_TIMEOUT,
+            pwd_file: paths.root.join("bash.pwd"),
+        };
+        log(format!(
+            "turns: native engine, {} at effort {} via {}",
+            native_config.model,
+            native_config.effort.as_deref().unwrap_or("default"),
+            model_base_url
+        ));
+        let model = HttpModel::new(
+            model_base_url,
+            model_api_key.to_owned(),
+            native_config.server_fallback,
+        );
+        // The direct API: 5 minutes unless OPTCHAT_CACHE_TTL or cache.ttl
+        // says otherwise (read at host start).
+        let native_ttl = cache_ttl_env
+            .or(
+                crate::chief_settings::ChiefSettings::load(&paths.root.join("settings.json"))
+                    .cache_ttl,
+            )
+            .unwrap_or(crate::prompt::CacheTtl::FiveMinutes);
+        Engine::Native(Arc::new(
+            Native::new(native_config, Arc::new(model), crate::native::RETRY_BASE)
+                .with_trace(trace.clone())
+                .with_cache_ttl(native_ttl),
+        ))
+    };
+    let fallback_engine = if uses_acpmux && has_direct_credentials {
+        Some(build_native_engine(&direct_base_url, &direct_api_key))
+    } else {
+        None
+    };
     let engine = match engine_choice.as_deref() {
-        Some("native") => {
-            let native_config = NativeConfig {
-                model: env("OPTCHAT_CHIEF_MODEL").unwrap_or_else(|| NATIVE_MODEL.into()),
-                effort: Some(crate::effort::native_effort(env("OPTCHAT_CHIEF_EFFORT"))),
-                max_tokens: 64_000,
-                server_fallback: env("OPTCHAT_CHIEF_SERVER_FALLBACK").as_deref() == Some("1"),
-                system: crate::prompt::claude_md(instructions.as_deref()),
-                cwd: paths.session.clone(),
-                env: native_env(&setup, paths),
-                bash_timeout: BASH_TIMEOUT,
-                pwd_file: paths.root.join("bash.pwd"),
-            };
-            log(format!(
-                "turns: native engine, {} at effort {} via {}",
-                native_config.model,
-                native_config.effort.as_deref().unwrap_or("default"),
-                base_url
-            ));
-            let model = HttpModel::new(&base_url, api_key, native_config.server_fallback);
-            // The direct API: 5 minutes unless OPTCHAT_CACHE_TTL or cache.ttl
-            // says otherwise (read at host start).
-            let native_ttl = cache_ttl_env
-                .or(
-                    crate::chief_settings::ChiefSettings::load(&paths.root.join("settings.json"))
-                        .cache_ttl,
-                )
-                .unwrap_or(crate::prompt::CacheTtl::FiveMinutes);
-            Engine::Native(Arc::new(
-                Native::new(native_config, Arc::new(model), crate::native::RETRY_BASE)
-                    .with_trace(trace.clone())
-                    .with_cache_ttl(native_ttl),
-            ))
-        }
+        Some("native") => build_native_engine(&base_url, &api_key),
         None | Some("acpmux") => {
             log(format!(
                 "turns: {harness} sessions through acpmux ({}); no Messages API",
@@ -1849,6 +2357,7 @@ fn start(
     let turn_limit = env("OPTCHAT_CHIEF_TURN_LIMIT_MIN")
         .and_then(|m| m.parse::<u64>().ok())
         .unwrap_or(DEFAULT_TURN_LIMIT_MIN);
+    let default_turn_harness = harness.clone();
     let settings = Settings {
         session_dir: paths.session.clone(),
         harness,
@@ -1872,6 +2381,9 @@ fn start(
         engine_file: Some(crate::engine::path(home)),
         families,
         codex_preset,
+        codex_default_model,
+        other_preset,
+        brains,
         settings_file: paths.root.join("settings.json"),
         trace_dir: Some(paths.root.join("traces")),
         cache_ttl: cache_ttl_env,
@@ -1880,7 +2392,6 @@ fn start(
         membership: membership.clone(),
         keep_turn_session: env("CHIEF_KEEP_TURN_SESSION").as_deref() != Some("0"),
         chief_inbox,
-        screen_share: Some(paths.screen.clone()),
     };
     let brain_log: crate::brain::Log = Arc::new(|line: &str| log(line));
     // Section 10: persist after each turn.
@@ -1907,29 +2418,46 @@ fn start(
         brain_log.clone(),
     )
     .map_err(|e| format!("starting the persister: {e}"))?;
-    let brain = Brain::new(
-        chat.clone(),
-        brain_agents.clone(),
-        settings,
-        StateFile::new(&paths.state),
-        tx.clone(),
-        brain_log.clone(),
-    )
-    .on_turn_end(Arc::new(move |key: &str| persister.turn_ended(key)))
-    .with_trace(trace.clone())
-    .with_memory_editor(Some(memory_editor.clone()))
-    .with_settle_status(crate::settle_status::SettleStatus::new(
-        &paths.settle_status,
-    ))
-    // The app watches only the default Chief's state/ (cx-oqnw3 review): another
-    // Chief still hears a compactor fault as its message until the app watches its home.
-    .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
-    .with_workspaces(workspaces)
-    // Sign-ins that wait on the person go to the app's Feed (Needs you).
-    .with_feed(
-        crate::needs_you_feed::ControlSocketFeed::from_env(&|k: &str| env(k))
-            .map(|f| Arc::new(f) as Arc<dyn crate::needs_you_feed::FeedPort>),
-    );
+    let brain =
+        Brain::new(
+            chat.clone(),
+            brain_agents.clone(),
+            settings,
+            StateFile::new(&paths.state),
+            tx.clone(),
+            brain_log.clone(),
+        )
+        .on_turn_end(Arc::new(move |key: &str| persister.turn_ended(key)))
+        .with_trace(trace.clone())
+        .with_memory_editor(Some(memory_editor.clone()))
+        .with_settle_status(crate::settle_status::SettleStatus::new(
+            &paths.settle_status,
+        ))
+        // The app watches only the default Chief's state/ (cx-oqnw3 review): another
+        // Chief still hears a compactor fault as its message until the app watches its home.
+        .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
+        .with_compactor_options(follower.as_ref().and_then(|f| f.selectable_harnesses()))
+        .with_summary_route(
+            follower
+                .clone()
+                .map(|f| Box::new(move || f.route()) as crate::compactor_follow::Pick),
+        )
+        .with_compactor_route(match follower.clone() {
+            Some(f) => Some(Arc::new(move || f.route().harness) as crate::brain::CompactorHarness),
+            None => (route == CompactRoute::Acpmux).then(|| {
+                let h = compactor_harness.clone();
+                Arc::new(move || h.clone()) as crate::brain::CompactorHarness
+            }),
+        })
+        .with_auxiliary_route(follower.clone().map(|f| {
+            Arc::new(move || f.auxiliary_route().harness) as crate::brain::CompactorHarness
+        }))
+        .with_workspaces(workspaces)
+        // Sign-ins that wait on the person go to the app's Feed (Needs you).
+        .with_feed(
+            crate::needs_you_feed::ControlSocketFeed::from_env(&|k: &str| env(k))
+                .map(|f| Arc::new(f) as Arc<dyn crate::needs_you_feed::FeedPort>),
+        );
     // The rights table and the audit log (rights.rs, audit.rs);
     // OPTCHAT_RIGHTS=0 turns both off.
     let brain = if env("OPTCHAT_RIGHTS").as_deref() == Some("0") {
@@ -1945,6 +2473,8 @@ fn start(
         ))
     };
     let mut brain = brain;
+    brain.set_gateway(gateway.clone());
+    brain.set_fallback_engine(fallback_engine);
     brain.set_reported_elsewhere(reported_elsewhere);
     brain.set_sub_starter(sub_starter);
     let idle = brain.cloud_auto_pause_idle();
@@ -1962,6 +2492,21 @@ fn start(
     brain.set_max_live(crate::subagents::live_limit(
         env(crate::subagents::MAX_LIVE_ENV).as_deref(),
     ));
+    // The machine's own helper limit (machine_limits.rs): a ceiling from its
+    // cores and memory, and a hold while it is over budget. Queues, never
+    // refuses; OPTCHAT_MACHINE_HELPERS=0 turns it off.
+    let machine = crate::machine_limits::this_machine();
+    if let (Some(m), Some(ceiling)) = (
+        machine,
+        crate::machine_limits::ceiling_with(env(crate::machine_limits::ENV).as_deref(), machine),
+    ) {
+        brain.set_machine_limit(
+            ceiling,
+            Box::new(move || {
+                crate::machine_limits::over_budget(m, crate::machine_limits::load_now())
+            }),
+        );
+    }
     // Finished subagents' workspaces stay, names untouched, unless this says close.
     brain.set_sub_close_on_finish(env("OPTCHAT_SUBAGENT_ON_FINISH").as_deref() == Some("close"));
     // A person's message steered into the running turn and still unread
@@ -1978,6 +2523,78 @@ fn start(
     if let Some(describer) = describer {
         brain.set_describer(describer);
     }
+    brain.set_memory_files(memory_files.clone());
+    // Check-ins (check_in.rs): auto by default, OPTCHAT_CHECK_INS=mornings|off.
+    brain.set_check_ins(crate::check_in::Mode::parse(
+        env("OPTCHAT_CHECK_INS").as_deref(),
+    ));
+    // The nightly review uses the auxiliary route, independently of the
+    // summary picker. Pi can use its verified text provider. Other
+    // harnesses use deny-all sessions. The Messages API route has none.
+    let explicit_review_model = env("OPTCHAT_MEMORY_REVIEW_MODEL");
+    match &judge {
+        Some(judge) if env("OPTCHAT_MEMORY_REVIEW").as_deref() != Some("0") => {
+            let static_route = crate::compactor_follow::Route {
+                harness: compactor_harness.clone(),
+                family: compactor_family,
+                model: static_compactor_model.clone(),
+                fast: compactor_fast,
+            };
+            let pick_route: Arc<dyn Fn() -> crate::compactor_follow::Route + Send + Sync> =
+                match follower.clone() {
+                    Some(f) => Arc::new(move || f.review_route()),
+                    None => {
+                        let engine = crate::engine::path(home);
+                        let default_model = env("OPTCHAT_CHIEF_MODEL");
+                        Arc::new(move || {
+                            let mut route = static_route.clone();
+                            if route.harness == "pi" {
+                                route.use_pi_turn(
+                                    &crate::engine::load(&engine),
+                                    &default_turn_harness,
+                                    default_model.as_deref(),
+                                );
+                            }
+                            route
+                        })
+                    }
+                };
+            let pick_route_and_model: Arc<
+                dyn Fn() -> (Option<String>, Option<String>) + Send + Sync,
+            > = {
+                let pick_route = pick_route.clone();
+                let explicit = explicit_review_model.clone();
+                let pinned = follower.is_none();
+                Arc::new(move || {
+                    let route = pick_route();
+                    let model = crate::dream::model_for_route(explicit.as_deref(), &route);
+                    let harness = (!pinned || route.harness == "pi").then_some(route.harness);
+                    (harness, model)
+                })
+            };
+            let pick_label: Arc<dyn Fn() -> String + Send + Sync> = {
+                let pick_route = pick_route.clone();
+                let explicit = explicit_review_model.clone();
+                Arc::new(move || {
+                    let route = pick_route();
+                    let model = crate::dream::model_for_route(explicit.as_deref(), &route);
+                    crate::dream::model_label(model.as_deref(), Some(&route.harness))
+                })
+            };
+            crate::dream::spawn_nightly(
+                Arc::new(crate::dream::JudgeDream {
+                    judge: judge.clone(),
+                    pick_route: pick_route_and_model,
+                }),
+                pick_label,
+                memory_files.clone(),
+                paths.memory_db.clone(),
+                paths.person.clone(),
+                Arc::new(|line: &str| log(line)),
+            );
+        }
+        _ => log("memory review: off (no deny-all model route or OPTCHAT_MEMORY_REVIEW=0)"),
+    }
     if let Some(judge) = judge {
         brain.set_reaction_judge(judge);
     }
@@ -1986,14 +2603,31 @@ fn start(
         brain.set_previewer(Arc::new(crate::link_preview::HttpFetcher::new()));
     }
     let probe_delay = Arc::new(ProbeDelay::default());
-    spawn_probe(
-        probe_delay.clone(),
-        model,
-        fallback,
-        system,
-        route,
-        tx.clone(),
-    );
+    // Only probe the Claude refusal fallback when the active compactor route
+    // is Claude (a Codex/Antigravity Chief on a Mac without Claude must never
+    // fail start-up probing Claude).
+    let probe_fallback = fallback.clone().filter(|_| {
+        follower
+            .as_ref()
+            .is_none_or(|f| f.route().family == Family::Claude)
+    });
+    let progress = tx.clone();
+    let stop_probe = probe_delay.clone();
+    chat.observe_summaries(Arc::new(move || {
+        stop_probe.stop();
+        let _ = progress.send(Input::SummaryProgress);
+    }));
+    if chat.needs_compactor_probe() {
+        spawn_probe(
+            probe_delay.clone(),
+            model,
+            probe_fallback,
+            system,
+            route,
+            tx.clone(),
+            Arc::downgrade(&chat),
+        );
+    }
     let sink: Arc<dyn Fn(daemon::DaemonEvent) + Send + Sync> = Arc::new(move |event| {
         let _ = tx.send(Input::from(event));
     });
@@ -2033,7 +2667,7 @@ fn start(
                 },
                 Arc::new(crate::cloud::auth::InstallTokens::new(
                     *install,
-                    Arc::new(crate::cloud::auth::UreqHttp),
+                    Arc::new(crate::cloud::auth::UreqHttp::new()),
                 )),
                 sink,
                 brain_log,
@@ -2269,6 +2903,7 @@ fn spawn_probe(
     system: String,
     route: CompactRoute,
     tx: std::sync::mpsc::Sender<Input>,
+    chat: std::sync::Weak<OptChat>,
 ) {
     let spawned = std::thread::Builder::new()
         .name("optchat-compact-probe".into())
@@ -2278,7 +2913,13 @@ fn spawn_probe(
             // retried after a backoff through the host's delay, quietly; a
             // real fault is posted once; the host's end stops the probe.
             let probe = || probe_models(&*model, fallback.as_deref(), &system);
-            let Some(result) = probe_until_ready(&probe, &*delay, &|line: &str| log(line)) else {
+            let needed = || {
+                chat.upgrade()
+                    .is_some_and(|chat| chat.needs_compactor_probe())
+            };
+            let Some(result) =
+                probe_while_needed(&probe, &*delay, &|line: &str| log(line), &needed)
+            else {
                 return;
             };
             match result {
@@ -2293,11 +2934,11 @@ fn spawn_probe(
                         },
                         started.elapsed().as_millis()
                     ));
-                    let _ = tx.send(Input::CompactorStatus(Ok(())));
+                    let _ = tx.send(Input::StartupProbe(Ok(())));
                 }
                 Err(e) => match probe_notice(route, &e) {
                     Some(text) => {
-                        let _ = tx.send(Input::CompactorStatus(Err(text)));
+                        let _ = tx.send(Input::StartupProbe(Err(text)));
                     }
                     None => log(format!(
                         "compactor probe: summaries wait for the model: ready in ~{}m ({e})",
@@ -2360,9 +3001,25 @@ pub fn probe_until_ready(
     delay: &dyn Delay,
     log: &dyn Fn(&str),
 ) -> Option<Result<String, String>> {
+    probe_while_needed(probe, delay, log, &|| true)
+}
+
+fn probe_while_needed(
+    probe: &dyn Fn() -> Result<String, String>,
+    delay: &dyn Delay,
+    log: &dyn Fn(&str),
+    needed: &dyn Fn() -> bool,
+) -> Option<Result<String, String>> {
     let mut attempt = 0;
     loop {
-        match probe() {
+        if !needed() {
+            return None;
+        }
+        let result = probe();
+        if !needed() {
+            return None;
+        }
+        match result {
             Err(e) => match probe_retry_wait(&e, attempt) {
                 Some(wait) => {
                     log(&format!(
@@ -2436,6 +3093,12 @@ pub fn probe_notice(route: CompactRoute, error: &str) -> Option<String> {
         return None;
     }
     let remedy = match route {
+        CompactRoute::Acpmux if error.contains("Pi compactor") => {
+            "Check the selected Pi provider's model, endpoint and credentials."
+        }
+        CompactRoute::Acpmux if error.contains("OpenCode compactor") => {
+            "Check the selected OpenCode provider's model, endpoint and credentials."
+        }
         CompactRoute::Acpmux => {
             "Check that acpmux runs and that its Claude harness signs in, or set \
              OPTCHAT_ANTHROPIC_BASE_URL and OPTCHAT_ANTHROPIC_API_KEY for an endpoint \
@@ -2528,5 +3191,50 @@ fn host_name() -> String {
         String::from_utf8_lossy(&buf[..end]).into_owned()
     } else {
         "unknown-host".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod startup_probe_tests {
+    use super::*;
+
+    #[test]
+    fn actual_work_ends_probe_retries_and_invalidates_an_inflight_probe() {
+        use std::cell::Cell;
+        struct Immediate;
+        impl Delay for Immediate {
+            fn wait(&self, _: Duration) -> bool {
+                true
+            }
+        }
+        for superseded in [0, 1, 2] {
+            let checks = Cell::new(0);
+            let calls = Cell::new(0);
+            let result = probe_while_needed(
+                &|| {
+                    calls.set(calls.get() + 1);
+                    Err("session/new: agent_start did not finish within 90s".into())
+                },
+                &Immediate,
+                &|_| {},
+                &|| {
+                    let index = checks.get();
+                    checks.set(index + 1);
+                    index < superseded
+                },
+            );
+            assert!(result.is_none());
+            assert_eq!(calls.get(), usize::from(superseded > 0));
+        }
+    }
+
+    #[test]
+    fn build_commit_defaults_without_compile_time_env_and_accepts_runtime_install() {
+        assert_eq!(build_commit(), "unknown");
+        install_build_commit(Some("deadbeef123"));
+        assert_eq!(build_commit(), "deadbeef123");
+        // First install wins, matching OnceLock semantics.
+        install_build_commit(Some("cafebabe456"));
+        assert_eq!(build_commit(), "deadbeef123");
     }
 }

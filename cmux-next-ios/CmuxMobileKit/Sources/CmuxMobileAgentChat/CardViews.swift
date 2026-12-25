@@ -5,61 +5,12 @@ import CmuxMobileMarkdown
 import CmuxSpinner
 import SwiftUI
 
-/// SPEC 6.7 plan card with live step glyphs.
-struct PlanCard: View {
-    let entries: [ACPPlanEntry]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "list.bullet.clipboard")
-                Text("Plan").font(.headline)
-                Spacer()
-                Text("\(entries.count { $0.status == .completed }) of \(entries.count)")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        glyph(entry.status)
-                        Text(InlineMarkdownCache.shared.attributed(entry.content))
-                            .font(.subheadline)
-                            .foregroundStyle(entry.status == .completed ? .secondary : .primary)
-                            .strikethrough(entry.status == .completed, color: .secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
-        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: entries)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func glyph(_ status: ACPPlanEntry.Status) -> some View {
-        switch status {
-        case .pending:
-            Image(systemName: "circle").foregroundStyle(.tertiary)
-        case .inProgress:
-            Image(systemName: "circle.dotted")
-                .foregroundStyle(.primary)
-                .symbolEffect(.rotate, options: .repeat(.continuous))
-        case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(Color.cmuxMobileSuccess)
-                .transition(.symbolEffect(.appear))
-        }
-    }
-}
-
 /// SPEC 6.5 permission card in the transcript; resolved requests collapse to a summary row.
 struct PermissionCard: View {
     let record: PermissionRecord
     let agentName: String
+    /// The Mac the agent runs on, for a blocked read's "Allow cmux to access … on <Mac>".
+    var macName = ""
     /// Set while the choices are out of the composer's place (the person is
     /// typing): brings them back.
     var showChoices: (() -> Void)?
@@ -84,10 +35,23 @@ struct PermissionCard: View {
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(Color.cmuxMobileWarning)
-                    Text("\(agentName) wants to \(action)").font(.headline)
+                    Image(systemName: record.request.externalAccess == nil ? "hand.raised.fill" : "lock.fill")
+                        .foregroundStyle(Color.cmuxMobileWarning)
+                    Text(record.request.externalAccess?.title ?? record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
                 }
-                if let plan = record.request.plan {
+                if let external = record.request.externalAccess {
+                    // A read macOS blocked on the Mac (the Mac pane's access card): which setting
+                    // on which Mac opens it, and where; the answers below still work from here.
+                    let lines = external.explanation(macName: macName)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(lines[0]).font(.subheadline)
+                        ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if record.request.heading != nil {
+                    Text(record.request.toolCall.title).font(.subheadline)
+                } else if let plan = record.request.plan {
                     // The plan as the transcript renders a reply (the Mac pane's plan card).
                     StreamingMarkdown(markdown: plan, isStreaming: false, animatesBlocks: false)
                 } else if let command = record.request.toolCall.command {
@@ -158,7 +122,7 @@ public struct PermissionActionBar: View {
 
     public var body: some View {
         VStack(spacing: 8) {
-            ForEach(request.phoneOptions) { option in
+            ForEach(request.options) { option in
                 Button {
                     // The allow already on its way ignores a second tap.
                     guard !(option.isAllow && approvingOptionID != nil) else { return }
@@ -170,7 +134,7 @@ public struct PermissionActionBar: View {
                     // phone's approval key (verify/phone-approvals.md), with no prompt.
                     HStack(spacing: 6) {
                         if option.id == approvingOptionID {
-                            CmuxSpinner(tint: option.kind == .allowOnce ? Color.cmuxMobileOnAccent : Color.primary).controlSize(.small).accessibilityHidden(true)
+                            CmuxSpinner(tint: option.kind == .allowOnce ? Color.cmuxMobileOnAccent : Color.primary, role: .button).controlSize(.small).accessibilityHidden(true)
                             Text(Self.sendingAllow).lineLimit(2).multilineTextAlignment(.center)
                         } else {
                             Text(request.label(for: option)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.9)
@@ -576,8 +540,8 @@ struct NextStepCard: View {
     }
 }
 /// A finished wrap-up's Try (NextStepAsk.Try): a page on the internet opens on the phone; a build on
-/// the Mac (a loopback Tag Opener address) or a command runs on the Mac, so the phone shows what it
-/// is with Copy (a phone never runs a command on the Mac: SECURITY.md, "Remote CLI relay"). The
+/// the Mac (a loopback Tag Opener address) or a command runs on the Mac, and the chat card has no
+/// action yet that opens a terminal there to run it, so the phone shows what it is with Copy. The
 /// Verify steps are a checklist the person ticks; the report opens when it is a web page.
 struct NextStepTryView: View {
     let tryIt: NextStepAsk.Try

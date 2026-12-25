@@ -4,7 +4,7 @@
 //! loaded back after their purge). It never ends a live compactor session, a
 //! turn session or another Chief's.
 
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::acpmux::AgentEvent;

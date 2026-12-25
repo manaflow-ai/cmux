@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The App Group the Share extension hands shares to the app through: the inbox of shares,
+	     the destinations snapshot and the recents (verify/share-extension.md). A device build
+	     signed without it (the team wildcard profile cannot carry a group) shows "Sharing isn't
+	     available in this build": the extension resolves the group only from its own signature. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(CMUX_MOBILE_APP_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

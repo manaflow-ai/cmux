@@ -33,16 +33,10 @@ public final class FindPillView: NSView {
     /// policy beside the shared find field so terminal and browser pills get the same treatment.
     public static func shouldForwardArrowKeyDown(keyCode: UInt16, flags: NSEvent.ModifierFlags,
                                                  hasMarkedText: Bool) -> Bool {
+        // The rule is cmux-design-core's `overlay.findForwardsArrow`; a non-arrow never asks.
         guard !hasMarkedText, (123...126).contains(keyCode) else { return false }
-        let normalizedFlags = flags
-            .intersection(.deviceIndependentFlagsMask)
-            .subtracting([.numericPad, .function, .capsLock])
-        switch normalizedFlags {
-        case [], [.shift], [.option], [.option, .shift], [.command], [.command, .shift]:
-            return true
-        default:
-            return false
-        }
+        let request = ArrowRequest(keyCode: keyCode, flags: Self.flagNames(flags), hasMarkedText: hasMarkedText)
+        return DesignCore.value("overlay.findForwardsArrow", request, as: Bool.self, else: false)
     }
 
     /// Whether `responder` is the field editor currently editing this pill's query.
@@ -76,6 +70,10 @@ public final class FindPillView: NSView {
     public var onCommand: ((FindPillCommand) -> Void)?
     /// Called with the new value when the user flips the match-case toggle.
     public var onMatchCaseChange: ((Bool) -> Void)?
+    /// Called with the new value when the user flips the whole-word toggle.
+    public var onWholeWordChange: ((Bool) -> Void)?
+    /// Called with the new value when the user flips the regular-expression toggle.
+    public var onRegexChange: ((Bool) -> Void)?
 
     /// The capsule's material view (Liquid Glass, frosted, or solid).
     public let surface: OverlaySurfaceView
@@ -89,11 +87,17 @@ public final class FindPillView: NSView {
     private let closeButton: FindPillButton
     /// The match-case toggle; nil where the surface cannot match case.
     let matchCaseButton: FindPillButton?
+    /// The whole-word ("ab") and regular-expression (".*") toggles; nil where the surface has none.
+    let wholeWordButton: FindPillButton?
+    let regexButton: FindPillButton?
+    /// The toggles that exist, in the order they draw.
+    private var toggleButtons: [FindPillButton] { [matchCaseButton, wholeWordButton, regexButton].compactMap { $0 } }
     private let separators: [NSView]
     /// The count says nothing matches: drawn in the danger ink.
     private(set) var showsNoMatches = false
     /// The pill is shown or fading in (it stays unhidden while fading out).
     public private(set) var isPresented = false
+    private var fadeGeneration = 0
 
     /// - Parameters:
     ///   - labels: The localized placeholder and button labels; a nil ``FindPillLabels/matchCase``
@@ -102,7 +106,7 @@ public final class FindPillView: NSView {
     ///   - accessibilityPrefix: Prefixes the field's and buttons' accessibility identifiers
     ///     (`<prefix>.field`, `.previous`, `.next`, `.close`, `.matchCase`), which UI tests use.
     public init(labels: FindPillLabels, icons: FindPillIcons, accessibilityPrefix: String) {
-        surface = Glass.makeOverlayPanel(cornerRadius: FindPillMetrics.height / 2)
+        surface = Glass.makeOverlayPanel(cornerRadius: FindPillMetrics.height / 2, tone: .neutralGlass(.findPill))
         let previous = FindPillButton(image: icons.previous, target: nil, action: #selector(previousClicked))
         let next = FindPillButton(image: icons.next, target: nil, action: #selector(nextClicked))
         stepButtons = [previous, next]
@@ -110,7 +114,14 @@ public final class FindPillView: NSView {
         matchCaseButton = labels.matchCase.map { _ in
             FindPillButton(image: nil, title: "Aa", toggle: true, target: nil, action: #selector(matchCaseClicked))
         }
-        separators = (labels.matchCase == nil ? [0] : [0, 1]).map { _ in NSView() }
+        wholeWordButton = labels.wholeWord.map { _ in
+            FindPillButton(image: nil, title: "ab", toggle: true, target: nil, action: #selector(wholeWordClicked))
+        }
+        regexButton = labels.regex.map { _ in
+            FindPillButton(image: nil, title: ".*", toggle: true, target: nil, action: #selector(regexClicked))
+        }
+        let hasToggles = labels.matchCase != nil || labels.wholeWord != nil || labels.regex != nil
+        separators = (hasToggles ? [0, 1] : [0]).map { _ in NSView() }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         // Starts hidden: ``setPresented(_:)`` shows it.
@@ -124,11 +135,13 @@ public final class FindPillView: NSView {
             button.setAccessibilityLabel(label)
             button.setAccessibilityIdentifier("\(accessibilityPrefix).\(id)")
         }
-        if let toggle = matchCaseButton, let label = labels.matchCase {
+        for (toggle, label, id) in [(matchCaseButton, labels.matchCase, "matchCase"), (wholeWordButton, labels.wholeWord, "wholeWord"),
+                                    (regexButton, labels.regex, "regex")] {
+            guard let toggle, let label else { continue }
             toggle.target = self
             toggle.themedToolTip = label
             toggle.setAccessibilityLabel(label)
-            toggle.setAccessibilityIdentifier("\(accessibilityPrefix).matchCase")
+            toggle.setAccessibilityIdentifier("\(accessibilityPrefix).\(id)")
         }
 
         field.placeholderString = labels.placeholder
@@ -160,7 +173,7 @@ public final class FindPillView: NSView {
         }
 
         var views: [NSView] = [icon, field, countLabel, separators[0]]
-        if let toggle = matchCaseButton { views += [toggle, separators[1]] }
+        if hasToggles { views += toggleButtons + [separators[1]] }
         views += stepButtons + [closeButton]
         let stack = NSStackView(views: views)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -225,6 +238,24 @@ public final class FindPillView: NSView {
         set { matchCaseButton?.state = newValue ? .on : .off }
     }
 
+    /// Whether the whole-word toggle is on (always false without one).
+    public var wholeWord: Bool {
+        get { wholeWordButton?.state == .on }
+        set { wholeWordButton?.state = newValue ? .on : .off }
+    }
+
+    /// Whether the regular-expression toggle is on (always false without one).
+    public var regex: Bool {
+        get { regexButton?.state == .on }
+        set { regexButton?.state = newValue ? .on : .off }
+    }
+
+    /// Shows or hides the toggles (the terminal offers them only while the daemon searches).
+    public func setTogglesVisible(_ visible: Bool) {
+        for toggle in toggleButtons where toggle.isHidden == visible { toggle.isHidden = !visible }
+        if separators.count > 1 { separators[1].isHidden = !visible }
+    }
+
     /// The count label's text.
     public var countText: String { countLabel.stringValue }
 
@@ -244,9 +275,17 @@ public final class FindPillView: NSView {
             superview?.needsLayout = true // hosts frame the pill to its fitting width
         }
         showsNoMatches = noMatches
-        let enabled = canStep ?? (!text.isEmpty && !noMatches)
+        let enabled = DesignCore.value("overlay.findStepsEnabled",
+                                       StepsRequest(text: text, noMatches: noMatches, canStep: canStep),
+                                       as: Bool.self, else: canStep ?? true)
         for button in stepButtons where button.isEnabled != enabled { button.isEnabled = enabled }
         applyColors()
+    }
+
+    /// Explains the count (the regex's compile error); nil clears it.
+    public func setCountDetail(_ detail: String?) {
+        countLabel.toolTip = detail
+        countLabel.setAccessibilityHelp(detail)
     }
 
     /// Gives the field the keyboard with its text selected, so a recovered query is typed over.
@@ -260,13 +299,15 @@ public final class FindPillView: NSView {
     public func setPresented(_ presented: Bool) {
         guard presented != isPresented else { return }
         isPresented = presented
+        fadeGeneration &+= 1
+        let gen = fadeGeneration
         if presented {
             isHidden = false
             Motion.overlays.animate(.fadeIn, in: self) { animator().alphaValue = 1 }
         } else {
             Motion.overlays.animate(.fadeOut, in: self, { animator().alphaValue = 0 }, completion: { [weak self] in
-                // Reopened while fading out: stay visible.
-                guard let self, !self.isPresented else { return }
+                // Reopened (or closed again) while fading out: leave the newer fade alone.
+                guard let self, self.fadeGeneration == gen, !self.isPresented else { return }
                 self.isHidden = true
             })
         }
@@ -298,7 +339,7 @@ public final class FindPillView: NSView {
             surface.applyTheme()
         }
         for button in stepButtons + [closeButton] { button.applyColors() }
-        matchCaseButton?.applyColors()
+        for toggle in toggleButtons { toggle.applyColors() }
     }
 
     // MARK: Input
@@ -307,6 +348,8 @@ public final class FindPillView: NSView {
     @objc private func nextClicked() { perform(.next) }
     @objc private func closeClicked() { perform(.close) }
     @objc private func matchCaseClicked() { onMatchCaseChange?(matchCase) }
+    @objc private func wholeWordClicked() { onWholeWordChange?(wholeWord) }
+    @objc private func regexClicked() { onRegexChange?(regex) }
 
     /// The field's Return, Shift-Return and Escape; false for any other editing command.
     func handleFieldCommand(_ selector: Selector, shift: Bool) -> Bool {
@@ -336,5 +379,18 @@ extension FindPillView: NSTextFieldDelegate {
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         handleFieldCommand(selector, shift: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+    }
+}
+
+// Here, not in SurfaceRole.swift: that file is the surface-role JSON's generated copy
+// (scripts/cmux-next/check-surface-roles.py), and this style is derived from one of its roles.
+extension FloatingGlassStyle {
+    /// The find pill's glass: the transient material, its dark veil at least 70 %. A pill holds a
+    /// field, not a list, and at the 42 % veil its field came out (78, 69, 57) over bright art in dark,
+    /// its placeholder 4.00:1 (Terminal Find on the Great Wave; terminal-find-art at 71726c94).
+    nonisolated public static var findPill: FloatingGlassStyle {
+        var style = FloatingGlassStyle.transient
+        style.darkVeilAlpha = max(style.darkVeilAlpha, 0.7)
+        return style
     }
 }

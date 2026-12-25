@@ -4,13 +4,15 @@
 //! every window. The file is checked against [`crate::limits`] before
 //! anything is built from it.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
 use crate::limits::{self, Budget, objects, strings};
 use crate::model::{
-    Agent, Group, Layout, Orientation, Pane, Rect, Remote, Snapshot, Tab, Window, Workspace,
+    Agent, Group, Layout, MAX_KEY_BYTES, Orientation, Pane, Rect, Remote, Snapshot, Tab, Window,
+    Workspace,
 };
 use crate::names::{self, non_empty, text, trim_spaces};
 
@@ -126,8 +128,10 @@ pub fn read_file(path: &Path, home: &str) -> Result<Option<Snapshot>, Error> {
 /// one names.
 pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Snapshot, Error> {
     limits::validate_encoded(data, limits::MAX_SNAPSHOT_BYTES)?;
-    let root: Value =
+    let mut root: Value =
         serde_json::from_slice(data).map_err(|error| Error::Json(error.to_string()))?;
+    let mut budget = Budget::default();
+    limits::trim_json(&mut root, &mut budget)?;
     let Some(object) = root.as_object() else { return Err(Error::NotASnapshot) };
     let windows = objects(object.get("windows")).unwrap_or_default();
     if windows.len() > limits::MAX_WINDOWS {
@@ -150,22 +154,32 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     if all.len() > limits::MAX_WORKSPACES {
         return Err(Error::TooComplex);
     }
-    let mut budget = Budget::default();
-    limits::validate_json(&root, &mut budget)?;
+    let docks: Vec<Option<&Map<String, Value>>> =
+        windows.iter().map(|window| window.get("dock").and_then(Value::as_object)).collect();
     for workspace in &all {
         limits::validate_workspace(workspace, &mut budget)?;
     }
+    for dock in docks.iter().flatten() {
+        limits::validate_workspace(dock, &mut budget)?;
+    }
     // Classic merges checkpoints only after an unclean exit, whose last save
     // is an autosave: one without any scrollback.
+    let mut all_containers = all.clone();
+    all_containers.extend(docks.iter().flatten().copied());
     let mut scrollback = Checkpoints {
-        folder: checkpoints.filter(|_| !carries_scrollback(&all)).map(Path::to_path_buf),
+        folder: checkpoints
+            .filter(|_| !budget.dropped_scrollback && !carries_scrollback(&all_containers))
+            .map(Path::to_path_buf),
         spent: 0,
     };
     let clues: Vec<names::Clues> =
         all.iter().map(|workspace| names::clues(workspace, home)).collect();
     let mut names = names::names(&clues).into_iter();
     let mut decoded = Vec::with_capacity(windows.len());
-    for ((window, manager), workspaces) in windows.iter().zip(&managers).zip(&per_window) {
+    for (window_index, (((window, manager), workspaces), dock_value)) in
+        windows.iter().zip(&managers).zip(&per_window).zip(&docks).enumerate()
+    {
+        let window_id = text(window, &["windowId", "window_id"]).map(str::to_string);
         let workspaces = workspaces
             .iter()
             .map(|value| {
@@ -173,17 +187,21 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
                 workspace(value, name, home, &mut scrollback)
             })
             .collect();
+        let dock = dock_value.and_then(|value| {
+            decode_dock(value, window_id.as_deref(), window_index, home, &mut scrollback)
+        });
         let groups = ["workspaceGroups", "workspace_groups"]
             .iter()
             .find_map(|name| objects(manager.get(*name)))
             .unwrap_or_default();
         decoded.push(Window {
-            id: text(window, &["windowId", "window_id"]).map(str::to_string),
+            id: window_id,
             frame: rect(window.get("frame")),
             selected_workspace: ["selectedWorkspaceIndex", "selected_workspace_index"]
                 .iter()
                 .find_map(|name| integer(manager.get(*name))),
             workspaces,
+            dock,
             groups: groups.into_iter().filter_map(group).collect(),
         });
     }
@@ -217,8 +235,10 @@ fn flag(value: &Map<String, Value>, names: &[&str]) -> bool {
     names.iter().find_map(|name| value.get(*name).and_then(Value::as_bool)).unwrap_or(false)
 }
 
+/// A group; none without an id, or with one too long for the ledger step
+/// that records it (`MAX_KEY_BYTES`): its workspaces come over ungrouped.
 fn group(value: &Map<String, Value>) -> Option<Group> {
-    let id = non_empty(value, &["id"])?.to_string();
+    let id = non_empty(value, &["id"]).filter(|id| id.len() <= MAX_KEY_BYTES)?.to_string();
     Some(Group {
         id,
         name: text(value, &["name"]).unwrap_or_default().to_string(),
@@ -279,11 +299,80 @@ impl Checkpoints {
 
 /// `8-4-4-4-12` hexadecimal digits.
 fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
-            group.len() == length && group.bytes().all(|byte| byte.is_ascii_hexdigit())
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(idx, &b)| match idx {
+        8 | 13 | 18 | 23 => b == b'-',
+        _ => b.is_ascii_hexdigit(),
+    })
+}
+
+fn decode_dock(
+    value: &Map<String, Value>,
+    window_id: Option<&str>,
+    window_index: usize,
+    home: &str,
+    checkpoints: &mut Checkpoints,
+) -> Option<Workspace> {
+    let panels = objects(value.get("panels")).unwrap_or_default();
+    let entries: Vec<(&str, Tab)> = panels
+        .iter()
+        .filter_map(|panel| {
+            let id = panel.get("id")?.as_str()?;
+            tab(panel, || checkpoints.take(id)).map(|tab| (id, tab))
         })
+        .collect();
+    let left_out_panels = panels.iter().any(|panel| {
+        !matches!(
+            panel.get("type").and_then(Value::as_str).unwrap_or("terminal"),
+            "terminal" | "browser"
+        )
+    });
+    let mut by_id: HashMap<&str, &Tab> = HashMap::new();
+    for (id, tab) in &entries {
+        by_id.entry(id).or_insert(tab);
+    }
+    let decoded_layout = match value.get("layout").and_then(Value::as_object) {
+        Some(layout_value) => layout(layout_value, &by_id, &mut HashSet::new()),
+        None => {
+            let mut seen = HashSet::new();
+            let tabs = entries
+                .iter()
+                .filter(|(id, _)| seen.insert(*id))
+                .map(|(_, tab)| tab.clone())
+                .collect();
+            Layout::Pane(Pane { tabs, selected_tab: 0 })
+        }
+    };
+    if decoded_layout.tabs().is_empty() {
+        return None;
+    }
+    let working_directory = decoded_layout
+        .tabs()
+        .into_iter()
+        .find_map(|tab| {
+            tab.agent
+                .as_ref()
+                .and_then(|agent| agent.working_directory.as_deref())
+                .or(tab.working_directory.as_deref())
+        })
+        .unwrap_or(home)
+        .to_string();
+    Some(Workspace {
+        key: names::dock_key(window_id, window_index, value),
+        name: "Dock".to_string(),
+        named: false,
+        working_directory,
+        layout: decoded_layout,
+        remote: None,
+        cloud_vm: None,
+        left_out_panels,
+        color: None,
+        pinned: false,
+        group_id: None,
+    })
 }
 
 fn workspace(
@@ -308,14 +397,14 @@ fn workspace(
         )
     });
     // A snapshot can name a panel twice; the first wins.
-    let mut by_id: std::collections::HashMap<&str, &Tab> = std::collections::HashMap::new();
+    let mut by_id: HashMap<&str, &Tab> = HashMap::new();
     for (id, tab) in &entries {
         by_id.entry(id).or_insert(tab);
     }
     let layout = match value.get("layout").and_then(Value::as_object) {
-        Some(layout_value) => layout(layout_value, &by_id),
+        Some(layout_value) => layout(layout_value, &by_id, &mut HashSet::new()),
         None => {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             let tabs = entries
                 .iter()
                 .filter(|(id, _)| seen.insert(*id))
@@ -327,6 +416,7 @@ fn workspace(
     Workspace {
         key: names::key(value, &name, home),
         name,
+        named: names::named_by_person(value),
         working_directory: names::directory(value, home),
         layout,
         remote: remote(value),
@@ -334,7 +424,9 @@ fn workspace(
         left_out_panels,
         color: non_empty(value, &["customColor", "custom_color"]).map(str::to_string),
         pinned: value.get("isPinned").and_then(Value::as_bool).unwrap_or(false),
-        group_id: non_empty(value, &["groupId", "group_id"]).map(str::to_string),
+        group_id: non_empty(value, &["groupId", "group_id"])
+            .filter(|id| id.len() <= MAX_KEY_BYTES)
+            .map(str::to_string),
     }
 }
 
@@ -349,8 +441,8 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
                 .or_else(|| text(panel, &["directory", "working_directory"]))
                 .map(str::to_string);
             let agent = terminal.and_then(|terminal| {
-                running_agent(terminal.get("agent"), directory.as_deref())
-                    .or_else(|| ended_agent(terminal.get("resumeBinding"), directory.as_deref()))
+                running_agent(terminal, directory.as_deref())
+                    .or_else(|| bound_agent(terminal, directory.as_deref()))
             });
             let own = terminal
                 .and_then(|terminal| terminal.get("scrollback"))
@@ -380,38 +472,110 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
     }
 }
 
-/// A Claude Code or Codex session classic recorded; other agents have no
-/// acpmux harness to resume them.
-fn running_agent(value: Option<&Value>, directory: Option<&str>) -> Option<Agent> {
-    let value = value?.as_object()?;
-    let kind = value.get("kind")?.as_str().filter(|kind| matches!(*kind, "claude" | "codex"))?;
+/// Only carry the provider's account folder. Never trust a snapshot's command or flags.
+fn account_directory(value: &Map<String, Value>, kind: &str) -> Option<String> {
+    let key = match kind {
+        "codex" => "CODEX_HOME",
+        "claude" => "CLAUDE_CONFIG_DIR",
+        _ => return None,
+    };
+    let path = value.get("environment")?.get(key)?.as_str()?;
+    (path.starts_with('/') && path.len() <= 4096 && !path.chars().any(char::is_control))
+        .then(|| path.to_string())
+}
+
+fn terminal_harness(value: &Map<String, Value>) -> Option<&str> {
+    value.get("kind")?.as_str().filter(|kind| crate::model::terminal_resume(kind).is_some())
+}
+
+fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
+    let value = terminal.get("agent")?.as_object()?;
+    let kind = terminal_harness(value)?;
     let session = non_empty(value, &["sessionId", "session_id"])?;
+    let binding = terminal.get("resumeBinding").and_then(Value::as_object);
+    let matching = binding.is_none_or(|binding| {
+        binding.get("source").and_then(Value::as_str) == Some("agent-hook")
+            && binding.get("kind").and_then(Value::as_str) == Some(kind)
+            && binding.get("checkpointId").and_then(Value::as_str) == Some(session)
+            && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
+    });
+    let local = !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
+    let auto_resume = local
+        && ((matching
+            && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true)))
+            || normally_ended_claude(value, binding, kind, session, terminal));
+    let account_directory = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| account_directory(launch, kind))
+        .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
+    let recorded = text(value, &["workingDirectory", "working_directory"]);
+    let launched = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| text(launch, &["workingDirectory"]));
+    // Claude files a conversation under the folder it started in, and
+    // `claude --resume <id>` finds it only from there. Classic's binding pins
+    // that folder (`AgentResumeWorkingDirectory`); the agent's own folder
+    // follows Claude's later `cd`s. Other harnesses reopen where they worked.
+    let working_directory = if kind == "claude" {
+        binding.filter(|_| matching).and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
+    } else {
+        recorded.or(launched)
+    };
     Some(Agent {
+        auto_resume,
+        account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: text(value, &["workingDirectory", "working_directory"])
-            .or(directory)
-            .map(str::to_string),
+        working_directory: working_directory.or(directory).map(str::to_string),
     })
 }
 
-/// The session of an agent that exited: classic then keeps only its
-/// `resumeBinding` (`checkpointId` is the session id). Only a binding the
-/// agent's own hook recorded names a session; a persistent SSH launch's
-/// session is on its host, not this Mac.
-fn ended_agent(binding: Option<&Value>, directory: Option<&str>) -> Option<Agent> {
-    let binding = binding?.as_object()?;
+/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude session that ended normally (no prompt turn left, or
+/// no marker and the process already stopped) resumes on its own when its local hook binding names the same
+/// session with automatic resume on. Classic restored these unasked, so an update must too.
+fn normally_ended_claude(
+    agent: &Map<String, Value>,
+    binding: Option<&Map<String, Value>>,
+    kind: &str,
+    session: &str,
+    terminal: &Map<String, Value>,
+) -> bool {
+    let Some(binding) = binding else { return false };
+    let turn = agent.get("hadActivePromptTurn").and_then(Value::as_bool);
+    let running = terminal.get("wasAgentRunning").and_then(Value::as_bool);
+    kind == "claude"
+        && (turn == Some(false) || (turn.is_none() && running == Some(false)))
+        && binding.get("source").and_then(Value::as_str) == Some("agent-hook")
+        && binding.get("kind").and_then(Value::as_str).map(str::trim) == Some("claude")
+        && binding.get("checkpointId").and_then(Value::as_str).map(str::trim)
+            == Some(session.trim())
+        && binding.get("autoResume").and_then(Value::as_bool) == Some(true)
+        && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
+}
+
+/// Classic can retain just the hook binding for a running session or after exit.
+/// Only explicit liveness and consent let a binding alone start a local agent.
+fn bound_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
+    let binding = terminal.get("resumeBinding")?.as_object()?;
     if binding.get("source").and_then(Value::as_str) != Some("agent-hook") {
         return None;
     }
-    let flavor =
-        binding.get("launchFlavor").and_then(|flavor| flavor.get("kind")).and_then(Value::as_str);
-    if flavor.unwrap_or("local") != "local" {
+    if binding
+        .get("launchFlavor")
+        .is_some_and(|flavor| flavor.get("kind").and_then(Value::as_str) != Some("local"))
+    {
         return None;
     }
-    let kind = binding.get("kind")?.as_str().filter(|kind| matches!(*kind, "claude" | "codex"))?;
+    let kind = terminal_harness(binding)?;
     let session = binding.get("checkpointId")?.as_str().filter(|id| !id.is_empty())?;
     Some(Agent {
+        auto_resume: terminal.get("agent").is_none_or(Value::is_null)
+            && terminal.get("wasAgentRunning").and_then(Value::as_bool) == Some(true)
+            && binding.get("autoResume").and_then(Value::as_bool) == Some(true)
+            && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]),
+        account_directory: account_directory(binding, kind),
         harness: kind.to_string(),
         session_id: session.to_string(),
         working_directory: text(binding, &["cwd"]).or(directory).map(str::to_string),
@@ -450,7 +614,15 @@ fn legacy_cloud_vm(remote: &Map<String, Value>) -> Option<String> {
     (remote.get("transport").and_then(Value::as_str) == Some("websocket")).then(String::new)
 }
 
-fn layout(value: &Map<String, Value>, panels: &std::collections::HashMap<&str, &Tab>) -> Layout {
+/// The split tree from classic's `layout`. Each panel is placed once, where
+/// the tree first names it: classic keeps a panel in one pane, so a damaged
+/// snapshot that names it again (256 times in each of 16 panes) does not
+/// copy its scrollback once per reference, past every input budget.
+fn layout<'a>(
+    value: &'a Map<String, Value>,
+    panels: &HashMap<&str, &Tab>,
+    placed: &mut HashSet<&'a str>,
+) -> Layout {
     if value.get("type").and_then(Value::as_str) == Some("split") {
         let split = value.get("split").and_then(Value::as_object).unwrap_or(value);
         let orientation = match split.get("orientation").and_then(Value::as_str) {
@@ -461,10 +633,11 @@ fn layout(value: &Map<String, Value>, panels: &std::collections::HashMap<&str, &
             .iter()
             .find_map(|name| split.get(*name).and_then(Value::as_f64))
             .unwrap_or(0.5);
-        let side = |name: &str| {
-            layout(split.get(name).and_then(Value::as_object).unwrap_or(&EMPTY), panels)
+        let mut side = |name: &str| {
+            layout(split.get(name).and_then(Value::as_object).unwrap_or(&EMPTY), panels, placed)
         };
-        let (first, second) = (side("first"), side("second"));
+        let first = side("first");
+        let second = side("second");
         // A side with no tab left closes up; the other takes its space.
         let empty = |layout: &Layout| matches!(layout, Layout::Pane(pane) if pane.tabs.is_empty());
         if empty(&second) {
@@ -484,11 +657,16 @@ fn layout(value: &Map<String, Value>, panels: &std::collections::HashMap<&str, &
     let ids = strings(pane.get("panelIds"))
         .or_else(|| strings(pane.get("panel_ids")))
         .unwrap_or_default();
-    // Only panels the snapshot still has become tabs; the selection counts those.
-    let resolved: Vec<&str> = ids.into_iter().filter(|id| panels.contains_key(id)).collect();
-    let tabs = resolved.iter().map(|id| (*panels[id]).clone()).collect();
+    // Only panels the snapshot still has, and not placed already, become
+    // tabs; the selection counts those.
+    let resolved: Vec<(&str, &Tab)> = ids
+        .into_iter()
+        .filter_map(|id| panels.get(id).map(|tab| (id, *tab)))
+        .filter(|(id, _)| placed.insert(*id))
+        .collect();
+    let tabs = resolved.iter().map(|(_, tab)| (*tab).clone()).collect();
     let selected = text(pane, &["selectedPanelId", "selected_panel_id"])
-        .and_then(|chosen| resolved.iter().position(|id| *id == chosen))
+        .and_then(|chosen| resolved.iter().position(|(id, _)| *id == chosen))
         .unwrap_or(0);
     Layout::Pane(Pane { tabs, selected_tab: selected })
 }

@@ -66,6 +66,10 @@ pub struct Totals {
     /// What cache reads saved against the input price, at the bundled table
     /// (`PriceTable::cache_savings`), whoever priced the turn; 0 for a model the table lacks.
     pub cache_saved_usd: f64,
+    /// Cloud machine time the turns ran, at the VM's list rate (`hub/turn_cost.rs`
+    /// `computeCostUsd`); 0 off Cloud and in lines from before it was kept. Not in `cost_usd`,
+    /// which stays model spend: a task's whole cost is the two added.
+    pub compute_cost_usd: f64,
     pub turns: u64,
     pub tool_calls: u64,
     pub wall_ms: u64,
@@ -85,6 +89,7 @@ impl Totals {
         self.cache_write_tokens += o.cache_write_tokens;
         self.cache_write_1h_tokens += o.cache_write_1h_tokens;
         self.cache_saved_usd += o.cache_saved_usd;
+        self.compute_cost_usd += o.compute_cost_usd;
         self.turns += o.turns;
         self.tool_calls += o.tool_calls;
         self.wall_ms += o.wall_ms;
@@ -185,7 +190,7 @@ pub(crate) fn repo_of_pull(url: &str) -> Option<String> {
 }
 
 /// The vendor a model's spend goes to: from the session's family, else the model's
-/// `provider/` prefix or the price table, else the family itself.
+/// `provider/` prefix or the price table, else the family itself (`antigravity`/`agy` -> `google`).
 pub fn vendor_of(family: &str, model: &str) -> String {
     match family {
         "claude" => return "anthropic".into(),
@@ -199,7 +204,11 @@ pub fn vendor_of(family: &str, model: &str) -> String {
     if let Some((vendor, _)) = crate::pricing::table().lookup(model) {
         return vendor.to_owned();
     }
-    if family.is_empty() { "unknown".into() } else { family.to_owned() }
+    match family {
+        "" => "unknown".into(),
+        "antigravity" | "agy" => "google".into(),
+        _ => family.to_owned(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -416,7 +425,10 @@ impl Ledger {
             let path = dir.join(store::FILE);
             let (size, awaiting_seed) = {
                 let mut s = state.lock().unwrap_or_else(PoisonError::into_inner);
-                let size = store::fold(&path, &mut s);
+                let size = {
+                    let _phase = crate::gauges::global().phase("ledger fold");
+                    store::fold(&path, &mut s)
+                };
                 // Folded sessions with no repository yet: their folder's origin, once.
                 let ids: Vec<Arc<str>> = s.sessions.keys().cloned().collect();
                 for id in ids {
@@ -588,6 +600,11 @@ impl Ledger {
             cache_write_1h_tokens: msg.get("cacheWrite1hTokens").and_then(Value::as_u64),
         };
         let mut totals = Totals::priced(&model, &usage, 1);
+        totals.compute_cost_usd = msg
+            .get("computeCostUsd")
+            .and_then(Value::as_f64)
+            .filter(|c| c.is_finite() && *c >= 0.0)
+            .unwrap_or(0.0);
         let version = crate::pricing::table().version.clone();
         let cwd = ctx.info.cwd.clone();
         let mut s = self.lock();
@@ -781,5 +798,5 @@ impl Seed {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests;

@@ -41,38 +41,32 @@ pub(crate) fn apply(mut set: impl FnMut(&'static str, Option<&'static str>)) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The path of the terminal the agent starts on, for its hooks: Claude Code
+/// runs a hook in a new session, with no controlling terminal, so the hook
+/// cannot open `/dev/tty` to send the agent's OSC 7577 report
+/// (docs/program-resume.md); it opens this path instead (cmux-tui-hook
+/// `session_ledger.rs` reads the same name).
+pub(crate) const AGENT_TTY_ENV: &str = "CMUX_TUI_AGENT_TTY";
 
-    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
-        move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| OsString::from(*v))
+/// The terminal this wrapper runs on (its stdin, else its stderr), set only
+/// in a pane that gave an OSC 7577 token: the terminal the agent will hold.
+pub(crate) fn agent_tty() -> Option<OsString> {
+    std::env::var_os("OSC7577_TOKEN")?;
+    #[cfg(unix)]
+    for fd in [0, 2] {
+        use std::os::unix::ffi::OsStrExt as _;
+        let mut buffer = [0 as libc::c_char; 256];
+        // SAFETY: `buffer` is writable for its length; a closed or non-tty
+        // fd makes ttyname_r fail without writing.
+        if unsafe { libc::ttyname_r(fd, buffer.as_mut_ptr(), buffer.len()) } == 0 {
+            // SAFETY: ttyname_r wrote a NUL-terminated name into `buffer`.
+            let name = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) };
+            return Some(std::ffi::OsStr::from_bytes(name.to_bytes()).to_os_string());
+        }
     }
-
-    #[test]
-    fn an_agent_in_a_cmux_terminal_sees_ghostty_without_a_version() {
-        let edits = agent_identity_edits(env(&[
-            ("TERM_PROGRAM", "cmux"),
-            ("TERM_PROGRAM_VERSION", "1.0.0"),
-        ]));
-        assert_eq!(
-            edits,
-            vec![
-                IdentityEdit::Set("TERM_PROGRAM", "ghostty"),
-                IdentityEdit::Remove("TERM_PROGRAM_VERSION")
-            ]
-        );
-    }
-
-    #[test]
-    fn an_agent_outside_cmux_keeps_its_terminal_identity() {
-        assert!(
-            agent_identity_edits(env(&[
-                ("TERM_PROGRAM", "iTerm.app"),
-                ("TERM_PROGRAM_VERSION", "3.6")
-            ]))
-            .is_empty()
-        );
-        assert!(agent_identity_edits(env(&[])).is_empty());
-    }
+    None
 }
+
+#[cfg(test)]
+#[path = "agent_terminal_identity_tests.rs"]
+mod tests;

@@ -1,3 +1,4 @@
+import CmuxEgress
 public import Foundation
 
 /// Posts report bodies with an ephemeral session: no cookies, no cache, no credentials, fixed
@@ -34,11 +35,11 @@ public nonisolated struct URLSessionHangReportTransport: HangReportTransport {
         configuration.timeoutIntervalForRequest = 30
         configuration.httpAdditionalHeaders = Self.fixedHeaders
         if !protocolClasses.isEmpty { configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? []) }
-        session = URLSession(configuration: configuration)
+        session = CmuxEgress.session(site: "CmuxNextHangReports.URLSessionHangReportTransport", configuration: configuration)
     }
 
     /// Posts one body; see ``HangReportTransportResult``.
-    public func send(_ body: Data) async -> HangReportTransportResult {
+    @concurrent public func send(_ body: Data) async -> HangReportTransportResult {
         guard let endpoint else { return .refused(status: 0) }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"

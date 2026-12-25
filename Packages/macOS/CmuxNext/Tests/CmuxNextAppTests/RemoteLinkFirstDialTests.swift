@@ -2,7 +2,7 @@
 import CmuxNextCompat
 @testable import CmuxNextDaemon
 @testable import CmuxNextDaemonService
-import CmuxNextRemote
+@testable import CmuxNextRemote
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -35,6 +35,9 @@ import Testing
         print('remote connect: the remote cmux-tui is older than this client [remote-protocol-older]', file=sys.stderr, flush=True)
         sys.exit(1)
     REFUSED = 'ssh: connect to host drill port 22: Connection refused'
+    if os.path.exists(p('remote-fails')):
+        REFUSED = 'all remote route candidates failed: ssh://drill: link transport failed: the ssh link ended (ssh exit 1)'
+        print(open(p('remote-fails')).read() or 'cmux-tui: remote mux owner exited exit status: 1; inspect /h/daemon.log', file=sys.stderr, flush=True)
     state = {'state': 'connecting', 'reason': None}
     lock = threading.Condition()
     def reachable(): return os.path.exists(p('reachable'))
@@ -96,8 +99,12 @@ import Testing
         print(json.dumps({'event': 'connection-snapshot', 'local_socket': local, 'connection': {
             'session_id': 's', 'generation': 1, 'state': name, 'lane_bindings': [], 'physical_link_count': 1,
             'transport': {'provider': 'ssh', 'route': 'ssh://drill'}}}), flush=True)
+    open(p('local'), 'w').write(local)
+    while os.path.exists(p('hold-admin')) and not os.path.exists(p('bind')):
+        time.sleep(0.02)
     serve(local + '.admin', admin)
     print('remote connect: link socket ready', file=sys.stderr, flush=True)
+    open(p('ready-printed'), 'w').close()
     if not reachable() and not os.path.exists(p('stall')):
         with lock:
             state.update(state='disconnected', reason=REFUSED)
@@ -206,6 +213,76 @@ import Testing
         #expect(!fixture.lines("admin.log").contains { $0.contains("await-ready") }, "nothing but the link redialed")
     }
 
+    /// ssh reaches the machine, but its older cmux-tui ends every link (another daemon there holds the
+    /// session, a refusal it writes only to its own log). The app said "cannot reach" and redialed for
+    /// good, because the update that fixes it ran only on connect. Now it runs once for the attempt,
+    /// the machine reads as connecting meanwhile, and the same link reaches the updated build.
+    @Test func aRemoteThatCannotStartTheLinkIsUpdatedOnceAndConnects() async throws {
+        let fixture = try Fixture(["remote-fails"])
+        defer { fixture.close() }
+        let updates = Mutex(0), gate = AsyncStream.makeStream(of: Void.self)
+        await fixture.session.link.onRemoteFailure {
+            updates.withLock { $0 += 1 }
+            for await _ in gate.stream { break }
+            return true
+        }
+        await fixture.open()
+        try await Self.waitUntil("the update ran") { updates.withLock { $0 } == 1 }
+        #expect(!fixture.session.linkStatus.needsRecovery, "no failure shows while the update runs: \(fixture.session.linkStatus)")
+        fixture.mark("reachable")
+        gate.continuation.yield()
+        try await Self.waitUntil("the updated machine connected") { fixture.connected }
+        #expect(updates.withLock { $0 } == 1)
+        #expect(fixture.spawns == 1)
+    }
+
+    /// With nothing to update, the machine's own failure shows, never "cannot reach".
+    @Test func aRemoteFailureWithNothingToUpdateIsNotUnreachable() async throws {
+        let fixture = try Fixture(["remote-fails"])
+        defer { fixture.close() }
+        await fixture.session.link.onRemoteFailure { false }
+        await fixture.open()
+        try await Self.waitUntil("the failure shows") { fixture.session.linkStatus.needsRecovery }
+        guard case .failed(let text) = fixture.session.linkStatus else {
+            Issue.record("status is \(fixture.session.linkStatus), not failed")
+            return
+        }
+        #expect(text.contains("remote mux owner exited"))
+    }
+
+    /// A session in use ends the link and waits for the person, also when the link's output still holds
+    /// an earlier dial's refused connection.
+    @Test func aSessionInUseStopsRedialingWhateverAnEarlierDialSaid() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        try "ssh: connect to host drill port 22: Connection refused\ncmux-tui: this session on the machine is in use by another cmux daemon\n"
+            .write(to: fixture.root.appendingPathComponent("remote-fails"), atomically: true, encoding: .utf8)
+        await fixture.session.link.onRemoteFailure { false }
+        await fixture.open()
+        try await Self.waitUntil("the link waits for the person") { fixture.session.waitsForUser }
+        guard case .failed(let text) = fixture.session.linkStatus else {
+            Issue.record("status is \(fixture.session.linkStatus), not failed")
+            return
+        }
+        #expect(text.contains("in use by another cmux daemon"))
+    }
+
+    /// The link redials while an update is planned: an install that starts after it connected would show
+    /// a working machine as installing and close its gate.
+    @Test func anInstallToConnectNeverStartsOverAConnectedOrDisconnectedLink() async throws {
+        let fixture = try Fixture(["reachable"])
+        defer { fixture.close() }
+        await fixture.open()
+        try await Self.waitUntil("connected") { fixture.connected }
+        #expect(await !fixture.session.link.startInstallToConnect())
+        #expect(await fixture.session.link.status == .connected)
+        await fixture.session.link.handle(.disconnect)
+        #expect(await !fixture.session.link.startInstallToConnect())
+        await fixture.session.link.handle(.connect)
+        #expect(await fixture.session.link.startInstallToConnect())
+        #expect(await fixture.session.link.status == .installing)
+    }
+
     /// A person's Reconnect while the link is still on its first dial passes the person's deadline down
     /// (`await-ready`): the link dials at once, over the same process.
     @Test func reconnectPassesThePersonsDeadlineDownToTheLink() async throws {
@@ -250,6 +327,44 @@ import Testing
         }
         #expect(ContinuousClock.now - opened < .seconds(3), "the wait reached the link only after its deadline")
         try await Self.waitUntil("the wait brought the machine up") { fixture.session.linkStatus == .connected }
+        #expect(fixture.spawns == 1)
+    }
+
+    /// Review of #39200, F1: a person's wait sent while the link's socket is not bound yet fails, and
+    /// the ready line can come before that failure is seen. The pending wait was recorded only after
+    /// the failure, so the ready line found nothing to forward and the deadline was lost. This forces
+    /// that order: the first `await-ready` fails, and before its caller resumes the link binds its
+    /// socket, prints the ready line, and the app has time to read it.
+    @Test func aWaitThatFailsBeforeTheSocketIsBoundStillReachesTheLink() async throws {
+        let fixture = try Fixture(["up-on-wake", "stall", "hold-admin"])
+        defer { fixture.close() }
+        let root = fixture.root
+        let bind = root.appendingPathComponent("bind").path
+        let printed = root.appendingPathComponent("ready-printed").path
+        // Only the first failed wait: the observer alone makes `bind`.
+        await fixture.session.link.observeAdminExchanges { line, answered in
+            guard !answered, line.contains("await-ready"), !FileManager.default.fileExists(atPath: bind) else { return }
+            FileManager.default.createFile(atPath: bind, contents: nil)
+            let until = Date().addingTimeInterval(5)
+            while !FileManager.default.fileExists(atPath: printed), Date() < until { Thread.sleep(forTimeInterval: 0.02) }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        await fixture.open()
+        try await Self.waitUntil("the link started and waits to bind its socket") { !fixture.lines("local").isEmpty }
+        let link = fixture.session.link
+        var running = false
+        for _ in 0..<100 where !running {
+            running = await link.pid != nil
+            if !running { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        try #require(running)
+        let wait = Task { await link.awaitReady(within: .seconds(4)) }
+        defer { wait.cancel() }
+        try await Self.waitUntil("the first wait failed, and the ready line came before it was seen") {
+            FileManager.default.fileExists(atPath: bind) && FileManager.default.fileExists(atPath: printed)
+        }
+        try await Self.waitUntil("the person's wait reached the link and brought it up") { fixture.connected }
+        #expect(fixture.lines("admin.log").contains { $0.contains("await-ready") }, "\(fixture.lines("admin.log"))")
         #expect(fixture.spawns == 1)
     }
 

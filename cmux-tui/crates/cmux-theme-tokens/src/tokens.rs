@@ -35,6 +35,38 @@ pub struct ThemeInput {
     /// `appearance.themeEdits` (set by the app), else the theme file's
     /// `# cmux-accent = #rrggbb` line (set by `load`). Wins over `accent`.
     pub accent_color: Option<Rgb>,
+    /// What the selection fill takes (`appearance.selection`): the accent's
+    /// tint (the default) or the neutral fill whatever the accent.
+    pub selection: ThemeSelection,
+}
+
+/// `appearance.selection`: `Accent` (the default) tints the selection fill
+/// with the accent when there is one, as before; `Neutral` keeps the neutral
+/// fill whatever the accent (a gray selected row beside a blue Send button).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ThemeSelection {
+    #[default]
+    Accent,
+    Neutral,
+}
+
+impl ThemeSelection {
+    /// Every value, in the schema's order.
+    pub const ALL: [ThemeSelection; 2] = [Self::Accent, Self::Neutral];
+
+    /// The cmux.json value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accent => "accent",
+            Self::Neutral => "neutral",
+        }
+    }
+
+    /// The value cmux.json writes; `None` for anything else.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
 }
 
 /// Ghostty's default ANSI 0...15.
@@ -70,6 +102,7 @@ impl ThemeInput {
         cursor: None,
         accent: ThemeAccent::Neutral,
         accent_color: None,
+        selection: ThemeSelection::Accent,
     };
 
     /// This theme with the chrome accent `accent` (`appearance.accent`).
@@ -231,28 +264,45 @@ impl ThemeTokens {
         let accent = app.map(|app| app.get(AppToken::Accent));
 
         let hover = color("hoverFill");
-        // An accent selection is the app theme's (the accent over the background).
-        let selection = match accent {
+        // An accent selection is the app theme's (the accent over the background);
+        // `appearance.selection: neutral` keeps the neutral fill whatever the accent.
+        let selection_accent = accent.filter(|_| input.selection == ThemeSelection::Accent);
+        let selection = match selection_accent {
             Some(accent) => accent.with_alpha(if is_dark { 0.26 } else { 0.16 }),
             None => color("selectionFill"),
         };
         // The other rows of a multi-selection: the selection's color at 0.7 of its weight.
-        let secondary_selection = match accent {
+        let secondary_selection = match selection_accent {
             Some(accent) => accent.with_alpha(if is_dark { 0.18 } else { 0.11 }),
             None => color("secondarySelectionFill"),
         };
         let pressed = color("pressedFill");
         // Text must hold its contrast on the strongest fill it can sit on.
-        let worst_surface = [pressed.composited(bg), selection.composited(bg)]
-            .into_iter()
-            .min_by(|a, b| fg.contrast(*a).total_cmp(&fg.contrast(*b)))
-            .unwrap_or(bg);
+        let fg_lum = fg.relative_luminance();
+        let pressed_bg = pressed.composited(bg);
+        let selection_bg = selection.composited(bg);
+        let worst_surface = if selection_bg.contrast_lum(fg_lum) < pressed_bg.contrast_lum(fg_lum) {
+            selection_bg
+        } else {
+            pressed_bg
+        };
         // In a see-through window the quieter inks also hold over the tint
         // on the worst desktop for the theme; the tint stays the opacity.
-        let see_through =
-            see_through_surfaces(bg, input.background_opacity, is_dark, &[pressed, selection]);
+        let mut st_buf = [Rgb::BLACK; 3];
+        let st_len = if input.background_opacity >= 1.0 {
+            0
+        } else {
+            let tint = bg.with_alpha(input.background_opacity).composited(if is_dark {
+                Rgb::WHITE
+            } else {
+                Rgb::BLACK
+            });
+            st_buf = [tint, pressed.composited(tint), selection.composited(tint)];
+            3
+        };
+        let see_through = st_buf.get(..st_len).unwrap_or_default();
         let (primary, secondary, tertiary) =
-            inks(fg, [worst_surface, bg], &see_through, bg, text_minimum, mark_minimum);
+            inks(fg, [worst_surface, bg], see_through, bg, text_minimum, mark_minimum);
         // The config's selection fill, when text reads on it (an
         // inverse-video selection keeps the derived one).
         let config_selection = input
@@ -328,10 +378,12 @@ impl ThemeTokens {
             return page.mixed(Rgb::WHITE, lift);
         }
         let secondary = self.text_secondary.with_alpha(1.0);
+        let secondary_lum = secondary.relative_luminance();
         let mut step = (lift * 100.0).round() / 100.0;
         while step > 0.0 {
             let fill = page.mixed(text, step);
-            if secondary.contrast(self.hover_fill.composited(fill)) >= MINIMUM_TEXT_CONTRAST {
+            if self.hover_fill.composited(fill).contrast_lum(secondary_lum) >= MINIMUM_TEXT_CONTRAST
+            {
                 return fill;
             }
             step -= 0.01;
@@ -354,13 +406,14 @@ impl ThemeTokens {
 /// `color`, pushed away from `surface` (toward white or black) until it
 /// reaches `minimum` contrast.
 pub fn readable(color: Rgb, surface: Rgb, minimum: f64) -> Rgb {
-    if color.contrast(surface) >= minimum {
+    let surface_lum = surface.relative_luminance();
+    if color.contrast_lum(surface_lum) >= minimum {
         return color;
     }
-    let pole = if surface.relative_luminance() < 0.18 { Rgb::WHITE } else { Rgb::BLACK };
+    let pole = if surface_lum < 0.18 { Rgb::WHITE } else { Rgb::BLACK };
     let mut step = 0.0;
     let mut candidate = color;
-    while step < 1.0 && candidate.contrast(surface) < minimum {
+    while step < 1.0 && candidate.contrast_lum(surface_lum) < minimum {
         step += 0.02;
         candidate = color.mixed(pole, step);
     }
@@ -384,23 +437,40 @@ pub fn inks(
     text_minimum: f64,
     mark_minimum: f64,
 ) -> (Rgb, Rgb, Rgb) {
-    let least = |ink: Rgb| rows.iter().map(|row| ink.contrast(*row)).fold(f64::INFINITY, f64::min);
-    let poles = if Rgb::BLACK.contrast(rows[0]) > Rgb::WHITE.contrast(rows[0]) {
+    let [row0, row1] = rows;
+    let lum0 = row0.relative_luminance();
+    let lum1 = row1.relative_luminance();
+    let row_lums = [lum0, lum1];
+    let least = |ink: Rgb| {
+        let lum = ink.relative_luminance();
+        crate::rgb::contrast_lums(lum, lum0).min(crate::rgb::contrast_lums(lum, lum1))
+    };
+    let poles = if crate::rgb::contrast_lums(0.0, lum0) > crate::rgb::contrast_lums(1.0, lum0) {
         [Rgb::BLACK, Rgb::WHITE]
     } else {
         [Rgb::WHITE, Rgb::BLACK]
     };
     let mut chosen: Option<(f64, (Rgb, Rgb, Rgb))> = None;
     for pole in poles {
-        let primary = readable_over(foreground, &rows, pole, text_minimum);
-        let ink_surface = rows
-            .iter()
-            .chain(see_through)
-            .copied()
-            .min_by(|a, b| primary.contrast(*a).total_cmp(&primary.contrast(*b)))
-            .unwrap_or(bg);
-        let secondary = muted(primary, bg, 0.38, ink_surface, text_minimum);
-        let tertiary = muted(primary, bg, 0.55, ink_surface, mark_minimum);
+        let primary = readable_over_lums(foreground, &row_lums, pole, text_minimum);
+        let primary_lum = primary.relative_luminance();
+        let mut best_contrast = crate::rgb::contrast_lums(primary_lum, lum0);
+        let mut ink_surface_lum = lum0;
+        let c1 = crate::rgb::contrast_lums(primary_lum, lum1);
+        if c1 < best_contrast {
+            best_contrast = c1;
+            ink_surface_lum = lum1;
+        }
+        for surface in see_through {
+            let s_lum = surface.relative_luminance();
+            let c = crate::rgb::contrast_lums(primary_lum, s_lum);
+            if c < best_contrast {
+                best_contrast = c;
+                ink_surface_lum = s_lum;
+            }
+        }
+        let secondary = muted_lum(primary, bg, 0.38, ink_surface_lum, text_minimum);
+        let tertiary = muted_lum(primary, bg, 0.55, ink_surface_lum, mark_minimum);
         let score = least(primary).min(least(secondary)).min(text_minimum);
         if chosen.is_none_or(|(best, _)| score > best) {
             chosen = Some((score, (primary, secondary, tertiary)));
@@ -409,10 +479,11 @@ pub fn inks(
     chosen.map_or((foreground, foreground, foreground), |(_, inks)| inks)
 }
 
-/// `color` walked toward `pole` until it reaches `minimum` contrast over
-/// every surface (or `pole`); port of Swift `ThemeTokens.readable(_:over:toward:minimum:)`.
-pub fn readable_over(color: Rgb, surfaces: &[Rgb], pole: Rgb, minimum: f64) -> Rgb {
-    let reads = |ink: Rgb| surfaces.iter().all(|surface| ink.contrast(*surface) >= minimum);
+fn readable_over_lums(color: Rgb, surface_lums: &[f64], pole: Rgb, minimum: f64) -> Rgb {
+    let reads = |ink: Rgb| {
+        let lum = ink.relative_luminance();
+        surface_lums.iter().all(|&s| crate::rgb::contrast_lums(lum, s) >= minimum)
+    };
     let mut step = 0.0;
     let mut candidate = color;
     while step < 1.0 && !reads(candidate) {
@@ -420,6 +491,25 @@ pub fn readable_over(color: Rgb, surfaces: &[Rgb], pole: Rgb, minimum: f64) -> R
         candidate = color.mixed(pole, step);
     }
     candidate
+}
+
+/// `color` walked toward `pole` until it reaches `minimum` contrast over
+/// every surface (or `pole`); port of Swift `ThemeTokens.readable(_:over:toward:minimum:)`.
+pub fn readable_over(color: Rgb, surfaces: &[Rgb], pole: Rgb, minimum: f64) -> Rgb {
+    if surfaces.len() <= 8 {
+        let mut lums = [0.0f64; 8];
+        for (dst, s) in lums.iter_mut().zip(surfaces) {
+            *dst = s.relative_luminance();
+        }
+        return readable_over_lums(
+            color,
+            lums.get(..surfaces.len()).unwrap_or_default(),
+            pole,
+            minimum,
+        );
+    }
+    let lums: Vec<f64> = surfaces.iter().map(|s| s.relative_luminance()).collect();
+    readable_over_lums(color, &lums, pole, minimum)
 }
 
 /// What text sits on in a window of `opacity` below 1 (port of
@@ -434,16 +524,20 @@ pub fn see_through_surfaces(bg: Rgb, opacity: f64, is_dark: bool, fills: &[Rgb])
     std::iter::once(tint).chain(fills.iter().map(|fill| fill.composited(tint))).collect()
 }
 
-/// `color` mixed toward `target` as far as `limit` allows while keeping
-/// `minimum` contrast over `surface`.
-pub fn muted(color: Rgb, target: Rgb, limit: f64, surface: Rgb, minimum: f64) -> Rgb {
+fn muted_lum(color: Rgb, target: Rgb, limit: f64, surface_lum: f64, minimum: f64) -> Rgb {
     let mut fraction = limit;
     while fraction > 0.0 {
         let candidate = color.mixed(target, fraction);
-        if candidate.contrast(surface) >= minimum {
+        if candidate.contrast_lum(surface_lum) >= minimum {
             return candidate;
         }
         fraction -= 0.01;
     }
     color
+}
+
+/// `color` mixed toward `target` as far as `limit` allows while keeping
+/// `minimum` contrast over `surface`.
+pub fn muted(color: Rgb, target: Rgb, limit: f64, surface: Rgb, minimum: f64) -> Rgb {
+    muted_lum(color, target, limit, surface.relative_luminance(), minimum)
 }

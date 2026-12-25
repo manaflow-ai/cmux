@@ -1,5 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextBridge
 public import CmuxNextDaemon
 import Foundation
 
@@ -31,12 +30,12 @@ extension WorkspaceActivityName {
         /// What the person reads.
         public var text: String {
             switch self {
-            case .noWorkspace: String(localized: "workspaceNaming.nameFromActivity.noWorkspace", defaultValue: "No workspace to name.", bundle: .module)
-            case .nothingToNameFrom: String(localized: "workspaceNaming.nameFromActivity.nothing", defaultValue: "This workspace has no activity to name it from.", bundle: .module)
-            case .noAgents: String(localized: "workspaceNaming.nameFromActivity.noAgents", defaultValue: "Name from Activity needs the agent service, which is not running.", bundle: .module)
-            case .noName: String(localized: "workspaceNaming.nameFromActivity.noName", defaultValue: "The model did not suggest a name.", bundle: .module)
-            case .oldDaemon: String(localized: "workspaceNaming.nameFromActivity.oldDaemon", defaultValue: "This workspace's machine runs an older cmux that cannot protect a rename made meanwhile.", bundle: .module)
-            case let .failed(detail): String(localized: "workspaceNaming.nameFromActivity.failed", defaultValue: "Could not name the workspace: \(detail)", bundle: .module)
+            case .noWorkspace: String(localized: "workspaceNaming.nameFromActivity.noWorkspace", defaultValue: "No workspace to name.", bundle: .localizedModule)
+            case .nothingToNameFrom: String(localized: "workspaceNaming.nameFromActivity.nothing", defaultValue: "This workspace has no activity to name it from.", bundle: .localizedModule)
+            case .noAgents: String(localized: "workspaceNaming.nameFromActivity.noAgents", defaultValue: "Name from Activity needs the agent service, which is not running.", bundle: .localizedModule)
+            case .noName: String(localized: "workspaceNaming.nameFromActivity.noName", defaultValue: "The model did not suggest a name.", bundle: .localizedModule)
+            case .oldDaemon: String(localized: "workspaceNaming.nameFromActivity.oldDaemon", defaultValue: "This workspace's machine runs an older cmux that cannot protect a rename made meanwhile.", bundle: .localizedModule)
+            case let .failed(detail): String(localized: "workspaceNaming.nameFromActivity.failed", defaultValue: "Could not name the workspace: \(detail)", bundle: .localizedModule)
             }
         }
     }
@@ -51,11 +50,11 @@ public final class WorkspaceActivityNameActions {
     public static let actionID: ActionID = "workspace.nameFromActivity"
     /// Held for the registry's life: the bound action is its only owner.
     private let host: any WorkspaceActivityNameHost
-    private let turns: AgentTurnStateStore
+    private let bridge: WorkspaceNamingBridge
 
-    public init(host: any WorkspaceActivityNameHost, turns: AgentTurnStateStore = .shared) {
+    public init(host: any WorkspaceActivityNameHost, bridge: WorkspaceNamingBridge) {
         self.host = host
-        self.turns = turns
+        self.bridge = bridge
     }
 
     public func bind(into registry: ActionRegistry) {
@@ -71,7 +70,7 @@ public final class WorkspaceActivityNameActions {
         // the name revision read here has moved on. A daemon without that guard is refused, so a
         // late reply can never overwrite the person's name.
         guard host.activityGuardsRevision(workspace) else { return .refused(WorkspaceActivityName.Refusal.oldDaemon.text) }
-        let activity = WorkspaceActivityName.read(workspace, turns: turns, page: host.activityPageTitle)
+        let activity = WorkspaceActivityName.read(workspace, bridge: bridge, page: host.activityPageTitle)
         guard !activity.isEmpty else { return .refused(WorkspaceActivityName.Refusal.nothingToNameFrom.text) }
         guard host.activityHasAgents() else { return .refused(WorkspaceActivityName.Refusal.noAgents.text) }
         let revision = workspace.nameRevision

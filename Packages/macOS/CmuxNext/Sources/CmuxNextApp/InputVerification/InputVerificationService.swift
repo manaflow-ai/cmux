@@ -108,7 +108,9 @@ final class InputVerificationService {
                 services?.noteWorkFocus(state, in: controller)
             }
             let trail = TrailSettleKey(focus: key, active: services?.windows.active === controller,
-                                       topPage: controller.shownTopPage != nil, workspace: controller.state.workspaceID)
+                                       topPage: controller.shownTopPage != nil, workspace: controller.state.workspaceID,
+                                       shown: controller.content?.workspace.id,
+                                       tab: state.pane.flatMap { state.topology.pane($0)?.selectedTab?.id })
             if trail != trailed {
                 trailed = trail
                 services?.locationTrail.focusDidSettle(state, in: controller)
@@ -140,11 +142,17 @@ final class InputVerificationService {
     }
 }
 
-/// What `LocationTrailService.focusDidSettle` reads: the focus and the
-/// window facts it skips on.
+/// What the location trail reads of a settle (``LocationTrailService/focusDidSettle(_:in:)``): a settle with
+/// the same key is not handed to it again. It holds everything `location(of:)` reads, the workspace the
+/// window's content shows and the focused pane's selected tab too, so a settle the trail skipped because
+/// the window could not name the tab yet (a sidebar click whose content or tab arrives a moment later)
+/// reaches it again once it can. Without them that second settle carried the same focus and was dropped,
+/// and the click was never a step (Leo: "Back didn't work").
 private struct TrailSettleKey: Hashable {
     var focus: FocusState.SettleKey
     var active: Bool
     var topPage: Bool
     var workspace: String?
+    var shown: String?
+    var tab: String?
 }

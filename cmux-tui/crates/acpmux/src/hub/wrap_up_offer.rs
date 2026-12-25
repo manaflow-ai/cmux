@@ -11,14 +11,11 @@ impl Hub {
     pub(super) fn offer_wrap_up_suggestion(&self, session: &Session, answer: &str) {
         let meta = session.meta();
         let predicts_its_own = match self.config.try_read() {
-            Ok(cfg) => {
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                    .is_ok_and(|p| {
-                        p.kind == crate::config::HarnessKind::ClaudeStdio
-                            || (crate::codex_app_server::is_profile_launch(&p.argv)
-                                && crate::claude_stdio::prompt_suggestions::enabled_in_settings())
-                    })
-            }
+            Ok(cfg) => super::resolve::session_profile_for_meta(&cfg, &meta).is_ok_and(|p| {
+                p.kind == crate::config::HarnessKind::ClaudeStdio
+                    || (crate::codex_app_server::is_profile_launch(&p.argv)
+                        && crate::claude_stdio::prompt_suggestions::enabled_in_settings())
+            }),
             // Unknown: leave the chat as it was.
             Err(_) => true,
         };

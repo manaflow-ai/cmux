@@ -3,7 +3,7 @@
 // host answers `git.diff {scope, include_patch}` and `git.status` in the shapes of cmux-tui's
 // resource catalog (GitDiffResult, GitStatusResult); the mock daemon answers both from its
 // fixture. The wire is snake_case; the view's types are not.
-import type { DiffHunk, DiffLine, TurnFile } from "../diff";
+import type { DiffHunk, DiffLine, TurnFile } from "../diffTypes";
 import type { StringKey } from "../i18n";
 
 export type ChangeScope = "lastTurn" | "uncommitted" | "unstaged" | "staged" | "committed" | "branch";
@@ -48,11 +48,6 @@ export type GitStatus = {
   detached?: boolean;
 };
 
-export type ChangesLoad =
-  | { state: "loading" }
-  | { state: "error"; message?: string }
-  | { state: "loaded"; changeSet: ChangeSet };
-
 /// Where the view reads a scope from: the session host, or the mock daemon in mock mode.
 /// `status` names the branch the Branch scope compares with its base.
 /// `turn` reads a turn's checkpoint pair (turnCheckpoint.ts), when the host keeps them.
@@ -89,18 +84,6 @@ export function readBranch(value: unknown): { branch: string; base: string } | u
   return raw.detached !== true && branch && base ? { branch, base } : undefined;
 }
 
-/// The scope menu, top to bottom; `null` is a separator.
-export const SCOPE_ORDER: (ChangeScope | null)[] = [
-  "lastTurn",
-  null,
-  "uncommitted",
-  "unstaged",
-  "staged",
-  null,
-  "committed",
-  "branch",
-];
-
 /// Each scope's label key in the pane's string table (render with `t(SCOPE_LABEL[scope])`).
 export const SCOPE_LABEL = {
   lastTurn: "changes.scope.lastTurn",
@@ -119,27 +102,27 @@ const text = (value: unknown) => (typeof value === "string" && value ? value : u
 export function readChangeSet(value: unknown, scope: ChangeScope): ChangeSet | undefined {
   if (!value || typeof value !== "object" || !Array.isArray((value as ChangeSet).files)) return undefined;
   const raw = value as Record<string, unknown>;
-  const files = (raw.files as unknown[]).flatMap((entry): ChangedFile[] => {
-    const file = entry as Record<string, unknown> | null;
+  const rawFiles = raw.files as unknown[];
+  const files: ChangedFile[] = [];
+  for (let i = 0; i < rawFiles.length; i += 1) {
+    const file = rawFiles[i] as Record<string, unknown> | null;
     const path = text(file?.path);
-    if (!file || !path) return [];
+    if (!file || !path) continue;
     const status = STATUSES.has(file.status as ChangedFile["status"])
       ? (file.status as ChangedFile["status"])
       : "modified";
-    return [
-      {
-        path,
-        previousPath: text(file.previous_path),
-        status,
-        additions: count(file.additions),
-        deletions: count(file.deletions),
-        patch: text(file.patch),
-        blobFingerprint: text(file.blob_fingerprint),
-        binary: file.binary === true,
-        patchTruncated: file.patch_truncated === true,
-      },
-    ];
-  });
+    files.push({
+      path,
+      previousPath: text(file.previous_path),
+      status,
+      additions: count(file.additions),
+      deletions: count(file.deletions),
+      patch: text(file.patch),
+      blobFingerprint: text(file.blob_fingerprint),
+      binary: file.binary === true,
+      patchTruncated: file.patch_truncated === true,
+    });
+  }
   return {
     scope,
     root: text(raw.root),
@@ -157,38 +140,54 @@ export function readChangeSet(value: unknown, scope: ChangeScope): ChangeSet | u
 /// A unified patch's hunks, numbered from their `@@` headers. Each hunk reads as many
 /// lines as its header counts, so a blank context line whose space was trimmed in transit
 /// still counts, and anything after the hunk ("\ No newline at end of file") does not.
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
 export function patchHunks(patch: string | undefined): DiffHunk[] {
+  if (!patch) return [];
   const hunks: DiffHunk[] = [];
   let lines: DiffLine[] = [];
   let oldLine = 0;
   let newLine = 0;
   let oldLeft = 0;
   let newLeft = 0;
-  const rows = (patch ?? "").split("\n");
   // The patch's final newline ends its last line; it does not start a blank one.
-  if (rows.at(-1) === "") rows.pop();
-  for (const raw of rows) {
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-    if (header) {
-      lines = [];
-      hunks.push({ lines });
-      oldLine = Number(header[1]);
-      oldLeft = header[2] === undefined ? 1 : Number(header[2]);
-      newLine = Number(header[3]);
-      newLeft = header[4] === undefined ? 1 : Number(header[4]);
-    } else if (oldLeft <= 0 && newLeft <= 0) continue;
-    else if (line.startsWith("+") && newLeft > 0) {
-      lines.push({ type: "add", text: line.slice(1), newLine: newLine++ });
-      newLeft -= 1;
-    } else if (line.startsWith("-") && oldLeft > 0) {
-      lines.push({ type: "del", text: line.slice(1), oldLine: oldLine++ });
-      oldLeft -= 1;
-    } else if ((line.startsWith(" ") || line === "") && oldLeft > 0 && newLeft > 0) {
-      lines.push({ type: "context", text: line.slice(1), oldLine: oldLine++, newLine: newLine++ });
-      oldLeft -= 1;
-      newLeft -= 1;
+  const limit = patch.charCodeAt(patch.length - 1) === 10 ? patch.length - 1 : patch.length;
+  let start = 0;
+  while (true) {
+    const nl = patch.indexOf("\n", start);
+    const end = nl < 0 || nl > limit ? limit : nl;
+    const lineEnd = end > start && patch.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    const first = lineEnd > start ? patch.charCodeAt(start) : -1;
+    if (first === 64 && lineEnd - start >= 11 && patch.charCodeAt(start + 1) === 64) {
+      const header = HUNK_HEADER_RE.exec(patch.slice(start, lineEnd));
+      if (header) {
+        lines = [];
+        hunks.push({ lines });
+        oldLine = Number(header[1]);
+        oldLeft = header[2] === undefined ? 1 : Number(header[2]);
+        newLine = Number(header[3]);
+        newLeft = header[4] === undefined ? 1 : Number(header[4]);
+      }
+    } else if (oldLeft > 0 || newLeft > 0) {
+      if (first === 43 && newLeft > 0) {
+        lines.push({ type: "add", text: patch.slice(start + 1, lineEnd), newLine: newLine++ });
+        newLeft -= 1;
+      } else if (first === 45 && oldLeft > 0) {
+        lines.push({ type: "del", text: patch.slice(start + 1, lineEnd), oldLine: oldLine++ });
+        oldLeft -= 1;
+      } else if ((first === 32 || first === -1) && oldLeft > 0 && newLeft > 0) {
+        lines.push({
+          type: "context",
+          text: first === 32 ? patch.slice(start + 1, lineEnd) : "",
+          oldLine: oldLine++,
+          newLine: newLine++,
+        });
+        oldLeft -= 1;
+        newLeft -= 1;
+      }
     }
+    if (nl < 0 || nl >= limit) break;
+    start = nl + 1;
   }
   return hunks;
 }

@@ -119,6 +119,34 @@ import Testing
         #expect(fast.scaled(0.1) == 0.1 && normal.scaled(0.1) == 0.1 * scale, "a timed motion of 100 ms is not its time times the speed's scale")
     }
 
+    /// Debug tuning allows damping fractions through 1.5. The render-server
+    /// duration must keep even an overdamped spring alive until its declared
+    /// residual is reached, rather than using the critical-damping duration.
+    @Test func springSettlingTimeCoversOverdampedResponses() {
+        let responses = [0.02, 0.065, 0.1, 0.15, 0.2, 0.25, 2.0]
+        let dampings = [1.0, 1.00001, 1.001, 1.01, 1.1, 1.25, 1.5]
+        let fractions = [0.002, 0.004, 0.005, 0.01, 0.03]
+        for response in responses {
+            for damping in dampings {
+                let spring = SpringParameters(response: response, dampingFraction: damping)
+                for fraction in fractions {
+                    let duration = spring.settlingTime(within: fraction)
+                    #expect(duration.isFinite && duration > 0)
+                    let end = SpringValue.solve(displacement: -1, velocity: 0, time: duration, parameters: spring)
+                    #expect(abs(end.displacement) <= fraction + 1e-9,
+                            "\(response)s, damping \(damping), residual \(fraction): ends at \(end.displacement)")
+                    if damping >= 1.001 {
+                        // The production closed-form stepper should still be
+                        // outside the tolerance immediately before the crossing.
+                        let earlier = SpringValue.solve(displacement: -1, velocity: 0,
+                                                        time: duration - response * 0.0001, parameters: spring)
+                        #expect(abs(earlier.displacement) > fraction)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: What the cap does not cut
 
     @Test func theAmbientFadesAreTheOnesOfTheScale() {

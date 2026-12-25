@@ -1,0 +1,13 @@
+Real keyboard typing & text-break samples:
+
+- keystroke-01.m4a .. keystroke-08.m4a, key-return.m4a:
+  Sourced from Pixabay typing-sound-effect-336781 (u_a4gfvwagf1), Pixabay Content License
+  (royalty-free for commercial and non-commercial use, no attribution required).
+  Trimmed from 2409 ms to remove leading silence, resampled to 48 kHz, peak-normalized,
+  and encoded as 128 kbps AAC (.m4a).
+
+- text-break.m4a:
+  Sourced from Pixabay / freesound_community dominos-owi-83453, Pixabay Content License
+  (royalty-free for commercial and non-commercial use, no attribution required).
+  Trimmed from 538 ms to 1490 ms (952 ms cascade), resampled to 48 kHz stereo,
+  peak-normalized, and encoded as 128 kbps AAC (.m4a).

@@ -36,19 +36,19 @@ public nonisolated struct GmailInboxFeed: Sendable, Hashable {
         return GmailInboxFeed(account: account, entries: entries)
     }
 
+    private static let emailAddressRegex = try? NSRegularExpression(pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
+
     /// The first email address in `text`, lowercased.
     static func address(in text: String) -> String? {
-        let pattern = #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#
-        guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+        guard let match = emailAddressRegex?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else { return nil }
         return text[range].lowercased()
     }
 
     private static func date(_ text: String) -> Date? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: trimmed) { return date }
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: trimmed)
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(trimmed))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(trimmed))
     }
 }
 

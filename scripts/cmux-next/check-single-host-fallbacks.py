@@ -36,7 +36,7 @@ The hook runs only installed code, so the installer puts tests/workflow_jobs.py 
 scripts/git-hooks/checks-copy-inputs, which also stamps the copy, so a resolver change alone reaches the hook); it
 loads that copy first, else the repository's.
 
-Where it runs. No CI gate (CLAUDE.md, Lawrence 2026-10-23: no new CI gates or tests). The mode is an explicit
+Where it runs. No CI gate (built under Lawrence's 2026-10-23 no-new-CI rule, since lifted). The mode is an explicit
 flag, never read from the environment:
 - strict (the default): print each finding and exit 1. scripts/cmux-next/prepush-gate.py runs it on the pre-push
   hook and a plain local run when a push changes .github/workflows/ or the declaration, and refuses only names
@@ -55,12 +55,18 @@ head passed with no scan at all).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
 import json
+import multiprocessing
 import os
 import re
+import subprocess
 import sys
-from collections.abc import Iterable, Iterator
+import threading
+from collections.abc import Iterable
 from pathlib import Path
+from types import SimpleNamespace
 
 DECLARATION = ".github/single-host-fallbacks.json"
 WORKFLOWS = ".github/workflows"
@@ -200,14 +206,61 @@ def load_workflow_jobs():
     raise FileNotFoundError("tests/workflow_jobs.py is not beside the checker nor in its repository")
 
 
-def first_line(paths: list[Path], pattern: re.Pattern) -> tuple[Path, int]:
+@functools.lru_cache(maxsize=None)
+def _label_re(label: str) -> re.Pattern:
+    return re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(label)}(?![A-Za-z0-9_.-])")
+
+
+@functools.lru_cache(maxsize=None)
+def _var_re(name: str) -> re.Pattern:
+    return re.compile(
+        rf"\bvars\s*(?:\.\s*{re.escape(name)}\b|\[\s*['\"]{re.escape(name)}['\"]\s*\])",
+        re.IGNORECASE,
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _input_re(name: str) -> re.Pattern:
+    return re.compile(rf"^\s*{re.escape(name)}\s*:", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=None)
+def _literal_re(text: str) -> re.Pattern:
+    return re.compile(re.escape(text))
+
+
+RUNS_ON_LINE = re.compile(r"^\s*runs-on\s*:")
+
+
+def first_line(
+    paths: list[Path],
+    pattern: re.Pattern,
+    _lines_cache: dict[Path, list[str]] | None = None,
+) -> tuple[Path, int]:
     """The first of PATHS with a line PATTERN matches, and that line; the first path and line 1 when none has one."""
     for path in paths:
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if _lines_cache is not None:
+            lines = _lines_cache.get(path)
+            if lines is None:
+                lines = path.read_text(encoding="utf-8").splitlines()
+                _lines_cache[path] = lines
+        else:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, 1):
             if pattern.search(line):
                 return path, number
     return paths[0], 1
 
+
+# The build-fleet test's nightly scan (nightly_terminal_references): a workflow is a nightly one when its file name
+# holds the policy's nightly_workflow_marker ("nightly"); each label a nightly runs-on can end on must be declared in
+# nightly_terminal_labels (or be a Blacksmith pool label), and each `needs.JOB.outputs.NAME` it reads in
+# nightly_job_outputs. This file holds only part of that policy (build-fleet declares its own pool labels), so the
+# nightly scan judges only what a change adds (--new-since).
+NIGHTLY_MARKER = "nightly"
+NEEDS_OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
+# A runs-on array spelled as a string literal inside fromJSON(...): '["cmux-mac","xcode-27.0"]'.
+ARRAY_LITERAL = re.compile(r"'(\[[^']*\])'")
 
 # A repository variable read at all, for the line of one whose name is an expression.
 ANY_VAR = re.compile(r"\bvars\s*[.\[]", re.IGNORECASE)
@@ -224,11 +277,33 @@ class Reads:
         self.unverifiable: list[tuple[str, str, int]] = []  # (where, file, line) of a trace the resolver refused
         self.unsettled: list[tuple[str, str, int, str]] = []  # (where, file, line, term) of a part nothing settles
         self.unreadable: list[str] = []
+        # Nightly workflows only (a name holding NIGHTLY_MARKER): (workflow, job, file, line, label) of each label a
+        # runs-on can end on, and (workflow, job, file, line, "<workflow>:<job>.<output>") of each picker output it reads.
+        self.nightly_labels: list[tuple[str, str, str, int, str]] = []
+        self.nightly_outputs: list[tuple[str, str, str, int, str]] = []
 
 
 # The contexts a settled runs-on operand reads by name (settled()): each is either declared here (vars) or a value
 # a placement job or a dispatch picks at run time, whose own policy is the job's business.
 SETTLED_READS = {"vars": 2, "inputs": 2, "needs": 4}
+
+# CI v2's scheduler-granted label (cmuxterm-hq docs/design/ci-v2.md, "The queue and the grant"): one label per run
+# and attempt, which nothing but the one-job JIT runner the scheduler starts for that run carries (hq
+# tools/fleet-reconcilers/runner_pool.py scheduler_plan). It is never a single host, and its fallback is the
+# one owned label the same runs-on falls back to (cmux-linux; overflow is the scheduler relabeling, not a variable). Only this exact
+# form is settled; any other format() stays a finding. RFD 0106 steps 8/9: a job may also ask for its size beside it,
+# `fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id,
+# github.run_attempt))`; the size labels (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g) are units the
+# controller's grant reads (hq build-fleet/internal/sched grant.go SizeOf), never a host.
+# A job may also name the warm family it keeps a tree for, "cmux-warm-<family>" (hq build-fleet/internal/sched
+# warm.go WarmLabelPrefix, family [a-z0-9][a-z0-9-]{0,39}): a preference for the Mac whose kept tree is nearest
+# the job's commit, never a host, and allowed only inside the grant label's array.
+GRANT_SIZE_LABEL = (r'"cmux-(?:size-[0-9]{1,2}c|mem-[0-9]{1,3}g|sim-[0-9]{1,2}|disk-[0-9]{1,4}g'
+                    r'|warm-[a-z0-9][a-z0-9-]{0,39})"')
+SCHEDULER_GRANT = re.compile(
+    r"format\(\s*'cmux-\{0\}-\{1\}-(?:linux|mac)'\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)"
+    r"|fromJSON\(\s*format\(\s*'\[\s*\"cmux-\{0\}-\{1\}-(?:linux|mac)\"(?:\s*,\s*" + GRANT_SIZE_LABEL + r")*\s*\]'"
+    r"\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)\s*\)")
 
 
 def _split_top(text: str, operator: str) -> list[str]:
@@ -286,6 +361,8 @@ def _settled_operand(operand: str) -> bool:
             return settled(operand[spans[0].end:spans[-1].start])
     if len(stream) == 1 and stream[0][0] == "string":
         return True
+    if SCHEDULER_GRANT.fullmatch(operand.strip()):
+        return True
     head = stream[0][1].lower() if stream[0][0] == "name" else ""
     if head == "fromjson" and len(stream) >= 3 and stream[1] == ("op", "("):
         depth = 0
@@ -314,71 +391,340 @@ def _settled_operand(operand: str) -> bool:
     return False
 
 
-def references(workflow_dirs: Iterable[Path]) -> Reads:
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+_LOAD_WJ = None
+_LOAD_YAML_ERR = None
+_RESOLVE_WJ = None
+_RESOLVE_DOCS = None
+_RESOLVE_WFS = None
+
+
+def _load_workflow_chunk(items: list[tuple[str, Path]]) -> list[tuple[str, object, str | None]]:
+    wj = _LOAD_WJ
+    yaml_err = _LOAD_YAML_ERR
+    out: list[tuple[str, object, str | None]] = []
+    for name, path in items:
+        try:
+            out.append((name, wj.document(path), None))
+        except (yaml_err, ValueError) as error:
+            out.append((name, None, f"{name}: unreadable YAML: {error.__class__.__name__}"))
+    return out
+
+
+def _resolve_runs_on_chunk(
+    items: list[tuple[str, str]],
+) -> list[tuple[tuple[str, str], set[str], set[str], list[tuple], list[tuple]]]:
+    wj = _RESOLVE_WJ
+    docs = _RESOLVE_DOCS
+    workflows = _RESOLVE_WFS
+    out: list[tuple[tuple[str, str], set[str], set[str], list[tuple], list[tuple]]] = []
+    for name, job_id in items:
+        job = wj.jobs(docs[name])[job_id]
+        var_reads = wj.VarReads("runs-on", name, job_id)
+        runs_on, runs_on_unresolved = wj.runs_on_values(job, name, workflows, var_reads)
+        # Return primitive tuples so dynamically loaded workflow_jobs NamedTuples never need module pickling.
+        out.append((
+            (name, job_id),
+            runs_on,
+            runs_on_unresolved,
+            [tuple(r) for r in var_reads.found],
+            [tuple(u) for u in var_reads.unverifiable],
+        ))
+    return out
+
+
+def _static_runs_on(raw: object) -> set[str] | None:
+    """Return literal runs-on values when `raw` has no expressions (`${{`) or whitespace edge cases, else None."""
+    if isinstance(raw, str):
+        if not raw:
+            return set()
+        if "${{" in raw or raw != raw.strip():
+            return None
+        return {raw}
+    if isinstance(raw, list):
+        vals: set[str] = set()
+        for item in raw:
+            if not isinstance(item, str) or not item or "${{" in item or item != item.strip():
+                return None
+            vals.add(item)
+        return vals
+    return None
+
+
+def references(
+    workflow_dirs: Iterable[Path],
+    *,
+    _policy: dict | None = None,
+    _nightly: bool = True,
+) -> Reads:
+    global _LOAD_WJ, _LOAD_YAML_ERR, _RESOLVE_WJ, _RESOLVE_DOCS, _RESOLVE_WFS
     import yaml  # here, so --advisory can report a missing PyYAML instead of failing
 
     wj = load_workflow_jobs()
     reads = Reads()
+    workers = min(os.cpu_count() or 1, 8)
+    declared_vars: set[str] | None = None
+    declared_labels: set[str] | None = None
+    controller_labels: set[str] | None = None
+    single_prefixes: tuple[str, ...] = ()
+    if _policy is not None:
+        declared_vars = {name.upper() for name in _policy.get("variables", {})}
+        declared_labels = set(_policy.get("labels", {}))
+        controller_labels = set(_policy.get("controller_labels", []))
+        single_prefixes = tuple(_policy.get("single_host_prefixes", ()))
     for directory in workflow_dirs:
         if not directory.is_dir():
             reads.unreadable.append(f"{directory}: workflow directory is missing")
             continue
         paths = {p.name: p for p in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])}
+        items = list(paths.items())
         documents = {}
-        for name, path in paths.items():
-            try:
-                documents[name] = wj.document(path)
-            except (yaml.YAMLError, ValueError) as error:
-                reads.unreadable.append(f"{name}: unreadable YAML: {error.__class__.__name__}")
+        _LOAD_WJ = wj
+        _LOAD_YAML_ERR = yaml.YAMLError
+        try:
+            if (
+                len(items) >= 32
+                and workers >= 2
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_load_workflow_chunk", None) is _load_workflow_chunk
+            ):
+                chunk_size = max(8, (len(items) + workers * 4 - 1) // (workers * 4))
+                chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+                with _managed_fork_pool(workers) as pool:
+                    if pool is not None:
+                        loaded_parts = pool.map(_load_workflow_chunk, chunks)
+                    else:
+                        loaded_parts = [_load_workflow_chunk(items)]
+            else:
+                loaded_parts = [_load_workflow_chunk(items)]
+        finally:
+            _LOAD_WJ = None
+            _LOAD_YAML_ERR = None
+        for part in loaded_parts:
+            for name, doc, err in part:
+                if err is not None:
+                    reads.unreadable.append(err)
+                else:
+                    documents[name] = doc
         workflows = wj.Workflows(documents)
+        # Collect dynamic runs-on jobs and resolve them in parallel over COW-shared documents/workflows.
+        dynamic_jobs: list[tuple[str, str]] = []
+        static_by_job: dict[tuple[str, str], set[str]] = {}
+        for name, document in documents.items():
+            for job_id, job in wj.jobs(document).items():
+                if not isinstance(job, dict) or "runs-on" not in job:
+                    continue
+                static = _static_runs_on(job.get("runs-on"))
+                if static is not None:
+                    static_by_job[(name, job_id)] = static
+                else:
+                    dynamic_jobs.append((name, job_id))
+        resolved_dynamic: dict[tuple[str, str], tuple[set[str], set[str], list, list]] = {}
+        if dynamic_jobs:
+            _RESOLVE_WJ = wj
+            _RESOLVE_DOCS = documents
+            _RESOLVE_WFS = workflows
+            try:
+                if (
+                    len(dynamic_jobs) >= 32
+                    and workers >= 2
+                    and threading.active_count() == 1
+                    and getattr(sys.modules.get(__name__), "_resolve_runs_on_chunk", None) is _resolve_runs_on_chunk
+                ):
+                    chunk_size = max(8, (len(dynamic_jobs) + workers * 4 - 1) // (workers * 4))
+                    rchunks = [dynamic_jobs[i:i + chunk_size] for i in range(0, len(dynamic_jobs), chunk_size)]
+                    with _managed_fork_pool(workers) as pool:
+                        if pool is not None:
+                            rparts = pool.map(_resolve_runs_on_chunk, rchunks)
+                        else:
+                            rparts = [_resolve_runs_on_chunk(dynamic_jobs)]
+                else:
+                    rparts = [_resolve_runs_on_chunk(dynamic_jobs)]
+            finally:
+                _RESOLVE_WJ = None
+                _RESOLVE_DOCS = None
+                _RESOLVE_WFS = None
+            for rpart in rparts:
+                for jkey, r_on, r_unres, found_t, unv_t in rpart:
+                    resolved_dynamic[jkey] = (
+                        r_on,
+                        r_unres,
+                        [wj.VarRead(*t) for t in found_t],
+                        [wj.Unverifiable(*t) for t in unv_t],
+                    )
         everything = list(paths.values())
+        lines_cache: dict[Path, list[str]] = {}
+        label_line_cache: dict[tuple[Path, str], int] = {}
+        var_line_cache: dict[tuple[Path, str], tuple[Path, int]] = {}
         for name, document in documents.items():
             rel = f"{WORKFLOWS}/{name}"
+            wf_path = paths[name]
             for job_id, job in wj.jobs(document).items():
                 if not isinstance(job, dict) or "runs-on" not in job:
                     continue
                 where = f"{name}: job {job_id}"
-                resolved = wj.resolve(job, job_id, name, workflows)
-                for read in sorted((r for r in resolved.vars_read if r.field == "runs-on"),
+                jkey = (name, job_id)
+                static = static_by_job.get(jkey)
+                if static is not None:
+                    var_found = ()
+                    var_unverifiable = ()
+                    runs_on = static
+                    runs_on_unresolved: set[str] = set()
+                else:
+                    runs_on, runs_on_unresolved, var_found, var_unverifiable = resolved_dynamic[jkey]
+                matrix_audit = wj.audited_matrix(name, job_id)
+                for read in sorted(var_found,
                                    key=lambda r: (r.name or "", r.file or "", r.job, r.path, r.text)):
+                    if read.name is not None and declared_vars is not None and read.name in declared_vars:
+                        continue
                     # The line is in the file the read sits in (a caller's, for a traced input), else the job's.
-                    source = paths.get(read.file or name, paths[name])
-                    search = [source, *(p for p in everything if p != source)]
+                    source = paths.get(read.file or name, wf_path)
                     if read.name is None:
                         if all(not w.startswith(f"{where}: ") for w, _, _ in reads.dynamic):
-                            path, line = first_line(search, ANY_VAR)
+                            search = [source, *(p for p in everything if p != source)]
+                            path, line = first_line(search, ANY_VAR, _lines_cache=lines_cache)
                             reads.dynamic.append((f"{where}: {read.text[:120]}", f"{WORKFLOWS}/{path.name}", line))
                         continue
                     places = reads.variables.setdefault(read.name, [])
                     if all(not seen.endswith(f": {where}") for seen, _, _ in places):
-                        path, line = first_line(search, re.compile(
-                            rf"\bvars\s*(?:\.\s*{re.escape(read.name)}\b|\[\s*['\"]{re.escape(read.name)}['\"]\s*\])",
-                            re.IGNORECASE))
+                        vkey = (source, read.name)
+                        cached = var_line_cache.get(vkey)
+                        if cached is None:
+                            search = [source, *(p for p in everything if p != source)]
+                            cached = first_line(search, _var_re(read.name), _lines_cache=lines_cache)
+                            var_line_cache[vkey] = cached
+                        path, line = cached
                         places.append((f"{path.name}:{line}: {where}", f"{WORKFLOWS}/{path.name}", line))
-                for loop in sorted(u for u in resolved.unverifiable if u.field == "runs-on"):
-                    source = paths.get(loop.workflow, paths[name])
-                    _, line = first_line([source], re.compile(rf"^\s*{re.escape(loop.name)}\s*:", re.IGNORECASE))
+                for loop in sorted(var_unverifiable):
+                    source = paths.get(loop.workflow, wf_path)
+                    _, line = first_line([source], _input_re(loop.name), _lines_cache=lines_cache)
                     reads.unverifiable.append((f"{where}: inputs.{loop.name} of {loop.workflow} ({loop.reason})",
                                                f"{WORKFLOWS}/{source.name}", line))
                 # The labels a runs-on resolves to, and every label named in a part it could not resolve (a literal
                 # inside it may be the value it takes): none is skipped for being unresolved.
-                for value in sorted(resolved.runs_on | resolved.runs_on_unresolved):
+                for value in sorted(runs_on | runs_on_unresolved):
                     for label in LABEL.findall(value):
-                        _, line = first_line([paths[name]], re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(label)}(?![A-Za-z0-9_.-])"))
+                        if declared_labels is not None and (
+                            label in declared_labels
+                            or (label not in controller_labels and not label.startswith(single_prefixes))
+                        ):
+                            continue
+                        lkey = (wf_path, label)
+                        line = label_line_cache.get(lkey)
+                        if line is None:
+                            _, line = first_line([wf_path], _label_re(label), _lines_cache=lines_cache)
+                            label_line_cache[lkey] = line
                         reads.lines.append((rel, line, label))
-                if resolved.matrix_audit is None:
-                    for term in sorted(t for t in resolved.runs_on_unresolved if not settled(t)):
-                        _, line = first_line([paths[name]], re.compile(r"^\s*runs-on\s*:"))
+                if _nightly and NIGHTLY_MARKER in name.lower():
+                    resolved_runs_on = SimpleNamespace(runs_on=runs_on, runs_on_unresolved=runs_on_unresolved)
+                    nightly_reads(reads, name, job_id, rel, wf_path, resolved_runs_on, _lines_cache=lines_cache,
+                                  _label_line_cache=label_line_cache, _policy=_policy)
+                if matrix_audit is None:
+                    for term in sorted(t for t in runs_on_unresolved if not settled(t)):
+                        _, line = first_line([wf_path], RUNS_ON_LINE, _lines_cache=lines_cache)
                         reads.unsettled.append((where, rel, line, term))
     return reads
 
 
-def findings(workflow_dirs: Iterable[Path], policy: dict) -> list[dict]:
+def nightly_reads(
+    reads: Reads,
+    name: str,
+    job_id: str,
+    rel: str,
+    path: Path,
+    resolved,
+    *,
+    _lines_cache: dict[Path, list[str]] | None = None,
+    _label_line_cache: dict[tuple[Path, str], int] | None = None,
+    _policy: dict | None = None,
+) -> None:
+    """Record the labels a nightly job's runs-on can end on and the picker outputs it reads."""
+    terminals = (
+        _policy.get("nightly_terminal_labels", {})
+        if _policy is not None and isinstance(_policy.get("nightly_terminal_labels"), dict)
+        else None
+    )
+    outputs = (
+        _policy.get("nightly_job_outputs", {})
+        if _policy is not None and isinstance(_policy.get("nightly_job_outputs"), dict)
+        else None
+    )
+    labels = set(resolved.runs_on)
+    for term in resolved.runs_on_unresolved:
+        for array in ARRAY_LITERAL.findall(term):
+            try:
+                values = json.loads(array)
+            except ValueError:
+                continue
+            labels.update(v for v in values if isinstance(v, str) and not v.startswith(ARRAY_PIN))
+        for match in NEEDS_OUTPUT.finditer(term):
+            key = f"{name}:{match.group(1)}.{match.group(2)}"
+            if outputs is not None and key in outputs:
+                continue
+            _, line = first_line([path], _literal_re(match.group(0)), _lines_cache=_lines_cache)
+            reads.nightly_outputs.append((name, job_id, rel, line, key))
+    for label in sorted(labels):
+        if terminals is not None and (label in terminals or BLACKSMITH_POOL.fullmatch(label)):
+            continue
+        if _label_line_cache is not None:
+            lkey = (path, label)
+            line = _label_line_cache.get(lkey)
+            if line is None:
+                _, line = first_line([path], _label_re(label), _lines_cache=_lines_cache)
+                _label_line_cache[lkey] = line
+        else:
+            _, line = first_line([path], _label_re(label), _lines_cache=_lines_cache)
+        reads.nightly_labels.append((name, job_id, rel, line, label))
+
+
+def nightly_findings(reads: Reads, policy: dict) -> list[dict]:
+    """Each nightly runs-on label or picker output with no declaration in this file."""
+    terminals = policy.get("nightly_terminal_labels", {}) if isinstance(policy.get("nightly_terminal_labels"), dict) else {}
+    outputs = policy.get("nightly_job_outputs", {}) if isinstance(policy.get("nightly_job_outputs"), dict) else {}
+    found = []
+    for workflow, job, rel, line, label in reads.nightly_labels:
+        if label in terminals or BLACKSMITH_POOL.fullmatch(label):
+            continue
+        found.append({"key": f"nightly-label:{workflow}:{label}", "file": rel, "line": line, "status": FOUND,
+                      "message": f"{workflow}:{line}: job {job}: {label} is a nightly runs-on label with no declared "
+                                 f"fallback (nightly_terminal_labels.{label} in {DECLARATION})"})
+    for workflow, job, rel, line, key in reads.nightly_outputs:
+        if key in outputs:
+            continue
+        found.append({"key": f"nightly-output:{key}", "file": rel, "line": line, "status": FOUND,
+                      "message": f"{workflow}:{line}: job {job}: its runs-on reads {key.split(':', 1)[1]}, a label picked "
+                                 f"at run time, and nightly_job_outputs does not declare {key} in {DECLARATION} "
+                                 "(the labels it can emit, constrained_by, empty_falls_back_to)"})
+    return found
+
+
+def findings(workflow_dirs: Iterable[Path], policy: dict, nightly: bool = False) -> list[dict]:
     """Each runs-on variable or single-host label with no declared fallback, and what could not be read.
 
     A finding is {"key", "message", "file", "line"}; `key` names the undeclared thing (`vars.NAME`, a label),
     which is what the pre-push gate compares between the base and the head."""
-    reads = references(workflow_dirs)
+    reads = references(workflow_dirs, _policy=policy, _nightly=nightly)
     found = [{"key": f"unreadable:{note}", "message": note, "file": WORKFLOWS, "line": 1, "status": INCOMPLETE}
              for note in reads.unreadable]
     for where, rel, line in reads.dynamic:
@@ -413,6 +759,8 @@ def findings(workflow_dirs: Iterable[Path], policy: dict) -> list[dict]:
             found.append({"key": f"label:{label}", "file": rel, "line": number, "status": FOUND,
                           "message": f"{Path(rel).name}:{number}: {label} is a single-host label with no declared "
                                      f"fallback (labels.{label})"})
+    if nightly:
+        found.extend(nightly_findings(reads, policy))
     return found
 
 
@@ -420,7 +768,7 @@ def undeclared(workflow_dirs: Iterable[Path], policy: dict) -> list[str]:
     return [finding["message"] for finding in findings(workflow_dirs, policy)]
 
 
-def check(root: Path) -> list[dict]:
+def check(root: Path, nightly: bool = False) -> list[dict]:
     """Every finding for the repository at ROOT: the declaration's own faults, then the workflows'.
 
     A declaration the scan cannot walk (missing, not JSON, a section of the wrong type) gives INCOMPLETE findings
@@ -442,7 +790,40 @@ def check(root: Path) -> list[dict]:
                 for fault in faults or ["a section the scan reads has the wrong type"]]
     found = [{"key": f"declaration:{fault}", "file": DECLARATION, "line": 1, "status": FOUND,
               "message": f"{DECLARATION}: {fault}"} for fault in faults]
-    return found + findings([root / WORKFLOWS], policy)
+    return found + findings([root / WORKFLOWS], policy, nightly)
+
+
+def base_tree(root: Path, rev: str, into: Path) -> None:
+    """The .github of REV in ROOT's repository, written under INTO."""
+    archive = subprocess.run(["git", "-C", str(root), "archive", "--format=tar", rev, ".github"],
+                             capture_output=True, check=False)
+    if archive.returncode != 0:
+        raise RuntimeError(f"git archive {rev} .github failed: {archive.stderr.decode(errors='replace').strip()}")
+    subprocess.run(["tar", "-x", "-C", str(into)], input=archive.stdout, check=True)
+
+
+def new_since(root: Path, rev: str) -> int:
+    """The pull request gate: fail on each finding (nightly labels and picker outputs included) the head has and REV
+    did not, and on any finding the head scan could not finish. A name REV already used is left alone."""
+    import tempfile
+
+    head = check(root, nightly=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            base_tree(root, rev, Path(tmp))
+        except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+            print(f"single-host fallbacks: cannot read the base {rev}: {error}", file=sys.stderr)
+            return 2
+        old = {finding["key"] for finding in check(Path(tmp), nightly=True)}
+    added = [f for f in head if f["status"] == INCOMPLETE or f["key"] not in old]
+    for finding in added:
+        print(finding["message"])
+    if added:
+        print(f"single-host fallbacks: this change adds {len(added)} runs-on name(s) with no declared fallback; "
+              f"declare each in {DECLARATION} (build-fleet's runner label policy reads it)", file=sys.stderr)
+        return 1
+    print(f"single-host fallbacks: this change adds no undeclared runs-on name ({len(head)} older finding(s) left alone)")
+    return 0
 
 
 def escape(text: str, properties: bool = False) -> str:
@@ -481,9 +862,13 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--advisory", action="store_true",
                       help="CI: one ::warning per finding and a step summary line, exit 0")
     mode.add_argument("--json", action="store_true", help="print the findings as JSON, exit 0 (the pre-push gate)")
+    mode.add_argument("--new-since", metavar="REV",
+                      help="CI: exit 1 on each finding, nightly labels and picker outputs too, that REV did not have")
     args = parser.parse_args(argv)
     if args.advisory:
         return advisory(args.root)
+    if args.new_since:
+        return new_since(args.root, args.new_since)
     found = check(args.root)
     if args.json:
         print(json.dumps(found))

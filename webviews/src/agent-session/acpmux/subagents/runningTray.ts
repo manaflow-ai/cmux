@@ -4,13 +4,6 @@
 // anchor"). The transcript keeps a compact start line for each recorded group, and a finished
 // line for each subagent where it ended. The tray owns live progress and Stop; lifecycle lines
 // stay readable when the turn's work folds.
-//
-// Debug Settings `agentPane.debug.subagentTray` (AgentPaneTunables+SubagentTray.swift) turns it off:
-// the transcript then draws the old group card where the subagents started (SubagentGroup.tsx) and
-// the running turn's line counts the work (conversation/WorkingFor.tsx). The separate running
-// activity pill above the composer is intentionally not rendered. The host sends the setting with
-// the theme (`subagentTray`); absent means on.
-import { useSyncExternalStore } from "react";
 import type { AcpmuxRow } from "../model";
 import type { StartedSession } from "../started/startedSessions";
 import type { SubagentStatus } from "../summary/subagentStatusListModel";
@@ -18,30 +11,14 @@ import { arrivalKey, type BackgroundCommand } from "../session-info/processes";
 import { nestAgents } from "./agentsPillModel";
 import { isRunGroup, isSubagentGroup, SUBAGENT_DONE, WORKFLOW_CARD, SUBAGENT_STARTED } from "./subagentRows";
 import { awaitsOwnWork, type Subagent } from "./subagentFold";
+import type { SubagentReply } from "./subagent";
+import { subagentNamed } from "./subsessions";
 import { retrying, retryKey, sessionRetry, type RetryState } from "./retryState";
 import { resumedRun } from "./resumeState";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
-import { keptPrefix, noteKeptPrefix, PrefixFlatCache } from "../conversation/prefixFlatMap";
-
-let trayOn = true;
-const listeners = new Set<() => void>();
-
-/// The host pushed the theme: anything but `false` keeps the tray.
-export function configureSubagentTray(value: unknown): void {
-  const next = value !== false;
-  if (next === trayOn) return;
-  trayOn = next;
-  for (const listener of listeners) listener();
-}
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-};
-const snapshot = () => trayOn;
-
-/// Whether running subagents show in the tray (the default) rather than as a transcript card.
-export const useSubagentTray = (): boolean => useSyncExternalStore(subscribe, snapshot, snapshot);
+import { keptPrefix, noteKeptPrefix, PrefixFlatCache, keptWith } from "../conversation/prefixFlatMap";
+import type { SilentTurn } from "../conversation/silentTurns";
+import { intl } from "../../../ui/intl";
 
 /// One running thing in the tray: a subagent (nested ones moved in under their parent), a
 /// background command, or a chat the agent started.
@@ -54,7 +31,13 @@ export type TrayItem =
       /// The subagent whose call started it, when one did and the chat knows it: its line names it.
       owner?: Subagent;
     }
-  | { kind: "session"; id: string; session: StartedSession };
+  | { kind: "session"; id: string; session: StartedSession }
+  /// A turn something other than the person started that said nothing (conversation/silentTurns.ts):
+  /// only ever a finished line, never in what runs.
+  | { kind: "turn"; id: string; turn: SilentTurn };
+
+/// A silent turn's line mark: the clock the transcript's background-turn line draws.
+export const SILENT_TURN_ICON = "history";
 
 /// A tray line's key: a command's is the call that started it, which stays when the registry lists a
 /// command only the transcript knew, so its line is the same node running and finished.
@@ -86,28 +69,40 @@ export function trayItems(
 ): TrayItem[] {
   const retries = childRetries(sessions);
   // A run a Resume started shows as the row it continues (resumeState.ts), once.
-  const known = new Map(agents.map((agent) => [agent.id, agent]));
-  const live = agents
-    .filter((agent) => !resumedRun(agent, known))
+  const known = new Map<string, Subagent>();
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    known.set(agent.id, agent);
+  }
+  const live: Subagent[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (resumedRun(agent, known)) continue;
     // One acpmux retries is about to run again: it shows with the running ones, turn or not. A
     // sub-session's retry is on its own session row: its line carries it, to read "Retrying (2/4)".
-    .flatMap((agent) => {
-      if (agent.state === "running" && (working || agent.background === true)) return [agent];
-      // Stopped to wait on background work of its own: still live, its report still to come.
-      if (awaitsOwnWork(agent)) return [agent];
-      const retry = retries(agent);
-      return retry ? [agent.retry ? agent : { ...agent, retry }] : [];
-    })
-    .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+    if ((agent.state === "running" && (working || agent.background === true)) || awaitsOwnWork(agent)) {
+      live.push(agent);
+      continue;
+    }
+    const retry = retries(agent);
+    if (retry) live.push(agent.retry ? agent : { ...agent, retry });
+  }
+  if (live.length > 1) {
+    const collator = intl.Collator();
+    live.sort((a, b) => a.startedAt - b.startedAt || collator.compare(a.id, b.id));
+  }
   const items: TrayItem[] = nestAgents(live).map(({ agent, depth }) => ({ kind: "agent", id: agent.id, agent, depth }));
-  const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  for (const command of commands)
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i]!;
     if (command.state === "running" && (working || command.processId !== undefined)) {
-      const owner = command.subagent === undefined ? undefined : byId.get(command.subagent);
+      const owner = command.subagent === undefined ? undefined : known.get(command.subagent);
       items.push({ kind: "command", id: command.id, command, ...(owner ? { owner } : {}) });
     }
-  for (const session of sessions)
+  }
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
     if (session.subsession && liveSession(session)) items.push({ kind: "session", id: session.sessionId, session });
+  }
   return newestFirst(items);
 }
 
@@ -116,25 +111,49 @@ export function trayItems(
 /// in oldest order"). A nested subagent keeps its place under its parent: a parent and its subtree
 /// move as one, by the parent's start. Those with no start time go last, in their list order.
 function newestFirst(items: readonly TrayItem[]): TrayItem[] {
+  if (items.length <= 1) return [...items];
   const groups: { start: number; index: number; items: TrayItem[] }[] = [];
-  for (const item of items) {
-    const last = groups.at(-1);
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const last = groups.length > 0 ? groups[groups.length - 1] : undefined;
     if (last && item.kind === "agent" && item.depth > 0) last.items.push(item);
     else groups.push({ start: itemStart(item) ?? Number.NEGATIVE_INFINITY, index: groups.length, items: [item] });
   }
   groups.sort((a, b) => b.start - a.start || a.index - b.index);
-  return groups.flatMap((group) => group.items);
+  const out: TrayItem[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const groupItems = groups[i]!.items;
+    for (let j = 0; j < groupItems.length; j += 1) out.push(groupItems[j]!);
+  }
+  return out;
 }
 
 /// The retry acpmux waits to run for `agent`, if any: a sub-session's is on its own session row
 /// (retryState.ts ``subagentRetry``), found among the chats this one started.
 function childRetries(sessions: readonly StartedSession[]): (agent: Subagent) => RetryState | undefined {
-  const byId = new Map(sessions.map((session) => [session.sessionId, session]));
+  if (sessions.length === 0) return (agent) => retrying(agent, undefined);
+  const byId = new Map<string, StartedSession>();
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
+    byId.set(session.sessionId, session);
+  }
   return (agent) => retrying(agent, agent.child ? byId.get(agent.child) : undefined);
 }
 
 const liveSession = (session: StartedSession) =>
   session.state === "running" || session.state === "waiting" || sessionRetry(session).kind === "retrying";
+
+/// Whether the composer's hat shows. The hat lists the chat's own subagents, commands and started
+/// chats, so a pane that shows one subagent (its own pane right of the chat, or the chat's pane
+/// opened on it) draws none: the hat is the parent chat's, as its queue and turn controls are.
+export const chatHatShows = (view: {
+  quick: boolean;
+  freshView: boolean;
+  /// The subagent the pane shows, or opens on, in place of the chat.
+  subagent: string | undefined;
+  running: number;
+  finished: number;
+}): boolean => !view.quick && !view.freshView && view.subagent === undefined && view.running + view.finished > 0;
 
 /// The chat's subagents and started chats that ended, for the tray's bounded status cards: the
 /// subagents that ended last first, so the few the tray shows under what runs are the latest. A
@@ -143,15 +162,25 @@ const liveSession = (session: StartedSession) =>
 /// (their end is not known here), those with no creation time last.
 export function finishedTrayItems(agents: readonly Subagent[], sessions: readonly StartedSession[]): TrayItem[] {
   const retries = childRetries(sessions);
-  const known = new Map(agents.map((agent) => [agent.id, agent]));
-  const ended = agents.filter(
-    (agent) => agent.state !== "running" && !awaitsOwnWork(agent) && !retries(agent) && !resumedRun(agent, known),
-  );
+  const known = new Map<string, Subagent>();
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    known.set(agent.id, agent);
+  }
+  const ended: Subagent[] = [];
+  const ids = new Set<string>();
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (agent.state !== "running" && !awaitsOwnWork(agent) && !retries(agent) && !resumedRun(agent, known)) {
+      ended.push(agent);
+      ids.add(agent.id);
+    }
+  }
   // Each subtree's latest end, in one pass over a parent-to-children map (a loop is cut where it
   // meets an agent already on the path).
-  const ids = new Set(ended.map((agent) => agent.id));
   const children = new Map<string, Subagent[]>();
-  for (const agent of ended) {
+  for (let i = 0; i < ended.length; i += 1) {
+    const agent = ended[i]!;
     if (agent.parent === null || !ids.has(agent.parent)) continue;
     const under = children.get(agent.parent);
     if (under) under.push(agent);
@@ -160,32 +189,48 @@ export function finishedTrayItems(agents: readonly Subagent[], sessions: readonl
   const latest = new Map<string, number>();
   const visiting = new Set<string>();
   const subtreeEnd = (agent: Subagent): number => {
-    const known = latest.get(agent.id);
-    if (known !== undefined) return known;
+    const cached = latest.get(agent.id);
+    if (cached !== undefined) return cached;
     let end = agent.endedAt ?? agent.startedAt;
     if (visiting.has(agent.id)) return end;
     visiting.add(agent.id);
-    for (const child of children.get(agent.id) ?? []) end = Math.max(end, subtreeEnd(child));
+    const kids = children.get(agent.id);
+    if (kids) {
+      for (let i = 0; i < kids.length; i += 1) end = Math.max(end, subtreeEnd(kids[i]!));
+    }
     visiting.delete(agent.id);
     latest.set(agent.id, end);
     return end;
   };
-  for (const agent of ended) subtreeEnd(agent);
-  ended.sort((a, b) => latest.get(b.id)! - latest.get(a.id)! || b.startedAt - a.startedAt || a.id.localeCompare(b.id));
+  for (let i = 0; i < ended.length; i += 1) subtreeEnd(ended[i]!);
+  if (ended.length > 1) {
+    const collator = intl.Collator();
+    ended.sort(
+      (a, b) => latest.get(b.id)! - latest.get(a.id)! || b.startedAt - a.startedAt || collator.compare(a.id, b.id),
+    );
+  }
   const items: TrayItem[] = nestAgents(ended).map(({ agent, depth }) => ({
     kind: "agent",
     id: agent.id,
     agent,
     depth,
   }));
-  const chats = sessions
-    .filter((session) => session.subsession && !liveSession(session))
-    .sort((a, b) =>
+  const chats: StartedSession[] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
+    if (session.subsession && !liveSession(session)) chats.push(session);
+  }
+  if (chats.length > 1) {
+    chats.sort((a, b) =>
       a.createdAt === undefined || b.createdAt === undefined
         ? Number(a.createdAt === undefined) - Number(b.createdAt === undefined)
         : b.createdAt - a.createdAt,
     );
-  for (const session of chats) items.push({ kind: "session", id: session.sessionId, session });
+  }
+  for (let i = 0; i < chats.length; i += 1) {
+    const session = chats[i]!;
+    items.push({ kind: "session", id: session.sessionId, session });
+  }
   return items;
 }
 
@@ -201,6 +246,7 @@ export function commandStatus(command: BackgroundCommand): SubagentStatus {
 /// lingers there (Leo, 2026-11-12: "if these failed, I don't know why they still show up"): its
 /// failure stays where it ended, the transcript's failed line with its Retry, and in Session Info.
 export function endedInFailure(item: TrayItem): boolean {
+  if (item.kind === "turn") return false;
   if (item.kind === "command") return commandStatus(item.command) === "failed";
   if (item.kind === "session") return item.session.state === "failed";
   const { state } = item.agent;
@@ -209,7 +255,15 @@ export function endedInFailure(item: TrayItem): boolean {
 
 /// When an item started, if known.
 export const itemStart = (item: TrayItem): number | undefined =>
-  item.kind === "agent" ? item.agent.startedAt : item.kind === "command" ? item.command.startedAt : undefined;
+  item.kind === "agent"
+    ? item.agent.startUnknown
+      ? undefined
+      : item.agent.startedAt
+    : item.kind === "command"
+      ? item.command.startedAt
+      : item.kind === "turn"
+        ? item.turn.startedAt
+        : undefined;
 
 /// Done lines by row id, kept while what they say holds, so the turns built on them stay the same
 /// objects (conversation/turns.ts `turnViewFrom` reuses turns whose rows did not change).
@@ -219,15 +273,47 @@ const STARTED_STATES = new Set(["running", "completed", "failed", "cancelled", "
 const hasStarted = (agent: Subagent) =>
   agent.id.trim() !== "" && Number.isFinite(agent.startedAt) && STARTED_STATES.has(agent.state);
 
-function startedLine(group: AcpmuxRow, cache: DoneLineCache, made: Set<string>, workflows: boolean): AcpmuxRow[] {
-  const agents = (group.subagents ?? []).filter((agent) => hasStarted(agent) && !(workflows && isWorkflow(agent)));
-  if (!agents.length) return [];
+/// The most subagents a start line names; the rest it counts ("+8 more"), and the count's hover card
+/// lists them. Leo, 2026-11-22, on start lines of six to twelve chips, each cut to an empty pill or a
+/// letter: "Entire thing blanked and shifted".
+export const STARTED_LINE_NAMES = 3;
+
+/// What a turn's start line says, decided here so the line only draws it: the subagents it names
+/// (each named by its task or name, its start read by this pane), and how many more started with them.
+export type StartedLineModel = { named: Subagent[]; more: Subagent[] };
+
+/// The start line of `agents` (every group of one turn, in order): a subagent this pane did not see
+/// start (`startUnseen`: met first through its progress or its end, after a page, a lag's re-read or
+/// a reconnect began past its spawn) is not on it; one that nothing names yet waits off it until a
+/// record names it. Undefined when no subagent is left: no line, never a row of empty pills.
+export function startedLineModel(agents: readonly Subagent[], workflows: boolean): StartedLineModel | undefined {
+  const shown = agents.filter(
+    (agent) => hasStarted(agent) && !agent.startUnseen && subagentNamed(agent) && !(workflows && isWorkflow(agent)),
+  );
+  if (!shown.length) return undefined;
+  return { named: shown.slice(0, STARTED_LINE_NAMES), more: shown.slice(STARTED_LINE_NAMES) };
+}
+
+function startedLine(
+  group: AcpmuxRow,
+  agents: readonly Subagent[],
+  cache: DoneLineCache,
+  made: Set<string>,
+  workflows: boolean,
+): AcpmuxRow[] {
+  const line = startedLineModel(agents, workflows);
+  if (!line) return [];
+  const all = [...line.named, ...line.more];
   const id = `${SUBAGENT_STARTED}:${group.id}`;
-  const at = Math.min(...agents.map((agent) => agent.startedAt));
+  const at = Math.min(...all.map((agent) => agent.startedAt));
+  // Read beside a closed turn, whose fold hides the done lines, it says they finished (turns.ts `outside`).
+  const allEnded = all.every((agent) => agent.state !== "running" && agent.state !== "failed" && !awaitsOwnWork(agent));
   const key = JSON.stringify([
     at,
     group.inBackground,
-    agents.map(({ id, name, task, kind, prompt, harness }) => [id, name, task, kind, prompt, harness]),
+    line.named.length,
+    allEnded,
+    all.map(({ id, name, task, kind, prompt, harness }) => [id, name, task, kind, prompt, harness]),
   ]);
   made.add(id);
   const kept = cache.get(id);
@@ -237,7 +323,9 @@ function startedLine(group: AcpmuxRow, cache: DoneLineCache, made: Set<string>, 
     kind: SUBAGENT_STARTED,
     at,
     version: versionOf(key),
-    subagents: agents,
+    subagents: all,
+    startedNamed: line.named.length,
+    ...(allEnded && { startedAllEnded: true as const }),
     ...(group.inBackground !== undefined && { inBackground: group.inBackground }),
   };
   cache.set(id, { key, row });
@@ -267,6 +355,8 @@ function doneLine(
     agent.startedAt,
     endedAt,
     agent.stopReason ?? "",
+    agent.result ?? "",
+    agent.lastMessage ?? "",
     retryKey(agent),
     inBackground ?? "",
     // The chat's reaction to its end (ReactionMark.tsx): its new mark comes and goes.
@@ -281,6 +371,47 @@ function doneLine(
     at: endedAt,
     kind: SUBAGENT_DONE,
     subagents: [{ ...agent, endedAt }],
+    ...(inBackground !== undefined && { inBackground }),
+  };
+  cache.set(id, { key, row });
+  return row;
+}
+
+/// One reply a subagent sent back to its parent, rendered as a received message inside the turn's
+/// Worked for fold alongside outgoing `send_message` calls.
+function replyLine(
+  agent: Subagent,
+  reply: SubagentReply,
+  at: number,
+  cache: DoneLineCache,
+  made: Set<string>,
+  inBackground?: string,
+): AcpmuxRow {
+  const id = `subagentReply:${reply.id}`;
+  const name = agent.task?.trim() || agent.name?.trim() || agent.id;
+  const key = [name, agent.id, agent.harness ?? "", at, reply.text, inBackground ?? ""].join("\u0000");
+  made.add(id);
+  const kept = cache.get(id);
+  if (kept?.key === key) return kept.row;
+  const row: AcpmuxRow = {
+    id,
+    version: versionOf(key),
+    at,
+    kind: "user",
+    text: reply.text,
+    continues: true,
+    untyped: true,
+    incoming: {
+      kind: "message",
+      message: {
+        name,
+        sessionId: agent.id,
+        ...(agent.harness ? { harness: agent.harness } : {}),
+        text: reply.text,
+        raw: reply.text,
+        lineOrigin: "subagent",
+      },
+    },
     ...(inBackground !== undefined && { inBackground }),
   };
   cache.set(id, { key, row });
@@ -422,19 +553,57 @@ export function withSubagentLines(
   const reported = new Map<string, Subagent>();
   const cards = new Map<number, AcpmuxRow[]>();
   const made = new Set<string>();
+  // The rows drawn other than as they are: the groups' starts and workflow cards, and the reports
+  // of a reported subagent (its line); and where the done lines go.
+  const changed = new Map<number, (row: AcpmuxRow) => readonly AcpmuxRow[]>();
+  // One start line a turn: every group a turn started (one per batch between the agent's words)
+  // joins the line of its first, which keeps its place; the others draw none (Leo, 2026-11-22: fifteen
+  // "started working" lines filled the screen). A background turn's groups keep a line of their own.
+  // Each group's fields are read once here (test/delta-cost-incremental.test.ts counts them per update).
+  const turnOpeners = openerReads.read(rows).from;
+  const lineOf = new Map<number, Subagent[]>();
+  const firstOf = new Map<string, number>();
   for (const index of groups) {
     const row = rows[index]!;
     // An agent a shell call started keeps its card where it started (AgentRunCard.tsx).
     if (isRunGroup(row)) continue;
-    const workflows = workflowCards ? (row.subagents ?? []).filter(isWorkflow) : [];
+    const subagents = row.subagents ?? [];
+    const inBackground = row.inBackground;
+    const turnKey = `${openerBefore(turnOpeners, index)}\u0000${inBackground ?? ""}`;
+    const first = firstOf.get(turnKey);
+    if (first === undefined) {
+      firstOf.set(turnKey, index);
+      lineOf.set(index, [...subagents]);
+    } else lineOf.get(first)!.push(...subagents);
+    // Read when the rows are drawn, after every group of its turn has joined its line.
+    changed.set(index, () => {
+      const agents = lineOf.get(index);
+      return [
+        ...(agents ? startedLine(rows[index]!, agents, cache, made, workflowCards) : NO_ROWS),
+        ...(cards.get(index) ?? NO_ROWS),
+      ];
+    });
+    const workflows = workflowCards ? subagents.filter(isWorkflow) : [];
     if (workflows.length > 0)
       cards.set(
         index,
         workflows.map((node) => workflowCard(row, node, cache, made)),
       );
-    for (const agent of row.subagents ?? []) {
+    for (const agent of subagents) {
+      const skipWorkflow = workflowCards && isWorkflow(agent);
+      if (!skipWorkflow && agent.replies?.length) {
+        for (const reply of agent.replies) {
+          const replyAt = Math.max(row.at, reply.at || (agent.endedAt ?? agent.startedAt));
+          let at = index + 1;
+          while (at < rows.length && (isSubagentGroup(rows[at]!) || rows[at]!.at <= replyAt)) at += 1;
+          const line = replyLine(agent, reply, replyAt, cache, made, inBackground);
+          const pending = before.get(at);
+          if (pending) pending.push(line);
+          else before.set(at, [line]);
+        }
+      }
       // One waiting on background work of its own has not finished: its line waits for its report.
-      if (agent.state === "running" || awaitsOwnWork(agent) || (workflowCards && isWorkflow(agent))) continue;
+      if (agent.state === "running" || awaitsOwnWork(agent) || skipWorkflow) continue;
       const endedAt = agent.endedAt ?? agent.startedAt;
       let at = index + 1;
       while (at < rows.length && (isSubagentGroup(rows[at]!) || rows[at]!.at <= endedAt)) at += 1;
@@ -444,19 +613,12 @@ export function withSubagentLines(
         at = report;
         reported.set(origin, { ...agent, endedAt });
       }
-      const line = doneLine(agent, endedAt, cache, made, row.inBackground);
-      before.set(at, [...(before.get(at) ?? []), line]);
+      const line = doneLine(agent, endedAt, cache, made, inBackground);
+      const pending = before.get(at);
+      if (pending) pending.push(line);
+      else before.set(at, [line]);
     }
   }
-  // The rows drawn other than as they are: the groups' starts and workflow cards, and the reports
-  // of a reported subagent (its line); and where the done lines go.
-  const changed = new Map<number, (row: AcpmuxRow) => readonly AcpmuxRow[]>();
-  for (const index of groups)
-    if (!isRunGroup(rows[index]!))
-      changed.set(index, () => [
-        ...startedLine(rows[index]!, cache, made, workflowCards),
-        ...(cards.get(index) ?? NO_ROWS),
-      ]);
   reportPass.items.forEach((origin, at) => {
     const agent = reported.get(origin);
     if (agent) {
@@ -464,10 +626,25 @@ export function withSubagentLines(
       changed.set(index, (row) => [reportLine(row, agent, reports.get(origin) === index, cache, made)]);
     }
   });
-  const marks = [...new Set([...changed.keys(), ...before.keys()])].sort((a, b) => a - b);
+  const marks: number[] = [];
+  for (const key of changed.keys()) marks.push(key);
+  for (const key of before.keys()) if (!changed.has(key)) marks.push(key);
+  marks.sort((a, b) => a - b);
+  let collator: Intl.Collator | undefined;
   // What each mark draws: the done lines that go before it, then its row as drawn (or as it is).
   const drawn = marks.map((mark): readonly AcpmuxRow[] => {
-    const lines = before.get(mark)?.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) ?? NO_ROWS;
+    const list = before.get(mark);
+    if (list && list.length > 1) {
+      collator ??= intl.Collator();
+      const cmp = collator;
+      list.sort(
+        (a, b) =>
+          a.at - b.at ||
+          (a.kind === SUBAGENT_DONE ? 1 : 0) - (b.kind === SUBAGENT_DONE ? 1 : 0) ||
+          cmp.compare(a.id, b.id),
+      );
+    }
+    const lines: readonly AcpmuxRow[] = list ?? NO_ROWS;
     if (mark >= rows.length) return lines;
     const draw = changed.get(mark);
     return [...lines, ...(draw ? draw(rows[mark]!) : [rows[mark]!])];
@@ -518,7 +695,8 @@ function placeMarks(rows: readonly AcpmuxRow[], pass: MarkedRows, cache: DoneLin
   // `from`: the first row whose output may differ from the last pass's; `marked` marks come before it.
   let from = 0;
   let marked = 0;
-  let out: AcpmuxRow[] = [];
+  /// How many leading rows of the last output this one keeps.
+  let kept = 0;
   if (reuse) {
     from = keptPrefix(lastRows!, rows);
     let index = 0;
@@ -542,18 +720,19 @@ function placeMarks(rows: readonly AcpmuxRow[], pass: MarkedRows, cache: DoneLin
       at += marks[marked]! - previous - 1 + drawn[marked]!.length;
       previous = marks[marked]!;
     }
-    at += from - previous - 1;
-    out = lastOut!.slice(0, at);
+    kept = Math.min(at + from - previous - 1, lastOut!.length);
   }
-  const kept = out.length;
+  // The rows from `from` on first, then one copy of the kept ones with them (keptWith).
+  const tail: AcpmuxRow[] = [];
   let next = from;
   for (let index = marked; index < marks.length; index += 1) {
     const mark = marks[index]!;
-    for (; next < mark && next < rows.length; next += 1) out.push(rows[next]!);
-    out.push(...drawn[index]!);
+    for (; next < mark && next < rows.length; next += 1) tail.push(rows[next]!);
+    tail.push(...drawn[index]!);
     next = Math.max(next, mark + 1);
   }
-  for (; next < rows.length; next += 1) out.push(rows[next]!);
+  for (; next < rows.length; next += 1) tail.push(rows[next]!);
+  const out = kept > 0 ? keptWith(lastOut!, kept, tail) : tail;
   if (reuse) noteKeptPrefix(out, lastOut!, kept);
   lastPasses.set(cache, { ...pass, rows: new WeakRef(rows), out: new WeakRef(out) });
   return out;
@@ -563,6 +742,21 @@ const NO_ROWS: readonly AcpmuxRow[] = [];
 /// The subagent groups of a transcript, by index (withSubagentLines).
 const groupReads = new PrefixFlatCache<AcpmuxRow, true>((row) => (isSubagentGroup(row) ? YES : NOTHING));
 const YES: readonly true[] = [true];
+/// The rows that open a turn (a prompt or a message, not a steer into a running one), by index.
+const openerReads = new PrefixFlatCache<AcpmuxRow, true>((row) =>
+  row.kind === "user" && row.steer === undefined && !row.continues ? YES : NOTHING,
+);
+/// The index of the last turn opener before `index` in `openers` (sorted), or -1.
+function openerBefore(openers: readonly number[], index: number): number {
+  let low = 0;
+  let high = openers.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (openers[mid]! < index) low = mid + 1;
+    else high = mid;
+  }
+  return low === 0 ? -1 : openers[low - 1]!;
+}
 const NOTHING: readonly never[] = [];
 /// The subagent each report answers (`reportOrigin`), by index.
 const reportReads = new PrefixFlatCache<AcpmuxRow, string>((row) => {

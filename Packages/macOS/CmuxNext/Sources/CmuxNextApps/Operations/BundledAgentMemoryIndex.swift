@@ -1,5 +1,6 @@
 public import Foundation
 import CmuxNextDaemon
+import CmuxNextCompat
 
 /// The agent memory index through the `optchat-chief` this build bundles
 /// (Contents/Resources/bin): `agent-memory search --json --limit N -- QUERY`.
@@ -34,7 +35,7 @@ public nonisolated struct BundledAgentMemoryIndex: AgentMemoryIndex {
         return BundledAgentMemoryIndex(executable: tool)
     }
 
-    public func search(query: String, limit: Int) async throws(AppHostCapabilityError) -> [AgentMemoryHit] {
+    @concurrent public func search(query: String, limit: Int) async throws(AppHostCapabilityError) -> [AgentMemoryHit] {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw .unsupported("memory.search") }
         let result: ProcessResult
         do {
@@ -48,7 +49,7 @@ public nonisolated struct BundledAgentMemoryIndex: AgentMemoryIndex {
         }
         // A cancelled call's child is killed; that exit is the cancellation, not an outage.
         if Task.isCancelled { throw cancelled() }
-        guard result.status == 0, let hits = try? JSONDecoder().decode([AgentMemoryHit].self, from: result.stdout) else {
+        guard result.status == 0, let hits = try? JSONCoders.decode([AgentMemoryHit].self, from: result.stdout) else {
             throw unavailable(retryable: result.status != 0)
         }
         return hits
@@ -56,12 +57,12 @@ public nonisolated struct BundledAgentMemoryIndex: AgentMemoryIndex {
 
     private func cancelled() -> AppHostCapabilityError {
         AppHostCapabilityError(code: "operation.cancelled",
-                               message: String(localized: "apps.memory.search.cancelled", defaultValue: "The memory search was cancelled", bundle: .module))
+                               message: String(localized: "apps.memory.search.cancelled", defaultValue: "The memory search was cancelled", bundle: .localizedModule))
     }
 
     private func unavailable(retryable: Bool) -> AppHostCapabilityError {
         AppHostCapabilityError(code: "memory.unavailable",
-                               message: String(localized: "apps.memory.search.unavailable", defaultValue: "Agent memory search is unavailable", bundle: .module),
+                               message: String(localized: "apps.memory.search.unavailable", defaultValue: "Agent memory search is unavailable", bundle: .localizedModule),
                                retryable: retryable)
     }
 }

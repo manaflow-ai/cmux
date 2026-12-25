@@ -19,6 +19,7 @@ Tests are not scanned. `--self-test` runs the detector against its own examples.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -48,7 +49,6 @@ SCANNED = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/",
     "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/",
     "webviews/src/pages/cloud/",
-    "webviews/src/pages/cloud-progress/",
 )
 SUFFIXES = (".rs", ".swift", ".ts", ".tsx")
 
@@ -113,7 +113,21 @@ def code_part(line: str) -> str:
     return line if index < 0 else line[:index]
 
 
+_CFG_TEST_RE = re.compile(r"\s*#\[cfg\(test\)\]")
+_DECL_RE = re.compile(r"\b(?:let|const|var|static|fn|func)\b|=")
+_NON_GATE_RE = re.compile(r"backoff|Backoff|initial:|_WINDOW|Window")
+_PAUSE_RE = re.compile(r"\b(?:pause|interval|spacing)\s*[:=]\s*$", re.IGNORECASE)
+_FILE_NEEDLES_LOWER = (
+    "from_secs(", "from_millis(", ".seconds(", ".milliseconds(",
+    "timeout", "deadline", "tries", "attempts",
+)
+_FILE_NEEDLES_LOWER_B = tuple(s.encode("ascii") for s in _FILE_NEEDLES_LOWER)
+
+
 def hits_in(path: str, text: str) -> list[Hit]:
+    low = text.lower()
+    if not any(n in low for n in _FILE_NEEDLES_LOWER):
+        return []
     out: list[Hit] = []
     lines = text.splitlines()
     # `#[cfg(test)]` covers the one item after it: a `use` or `mod x;` line, or a block to its closing brace.
@@ -122,7 +136,7 @@ def hits_in(path: str, text: str) -> list[Hit]:
         if test_depth > 0:
             test_depth += line.count("{") - line.count("}")
             continue
-        if re.match(r"\s*#\[cfg\(test\)\]", line):
+        if "#[cfg(test)]" in line and _CFG_TEST_RE.match(line):
             test_item_pending = True
             continue
         if test_item_pending:
@@ -136,32 +150,37 @@ def hits_in(path: str, text: str) -> list[Hit]:
         code = code_part(line)
         if not code.strip():
             continue
+        code_low = code.lower()
+        if not any(n in code_low for n in _FILE_NEEDLES_LOWER):
+            continue
         previous = lines[number - 2] if number > 1 else ""
         if MARKER in line or MARKER in previous:
             continue
         # A continuation line (`    Duration::from_secs(2),` under `timeout(`) takes its gate words from the line above.
-        continuation = not re.search(r"\b(?:let|const|var|static|fn|func)\b|=", code)
+        continuation = not _DECL_RE.search(code)
         gate_line = GATE_WORDS.search(code) or (continuation and GATE_WORDS.search(previous))
         # A backoff's first step or a rate window spaces work; it does not end a call.
-        if re.search(r"backoff|Backoff|initial:|_WINDOW|Window", code):
+        if gate_line and _NON_GATE_RE.search(code):
             gate_line = None
-        for pattern, scale in DURATIONS:
-            for match in pattern.finditer(code):
-                ms = int(match.group(1).replace("_", "")) * scale
-                before = code[: match.start()].rstrip()
-                # A floor (`x.max(1 ms)`) or a comparison (`pause < 1 s`) is not a gate.
-                if before.endswith(("max(", "<", ">", "<=", ">=")):
-                    continue
-                # A retry's pause (`Pace { pause: 2 s, deadline }`) spaces the tries inside the deadline beside it;
-                # it ends no call, however many gate words share its line.
-                if re.search(r"\b(?:pause|interval|spacing)\s*[:=]\s*$", before, re.IGNORECASE):
-                    continue
-                if 0 < ms < FLOOR_MS and gate_line:
-                    out.append(Hit(path, number, line, f"a fixed {ms} ms gate (under {FLOOR_MS} ms)"))
-        for match in TRIES.finditer(code):
-            count = int(match.group(1))
-            if 0 < count <= MAX_SHORT_TRIES:
-                out.append(Hit(path, number, line, f"a fixed cap of {count} tries"))
+        if gate_line:
+            for pattern, scale in DURATIONS:
+                for match in pattern.finditer(code):
+                    ms = int(match.group(1).replace("_", "")) * scale
+                    before = code[: match.start()].rstrip()
+                    # A floor (`x.max(1 ms)`) or a comparison (`pause < 1 s`) is not a gate.
+                    if before.endswith(("max(", "<", ">", "<=", ">=")):
+                        continue
+                    # A retry's pause (`Pace { pause: 2 s, deadline }`) spaces the tries inside the deadline beside it;
+                    # it ends no call, however many gate words share its line.
+                    if _PAUSE_RE.search(before):
+                        continue
+                    if 0 < ms < FLOOR_MS:
+                        out.append(Hit(path, number, line, f"a fixed {ms} ms gate (under {FLOOR_MS} ms)"))
+        if "tries" in code_low or "attempts" in code_low:
+            for match in TRIES.finditer(code):
+                count = int(match.group(1))
+                if 0 < count <= MAX_SHORT_TRIES:
+                    out.append(Hit(path, number, line, f"a fixed cap of {count} tries"))
     return out
 
 
@@ -243,8 +262,16 @@ def main(argv: list[str]) -> int:
     entries = load_allowlist(ALLOWLIST.read_text(encoding="utf-8")) if ALLOWLIST.exists() else []
     files = tracked_files()
     hits = []
+    root_str = str(REPO_ROOT)
     for path in files:
-        text = (REPO_ROOT / path).read_text(encoding="utf-8", errors="replace")
+        with open(os.path.join(root_str, path), "rb") as handle:
+            raw_b = handle.read()
+        low_b = raw_b.lower()
+        if not any(n in low_b for n in _FILE_NEEDLES_LOWER_B):
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         hits.extend(hit for hit in hits_in(path, text) if not allowed(hit, entries))
     if hits:
         print(

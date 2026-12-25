@@ -332,7 +332,7 @@ struct CreationHoldReplyBoundTests {
     /// the press-time terminal, every key in typing order (round 11 of #35275: the second line looked split on the screen;
     /// it was the shell's echo of typeahead, and the test had read the screen before the second command ran). Also when that
     /// terminal still has its window's keyboard (`focused`): a run again as typed goes to the KEY window, which may be a
-    /// floating panel (the Quick Agent Chat, the Chief pet's reply box) whose Return sends the line to an agent (review of
+    /// floating panel (the Quick Agent Chat) whose Return sends the line to an agent (review of
     /// #35275 at 2c4f80760117; dogfood v2.2.3).
     @Test(arguments: ["other_tab", "press_tab"])
     func thePressTerminalsHeldLinesGoOnAsOneRunInTypingOrder(_ focused: String) throws {
@@ -353,7 +353,7 @@ struct CreationHoldReplyBoundTests {
         buffer.endReplyWait(personMoves: 3, shows: { _ in true })
         let keys = buffer.take(focused: focused, isShortcut: { _, _ in false })
         #expect(keys.count == 1, "focused \(focused): the held keys went on in \(keys.count) runs")
-        guard case .type(let events, let lane)? = keys.first else {
+        guard case .type(let events, let lane, _)? = keys.first else {
             Issue.record("focused \(focused): the held keys went on as no typed run: \(keys.first.map { "\($0)" } ?? "none")")
             return
         }

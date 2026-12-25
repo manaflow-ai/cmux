@@ -36,9 +36,9 @@ ignored_only='running 1 test\ntest slow ... ignored\n\ntest result: ok. 0 passed
 
 # A selection that matches nothing fails, names the arguments, and says why.
 run 1 0 "$zero" -- -p cmux-tui-core --lib platform::tests:: -- --test-threads=2
-grep -q 'ran no test' <<<"$OUT" || fail "no 'ran no test' message:
+grep -q 'ran no test' < <(printf '%s\n' "$OUT") || fail "no 'ran no test' message:
 $OUT"
-grep -qF -- '-p cmux-tui-core --lib platform::tests::' <<<"$OUT" || fail "message does not name the selection:
+grep -qF -- '-p cmux-tui-core --lib platform::tests::' < <(printf '%s\n' "$OUT") || fail "message does not name the selection:
 $OUT"
 [[ "$(cat "$TMP/args")" == "test -p cmux-tui-core --lib platform::tests:: -- --test-threads=2" ]] \
   || fail "cargo got: $(cat "$TMP/args")"
@@ -51,11 +51,30 @@ run 1 0 "$ignored_only" -- -p cmux-tui-core --lib slow -- --exact
 
 # A selection that runs tests passes, and the libtest output stays visible.
 run 0 0 "$zero$three" -- -p cmux-tui-platform --lib platform::tests::
-grep -q 'test result: ok. 3 passed' <<<"$OUT" || fail "libtest output was hidden:
+grep -q 'test result: ok. 3 passed' < <(printf '%s\n' "$OUT") || fail "libtest output was hidden:
 $OUT"
 
 # A failing cargo run keeps its own exit status (no count check hides it).
 run 101 101 'test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n' -- -p x --lib y
+
+# The dispatch-only full gate has a Linux-only workspace test matrix. Its
+# separate macOS job must explicitly execute the Computer Use backend's
+# native unit tests, using the nonempty wrapper rather than a compile check.
+native_step=$(awk '
+  /^  macos:$/ { mac = 1; next }
+  mac && /^  [a-zA-Z0-9_-]+:$/ { exit }
+  mac && /^      - name: Mac Computer Use native unit tests$/ { step = 1; next }
+  step && /^      - name:/ { exit }
+  step { print }
+' "$ROOT/.github/workflows/cmux-tui.yml")
+[[ -n "$native_step" ]] || fail "full hosted macOS Computer Use step is missing"
+step_has() { [[ "$native_step" == *"$1"* ]]; }
+step_has "inputs.mode == 'full'" || fail "native test step must be full-mode only"
+step_has "steps.clippy.outcome != 'skipped'" || fail "native test step must require setup"
+step_has 'cargo-test-selected.sh --locked -p cmux-computer-use --lib platform::macos:: -- --test-threads=1' \
+  || fail "native Computer Use selection is missing or does not reject zero tests"
+! step_has '--ignored' || fail "live desktop tests must remain opt-in"
+! step_has 'continue-on-error' || fail "native regression failures must stay red"
 
 # No selection at all is a usage error, not a silent run.
 run 2 0 "$three" --

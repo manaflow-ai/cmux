@@ -37,9 +37,11 @@
 set -euo pipefail
 root="${1:-$(git rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
 exec python3 - "$root" <<'PY'
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 root = sys.argv[1]
 sources = os.path.join(root, "Sources")
@@ -53,7 +55,7 @@ GATE_MEMBERS = "|".join([
     "period", "animate", "animateTimed", "animateExit", "transaction", "set",
     "springAnimation", "scheduledFade", "spinAnimation", "stepAnimation", "framesAnimation", "pulseAnimation",
     "flashAnimation", "passOverAnimation", "crossfadeInPlace", "animation", "attentionAnimation",
-    "revealLaunchMark", "concealLaunchMark", "marqueeAnimation", "policy", "sweepAnimation", "agentCursorGlideDuration",
+    "revealLaunchMark", "concealLaunchMark", "marqueeAnimation", "policy", "sweepAnimation", "agentCursorSpeed", "agentCursorGlideSpeed",
 ])
 
 RULES = [
@@ -89,8 +91,26 @@ compiled = [(name, re.compile(pattern)) for name, pattern in RULES]
 # `// motion: allow <reason>` or `// motion-allow: <reason>`, with a reason.
 ALLOW = re.compile(r"//\s*motion(:\s*allow|-allow:)\s*\S")
 
+# Single fast pre-filter covering every rule, animator_use and motion_call so untouched lines/files skip all 17 regexes.
+PREFILTER = re.compile(
+    r"duration|setAnimationDuration|response:|damping|stiffness|perceptualDuration:|bounce:"
+    r"|\.(?:spring|easeIn|easeOut|easeInOut|linear|smooth|snappy|bouncy)\("
+    r"|CA(?:Basic|Spring|Keyframe)Animation|CATransition|CAAnimationGroup|CAMediaTimingFunction"
+    r"|NSAnimationContext|withAnimation|\.animator\(\)|\bMotion\.|\.animation\("
+    r"|\.(?:transition|contentTransition|symbolEffect|matchedGeometryEffect)\("
+    r"|\b(?:phaseAnimator|keyframeAnimator)\b|TimelineView\(\.animation"
+    r"|animationBehavior|\.animates\b|entrance\s*:\s*true"
+)
+POPOVER_FALSE_RE = re.compile(r"\.animates\s*=\s*false\s*$")
+POPOVER_CONT_RE = re.compile(r"(?:as|is)\b")
+POPOVER_NEW_STMT_RE = re.compile(r"[A-Za-z_@};]")
+
 def code_part(line):
     # Drop trailing // comments (not inside strings; good enough for Swift sources here).
+    if "//" not in line:
+        return line
+    if '"' not in line:
+        return line.split("//", 1)[0]
     in_string = False
     for i, ch in enumerate(line):
         if ch == '"':
@@ -103,45 +123,141 @@ def popover_assignment_code(index, code, lines):
     # A newline after `false` need not end a Swift expression. Only treat it as a
     # literal assignment when the next significant line starts a new statement or
     # closes the scope. Operators, member access, casts and type checks continue it.
-    if not re.search(r"\.animates\s*=\s*false\s*$", code):
+    if not POPOVER_FALSE_RE.search(code):
         return code
     for following in lines[index + 1:]:
         following = code_part(following).strip()
         if not following:
             continue
-        if re.match(r"(?:as|is)\b", following) or not re.match(r"[A-Za-z_@};]", following):
+        if POPOVER_CONT_RE.match(following) or not POPOVER_NEW_STMT_RE.match(following):
             return code
         break
     return code + ";"
 
-failures = []
-for directory, _, files in os.walk(sources):
-    for name in files:
-        if not name.endswith(".swift"):
+_BYTE_NEEDLES = (
+    b"duration", b"Duration", b"response:", b"damping", b"stiffness", b"bounce:",
+    b".spring(", b".easeIn(", b".easeOut(", b".easeInOut(", b".linear(", b".smooth(", b".snappy(", b".bouncy(",
+    b"Animation", b"CATransition", b"CAMediaTimingFunction",
+    b".animator()", b"Motion.", b".animation(", b"TimelineView(.animation",
+    b".transition(", b".contentTransition(", b".symbolEffect(", b".matchedGeometryEffect(",
+    b"phaseAnimator", b"keyframeAnimator", b"animationBehavior", b".animates", b"entrance",
+)
+_BYTE_NEEDLES_RE = re.compile(b"|".join(re.escape(n) for n in _BYTE_NEEDLES))
+_STR_NEEDLES_RE = re.compile("|".join(re.escape(n.decode("ascii")) for n in _BYTE_NEEDLES))
+
+def _discover_swift(sources_dir, exempt_prefixes):
+    found = []
+    if not os.path.isdir(sources_dir):
+        return found
+    stack = [sources_dir]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                entries = list(it)
+        except OSError:
             continue
-        path = os.path.join(directory, name)
-        if path.startswith(exempt):
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link and not (entry.path + os.sep).startswith(exempt_prefixes):
+                    stack.append(entry.path)
+                continue
+            if not entry.name.endswith(".swift"):
+                continue
+            path = entry.path
+            if path.startswith(exempt_prefixes):
+                continue
+            found.append(path)
+    found.sort()
+    return found
+
+def _scan_batch(paths):
+    out = []
+    byte_re = _BYTE_NEEDLES_RE
+    str_re = _STR_NEEDLES_RE
+    prefilter = PREFILTER
+    root_prefix = root.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    for path in paths:
+        with open(path, "rb") as handle:
+            raw_b = handle.read()
+        if byte_re.search(raw_b) is None:
             continue
-        with open(path, encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
+        raw_text = raw_b.decode("utf-8")
+        if "\r" in raw_text:
+            raw_text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+        if prefilter.search(raw_text) is None:
+            continue
+        lines = raw_text.splitlines()
+        rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
         for index, line in enumerate(lines):
+            if str_re.search(line) is None or prefilter.search(line) is None:
+                continue
             stripped = line.strip()
             if stripped.startswith("//") or stripped.startswith("///") or stripped.startswith("*"):
                 continue
-            allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
             code = code_part(line)
+            allowed = None
             for rule, pattern in compiled:
-                rule_code = popover_assignment_code(index, code, lines) if rule == "popover animates outside a motion gate" else code
-                if pattern.search(rule_code) and not allowed:
-                    failures.append(f"{os.path.relpath(path, root)}:{index + 1}: {rule}: {stripped}")
-            if animator_use.search(code) and not allowed:
-                window = [code_part(l) for l in lines[max(0, index - 40):index + 41]]
-                if not any(in_gate.search(l) for l in window):
-                    failures.append(f"{os.path.relpath(path, root)}:{index + 1}: .animator() outside a Motion gate call: {stripped}")
-            for match in motion_call.finditer(code):
-                head = code[match.end():].split("{", 1)[0]
-                if "in:" not in head and not allowed:
-                    failures.append(f"{os.path.relpath(path, root)}:{index + 1}: Motion call without the animated view (pass in:): {stripped}")
+                rule_code = popover_assignment_code(index, code, lines) if (rule == "popover animates outside a motion gate" and ".animates" in code) else code
+                if pattern.search(rule_code):
+                    if allowed is None:
+                        allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
+                    if not allowed:
+                        out.append(f"{rel}:{index + 1}: {rule}: {stripped}")
+            if ".animator()" in code and animator_use.search(code):
+                if allowed is None:
+                    allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
+                if not allowed:
+                    window = [code_part(l) for l in lines[max(0, index - 40):index + 41]]
+                    if not any(in_gate.search(l) for l in window):
+                        out.append(f"{rel}:{index + 1}: .animator() outside a Motion gate call: {stripped}")
+            if "Motion." in code:
+                for match in motion_call.finditer(code):
+                    head = code[match.end():].split("{", 1)[0]
+                    if "in:" not in head:
+                        if allowed is None:
+                            allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
+                        if not allowed:
+                            out.append(f"{rel}:{index + 1}: Motion call without the animated view (pass in:): {stripped}")
+    return out
+
+def _usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+swift_paths = _discover_swift(sources, exempt)
+workers = min(_usable_cpus(), 8)
+if len(swift_paths) >= 128 and workers >= 2 and sys.platform != "win32" and threading.active_count() == 1:
+    chunk_size = max(32, (len(swift_paths) + workers * 4 - 1) // (workers * 4))
+    chunks = [swift_paths[i:i + chunk_size] for i in range(0, len(swift_paths), chunk_size)]
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        failures = _scan_batch(swift_paths)
+    else:
+        try:
+            batches = pool.map(_scan_batch, chunks)
+            pool.close()
+            pool.join()
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        failures = [item for batch in batches for item in batch]
+else:
+    failures = _scan_batch(swift_paths)
 
 if failures:
     print("check-motion: every animation goes through a Motion gate with a category (plans/cmux-next/motion-DESIGN.md):")

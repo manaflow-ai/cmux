@@ -31,7 +31,7 @@
 //! last `usage_update`), and Claude's `modelCalls`, how many calls made the
 //! sum. Neither goes into the totals.
 
-use super::{Session, current_model};
+use super::{Hub, Session, current_model};
 use crate::store::TurnUsage;
 use serde_json::{Map, Value, json};
 
@@ -62,6 +62,20 @@ fn claude_tokens(claude: &Value) -> TurnUsage {
     }
 }
 
+/// The bytes hooks added to the turn's context, as a ledger line (RFD 0179 build 10):
+/// `hookBytes`, and by hook event `hookBytesByEvent` (`claude_stdio/hook_bytes.rs`). Apart from
+/// the token fields, so a turn that reported no tokens still records them.
+pub(super) fn hook_bytes_fields(result: &Value, fields: &mut Map<String, Value>) {
+    let Some(hooks) = result.pointer("/_meta/claude/hookBytes") else { return };
+    let Some(total) = hooks.get("total").and_then(Value::as_u64).filter(|n| *n > 0) else {
+        return;
+    };
+    fields.insert("hookBytes".into(), json!(total));
+    if let Some(by) = hooks.get("byEvent").filter(|b| b.is_object()) {
+        fields.insert("hookBytesByEvent".into(), by.clone());
+    }
+}
+
 /// The turn's `turn_result` fields for a prompt `result` (`model`, then any
 /// of `costUsd`, `inputTokens`, `outputTokens`, `cacheReadTokens` and
 /// `cacheWriteTokens`, added to the session's totals as the harness reported
@@ -76,8 +90,11 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
     }
     let calls;
     let context;
+    let mut call_rebuilds = None;
+    hook_bytes_fields(result, &mut fields);
     let turn = if let Some(claude) = result.pointer("/_meta/claude") {
         context = claude.get("contextTokens").and_then(Value::as_u64);
+        call_rebuilds = claude.get("cacheRebuild").cloned();
         calls = claude.get("modelCalls").and_then(Value::as_u64);
         let mut turn = claude_tokens(claude);
         let running = claude.get("cost_usd").and_then(Value::as_f64);
@@ -98,6 +115,15 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
             }
         }
         turn
+    } else if let Some(ag) = antigravity_turn_usage(result) {
+        context = antigravity_context_tokens(ag, meta.usage.as_ref());
+        calls = number_of(ag, &["modelCalls", "model_calls", "calls", "numCalls"]);
+        let parsed = generic_usage(Some(ag), meta.input_excludes_cache());
+        if parsed.is_empty() {
+            generic_usage(result.get("usage"), meta.input_excludes_cache())
+        } else {
+            parsed
+        }
     } else {
         // The context Codex's last call held, read and written (its `usage_update`'s `used`).
         context = meta.usage.as_ref().and_then(|u| u.get("used")).and_then(Value::as_u64);
@@ -141,6 +167,10 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
     if let Some(calls) = calls.filter(|c| *c > 0) {
         fields.insert("modelCalls".into(), json!(calls));
     }
+    // Each call's cache rebuilds, for `cache_rebuild.rs`, which takes the field off again.
+    if let Some(rebuilds) = call_rebuilds {
+        fields.insert(super::cache_rebuild::CALLS_FIELD.into(), rebuilds);
+    }
     (fields, budget)
 }
 
@@ -154,7 +184,9 @@ pub(super) fn turn_usage(session: &Session, result: &Value) -> (Map<String, Valu
 fn as_reported(result: &Value, turn: &TurnUsage) -> TurnUsage {
     let mut reported = turn.clone();
     if result.pointer("/_meta/claude").is_none() {
-        reported.input_tokens = result.get("usage").and_then(reported_input);
+        reported.input_tokens = antigravity_turn_usage(result)
+            .and_then(reported_input)
+            .or_else(|| result.get("usage").and_then(reported_input));
     }
     reported
 }
@@ -219,109 +251,141 @@ fn generic_usage(usage: Option<&Value>, fresh_harness: bool) -> TurnUsage {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{claude_tokens, generic_usage};
-    use crate::store::TurnUsage;
-    use serde_json::{Value, json};
+/// Antigravity's per-turn usage object from a `session/prompt` result (`_meta.antigravity.turnUsage`,
+/// falling back to `_meta.antigravity.usage`).
+pub(super) fn antigravity_turn_usage(result: &Value) -> Option<&Value> {
+    result
+        .pointer("/_meta/antigravity/turnUsage")
+        .filter(|v| v.is_object())
+        .or_else(|| result.pointer("/_meta/antigravity/usage").filter(|v| v.is_object()))
+}
 
-    #[test]
-    fn claude_hour_long_writes_never_exceed_the_writes_and_a_tier_only_payload_counts_none() {
-        let usage = |u: Value| claude_tokens(&json!({ "usage": u }));
-        let both = usage(json!({"cache_creation_input_tokens": 1000,
-            "cache_creation": {"ephemeral_1h_input_tokens": 800}}));
-        assert_eq!((both.cache_write_tokens, both.cache_write_1h_tokens), (Some(1000), Some(800)));
-        let past = usage(json!({"cache_creation_input_tokens": 100,
-            "cache_creation": {"ephemeral_1h_input_tokens": 800}}));
-        assert_eq!(past.cache_write_1h_tokens, Some(100));
-        // A partial payload: the tier with no aggregate. The aggregate counts as 0, so the turn
-        // records 0 hour-long writes, as pricing bills it, never 800 the ledger would not price.
-        let tier_only = usage(json!({"input_tokens": 5,
-            "cache_creation": {"ephemeral_1h_input_tokens": 800}}));
-        assert_eq!(tier_only.cache_write_tokens, None);
-        assert_eq!(tier_only.cache_write_1h_tokens, Some(0));
-        let table = crate::pricing::table();
-        let model = "claude-opus-5-5";
-        let alone = TurnUsage { input_tokens: Some(5), ..TurnUsage::default() };
-        assert_eq!(table.cost(model, &tier_only), table.cost(model, &alone));
-        // No tier field: none recorded.
-        assert_eq!(usage(json!({"cache_creation_input_tokens": 10})).cache_write_1h_tokens, None);
-    }
+fn number_of(obj: &Value, keys: &[&str]) -> Option<u64> {
+    keys.iter().find_map(|key| obj.get(*key).and_then(Value::as_u64))
+}
 
-    #[test]
-    fn maps_gemini_usage() {
-        let usage = generic_usage(
-            Some(
-                &json!({"inputTokens": 12, "outputTokens": 8, "thoughtsTokens": 3, "cachedTokens": 4}),
-            ),
-            false,
-        );
-        // Its 12 input count the 4 read from the cache: 8 were fresh.
-        assert_eq!(usage.input_tokens, Some(8));
-        assert_eq!(usage.output_tokens, Some(8));
-        assert_eq!(usage.cache_read_tokens, Some(4));
-    }
+fn antigravity_context_tokens(ag: &Value, existing_usage: Option<&Value>) -> Option<u64> {
+    number_of(ag, &["contextTokens", "context_tokens", "used", "contextUsed"])
+        .or_else(|| existing_usage.and_then(|u| u.get("used")).and_then(Value::as_u64))
+        .or_else(|| reported_input(ag))
+}
 
-    #[test]
-    fn maps_codex_usage_with_its_cached_input_apart() {
-        // A Codex turn of 22 calls (a real rollout's token_count events, added up): its input
-        // counts the 3,021,696 read from the cache, so 314,899 were fresh.
-        let usage = generic_usage(
-            Some(&json!({"inputTokens": 3_336_595, "cachedReadTokens": 3_021_696,
-            "outputTokens": 4_017, "thoughtTokens": 1_182, "totalTokens": 3_340_612})),
-            false,
-        );
-        assert_eq!(usage.input_tokens, Some(314_899));
-        assert_eq!(usage.cache_read_tokens, Some(3_021_696));
-        assert_eq!(usage.cache_write_tokens, None);
-        assert_eq!(usage.output_tokens, Some(4_017));
-    }
+fn antigravity_context_window(ag: &Value, existing_usage: Option<&Value>) -> Option<u64> {
+    number_of(ag, &["contextWindow", "context_window", "size", "maxContextTokens", "windowSize"])
+        .or_else(|| existing_usage.and_then(|u| u.get("size")).and_then(Value::as_u64))
+}
 
-    #[test]
-    fn maps_muse_usage_and_derives_output_when_needed() {
-        let usage = generic_usage(
-            Some(
-                &json!({"promptTokens": 20, "totalTokens": 31, "cost": {"amount": 0.25, "currency": "USD"}}),
-            ),
-            false,
-        );
-        assert_eq!(usage.input_tokens, Some(20));
-        assert_eq!(usage.output_tokens, Some(11));
-        assert_eq!(usage.cost_usd, Some(0.25));
-    }
+/// Synthetic `usage_update` and `compaction` updates derived from Antigravity's
+/// `_meta.antigravity.turnUsage` / `_meta.antigravity.compaction` on a prompt result.
+pub(super) struct AntigravityTurnSignals {
+    pub usage_update: Option<Value>,
+    pub compaction: Option<Value>,
+}
 
-    // A Claude ACP adapter turn (`@agentclientprotocol/claude-agent-acp` `sessionUsage`): its
-    // `inputTokens` is Anthropic's `input_tokens`, the fresh part alone, and its `totalTokens`
-    // adds the cache's reads and writes on.
-    const CLAUDE_ACP: &str = r#"{"inputTokens": 112, "outputTokens": 23702,
-        "cachedReadTokens": 4530027, "cachedWriteTokens": 124616, "totalTokens": 4678457}"#;
+pub(super) fn antigravity_turn_signals(
+    result: &Value,
+    existing_usage: Option<&Value>,
+) -> AntigravityTurnSignals {
+    let ag = antigravity_turn_usage(result);
+    let ag_meta = result.pointer("/_meta/antigravity").filter(|v| v.is_object());
 
-    #[test]
-    fn maps_claude_acp_usage_without_taking_its_cache_out_twice() {
-        let usage: serde_json::Value = serde_json::from_str(CLAUDE_ACP).unwrap();
-        // Its total says the input left the cache out, whatever the harness is named.
-        for fresh_harness in [true, false] {
-            let usage = generic_usage(Some(&usage), fresh_harness);
-            assert_eq!(usage.input_tokens, Some(112));
-            assert_eq!(usage.cache_read_tokens, Some(4_530_027));
-            assert_eq!(usage.cache_write_tokens, Some(124_616));
-            assert_eq!(usage.output_tokens, Some(23_702));
+    let usage_update = ag.and_then(|u| {
+        let used = antigravity_context_tokens(u, None)?;
+        let mut update = json!({
+            "sessionUpdate": "usage_update",
+            "used": used,
+        });
+        if let Some(size) = antigravity_context_window(u, existing_usage)
+            && let Some(obj) = update.as_object_mut()
+        {
+            obj.insert("size".into(), json!(size));
         }
-        // With no total, its harness says it.
-        let mut bare = usage.clone();
-        bare.as_object_mut().unwrap().remove("totalTokens");
-        assert_eq!(generic_usage(Some(&bare), true).input_tokens, Some(112));
-        assert_eq!(generic_usage(Some(&bare), false).input_tokens, Some(0));
-    }
+        Some(update)
+    });
 
-    #[test]
-    fn a_codex_total_takes_its_cache_out_even_under_a_claude_name() {
-        // opencode or a renamed profile: its total (input plus output) says the cache is in.
-        let usage = generic_usage(
-            Some(&json!({"inputTokens": 3_336_595, "cachedReadTokens": 3_021_696,
-                "outputTokens": 4_017, "totalTokens": 3_340_612})),
-            true,
-        );
-        assert_eq!(usage.input_tokens, Some(314_899));
+    let compaction_obj = ag
+        .and_then(|u| u.get("compaction"))
+        .filter(|v| v.is_object())
+        .or_else(|| ag_meta.and_then(|m| m.get("compaction")).filter(|v| v.is_object()));
+    let compacted_flag = ag
+        .and_then(|u| u.get("compacted").and_then(Value::as_bool))
+        .or_else(|| ag_meta.and_then(|m| m.get("compacted").and_then(Value::as_bool)))
+        .or_else(|| {
+            ag.and_then(|u| number_of(u, &["compactionCount", "compactions"])).map(|n| n > 0)
+        })
+        .unwrap_or(false);
+
+    let compaction = if compacted_flag || compaction_obj.is_some() {
+        let mut update = json!({
+            "sessionUpdate": "compaction",
+            "state": "completed",
+            "trigger": "auto",
+        });
+        if let Some(obj) = update.as_object_mut() {
+            if let Some(c) = compaction_obj {
+                if let Some(trigger) = c.get("trigger").and_then(Value::as_str) {
+                    obj.insert("trigger".into(), json!(trigger));
+                }
+                if let Some(pre) = number_of(c, &["preTokens", "pre_tokens"]) {
+                    obj.insert("preTokens".into(), json!(pre));
+                }
+                if let Some(post) = number_of(c, &["postTokens", "post_tokens"]) {
+                    obj.insert("postTokens".into(), json!(post));
+                }
+            }
+            if !obj.contains_key("preTokens")
+                && let Some(pre) = ag.and_then(|u| number_of(u, &["preTokens", "pre_tokens"]))
+            {
+                obj.insert("preTokens".into(), json!(pre));
+            }
+            if !obj.contains_key("postTokens")
+                && let Some(post) = ag
+                    .and_then(|u| number_of(u, &["postTokens", "post_tokens"]))
+                    .or_else(|| ag.and_then(|u| antigravity_context_tokens(u, None)))
+            {
+                obj.insert("postTokens".into(), json!(post));
+            }
+        }
+        Some(update)
+    } else {
+        None
+    };
+
+    AntigravityTurnSignals { usage_update, compaction }
+}
+
+impl Hub {
+    /// Emits context-window `usage_update` and `compaction` records when an Antigravity prompt
+    /// result reports `_meta.antigravity.turnUsage` / compaction metadata.
+    pub(super) fn emit_antigravity_turn_signals(&self, session: &Session, result: &Value) {
+        let existing_usage = session.read_meta(|m| m.usage.clone());
+        let signals = antigravity_turn_signals(result, existing_usage.as_ref());
+        if let Some(usage_update) = signals.usage_update.as_ref() {
+            {
+                let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                meta.usage = Some(usage_update.clone());
+            }
+            self.save_meta(session);
+        }
+        if let Some(compaction) = signals.compaction {
+            let msg = json!({
+                "jsonrpc": "2.0",
+                "method": crate::rpc::method::SESSION_UPDATE,
+                "params": {"sessionId": session.id, "update": compaction},
+            });
+            self.append(session, "in", "compaction", msg);
+        }
+        if let Some(usage_update) = signals.usage_update {
+            let msg = json!({
+                "jsonrpc": "2.0",
+                "method": crate::rpc::method::SESSION_UPDATE,
+                "params": {"sessionId": session.id, "update": usage_update},
+            });
+            self.append(session, "in", "usage_update", msg);
+        }
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "turn_usage_tests.rs"]
+mod tests;

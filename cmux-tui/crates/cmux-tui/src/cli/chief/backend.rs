@@ -14,7 +14,7 @@ use std::sync::mpsc::Sender;
 use serde_json::{Value, json};
 
 use super::adapter::AGENT_MUX;
-use super::link::{Link, LinkError, new_message_id};
+use super::link::{Link, LinkError};
 
 /// Which owner a chat belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -216,16 +216,16 @@ impl ChatClient {
             .command(cmd, json!({"conversation": conversation, "idempotency_key": key, "op": op}))
     }
 
-    /// Sends `parts` as the person (a reply to `reply_to`, in the thread of
+    /// Sends `parts` under the originating key (a reply to `reply_to`, in the thread of
     /// `thread_root`, when given); the new message.
     pub(super) fn send(
         &mut self,
         conversation: &str,
+        key: &str,
         parts: Vec<Value>,
         reply_to: Option<Value>,
         thread_root: Option<&str>,
     ) -> Result<Value, LinkError> {
-        let key = new_message_id();
         let mut op = json!({"kind": "message.send", "client_msg_id": key, "parts": parts});
         if let Some(fields) = op.as_object_mut() {
             if let Some(reply_to) = reply_to {
@@ -235,7 +235,7 @@ impl ChatClient {
                 fields.insert("thread_root".into(), json!(root));
             }
         }
-        let result = self.op(conversation, &key, op)?;
+        let result = self.op(conversation, key, op)?;
         Ok(sent_message(&result))
     }
 

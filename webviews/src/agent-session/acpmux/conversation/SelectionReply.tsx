@@ -16,15 +16,18 @@
 // agent-pane.selection-reply): `chip` (the default: quote glyph and "Reply"), `icon` (glyph only),
 // `none` (the right-click menu alone) and `row` (a Reply button on every message's action row,
 // kept to show why the chip won).
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Quote } from "./icons";
 import {
   quoteInReply,
+  sameReplyTarget,
   selectionReplyPlace,
   selectionReplyTarget,
   transcriptClip,
+  transcriptRoot,
   transcriptTextProbe,
   useSelectionReplyLook,
   type SelectionReplyPlace,
@@ -51,7 +54,34 @@ export function RowReplyButton({ text }: { text: string }) {
 }
 
 /// The chip over the selection's end. Mounted once per pane (App.tsx), on the document's body.
-export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
+/// Calls `place` whenever the transcript under `root` or one of its rows changes size, rows the
+/// transcript mounts later included; the returned function stops watching.
+function watchTranscriptRows(view: Window & typeof globalThis, root: Element, place: () => void): () => void {
+  const stops = new Map<Element, () => void>();
+  const watchRows = () => {
+    const current = new Set<Element>([root, ...Array.from(root.querySelectorAll("[data-row-id]"))]);
+    for (const [element, stop] of stops) {
+      if (!current.has(element)) {
+        stop();
+        stops.delete(element);
+      }
+    }
+    for (const element of current) {
+      if (stops.has(element)) continue;
+      stops.set(element, observeElementResize(element, place));
+    }
+  };
+  watchRows();
+  const mounts = view.MutationObserver ? new view.MutationObserver(watchRows) : undefined;
+  mounts?.observe(root.querySelector(".acpmux-thread") ?? root, { childList: true });
+  return () => {
+    for (const stop of stops.values()) stop();
+    stops.clear();
+    mounts?.disconnect();
+  };
+}
+
+function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   const t = useT();
   const current = useSelectionReplyLook();
   const enabled = current === "chip" || current === "icon";
@@ -79,15 +109,30 @@ export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
       const next = selectionReplyTarget(doc);
       if (!next) setTarget(undefined);
     };
+    let scrollFrame = 0;
+    const syncScroll = () => {
+      scrollFrame = 0;
+      if (!shown.current) return;
+      setTarget((previous) => {
+        const next = selectionReplyTarget(doc);
+        return previous && next && sameReplyTarget(previous, next) ? previous : next;
+      });
+    };
     const scrolled = () => {
-      if (shown.current) setTarget(selectionReplyTarget(doc));
+      if (!shown.current || scrollFrame) return;
+      if (view?.requestAnimationFrame) {
+        scrollFrame = view.requestAnimationFrame(syncScroll);
+      } else {
+        syncScroll();
+      }
     };
     doc.addEventListener("pointerup", ended);
     doc.addEventListener("keyup", keyUp);
     doc.addEventListener("selectionchange", changed);
-    view?.addEventListener("scroll", scrolled, true);
+    view?.addEventListener("scroll", scrolled, { capture: true, passive: true });
     view?.addEventListener("resize", scrolled);
     return () => {
+      if (scrollFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(scrollFrame);
       doc.removeEventListener("pointerup", ended);
       doc.removeEventListener("keyup", keyUp);
       doc.removeEventListener("selectionchange", changed);
@@ -95,6 +140,29 @@ export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
       view?.removeEventListener("resize", scrolled);
     };
   }, [doc, enabled]);
+
+  // While the chip shows, a row of the transcript changing size (a row opening or closing above the
+  // selection, a reply streaming in) moves the selected words, so the chip is placed again and
+  // follows them: placed once on pointerup, it stayed while the click that followed opened a row
+  // and the words moved under it (Leo's 2026-11-21 05:30Z video). The rows themselves are watched,
+  // not the scroller's spacer, which keeps its size in a short chat or a fold kept at the end;
+  // rows the transcript mounts later are watched as they come. Nothing is observed while no chip
+  // shows; the chip itself is on the body, outside what is observed.
+  const showing = target !== undefined;
+  useEffect(() => {
+    if (!enabled || !showing) return;
+    const view = doc.defaultView as (Window & typeof globalThis) | null;
+    const selection = doc.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    const root = transcriptRoot(doc, range?.endContainer ?? null);
+    if (!view?.ResizeObserver || !root) return;
+    const place = () =>
+      setTarget((previous) => {
+        const next = selectionReplyTarget(doc);
+        return previous && next && sameReplyTarget(previous, next) ? previous : next;
+      });
+    return watchTranscriptRows(view, root, place);
+  }, [doc, enabled, showing]);
 
   // Where no transcript text is under it (selectionReplyPlace), read once per shown selection.
   useLayoutEffect(() => {
@@ -130,11 +198,12 @@ export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
     <button
       ref={chip}
       type="button"
-      className="cv-selection-reply"
+      className="cv-selection-reply ui-glass"
       data-look={current}
       data-hidden={hidden ? "true" : undefined}
       aria-hidden={hidden ? true : undefined}
       aria-label={label}
+      // tooltip-allow: only the icon look has a tooltip; the chip look shows its words and has none.
       title={current === "icon" ? label : undefined}
       style={
         placed
@@ -152,3 +221,7 @@ export function SelectionReplyChip({ doc = document }: { doc?: Document }) {
     doc.body,
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const SelectionReplyChip = memo(SelectionReplyChipView);

@@ -14,10 +14,10 @@ use core_foundation_sys::preferences::{
 use core_foundation_sys::propertylist::kCFPropertyListXMLFormat_v1_0;
 use serde_json::Value;
 
-use super::{
-    DOMAIN, LEGACY_DOMAIN, LEGACY_KEYS, ManagedPreferences, ManagedReader, json_from_plist,
-    published_keys,
-};
+#[cfg(feature = "full")]
+use super::{DOMAIN, published_keys};
+use super::{LEGACY_DOMAIN, LEGACY_KEYS, ManagedPreferences, ManagedReader, json_from_plist};
+#[cfg(feature = "full")]
 use crate::schema::Schema;
 
 #[derive(Debug, Clone)]
@@ -26,10 +26,16 @@ pub struct CfManagedReader {
     pub keys: Vec<String>,
 }
 
+#[cfg(feature = "full")]
 impl CfManagedReader {
     /// The `com.manaflow.cmux` domain with every published key.
     pub fn new(schema: &Schema) -> CfManagedReader {
-        CfManagedReader { domain: DOMAIN.to_string(), keys: published_keys(schema) }
+        // And the retired keys a row replaced, so an older profile keeps its value and its lock.
+        let mut keys = published_keys(schema);
+        let old_keys: Vec<String> =
+            crate::schema::replaced_old_keys().filter(|old| !keys.contains(old)).collect();
+        keys.extend(old_keys);
+        CfManagedReader { domain: DOMAIN.to_string(), keys }
     }
 }
 

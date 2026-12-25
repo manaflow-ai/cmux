@@ -70,14 +70,31 @@ public nonisolated struct WindowFrame: Sendable {
 
     /// The pane rects a frame strip judges for blank frames: `before` (at the key) then `final` (at the report), as
     /// whole pixels, empty and repeated rects dropped, at most `cap` (the panes on screen; a cap bounds the work).
-    public static func paneRects(before: [CGRect], final: [CGRect], cap: Int = 16) -> [CGRect] {
+    ///
+    /// `grid` above 1 judges each pane as `grid` x `grid` cells instead: a browser pane whose page goes blank keeps its
+    /// toolbar (not flat), and a zoom's covered pane goes blank while the pane that zooms already covers part of it
+    /// (cmux#58266), so the whole rect is never flat while a cell of its page area is.
+    public static func paneRects(before: [CGRect], final: [CGRect], cap: Int = 16, grid: Int = 1) -> [CGRect] {
         var rects: [CGRect] = []
         for rect in before + final {
             let whole = rect.integral
             guard rects.count < cap, !whole.isNull, whole.width >= 1, whole.height >= 1, !rects.contains(whole) else { continue }
             rects.append(whole)
         }
-        return rects
+        let cells = max(1, min(grid, 8))
+        guard cells > 1 else { return rects }
+        var split: [CGRect] = []
+        for rect in rects {
+            for row in 0..<cells {
+                for column in 0..<cells {
+                    let cell = CGRect(x: rect.minX + rect.width * Double(column) / Double(cells),
+                                      y: rect.minY + rect.height * Double(row) / Double(cells),
+                                      width: rect.width / Double(cells), height: rect.height / Double(cells)).integral
+                    if cell.width >= 2, cell.height >= 2, !split.contains(cell) { split.append(cell) }
+                }
+            }
+        }
+        return split
     }
 
     @concurrent public static func measure(_ frames: [WindowFrame], before: WindowFrame, last: WindowFrame,
@@ -164,7 +181,7 @@ public nonisolated struct WindowFrame: Sendable {
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bytesPerRow: width * 4, space: Self.deviceRGBColorSpace,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.interpolationQuality = .low
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
@@ -179,6 +196,7 @@ public nonisolated struct WindowFrame: Sendable {
 
     /// The share of pixels outside `excluded` (or only those `within` it) whose color differs by more than a small step.
     /// A channel step that counts a pixel changed: 24 missed a background in another dark color (13 apart).
+    private nonisolated static let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
     static let channelStep = 8
 
     func difference(from b: WindowFrame, excluding excluded: CGRect? = nil, within: CGRect? = nil) -> Double {
@@ -254,7 +272,7 @@ public nonisolated struct WindowFrame: Sendable {
         let data = Data(pixels) as CFData
         guard let provider = CGDataProvider(data: data) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       space: Self.deviceRGBColorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
@@ -272,7 +290,7 @@ public nonisolated struct WindowFrame: Sendable {
         let cell = Double(first.width + gap) * factor
         guard let context = CGContext(data: nil, width: Int((Double(full) * factor).rounded(.up)), height: max(1, Int((Double(first.height) * factor).rounded(.up))),
                                       bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: Self.deviceRGBColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return }
         context.interpolationQuality = .medium
         for (index, frame) in frames.enumerated() {

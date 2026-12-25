@@ -56,7 +56,22 @@ pub(crate) fn status() -> Value {
     json!({
         "connections": live.len(),
         "bytes": total,
+        "heldBytes": outbound::TOTAL_HELD.load(Ordering::Relaxed),
+        "totalBound": outbound::TOTAL_BYTE_BOUND,
         "overruns": outbound::OVERRUNS.load(Ordering::Relaxed),
+        "totalOverruns": outbound::TOTAL_OVERRUNS.load(Ordering::Relaxed),
+        "listSheds": outbound::LIST_SHEDS.load(Ordering::Relaxed),
+        "controlsResyncs": super::controls::RESYNCS.load(Ordering::Relaxed),
         "largest": top,
     })
+}
+
+/// `gauges` in `_acpmux/status`: [`crate::gauges::Gauges::status`] with each connection's queue.
+pub fn daemon_status() -> Value {
+    let mut gauges = crate::gauges::global().status();
+    if let Some(fields) = gauges.as_object_mut() {
+        fields.insert("queues".into(), status());
+        fields.insert("log".into(), crate::log_repeats::status());
+    }
+    gauges
 }

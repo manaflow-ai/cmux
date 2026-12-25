@@ -58,20 +58,19 @@ pub(super) fn parse_duration(
     max: Duration,
 ) -> Result<Duration, UsageError> {
     let bad = || UsageError::new(format!("{flag} {text:?}: expected a number and d, h or m"));
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
-    let n: u64 = number.parse().map_err(|_| bad())?;
-    let seconds = match unit {
-        "d" => n.checked_mul(86_400),
-        "h" => n.checked_mul(3_600),
-        "m" => n.checked_mul(60),
-        _ => None,
-    }
-    .ok_or_else(bad)?;
-    let duration = Duration::from_secs(seconds);
-    if duration.is_zero() || duration > max {
+    let number = text.strip_suffix(['d', 'h', 'm']).ok_or_else(bad)?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return Err(bad());
     }
-    Ok(duration)
+    let n: u64 = number.parse().map_err(|_| bad())?;
+    let unit = match text.as_bytes().last() {
+        Some(b'd') => 86_400,
+        Some(b'h') => 3_600,
+        Some(b'm') => 60,
+        _ => return Err(bad()),
+    };
+    let duration = Duration::from_secs(n.checked_mul(unit).ok_or_else(bad)?);
+    (!duration.is_zero() && duration <= max).then_some(duration).ok_or_else(bad)
 }
 
 /// The flags every way of storing a key shares; `extra` takes the verb's own (true when taken).

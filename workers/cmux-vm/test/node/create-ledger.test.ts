@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { IDEMPOTENCY_TTL_MS, memoryLedgerStorage, TenantLedger, type IdempotencyProgress } from "../../src/limits/ledger.ts";
+import { IDEMPOTENCY_HEARTBEAT_MS, IDEMPOTENCY_LEASE_MS, IDEMPOTENCY_TTL_MS, memoryLedgerStorage, TenantLedger, type IdempotencyProgress } from "../../src/limits/ledger.ts";
 
 it("preserves the original client digest across cancellation and starts a fresh binding only after an ordinary record expires", async () => {
   const ledger = new TenantLedger(memoryLedgerStorage());
@@ -79,7 +79,7 @@ it("does not reinterpret an expired legacy pending record as permission for a ne
 
 it("inspects without claiming or renewing and settles committed ownership after the original lease expired", async () => {
   const { ledger } = await held();
-  expect((await ledger.inspect("key"))?.leaseUntilMs).toBe(600001);
+  expect((await ledger.inspect("key"))?.leaseUntilMs).toBe(IDEMPOTENCY_LEASE_MS + 1);
   expect(await ledger.inspect("unknown")).toBeNull();
   await expect(ledger.settleCreation("key", "different", IDEMPOTENCY_TTL_MS + 2)).rejects.toThrow("intent changed");
   expect(await ledger.reserve("vm", 1, 0, IDEMPOTENCY_TTL_MS + 2, "other")).toEqual({ ok: false });
@@ -129,4 +129,88 @@ it("allows a verified rejection to reopen only its own send and refuses legacy c
   const legacy = await held();
   expect(await legacy.ledger.cancelCreation("key", id)).toBe("legacy");
   expect(await legacy.ledger.beginCreateSend("key", id, "unsafe")).toBe(false);
+});
+
+it("lets a same-key resend take over a claim whose request died, without waiting out the old ten-minute lease", async () => {
+  const ledger = new TenantLedger(memoryLedgerStorage());
+  expect(await ledger.begin("cloud-create:m", "request", 0)).toEqual({ state: "new" });
+  // The first request is cut off (deploy) before any provider call: nothing renews its claim.
+  expect(await ledger.begin("cloud-create:m", "request", 30_000)).toEqual({ state: "in_progress" });
+  // Two minutes on, well inside the old ten-minute lease, the resend owns the claim.
+  expect(await ledger.begin("cloud-create:m", "request", 120_000)).toEqual({ state: "new" });
+  // The takeover holds the claim: a further resend waits, and the claim is not handed out twice.
+  expect(await ledger.begin("cloud-create:m", "request", 120_001)).toEqual({ state: "in_progress" });
+});
+
+it("keeps a live request's claim by heartbeat however long it runs, and never revives a lapsed one", async () => {
+  const ledger = new TenantLedger(memoryLedgerStorage());
+  await ledger.begin("live", "request", 0);
+  for (let t = IDEMPOTENCY_HEARTBEAT_MS; t <= 10 * 60_000; t += IDEMPOTENCY_HEARTBEAT_MS) await ledger.renew("live", t);
+  expect(await ledger.begin("live", "request", 10 * 60_000 + 1)).toEqual({ state: "in_progress" });
+  await ledger.begin("dead", "request", 0);
+  await ledger.renew("dead", IDEMPOTENCY_LEASE_MS + 1);
+  expect(await ledger.begin("dead", "request", IDEMPOTENCY_LEASE_MS + 2)).toEqual({ state: "new" });
+});
+
+it("fences abandon, renew and advance by claim holder so a lapsed holder cannot drop or extend a successor claim", async () => {
+  const ledger = new TenantLedger(memoryLedgerStorage());
+  const takeoverAt = IDEMPOTENCY_LEASE_MS + 1;
+  expect(await ledger.begin("fenced-claimed", "request", 0, undefined, undefined, "holder-a")).toEqual({ state: "new" });
+  expect(await ledger.begin("fenced-claimed", "request", takeoverAt, undefined, undefined, "holder-b")).toEqual({ state: "new" });
+  // Stale holder A tries to abandon and renew after holder B took over.
+  await ledger.abandon("fenced-claimed", takeoverAt + 10, "holder-a");
+  await ledger.renew("fenced-claimed", takeoverAt + 20, "holder-a");
+  await expect(ledger.advance("fenced-claimed", { phase: "done", vmId: "vm_00000000000000000000000001" }, takeoverAt + 25, "holder-a")).rejects.toThrow("idempotency claim expired");
+  const afterStale = await ledger.inspect("fenced-claimed");
+  expect(afterStale).not.toBeNull();
+  expect(afterStale?.progress).toEqual({ phase: "claimed" });
+  expect(afterStale?.holder).toBe("holder-b");
+  expect(afterStale?.leaseUntilMs).toBe(takeoverAt + IDEMPOTENCY_LEASE_MS);
+  expect(await ledger.begin("fenced-claimed", "request", takeoverAt + 30, undefined, undefined, "holder-c")).toEqual({ state: "in_progress" });
+  // Active holder B can still renew and abandon its own claim.
+  await ledger.renew("fenced-claimed", takeoverAt + 40, "holder-b");
+  expect((await ledger.inspect("fenced-claimed"))?.leaseUntilMs).toBe(takeoverAt + 40 + IDEMPOTENCY_LEASE_MS);
+  await ledger.abandon("fenced-claimed", takeoverAt + 50, "holder-b");
+  expect(await ledger.inspect("fenced-claimed")).toBeNull();
+  expect(await ledger.begin("fenced-claimed", "request", takeoverAt + 51, undefined, undefined, "holder-c")).toEqual({ state: "new" });
+});
+
+it("fences abandon and renew on a resumed creating claim and stays backward-compatible with legacy records without a holder", async () => {
+  const storage = memoryLedgerStorage(), ledger = new TenantLedger(storage);
+  expect(await ledger.begin("fenced-creating", "request", 0, undefined, undefined, "holder-a")).toEqual({ state: "new" });
+  await ledger.reserve("vm", 1, 0, 0, "slot-a");
+  const creating: IdempotencyProgress = { phase: "creating", vmId: "vm_00000000000000000000000001", reservationId: "slot-a", context: "ctx", createdBy: "service:team-vm" };
+  await ledger.advance("fenced-creating", creating, 1, "holder-a");
+  const takeoverAt = IDEMPOTENCY_LEASE_MS + 10;
+  expect(await ledger.begin("fenced-creating", "request", takeoverAt, undefined, undefined, "holder-b")).toEqual({ state: "resume", progress: creating });
+  // Late abandon/renew/advance from holder A must leave holder B lease intact.
+  await ledger.abandon("fenced-creating", takeoverAt + 5, "holder-a");
+  await ledger.renew("fenced-creating", takeoverAt + 10, "holder-a");
+  await expect(ledger.advance("fenced-creating", { phase: "done", vmId: creating.vmId }, takeoverAt + 15, "holder-a")).rejects.toThrow("idempotency claim expired");
+  expect((await ledger.inspect("fenced-creating"))?.leaseUntilMs).toBe(takeoverAt + IDEMPOTENCY_LEASE_MS);
+  expect((await ledger.inspect("fenced-creating"))?.holder).toBe("holder-b");
+  expect(await ledger.begin("fenced-creating", "request", takeoverAt + 20, undefined, undefined, "holder-c")).toEqual({ state: "in_progress", progress: creating });
+  // Active holder B abandoning releases the lease for C to resume.
+  await ledger.abandon("fenced-creating", takeoverAt + 25, "holder-b");
+  expect(await ledger.begin("fenced-creating", "request", takeoverAt + 26, undefined, undefined, "holder-c")).toEqual({ state: "resume", progress: creating });
+
+  // Legacy record stored without holder: unfenced caller works, and a fenced takeover blocks late unfenced abandon/renew.
+  await storage.put("idem:legacy-no-holder", { fingerprint: "request", progress: { phase: "claimed" }, leaseUntilMs: IDEMPOTENCY_LEASE_MS, expiresMs: IDEMPOTENCY_TTL_MS });
+  await ledger.renew("legacy-no-holder", 10);
+  expect((await ledger.inspect("legacy-no-holder"))?.leaseUntilMs).toBe(10 + IDEMPOTENCY_LEASE_MS);
+  const legacyTakeoverAt = 10 + IDEMPOTENCY_LEASE_MS + 1;
+  expect(await ledger.begin("legacy-no-holder", "request", legacyTakeoverAt, undefined, undefined, "holder-b")).toEqual({ state: "new" });
+  await ledger.abandon("legacy-no-holder", legacyTakeoverAt + 5);
+  await ledger.renew("legacy-no-holder", legacyTakeoverAt + 10);
+  expect((await ledger.inspect("legacy-no-holder"))?.holder).toBe("holder-b");
+  expect((await ledger.inspect("legacy-no-holder"))?.leaseUntilMs).toBe(legacyTakeoverAt + IDEMPOTENCY_LEASE_MS);
+
+  // Reverse rolling-deploy case: legacy caller (no holder) takes over a lapsed fenced claim; old holder A cannot touch it.
+  expect(await ledger.begin("fenced-to-legacy", "request", 0, undefined, undefined, "holder-a")).toEqual({ state: "new" });
+  expect(await ledger.begin("fenced-to-legacy", "request", takeoverAt)).toEqual({ state: "new" });
+  await ledger.abandon("fenced-to-legacy", takeoverAt + 5, "holder-a");
+  await ledger.renew("fenced-to-legacy", takeoverAt + 10, "holder-a");
+  expect((await ledger.inspect("fenced-to-legacy"))?.progress).toEqual({ phase: "claimed" });
+  expect((await ledger.inspect("fenced-to-legacy"))?.holder).toBeUndefined();
+  expect((await ledger.inspect("fenced-to-legacy"))?.leaseUntilMs).toBe(takeoverAt + IDEMPOTENCY_LEASE_MS);
 });

@@ -27,15 +27,18 @@ import { MATCH_LIMIT, type FindRange, type FindTarget } from "./editorFind";
 import { DARK_THEME, LIGHT_THEME, SyntaxEngine, editorThemes } from "./syntax";
 import { analyzeText, LineEndings, lineEndingLabel } from "./textCodec";
 import {
-  MONACO_THEME_VARIABLES,
   isLargeFile,
   modelOptions,
   monacoOptions,
+  resolveEditorChromeColors,
   settingsForLanguage,
   type EditorSettings,
 } from "./settings";
-import { cssColorToHex } from "./colors";
+import { DEFAULT_OPAQUE_DARK_HEX, DEFAULT_OPAQUE_LIGHT_HEX, cssColorToHex } from "./colors";
+import { installStickyScrollClip } from "./stickyScrollClip";
+import type { VimHandle } from "./vimMode";
 import { markScrolling, onScrollerStyleChange, scrollerStyle } from "../../scrollers";
+import { sameJson } from "../../sameJson";
 
 declare global {
   // Monaco reads its worker factory from here.
@@ -125,11 +128,12 @@ const LINE_COMMENT: Record<string, string> = {
   viml: '"',
 };
 
-const canonicalId = new Map<string, string>();
-for (const info of bundledLanguagesInfo) {
-  canonicalId.set(info.id, info.id);
-  for (const alias of info.aliases ?? []) canonicalId.set(alias, info.id);
-}
+const canonicalId: ReadonlyMap<string, string> = new Map(
+  bundledLanguagesInfo.flatMap((info) => [
+    [info.id, info.id] as const,
+    ...(info.aliases ?? []).map((alias) => [alias, info.id] as const),
+  ]),
+);
 
 async function languageConfiguration(id: string): Promise<monaco.languages.LanguageConfiguration> {
   const canonical = canonicalId.get(id) ?? id;
@@ -255,6 +259,8 @@ export interface ViewCallbacks {
   find?(command: FindCommand, text?: string): boolean;
   /** The document's text changed (find searches again). */
   onContentChange?(): void;
+  /** Where vim's mode line and `:` prompt render (`editor.vimMode`): the status bar's vim slot. */
+  vimLine?: HTMLElement;
 }
 
 /** The page commands the shared find pill runs. */
@@ -338,6 +344,9 @@ export class MonacoView implements CodeView {
       theme: this.themeName(),
     } as monaco.editor.IStandaloneEditorConstructionOptions);
     this.disposables.push(
+      // Hide scrolled lines and gutter numbers behind the sticky header via clip-path instead of
+      // painting an opaque slab, so wallpaper/glass backdrops stay seamless through sticky scroll.
+      { dispose: installStickyScrollClip(this.editor.getContainerDomNode()) },
       monaco.editor.registerLinkOpener({
         open: (uri) => {
           this.callbacks.openLink(uri.toString(true));
@@ -356,7 +365,10 @@ export class MonacoView implements CodeView {
         if (node && (event.scrollTopChanged || event.scrollLeftChanged)) markScrolling(node);
       }),
       {
-        dispose: onScrollerStyleChange(() => this.editor.updateOptions(this.editorOptions()), document.documentElement),
+        dispose: onScrollerStyleChange(() => {
+          this.editor.updateOptions(this.editorOptions());
+          this.vim?.restyle();
+        }, document.documentElement),
       },
     );
     this.scheme.addEventListener("change", this.onSchemeChange);
@@ -397,25 +409,61 @@ export class MonacoView implements CodeView {
         }),
       ),
       this.editor.onDidChangeModelContent(() => this.callbacks.onContentChange?.()),
+      this.editor.onDidChangeModel(() => this.callbacks.onContentChange?.()),
     );
     this.applyKeybindings();
+    this.applyVim();
     this.watchKeySequences(container);
     // The Shiki themes replace the stand-ins as soon as the highlighter is up, also for plain text.
     void this.applyTheme();
   }
 
-  /** The `editor.keybindings` rules applied now (and their key), so a look change re-applies them once. */
+  /** The `editor.keybindings` rules applied now, so a look change re-applies them once. */
   private keybindingDisposable: monaco.IDisposable | null = null;
-  private keybindingsKey = "";
+  private appliedKeybindings: ViewLook["settings"]["keybindings"] | undefined = undefined;
 
   private applyKeybindings(): void {
     const entries = this.look.settings.keybindings;
-    const key = JSON.stringify(entries);
-    if (key === this.keybindingsKey) return;
-    this.keybindingsKey = key;
+    if (this.appliedKeybindings !== undefined && sameJson(entries, this.appliedKeybindings)) return;
+    this.appliedKeybindings = entries;
     this.keybindingDisposable?.dispose();
     const rules = keybindingRules(entries, monaco as never);
     this.keybindingDisposable = rules.length > 0 ? monaco.editor.addKeybindingRules(rules) : null;
+  }
+
+  /** Vim (`editor.vimMode`): on, loading (the module is fetched on first use) or off. */
+  private vim: VimHandle | null = null;
+  private vimLoading = false;
+  private disposed = false;
+
+  /** Turns vim on or off to match the settings, live; its module loads only the first time it is on. */
+  private applyVim(): void {
+    const on = this.look.settings.vimMode && !!this.callbacks.vimLine;
+    if (!on) {
+      if (!this.vim) return;
+      this.vim.dispose();
+      this.vim = null;
+      document.documentElement.dataset.cmuxEditorVim = "off";
+      // monaco-vim leaves its own cursor shape: the settings' cursor comes back.
+      this.editor.updateOptions(this.editorOptions());
+      return;
+    }
+    if (this.vim) return this.vim.restyle();
+    if (this.vimLoading) return;
+    this.vimLoading = true;
+    void import("./vimMode").then(
+      ({ startVim }) => {
+        this.vimLoading = false;
+        const line = this.callbacks.vimLine;
+        if (this.disposed || this.vim || !line || !this.look.settings.vimMode) return;
+        this.vim = startVim(this.editor, line);
+        document.documentElement.dataset.cmuxEditorVim = "on";
+      },
+      (error) => {
+        this.vimLoading = false;
+        console.warn("cmux editor: vim mode failed to load", error);
+      },
+    );
   }
 
   /**
@@ -486,13 +534,15 @@ export class MonacoView implements CodeView {
    * `--cmux-editor-*` properties (so theme.css changes the editor too). Token rules come from Shiki.
    */
   private defineChromeThemes(): void {
-    const chrome: Record<string, string> = {};
     const style = getComputedStyle(this.container);
-    for (const [variable, keys] of MONACO_THEME_VARIABLES) {
-      const color = cssColorToHex(style.getPropertyValue(variable), this.container);
-      if (color) for (const key of keys) chrome[key] = color;
-    }
-    this.chrome = chrome;
+    const dark = this.themeName() === DARK_THEME;
+    const fallbackSurface =
+      cssColorToHex("var(--cmux-surface-solid, var(--cmux-app-content, Canvas))", this.container) ??
+      (dark ? DEFAULT_OPAQUE_DARK_HEX : DEFAULT_OPAQUE_LIGHT_HEX);
+    this.chrome = resolveEditorChromeColors(
+      (variable) => cssColorToHex(style.getPropertyValue(variable), this.container),
+      fallbackSurface,
+    );
   }
   private chrome: Record<string, string> = {};
 
@@ -555,19 +605,66 @@ export class MonacoView implements CodeView {
   load(document: EditorDocument): void {
     const token = ++this.loadToken;
     const shape = analyzeText(document.text);
-    this.endings = new LineEndings(shape);
+    const prevPath = this.documentInfo?.path;
+    const prevLanguage = this.language;
+    const previous = this.model;
+    const sameFile = Boolean(previous && !previous.isDisposed() && prevPath === document.path);
     this.eolLabel = lineEndingLabel(shape);
     this.documentInfo = { path: document.path, size: document.size, readOnly: document.readOnly };
     const firstLine = shape.body.slice(0, Math.min(shape.body.length, 512)).split(/\r\n|\r|\n/, 1)[0];
     const detected = this.syntax.detect(document.path, firstLine);
     this.language = detected.id;
     const large = this.large();
-    const previous = this.model;
+    const targetEol = shape.eol === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF;
+    const indentation = modelOptions(this.languageSettings());
+
+    if (sameFile && previous) {
+      // Clean disk reload of the same file: update the existing model in place with setValue
+      // (resetting undo cleanly so mixed line endings cannot be normalized by undo/redo) and
+      // restore view state so scroll position, cursor, folds, and syntax highlighting stay intact.
+      const viewState = this.editor.saveViewState();
+      this.applyingLoad = true;
+      try {
+        if (previous.getEndOfLineSequence() !== targetEol) previous.setEOL(targetEol);
+        if (previous.getValue() !== shape.body) previous.setValue(shape.body);
+      } finally {
+        this.applyingLoad = false;
+      }
+      this.endings = new LineEndings(shape);
+      if (indentation.detect) previous.detectIndentation(indentation.insertSpaces, indentation.tabSize);
+      else previous.updateOptions({ tabSize: indentation.tabSize, insertSpaces: indentation.insertSpaces });
+      this.editor.updateOptions(this.editorOptions());
+      if (viewState) this.editor.restoreViewState(viewState);
+      this.vim?.restyle();
+      if (large || detected.id === PLAIN_TEXT_LANGUAGE) {
+        if (this.highlighted) {
+          monaco.editor.setModelLanguage(previous, "plaintext");
+          this.highlighted = false;
+        }
+        this.reportStatus();
+        return;
+      }
+      if (this.highlighted && detected.id === prevLanguage) {
+        this.reportStatus();
+        return;
+      }
+      this.reportStatus();
+      void this.syntax.load(detected.id).then(async (ok) => {
+        if (!ok || token !== this.loadToken || previous.isDisposed()) return;
+        await this.bind(detected.id);
+        if (token !== this.loadToken || previous.isDisposed()) return;
+        monaco.editor.setModelLanguage(previous, detected.id);
+        this.highlighted = true;
+        this.reportStatus();
+      });
+      return;
+    }
+
+    this.endings = new LineEndings(shape);
     // The model always starts as plain text; the grammar binds when it has loaded.
     const uri = monaco.Uri.from({ scheme: "cmux-editor", path: document.path, query: String(token) });
     const model = monaco.editor.createModel(shape.body, "plaintext", uri);
-    model.setEOL(shape.eol === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
-    const indentation = modelOptions(this.languageSettings());
+    model.setEOL(targetEol);
     if (indentation.detect) model.detectIndentation(indentation.insertSpaces, indentation.tabSize);
     else model.updateOptions({ tabSize: indentation.tabSize, insertSpaces: indentation.insertSpaces });
     this.model = model;
@@ -575,6 +672,7 @@ export class MonacoView implements CodeView {
     this.editor.setModel(model);
     this.applyingLoad = false;
     this.editor.updateOptions(this.editorOptions());
+    this.vim?.restyle();
     this.modelListener?.dispose();
     previous?.dispose();
     this.modelListener = model.onDidChangeContent((event) => {
@@ -601,11 +699,12 @@ export class MonacoView implements CodeView {
   /** The look changed: options, theme, languages. */
   setLook(look: ViewLook): void {
     const themesKey = editorThemesKey(look);
-    const languagesChanged = JSON.stringify(look.languages ?? null) !== JSON.stringify(this.look.languages ?? null);
+    const languagesChanged = !sameJson(look.languages ?? null, this.look.languages ?? null);
     this.look = look;
     if (languagesChanged) this.syntax.installLanguages(look.languages);
     this.editor.updateOptions(this.editorOptions());
     this.applyKeybindings();
+    this.applyVim();
     if (themesKey !== this.themesKey) {
       this.themesKey = themesKey;
       void this.syntax
@@ -666,6 +765,7 @@ export class MonacoView implements CodeView {
   setReadOnly(readOnly: boolean): void {
     if (this.documentInfo) this.documentInfo.readOnly = readOnly;
     this.editor.updateOptions(this.editorOptions());
+    this.vim?.restyle();
   }
 
   /**
@@ -731,7 +831,7 @@ export class MonacoView implements CodeView {
         if (selection.startLineNumber !== selection.endLineNumber) return "";
         return this.model.getValueInRange(selection);
       },
-      show: (matches: readonly FindRange[], active: number) => {
+      show: (matches: readonly FindRange[], active: number, reveal = true) => {
         // Monaco's own find classes, so the theme's find colors paint them.
         decorations.set(
           matches.map((range, index) => ({
@@ -743,6 +843,7 @@ export class MonacoView implements CodeView {
             },
           })),
         );
+        if (!reveal) return;
         const range = matches[active];
         if (!range) return;
         this.editor.setSelection(range);
@@ -796,6 +897,9 @@ export class MonacoView implements CodeView {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.vim?.dispose();
+    this.vim = null;
     this.scheme.removeEventListener("change", this.onSchemeChange);
     for (const disposable of this.disposables) disposable.dispose();
     this.modelListener?.dispose();

@@ -11,45 +11,13 @@
 //
 // While the host says a read is running, the page asks it again every ``WAIT_MS`` — a local call
 // to the app, never to GitHub — so a card opened before the first read lands fills in by itself.
-import { useEffect, useSyncExternalStore } from "react";
-import type { HeaderPullRequest } from "../header/headerState";
+import { startVisibleInterval } from "../../../ui/visibleInterval";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import type { LinkedPullRequest, PullRequestFile } from "./pullRequestTypes";
 import { callChipHost } from "./host";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 
-/** One file of a pull request, for the card's by-kind breakdown of its `+/−`. */
-export type PullRequestFile = {
-  readonly path: string;
-  readonly additions: number;
-  readonly deletions: number;
-};
-
-/** The header's pull request with everything else the card draws. */
-export type LinkedPullRequest = HeaderPullRequest & {
-  readonly author?: string;
-  /** The author's GitHub picture as a `data:image/…` URL (a cmux page's CSP allows only those);
-   *  absent until the host has it, when the card draws the monogram in the same box. */
-  readonly authorAvatar?: string;
-  /** GitHub's colour for each label, six hex digits without `#`; a label missing here gets a tone
-   *  picked from its name. */
-  readonly labelColors?: Readonly<Record<string, string>>;
-  /** GitHub's ISO 8601 text; empty when the host did not say. */
-  readonly createdAt?: string;
-  readonly updatedAt?: string;
-  readonly mergedAt?: string;
-  readonly additions?: number;
-  readonly deletions?: number;
-  /** Files changed as GitHub counts them, which can be more than `files` holds. */
-  readonly changedFiles?: number;
-  readonly files?: readonly PullRequestFile[];
-  readonly labels?: readonly string[];
-  readonly baseRef?: string;
-  readonly headRef?: string;
-  /** Its comments, review comments included; null or absent when the host's read did not say. */
-  readonly comments?: number | null;
-  /** `issue` for a GitHub issue (its `state` is `open`, `closed` or `not_planned`, and it has no
-   *  checks, files or branches); absent for a pull request. */
-  readonly kind?: "issue";
-};
+export type { LinkedPullRequest, PullRequestFile };
 
 /** What the host has for one link: the pull request, and when gh last answered about it. */
 export type PullRequestAnswer = {
@@ -75,12 +43,17 @@ const asking = new Set<string>();
 /// Links a card asked to read while a cache-only ask (a chip's) was running: read once it settles.
 const readAfter = new Set<string>();
 const listeners = new Set<() => void>();
+const linkListeners = new Map<string, Set<() => void>>();
 /// Bumped by every answer the store takes, so a reader of many links can keep its snapshot until one changes.
 let version = 0;
 
-function changed() {
+function changed(urls: readonly string[]) {
   version += 1;
   for (const listener of listeners) listener();
+  for (const url of urls) {
+    const subscribers = linkListeners.get(url);
+    if (subscribers) for (const listener of subscribers) listener();
+  }
 }
 
 /**
@@ -139,6 +112,7 @@ function ask(url: string, cached = false) {
   if (!cached) readAfter.delete(url);
   asking.add(url);
   let settled = false;
+  let evicted: string | undefined;
   void callChipHost("pr.inspect", cached ? { url, cached: true } : { url })
     .then((reply) => {
       const value = (reply ?? {}) as {
@@ -160,26 +134,33 @@ function ask(url: string, cached = false) {
         ...(cached && (answers.get(url)?.cacheOnly ?? !answers.has(url)) ? { cacheOnly: true } : {}),
       };
       if (same(answers.get(url), answer)) return;
-      if (!answers.has(url) && answers.size >= MAX_KEPT) answers.delete(answers.keys().next().value!);
+      if (!answers.has(url) && answers.size >= MAX_KEPT) {
+        evicted = answers.keys().next().value!;
+        answers.delete(evicted);
+      }
       answers.set(url, answer);
       settled = true;
     })
     .finally(() => {
       asking.delete(url);
-      if (settled) changed();
+      if (settled) changed(evicted === undefined ? [url] : [url, evicted]);
       if (readAfter.delete(url)) ask(url);
     });
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-/** Follows every answer the store takes (Session Info's Changes reads many links at once). */
-export function subscribePullRequests(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
+/** Follows one link, or every answer when no URL is given (Session Info's Changes). */
+export function subscribePullRequests(listener: () => void, url?: string): () => void {
+  if (url === undefined) {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  }
+  const subscribers = linkListeners.get(url) ?? new Set<() => void>();
+  linkListeners.set(url, subscribers);
+  subscribers.add(listener);
+  return () => {
+    subscribers.delete(listener);
+    if (subscribers.size === 0 && linkListeners.get(url) === subscribers) linkListeners.delete(url);
+  };
 }
 
 /**
@@ -194,6 +175,10 @@ export function usePullRequestAnswer(given: string | undefined, open: boolean): 
   // stayed empty in the gallery build). An unchanged link keeps the same object, so this
   // re-renders only when its own answer changes.
   const read = () => (url ? answers.get(url) : undefined);
+  const subscribe = useCallback(
+    (listener: () => void) => (url ? subscribePullRequests(listener, url) : () => {}),
+    [url],
+  );
   const answer = useSyncExternalStore(subscribe, read, read);
   // No answer yet, or the host is still reading: ask it again until it settles.
   const waiting = answer === undefined || answer.reading;
@@ -205,31 +190,16 @@ export function usePullRequestAnswer(given: string | undefined, open: boolean): 
   // which answers from its cache; neither is a call to GitHub.
   useEffect(() => {
     if (!url || !open || !waiting) return;
-    const timer = setInterval(() => ask(url), WAIT_MS);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => ask(url), WAIT_MS);
   }, [open, url, waiting]);
   return answer;
 }
 
-/**
- * The state of the pull request at `url` ("open", "merged", …) for its chip's mark, from what the
- * host already has: one cached-only ask when the chip first draws (`askPullRequest`, never a
- * GitHub read), then whatever a hover card or Session Info's read brings in. Undefined until then.
- */
-export function usePullRequestState(given: string | undefined): string | undefined {
-  const url = useTranscriptReadOnly() ? undefined : given;
-  const read = () => (url ? answers.get(url)?.pullRequest?.state : undefined);
-  const state = useSyncExternalStore(subscribe, read, read);
-  useEffect(() => {
-    if (url && !answers.has(url)) askPullRequest(url);
-  }, [url]);
-  return state || undefined;
-}
-
 /** Tests start from nothing. */
 export function resetPullRequestStore(): void {
+  const urls = [...answers.keys()];
   answers.clear();
   asking.clear();
   readAfter.clear();
-  changed();
+  changed(urls);
 }

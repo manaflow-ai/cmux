@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Labels for link hints (Vimium's scheme): home-row letters first, every
 /// label the same length or one shorter, and no label a prefix of another,

@@ -4,10 +4,12 @@ import CmuxNextCompat
 import CmuxNextSettings
 import Observation
 
-// When Chromium is likely (ChromiumWarmup): Chromium tabs and the palette's Chromium
-// entries (while Chromium is the default engine it starts after launch). The "+" engine menu reports from
-// PaneController.contextMenu(for: .newTabButton), the default-engine action
-// from SettingsHandlers.
+// When Chromium is likely (ChromiumWarmup): Chromium tabs and palette entries (with Chromium default, starts after launch; "+" menu in PaneController.contextMenu, default action in SettingsHandlers).
+extension ChromiumWarmupEngine {
+    static func cef(_ cef: CEFEngine) -> ChromiumWarmupEngine {
+        ChromiumWarmupEngine(isAvailable: { [weak cef] in cef?.availability == .available }, isRunning: { [weak cef] in cef?.isRunning ?? false }, preload: { [weak cef] in cef?.preload() }, usedRecently: { [weak cef] in await cef?.usedRecently(within: $0) ?? false }, libraryLoadEnded: { [weak cef] in await cef?.libraryLoadEnded() }, warmStart: { [weak cef] in await cef?.warmStart(reason: $0) }, wantsPageSpareWindow: { [weak cef] in cef?.wantsPageSpareWindow ?? false }, pagesArriving: { [weak cef] in cef?.pagesArriving ?? false }, preparePageSpareWindow: { [weak cef] in cef?.preparePageSpareWindow() ?? false }, prepareSpareWindow: { [weak cef] in cef?.prepareSpareWindow() }, webPageLikely: { [weak cef] in cef?.webPageLikely() }, setSpareWindowNeeded: { [weak cef] in cef?.onSpareWindowNeeded = $0 }, setPagesArrived: { [weak cef] in cef?.onPagesArrived = $0 }, followMemoryPressure: { [weak cef] in cef?.followMemoryPressure($0) })
+    }
+}
 extension AppServices {
     /// Starts the launch preload and the likelihood observers.
     func startChromiumWarmup() {
@@ -28,9 +30,6 @@ extension AppServices {
         })
         chromiumLikelyObservations.append(ChromiumPaletteSignal.observe(palette.model, warmup: chromiumWarmup))
     }
-}
-
-extension AppServices {
     /// Why the open tabs make a Chromium tab likely, nil when they do not.
     static func likelyFromTabs(_ machines: MachineRegistry) -> ChromiumWarmup.Reason? {
         machines.hasChromiumTab ? .restoredTab : nil

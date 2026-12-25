@@ -8,6 +8,7 @@ import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
 import {
   filterKinds,
   groupEntries,
+  keepUnchanged,
   PAGE_LIMIT,
   reconcileSelection,
   siteHost,
@@ -21,18 +22,24 @@ import {
   HistoryOps,
   type CookieBackup,
   type CookieBackupsDeleted,
+  type HistoryActor,
   type HistoryChanged,
   type HistoryEntry,
   type HistoryListParams,
   type HistoryListResult,
   type HistoryRange,
 } from "./types";
+import type { LinkClick } from "../shared/linkClick";
 
 export type Connection = "connecting" | "connected" | "disconnected";
 
 export interface HistorySnapshot {
   text: string;
   filter: HistoryFilter;
+  /** How far back the list reaches (the When menu); "all" reads every entry. */
+  range: HistoryRange;
+  /** Whose page visits the list shows (RFD 0125 D5): the person's unless asked. */
+  actor: HistoryActor;
   grouping: HistoryGrouping;
   entries: HistoryEntry[];
   groups: HistoryGroup[];
@@ -82,6 +89,8 @@ export class HistoryStore {
     this.snapshot = {
       text: "",
       filter: "all",
+      range: "all",
+      actor: "mine",
       grouping: "day",
       entries: [],
       groups: [],
@@ -157,24 +166,22 @@ export class HistoryStore {
     const alive = () => lifetime === this.lifetime;
     this.starting = true;
     try {
-      try {
-        const unpage = await subscribePageStreams(this.client, {
-          onConnection: (connected) => {
-            if (alive()) this.onConnection(connected, alive);
-          },
-        });
-        if (!alive()) {
-          unpage();
-          return;
-        }
-        this.unpage = unpage;
-      } catch (error) {
-        if (!alive()) return;
-        this.set(failure(error));
-      }
-      // The entries do not wait on the change stream: the list is the app's read model (its own log,
-      // every machine's commands), which can answer while the local daemon's stream is down.
-      if (alive()) await this.followChanges(alive);
+      const pageStreams = subscribePageStreams(this.client, {
+        onConnection: (connected) => {
+          if (alive()) this.onConnection(connected, alive);
+        },
+      }).then(
+        (unpage) => {
+          if (alive()) this.unpage = unpage;
+          else unpage();
+        },
+        (error: unknown) => {
+          if (alive()) this.set(failure(error));
+        },
+      );
+      await Promise.all([pageStreams, this.followChanges(alive)]);
+      // The entries do not wait on the change stream succeeding: the list is the app's read model
+      // (its own log, every machine's commands), which can answer while the local daemon's stream is down.
       if (alive()) await this.reload();
     } finally {
       if (alive()) this.starting = false;
@@ -329,6 +336,18 @@ export class HistoryStore {
     void this.reload();
   }
 
+  setRange(range: HistoryRange): void {
+    if (range === this.snapshot.range) return;
+    this.set({ range });
+    void this.reload();
+  }
+
+  setActor(actor: HistoryActor): void {
+    if (actor === this.snapshot.actor) return;
+    this.set({ actor });
+    void this.reload();
+  }
+
   setGrouping(grouping: HistoryGrouping): void {
     if (grouping === this.snapshot.grouping) return;
     this.set({ grouping, groups: groupEntries(this.snapshot.entries, grouping) });
@@ -342,15 +361,20 @@ export class HistoryStore {
   async reload(): Promise<void> {
     if (!this.client) return;
     const generation = ++this.generation;
-    const { text, filter } = this.snapshot;
+    const { text, filter, range, actor } = this.snapshot;
     const params: HistoryListParams = { kinds: filterKinds(filter), text, limit: PAGE_LIMIT };
+    if (range !== "all") params.range = range;
+    if (actor !== "mine") params.actor = actor;
     if (!this.snapshot.loading) this.set({ loading: true });
     try {
       const result = await this.client.call<HistoryListResult>(HistoryOps.list, params);
       if (generation !== this.generation) return;
       // cmux.protocol/2 sends a decimal as a string ("1791916418192"); `new Date("…")` of that is
       // an invalid date, and the grouping threw while rendering (a blank page, cx-hnmbt.8).
-      const entries = result.entries.map((entry) => ({ ...entry, at_ms: Number(entry.at_ms) }));
+      const entries = keepUnchanged(
+        this.snapshot.entries,
+        result.entries.map((entry) => ({ ...entry, at_ms: Number(entry.at_ms) })),
+      );
       const pending = (result.pending_kinds?.length ?? 0) > 0;
       this.set({
         entries,
@@ -376,8 +400,8 @@ export class HistoryStore {
   }
 
   /** Runs the row's restore action in the app (page open, go to, reopen, resume, run again). */
-  open(entry: HistoryEntry, newTab = false): Promise<void> {
-    return this.intent(ACTION_RUN, { action: "history.open", args: { id: entry.id, newTab } }, false);
+  open(entry: HistoryEntry, newTab = false, click?: LinkClick): Promise<void> {
+    return this.intent(ACTION_RUN, { action: "history.open", args: { id: entry.id, newTab, ...click } }, false);
   }
 
   remove(entry: HistoryEntry): Promise<void> {

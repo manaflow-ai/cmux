@@ -27,7 +27,7 @@ import Testing
 /// The tests use a synthesized pointer, with which `PointerHover.isTopmost` returns before its
 /// window server read. They count the asks one step before it: `passThroughWindows` is read
 /// exactly when a target reaches its topmost check, once for each window server ask of the app.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PointerHoverKeyFamilyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct PointerHoverKeyFamilyTests {
     private static func makeWindow(_ type: NSWindow.Type = NSWindow.self) -> NSWindow {
         let window = type.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
                                backing: .buffered, defer: true)
@@ -494,17 +494,21 @@ import Testing
         #expect(!hover.isHovering, "the page resigned key to no window and the hover was not recomputed")
     }
 
-    /// Posts the two key notices of its window as it leaves it inside that window's deallocation:
-    /// a window that deallocates tears its views down, and a view there still reports the dying
-    /// window as its window (`PointerHoverWindowDeallocTests`).
+    /// Hands the observer the two key notices of its window as it leaves it inside that window's
+    /// deallocation: a window that deallocates tears its views down, and a view there still reports
+    /// the dying window as its window (`PointerHoverWindowDeallocTests`). Not posted: the center gives
+    /// a notice to AppKit's observers too, and the remote view of an open panel an earlier suite made
+    /// takes a weak reference to any window that resigns key, which aborted the whole test process.
     private final class KeyNoticeAtTeardownView: NSView {
         /// The notices went out, for a window that was in deallocation.
         private(set) var postedInDeallocation = false
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             super.viewWillMove(toWindow: newWindow)
-            guard newWindow == nil, let dying = window, dying.isBeingDeallocated else { return }
-            PointerHoverKeyFamilyTests.key(leaves: dying, goesTo: dying)
+            guard newWindow == nil, let dying = window, dying.isBeingDeallocated,
+                  let observer = PointerHover.keyObserver else { return }
+            observer.resign(dying)
+            observer.become(dying)
             postedInDeallocation = true
         }
     }

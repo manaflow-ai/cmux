@@ -108,10 +108,11 @@ impl Drop for Ended {
         let panicked = std::thread::panicking();
         self.0.listeners.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.0.written_listeners.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.0.space_listeners.lock().unwrap_or_else(PoisonError::into_inner).clear();
         {
             let mut state = self.0.lock();
             state.ended = true;
-            state.closed = true;
+            self.0.close(&mut state);
             if panicked {
                 state.stats.failing =
                     Some("the journal writer stopped: a panic on its thread".into());
@@ -132,7 +133,11 @@ pub(crate) struct Writer {
     next_seq: u64,
     /// Every record taken from `pending` and not yet durable, encoded, in LSN order.
     retained: Vec<u8>,
-    /// The LSN of the last record in `retained`.
+    /// The records of the batch `take` took, each its appender's encoding, appended to
+    /// `retained` off the journal's lock ([`Writer::merge_taken`]) before the job. Its emptied
+    /// list is the next `pending`.
+    taken: Vec<Vec<u8>>,
+    /// The LSN of the last record in `retained` (and `taken`).
     retained_last: Lsn,
     retained_ack: bool,
     /// `retained` holds a kept record: synced once the journal is quiet ([module docs](self)).
@@ -180,6 +185,7 @@ impl Writer {
             next_seq: tail.seq.saturating_add(1),
             active: Some(Active { file: tail.file, size: tail.size }),
             retained: Vec::new(),
+            taken: Vec::new(),
             retained_last: durable,
             retained_ack: false,
             retained_kept: false,
@@ -203,6 +209,7 @@ impl Writer {
         let _ended = Ended(Arc::clone(&self.shared));
         loop {
             let job = self.next_job();
+            self.merge_taken();
             if let Err(failure) = self.work(job.close) {
                 self.fail(failure);
             }
@@ -264,22 +271,29 @@ impl Writer {
         }
     }
 
-    /// Moves the pending records into `retained`: one batch.
+    /// Moves the pending records into `taken`, joined to `retained` off the lock
+    /// ([`Writer::merge_taken`]): one batch.
     fn take(&mut self, state: &mut State) -> bool {
         if state.pending.is_empty() {
             return false;
         }
+        let bytes = std::mem::take(&mut state.pending_bytes);
         let stats = &mut state.stats;
         stats.batches = stats.batches.saturating_add(1);
         stats.records = stats.records.saturating_add(state.pending_records);
-        stats.bytes = stats.bytes.saturating_add(len64(state.pending.len()));
+        stats.bytes = stats.bytes.saturating_add(len64(bytes));
         stats.max_batch_records = stats.max_batch_records.max(state.pending_records);
-        if self.retained.is_empty() {
-            // The emptied buffer goes back as the next pending one.
-            std::mem::swap(&mut self.retained, &mut state.pending);
+        // The batch leaves the queue: its bytes are room for appends again.
+        self.shared.give_room(bytes);
+        // Only the list of records moves under the lock. Copied here, every append waited for
+        // the copy, and for the page faults of `retained` growing to its sync (8 MiB and more):
+        // 15 chats streaming into one store reached 0.56 of the rate of the same chats in stores
+        // of their own (`acpmux` `stress::ingest`).
+        if self.taken.is_empty() {
+            // The emptied list goes back as the next pending one.
+            std::mem::swap(&mut self.taken, &mut state.pending);
         } else {
-            self.retained.extend_from_slice(&state.pending);
-            state.pending.clear();
+            self.taken.append(&mut state.pending);
         }
         self.retained_last = state.pending_last;
         self.retained_ack |= state.pending_ack;
@@ -291,13 +305,24 @@ impl Writer {
         true
     }
 
+    /// Appends the records `take` set aside to `retained`, off the journal's lock: before each
+    /// job.
+    fn merge_taken(&mut self) {
+        let bytes = self.taken.iter().map(Vec::len).fold(0usize, usize::saturating_add);
+        self.retained.reserve(bytes);
+        for record in self.taken.drain(..) {
+            self.retained.extend_from_slice(&record);
+        }
+    }
+
     /// A waiter asked for a sync ([`crate::Journal::wait_durable`]): the records held now are
     /// synced in the next job, as an acked batch is. An ask with nothing held is spent.
     fn take_sync_ask(&mut self, state: &mut State) -> bool {
         if !std::mem::take(&mut state.sync_asked) {
             return false;
         }
-        if self.retained.is_empty() {
+        // A batch `take` just took waits in `taken` until the job starts.
+        if self.retained.is_empty() && self.taken.is_empty() {
             return false;
         }
         self.retained_ack = true;
@@ -492,12 +517,14 @@ impl Writer {
         let advanced = self.publish(|stats| {
             let advanced = durable > stats.durable_lsn;
             stats.durable_lsn = durable;
+            self.shared.durable_lsn.store(durable, std::sync::atomic::Ordering::Release);
             stats.full_durable_lsn = full_durable;
             match level {
                 SyncLevel::Barrier => stats.barrier_syncs = stats.barrier_syncs.saturating_add(1),
                 SyncLevel::Full => stats.full_syncs = stats.full_syncs.saturating_add(1),
             }
             stats.failing = None;
+            stats.out_of_space = false;
             advanced
         });
         self.shared.durable.notify_all();
@@ -580,11 +607,22 @@ impl Writer {
         self.retry_at = Instant::now().checked_add(self.backoff);
         self.backoff = self.backoff.saturating_mul(2).min(self.shared.config.retry_max);
         let text = error.to_string();
-        self.publish(|stats| {
+        let full = out_of_space(&error);
+        let began = self.publish(|stats| {
             stats.failures = stats.failures.saturating_add(1);
             stats.failing = Some(text);
+            let began = full && !stats.out_of_space;
+            stats.out_of_space = full;
+            began
         });
         self.shared.durable.notify_all();
+        if began {
+            let listeners =
+                self.shared.space_listeners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            for listener in listeners {
+                listener();
+            }
+        }
     }
 
     fn publish<T>(&self, change: impl FnOnce(&mut crate::JournalStats) -> T) -> T {
@@ -592,10 +630,41 @@ impl Writer {
     }
 }
 
+/// A file at its size limit, not a full disk: a new file has room ([`cut_back`]).
+fn too_large(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::FileTooLarge {
+        return true;
+    }
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EFBIG) {
+        return true;
+    }
+    false
+}
+
+/// A full disk or quota.
+fn out_of_space(error: &io::Error) -> bool {
+    if matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) {
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(error.raw_os_error(), Some(code) if code == libc::ENOSPC || code == libc::EDQUOT) {
+        return true;
+    }
+    false
+}
+
 /// A failed append: the segment is cut back to its size before it. A failed cut ends the
 /// segment's use.
 fn cut_back(active: &mut Active, error: io::Error) -> Failure {
     match active.file.truncate(active.size) {
+        // A segment at its file's size limit (`EFBIG`: `RLIMIT_FSIZE`, or the file system's
+        // largest file) never takes another byte, so a retry into it fails forever; the next one
+        // goes into a new segment, which holds the records after `durable` (`fail`). An empty one
+        // is retried as it is: a record past the limit alone would make a segment per retry.
+        Ok(()) if too_large(&error) && active.size > len64(SEGMENT_HEADER_LEN) => {
+            Failure::Segment(error)
+        }
         Ok(()) => Failure::Write(error),
         Err(_) => Failure::Segment(error),
     }

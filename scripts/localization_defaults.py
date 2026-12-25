@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -47,8 +48,32 @@ CATALOG = CHANGES.CATALOG
 
 
 def swift_files(root: Path) -> list[Path]:
-    return sorted(path for path in root.rglob("*.swift")
-                  if SKIP_DIRS.isdisjoint(path.relative_to(root).parts[:-1]))
+    # Prune before descent: filtering rglob's results still walks every build,
+    # vendor and test subtree, even though none can contribute a default.
+    if not root.is_dir():
+        return []
+    paths: list[Path] = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS:
+                                stack.append(entry.path)
+                                if name.endswith(".swift"):
+                                    paths.append(Path(entry.path))
+                        elif name.endswith(".swift"):
+                            paths.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    paths.sort()
+    return paths
 
 
 def swift_defaults(root: Path) -> dict[str, tuple[str, str]]:

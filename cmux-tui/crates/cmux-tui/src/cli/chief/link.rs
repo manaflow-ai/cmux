@@ -419,7 +419,13 @@ pub(super) fn send_parts_params(
 ) -> Value {
     let only_text = match parts.as_slice() {
         [part] if part.get("type").and_then(Value::as_str) == Some("text") => {
-            part.get("text").and_then(Value::as_str).map(str::to_owned)
+            // The resource's text shorthand is limited to 64 KiB.
+            // Retain larger bodies as parts so the conversation owner
+            // can spill them with the original attribution and key.
+            part.get("text")
+                .and_then(Value::as_str)
+                .filter(|text| text.len() <= cmux_conversation::MAX_TEXT_BYTES)
+                .map(str::to_owned)
         }
         _ => None,
     };

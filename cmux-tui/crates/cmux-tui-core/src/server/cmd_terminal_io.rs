@@ -70,10 +70,34 @@ pub(super) fn paste_image(
 /// `send-expect-foreground-v1`: `send` takes `expect_foreground`.
 pub(super) const SEND_EXPECT_FOREGROUND_CAPABILITY: &str = "send-expect-foreground-v1";
 
+pub(super) const SEND_INPUT_ID_CAPABILITY: &str = "send-input-id-v1";
+
 /// `send-expect-agent-v1`: `send` takes `expect_agent` and `submit`, so a reply typed from
 /// somewhere that cannot see the screen (the phone's Feed) reaches only the agent that waits at
-/// its prompt, and is submitted with no gap between the text and Return.
+/// its prompt, and is submitted by a Return of its own. The PTY writer gives it its own read once
+/// the program read the text (`paste_pacing`): sent right behind a paste, an agent TUI took it as
+/// part of the paste.
 pub(super) const SEND_EXPECT_AGENT_CAPABILITY: &str = "send-expect-agent-v1";
+
+/// `send-typed-submit-v1`: a `send` with `submit` and typed text (no `paste`) writes Return
+/// [`TYPED_SUBMIT_GAP`] after the text, in the same request. The phone's composer sends a one-line
+/// draft for a full-screen program that way (typed, not pasted: vim takes a bracketed paste as
+/// text even in normal mode). It was the text, then Return as a second request 250 ms later from
+/// the phone; across a link blip the text arrived and the Return did not (Leo, 2026-11-21: "the
+/// text goes through. But then the send doesn't go through"). One keyed request goes once or not
+/// at all, and the gap keeps an agent's paste-burst detection (Codex: about 120 ms after a burst
+/// of unbracketed characters) from taking the Return for a newline.
+pub(super) const SEND_TYPED_SUBMIT_CAPABILITY: &str = "send-typed-submit-v1";
+
+/// How long Return waits after typed text in a `submit` send (`send-typed-submit-v1`): past an
+/// agent TUI's paste-burst window, the phone's old typed-Enter delay.
+pub(super) const TYPED_SUBMIT_GAP: Duration = Duration::from_millis(250);
+
+/// The wait before a `submit`'s Return: after typed text, [`TYPED_SUBMIT_GAP`]; after a paste
+/// (the PTY writer's `paste_pacing` waits for it) or with nothing written, none.
+pub(super) fn submit_wait(paste: bool, wrote_text: bool) -> Duration {
+    if !paste && wrote_text { TYPED_SUBMIT_GAP } else { Duration::ZERO }
+}
 
 /// `send` `expect_agent`: the terminal's agent must wait at its prompt (`idle`, never `working`,
 /// `blocked` on an approval or a question, or `done`), in this harness session.
@@ -89,6 +113,9 @@ pub(super) struct ExpectAgent {
 /// The params of `send`.
 #[derive(serde::Deserialize)]
 pub(super) struct SendParams {
+    /// Opaque id of this batch, stable across connections and distinct from the request id.
+    #[serde(default, rename = "input_id", alias = "key")]
+    pub(super) key: Option<String>,
     /// The terminal surface; or `terminal_id` (exactly one).
     #[serde(default)]
     pub(super) surface: Option<SurfaceId>,
@@ -138,19 +165,19 @@ pub(super) fn input_surface(
     writer: &MessageWriter,
     id: SurfaceId,
 ) -> anyhow::Result<(Arc<crate::Surface>, InputReply)> {
-    if mux.control_clients.input_lane.on() {
+    if mux.input_lane.on() {
         // R-DAEMON-STATE stage S1: the session's published routes give the terminal `id` routes to now (a respawn,
         // close or move included) and the client registry's published facts say whether the client types into it.
         // Neither takes a lock, so nothing is kept and nothing has to be invalidated.
         let surface = get_surface(mux, id)?;
-        if mux.control_clients.types_into(client, id) {
+        if mux.control_clients().types_into(client, id) {
             writer.input_lane.mark_person_input();
             return Ok((surface, InputReply::Accepted));
         }
         return Ok((surface, InputReply::Written));
     }
     if let Some((surface, can_type)) =
-        mux.control_clients.attached_input_surface(client, id, &mux.route_generations)
+        mux.control_clients().attached_input_surface(client, id, &mux.route_generations)
     {
         if can_type {
             writer.input_lane.mark_person_input();
@@ -159,7 +186,7 @@ pub(super) fn input_surface(
     }
     let generation = mux.route_generations.of(id);
     let surface = get_surface(mux, id)?;
-    if mux.control_clients.remember_attached_input(client, id, &surface, generation) {
+    if mux.control_clients().remember_attached_input(client, id, &surface, generation) {
         writer.input_lane.mark_person_input();
     }
     Ok((surface, InputReply::Written))
@@ -171,7 +198,17 @@ pub(super) fn send(
     writer: &MessageWriter,
     params: SendParams,
 ) -> anyhow::Result<Value> {
+    send_unkeyed(mux, client, writer, params)
+}
+
+fn send_unkeyed(
+    mux: &Arc<Mux>,
+    client: u64,
+    writer: &MessageWriter,
+    params: SendParams,
+) -> anyhow::Result<Value> {
     let SendParams {
+        key: input_id,
         surface,
         terminal_id,
         text,
@@ -182,6 +219,12 @@ pub(super) fn send(
         submit,
         flow,
     } = params;
+    if let Some(id) = &input_id {
+        anyhow::ensure!(
+            (1..=crate::input_ids::MAX_ID_BYTES).contains(&id.len()),
+            "bad request: input_id must be 1 to 128 UTF-8 bytes"
+        );
+    }
     let surface = match (surface, terminal_id) {
         (Some(surface), None) => surface,
         (None, Some(_)) if expect_foreground.is_some() || expect_agent.is_some() || submit => {
@@ -198,6 +241,7 @@ pub(super) fn send(
                 text,
                 bytes,
                 paste,
+                input_id,
             );
         }
         _ => anyhow::bail!("bad request: send takes exactly one of surface and terminal_id"),
@@ -227,6 +271,16 @@ pub(super) fn send(
                  the send shortly"
             )));
         }
+        // A direct report of this terminal whose journal echo the roster has not folded (being
+        // appended, retried after a failed append, or past the roster's cursor), or whose echo was
+        // given up: the roster may hold the agent's state from before the report.
+        if surface.terminal_public_id().is_some_and(|terminal| mux.agent_report_unsettled(terminal))
+        {
+            return Err(DeliveryClassifiedError::known_not_delivered(anyhow::anyhow!(
+                "agent state not recorded yet: the terminal's last agent report is not in the \
+                 agent roster yet; retry the send shortly"
+            )));
+        }
         // Only this surface's own terminal's record: a surface with no terminal id fails closed
         // (an unfiltered roster would name another terminal's agent).
         let agent = surface.terminal_public_id().cloned().and_then(|terminal| {
@@ -249,41 +303,98 @@ pub(super) fn send(
             )));
         }
     }
-    if paste {
-        let mut payload = text.unwrap_or_default().into_bytes();
-        if let Some(b64) = bytes {
-            payload.extend(base64::engine::general_purpose::STANDARD.decode(b64)?);
+    let params = SendParams {
+        key: input_id,
+        surface: None,
+        terminal_id: None,
+        text,
+        bytes,
+        paste,
+        expect_foreground: None,
+        expect_agent: None,
+        submit,
+        flow,
+    };
+    let input_id = params.key.clone();
+    surface.note_input_starts();
+    if let Some(id) = input_id.as_deref() {
+        let crate::Surface::Pty(pty) = surface.as_ref() else {
+            anyhow::bail!("browser surface does not support PTY/VT socket commands");
+        };
+        if pty.input_port.input_ids.run(id, || write_send(&surface, reply, params, true))? {
+            return Ok(json!({"duplicate": true}));
         }
-        surface.write_paste_replying(&payload, reply)?;
     } else {
-        if let Some(text) = text {
-            surface.write_bytes_replying(text.as_bytes(), reply)?;
-        }
-        if let Some(b64) = bytes {
-            let raw = base64::engine::general_purpose::STANDARD.decode(b64)?;
-            cmux_flow_trace::hop(
-                "daemon.send.write",
-                flow.unwrap_or(0),
-                surface.flow_terminal_id(),
-            );
-            surface.write_bytes_replying(&raw, reply)?;
-            cmux_flow_trace::hop(
-                "daemon.send.written",
-                flow.unwrap_or(0),
-                surface.flow_terminal_id(),
-            );
-        }
-    }
-    if submit {
-        // Return as its own key: a full-screen agent editor reads a pasted newline as a line
-        // break, not a submit.
-        // The text is already in: a failed Return must not read as "nothing was written".
-        surface.write_bytes_replying(b"\r", reply).map_err(|error| {
-            anyhow::anyhow!("submit failed after the text was written: {error}")
-        })?;
+        write_send(&surface, reply, params, false)?;
     }
     mux.note_terminal_input(&surface, client);
+    mux.control_clients().last_inputs.note(surface.id, client);
     Ok(json!({}))
+}
+
+fn write_send(
+    surface: &crate::Surface,
+    reply: InputReply,
+    params: SendParams,
+    identified: bool,
+) -> anyhow::Result<()> {
+    let SendParams { text, bytes, paste, submit, flow, .. } = params;
+    let bytes = bytes.map(|b64| base64::engine::general_purpose::STANDARD.decode(b64));
+    let bytes = match bytes {
+        Some(Err(error)) if identified => return Err(error.into()),
+        bytes => bytes,
+    };
+    let mut wrote_prefix = false;
+    let write = || -> anyhow::Result<()> {
+        if paste {
+            let mut payload = text.unwrap_or_default().into_bytes();
+            if let Some(raw) = bytes {
+                payload.extend(raw?);
+            }
+            surface.write_paste_replying(&payload, reply)?;
+            wrote_prefix = !payload.is_empty();
+        } else {
+            if let Some(text) = text {
+                surface.write_bytes_replying(text.as_bytes(), reply)?;
+                wrote_prefix = !text.is_empty();
+            }
+            if let Some(raw) = bytes {
+                let raw = raw?;
+                cmux_flow_trace::hop(
+                    "daemon.send.write",
+                    flow.unwrap_or(0),
+                    surface.flow_terminal_id(),
+                );
+                surface.write_bytes_replying(&raw, reply)?;
+                wrote_prefix |= !raw.is_empty();
+                cmux_flow_trace::hop(
+                    "daemon.send.written",
+                    flow.unwrap_or(0),
+                    surface.flow_terminal_id(),
+                );
+            }
+        }
+        if submit {
+            let wrote_text = wrote_prefix;
+            let wait = submit_wait(paste, wrote_text);
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+            surface.write_bytes_replying(b"\r", reply).map_err(|error| {
+                if identified {
+                    anyhow::Error::from(error).context("submit failed")
+                } else {
+                    anyhow::anyhow!("submit failed after the text was written: {error}")
+                }
+            })?;
+        }
+        Ok(())
+    };
+    if identified {
+        write().map_err(|error| crate::input_ids::write_error(error, wrote_prefix))
+    } else {
+        write()
+    }
 }
 
 pub(super) fn read_screen(mux: &Arc<Mux>, surface: SurfaceId) -> anyhow::Result<Value> {
@@ -510,8 +621,10 @@ pub(super) fn send_key(
         Ok::<(), anyhow::Error>(())
     })??;
     mux.wait_for_creating_input_flush(&surface);
+    surface.note_input_starts();
     surface.write_bytes_replying(&encoded, reply)?;
     mux.note_terminal_input(&surface, client);
+    mux.control_clients().last_inputs.note(surface.id, client);
     Ok(json!({}))
 }
 

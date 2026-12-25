@@ -1,4 +1,5 @@
-package import Darwin
+#if canImport(Darwin)
+import Darwin
 
 /// A caught signal returns to its default action in every program the
 /// process execs; an ignored one stays ignored there.
@@ -40,3 +41,4 @@ package struct ChildSignalDefaults {
         }
     }
 }
+#endif

@@ -1,7 +1,7 @@
 //! The cross-harness fallback for a folder's agent instructions.
 //!
 //! Each harness reads its own instruction file from the session folder: Claude
-//! `CLAUDE.md`, Codex `AGENTS.md`, Gemini `GEMINI.md`. A folder set up for one
+//! `CLAUDE.md`, Codex `AGENTS.md`, Gemini `GEMINI.md`, Antigravity `GEMINI.md` and `AGENTS.md`. A folder set up for one
 //! harness is opened with another all the time (a Codex repository in a Claude
 //! chat), and that agent then never sees what the folder says about itself
 //! (Leo, 2026-11-05: "you should be able to see all that and then be able to do
@@ -24,7 +24,7 @@ pub const SOURCE: &str = "cmux-folder";
 
 /// The instruction file a harness `family` reads first, the one a new file is made as.
 pub(crate) fn own_file(family: &str) -> &'static str {
-    native(family).first().copied().unwrap_or("AGENTS.md")
+    native(family).iter().copied().find(|name| !name.contains(".override.")).unwrap_or("AGENTS.md")
 }
 
 /// The file a fact learned in a chat of `family` in `cwd` goes to (`memory_inbox.rs`): the
@@ -58,11 +58,19 @@ const CANDIDATES: &[&str] =
 /// not listed reads none, so any candidate is carried to it.
 fn native(family: &str) -> &'static [&'static str] {
     match family {
-        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+        // Claude Code reads CLAUDE.md and falls back to AGENTS.md when no CLAUDE.md exists
+        // (Project instructions = claude-md-or-agents-md).
+        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"],
         "codex" => &["AGENTS.md", "AGENTS.override.md"],
         "gemini" => &["GEMINI.md"],
+        // Antigravity (`agy`) natively discovers both GEMINI.md and AGENTS.md walking up to the repo root.
+        "antigravity" => &["GEMINI.md", "AGENTS.md"],
         // opencode reads AGENTS.md, and CLAUDE.md when there is none.
         "opencode" => &["AGENTS.md", "CLAUDE.md"],
+        // pi-acp launches Pi in RPC mode. Its project context already
+        // contains the folder's instructions, including Chief's AGENTS.md.
+        // Pasting a fallback would put a cut copy after the latest request.
+        "pi" => &["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
         _ => &[],
     }
 }
@@ -141,9 +149,20 @@ fn folder_beneath(root: &Path, rel: &str) -> Option<(std::os::fd::OwnedFd, std::
 #[cfg(unix)]
 const OWNER_ONLY: libc::c_uint = 0o600;
 
+/// The refusal of a read or replace of `rel` that found the file changing under it: nothing was
+/// written, so the caller reads and edits it again ([`is_changed_while`]), the person never.
+pub(crate) fn changed_while(rel: &str) -> String {
+    format!("{rel} kept changing while it was being edited (another program is writing it)")
+}
+
+/// Whether `error` is [`changed_while`]'s for `rel`.
+pub(crate) fn is_changed_while(error: &str, rel: &str) -> bool {
+    error == changed_while(rel)
+}
+
 /// What a file was when it was read: [`replace_beneath`] replaces it only while it still is.
 #[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Stamp {
     meta: Meta,
     /// The bytes read, hashed. An edit of the same size saved in place within one tick of the
@@ -162,7 +181,7 @@ impl Stamp {
 
 /// A file's identity, size and modification time.
 #[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Meta {
     dev: libc::dev_t,
     ino: libc::ino_t,
@@ -188,6 +207,23 @@ impl Meta {
 #[cfg(not(unix))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp;
+
+/// Pi has already cached the working folder's native context when a
+/// prewarmed session is claimed. Key the spare on the file it selected,
+/// including bytes past the fallback cap. Unreadable, linked or unusually
+/// large files skip the pool and leave loading entirely to Pi.
+#[cfg(unix)]
+pub(crate) type PiContext = Option<(&'static str, Stamp)>;
+
+#[cfg(unix)]
+pub(crate) fn pi_spare_context(cwd: &Path) -> Result<PiContext, String> {
+    for &name in native("pi") {
+        if let Some((_, stamp)) = read_whole_beneath(cwd, name, 1024 * 1024)? {
+            return Ok(Some((name, stamp)));
+        }
+    }
+    Ok(None)
+}
 
 /// The whole of `rel` beneath `root` and its [`Stamp`], for an edit: `None` only when there is
 /// no such file. Any other failure (no permission, a read error, a non-file, more than `max`
@@ -237,7 +273,7 @@ pub(crate) fn read_whole_beneath(
     std::io::Read::read_to_end(&mut std::io::Read::take(&file, max.saturating_add(1)), &mut bytes)
         .map_err(|e| format!("{rel} could not be read: {e}"))?;
     if u64::try_from(bytes.len()).ok() != Some(size) {
-        return Err(format!("{rel} changed while it was read; try again"));
+        return Err(changed_while(rel));
     }
     let stamp = Stamp::of(&st, &bytes);
     Ok(Some((bytes, stamp)))
@@ -269,7 +305,7 @@ pub(crate) fn replace_beneath(
     } == 0;
     let now = found.then(|| Meta::of(&st));
     if now != read.map(|read| read.meta) {
-        return Err(format!("{rel} changed while it was being edited; try again"));
+        return Err(changed_while(rel));
     }
     let mode = if found {
         if st.st_mode & libc::S_IFMT != libc::S_IFREG {
@@ -324,7 +360,7 @@ pub(crate) fn replace_beneath(
     let ours = Meta::of(&st);
     #[cfg(test)]
     swap_hook(&name, "before");
-    let changed = || format!("{rel} changed while it was being edited; try again");
+    let changed = || changed_while(rel);
     // A version someone saved meanwhile, left under the temporary name rather than removed.
     let kept = || {
         format!(
@@ -565,7 +601,7 @@ pub(crate) fn read_whole_beneath(
 
 /// The start of `rel` beneath `cwd` (at most the cap and a few bytes) and its full size;
 /// `None` when it is not there as a regular file or holds only whitespace.
-fn readable(cwd: &Path, rel: &str) -> Option<(String, u64)> {
+pub(crate) fn readable(cwd: &Path, rel: &str) -> Option<(String, u64)> {
     let file = open_beneath(cwd, rel)?;
     let size = file.metadata().ok()?.len();
     // Never more than the cap and a little: a huge file must not fill memory.
@@ -597,7 +633,7 @@ pub fn moved(parts: Vec<ContextPart>, family: &str, cwd: &Path, from: &Path) -> 
         Some(part) => {
             let text = format!("{note}\n\n{}", part.text.as_deref().unwrap_or_default());
             part.tokens = estimated_tokens(&text);
-            part.text = Some(text);
+            part.text = Some(text.into());
         }
         None => parts.push(ContextPart {
             id: format!("{SOURCE}-moved"),
@@ -609,7 +645,7 @@ pub fn moved(parts: Vec<ContextPart>, family: &str, cwd: &Path, from: &Path) -> 
             measurement: "estimated".into(),
             source_bytes: None,
             channel: Some("user-context".into()),
-            text: Some(note),
+            text: Some(note.into()),
         }),
     }
     parts
@@ -652,182 +688,10 @@ pub fn part(family: &str, cwd: &Path) -> Option<ContextPart> {
         measurement: "estimated".into(),
         source_bytes: Some(bytes),
         channel: Some("user-context".into()),
-        text: Some(text),
+        text: Some(text.into()),
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        for (name, text) in files {
-            let path = dir.path().join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        }
-        dir
-    }
-
-    #[test]
-    fn claude_gets_agents_md_when_the_folder_has_no_claude_md() {
-        let dir = folder(&[("AGENTS.md", "codeword KESTREL"), (".codex/config.toml", "")]);
-        let got = part("claude", dir.path()).unwrap();
-        assert_eq!(got.source, SOURCE);
-        assert_eq!(got.label, "Folder instructions (AGENTS.md)");
-        assert!(got.text.unwrap().contains("codeword KESTREL"));
-    }
-
-    #[test]
-    fn a_harness_with_its_own_file_gets_nothing() {
-        let dir = folder(&[("AGENTS.md", "a"), ("CLAUDE.md", "c")]);
-        assert!(part("claude", dir.path()).is_none());
-        assert!(part("codex", dir.path()).is_none());
-        let dir = folder(&[(".claude/CLAUDE.md", "c"), ("AGENTS.md", "a")]);
-        assert!(part("claude", dir.path()).is_none());
-    }
-
-    #[test]
-    fn codex_and_gemini_get_another_harness_file() {
-        let dir = folder(&[("CLAUDE.md", "from claude")]);
-        assert!(part("codex", dir.path()).unwrap().text.unwrap().contains("from claude"));
-        let dir = folder(&[(".cursorrules", "from cursor")]);
-        let got = part("gemini", dir.path()).unwrap();
-        assert_eq!(got.label, "Folder instructions (.cursorrules)");
-        let dir = folder(&[(".github/copilot-instructions.md", "from vscode")]);
-        assert!(part("claude", dir.path()).unwrap().text.unwrap().contains("from vscode"));
-    }
-
-    #[test]
-    fn agents_md_wins_over_the_others_and_an_empty_folder_gets_nothing() {
-        let dir = folder(&[("GEMINI.md", "g"), ("AGENTS.md", "a")]);
-        assert_eq!(part("claude", dir.path()).unwrap().label, "Folder instructions (AGENTS.md)");
-        assert!(part("claude", folder(&[]).path()).is_none());
-        assert!(part("claude", folder(&[("AGENTS.md", "  \n")]).path()).is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_is_never_followed() {
-        let outside = folder(&[("secret.md", "outside")]);
-        let dir = folder(&[]);
-        std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.path().join("AGENTS.md"))
-            .unwrap();
-        assert!(part("claude", dir.path()).is_none());
-    }
-
-    #[test]
-    fn a_claude_sessions_first_turn_carries_the_folders_agents_md_once_captured() {
-        let dir = folder(&[("AGENTS.md", "codeword KESTREL")]);
-        let meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
-            "schema": "acpmux.session.v1", "id": "s", "name": "s", "harness": "claude",
-            "cwd": dir.path(), "status": "idle", "createdAt": 0, "updatedAt": 0,
-        }))
-        .unwrap();
-        let parts =
-            crate::context_inventory::snapshot_session(&meta, &crate::config::Config::default());
-        // The file changing after the session began changes nothing it was given.
-        std::fs::write(dir.path().join("AGENTS.md"), "later").unwrap();
-        let mut blocks = Vec::new();
-        crate::context_inventory::append_snapshot(Some(&parts), &mut blocks);
-        let text: Vec<&str> = blocks.iter().filter_map(|b| b["text"].as_str()).collect();
-        let folder = text.iter().find(|t| t.starts_with("<cmux-folder-context>")).unwrap();
-        assert!(folder.contains("codeword KESTREL"));
-        assert!(!folder.contains("later"));
-    }
-
-    #[test]
-    fn a_native_fork_moved_elsewhere_says_the_old_folders_instructions_no_longer_apply() {
-        let from = folder(&[("AGENTS.md", "old words")]);
-        let to = folder(&[("AGENTS.md", "codeword OSPREY")]);
-        let parts = moved(
-            part("claude", from.path()).into_iter().collect(),
-            "claude",
-            to.path(),
-            from.path(),
-        );
-        let text: Vec<&str> = parts.iter().filter_map(|p| p.text.as_deref()).collect();
-        assert_eq!(text.len(), 1, "the parent's part is replaced, not kept beside the new one");
-        assert!(text[0].contains("no longer apply") && text[0].contains("codeword OSPREY"));
-        assert!(!text[0].contains("old words"));
-        // A folder with no instructions still says the earlier ones are gone.
-        let bare = folder(&[]);
-        let parts = moved(
-            part("claude", from.path()).into_iter().collect(),
-            "claude",
-            bare.path(),
-            from.path(),
-        );
-        assert_eq!(parts.len(), 1);
-        assert!(parts[0].text.as_deref().unwrap().contains("no longer apply"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_linked_folder_on_the_way_is_never_followed() {
-        let outside = folder(&[("copilot-instructions.md", "outside words")]);
-        let dir = folder(&[]);
-        std::os::unix::fs::symlink(outside.path(), dir.path().join(".github")).unwrap();
-        assert!(part("claude", dir.path()).is_none());
-        // A linked folder on the way to the harness's own file is not its own file either.
-        let claude = folder(&[("CLAUDE.md", "c")]);
-        let dir = folder(&[("AGENTS.md", "a")]);
-        std::os::unix::fs::symlink(claude.path(), dir.path().join(".claude")).unwrap();
-        assert_eq!(part("claude", dir.path()).unwrap().label, "Folder instructions (AGENTS.md)");
-    }
-
-    #[test]
-    fn an_empty_file_of_the_harnesses_own_still_counts_as_its_own() {
-        let dir = folder(&[("CLAUDE.md", ""), ("AGENTS.md", "a")]);
-        assert!(part("claude", dir.path()).is_none());
-    }
-
-    #[test]
-    fn a_huge_file_is_read_only_up_to_the_cap() {
-        let dir = folder(&[]);
-        let file = std::fs::File::create(dir.path().join("AGENTS.md")).unwrap();
-        file.set_len(1 << 30).unwrap();
-        // A sparse 1 GiB file of zeros: read whole, the test would take a gigabyte.
-        let got = part("claude", dir.path()).unwrap();
-        assert_eq!(got.source_bytes, Some(1 << 30));
-        assert!(got.text.unwrap().len() < 2 * MAX_BYTES);
-    }
-
-    #[test]
-    fn a_claude_code_profile_of_its_own_family_reads_claude_md() {
-        let mut cfg = crate::config::Config::default();
-        cfg.harnesses.insert(
-            "claude-sr2".into(),
-            serde_json::from_value(serde_json::json!({
-                "kind": "claude-stdio", "argv": ["sr2"], "family": "claude-sr2",
-            }))
-            .unwrap(),
-        );
-        let family = crate::context_inventory::family_for_folder(&cfg, "claude-sr2");
-        assert_eq!(family, "claude");
-        let dir = folder(&[("CLAUDE.md", "c"), ("AGENTS.md", "a")]);
-        assert!(part(&family, dir.path()).is_none());
-    }
-
-    #[test]
-    fn a_fork_into_another_folder_carries_that_folders_instructions() {
-        let parent = folder(&[("AGENTS.md", "parent words")]);
-        let child = folder(&[("GEMINI.md", "child words")]);
-        let parts =
-            retarget(part("claude", parent.path()).into_iter().collect(), "claude", child.path());
-        assert_eq!(parts.len(), 1);
-        assert!(parts[0].text.as_deref().unwrap().contains("child words"));
-        let none = retarget(parts, "claude", folder(&[]).path());
-        assert!(none.is_empty());
-    }
-
-    #[test]
-    fn a_long_file_is_cut_on_a_character_boundary() {
-        let long = "é".repeat(MAX_BYTES);
-        let dir = folder(&[("AGENTS.md", &long)]);
-        let text = part("claude", dir.path()).unwrap().text.unwrap();
-        assert!(text.contains("[cut: AGENTS.md is"));
-        assert!(text.len() < long.len());
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "folder_instructions_tests.rs"]
+mod tests;

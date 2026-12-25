@@ -1,5 +1,8 @@
 import AppKit
 import CmuxNextDesign
+import os
+
+private let pageInfoLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser.page-info")
 
 extension PageInfoController {
     /// Commands that change or open site state.
@@ -27,18 +30,19 @@ extension PageInfoController {
             showCertificate(site: site)
         case .siteSettings:
             guard let origin = site.origin, let store, let provider else { return }
-            close()
+            close(restoreFocus: false)
             windows.showSiteSettings(origin: origin, site: site, store: store, provider: provider, send: { [weak self] in self?.send($0) })
         case .manageSiteData:
             guard let provider else { return }
             // Managing the site's data can change its counts: the next opening waits for the engine.
             siteDataMemory.forget(site)
-            close()
+            close(restoreFocus: false)
             windows.showSiteData(site: site, provider: provider, send: { [weak self] in self?.send($0) })
         case .deleteSiteData(let domain):
             guard let provider else { return }
             siteDataMemory.forget(site)
             let host = site.host
+            model.siteDataDeleteFailure = nil
             Task { [weak self] in
                 let targets: [String]
                 if let domain {
@@ -46,12 +50,16 @@ extension PageInfoController {
                 } else {
                     targets = await provider.pageInfoSiteData(pageHost: host).entries.map(\.domain)
                 }
-                await provider.pageInfoDeleteSiteData(domains: targets + (host.map { [$0] } ?? []))
+                do throws(PageInfoSiteDataDeleteError) {
+                    try await provider.pageInfoDeleteSiteData(domains: targets + (host.map { [$0] } ?? []))
+                } catch {
+                    self?.siteDataDeleteFailed(error, domains: targets)
+                }
                 self?.reloadSiteData()
             }
         case .aboutThisPage:
             guard let url = model.aboutThisPageURL ?? PageInfoModel.aboutURL(for: site) else { return }
-            close()
+            close(restoreFocus: false)
             tab.delegate?.browserTab(tab, didRequest: .openURL(url, .foregroundTab))
         case .reenableCertificateWarnings:
             guard let revoking = tab as? any BrowserCertificateWarningRevoking else { return }
@@ -71,14 +79,14 @@ extension PageInfoController {
     /// one whose automatic downloads were blocked), from outside the bubble.
     public func showSiteSettings(origin: String) {
         guard !isRetired, let store, let provider, let url = URL(string: origin) else { return }
-        close()
+        close(restoreFocus: false)
         let site = PageInfoSite(url: url, security: url.scheme == "https" ? .secure : .insecure)
         windows.showSiteSettings(origin: origin, site: site, store: store, provider: provider, send: { [weak self] in self?.send($0) })
     }
 
     private func showCertificate(site: PageInfoSite) {
         guard let provider else { return }
-        close()
+        close(restoreFocus: false)
         let failure = provider.pageInfoActivity.failedCertificateReason
         certificateTask?.cancel()
         // task-owner: the certificate viewer request; retirement cancels it and prevents late presentation
@@ -98,7 +106,7 @@ extension PageInfoController {
         observation = ObservationLoop { [weak self] in
             guard let self, let tab = self.tab else { return }
             if tab.state.url != self.openedURL {
-                Task { @MainActor [weak self] in self?.close() }
+                Task { @MainActor [weak self] in self?.close(restoreFocus: false) }
                 return
             }
             self.refreshPermissions()
@@ -163,6 +171,22 @@ extension PageInfoController {
             self.model.siteData = data
             self.siteDataMemory.remember(data, for: self.model.site)
             if self.isShown, self.model.page == .cookies { self.render() }
+        }
+    }
+
+    /// "Delete site data" left data behind: logged with the reason, and said plainly where the person
+    /// looks, in the cookies page's counts line while the bubble is open, else as the tab's notice (the
+    /// Site data and Site settings windows, which delete with the bubble closed).
+    func siteDataDeleteFailed(_ error: PageInfoSiteDataDeleteError, domains: [String]) {
+        pageInfoLogger.error("""
+        delete site data failed for \(domains.count, privacy: .public) sites: \(error.reason, privacy: .public)
+        """)
+        model.siteDataDeleteFailure = error
+        guard let tab else { return }
+        if isShown {
+            if model.page == .cookies { render() }
+        } else {
+            tab.delegate?.browserTab(tab, didRequest: .notice(PageInfoStrings.deleteSiteDataFailed(error.reason)))
         }
     }
 

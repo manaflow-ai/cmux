@@ -11,7 +11,7 @@ nonisolated struct DebugVerificationFixtureSource: VerificationEmailSource {
     let url: URL
     private let firstSeen = FirstSeen()
 
-    func emails(receivedSince since: Date, accounts: Set<String>) async throws -> [VerificationEmail] {
+    @concurrent func emails(receivedSince since: Date, accounts: Set<String>) async throws -> [VerificationEmail] {
         let now = Date()
         guard let data = try? Data(blockingContentsOf: url),
               let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else { return [] }

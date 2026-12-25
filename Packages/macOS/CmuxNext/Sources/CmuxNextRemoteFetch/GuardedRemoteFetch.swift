@@ -1,3 +1,4 @@
+import CmuxEgress
 public import Foundation
 
 /// A host fetch for page content whose URL is untrusted (markdown remote images; agent pane reply
@@ -77,7 +78,7 @@ public nonisolated struct GuardedRemoteFetch: Sendable {
     }
 
     /// The body of a 2xx answer for `url`, following checked redirects.
-    public func fetch(_ url: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
+    @concurrent public func fetch(_ url: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
         let race = DeadlineRace()
         let clock = clock
         let timeout = timeout
@@ -98,13 +99,15 @@ public nonisolated struct GuardedRemoteFetch: Sendable {
         }
     }
 
-    private func follow(_ start: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
+    @concurrent private func follow(_ start: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
         var url = start
         // One request, then at most `maximumRedirects` more.
         for hop in 0...Self.maximumRedirects {
             guard !Task.isCancelled else { return .failure(.failed) }
             guard Self.allows(url), let host = Self.host(of: url) else { return .failure(.refused) }
             if let hosts, !Self.isListed(url, in: hosts) { return .failure(.refused) }
+            // The egress gate judges the name, before DNS: the connection only sees the checked address.
+            guard (try? CmuxEgress.check(host, site: "CmuxNextRemoteFetch.GuardedRemoteFetch")) != nil else { return .failure(.refused) }
             let addresses: [RemoteAddress]
             if let literal = RemoteAddress(literal: host) {
                 addresses = [literal]

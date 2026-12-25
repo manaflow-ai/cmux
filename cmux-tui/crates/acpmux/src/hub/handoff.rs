@@ -144,7 +144,7 @@ struct Record {
     updated_at: String,
     /// The last `DRAFT_HISTORY` draft writes, newest last.
     #[serde(default)]
-    drafts: Vec<DraftWrite>,
+    drafts: std::collections::VecDeque<DraftWrite>,
     /// A remote device started (or retried) this handoff: its prompt on the
     /// target is a Web turn, held to the remote floor.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -182,7 +182,7 @@ impl Record {
 
     /// Remember the record's current draft as the result of `key`.
     fn remember_draft(&mut self, key: &str) {
-        self.drafts.push(DraftWrite {
+        self.drafts.push_back(DraftWrite {
             draft_key: key.to_owned(),
             revision: self.revision,
             text: self.text.clone(),
@@ -190,7 +190,7 @@ impl Record {
             checkpoint: self.checkpoint.clone(),
         });
         if self.drafts.len() > DRAFT_HISTORY {
-            self.drafts.remove(0);
+            self.drafts.pop_front();
         }
     }
 
@@ -360,7 +360,7 @@ impl Hub {
     fn handoff_view(&self, r: &Record) -> Value {
         let coverage = r.coverage();
         let side = |s: &Side| {
-            let live = self.sessions.lock().unwrap().get(&s.session_id).cloned();
+            let live = self.session_get(&s.session_id);
             let enforcement = live
                 .map(|l| self.session_enforcement(&l.meta()))
                 .unwrap_or_else(|| s.enforcement.clone());

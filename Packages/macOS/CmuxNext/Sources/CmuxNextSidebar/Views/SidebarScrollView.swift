@@ -25,7 +25,7 @@ final class SidebarScrollView: OverlayScrollView {
     var onWheelPage: ((Int) -> Void)?
     private var tracker = ProfileSwipeTracker()
     private var wheel = SpaceWheelPager()
-    private var paging = false
+    private var gate = SpaceSwipeGate()
     /// Who has the trackpad gesture under way (the type comment).
     private var owner = Owner.undecided
     /// The vertical movement of an undecided gesture, not yet scrolled: it scrolls when the
@@ -47,7 +47,7 @@ final class SidebarScrollView: OverlayScrollView {
     override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
     override func scrollWheel(with event: NSEvent) {
-        guard event.hasPreciseScrollingDeltas, let phase = Self.phase(of: event) else {
+        guard event.hasPreciseScrollingDeltas, let phase = ProfileSwipeTracker.Phase(event) else {
             if let onWheelPage, !event.hasPreciseScrollingDeltas {
                 switch wheel.feed(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: event.timestamp, pagesVertically: false) {
                 case .pass: break
@@ -70,12 +70,9 @@ final class SidebarScrollView: OverlayScrollView {
             break
         }
         if let onHorizontalScroll {
-            if phase == .ended || phase == .momentum {
-                if paging, phase == .ended { onHorizontalScroll(.ended, 0, event.timestamp) }
-                paging = false
-            } else if owner == .sideways, tracker.isHorizontal {
-                onHorizontalScroll(paging ? .changed : .began, event.scrollingDeltaX, event.timestamp)
-                paging = true
+            // A sideways gesture pages every event to its end (`SpaceSwipeGate`).
+            if let paged = gate.feed(phase, horizontal: owner == .sideways) {
+                onHorizontalScroll(paged, paged == .ended ? 0 : event.scrollingDeltaX, event.timestamp)
             }
         } else if let step {
             onHorizontalSwipe?(step)
@@ -100,10 +97,20 @@ final class SidebarScrollView: OverlayScrollView {
         if tracker.isHorizontal {
             owner = .sideways
             withheldDeltaY = 0
-        } else if tracker.isVertical {
+        } else if tracker.isVertical, scrollsVertically {
+            SidebarSpacePaging.log.debug("gesture taken as a vertical scroll: no space swipe")
             replayWithheld()
             owner = .appKit
         }
+    }
+
+    /// The list can scroll up or down at all. A list that fits gives AppKit no vertical gesture, so a gesture over
+    /// it stays open to turn sideways: before, a start more up or down than sideways locked it as a scroll that
+    /// moved nothing, and the spaces did not move (Lucas 2026-12-05: "a sensitivity issue").
+    var scrollsVertically: Bool {
+        guard documentView != nil else { return false }
+        let clip = contentView, bounds = clip.bounds
+        return [-1.0, 1.0].contains { clip.constrainBoundsRect(bounds.offsetBy(dx: 0, dy: $0)).minY != bounds.minY }
     }
 
     /// Scrolls the list by the withheld vertical movement (positive deltas show earlier rows), within
@@ -118,13 +125,5 @@ final class SidebarScrollView: OverlayScrollView {
         guard y != clip.bounds.minY else { return }
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
         reflectScrolledClipView(clip)
-    }
-
-    private static func phase(of event: NSEvent) -> ProfileSwipeTracker.Phase? {
-        if !event.momentumPhase.isEmpty { return .momentum }
-        if event.phase.contains(.began) { return .began }
-        if event.phase.contains(.changed) { return .changed }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return .ended }
-        return nil
     }
 }

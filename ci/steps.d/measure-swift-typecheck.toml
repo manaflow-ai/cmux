@@ -1,0 +1,39 @@
+# Type-check every Swift measuring probe under scripts/measure/*.swift on macOS.
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/measure-swift-typecheck.yml
+# so the step-table mac job runs it directly when probes change.
+[step.measure-swift-typecheck]
+job = "mac"
+# reads_diff = false: pure-tree xcrun swiftc -typecheck over scripts/measure/*.swift with Xcode selector inputs closed.
+reads_diff = false
+timeout = 600
+title = "Measure Swift probes typecheck"
+about = "xcrun swiftc -typecheck on every scripts/measure/*.swift probe using the pinned Xcode"
+inputs = [
+  "ci/steps.d/measure-swift-typecheck.toml",
+  "scripts/measure/*.swift",
+  "scripts/select-ci-xcode.sh",
+  "scripts/ci/xcode-pins.txt",
+  ".xcode-version",
+]
+run = '''
+set -euo pipefail
+env_file="$(mktemp)"
+trap 'rm -f "$env_file"' EXIT
+GITHUB_ENV="$env_file" ./scripts/select-ci-xcode.sh
+# shellcheck disable=SC1090
+set -a && source "$env_file" && set +a
+failed=0
+for probe in scripts/measure/*.swift; do
+  # A probe with an @main type is built with -parse-as-library (as its .sh does); without it swiftc reads
+  # the file as top-level code and rejects @main.
+  mode=()
+  if grep -q "^@main" "$probe"; then mode=(-parse-as-library); fi
+  if xcrun swiftc -typecheck "${mode[@]}" "$probe"; then
+    echo "ok: $probe"
+  else
+    echo "::error file=$probe::$probe does not compile"
+    failed=1
+  fi
+done
+exit "$failed"
+'''

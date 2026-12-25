@@ -3,7 +3,7 @@
 grouping, the summary, and the two MCP shims (chief-desktop, the cu-rewrite host) against fakes.
 No Mac, no model: synthetic traces and fake binaries in a temp folder.
 Run: python3 -I scripts/measure/tests/cu-arena.test.py"""
-import importlib.util, json, os, socket, subprocess, sys, tempfile, time, unittest
+import importlib.util, json, os, socket, subprocess, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -175,16 +175,19 @@ class Daemon(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         spec = {"daemon": {"argv": [sys.executable, "-c", "import time; time.sleep(60)"], "ready_socket": str(d / "never.sock"), "env": {}}}
         start = time.monotonic()
-        with self.assertRaises(RuntimeError) as caught:
-            arena.start_daemon("slow", spec, d)
+        with unittest.mock.patch.object(arena, "DAEMON_READY_TIMEOUT_S", 0.3),              unittest.mock.patch.object(arena, "DAEMON_READY_POLL_S", 0.05):
+            with self.assertRaises(RuntimeError) as caught:
+                arena.start_daemon("slow", spec, d)
         self.assertIn("made no", str(caught.exception))
         self.assertLess(time.monotonic() - start, 40)
 
     def test_owner_pid_becomes_the_runners(self):
         d = Path(tempfile.mkdtemp())
         seen = d / "argv.txt"
-        spec = {"daemon": {"argv": [sys.executable, "-c", f"import sys; open({str(seen)!r}, 'w').write(' '.join(sys.argv[1:])); open({str(d / 'ready')!r}, 'w')",
-                                    "--owner-pid", "1"], "ready_socket": str(d / "ready"), "env": {}}}
+        # A daemon that listens on its socket (start_daemon waits for a connection, cmux#51590), then takes one and exits.
+        fake = (f"import socket, sys; open({str(seen)!r}, 'w').write(' '.join(sys.argv[1:])); "
+                f"s = socket.socket(socket.AF_UNIX); s.bind({str(d / 'ready.sock')!r}); s.listen(1); s.accept()[0].close()")
+        spec = {"daemon": {"argv": [sys.executable, "-c", fake, "--owner-pid", "1"], "ready_socket": str(d / "ready.sock"), "env": {}}}
         proc = arena.start_daemon("ok", spec, d)
         proc.wait(timeout=10)
         self.assertEqual(seen.read_text(), f"--owner-pid {os.getpid()}")

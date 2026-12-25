@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import Metal
 import QuartzCore
 
@@ -18,6 +19,7 @@ final class MetalFramePresenter: RemoteFramePresenter {
     var onFrameSize: ((CGSize) -> Void)?
     private nonisolated let mailbox = LatestFrameMailbox<RemoteDecodedFrame>()
     private nonisolated let renderer: MetalYUVRenderer
+    private nonisolated let sizeHops = Atomic<Int>(0)
     private var frameSize: CGSize = .zero
 
     init?() {
@@ -41,14 +43,26 @@ final class MetalFramePresenter: RemoteFramePresenter {
 
     nonisolated var discardedFrames: Int { mailbox.discardedCount }
 
+    /// Main-actor hops scheduled to report a changed frame size (steady-state 120 Hz frames schedule zero).
+    nonisolated var mainActorSizeHops: Int { sizeHops.load(ordering: .relaxed) }
+
+    /// Suspends until every frame already queued on the serial render queue has finished submitting.
+    nonisolated func flushRenderQueue() async {
+        await withCheckedContinuation { continuation in
+            renderer.queue.async { continuation.resume() }
+        }
+    }
+
     func setBackingScale(_ scale: CGFloat) {
         metalLayer.contentsScale = scale
     }
 
     private nonisolated func drainOnRenderQueue() {
-        guard let frame = mailbox.take(), renderer.render(frame) else { return }
-        let size = frame.pixelSize
-        Task { @MainActor [weak self] in self?.reportSize(size) }
+        guard let frame = mailbox.take() else { return }
+        let outcome = renderer.renderFrame(frame)
+        guard outcome.rendered, let newSize = outcome.changedSize else { return }
+        sizeHops.add(1, ordering: .relaxed)
+        Task { @MainActor [weak self] in self?.reportSize(newSize) }
     }
 
     private func reportSize(_ size: CGSize) {

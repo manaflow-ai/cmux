@@ -173,14 +173,16 @@ impl Surface {
                 journal_capture_reserved: AtomicBool::new(false),
                 journal_capture_active: AtomicBool::new(false),
                 reader_thread: Mutex::new(None),
+                reader_detached: AtomicBool::new(false),
                 reader_completion: Arc::new(ReaderCompletion::default()),
                 reaper_thread: Mutex::new(None),
                 reaper_completion: Arc::new(ReaderCompletion::default()),
-                term: RankedMutex::new(LockRank::Terminal, "pty.term", Box::new(term)),
+                term: TerminalMirror::new(Box::new(term), opts.scrollback),
                 stream_progress: Box::new(TerminalStreamProgress::default()),
                 terminal_metadata: Mutex::new(Default::default()),
                 tail_pin: Default::default(),
                 port_mark: Default::default(),
+                hookless_probe: Default::default(),
                 command_tracker: Mutex::new(Default::default()),
                 mouse_encoders: RankedMutex::new(
                     LockRank::Leaf,
@@ -191,6 +193,7 @@ impl Surface {
                 input_route: arc_swap::ArcSwapOption::empty(),
                 #[cfg(any(unix, windows))]
                 input_port: Default::default(),
+                paste_pacer: Mutex::default(),
                 runtime: RankedMutex::new(
                     LockRank::Runtime,
                     "pty.runtime",
@@ -220,6 +223,8 @@ impl Surface {
                 dead: AtomicBool::new(false),
                 owner_detaching: AtomicBool::new(false),
                 recover_requested: AtomicBool::new(false),
+                #[cfg(unix)]
+                host_fence_wait: Default::default(),
                 host_connection_state: AtomicU8::new(TerminalHostConnectionState::Connected as u8),
                 host_fallback: std::sync::OnceLock::new(),
                 dirty: AtomicBool::new(false),
@@ -341,6 +346,32 @@ impl Surface {
         )
     }
 
+    /// [`Self::spawn_hosted_adopted_for_test`] for a terminal with no tab
+    /// (`adopt_hosted_with_terminal_public_id`).
+    #[cfg(all(test, unix))]
+    pub(crate) fn spawn_hosted_adopted_without_tab_for_test(
+        id: SurfaceId,
+        mux: Weak<Mux>,
+        attachment: crate::terminal_host_runtime::HostAttachment,
+        terminal_public_id: TerminalPublicId,
+    ) -> anyhow::Result<Arc<Surface>> {
+        Self::spawn_hosted(
+            id,
+            SurfaceOptions::default(),
+            mux,
+            HostedSurfaceLaunch {
+                adopted: true,
+                attachment,
+                kitty_reservation: None,
+                terminate_on_error: false,
+                defer_launch_activation: false,
+                lifetime: PtyLifetime::SessionOwned,
+                terminal_public_id: Some(terminal_public_id),
+                resource_identity: None,
+            },
+        )
+    }
+
     /// Finish `command` with `exit_code` on this terminal's tracker, as the
     /// shell's OSC 133 marks do.
     #[cfg(test)]
@@ -360,6 +391,14 @@ impl Surface {
         tracker.apply(start, 1_000, &mut Line(command));
         let end = crate::shell_history::ShellMark::CommandEnd { exit_code: Some(exit_code) };
         tracker.apply(end, 3_000, &mut Line(""));
+    }
+
+    /// Applies the shell mark `mark` at `at_ms` to this terminal's activity (busy, prompt), as an
+    /// OSC 133 mark in its output does.
+    #[cfg(test)]
+    pub(crate) fn shell_mark_for_test(&self, mark: crate::shell_history::ShellMark, at_ms: u64) {
+        let pty = self.as_pty().expect("a PTY surface");
+        pty.terminal_metadata.lock().unwrap().activity.observe(mark, at_ms);
     }
 
     /// Start `command` on this terminal's tracker (OSC 133 C) without
@@ -422,5 +461,29 @@ impl Surface {
             .lock()
             .unwrap()
             .apply(ghostty_vt::ProgramStatusEvent::Report(report), at_ms);
+    }
+    /// The OSC 7501 `alerts` as the output reader and the terminal publisher
+    /// handle them: this terminal's rate limit, then the mux's post.
+    #[cfg(test)]
+    pub(crate) fn post_program_status_alerts_for_test(
+        &self,
+        alerts: Vec<crate::program_status::ProgramStatusAlert>,
+    ) {
+        let pty = self.as_pty().expect("a PTY surface");
+        let mux = pty.mux.upgrade().expect("a live mux");
+        let notifications = pty
+            .terminal_metadata
+            .lock()
+            .unwrap()
+            .admit_program_status_alerts(alerts, Instant::now());
+        mux.post_terminal_notifications(self.id, notifications);
+    }
+
+    /// Clears this terminal's notification rate limit, as a second without a
+    /// notification would.
+    #[cfg(test)]
+    pub(crate) fn forget_notification_rate_limit_for_test(&self) {
+        let pty = self.as_pty().expect("a PTY surface");
+        pty.terminal_metadata.lock().unwrap().forget_rate_limit_for_test();
     }
 }

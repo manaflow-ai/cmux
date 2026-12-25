@@ -23,13 +23,13 @@ impl Hub {
     pub(super) fn rename_live_claude(&self, session: &Arc<Session>) {
         let claude = {
             let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            !meta.remote_origin && crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
+            !meta.remote_origin && crate::claude_stdio::steers_by_info(meta.agent_info.as_deref())
         };
         if !claude {
             return;
         }
         // Subscribed before the first ask: a turn that ends after a refusal is never missed.
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         let session = session.clone();
         tokio::spawn(async move {
             for _ in 0..MAX_ASKS {
@@ -40,12 +40,12 @@ impl Hub {
                 if !child.is_alive().await {
                     return;
                 }
-                let name = session.meta().name;
+                let name = session.read_meta(|m| m.name.clone());
                 let params = json!({"sessionId": session.id, "name": name});
                 match child.request_within(crate::claude_stdio::RENAME, params, ANSWER_WITHIN).await
                 {
                     // Renamed again meanwhile: that name too.
-                    Some(Ok(_)) if session.meta().name == name => return,
+                    Some(Ok(_)) if session.read_meta(|m| m.name.clone()) == name => return,
                     Some(Ok(_)) => continue,
                     // The last `/rename` is unanswered, or given up on after a while: soon again.
                     Some(Err(e)) if e.message == crate::claude_stdio::RENAME_IN_FLIGHT => {

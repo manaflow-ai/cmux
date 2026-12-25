@@ -19,17 +19,22 @@ public nonisolated struct Signposter: Sendable {
     private let signposter: OSSignposter
     /// The MetricKit mirror this signposter repeats intervals to (the app's: ``SignpostMetricKitMirror/shared``).
     private let mirror: SignpostMetricKitMirror
+    /// The in-process sums a `perf.record` window reads (the app's: ``SignpostTally/shared``).
+    private let tally: SignpostTally
 
     /// A signposter for `category` under ``SignpostCategory/subsystem``.
     public init(category: SignpostCategory) {
-        self.init(category: category, mirror: .shared)
+        self.init(category: category, mirror: .shared, tally: .shared)
     }
 
-    /// - Parameter mirror: The MetricKit mirror (tests pass their own, so they never switch the
-    ///   process-wide one that other suites running in parallel read).
-    init(category: SignpostCategory, mirror: SignpostMetricKitMirror) {
+    /// - Parameters:
+    ///   - mirror: The MetricKit mirror (tests pass their own, so they never switch the
+    ///     process-wide one that other suites running in parallel read).
+    ///   - tally: The in-process sums ``SignpostTally`` (tests pass their own, likewise).
+    init(category: SignpostCategory, mirror: SignpostMetricKitMirror, tally: SignpostTally = .shared) {
         self.category = category
         self.mirror = mirror
+        self.tally = tally
         signposter = OSSignposter(subsystem: SignpostCategory.subsystem, category: category.rawValue)
     }
 
@@ -67,7 +72,7 @@ public nonisolated struct Signposter: Sendable {
         assert(name.category == category, "\(name) is not in category \(category)")
         let id = signposter.makeSignpostID()
         return SignpostInterval(state: signposter.beginInterval(name.staticName, id: id, "\(message, privacy: .public)"),
-                                metricKitID: mirror.begin(name))
+                                metricKitID: mirror.begin(name), tallyStart: tally.begin())
     }
 
     /// Begins an interval named `name` with an action's fields, formatted by the log system only
@@ -84,7 +89,7 @@ public nonisolated struct Signposter: Sendable {
             name.staticName, id: id,
             "id=\(message.id, privacy: .public) origin=\(message.origin, privacy: .public) input_age_ms=\(message.inputAgeMilliseconds, format: .fixed(precision: 2), privacy: .public)"
         )
-        return SignpostInterval(state: state, metricKitID: mirror.begin(name))
+        return SignpostInterval(state: state, metricKitID: mirror.begin(name), tallyStart: tally.begin())
     }
 
     /// Begins a ``SignpostName/scrollToFrame`` interval with a scroll event's fields, formatted by the log system
@@ -103,7 +108,7 @@ public nonisolated struct Signposter: Sendable {
             name.staticName, id: id,
             "phase=\(scrollPhase.rawValue, privacy: .public) age_ms=\(ageMilliseconds, format: .fixed(precision: 2), privacy: .public)"
         )
-        return SignpostInterval(state: state, metricKitID: mirror.begin(name))
+        return SignpostInterval(state: state, metricKitID: mirror.begin(name), tallyStart: tally.begin())
     }
 
     /// Begins an interval named `name` for one scheduled main-thread task (``SignpostName/stallMainTask``),
@@ -120,19 +125,42 @@ public nonisolated struct Signposter: Sendable {
         let id = signposter.makeSignpostID()
         let state = signposter.beginInterval(name.staticName, id: id,
                                              "class=\(taskClass, privacy: .public) owner=\(owner, privacy: .public)")
-        return SignpostInterval(state: state, metricKitID: mirror.begin(name))
+        let tallyStart = tally.begin()
+        return SignpostInterval(state: state, metricKitID: mirror.begin(name), tallyStart: tallyStart,
+                                tallyDetail: tallyStart == 0 ? nil : "owner=\(owner)")
+    }
+
+    /// Begins a ``SignpostName/motionResizeStep`` interval with the step's fields, formatted by the log system only
+    /// when something reads them (`kind=<kind> step=<n> gesture=<n>`): one per resize step, so no `String` is built.
+    ///
+    /// - Parameters:
+    ///   - name: A catalog name of this signposter's category.
+    ///   - kind: What the step resizes.
+    ///   - step: The step's number (the flight recorder's `step`).
+    ///   - gesture: Its gesture's number (`g`).
+    /// - Returns: The state to pass to ``end(_:_:)``.
+    public func begin(_ name: SignpostName, resizeStep kind: PerfStepKind, step: UInt64, gesture: UInt32) -> SignpostInterval {
+        assert(name.category == category, "\(name) is not in category \(category)")
+        let id = signposter.makeSignpostID()
+        let state = signposter.beginInterval(
+            name.staticName, id: id,
+            "kind=\(kind.label, privacy: .public) step=\(step, privacy: .public) gesture=\(gesture, privacy: .public)"
+        )
+        return SignpostInterval(state: state, metricKitID: mirror.begin(name), tallyStart: tally.begin())
     }
 
     /// Ends an interval begun with ``begin(_:_:)`` under the same name.
     public func end(_ name: SignpostName, _ interval: SignpostInterval) {
         signposter.endInterval(name.staticName, interval.state)
         if let id = interval.metricKitID { mirror.end(name, id: id) }
+        tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
     }
 
     /// Ends an interval with a public end message (`rows=<n>`).
     public func end(_ name: SignpostName, _ interval: SignpostInterval, message: String) {
         signposter.endInterval(name.staticName, interval.state, "\(message, privacy: .public)")
         if let id = interval.metricKitID { mirror.end(name, id: id) }
+        tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
     }
 
     /// Ends an interval that ``CommitBoundary`` closed: a ``CommitBoundary/Outcome/missed`` end
@@ -144,6 +172,7 @@ public nonisolated struct Signposter: Sendable {
         case .committed:
             signposter.endInterval(name.staticName, interval.state)
             if let id = interval.metricKitID { mirror.end(name, id: id) }
+            tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
         case .missed:
             signposter.endInterval(name.staticName, interval.state, "commit=missed")
         }
@@ -164,6 +193,7 @@ public nonisolated struct Signposter: Sendable {
         case .committed:
             signposter.endInterval(name.staticName, interval.state, "target=\(scrollTarget.rawValue, privacy: .public)")
             if let id = interval.metricKitID { mirror.end(name, id: id) }
+            tally.end(name, startNanos: interval.tallyStart, detail: interval.tallyDetail)
         case .missed:
             signposter.endInterval(name.staticName, interval.state, "commit=missed target=\(scrollTarget.rawValue, privacy: .public)")
         }

@@ -155,9 +155,9 @@ it("resumes an unkeyed fork's retained allocation after the source is deleted", 
 
 it("discovers a service fork's retained snapshot before VM admission and resumes it after source deletion", async () => {
   const limits = await Effect.runPromise(Effect.provide(TenantLimits, memoryLimitsLayer())); let fail = true;
-  await h.dispose(); h = await makeHarness({ maxVms: 2, limits: Layer.succeed(TenantLimits, { ...limits, advance: (tenant, key, progress) => {
+  await h.dispose(); h = await makeHarness({ maxVms: 2, limits: Layer.succeed(TenantLimits, { ...limits, advance: (tenant, key, progress, holder) => {
     if (fail && progress.phase === "creating") { fail = false; return Effect.fail(new LimitsUnavailable({ cause: "intent write failed" })); }
-    return limits.advance(tenant, key, progress);
+    return limits.advance(tenant, key, progress, holder);
   } }) });
   token = await h.addKey("team_alpha", ["vm:write"]);
   const source = h.addVm("team_alpha", "running", { role: "cloud" });
@@ -168,7 +168,7 @@ it("discovers a service fork's retained snapshot before VM admission and resumes
   expect(allocations()).toHaveLength(0);
   const page = await h.request("/v1/vm-creations", serviceHeaders); expect(page.status).toBe(200);
   expect(await page.json()).toMatchObject({ items: [{ creationKey: key, state: "pending", id: expect.stringMatching(/^vm_/) }] });
-  expect((await h.request(`/v1/vms/${source.vmId}`, headers(), { method: "DELETE" })).status).toBe(204);
+  expect((await h.request(`/v1/vms/${source.vmId}`, serviceHeaders, { method: "DELETE" })).status).toBe(204);
   const retry = await h.request(`/v1/vms/${source.vmId}/fork`, { ...serviceHeaders, "idempotency-key": key }, { method: "POST", body });
   expect(retry.status).toBe(201); expect(await retry.json()).toMatchObject({ creationKey: key });
   expect(h.upstream.callsTo("POST", /\/snapshot$/)).toHaveLength(1);

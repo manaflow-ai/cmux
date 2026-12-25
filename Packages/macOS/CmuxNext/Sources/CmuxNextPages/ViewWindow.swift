@@ -58,9 +58,11 @@ import WebKit
         glass.blendingMode = .behindWindow
         glass.state = .followsWindowActiveState
         glass.autoresizingMask = [.width, .height]
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
         // webview-allow: a Debug window over the gallery dev server's mock app on loopback, with no bridge to the app; not a cmux page
-        let webView = WKWebView(frame: glass.bounds, configuration: WKWebViewConfiguration())
-        PageWebView.clearBackground(of: webView)
+        let webView = WKWebView(frame: glass.bounds, configuration: configuration)
+        webView.clearPageBackground()
         webView.autoresizingMask = [.width, .height]
         glass.addSubview(webView)
         window.contentView = glass

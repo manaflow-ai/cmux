@@ -5,9 +5,9 @@
 //! answers it, and after the retries the person gets a failure note. The
 //! ledger survives a host restart.
 
-mod common;
+use crate::common;
 
-use common::{Harness, Script, default_script, update};
+use common::{Harness, Script};
 use optchat_chief::brain::{MAX_REPLY_TRIES, NO_REPLY_TAG};
 use serde_json::json;
 
@@ -17,7 +17,7 @@ fn says(texts: Vec<&'static str>) -> Script {
         let text = texts.get(turn).or(texts.last()).copied().unwrap_or("");
         let mut events = vec![json!({"dir": "mux", "kind": "turn_started", "msg": {}})];
         if !text.is_empty() {
-            events.push(update(
+            events.push(common::update(
                 "agent_message_chunk",
                 json!({"content": {"type": "text", "text": text}}),
             ));
@@ -173,7 +173,7 @@ fn the_ledger_survives_a_host_restart() {
 
 #[test]
 fn an_answered_message_needs_no_retry() {
-    let mut h = Harness::new(default_script());
+    let mut h = Harness::new(common::default_script());
     h.connect();
     h.say("user_local", "hi");
     h.settle_posts();
@@ -216,4 +216,102 @@ fn a_host_notice_is_no_reply() {
         1,
         "still waiting for a reply"
     );
+}
+
+#[test]
+fn upgrade_rechecks_old_pending_reports_before_nudging_the_user() {
+    for key in [
+        "agent~Basil~result~~cli123",
+        "cli-1234567890abcdef1234567890abcdef",
+        "cli-aaaabbbbccccddddeeeeffff11112222",
+    ] {
+        let body = if key.starts_with("cli-123") {
+            "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)"
+        } else {
+            "Update the build"
+        };
+        let mut h = Harness::new(says(vec!["NO_REPLY"]));
+        h.connect();
+        let m = h.say("user_local", body);
+        h.settle_posts();
+        let Harness {
+            dir,
+            owner,
+            chat,
+            brain,
+            ..
+        } = h;
+        drop(brain);
+        // The outgoing row was posted by the old CLI. Reproduce the
+        // pre-upgrade ledger, which had no sender marker.
+        owner
+            .lock()
+            .unwrap()
+            .messages
+            .iter_mut()
+            .find(|v| v.id == m.id)
+            .unwrap()
+            .client_msg_id = key.into();
+        let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .attach(chat.clone());
+        let mut state = file.load();
+        assert_eq!(state.awaiting.len(), 1);
+        let mut old = serde_json::to_value(&state.awaiting[0]).unwrap();
+        old.as_object_mut().unwrap().remove("sender_checked");
+        state.awaiting[0] = serde_json::from_value(old).unwrap();
+        file.save(&state).unwrap();
+        drop(file);
+        chat.shutdown();
+        drop(chat);
+        let mut h = Harness::in_dir(dir, says(vec!["user reply"]), owner);
+        h.connect();
+        h.settle_posts();
+        fire(&mut h);
+        assert_eq!(
+            prompts(&h).len(),
+            usize::from(key.starts_with("cli-aaaa")),
+            "{key}"
+        );
+        assert!(h.brain.awaiting_replies().is_empty());
+    }
+}
+
+#[test]
+fn a_retry_followed_by_a_live_correction_answers_both_exact_ids() {
+    let mut h = Harness::new(says(vec!["NO_REPLY", "I finished both requests."]));
+    h.agents.inner.lock().unwrap().steering = true;
+    h.connect();
+    let first = h.say("user_local", "Check the build.");
+    h.settle_posts();
+    h.agents.hold(true);
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.step_to_prompts(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .and_then(|t| t.session_id.as_ref())
+        .is_none()
+    {
+        assert!(std::time::Instant::now() < deadline, "retry did not start");
+        h.poll_step();
+    }
+    let second = h.say("user_local", "Check the tests too.");
+    h.agents.wait_steers(1);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    fire(&mut h);
+    assert_eq!(prompts(&h).len(), 2);
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert_eq!(posted(&h), ["I finished both requests."]);
+    let owner = h.owner.lock().unwrap();
+    let ids = [first.id, second.id];
+    let combined = owner.ops.iter().any(|(_, op)| {
+        matches!(op, cmux_conversation::Op::MessageSend { answers, parts, .. }
+            if answers == &ids && matches!(parts.first(), Some(cmux_conversation::Part::Text { .. })))
+    });
+    assert!(combined, "{:?}", owner.ops);
 }

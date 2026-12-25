@@ -52,6 +52,10 @@ test("a live refusal of a prompt this pane did not send says why; one in the his
   const daemon = socket as unknown as Daemon;
   // Refused before the pane opened the chat: history.
   daemon.record(mockHost.sessionId!, refused("p-old"));
+  daemon.record(mockHost.sessionId!, {
+    mux: "prompt_refused",
+    msg: { promptId: "old-correction", steerTurnId: "old-parent", errorCode: "correction_incomplete", error: REASON },
+  });
   let rows: { kind: string; text?: string }[] = [];
   // Each snapshot wakes the waits below: they wait for the pane, not for a time.
   const snapshots: Array<() => void> = [];
@@ -73,9 +77,24 @@ test("a live refusal of a prompt this pane did not send says why; one in the his
     await until(() => rows.length > 0);
     expect(said).not.toBe("queue.promptRefused");
     expect(notes()).not.toContain(said);
+    // An incomplete correction can be refused while the chat is closed.
+    // Its durable notice must be visible even on a cold open.
+    const localized = translate("queue.correctionIncomplete");
+    expect(notes().filter((text) => text === localized)).toHaveLength(1);
     // Refused while the pane shows the chat: live.
     daemon.emit(mockHost.sessionId!, refused("p-new"));
     await until(() => notes().includes(said));
+    expect(notes().filter((text) => text === said)).toHaveLength(1);
+    // A refused correction belongs to the individual prompt. Never
+    // show the daemon's English transport string as localized UI.
+    const correction = refused("correction");
+    daemon.emit(mockHost.sessionId!, {
+      mux: correction.mux,
+      msg: { promptId: "correction", steerTurnId: "parent", errorCode: "correction_incomplete", error: REASON },
+    });
+    await until(() => notes().length >= 3);
+    expect(localized).not.toBe("queue.correctionIncomplete");
+    expect(notes().filter((text) => text === localized)).toHaveLength(2);
     expect(notes().filter((text) => text === said)).toHaveLength(1);
   } finally {
     client.close?.();

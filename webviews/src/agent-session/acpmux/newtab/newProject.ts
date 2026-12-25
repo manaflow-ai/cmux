@@ -17,27 +17,36 @@ const FILLER = new Set(["web", "app", "application", "website", "site", "simple"
 
 /// A folder name acpmux takes (letters, digits, `.`, `_`, `-`; no leading `.` or `-`), from what the
 /// person typed as the name: lower case, other runs of characters as one `-`.
+const COMBINING_RE = /[\u0300-\u036f]/g;
+const SLUG_BAD_RE = /[^a-z0-9._]+/g;
+const TYPING_BAD_RE = /[^a-z0-9._-]+/g;
+const LEAD_DASH_DOT_RE = /^[-.]+/;
+const TRAIL_DASH_DOT_RE = /[-.]+$/;
+const FIRST_SENTENCE_RE = /\n|[.!?](?:\s|$)/;
+const WS_SPLIT_RE = /\s+/;
+const WORD_CLEAN_RE = /[^\p{L}\p{N}.-]/gu;
+const EDGE_DOTS_RE = /^\.+|\.+$/g;
+
+function foldDiacritics(text: string): string {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) >= 128) return text.normalize("NFKD").replace(COMBINING_RE, "");
+  }
+  return text;
+}
+
 export function projectSlug(text: string, max = 64): string {
-  return text
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
+  return foldDiacritics(text)
     .toLowerCase()
-    .replace(/[^a-z0-9._]+/g, "-")
-    .replace(/^[-.]+/, "")
+    .replace(SLUG_BAD_RE, "-")
+    .replace(LEAD_DASH_DOT_RE, "")
     .slice(0, max)
-    .replace(/[-.]+$/, "");
+    .replace(TRAIL_DASH_DOT_RE, "");
 }
 
 /// The name field as it is typed: the characters a folder name takes, others as `-`, lower case;
 /// the ends are trimmed only at the send (projectSlug), so a `-` can be typed between words.
 export function projectNameTyping(text: string): string {
-  return text
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[-.]+/, "")
-    .slice(0, 64);
+  return foldDiacritics(text).toLowerCase().replace(TYPING_BAD_RE, "-").replace(LEAD_DASH_DOT_RE, "").slice(0, 64);
 }
 
 /// The project's name from its prompt: "a habit tracker web app" is `habit-tracker`. Up to four
@@ -45,23 +54,24 @@ export function projectNameTyping(text: string): string {
 /// the prompt names nothing.
 export function projectNameFrom(prompt: string): string {
   // The first sentence: a dot ends one only before a space or the end ("Next.js" stays whole).
-  const first = prompt.split(/\n|[.!?](?:\s|$)/, 1)[0] ?? "";
-  const words = first.replace(LEAD, "").split(/\s+/).filter(Boolean);
+  const cut = FIRST_SENTENCE_RE.exec(prompt);
+  const first = cut ? prompt.slice(0, cut.index) : prompt;
+  const words = first.replace(LEAD, "").split(WS_SPLIT_RE);
   const kept: string[] = [];
-  for (const word of words) {
-    const plain = word
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}.-]/gu, "")
-      .replace(/^\.+|\.+$/g, "");
+  const named: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (!word) continue;
+    const plain = word.toLowerCase().replace(WORD_CLEAN_RE, "").replace(EDGE_DOTS_RE, "");
     if (!plain || SKIP.has(plain)) continue;
     if (STOP.has(plain)) {
       if (kept.length > 0) break;
       continue;
     }
     kept.push(plain);
+    if (!FILLER.has(plain)) named.push(plain);
     if (kept.length === 4) break;
   }
-  const named = kept.filter((word) => !FILLER.has(word));
   return projectSlug((named.length > 0 ? named : kept).join(" "), NAME_MAX) || "project";
 }
 

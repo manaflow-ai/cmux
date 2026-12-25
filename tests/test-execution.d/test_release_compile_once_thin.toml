@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_release_compile_once_thin.py"
+lane = "linux-guard"

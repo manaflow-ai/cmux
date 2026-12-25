@@ -1,6 +1,6 @@
 {
   "name": "right-handed",
-  "description": "The whole window mirrored: the sidebar on the right with the window buttons over the tab bar, the chat's prompt rail and Session Info chip on the right, spaces on top, a docked Chief on the left, and a compact hover card of your own.",
+  "description": "Everything mirrored to the right.",
   "settings": {
     "sidebar.side": "right",
     "sidebar.spacesPosition": "top",
@@ -9,6 +9,6 @@
     "agentPane.display.environment.placement": "right",
     "agentPane.display.sessionInfo.placement": "push",
     "home.chiefDock.edge": "left",
-    "appearance.chromeStyle": "floating"
+    "appearance.chromeStyle": "shell"
   }
 }

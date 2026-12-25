@@ -59,13 +59,9 @@ export function ThemeFiles({
     }
     setError(refusals[code] ? t(refusals[code]) : userMessage(reply.error, SETTINGS_SENTENCES));
   };
-  const run = async (work: () => Promise<void>) => {
+  const run = (work: () => Promise<void>) => {
     setBusy(true);
-    try {
-      await work();
-    } finally {
-      setBusy(false);
-    }
+    return work().finally(() => setBusy(false));
   };
   const save =
     (name: string): Retry =>

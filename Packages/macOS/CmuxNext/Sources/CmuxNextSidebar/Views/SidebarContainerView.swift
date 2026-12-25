@@ -74,7 +74,7 @@ public final class SidebarContainerView: NSView {
     /// ``floatCornerRadius``'s storage (`SidebarContainerView+Float`).
     var floatCornerRadiusValue: CGFloat = 0
     /// Casts the floating card's shadow, under the panel in the clip.
-    let floatShadowLayer = CALayer()
+    let floatShadowLayer = CALayer(); var floatShadowCache = ShadowPathCache()
     /// The float card's surface: the overlays' shared glass (solid only under Reduce Transparency).
     let floatGlass = Glass.makeOverlayPanel(interactive: false)
     /// The clip's layer: the float unclips it so the card's shadow shows.
@@ -172,7 +172,7 @@ public final class SidebarContainerView: NSView {
     public init(model: SidebarModel) {
         self.model = model
         sidebarView = SidebarView(model: model)
-        handle = SidebarResizeHandle()
+        handle = SidebarResizeHandle(isLocked: { [weak model] in model?.isOnboardingLocked == true })
         targetWidth = model.displayWidth + (model.isFloating ? Self.floatInset : 0)
         targetCollapseMotion = SidebarTunables.collapseMotion.value
         widthCompletedGeneration = nil
@@ -207,7 +207,6 @@ public final class SidebarContainerView: NSView {
         syncHandleVisibility()
         handle.restingLineWidth = Metrics.sidebarBorderWidth
         handle.onDrag = { [weak self] phase in self?.handleDrag(phase) }
-        handle.yieldsPress = { [weak self] point in self?.scrollerTakesPress(at: point) ?? false }
         mountRail()
         observe()
     }
@@ -283,6 +282,14 @@ public final class SidebarContainerView: NSView {
         model.presentation = presentation
         animationGeneration += 1
         snap()
+    }
+
+    /// ``restore(width:presentation:)``, unless the sidebar already shows them (a launch window
+    /// opened at the record's or the layout cache's sidebar): nothing snaps or redraws.
+    public func restoreIfChanged(width: CGFloat?, presentation: SidebarPresentation) {
+        guard let width, abs(model.width - width) < 0.5, model.presentation == presentation else {
+            return restore(width: width, presentation: presentation)
+        }
     }
 
     /// Starts inline rename of a workspace, showing the sidebar first when
@@ -401,11 +408,15 @@ public final class SidebarContainerView: NSView {
         setClipReach(paneReach, collapsed: isPanelCollapsed, animated: false)
         SidebarHiddenState.apply(isPanelCollapsed, to: panel)
         panel.alphaValue = 1
+        // A restore can change the float look, and with it the reach: remount so the band follows the
+        // surface edge in this turn, not the observation's next one (as `apply()` does).
+        if paneReach != mountedPaneReach || resizeBand != mountedBand { mountHandle() }
         syncHandleVisibility()
         syncRail()
-        // A layout callback can start a newer width animation; that one owns the motion flag.
+        // A layout callback can start a newer width animation; that one owns the motion flag. Off screen (a window
+        // being built at launch) nothing reads the frames before its first display lays it out once (startup-tti).
         let generation = animationGeneration
-        superview?.layoutSubtreeIfNeeded()
+        if window?.isVisible == true { superview?.layoutSubtreeIfNeeded() } else { superview?.needsLayout = true }
         guard generation == animationGeneration else { return }
         isWidthAnimating = false
     }
@@ -443,12 +454,11 @@ public final class SidebarContainerView: NSView {
         guard targetWidth != target || targetCollapseMotion != collapseMotion else { return }
         targetWidth = target
         targetCollapseMotion = collapseMotion
+        let wasHidden = panel.isHidden
         if !hidden { SidebarHiddenState.apply(false, to: panel) }
-        // The slide-and-fade prototype starts an expansion transparent and
-        // lets the same timed transition reveal it. Slide keeps the current
-        // opaque panel behavior, including when a user switches variants
-        // while the sidebar is already visible.
-        if !hidden { panel.alphaValue = collapseMotion.fadesPanel ? 0 : 1 }
+        // Start transparent only when expanding from hidden; interrupting a collapse or resizing
+        // while visible keeps the panel's current alpha. Slide keeps the opaque panel behavior.
+        if !hidden, !collapseMotion.fadesPanel || wasHidden { panel.alphaValue = collapseMotion.fadesPanel ? 0 : 1 }
         animationGeneration += 1
         let generation = animationGeneration
         // With no animation at all (Reduce Motion, the gate off) the width lands

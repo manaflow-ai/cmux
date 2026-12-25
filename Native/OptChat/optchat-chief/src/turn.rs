@@ -9,11 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use cmux_chief::acp::AcpmuxEvent;
+use optchat_core::Kind;
 use optchat_host::{NewMessage, OptChat};
 use serde_json::Value;
 
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
-use crate::fold::{Entry, TurnFold, Usage, answer_usage, is_cancelled, stop_error};
+use crate::fold::{Entry, TurnFold, Usage, answer_usage, is_cancelled};
 use crate::harness_gate::Admitted;
 use crate::trace::Trace;
 
@@ -35,9 +37,36 @@ pub struct Interrupt {
     /// The owner stopped the turn: cancel at once, even while a tool call
     /// waits (`request_hard`), never only at the next tool boundary.
     hard: AtomicBool,
+    /// The stop leaves the session at a point the next turn can go on
+    /// from: the Chief ended its own turn (`stop`, `sleep`), or a person's
+    /// newer message cut it. Such a cancelled turn's session is kept
+    /// (`TurnStart::keep`), so the next turn reads its cache and its work so
+    /// far instead of starting a new Claude Code with the whole view uncached.
+    keeps_session: AtomicBool,
+    /// A stop that ends the session (the owner's Stop, a denial, an engine
+    /// change) came too: it wins over `keeps_session`, whatever the order.
+    ends_session: AtomicBool,
+    /// The brain moved the turn's running work to the background
+    /// (`steer.rs`): the session outlives the turn until that work reports
+    /// (`brain/background.rs`), so the runner hands it back, kept or not.
+    moved_work: AtomicBool,
+    /// A move to the background the brain asked and acpmux has not answered
+    /// yet (`steer.rs`). The runner waits for the answer before it decides
+    /// the session: decided at once, a move answered after the turn ended
+    /// was missed and the session ended, killing the moved work.
+    move_pending: (Mutex<bool>, std::sync::Condvar),
     /// The turn carries another person's text: the native engine refuses
     /// its local effects (README "Remote-origin messages").
     gate: AtomicBool,
+    /// A person's message joined the running wake run: its cost limit no
+    /// longer applies (`Budget`).
+    budget_lifted: AtomicBool,
+    /// A tool call of the running turn has started and has no result yet
+    /// (the runner's fold, after each fetch). A person's steer that Claude
+    /// Code has not read by the deadline waits while this holds: Claude Code
+    /// reads it when the call ends, and cutting the turn would kill the call
+    /// (issue 74440: a `gh issue create` cut mid-run filed a duplicate).
+    tool_running: AtomicBool,
     /// The running acpmux turn's signals, woken on a request.
     wake: Mutex<Option<Sender<TurnSignal>>>,
     /// Wakes [`Interrupt::wait`] on a request.
@@ -49,7 +78,21 @@ impl Interrupt {
         Interrupt::default()
     }
 
+    /// The running turn's cost limit no longer applies.
+    pub fn lift_budget(&self) {
+        self.budget_lifted.store(true, Ordering::SeqCst);
+    }
+
+    pub fn budget_lifted(&self) -> bool {
+        self.budget_lifted.load(Ordering::SeqCst)
+    }
+
     pub fn request(&self) {
+        self.ends_session.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+
+    fn signal(&self) {
         self.wanted.store(true, Ordering::SeqCst);
         {
             let _held = self
@@ -75,6 +118,88 @@ impl Interrupt {
     pub fn request_hard(&self) {
         self.hard.store(true, Ordering::SeqCst);
         self.request();
+    }
+
+    /// `request` from the Chief's own `stop` or `sleep`: a clean end, so
+    /// the session may serve the next turn (`Settings::keep_turn_session`).
+    pub fn request_own(&self) {
+        self.keeps_session.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+
+    /// `request_hard`, and the session may serve the next turn: a person's
+    /// newer message that cannot reach the turn. The next turn prompts the
+    /// same session with that message, as a person who interrupts an agent
+    /// and writes again does.
+    pub fn request_hard_resumable(&self) {
+        self.keeps_session.store(true, Ordering::SeqCst);
+        self.hard.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+
+    /// `request`, but the session may serve the next turn, and a running
+    /// tool call finishes first: a person's newer message that cannot reach
+    /// the turn. The runner cancels once no tool call runs (as for the
+    /// owner's `chief.stop`), so the message never kills in-flight work.
+    pub fn request_resumable(&self) {
+        self.keeps_session.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+
+    /// The runner's fold says whether a tool call runs now.
+    pub fn set_tool_running(&self, running: bool) {
+        self.tool_running.store(running, Ordering::SeqCst);
+    }
+
+    /// Whether the running turn has a tool call without a result.
+    pub fn tool_running(&self) -> bool {
+        self.tool_running.load(Ordering::SeqCst)
+    }
+
+    /// The turn's running work moved to the background (`steer.rs`).
+    pub fn set_moved_work(&self) {
+        self.moved_work.store(true, Ordering::SeqCst);
+    }
+
+    pub fn moved_work(&self) -> bool {
+        self.moved_work.load(Ordering::SeqCst)
+    }
+
+    /// The brain asks acpmux to move the turn's work to the background;
+    /// [`Interrupt::answer_move`] follows, whatever the answer.
+    pub fn ask_move(&self) {
+        *self.move_pending.0.lock().unwrap() = true;
+    }
+
+    /// acpmux answered the move: `moved` holds before anyone waiting in
+    /// [`Interrupt::settled_moved_work`] wakes.
+    pub fn answer_move(&self, moved: bool) {
+        if moved {
+            self.set_moved_work();
+        }
+        *self.move_pending.0.lock().unwrap() = false;
+        self.move_pending.1.notify_all();
+    }
+
+    /// Whether the turn's work moved, once an asked move has its answer
+    /// (bounded by `within`; past it, what is known now).
+    pub fn settled_moved_work(&self, within: Duration) -> bool {
+        let (lock, cvar) = &self.move_pending;
+        let pending = lock.lock().unwrap();
+        let _ = cvar
+            .wait_timeout_while(pending, within, |pending| *pending)
+            .unwrap();
+        self.moved_work()
+    }
+
+    /// A stop that ends the session came (the owner's Stop, a denial, an
+    /// engine change): the session is not kept, however the turn ended.
+    pub fn ends_session(&self) -> bool {
+        self.ends_session.load(Ordering::SeqCst)
+    }
+
+    pub fn keeps_session(&self) -> bool {
+        self.keeps_session.load(Ordering::SeqCst) && !self.ends_session.load(Ordering::SeqCst)
     }
 
     pub fn is_hard(&self) -> bool {
@@ -122,6 +247,8 @@ impl Interrupt {
     pub fn clear(&self) {
         self.wanted.store(false, Ordering::SeqCst);
         self.hard.store(false, Ordering::SeqCst);
+        self.keeps_session.store(false, Ordering::SeqCst);
+        self.ends_session.store(false, Ordering::SeqCst);
     }
 
     fn wake_with(&self, tx: Option<Sender<TurnSignal>>) {
@@ -132,8 +259,11 @@ impl Interrupt {
     }
 }
 
+mod receipt;
+use receipt::{acpmux_forced_end, carried};
+
 /// Everything a turn needs, decided by the brain.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct TurnStart {
     /// The reply's idempotency key: `turn:optchat:<first new message id>`.
     pub key: String,
@@ -162,10 +292,46 @@ pub struct TurnStart {
     pub keep: bool,
     /// A kept session this turn does not reuse: ended before it starts.
     pub retire: Option<String>,
+    /// A wake run's cost limit (check_in.rs): the turn is stopped when its
+    /// estimated cost reaches it. None: no limit.
+    pub budget: Option<Budget>,
     /// The permission mode an owner's Claude turn runs in
     /// (`engine::permission_mode`, cmux#37392; Manual runs under `ask`);
     /// None (a turn that carries another person's text): the session's own.
     pub permission_mode: Option<String>,
+    /// Shared endpoint health, so a refused primary start contributes to the
+    /// gateway-wide threshold rather than only this turn's retry loop.
+    pub gateway: Option<std::sync::Arc<crate::gateway::GatewayHealth>>,
+    /// A gateway outage may run this turn on the direct Messages API engine.
+    pub engine_override: Option<crate::brain::Engine>,
+}
+
+/// A turn's cost limit and the rates that price its tokens as they come.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Budget {
+    pub limit_usd: f64,
+    /// Dollars per weighted token, by model (`usage::rates`); `fallback`
+    /// for a model with no measured rate.
+    pub rates: std::collections::BTreeMap<String, f64>,
+    pub fallback: f64,
+}
+
+impl Budget {
+    /// The estimated cost of `requests` (each request's last usage).
+    pub fn spent(&self, requests: &[crate::fold::Request]) -> f64 {
+        requests
+            .iter()
+            .map(|r| {
+                let rate = r
+                    .model
+                    .as_deref()
+                    .and_then(|m| self.rates.get(m))
+                    .copied()
+                    .unwrap_or(self.fallback);
+                crate::usage::weighted_tokens(&r.usage) * rate
+            })
+            .sum()
+    }
 }
 
 /// A turn session kept after its turn (`Settings::keep_turn_session`): the
@@ -176,6 +342,33 @@ pub struct Kept {
     pub session: String,
     /// The last event seq the kept turn folded: the next turn folds after it.
     pub after: u64,
+    /// The session's context at the turn's end: its last request's prompt
+    /// and output tokens (None: not reported).
+    pub context: Option<u64>,
+    /// Claude Code's running cost of the session at the turn's end
+    /// (`total_cost_usd`, the process's total): the next turn in the session
+    /// counts only its rise (`own_cost`). In micro-dollars (`Kept` is `Eq`).
+    pub cost_total: Option<u64>,
+}
+
+/// A turn's own cost from its session's running total `total` and the total
+/// `base` the session had when the turn started (a kept session): the rise,
+/// or the whole total when it went down (a new process). Before 2026-11-20 a
+/// reused turn reported the session's running total as its own, so a kept
+/// session's turns counted every earlier turn again (bench burst5: $0.50 a
+/// probe before kept sessions, $1.83 after; the audit, ledger, analytics and
+/// engine bar read the same value).
+pub fn own_cost(total: Option<f64>, base: Option<u64>) -> Option<f64> {
+    let base = base.map(|b| b as f64 / 1e6);
+    match (total, base) {
+        (Some(t), Some(b)) if t + 1e-9 >= b => Some((t - b).max(0.0)),
+        (t, _) => t,
+    }
+}
+
+/// `usd` in micro-dollars, for [`Kept::cost_total`].
+fn micros(usd: f64) -> u64 {
+    (usd.max(0.0) * 1e6).round() as u64
 }
 
 /// A kept session and the blocks that prompt it again: this turn's new
@@ -240,6 +433,9 @@ pub struct Orphan {
     pub session: String,
     /// The last event seq already folded.
     pub after: u64,
+    /// A confirmed Stop takes precedence over adopting a busy session.
+    #[serde(default)]
+    pub owner_stopped: bool,
 }
 
 /// What a turn used, for the trace's `turn.end`.
@@ -262,6 +458,12 @@ pub struct TurnStats {
     /// The first request's time to its `message_start`
     /// (`fold::Request::headers_ms`): the model route's share of `ttft_ms`.
     pub headers_ms: Option<u64>,
+    /// The model that answered the turn's last request, as the harness
+    /// reported it (Claude Code's `message.model`): what actually ran, which
+    /// can differ from the engine asked for (a harness default the catalog
+    /// guesses, an account's own default, a plan's fallback). None when the
+    /// harness did not say.
+    pub served_model: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -284,6 +486,8 @@ pub struct TurnOutcome {
     /// The session this turn left running for the next turn (`TurnStart::keep`
     /// and a clean end); None: the session was ended.
     pub kept: Option<Kept>,
+    /// The host stopped the turn at its cost limit: the estimated dollars.
+    pub budget_stopped: Option<f64>,
     /// The turn failed before its prompt reached a harness (its session did
     /// not start, or its system prompt was not set): nothing ran, so running it again repeats nothing. Set only where that
     /// holds; any other failure keeps false and is never rerun for it.
@@ -367,6 +571,7 @@ pub fn is_transient_session_failure(error: &str) -> bool {
 fn new_session_with_retry(
     agents: &dyn AgentPort,
     spec: &SessionSpec,
+    gateway: Option<&crate::gateway::GatewayHealth>,
     interrupt: &Interrupt,
     deadline: Option<Instant>,
     keep_waiting: &mut dyn FnMut(Duration) -> bool,
@@ -387,6 +592,10 @@ fn new_session_with_retry(
         {
             return Err(error);
         }
+        let wait = gateway.map_or(wait, |gateway| {
+            gateway.record_refusal(&spec.name, &error);
+            gateway.retry_wait().max(wait)
+        });
         note(&error, wait);
         // A bounded wait that a stop request ends early (never a poll).
         if interrupt.wait(wait) {
@@ -541,6 +750,7 @@ pub fn run_with_drafts(
             let created = new_session_with_retry(
                 agents,
                 &spec,
+                start.gateway.as_deref(),
                 interrupt,
                 deadline,
                 &mut keep_waiting,
@@ -579,8 +789,22 @@ pub fn run_with_drafts(
             }
         }
     };
-    // A kept session's earlier turns are in the log already.
-    let after = reused.map_or(0, |r| r.kept.after);
+    if spec.harness.starts_with("claude")
+        && start
+            .gateway
+            .as_ref()
+            .is_some_and(|gateway| matches!(gateway.route(), crate::gateway::GatewayRoute::Primary))
+        && let Some(gateway) = &start.gateway
+    {
+        gateway.mark_healthy();
+    }
+    // A kept session's earlier turns are in the log already. What it did
+    // since, outside any turn (an agent's report acpmux prompted it with),
+    // is logged now and is never this turn's reply (issue 74440).
+    let after = match reused {
+        Some(r) => fold_between_turns(agents, chat, &session, r.kept.after, &start.key, log),
+        None => 0,
+    };
     let mut fold = TurnFold::after(after);
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
@@ -702,7 +926,7 @@ pub fn run_with_drafts(
     let (tx, rx) = channel();
     interrupt.wake_with(Some(tx.clone()));
     let blocks = reused.map_or_else(|| start.blocks.clone(), |r| r.blocks.clone());
-    let started = agents.start_prompt(&session, blocks, &start.prompt_id, tx);
+    let started = agents.start_turn_prompt(&session, blocks, &start.prompt_id, tx);
     // Before the old session's end, which overlaps the model's first byte.
     let start_ms = Some(began.elapsed().as_millis() as u64);
     retire.end();
@@ -727,12 +951,16 @@ pub fn run_with_drafts(
             ..TurnOutcome::default()
         };
     }
+    let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
     let fetch = |fold: &mut TurnFold| -> Result<(), String> {
         let before = fold.seq();
         let mut entries = Vec::new();
         for event in agents.events(&session, fold.seq())? {
             entries.extend(fold.apply(&event));
         }
+        // The brain reads it when a person's steer is past its deadline: a
+        // running call is never cut for a message (`brain/steer.rs`).
+        interrupt.set_tool_running(fold.tool_running());
         crate::trace::tools(trace, &scope, fold.take_tool_traces());
         if fold.seq() != before {
             // The entries and the position they reach, in one transaction.
@@ -740,6 +968,21 @@ pub fn run_with_drafts(
             optchat_host::fault("turn:after-fold");
             progress(&session, fold.seq());
             publish(fold);
+            // A wake run past its cost limit stops now (check_in.rs).
+            if let Some(budget) = &start.budget
+                && over_budget.get().is_none()
+                && !interrupt.budget_lifted()
+            {
+                let spent = budget.spent(fold.requests());
+                if spent >= budget.limit_usd {
+                    over_budget.set(Some(spent));
+                    log(&format!(
+                        "turn {}: about ${spent:.3} reached its ${:.2} limit; stopping it",
+                        start.key, budget.limit_usd
+                    ));
+                    interrupt.request_hard();
+                }
+            }
         }
         Ok(())
     };
@@ -754,6 +997,17 @@ pub fn run_with_drafts(
     // The prompt's answer was an error (even one after the fold ended on
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
+    let mut unconfirmed = false;
+    let mut handoff_until = None;
+    let mut carry_by = None;
+    // When the fold ended on `turn_end` with the prompt's answer still to
+    // come: the answer says whether Claude Code runs on into a carried turn
+    // (a message steered in after its last answer), which this turn folds.
+    let mut ended_at: Option<Instant> = None;
+    // acpmux ended the turn itself (Claude Code did not answer the cancel in
+    // time, or acpmux restarted it): the old turn may still run and its late
+    // events would fold into the next turn, so the session is never kept.
+    let mut forced_end = false;
     let mut last_event = Instant::now();
     loop {
         // A newer human message: stop the model at once, but let a running
@@ -787,19 +1041,26 @@ pub fn run_with_drafts(
         // running tool is not at work, and nobody may ever answer.
         let idle_at = start
             .idle_limit
-            .filter(|_| (!fold.tool_running() || fold.awaits_permission()) && last_cancel.is_none())
-            .map(|limit| last_event + limit);
+            .filter(|_| {
+                (!fold.tool_running() || fold.awaits_permission())
+                    && last_cancel.is_none()
+                    && fold.ended().is_none()
+            })
+            .map(|limit| (last_event + limit).max(handoff_until.unwrap_or(last_event)));
         if idle_at.is_some_and(|at| Instant::now() >= at) {
-            answered = true;
-            let _ = agents.cancel(&session);
-            let _ = fetch(&mut fold);
+            let cancelled = agents.cancel(&session);
+            let fetched = fetch(&mut fold);
+            // An idle retry gets a fresh prompt id. Never issue it after
+            // a handoff, or if cancellation or the final read was lost.
+            unconfirmed = handoff_until.is_some() || cancelled.is_err() || fetched.is_err();
             let limit = start.idle_limit.unwrap_or_default();
             log(&format!("turn {}: {}", start.key, idle_error(limit)));
             let seq = fold.seq();
             append_at(fold.finish(Some(idle_error(limit))), seq);
             break;
         }
-        let wake = [deadline, resend, stream_due, idle_at]
+        let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
+        let wake = [deadline, resend, stream_due, idle_at, answer_by, carry_by]
             .into_iter()
             .flatten()
             .min();
@@ -812,12 +1073,21 @@ pub fn run_with_drafts(
                 {
                     TurnSignal::Noted
                 }
+                // Do not fall back to a retryable turn_error when the
+                // authoritative answer never arrives.
+                Err(RecvTimeoutError::Timeout)
+                    if answer_by.is_some_and(|by| Instant::now() >= by)
+                        || carry_by.is_some_and(|by| Instant::now() >= by) =>
+                {
+                    TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
+                }
                 Err(RecvTimeoutError::Timeout) if deadline.is_none_or(|d| Instant::now() < d) => {
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    answered = true;
-                    let _ = fetch(&mut fold);
+                    let fetched = fetch(&mut fold);
+                    unconfirmed =
+                        fetched.is_err() || handoff_until.is_some() || fold.ended().is_some();
                     let limit = start.limit.unwrap_or_default();
                     let seq = fold.seq();
                     append_at(
@@ -872,36 +1142,84 @@ pub fn run_with_drafts(
             other => other,
         };
         match signal {
+            TurnSignal::Handoff => {
+                // A new daemon has a full handoff window for each real
+                // disconnect. Failed dial attempts cannot extend the wait.
+                handoff_until = Some(receipt::deadline());
+                // A carried Claude turn no longer has a prompt waiter.
+                // Bound recovery even if a tool or Stop disables idle.
+                if answered {
+                    carry_by = handoff_until;
+                }
+            }
             TurnSignal::Streamed => {}
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
                 last_fetch = Instant::now();
-                if let Err(e) = fetch(&mut fold) {
+                let fetched = fetch(&mut fold);
+                if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
-                if fold.ended().is_some() {
+                if fold.settled(answered) {
                     break;
+                }
+                if let Some(by) = carry_by {
+                    carry_by = receipt::carry_deadline(agents, &session, fetched.is_ok(), by);
+                }
+                if fold.ended().is_some() {
+                    ended_at.get_or_insert_with(Instant::now);
+                } else {
+                    ended_at = None;
                 }
             }
             TurnSignal::Done(answer) => {
                 answered = true;
                 answer_failed = answer.is_err();
+                forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
                 totals = answer.as_ref().ok().and_then(answer_usage);
                 cost = answer.as_ref().ok().and_then(answer_cost);
-                let stopped = answer
-                    .as_ref()
-                    .ok()
-                    .and_then(|v| v.get("stopReason"))
-                    .and_then(Value::as_str)
-                    .and_then(stop_error);
                 let fetched = fetch(&mut fold);
-                let error = answer.err().or_else(|| fetched.err()).or(stopped);
+                if answer.as_ref().is_ok_and(carried) {
+                    fold.expect_carry();
+                }
+                // A saved outcome may omit Claude's carried metadata. Its
+                // turn_result and the carried turn_started are durable too.
+                if answer.is_ok()
+                    && fetched.is_ok()
+                    && (fold.expects_carry() || fold.carries() > 0)
+                    && !fold.settled(true)
+                {
+                    // Bounded: a carried turn that never starts or ends.
+                    ended_at = fold.ended().map(|_| Instant::now());
+                    // The handoff can precede the receipt. An idle session
+                    // may have only a failed turn_result for its carry.
+                    if handoff_until.is_some() {
+                        carry_by =
+                            receipt::carry_deadline(agents, &session, true, receipt::deadline());
+                    }
+                    log(&format!(
+                        "turn {}: Claude Code runs on with a message steered in late; following it",
+                        start.key
+                    ));
+                    continue;
+                }
+                if let Err(e) = &fetched {
+                    log(&format!("turn {}: {e}", start.key));
+                }
+                let error = receipt::error(answer, fetched);
+                unconfirmed = error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
+                answer_failed |= unconfirmed;
                 let seq = fold.seq();
                 append_at(fold.finish(error), seq);
                 break;
             }
+            // The connection closed after the turn ended: as before, only
+            // its answer is missing.
+            TurnSignal::Lost if fold.settled(true) => {
+                answer_failed = true;
+                break;
+            }
             TurnSignal::Lost => {
-                answered = true;
                 // The session may still run and act: it cannot be ended now
                 // (no connection), so the brain keeps it as an orphan. What
                 // can still be read is folded now (a fetch fails harmlessly
@@ -910,6 +1228,7 @@ pub fn run_with_drafts(
                 orphan = Some(Orphan {
                     session: session.clone(),
                     after: fold.seq(),
+                    owner_stopped: false,
                 });
                 let seq = fold.seq();
                 append_at(fold.finish(Some(CONNECTION_LOST.into())), seq);
@@ -924,23 +1243,6 @@ pub fn run_with_drafts(
     fold.close_run_steps();
     publish(&mut fold);
     let done_draft = Some(drafter.borrow_mut().done());
-    // The fold ended on `turn_end`: the answer with the token use follows.
-    let until = Instant::now() + ANSWER_WAIT;
-    while !answered {
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(TurnSignal::Changed | TurnSignal::Noted | TurnSignal::Streamed) => {}
-            Ok(TurnSignal::Done(answer)) => {
-                totals = answer.as_ref().ok().and_then(answer_usage);
-                cost = answer.as_ref().ok().and_then(answer_cost);
-                answer_failed = answer.is_err();
-                answered = true;
-            }
-            Ok(TurnSignal::Lost) | Err(_) => {
-                answer_failed = true;
-                answered = true;
-            }
-        }
-    }
     interrupt.wake_with(None);
     log(&usage_line(&start.key, fold.first_usage(), totals));
     crate::trace::tools(trace, &scope, fold.take_tool_traces());
@@ -971,20 +1273,48 @@ pub fn run_with_drafts(
             }
         },
     };
-    let error = fold.ended().and_then(|e| e.error.clone());
+    // finish() preserves an earlier turn_error. That diagnostic can be
+    // retryable, but a missing receipt takes precedence over it.
+    let error = if unconfirmed {
+        Some(crate::acpmux::UNCONFIRMED.to_owned())
+    } else {
+        fold.ended().and_then(|e| e.error.clone())
+    };
     let cancelled = is_cancelled(error.as_deref());
-    // Only a clean end keeps the session: a failed, stopped or moved one may
-    // hold a half-done step, and the next turn starts from the view again.
-    let kept = (start.keep
+    // A clean end keeps the session, and so does a cancel at a point the
+    // next turn goes on from (the Chief's own stop or sleep, a person's newer
+    // message: `Interrupt::keeps_session`). A failed or moved one, or one the
+    // owner stopped, may hold a half-done step, and the next turn starts from
+    // the view again. Before 2026-11-19 every cancel ended the session, and
+    // as nearly every Chief turn ends with its own `stop` or `sleep`, almost
+    // no session was kept (8 of ~1,400 turns, Nov 12-19): each turn started
+    // a new Claude Code and wrote its whole input to the cache again.
+    let resumable = cancelled && interrupt.keeps_session() && !forced_end;
+    // The owner's Stop (or a denial, an engine change) ends the session even
+    // when the harness answered it `end_turn` (a turn that finished as the
+    // stop came): acpmux reads such a turn as stopped too.
+    // A move asked late in the turn may be answered after it ended: its
+    // answer decides whether the session outlives the turn (acpmux bounds
+    // the request at 5 s).
+    let moved_work = interrupt.settled_moved_work(Duration::from_secs(6));
+    let kept = ((start.keep || moved_work)
+        && !interrupt.ends_session()
+        && !fold.expects_carry()
         && orphan.is_none()
         && moved.is_none()
-        && error.is_none()
+        && (error.is_none() || resumable)
         && !answer_failed
-        && !cancelled
+        && (!cancelled || resumable)
+        && !forced_end
         && fold.ended().is_some())
     .then(|| Kept {
         session: session.clone(),
         after: fold.seq(),
+        cost_total: cost.map(micros),
+        context: fold
+            .requests()
+            .last()
+            .map(|r| r.usage.input + r.usage.cache_read + r.usage.cache_write + r.usage.output),
     });
     if orphan.is_none()
         && kept.is_none()
@@ -992,6 +1322,9 @@ pub fn run_with_drafts(
     {
         log(&format!("ending turn session {}: {e}", start.session.name));
     }
+    // From here on the cost is this turn's own (the session's total less
+    // what it was when this turn took the kept session).
+    let cost = own_cost(cost, reused.and_then(|r| r.kept.cost_total));
     // The run's end: what is left of its steps, its use and cost.
     send_run(
         // A turn cut by a lost acpmux link (an update relaunch) runs again
@@ -1012,11 +1345,23 @@ pub fn run_with_drafts(
     );
     let refused = moved.is_some();
     let error = match (error, moved) {
+        (Some(e), _) if unconfirmed => Some(e),
         (Some(e), Some(m)) => Some(format!("{e}; {m}")),
         (e, m) => e.or(m),
     };
+    // Keep the cancellation for session retirement and supersession. A
+    // restricted Codex turn can end at a denial without a final answer.
+    // Its earlier progress text is not a reply and must not be replayed.
+    let (reply, error) = if unconfirmed {
+        ((!refused).then(|| fold.final_text()).flatten(), error)
+    } else if !refused && orphan.is_none() {
+        turn_reply(&fold, admitted.family, interrupt, error)
+    } else {
+        (fold.final_text(), error)
+    };
     TurnOutcome {
-        reply: fold.final_text(),
+        reply,
+        budget_stopped: over_budget.get(),
         done_draft,
         cancelled,
         unstarted: false,
@@ -1035,8 +1380,28 @@ pub fn run_with_drafts(
             start_ms,
             ttft_ms: requests.first().and_then(|r| r.ttft_ms),
             headers_ms: requests.first().and_then(|r| r.headers_ms),
+            served_model: requests.iter().rev().find_map(|r| r.model.clone()),
         },
     }
+}
+
+fn turn_reply(
+    fold: &TurnFold,
+    family: crate::acpmux::Family,
+    interrupt: &Interrupt,
+    error: Option<String>,
+) -> (Option<String>, Option<String>) {
+    if family == crate::acpmux::Family::Codex
+        && interrupt.gated()
+        && !interrupt.is_set()
+        && fold.ended_on_denial()
+    {
+        return (
+            Some("I couldn’t finish that request. This turn doesn’t have permission to run that action.".into()),
+            None,
+        );
+    }
+    (fold.final_text(), error)
 }
 
 /// What a prompt's answer says it cost (Claude Code's `_meta.claude.cost_usd`).
@@ -1104,6 +1469,88 @@ fn append_folded(
     }
 }
 
+/// Logs what a kept turn session did after its turn's last folded event
+/// `after` and before the next turn's prompt; the seq the next turn folds
+/// after. acpmux prompts a session with a message for it while no Chief turn
+/// runs (a `cmux agents chat` child's report goes back to the turn session
+/// that started it), and Claude Code answers there; before, the next turn
+/// folded those events as its own, posted that stale answer as its reply to
+/// an unrelated message, and ended on the stale `turn_end` (issue 74440).
+/// The answer was never posted, so it is logged as a note, not as `talk`;
+/// its tool calls ran and are logged as such (section 7).
+fn fold_between_turns(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    session: &str,
+    after: u64,
+    key: &str,
+    log: &dyn Fn(&str),
+) -> u64 {
+    let events = match agents.events(session, after) {
+        Ok(events) => events,
+        Err(e) => {
+            log(&format!(
+                "turn {key}: reading the kept session's events since its last turn: {e}"
+            ));
+            return after;
+        }
+    };
+    let Some(last) = events.iter().map(|e| e.seq).max().filter(|s| *s > after) else {
+        return after;
+    };
+    let entries = between_turn_entries(&events, after);
+    log(&format!(
+        "turn {key}: the kept session {session} ran outside a turn (events {}..={last}); logged, not posted",
+        after + 1
+    ));
+    append_folded(chat, Some(session), &entries, last, log);
+    last
+}
+
+/// The log entries of a kept session's events after `after` that no turn
+/// prompted: each prompt as a note naming where it came from, each answer
+/// as a note saying it was not posted, tool calls and results as they are.
+pub fn between_turn_entries(events: &[AcpmuxEvent], after: u64) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut fold = TurnFold::after(after);
+    let push = |out: &mut Vec<Entry>, entries: Vec<Entry>| {
+        for e in entries {
+            out.push(match e.kind {
+                Kind::Talk => Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session answered this outside a turn; it was not posted: {}",
+                        e.text
+                    ),
+                },
+                _ => e,
+            });
+        }
+    };
+    for event in events.iter().filter(|e| e.seq > after) {
+        if event.dir == "mux" && event.kind == "user_message" {
+            let entries = fold.finish(None);
+            push(&mut out, entries);
+            fold = TurnFold::after(event.seq);
+            let text = crate::agent_chat::prompt_text(&event.msg);
+            if !text.is_empty() {
+                out.push(Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session got this outside a turn: {text}"
+                    ),
+                });
+            }
+            continue;
+        }
+        let entries = fold.apply(event);
+        push(&mut out, entries);
+    }
+    let entries = fold.finish(None);
+    push(&mut out, entries);
+    out
+}
+
 /// Folds the rest of an orphaned turn into the log, then removes its
 /// session. Err leaves the orphan for the next connect. It resumes after
 /// the later of the orphan's saved position and the stored fold position.
@@ -1118,7 +1565,21 @@ pub fn adopt_orphan(
         .max(crate::state::folded(chat, &orphan.session));
     let mut fold = TurnFold::after(after);
     let mut entries = Vec::new();
-    for event in agents.events(&orphan.session, after)? {
+    // On a restart we may be the first host to actually deliver Stop.
+    // Cancel before reading history. Even a failed history read must not
+    // leave this particular session running.
+    if orphan.owner_stopped {
+        let _ = agents.cancel(&orphan.session);
+    }
+    let events = match agents.events(&orphan.session, after) {
+        Ok(events) => events,
+        Err(e) if orphan.owner_stopped => {
+            log(&format!("reading stopped session {}: {e}", orphan.session));
+            Vec::new()
+        }
+        Err(e) => return Err(e),
+    };
+    for event in events {
         entries.extend(fold.apply(&event));
     }
     // Whatever it was still saying when it was removed.
@@ -1145,25 +1606,17 @@ pub const CAPACITY_MAX_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 /// (503) and the API's overload (529), at their "retry after Ns", else
 /// [`CAPACITY_DEFAULT_WAIT`]. None for any other error.
 pub fn capacity_retry_after(error: &str) -> Option<Duration> {
-    let lower = error.to_ascii_lowercase();
-    // An overload without a retry-after stays the turn's error (the shared
-    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it).
-    let capacity = lower.contains("no non-exhausted")
-        || ((lower.contains("overloaded")
-            || lower.contains("api error: 529")
-            || lower.contains("api error: 503"))
-            && lower.contains("retry after"));
-    if !capacity {
+    // What the error says is read once for acpmux, the compactor and this turn
+    // (cmux_upstream_error; ask-616b73f6bc): "HTTP 529 ...; retry-after: 30" waits here as
+    // it does there. An overload without a retry-after stays the turn's error (the shared
+    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it); the subrouter's
+    // exhausted pool waits even unnamed.
+    let wait = cmux_upstream_error::retry_after(error);
+    let exhausted = error.to_ascii_lowercase().contains("no non-exhausted");
+    if !(exhausted || cmux_upstream_error::is_capacity(error) && wait.is_some()) {
         return None;
     }
-    let seconds = lower.find("retry after ").and_then(|at| {
-        let digits: String = lower[at + 12..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
-        digits.parse::<u64>().ok()
-    });
-    Some(seconds.map_or(CAPACITY_DEFAULT_WAIT, Duration::from_secs))
+    Some(wait.unwrap_or(CAPACITY_DEFAULT_WAIT))
 }
 
 /// Runs `outcome`'s turn again while its route refuses it for want of
@@ -1287,4 +1740,88 @@ pub fn idle_error(limit: Duration) -> String {
 /// Whether `error` is the idle watchdog's.
 pub fn is_idle_error(error: &str) -> bool {
     error.contains("the turn made no progress for")
+}
+
+#[cfg(test)]
+mod restricted_reply_tests {
+    use super::{Interrupt, TurnFold, turn_reply};
+    use crate::acpmux::Family;
+    use serde_json::json;
+
+    fn cancelled_after_command(option: &str, continued: bool) -> TurnFold {
+        let mut fold = TurnFold::new();
+        let mut seq = 0;
+        let mut push = |kind: &str, msg: serde_json::Value| {
+            seq += 1;
+            fold.apply(
+                &serde_json::from_value(json!({
+                    "seq": seq, "at": 1000 + seq, "dir": "mux", "kind": kind, "msg": msg
+                }))
+                .unwrap(),
+            );
+        };
+        push(
+            "agent_message_chunk",
+            json!({"params":{"update":{
+                "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking."}
+            }}}),
+        );
+        push(
+            "tool_call",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call","toolCallId":"cmd","title":"Command"
+            }}}),
+        );
+        push(
+            "permission_request",
+            json!({"permissionId":"p","request":{
+                "toolCall":{"toolCallId":"cmd"},"options":[{"kind":"reject_once","optionId":"no"}]
+            }}),
+        );
+        push(
+            "permission_decision",
+            json!({"permissionId":"p","outcome":{
+                "outcome":"selected","optionId":option
+            }}),
+        );
+        push(
+            "tool_call_update",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call_update","toolCallId":"cmd","status":"failed"
+            }}}),
+        );
+        if continued {
+            push(
+                "agent_message_chunk",
+                json!({"params":{"update":{
+                    "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Continuing."}
+                }}}),
+            );
+        }
+        push("turn_end", json!({"stopReason":"cancelled"}));
+        fold
+    }
+
+    #[test]
+    fn a_failed_command_or_an_earlier_denial_does_not_explain_a_later_cancel() {
+        assert!(!cancelled_after_command("yes", false).ended_on_denial());
+        assert!(!cancelled_after_command("no", true).ended_on_denial());
+    }
+
+    #[test]
+    fn codex_cancellation_after_denial_replaces_progress_only_on_restricted_turns() {
+        let fold = cancelled_after_command("no", false);
+        let interrupt = Interrupt::new();
+        let error = fold.ended().unwrap().error.clone();
+        let original = (Some("Checking.".to_owned()), error.clone());
+        let reply = |family| turn_reply(&fold, family, &interrupt, error.clone());
+        assert_eq!(reply(Family::Codex), original);
+        interrupt.set_gate(true);
+        let (text, failure) = reply(Family::Codex);
+        assert_eq!(failure, None);
+        assert!(text.unwrap().contains("permission"));
+        assert_eq!(reply(Family::Claude), original);
+        interrupt.request_hard();
+        assert_eq!(reply(Family::Codex), original);
+    }
 }

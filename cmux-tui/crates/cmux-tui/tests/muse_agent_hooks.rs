@@ -8,7 +8,7 @@
 //!
 //! The last test drives a real `muse` binary (CMUX_TEST_MUSE_BIN) against a
 //! loopback model endpoint, so it needs no Meta account:
-//! `CMUX_TEST_MUSE_BIN=/path/to/muse cargo test -p cmux-tui --test muse_agent_hooks -- --include-ignored`.
+//! `CMUX_TEST_MUSE_BIN=/path/to/muse cargo test -p cmux-tui --test it -- muse_agent_hooks:: --include-ignored`.
 
 #![cfg(unix)]
 
@@ -193,7 +193,12 @@ fn run_like_muse(command: &str, home: &Path, agent_env: &[(&str, &str)], payload
     let out = scratch.path().join("hook");
     let mut parent = Command::new(std::env::current_exe().unwrap());
     parent
-        .args(["--exact", "stand_in_muse_process", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            own_test_name("stand_in_muse_process").as_str(),
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env_clear()
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
@@ -273,6 +278,14 @@ fn reinstalling_keeps_one_muse_hook_and_the_users_own() {
         r#"{"schema_version":1,"model":"muse-spark-1.3","hooks":{"Stop":[{"matcher":"*","hooks":[{"type":"command","command":"my-notifier"}]}]}}"#,
     )
     .unwrap();
+    // A Classic install may have left a cmux-owned hook pointing at its old
+    // fixed socket. Reinstalling must replace it instead of preserving a
+    // duplicate that silently drops Muse events after a restart.
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["hooks"]["Stop"].as_array_mut().unwrap().push(json!({
+        "hooks": [{"type": "command", "command": "'/Users/cmux/.cmux/hooks/muse/cmux-codex-hook-old.sh' cmux-muse-hook-v1 stop"}]
+    }));
+    std::fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
     install_hooks(home.path());
     let settings = install_hooks(home.path());
     assert_eq!(settings["model"], "muse-spark-1.3", "{settings}");
@@ -407,5 +420,14 @@ fn a_real_muse_session_reports_its_start_turn_and_stop_to_the_terminal() {
                     == &(native.to_owned(), kind.to_owned(), Some(TERMINAL.to_owned()))),
             "no {native} from the terminal in {events:?}"
         );
+    }
+}
+
+/// The full name of the test `name` of this file, for `--exact`: its file's module path in
+/// tests/it (`muse_agent_hooks::NAME`), or `NAME` when the file is a test binary of its own.
+fn own_test_name(name: &str) -> String {
+    match module_path!().split_once("::") {
+        Some((_, module)) => format!("{module}::{name}"),
+        None => name.to_owned(),
     }
 }

@@ -40,6 +40,7 @@ extension AgentPaneActAsMe {
             }
             card?.show()
         }
+        hideCard = { card?.hide() }
         // task-owner: `following`, cancelled in stop(); one Keychain and one managed read at launch
         following = Task { [weak self] in
             await self?.load()

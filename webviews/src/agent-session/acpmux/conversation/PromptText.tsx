@@ -6,7 +6,8 @@
 // these out."). The choice is kept by the row's id (transcriptDisclosure.tsx), so a prompt scrolled
 // out and back, or drawn again from history, stays as the reader left it. Find opens a collapsed
 // prompt that holds its current match. The bubble keeps the whole text; Copy copies all of it.
-import { type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "../i18n";
 import { FindReveal, foldFind } from "./chatFind";
 import {
@@ -21,7 +22,6 @@ import {
   recordedBody,
 } from "./promptCollapse";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { foldMotion, foldMs, markHeightFold } from "./fold";
 import { type BlockHold, holdBlock } from "./useAnchoredCollapse";
 import { Markdown } from "./Markdown";
 import { SoftBroken } from "./softBreaks";
@@ -34,6 +34,8 @@ import { withForeignFiles } from "../chips/linkedText";
 import { foreignFileIds, textLinks } from "../chips/paths";
 import { deeplinks } from "../composer/deeplinks";
 import { CmuxLinkChip } from "../chips/CmuxLinkChip";
+import { ToolBadge } from "../chips/ToolBadge";
+import { toolOfHref, toolWords } from "../toolMentions";
 import { cmuxLinkTarget } from "./cmuxLinks";
 import { leadCommand, SkillWordsContext } from "./skillWords";
 import { withSkillWords } from "./withSkillWords";
@@ -41,7 +43,8 @@ import { Bot } from "./icons";
 import { agentText } from "../agentText";
 import { experimentArm } from "../../../experiments/experiment";
 import { sentPasteJoin } from "./sentPasteJoin.experiment";
-import { SentPromptFoldContext, SentUIPicks } from "./SentUIPick";
+import { SentUIPicks } from "./SentUIPick";
+import { SentPromptFoldContext } from "./sentPromptFoldContext";
 import { sentUIPickSegments } from "./sentUIPickModel";
 
 /// Whether a prompt's text is long, by its row and the bubble's width, for the text it was measured
@@ -50,8 +53,138 @@ import { sentUIPickSegments } from "./sentUIPickModel";
 const longPrompts = new Map<string, { text: string; join: unknown; widths: Map<number, boolean> }>();
 const LONG_PROMPTS_KEPT = 2000;
 
+type PromptWatchEntry = {
+  node: HTMLDivElement;
+  read: (width: number) => (() => void) | undefined;
+};
+
+type SharedPromptObserver = {
+  ctor: typeof ResizeObserver;
+  observer: ResizeObserver;
+  byTarget: Map<Element, Set<PromptWatchEntry>>;
+  observingWatch: PromptWatchEntry | null;
+};
+
+const sharedPromptObservers = new WeakMap<object, SharedPromptObserver>();
+
+function getSharedPromptObserver(key: object, Observer: typeof ResizeObserver): SharedPromptObserver {
+  let shared = sharedPromptObservers.get(key);
+  if (shared && shared.ctor === Observer) return shared;
+  const byTarget = new Map<Element, Set<PromptWatchEntry>>();
+  const state: SharedPromptObserver = {
+    ctor: Observer,
+    observer: null as unknown as ResizeObserver,
+    byTarget,
+    observingWatch: null,
+  };
+  state.observer = new Observer((entries?: ResizeObserverEntry[]) => {
+    const work: Array<{ watch: PromptWatchEntry; width: number }> = [];
+    if (!entries || entries.length === 0) {
+      if (state.observingWatch) {
+        if (state.observingWatch.node.isConnected) work.push({ watch: state.observingWatch, width: 0 });
+      } else {
+        for (const set of byTarget.values()) {
+          for (const watch of set) {
+            if (watch.node.isConnected) work.push({ watch, width: 0 });
+          }
+        }
+      }
+    } else {
+      const latestByTarget = new Map<Element, ResizeObserverEntry>();
+      let untargetedWidth: number | undefined;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        if (entry.target) latestByTarget.set(entry.target, entry);
+        else untargetedWidth = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0);
+      }
+      for (const [target, entry] of latestByTarget) {
+        const set = byTarget.get(target);
+        if (!set) continue;
+        const width = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0);
+        for (const watch of set) {
+          if (watch.node.isConnected) work.push({ watch, width });
+        }
+      }
+      if (untargetedWidth !== undefined) {
+        if (state.observingWatch) {
+          if (state.observingWatch.node.isConnected) work.push({ watch: state.observingWatch, width: untargetedWidth });
+        } else {
+          for (const set of byTarget.values()) {
+            for (const watch of set) {
+              if (watch.node.isConnected) work.push({ watch, width: untargetedWidth });
+            }
+          }
+        }
+      }
+    }
+    if (work.length === 0) return;
+    // Phase 1: pure batched layout reads (zero interleaved DOM writes or React commits).
+    const commits: Array<() => void> = [];
+    for (let i = 0; i < work.length; i += 1) {
+      const item = work[i]!;
+      const commit = item.watch.read(item.width);
+      if (commit) commits.push(commit);
+    }
+    // Phase 2: at most one synchronous React commit if any prompt disagreed with its initial guess.
+    // The fold it decides commits inside the delivery (flushSync) only when it disagrees with the
+    // rendered guess, so the frame being drawn paints it with zero layout shift (Leo, 2026-11-15).
+    // A synchronous mock delivery during `observe()` is already inside `useLayoutEffect`, where
+    // React flushes state updates before paint without `flushSync` (calling `flushSync` there warns).
+    if (commits.length > 0) {
+      if (state.observingWatch) {
+        for (let i = 0; i < commits.length; i += 1) commits[i]!();
+      } else {
+        flushSync(() => {
+          for (let i = 0; i < commits.length; i += 1) commits[i]!();
+        });
+      }
+    }
+  });
+  sharedPromptObservers.set(key, state);
+  return state;
+}
+
+function watchPromptBubble(
+  key: object,
+  Observer: typeof ResizeObserver,
+  target: Element,
+  watch: PromptWatchEntry,
+): () => void {
+  const shared = getSharedPromptObserver(key, Observer);
+  let set = shared.byTarget.get(target);
+  const alreadyObserved = set !== undefined && set.size > 0;
+  if (!set) {
+    set = new Set();
+    shared.byTarget.set(target, set);
+  }
+  set.add(watch);
+  if (alreadyObserved && typeof shared.observer.unobserve === "function") {
+    shared.observer.unobserve(target);
+  }
+  shared.observingWatch = watch;
+  try {
+    shared.observer.observe(target);
+  } finally {
+    shared.observingWatch = null;
+  }
+  return () => {
+    const current = shared.byTarget.get(target);
+    if (!current) return;
+    current.delete(watch);
+    if (current.size === 0) {
+      shared.byTarget.delete(target);
+      if (typeof shared.observer.unobserve === "function") {
+        shared.observer.unobserve(target);
+      } else if (shared.byTarget.size === 0) {
+        shared.observer.disconnect();
+      }
+    }
+  };
+}
+
 export function PromptText({
   rowId,
+  messageAt,
   text,
   pasted,
   show,
@@ -60,6 +193,7 @@ export function PromptText({
   findText,
 }: {
   rowId: string;
+  messageAt?: number;
   /// The prompt as recorded: what Find searches and the paste ranges point into.
   text: string;
   /// What Find searches when it is more than `text` (an inline prompt's text files' bodies), so a
@@ -113,14 +247,18 @@ export function PromptText({
       const entry = width > 0 ? longPrompts.get(rowId) : undefined;
       return entry && entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
     };
-    const measure = (width: number) => {
+    let renderedLong = long;
+    const read = (width: number): (() => void) | undefined => {
       const first = !measuredHere.current;
       measuredHere.current = true;
+      const plan = (next: boolean): (() => void) | undefined => {
+        if (next === renderedLong) return undefined;
+        renderedLong = next;
+        return () =>
+          setMeasured((last) => ((last?.parts === parts ? last.long : guess) === next ? last : { parts, long: next }));
+      };
       const known = first ? kept(width) : undefined;
-      if (known !== undefined) {
-        setMeasured((last) => ((last?.parts === parts ? last.long : guess) === known ? last : { parts, long: known }));
-        return;
-      }
+      if (known !== undefined) return plan(known);
       if (!first) longPrompts.delete(rowId);
       // The node's own window: a test DOM may install none as a global.
       const style = node.ownerDocument.defaultView?.getComputedStyle?.(node);
@@ -132,14 +270,14 @@ export function PromptText({
       // it, a folded pick's report: Show less flipped the fold until React's update limit.
       const height = laidOutHeight(node);
       // No layout (a test DOM) keeps the guess.
-      if (!height || !Number.isFinite(lineHeight)) return;
+      if (!height || !Number.isFinite(lineHeight)) return undefined;
       const next = height > COLLAPSED_PROMPT_LINES * lineHeight + 1;
       // Folded, a huge typed part or a long paste draws only its head, and a head can read short
       // (a run of zero-width characters, a label) where the whole is long. So a measure of a head
       // only confirms the fold, never lifts it: lifting it would draw the whole, measure long, fold
       // to the head again, and loop until React's update limit. Only the whole text, drawn open or
       // unfolded, can measure short. One rule for typed and pasted parts.
-      if (!next && (head || node.querySelector("[data-prompt-head]"))) return;
+      if (!next && (head || node.querySelector("[data-prompt-head]"))) return undefined;
       if (first && width > 0) {
         let entry = longPrompts.get(rowId);
         if (!entry || entry.text !== text || entry.join !== join) entry = { text, join, widths: new Map() };
@@ -148,104 +286,47 @@ export function PromptText({
         entry.widths.set(width, next);
         if (longPrompts.size > LONG_PROMPTS_KEPT) longPrompts.delete(longPrompts.keys().next().value!);
       }
-      // Confirming the guess changes no UI. Keep that mount to one commit; a width or content
-      // change that disagrees still updates the fold synchronously before paint.
-      setMeasured((last) => ((last?.parts === parts ? last.long : guess) === next ? last : { parts, long: next }));
+      // Confirming the guess changes no UI: skip `flushSync` completely so scrolling over user
+      // prompts never forces synchronous React work. A disagreement still updates before paint.
+      return plan(next);
     };
-    // Measured from the observer's delivery, after the frame's layout and before its paint, never
-    // in this commit: a layout read here forced a layout of the transcript in the middle of the
-    // commit that mounts rows, once per prompt a scroll brings in (Leo, 2026-11-11: "scrolling up
-    // is slow and it layout shift and everythng lag"). A test DOM with no observer measures here.
-    if (typeof ResizeObserver !== "function") {
-      measure(0);
+    // Measured from the shared per-window observer's delivery, after the frame's layout and before
+    // its paint, never in this commit: a layout read here forced a layout of the transcript in the
+    // middle of the commit that mounts rows, once per prompt a scroll brings in (Leo, 2026-11-11:
+    // "scrolling up is slow and it layout shift and everythng lag"). A test DOM with no observer
+    // measures here.
+    const view = node.ownerDocument.defaultView;
+    const Observer = view?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : undefined);
+    if (typeof Observer !== "function") {
+      read(0)?.();
       return;
     }
-    const observer = new ResizeObserver((entries?: ResizeObserverEntry[]) => {
-      const entry = entries?.[entries.length - 1];
-      measure(Math.round(entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width ?? 0));
-    });
     // The bubble: a text drawn whole has no box to observe.
-    observer.observe(node.parentElement ?? node);
-    return () => observer.disconnect();
+    return watchPromptBubble(view ?? node.ownerDocument, Observer, node.parentElement ?? node, { node, read });
   }, [parts, guess, long, open, children, head, rowId, text, join]);
   const shownParts = useMemo(
     () =>
       head ? headParts(parts, HUGE_PROMPT_HEAD_CHARS, (part) => (part.kind === "text" ? part.text : undefined)) : parts,
     [head, parts],
   );
-  // Show more and Show less (Leo 2026-10-21: "these all need animations for expand and collpase"),
-  // over the fold's token, without moving what the reader looks at ("just expand the area at the
-  // bottom and you're in the same place"):
-  // - Show more holds the bubble's top: the text grows below it, and the button rides the bubble's
-  //   bottom edge down instead of jumping there.
+  // Show more and Show less hold what the reader looks at ("just expand the area at the bottom and
+  // you're in the same place"); the bubble takes its new height in one frame (no height is animated,
+  // cmuxterm-hq docs/design/transcript-motion-model.md rule 7) and the transcript places the rows
+  // under it once:
+  // - Show more holds the bubble's top: the text grows below it.
   // - Show less with the view where Show more left it holds the same top, so the pair puts the view
   //   back where it was however often the reader does it (`holdBlock`; Leo, 2026-11-08: "as you do
-  //   that more and more ... there's the drift"). Holding the button here, as since #24050, moved the
-  //   view down by what opened on every pair.
+  //   that more and more ... there's the drift").
   // - Show less after a scroll (under a long prompt scrolled down to) holds the bubble's top while it
-  //   is in view, else the button, where the reader clicked it: the text shrinks back above it.
+  //   is in view, else the button, where the reader clicked it.
   // At the very bottom a close pins the bottom, as every close there does (VirtualTranscript).
-  // A toggle midway starts from the drawn height; unmounting cancels what plays.
-  const resized = useRef<number | undefined>(undefined);
-  const resizing = useRef<Animation[]>([]);
-  const stopResize = () => {
-    for (const animation of resizing.current) animation.cancel();
-    resizing.current = [];
-  };
-  useEffect(() => stopResize, []);
   const more = () => body.current?.parentElement?.querySelector<HTMLElement>(":scope > .cv-user__more") ?? null;
   const held = useRef<BlockHold["current"]>(undefined);
   const showMore = (next: boolean) => {
     const bubble = body.current?.parentElement;
-    if (bubble) {
-      holdBlock(bubble, more(), held, next);
-      resized.current = bubble.getBoundingClientRect().height;
-    }
-    stopResize();
+    if (bubble) holdBlock(bubble, more(), held, next);
     setOpen(next);
   };
-  useLayoutEffect(() => {
-    const from = resized.current;
-    resized.current = undefined;
-    const bubble = body.current?.parentElement;
-    const text = body.current;
-    // A mount has no previous height to animate. Avoid resolving motion styles until a toggle
-    // actually requested a fold; those computed-style reads otherwise flush the cold send layout.
-    if (from === undefined || !bubble || !text) return;
-    const ms = foldMs(bubble);
-    if (ms <= 0) return;
-    const to = bubble.getBoundingClientRect().height;
-    if (Math.abs(to - from) < 1) return;
-    const timing = { duration: ms, easing: foldMotion.easing(bubble) };
-    // The rows below are placed before paint while the bubble resizes, as under a fold.
-    markHeightFold(bubble, ms);
-    if (collapsed) {
-      // The clamped text is a box again: it starts as tall as the whole text was drawn.
-      const clamped = text.getBoundingClientRect().height;
-      resizing.current.push(
-        text.animate(
-          [
-            { height: `${clamped + from - to}px`, maxHeight: "none" },
-            { height: `${clamped}px`, maxHeight: "none" },
-          ],
-          timing,
-        ),
-      );
-      return;
-    }
-    resizing.current.push(
-      bubble.animate(
-        [
-          { height: `${from}px`, overflow: "hidden" },
-          { height: `${to}px`, overflow: "hidden" },
-        ],
-        timing,
-      ),
-    );
-    const button = more();
-    if (button)
-      resizing.current.push(button.animate([{ translate: `0 ${from - to}px` }, { translate: "0 0" }], timing));
-  }, [collapsed]);
   // Find's current match in this prompt opens it; one in a typed part past the fold, or in a paste,
   // needs it open to draw.
   const reveal = useContext(FindReveal);
@@ -269,6 +350,7 @@ export function PromptText({
                 part.kind === "text" ? (
                   <PromptTyped
                     key={index}
+                    messageAt={messageAt}
                     text={part.text}
                     show={show}
                     plain={"huge" in part && part.huge === true}
@@ -334,12 +416,14 @@ function laidOutHeight(node: Node): number {
 /// (InlinePromptContent.tsx), so a placed prompt reads as a legacy one does.
 export function PromptTyped({
   text,
+  messageAt,
   show,
   plain,
   slot = "typed:0",
   lead = false,
 }: {
   text: string;
+  messageAt?: number;
   /// It starts the prompt: its first word draws as a command when it names any (skillWords.ts
   /// leadCommand), as the composer draws the prompt's first word.
   lead?: boolean;
@@ -380,6 +464,7 @@ export function PromptTyped({
         typed={(part, index) => (
           <PromptTyped
             text={part}
+            messageAt={messageAt}
             show={show}
             plain={plain}
             lead={lead && index === picks.findIndex((segment) => segment.kind === "text" && segment.text.trim())}
@@ -391,7 +476,14 @@ export function PromptTyped({
   // Drawn as Markdown, the renderer reads its code as send does (`commonmark`) and lights skills
   // only in its own plain text.
   return isPromptMarkdown(text) ? (
-    <Markdown className="cv-user__markdown" thumbnails={false} skills={markdownSkills} commonmark>
+    <Markdown
+      className="cv-user__markdown"
+      thumbnails={false}
+      skills={markdownSkills}
+      tools
+      commonmark
+      messageAt={messageAt}
+    >
       {shown}
     </Markdown>
   ) : (
@@ -420,6 +512,19 @@ function plainWithForeignFiles(text: string): ReactNode {
 /// link (`cmux://workspace/…`, `cmux-nightly://agent/…`) a link the host opens in the app, as a
 /// reply's app link draws (Markdown.tsx); the rest keeps its break points (softBreaks.tsx).
 function LiteralText({ text }: { text: string }) {
+  // `@computer-use` and `@browser-use` draw as their badges, as the composer drew them (chips/ToolBadge.tsx).
+  const tools = toolWords(text);
+  if (tools.length) {
+    const out: ReactNode[] = [];
+    let at = 0;
+    tools.forEach((word, index) => {
+      if (word.start > at) out.push(<LiteralText key={`w${index}`} text={text.slice(at, word.start)} />);
+      out.push(<ToolBadge key={`b${index}`} tool={toolOfHref(word.href)!.id} />);
+      at = word.end;
+    });
+    if (at < text.length) out.push(<LiteralText key="wt" text={text.slice(at)} />);
+    return <>{out}</>;
+  }
   const links = text.includes("://") ? promptLinks(text) : [];
   if (!links.length) return <>{withForeignFiles(text, "f", softBreaks)}</>;
   const out: ReactNode[] = [];

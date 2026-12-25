@@ -22,13 +22,26 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub mod act;
 pub mod act_ids;
+pub mod prompt_lifecycle;
 pub mod queue;
 pub mod source;
 pub mod stream;
 
 use crate::conn::Reply;
 use crate::wire::{Blob, Page};
+
+pub mod draft;
+pub mod presence;
+
+pub use draft::{
+    ActError, DraftCommit, MAX_DRAFT_BYTES, TOO_LARGE, validate_draft, write_draft_atomic,
+};
+pub use presence::{
+    MAX_PRESENCE_BYTES, MAX_PRESENCE_PEOPLE, PresencePerson, PresenceStateOp, TYPING_EXPIRY,
+    TYPING_RATE_LIMIT, TypingRateLimited, TypingTracker,
+};
 
 pub type SourceFactory = Arc<dyn Fn() -> std::io::Result<Box<dyn source::RawSource>> + Send + Sync>;
 
@@ -64,103 +77,18 @@ impl source::RawSource for EmptySource {
 /// bound protects the actor before that connection-level budget exists.
 pub const MAILBOX_BYTES: usize = 4 * 1024 * 1024;
 pub const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
+/// How long the source stays quiet after a turn's end before its checkpoint runs. The checkpoint
+/// syncs the book's files on the actor's thread; at once, it held back the next turn's lines,
+/// sent as soon as the turn's reply came (a queued prompt, a script).
+pub const CHECKPOINT_QUIET: Duration = Duration::from_millis(50);
 /// How often a caught-up actor with an empty mailbox looks at its source's hint: a backstop. A
 /// notice that the source grew wakes it at once (v1's tee sends one for each line it appends);
 /// the hint finds the lines a dropped notice told of.
 pub const HINT_POLL: Duration = Duration::from_secs(5);
 
-/// The permits an actor reading history takes, one per chunk (the design doc's "Migration"
-/// step 1): an actor that has had no `at_end` since it started is reading history. Two
-/// permits, given first come first served, so at most two chats read history at once, they
-/// take turns by the chunk, and a live chat's short gap waits for at most one chunk of each.
-pub struct HistoryPermits {
-    state: Mutex<Permits>,
-    turn: std::sync::Condvar,
-    /// The most permits held at once, for tests and gates.
-    held_max: AtomicU64,
-}
-
-struct Permits {
-    free: usize,
-    held: usize,
-    /// Tickets of the actors waiting, in the order they came.
-    waiting: std::collections::VecDeque<u64>,
-    next: u64,
-}
-
-/// One chunk's permit; given back when dropped.
-pub struct HistoryPermit {
-    permits: Arc<HistoryPermits>,
-}
-
-impl Drop for HistoryPermit {
-    fn drop(&mut self) {
-        let mut state = self.permits.lock();
-        state.free += 1;
-        state.held -= 1;
-        drop(state);
-        self.permits.turn.notify_all();
-    }
-}
-
-impl HistoryPermits {
-    pub fn new(permits: usize) -> Self {
-        Self {
-            state: Mutex::new(Permits {
-                free: permits,
-                held: 0,
-                waiting: std::collections::VecDeque::new(),
-                next: 0,
-            }),
-            turn: std::sync::Condvar::new(),
-            held_max: AtomicU64::new(0),
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Permits> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Waits for a permit in turn; None once `stop` is set (a close, a purge), so a stop never
-    /// waits behind another chat's chunk.
-    pub fn acquire(self: &Arc<Self>, stop: &AtomicBool) -> Option<HistoryPermit> {
-        let mut state = self.lock();
-        let ticket = state.next;
-        state.next += 1;
-        state.waiting.push_back(ticket);
-        loop {
-            if stop.load(Ordering::Acquire) {
-                state.waiting.retain(|waiting| *waiting != ticket);
-                drop(state);
-                self.turn.notify_all();
-                return None;
-            }
-            if state.free > 0 && state.waiting.front() == Some(&ticket) {
-                state.waiting.pop_front();
-                state.free -= 1;
-                state.held += 1;
-                self.held_max.fetch_max(state.held as u64, Ordering::Relaxed);
-                drop(state);
-                // The next in line may take the other permit.
-                self.turn.notify_all();
-                return Some(HistoryPermit { permits: self.clone() });
-            }
-            state = self
-                .turn
-                .wait_timeout(state, Duration::from_millis(50))
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
-        }
-    }
-
-    pub fn held(&self) -> usize {
-        self.lock().held
-    }
-
-    pub fn held_max(&self) -> u64 {
-        self.held_max.load(Ordering::Relaxed)
-    }
-}
+#[path = "chat/history_permits.rs"]
+mod history_permits;
+pub use history_permits::{HistoryPermit, HistoryPermits};
 
 #[derive(Clone)]
 pub struct ChatConfig {
@@ -341,6 +269,7 @@ enum Request {
         conn: u64,
         sid: String,
     },
+    Presence(PresenceStateOp),
     Page {
         page: Box<Page>,
         person: stream::PersonId,
@@ -361,6 +290,7 @@ impl Request {
             Self::Wake | Self::Close { .. } => 0,
             Self::Sub { sub, .. } => size_of::<stream::ChatSub>() + sub.sid.len(),
             Self::Resume { sid, .. } | Self::End { sid, .. } => sid.len(),
+            Self::Presence(op) => encoded_len(op),
             // Every member a page may carry (positions, keys, a filter), as its JSON counts them.
             Self::Page { page, .. } => size_of::<Page>() + encoded_len(page) + size_of::<Reply>(),
             Self::Blob { blob, .. } => {
@@ -530,6 +460,12 @@ impl ChatHandle {
         self.send(Request::End { conn, sid: sid.to_owned() }).map_err(|refused| refused.0)
     }
 
+    /// Replaces the followed chat's latest presence set. The caller supplies an op returned by
+    /// [`PresenceStateOp::replace`]; the actor owns delivery and coalescing on the chat stream.
+    pub fn presence(&self, op: PresenceStateOp) -> Result<(), ChatError> {
+        self.send(Request::Presence(op)).map_err(|refused| refused.0)
+    }
+
     /// A `page`, answered through `reply`; refused, it is answered at once.
     pub fn page(&self, page: Page, person: stream::PersonId, reply: Reply) {
         let request = Request::Page { page: Box::new(page), person, reply };
@@ -561,12 +497,14 @@ pub struct ChatActor {
     join: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     stopped: Arc<tokio::sync::Notify>,
+    history: Option<Arc<HistoryPermits>>,
 }
 
 impl ChatActor {
     /// Starts a supervised actor. Hydration runs on this dedicated worker, never on a tokio
     /// runtime worker. A panic reopens from the checkpoint.
     pub fn spawn(config: ChatConfig) -> Self {
+        let history = config.history.clone();
         let (tx, rx) = sync_channel(256);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(tokio::sync::Notify::new());
@@ -640,7 +578,7 @@ impl ChatActor {
                 let _ = runtime.block_on(scope.close(Duration::from_secs(1)));
             })
             .ok();
-        Self { handle, join, stop, stopped }
+        Self { handle, join, stop, stopped, history }
     }
 
     pub fn join(mut self) {
@@ -649,6 +587,9 @@ impl ChatActor {
         // depends on the failed actor accepting another user request.
         let _ = self.handle.tx.try_send(Request::Wake);
         self.stopped.notify_one();
+        if let Some(history) = &self.history {
+            history.notify_stop();
+        }
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
@@ -675,6 +616,9 @@ struct ActorState {
     source: Box<dyn source::RawSource>,
     last_used: Instant,
     last_checkpoint: Instant,
+    /// A turn ended since the last checkpoint: it runs once the source was quiet until then
+    /// ([`CHECKPOINT_QUIET`]).
+    checkpoint_due: Option<Instant>,
     settled_since_checkpoint: u32,
     replay_remaining: u64,
     /// The hint the last read that said `at_end` saw. The actor reads again when its mailbox is
@@ -1131,6 +1075,7 @@ fn open_state_from_log(
         source,
         last_used: Instant::now(),
         last_checkpoint: Instant::now(),
+        checkpoint_due: None,
         settled_since_checkpoint: 0,
         replay_remaining: recovered.replayed,
         seen_hint: None,
@@ -1208,13 +1153,19 @@ fn run_once(
         if *health.borrow() != crate::life::Health::Running {
             health.send_replace(crate::life::Health::Running);
         }
-        match wait_for_work(state, rx, stop) {
+        let mut wait = wait_for_work(state, rx, stop);
+        // A quiet turn's end: its checkpoint, then the same wait, with nothing new to read.
+        while matches!(wait, Wait::Checkpoint) {
+            checkpoint(state)?;
+            wait = wait_for_work(state, rx, stop);
+        }
+        match wait {
             Wait::Request(request) => {
                 if !handle_request(state, request, queued)? {
                     return Ok(true);
                 }
             }
-            Wait::Read => {}
+            Wait::Read | Wait::Checkpoint => {}
             Wait::Idle => {
                 stream::prune(state);
                 if state.translate.open_rows().next().is_none()
@@ -1234,6 +1185,8 @@ enum Wait {
     Request(Request),
     /// The source's hint is not the one the last read that said `at_end` saw, or a stop.
     Read,
+    /// A turn's end waited out [`CHECKPOINT_QUIET`] with nothing to read.
+    Checkpoint,
     Idle,
     Closed,
 }
@@ -1266,6 +1219,13 @@ fn wait_for_work(state: &ActorState, rx: &Receiver<Request>, stop: &AtomicBool) 
             return Wait::Idle;
         }
         let mut wait = left.min(state.config.hint_poll.max(Duration::from_millis(1)));
+        if let Some(at) = state.checkpoint_due {
+            let now = Instant::now();
+            if at <= now {
+                return Wait::Checkpoint;
+            }
+            wait = wait.min(at - now);
+        }
         // Held text is due.
         if let Some(at) = state.subs.flush_at() {
             let now = Instant::now();
@@ -1315,6 +1275,21 @@ fn handle_request(
         }
         Request::End { conn, sid } => {
             stream::end(state, conn, &sid);
+            Ok(true)
+        }
+        Request::Presence(op) => {
+            let participants = op
+                .participants
+                .into_iter()
+                .map(|person| crate::wire::PresencePerson {
+                    id: person.id,
+                    name: person.name,
+                    devices: person.devices,
+                    viewing: person.viewing,
+                    typing: person.typing,
+                })
+                .collect();
+            stream::presence(state, participants, op.trimmed);
             Ok(true)
         }
         Request::Page { page, person, reply } => {
@@ -1411,14 +1386,17 @@ fn apply_ops(
     state.config.unknown_kinds.store(state.translate.unknown_records(), Ordering::Relaxed);
     let changed = apply_changes(state, ops, bytes, file, base_offset, span)?;
     stream::publish(state);
-    if checkpoint_now
-        && changed
-        && state.replay_remaining == 0
-        && (!state.translate.in_turn()
-            || state.settled_since_checkpoint >= 256
-            || state.last_checkpoint.elapsed() >= Duration::from_secs(1))
+    if !checkpoint_now || !changed || state.replay_remaining != 0 {
+        return Ok(());
+    }
+    if state.settled_since_checkpoint >= 256
+        || state.last_checkpoint.elapsed() >= Duration::from_secs(1)
     {
         checkpoint(state)?;
+    } else if !state.translate.in_turn() {
+        // A turn's end: once the source is quiet ([`CHECKPOINT_QUIET`]), not before the lines
+        // that may follow at once.
+        state.checkpoint_due = Some(Instant::now() + CHECKPOINT_QUIET);
     }
     Ok(())
 }
@@ -1438,8 +1416,10 @@ fn apply_changes(
     let mut lacks = BTreeMap::<u64, u64>::new();
     for op in ops {
         changed |= matches!(&op.change, Change::Row(row) if !row.open)
-            || matches!(&op.change, Change::Patch(_));
-        if matches!(&op.change, Change::Row(row) if !row.open) {
+            || matches!(&op.change, Change::Patch(_) | Change::Leave(_));
+        if matches!(&op.change, Change::Row(row) if !row.open)
+            || matches!(&op.change, Change::Leave(row) if row.rev <= 1)
+        {
             state.settled_since_checkpoint = state.settled_since_checkpoint.saturating_add(1);
         }
         let raw = RawRange {
@@ -1461,6 +1441,15 @@ fn apply_changes(
             Change::Patch(row) => {
                 lacks.remove(&row.id);
                 patch(state, row, raw)?;
+            }
+            // A row taken back: an open one settles hidden, a settled one is patched hidden.
+            Change::Leave(row) => {
+                lacks.remove(&row.id);
+                if row.rev <= 1 {
+                    settle_or_open(state, row, raw)?;
+                } else {
+                    patch(state, row, raw)?;
+                }
             }
             Change::Body { id, field, append, source } => {
                 let mut missed = 0u64;
@@ -1685,7 +1674,8 @@ fn settle_or_open(state: &mut ActorState, row: OwnedRow, raw: RawRange) -> Resul
     row.as_row(body_text).encode(None, &mut encoded).map_err(|_| ChatError::Closed)?;
     let final_bytes = state.blobs.settle(body)?;
     if final_bytes.is_none() {
-        let outline = Outline { head: "{}", preview: "" };
+        let head = row.head();
+        let outline = Outline { head: &head, preview: "" };
         encoded.clear();
         row.as_row("{}")
             .encode_blob(body.len(), outline, &mut encoded)
@@ -1752,7 +1742,6 @@ fn body_key(field: BodyField) -> &'static str {
         BodyField::Text => "text",
         BodyField::Content => "content",
         BodyField::Input => "input",
-        BodyField::Entries => "entries",
         BodyField::Source => "source",
         BodyField::Images => "images",
         BodyField::Title => "title",
@@ -1809,9 +1798,14 @@ fn checkpoint(state: &mut ActorState) -> Result<(), ChatError> {
     checkpoint.write(&mut state.log, &open)?;
     state.blobs.recover(&bodies, checkpoint.last_row)?;
     state.last_checkpoint = Instant::now();
+    state.checkpoint_due = None;
     state.settled_since_checkpoint = 0;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "chat/act_tests.rs"]
+mod act_tests;
 
 #[cfg(test)]
 mod tests;

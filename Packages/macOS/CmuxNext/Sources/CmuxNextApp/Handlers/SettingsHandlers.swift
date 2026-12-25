@@ -1,9 +1,14 @@
 import AppKit
+import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAppCore
+import CmuxNextAppTry; import CmuxNextDaemon
 import CmuxNextCompat
+import CmuxNextDesign
 import CmuxNextErrorJournal
+import CmuxNextFeedback
 import CmuxNextSettings
+import CmuxNextSettingsWindow
 import CmuxNextTerminal
 import os
 
@@ -17,13 +22,12 @@ enum SettingsHandlers {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.actions")
 
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
+        SettingsCustomizationActions().bind(into: registry, effect: { route, focus in
+            try context.services.settingsWindow.show(section: nil, focus: focus, route: route)
+            return .done
+        }, refuse: { [weak registry] in registry?.refuse(thrown: $0) })
         registry.bind("palette.openCmuxSettingsFile", run: { _ in try openCmuxConfig(context) })
         registry.bind("palette.openGhosttySettings", run: { _ in try openGhosttyConfig(context) })
-        // Showing the Settings tab is local and immediate: the effect is done on this turn.
-        registry.bindEffect("settings.customizeMenus", requires: nil, effect: { invocation in
-            try context.services.settingsWindow.show(section: nil, focus: invocation.allowsViewChange, route: "#/settings/menus")
-            return .done
-        })
         // R92: Settings > Terminal shows the Ghostty config diagnostics.
         registry.bind("ghostty.showDiagnostics", run: { invocation in
             try context.services.settingsWindow.show(section: .terminal, focus: invocation.allowsViewChange)
@@ -37,7 +41,8 @@ enum SettingsHandlers {
         registry.bind("palette.toggleSetting", run: { invocation in try toggleSetting(invocation, context) })
         registry.bind("browser.defaultEngine.chromium", run: { _ in try setDefaultEngine(.chromium, context) })
         registry.bind("browser.defaultEngine.webkit", run: { _ in try setDefaultEngine(.webkit, context) })
-        registry.bind("sendFeedback", run: { _ in try context.open(StaticURL.feedback.url) })
+        // Send Feedback: composer (email, message, images/videos), posted to cmux.com's feedback route.
+        registry.bindEffect("sendFeedback", effect: SendFeedbackPresenter(window: { context.activeWindow?.window }, defaultEmail: { context.services.cloud.auth.user?.primaryEmail }).effect)
         registry.bind("help.showCrashLogs", run: { _ in context.services.crashRecovery.showCrashLogs() })
         // The menu bar menu's and the Help menu's community and support links (user 2026-10-27).
         let links: [(ActionID, StaticURL)] = [("help.troubleshooting", .support), ("help.discord", .discord), ("help.followOnX", .x), ("help.github", .github)]
@@ -45,7 +50,7 @@ enum SettingsHandlers {
         registry.bindEffect("help.revealLogs", effect: { _ in revealLogs(context) })
         registry.bindEffect("help.copyLogs", effect: { _ in copyLogs(context) })
         HangReportsHandlers.bind(into: registry, context: context)
-        registry.bind("help.documentation", run: { invocation in try context.open(documentationURL(topic: invocation["topic"]?.stringValue)) })
+        registry.bind("help.documentation", run: { invocation in try context.open(StaticURL.documentationURL(topic: invocation["topic"]?.stringValue)) })
         registry.bind("app.shareCmux", run: { [weak services = context.services] _ in services.map(ShareCmuxPresenter.present) })
         // The changelog page's provider exists from launch, so a What's New tab that the session
         // restores (or Reopen Closed brings back) shows its title and page (cx-warpr).
@@ -53,7 +58,8 @@ enum SettingsHandlers {
         WebPageTab.registerGitHub(context.services)
         UpdateHandlers.bind(into: registry, updater: context.services.updater,
                             openWhatsNew: { [weak services = context.services] in services.map { WhatsNewPage.open($0) } ?? false },
-                            stateDirectories: { [weak services = context.services] in services?.environment.daemonStateDirectories ?? [nil] })
+                            stateDirectories: { [weak services = context.services] in services?.environment.daemonStateDirectories ?? [nil] },
+                            openLink: { [weak services = context.services] url in services.map { SidebarCardFeed.openUpdateLink(url, services: $0) } })
         // Install an Earlier Nightly…: Settings > Updates at its Channels card, whose Switch installs any
         // recent build (`cmux nightly install` is the CLI form); a new focus each open scrolls back to it.
         registry.bind("updates.installEarlierBuild", unavailable: { [weak services = context.services] in
@@ -69,6 +75,7 @@ enum SettingsHandlers {
         SessionMoveFromBuild.bind(into: registry, context: context)
         CLIInstallHandlers.bind(into: registry, context: context)
         LiveWebHandlers.bind(into: registry, context: context)
+        AppTryActions.bind(into: registry, resolveCLI: { [cli = context.services.bundledCLI] in await cli.resolve() }, knownCLI: { [cli = context.services.bundledCLI] in cli.known }, runCLI: { await BundledCLIRun.run($0, $1, timeout: $2).map { CLIRunOutput(status: $0.status, stdout: $0.stdout, stderr: $0.stderr) } }, window: { context.activeWindow?.window }) { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }
         KeymapHandlers.bind(into: registry, context: context)
 
         registry.bind("palette.restartSocketListener", run: { [weak services = context.services] _ in
@@ -84,6 +91,7 @@ enum SettingsHandlers {
             try FeatureFlagsPage(services: services).open(invocation)
         })
         UpgradeToPro.bind(into: registry, context: context)
+        SettingsHistoryPage.bindUndo(into: registry, write: { [file = context.services.daemon.settingsFile] op, params, key, origin in try await file.historyWrite(op, params: params, idempotencyKey: key, origin: origin) }) // Undo Settings Change
     }
 
     private static func openEffect(_ url: URL, _ context: AppActionContext) -> ActionEffect {
@@ -121,7 +129,7 @@ enum SettingsHandlers {
 
     private static func logsDirectory(_ context: AppActionContext) -> URL {
         context.services.errorJournal?.journal.directory
-            ?? ErrorJournalService.directory(bundleID: context.services.environment.launch.bundleID ?? Bundle.main.bundleIdentifier ?? "com.cmuxterm.app")
+            ?? ErrorJournalService.directory(bundleID: context.services.environment.launch.bundleID ?? Bundle.main.bundleIdentifier ?? "com.cmuxterm.app.next")
     }
 
     static func requireSettings(_ context: AppActionContext) throws -> SettingsController {
@@ -143,16 +151,15 @@ enum SettingsHandlers {
     /// editable: no app may claim a `.ghostty` file, and then the system open
     /// refused it ("Could not open file").
     private static func openGhosttyConfig(_ context: AppActionContext) throws {
-        let environment = ProcessInfo.processInfo.environment
-        let base = environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config")
         let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) }
             ?? base.appending(path: "ghostty/config")
         try createIfMissing(url, contents: "")
-        // With no window to open it in, the system open is the only way; a refusal by the editor
-        // already showed its reason, so it is not tried again.
-        guard let pane = context.services.windows.active?.focusedPane else { return try context.open(url) }
-        context.services.linkOpener.openFile(url, from: pane, asText: true)
+        let urls = GhosttyRuntime.configFilesToOpen(own: url, loaded: GhosttyRuntime.shared.loadedConfigFiles) // and the classic layer (R92)
+        // With no window to open it in (or a top page covering the panes), the system open is the only way.
+        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try urls.forEach { try context.open($0) } }
+        urls.forEach { context.services.linkOpener.openFile($0, from: pane, asText: true, besideChat: true) }
     }
 
     private static func openCreatingIfMissing(_ url: URL, contents: String, _ context: AppActionContext) throws {
@@ -209,15 +216,5 @@ enum SettingsHandlers {
                 logger.error("set browser.defaultEngine failed: \(String(describing: error), privacy: .public)")
             }
         }
-    }
-
-    static func documentationURL(topic: String?) -> URL {
-        var url = StaticURL.documentation.url
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_/"))
-        if let topic = topic?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")), !topic.isEmpty,
-           topic.unicodeScalars.allSatisfy(allowed.contains) {
-            url.append(path: topic)
-        }
-        return url
     }
 }

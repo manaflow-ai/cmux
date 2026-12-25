@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.choice.helpersAllowedSourcesDeveloperID" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "value" : "Developer ID only",
+            "state" : "translated"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "value" : "Developer ID فقط",
+            "state" : "translated"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "value" : "Samo Developer ID",
+            "state" : "translated"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "value" : "Kun Developer ID",
+            "state" : "translated"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "value" : "Nur Developer ID",
+            "state" : "translated"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "value" : "Solo Developer ID",
+            "state" : "translated"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "value" : "Developer ID uniquement",
+            "state" : "translated"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "value" : "Solo Developer ID",
+            "state" : "translated"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "value" : "Developer ID のみ",
+            "state" : "translated"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "value" : "តែ Developer ID ប៉ុណ្ណោះ",
+            "state" : "translated"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "value" : "Developer ID만",
+            "state" : "translated"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "value" : "Kun Developer ID",
+            "state" : "translated"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "value" : "Tylko Developer ID",
+            "state" : "translated"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "value" : "Apenas Developer ID",
+            "state" : "translated"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "value" : "Только Developer ID",
+            "state" : "translated"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "value" : "เฉพาะ Developer ID",
+            "state" : "translated"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "value" : "Yalnızca Developer ID",
+            "state" : "translated"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "value" : "Лише Developer ID",
+            "state" : "translated"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "value" : "Chỉ Developer ID",
+            "state" : "translated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "value" : "仅限 Developer ID",
+            "state" : "translated"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "value" : "僅限 Developer ID",
+            "state" : "translated"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

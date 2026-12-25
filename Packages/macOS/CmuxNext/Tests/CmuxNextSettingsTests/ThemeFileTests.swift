@@ -1,13 +1,15 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// `appearance.themeFile` (Leo, 2026-11-04: "Linux ricing and the whole dot file situation"): a
 /// look in `~/.config/cmux/themes/<name>.json` applies over cmux-next.json, live as the file is
 /// saved, through the schema's own checks, with its text kept at 4.5:1 contrast.
-@MainActor @Suite(.serialized) struct ThemeFileTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct ThemeFileTests {
     static let accent = ["appearance", "accent"]
     static let borders = ["appearance", "borders"]
     static let edits = ["appearance", "themeEdits"]
@@ -67,6 +69,33 @@ import Testing
             "Nord/background": "#2e3440", "Rose Pine/background": "#191724", "Rose Pine/foreground": "#e0def4", "Rose Pine/0": "#26233a",
         ]))
         #expect(CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: []).diagnostics.isEmpty)
+    }
+
+    /// One look for both appearances: a `light` and a `dark` half paint only their side, over the plain colors.
+    @Test func lightAndDarkHalvesPaintOnlyTheirSideOfTheThemePair() {
+        let overlay = Self.overlay(##"""
+        { "appearance.theme": "light:Rose Pine Dawn,dark:Rose Pine",
+          "colors": { "accent": "#907aa9", "foreground": "#575279",
+                      "light": { "background": "#faf4ed", "palette": ["#f2e9e1"] },
+                      "dark": { "background": "#191724", "foreground": "#e0def4" } } }
+        """##)
+        #expect(overlay.diagnostics.isEmpty)
+        #expect(overlay.applied(to: .object([:])).value(at: Self.edits) == .object([
+            "Rose Pine Dawn/accent": "#907aa9", "Rose Pine Dawn/foreground": "#575279",
+            "Rose Pine Dawn/background": "#faf4ed", "Rose Pine Dawn/0": "#f2e9e1",
+            "Rose Pine/accent": "#907aa9", "Rose Pine/foreground": "#e0def4", "Rose Pine/background": "#191724",
+        ]))
+    }
+
+    /// One theme for both appearances has no sides: its halves are refused, the plain colors still apply, and a
+    /// half holds no half of its own.
+    @Test func halvesNeedALightDarkPairAndHoldNoHalves() {
+        let single = Self.overlay(##"{ "appearance.theme": "Nord", "colors": { "accent": "#88c0d0", "light": { "accent": "#5e81ac" }, "dark": { "accent": "#81a1c1" } } }"##)
+        #expect(single.diagnostics.map(\.path) == ["colors.light", "colors.dark"])
+        #expect(single.diagnostics.allSatisfy { $0.message == ThemeFileOverlay.halfNeedsPair })
+        #expect(single.applied(to: .object([:])).value(at: Self.edits) == .object(["Nord/accent": "#88c0d0"]))
+        let nested = Self.overlay(##"{ "appearance.theme": "light:Rose Pine Dawn,dark:Rose Pine", "colors": { "light": { "dark": {}, "accent": "blue" }, "dark": "#000000" } }"##)
+        #expect(nested.diagnostics.map(\.path).sorted() == ["colors.dark", "colors.light.accent", "colors.light.dark"])
     }
 
     @Test func aGhosttyBlockIsReadAsAGhosttyThemeFile() {
@@ -132,9 +161,100 @@ import Testing
         #expect(overlay.diagnostics.map(\.path) == ["sidebar.showChats"])
     }
 
+    /// The sidebar's rows are part of a look too (density, text size, status icons, grouping and the row's own
+    /// elements), so one file restyles the sidebar; a per-kind row override and what the sidebar holds stay out.
+    /// cmux-config's `a_theme_file_sets_how_the_sidebar_rows_draw` checks the same file.
+    @Test func aThemeFileSetsHowTheSidebarRowsDraw() {
+        let overlay = Self.overlay(#"""
+            { "sidebar.density": "compact", "sidebar.textSize": "large", "sidebar.detailedStatusIcons": true,
+              "sidebar.showColors": false, "sidebar.groupBy": "none", "workspaceColors.indicatorStyle": "dot",
+              "sidebar.workspaceRow.icon": false, "sidebar.workspaceRow.working": true,
+              "sidebar.workspaceRow.secondLineOrder": ["branch"],
+              "sidebar.workspaceRow.agent.icon": true, "sidebar.showChats": false }
+            """#)
+        #expect(Set(overlay.values.map { $0.path.joined(separator: ".") }) == [
+            "sidebar.density", "sidebar.detailedStatusIcons", "sidebar.groupBy", "sidebar.showColors", "sidebar.textSize",
+            "sidebar.workspaceRow.icon", "sidebar.workspaceRow.secondLineOrder", "sidebar.workspaceRow.working",
+            "workspaceColors.indicatorStyle",
+        ])
+        #expect(Set(overlay.diagnostics.map(\.path)) == ["sidebar.showChats", "sidebar.workspaceRow.agent.icon"])
+    }
+
+    /// Leo, 2026-11-18: "you guys should be customizing the tabs/sidebars a lot deeper too. prob likewise the
+    /// session info and the top right buttons as well". A theme sets the toolbar's buttons, Session Info, the
+    /// sidebar's buttons and pane corners, not only colors.
+    @Test func aThemeFileSetsTheTopRightButtonsSessionInfoAndSidebarButtons() {
+        let overlay = Self.overlay(#"""
+        { "tabs.toolbarButtons": ["file.open"], "window.titlebarButtons": "always", "sidebar.showSearchButton": false,
+          "agentPane.display.sessionInfo.placement": "overlay", "agentPane.display.font.size": 12, "layout.paneCornerRadius": 2 }
+        """#)
+        #expect(overlay.diagnostics.isEmpty)
+        #expect(overlay.values.map { $0.path.joined(separator: ".") } == [
+            "agentPane.display.font.size", "agentPane.display.sessionInfo.placement", "layout.paneCornerRadius",
+            "sidebar.showSearchButton", "tabs.toolbarButtons", "window.titlebarButtons",
+        ])
+    }
+
+    /// A theme's own density shapes its tabs (the blockiness of horizontal and sidebar tabs) and sizes the
+    /// sidebar: a built-in with the playground's tokens over it, clamped, with unknown tokens refused.
+    @Test func aThemeFileCarriesItsOwnDensity() throws {
+        let overlay = Self.overlay(#"""
+        { "name": "Arcade", "appearance.density": "compact",
+          "density": { "tokens": { "tabCornerRadius": 2, "sidebarCornerRadius": 99, "sidebarWidth": 250, "nope": 1 }, "spacing": 0.9 } }
+        """#)
+        let density = try #require(overlay.density)
+        #expect(density.id == "theme-arcade")
+        #expect(density.name == "Arcade")
+        #expect(density.basedOn == "compact")
+        #expect(density.tokens["tabCornerRadius"] == 2)
+        #expect(density.tokens["sidebarCornerRadius"] == 20)
+        #expect(density.tokens["sidebarWidth"] == 250)
+        #expect(density.tokens["nope"] == nil)
+        #expect(abs(density.spacing - 0.9) < 0.0001)
+        #expect(overlay.diagnostics.map(\.path) == ["density.tokens.nope"])
+        // The rest of compact's tokens stay: only what the file names changes.
+        #expect(density.tokens["sidebarRowHeight"] == DensityPreset.compact.tokens.tokens["sidebarRowHeight"])
+        #expect(Self.overlay(#"{ "density": { "basedOn": "huge" } }"#).density == nil)
+        #expect(Self.overlay(#"{ "density": { "basedOn": "huge" } }"#).diagnostics.map(\.path) == ["density.basedOn"])
+        // A managed density keeps the theme's from applying.
+        #expect(overlay.density(under: ["appearance.density"]) == nil)
+        #expect(overlay.density(under: ["appearance.accent"]) == density)
+    }
+
+    /// The loaded file's density is the one in use, over cmux-next.json's; its row says the theme file sets it.
+    @Test func theActiveFilesDensityIsTheOneInUse() async throws {
+        let home = try Home()
+        defer { withExtendedLifetime(home) {} }
+        try home.write(#"{ "name": "Blocky", "density": { "basedOn": "cozy", "tokens": { "tabCornerRadius": 0 } } }"#, theme: "blocky")
+        let settings = try Self.controller(home, config: #"{ "appearance": { "density": "spacious", "themeFile": "blocky" } }"#)
+        await settings.reload()
+        #expect(settings.snapshot.selectedDensity.id == "theme-blocky")
+        #expect(settings.snapshot.selectedDensity.tokens["tabCornerRadius"] == 0)
+        let note = try #require(settings.diagnostics.first { $0.path == "appearance.density" })
+        #expect(note.kind == .setByThemeFile)
+        // Previewing a density row shows that density over the file's.
+        let row = try #require(SettingsSchema.descriptor(for: DensitySetting.configPath))
+        #expect(settings.preview(row, "compact"))
+        #expect(settings.applied.selectedDensity.id == "compact")
+        settings.endPreview()
+        #expect(settings.applied.selectedDensity.id == "theme-blocky")
+    }
+
+    /// A density the person chose over the file (an exception, #44894) applies instead of the file's own.
+    @Test func thePersonsOwnDensityOverTheFileWins() async throws {
+        let home = try Home()
+        defer { withExtendedLifetime(home) {} }
+        try home.write(#"{ "density": { "tokens": { "tabCornerRadius": 0 } } }"#, theme: "blocky")
+        let settings = try Self.controller(home, config: #"""
+        { "appearance": { "density": "spacious", "themeFile": "blocky", "themeFileExceptions": ["appearance.density"] } }
+        """#)
+        await settings.reload()
+        #expect(settings.snapshot.selectedDensity.id == "spacious")
+    }
+
     /// A picture beside the theme file travels with it: a relative path resolves against the themes
     /// folder, `~` against home, and an absolute one is kept.
-    @Test func aRelativePictureResolvesAgainstTheThemesFolder() {
+    @Test func aRelativePictureResolvesAgainstTheThemesFolder() throws {
         let folder = URL(fileURLWithPath: "/tmp/cmux-config/themes", isDirectory: true)
         func background(_ value: String, folder: URL? = folder) -> JSONValue? {
             ThemeFileOverlay(name: "harbor", source: .success(#"{ "appearance.background": "\#(value)" }"#), base: .object([:]), folder: folder)
@@ -143,7 +263,11 @@ import Testing
         #expect(background("file:harbor.jpg") == "file:/tmp/cmux-config/themes/harbor.jpg")
         #expect(background("folder:walls/") == "folder:/tmp/cmux-config/themes/walls")
         #expect(background("file:../shared/sea.png") == "file:/tmp/cmux-config/shared/sea.png")
-        #expect(background("file:~/Pictures/sea.png") == .string("file:" + NSString(string: "~/Pictures/sea.png").expandingTildeInPath))
+        // The Rust settings core expands ~ from HOME, including the fleet's isolated test home.
+        // Foundation's tilde expansion can instead return the macOS account's home directory.
+        let home = try #require(ProcessInfo.processInfo.environment["HOME"])
+        let picture = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("Pictures/sea.png").standardized.path
+        #expect(background("file:~/Pictures/sea.png") == .string("file:" + picture))
         #expect(background("file:/Users/me/sea.png") == "file:/Users/me/sea.png")
         #expect(background("velde-small-ship-storm") == "velde-small-ship-storm")
         // With no folder a relative picture stays relative, which the schema refuses.
@@ -156,7 +280,8 @@ import Testing
         let folder = SettingsSchemaExportTests.repoRoot.appending(path: "Resources/theme-files", directoryHint: .isDirectory)
         let home = try Home()
         let names = ThemeFileSetting.names(configDirectory: home.url, bundled: folder)
-        for look in ["harbor", "classic-desktop", "phosphor", "claude-desktop", "charcoal"] { #expect(names.contains(look), "\(look)") }
+        for look in ["harbor", "classic-desktop", "phosphor", "claude-desktop", "charcoal", "teal", "moss", "meadow", "lily-pond",
+                     "minimal-sessions", "miku", "sakura", "sakura-yoru", "sumi", "frutiger-aero-2027", "one-bit", "earthly-delights"] { #expect(names.contains(look), "\(look)") }
         for name in names {
             let source = try #require(ThemeFileOverlay.source(named: name, configDirectory: home.url, bundled: folder))
             let overlay = ThemeFileOverlay(name: name, source: source, base: .object([:]), folder: home.themes)
@@ -225,6 +350,31 @@ import Testing
     /// Waits until `settings` shows `accent`, at most 5 s. Returns whether it did.
     static func waitForAccent(_ accent: ThemeAccent, in settings: SettingsController) async -> Bool {
         await waitUntil { settings.snapshot.accent == accent }
+    }
+
+    @Test func explicitFollowTerminalSurvivesReloadOverAThemeFilesAppTheme() async throws {
+        let home = try Home()
+        defer { withExtendedLifetime(home) {} }
+        try home.write(#"{ "appearance.appTheme": "Rose Pine" }"#, theme: "tokyo")
+        let settings = try Self.controller(home, config: #"{ "appearance": { "theme": "Nord", "themeFile": "tokyo" } }"#)
+        await settings.reload()
+        let terminal = try #require(SettingsSchema.descriptor(for: ["appearance", "theme"]))
+        let app = try #require(SettingsSchema.descriptor(for: ["appearance", "appTheme"]))
+        #expect(settings.applied.chromeTheme == "Rose Pine")
+        #expect(settings.preview([(terminal, JSONValue.string("Dracula")),
+                                  (app, JSONValue.string("followTerminal"))]))
+        #expect(settings.applied.chromeTheme == nil)
+        settings.endPreview()
+        #expect(settings.applied.chromeTheme == "Rose Pine")
+        try await settings.setSetting(terminal, to: "Dracula", by: .currentRun())
+        try await settings.setSetting(app, to: "followTerminal", by: .currentRun())
+        await settings.reload()
+        #expect(settings.applied.appTheme == "Dracula")
+        #expect(settings.applied.chromeTheme == nil)
+        // Reset deliberately returns to the theme file; a whole-app pick must not reset.
+        try await settings.setSetting(app, to: nil, by: .currentRun())
+        await settings.reload()
+        #expect(settings.applied.chromeTheme == "Rose Pine")
     }
 
     @Test func theNamedFileAppliesOverCmuxNextJSONAndListsTheFolder() async throws {
@@ -379,6 +529,25 @@ import Testing
         #expect(abs(design.uiScale - 1.1) < 0.001)
         // Its toast opens the Theme File row, not cmux-next.json.
         #expect(SettingsDiagnosticToasts.destination("", file: "themes/tokyo.json") == .row)
+    }
+
+    /// An inactive app has no key or main window (pair-e2e launches with CMUX_NEXT_NO_ACTIVATE=1): a
+    /// notice that stays until closed goes to the frontmost visible window; a 12-second one waits.
+    @Test func aNoticeUntilClosedFindsAWindowWhileTheAppIsInactive() {
+        let visible = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                               styleMask: [.titled], backing: .buffered, defer: true)
+        defer { visible.closeAfterTest() }
+        let hidden = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        defer { hidden.closeAfterTest() }
+        visible.orderFront(nil)
+        defer { visible.orderOut(nil) }
+        #expect(visible.isVisible && !hidden.isVisible)
+        #expect(SettingsDiagnosticToasts.window(style: .untilClosed, key: nil, main: nil, ordered: [hidden, visible]) === visible)
+        #expect(SettingsDiagnosticToasts.window(style: .toast, key: nil, main: nil, ordered: [hidden, visible]) == nil)
+        #expect(SettingsDiagnosticToasts.window(style: .untilClosed, key: nil, main: nil, ordered: [hidden]) == nil)
+        #expect(SettingsDiagnosticToasts.window(style: .toast, key: hidden, main: visible, ordered: []) === hidden)
+        #expect(SettingsDiagnosticToasts.window(style: .toast, key: nil, main: visible, ordered: []) === visible)
     }
 
     /// Settings lists problems; which keys the file sets is no problem.

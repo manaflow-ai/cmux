@@ -8,7 +8,7 @@
 //! resume note once acpmux is back, and a failed `session/new` is tried
 //! again with a backoff.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 
@@ -72,13 +72,127 @@ fn failures(h: &Harness) -> Vec<String> {
 }
 
 #[test]
+fn a_reconnect_before_the_worker_finishes_still_honors_stop() {
+    reconnect_before_worker_end(true, false, false);
+}
+
+#[test]
+fn a_reconnect_before_the_worker_finishes_does_not_wait_for_another_up() {
+    reconnect_before_worker_end(false, false, false);
+}
+
+#[test]
+fn a_reconnect_after_a_refusal_folds_the_old_tool_before_the_correction() {
+    reconnect_before_worker_end(false, true, false);
+}
+
+#[test]
+fn a_replacement_waits_for_a_failed_adoption_to_retry_on_the_same_link() {
+    reconnect_before_worker_end(false, true, true);
+}
+
+fn reconnect_before_worker_end(stop: bool, correct: bool, retry: bool) {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "check a long task");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    let ended = loop {
+        match h.rx.recv_timeout(WAIT).unwrap() {
+            input @ Input::TurnEnded { .. } => break input,
+            input => h.brain.step(input),
+        }
+    };
+    if correct {
+        // The old worker lost its link before the user's correction.
+        // This steer receives an explicit refusal.
+        {
+            let mut agent = h.agents.inner.lock().unwrap();
+            agent.steering = true;
+            agent.steer_refused = true;
+        }
+        h.say("user_local", "new plan after reconnect");
+        loop {
+            let input = h.rx.recv_timeout(WAIT).unwrap();
+            if matches!(input, Input::Steered { .. }) {
+                h.brain.step(input);
+                break;
+            }
+            h.brain.step(input);
+        }
+    }
+    if stop {
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    }
+    h.brain.step(Input::from(AgentEvent::Down));
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.lose = false;
+        agent.session_status.insert(
+            session.clone(),
+            if stop || correct { "running" } else { "idle" }.into(),
+        );
+    }
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    assert!(h.brain.state().orphans.is_empty());
+    if retry {
+        h.agents.inner.lock().unwrap().end_error = Some("temporary kill failure".into());
+    }
+    h.brain.step(ended);
+    drain(&mut h, Duration::from_millis(250));
+    if retry {
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            1,
+            "old tool still active"
+        );
+        assert!(!h.brain.state().orphans.is_empty());
+        h.agents.inner.lock().unwrap().end_error = None;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !h.brain.state().orphans.is_empty() {
+            let at = h.brain.next_timer().expect("adoption must retry");
+            assert!(at <= deadline);
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            h.brain.on_timer();
+        }
+        h.settle_posts();
+    }
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(inner.ended.contains(&session), "lost session was stranded");
+    assert!(h.brain.state().orphans.is_empty());
+    assert_eq!(inner.prompts.len(), if stop { 1 } else { 2 });
+    if correct {
+        let close = inner
+            .calls
+            .iter()
+            .position(|c| c == &format!("end {session}"));
+        let next_prompt = inner
+            .calls
+            .iter()
+            .rposition(|c| c.starts_with("prompt "))
+            .unwrap();
+        assert!(close.is_some_and(|i| i < next_prompt), "{:?}", inner.calls);
+        let next = serde_json::to_string(&inner.prompts[1]).unwrap();
+        assert_eq!(next.matches("new plan after reconnect").count(), 1);
+        assert_eq!(h.brain.state().last_answers.len(), 2);
+    }
+    assert!(failures(&h).is_empty());
+}
+
+#[test]
 fn a_turn_cut_by_a_lost_acpmux_connection_resumes_when_acpmux_is_back() {
     let mut h = Harness::new(cut_first_script());
     h.agents.hold(true);
     h.connect();
     h.say("user_local", "please summarize the inbox");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     // The app's update relaunch hands the daemon off: the link goes down,
     // then the running turn hears that its connection is lost.
@@ -240,7 +354,7 @@ fn a_turn_cut_by_an_upstream_502_runs_again_after_a_backoff() {
     h.connect();
     h.say("user_local", "check the build");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     let began = Instant::now();
     settle_with_timers(&mut h);
@@ -269,7 +383,7 @@ fn a_turn_cut_by_an_update_relaunch_resumes_in_the_next_host() {
     h.connect();
     h.say("user_local", "tell a187 to rebase");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     h.brain.step(Input::from(AgentEvent::Down));
     h.agents.inner.lock().unwrap().lose = true;
@@ -312,7 +426,7 @@ fn an_update_relaunch_mid_turn_shows_no_error_in_the_run() {
     h.connect();
     h.say("user_local", "what changed today?");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     h.brain.step(Input::from(AgentEvent::Down));
     h.agents.inner.lock().unwrap().lose = true;
@@ -356,7 +470,7 @@ fn a_turn_the_next_daemon_adopted_runs_to_its_end_and_is_not_ended() {
     h.connect();
     h.say("user_local", "rebase a187 and report");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
     h.brain.step(Input::from(AgentEvent::Down));
@@ -427,7 +541,7 @@ fn a_persons_message_does_not_wait_for_an_adopted_turn() {
     h.connect();
     h.say("user_local", "rebase a187 and report");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
     h.brain.step(Input::from(AgentEvent::Down));
@@ -490,7 +604,7 @@ fn a_message_sent_during_the_restart_does_not_wait_for_an_adopted_turn() {
     h.connect();
     h.say("user_local", "rebase a187 and report");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
     h.brain.step(Input::from(AgentEvent::Down));
@@ -556,7 +670,7 @@ fn a_handoff_when_idle_lets_the_running_turn_end_before_the_host_stops() {
     h.connect();
     h.say("user_local", "tell a187 to rebase");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     h.brain.step(Input::HandoffWhenIdle);
     assert!(h.brain.fatal().is_none(), "the host waits for its turn");
@@ -627,7 +741,7 @@ fn a_handoff_when_idle_stops_the_host_at_its_deadline() {
     h.connect();
     h.say("user_local", "a long task");
     while h.agents.inner.lock().unwrap().prompts.is_empty() {
-        h.step();
+        h.poll_step();
     }
     h.brain.set_handoff_deadline(Duration::from_millis(200));
     h.brain.step(Input::HandoffWhenIdle);

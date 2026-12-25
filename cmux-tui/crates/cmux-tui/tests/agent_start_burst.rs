@@ -1,16 +1,9 @@
 //! The start text of an agent when many agents start at one time.
 //!
-//! When Claude Code starts in a cmux terminal, its `SessionStart` hook
-//! `cmux-tui agent session-context` prints the text that tells the model
-//! where it runs (session, workspace, screen, pane, tab, terminal) and which
-//! other agents run in the session. On a Mac with some hundreds of
-//! workspaces about 170 agents start at one time, and the daemon is at its
-//! connection limit.
-//!
-//! Wanted: one context read is ONE connection to the daemon, and a start
-//! text never says that no other agent runs when the daemon did not answer
-//! the list of the agents. A terminal's short request (a hook, a typed
-//! command) is served while other terminals hold long connections.
+//! SessionStart gives every terminal the same commands for looking up its
+//! place and peers. It needs no connection, even when the daemon is full.
+//! A prompt hook and a typed command still need their short requests served
+//! while other terminals hold long connections.
 //!
 //! Each test starts a real headless daemon and runs the real command with
 //! the environment that the daemon gives a terminal. The tests assert counts
@@ -356,45 +349,28 @@ fn hold_at_limit(socket: &Path, control: &mut Control) -> Vec<Control> {
     held
 }
 
-/// One context read is one connection: the daemon serves many requests on
-/// a connection, and a connection for each of the eight requests made 170
-/// agent starts ask for up to 1360 connections of a daemon that has 64.
+fn assert_static_context(text: &str, terminal: &str) {
+    assert!(text.contains("--json identify") && text.contains("agent list"), "{text}");
+    assert!(!text.contains(terminal) && !text.contains(NO_OTHER_AGENT), "{text}");
+}
+
 #[test]
-fn agent_start_context_read_is_one_connection() {
-    let daemon = Daemon::start("one");
+fn agent_start_context_needs_no_connection() {
+    let daemon = Daemon::start("free");
     let mut control = Control::open(&daemon.socket);
     let terminal = control.start_terminal(&daemon.dir);
-    // The connections of the setup are counted before the read starts.
     let before = control.connections();
 
     let (text, exit) = daemon.start_text(&terminal);
 
-    let after = control.connections();
-    let came = after.came() - before.came();
-    eprintln!(
-        "agent start context: one context read came to the daemon as {came} connections \
-         ({} admitted, {} refused)",
-        after.accepted - before.accepted,
-        after.refused - before.refused
-    );
+    assert_eq!(control.connections().came(), before.came());
     assert_eq!(exit, Some(0), "the context hook must exit 0: {text}");
-    assert!(
-        text.contains(&format!("terminal {terminal}.")) && !text.contains("unknown"),
-        "with a free daemon the start text must name each place: {text}"
-    );
-    assert!(
-        text.contains(NO_OTHER_AGENT),
-        "the daemon answered the list of the agents, and no other agent runs: {text}"
-    );
-    assert_eq!(came, 1, "one context read must be one connection to the daemon");
+    assert_static_context(&text, &terminal);
 }
 
-/// The daemon refuses the context read when it is at its connection limit.
-/// The start text must then say that the other agents are not known; it said
-/// that no other agent runs, which is false in a session with other agents.
 #[test]
-fn agent_start_context_refused_list_is_not_known_and_never_no_other_agent() {
-    let daemon = Daemon::start("refused");
+fn agent_start_context_needs_no_connection_even_at_the_limit() {
+    let daemon = Daemon::start("full");
     let mut control = Control::open(&daemon.socket);
     let terminal = control.start_terminal(&daemon.dir);
     let held = hold_at_limit(&daemon.socket, &mut control);
@@ -402,37 +378,9 @@ fn agent_start_context_refused_list_is_not_known_and_never_no_other_agent() {
 
     let (text, exit) = daemon.start_text(&terminal);
 
-    let after = control.connections();
-    eprintln!(
-        "agent start context at the limit: the test held {} of {} connections; the daemon \
-         refused {} of the {} connections of the context read",
-        held.len() + 1,
-        after.limit,
-        after.refused - before.refused,
-        after.came() - before.came()
-    );
-    assert!(
-        after.refused > before.refused && after.accepted == before.accepted,
-        "setup: the daemon must refuse the context read (admitted {}, refused {})",
-        after.accepted - before.accepted,
-        after.refused - before.refused
-    );
-    assert_eq!(
-        after.came() - before.came(),
-        1,
-        "a refused context read must not ask the daemon for another connection"
-    );
+    assert_eq!(control.connections().came(), before.came());
     assert_eq!(exit, Some(0), "the context hook must exit 0: {text}");
-    assert!(text.contains(&format!("terminal {terminal}.")), "the terminal is named: {text}");
-    assert!(
-        !text.contains(NO_OTHER_AGENT),
-        "the daemon did not answer the list of the agents, but the text says that no other \
-         agent runs: {text}"
-    );
-    assert!(
-        text.contains("not known"),
-        "the text must say that the other agents are not known: {text}"
-    );
+    assert_static_context(&text, &terminal);
     drop(held);
 }
 
@@ -700,7 +648,10 @@ fn agent_start_long_holders_leave_room_for_a_hook_and_a_typed_command() {
                 .map(str::to_owned)
         })
         .unwrap_or_default();
-    for short in [&context, &prompt, &typed] {
+    assert_eq!(context.exit, Some(0), "{}", context.shown());
+    assert_eq!((context.admitted, context.refused), (0, 0), "{}", context.shown());
+    assert_static_context(&text, &terminal);
+    for short in [&prompt, &typed] {
         assert_eq!(
             short.refused,
             0,
@@ -711,13 +662,6 @@ fn agent_start_long_holders_leave_room_for_a_hook_and_a_typed_command() {
         assert_eq!(short.exit, Some(0), "{}", short.shown());
         assert!(short.admitted >= 1, "setup: the request made no connection: {}", short.shown());
     }
-    assert!(
-        text.contains(&format!("terminal {terminal}."))
-            && !text.contains("unknown")
-            && !text.contains("not known"),
-        "the start text must name each place and the other agents: {}",
-        context.shown()
-    );
     assert!(
         typed.printed.contains(&terminal),
         "the typed command must print its terminal: {}",

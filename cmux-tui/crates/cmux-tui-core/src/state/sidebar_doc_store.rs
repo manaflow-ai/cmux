@@ -139,6 +139,22 @@ pub(crate) fn with_doc<T>(
     value
 }
 
+/// The stored document and the key of its write (`(registry id, epoch)`), when that key is not
+/// `held`: what a follower of the document reads after a commit (server/sidebar_doc_follow.rs). `None`
+/// while the document is the one `held` names, at the cost of two `meta` reads, and before the
+/// document exists.
+pub(crate) fn read_if_written(
+    connection: &Connection,
+    held: Option<&(String, String)>,
+) -> anyhow::Result<Option<((String, String), Doc)>> {
+    let Some(key) = cache_key(connection)? else { return Ok(None) };
+    if held == Some(&key) {
+        return Ok(None);
+    }
+    let doc = with_doc(connection, |doc| Ok(doc.clone()))?;
+    Ok(Some((key, doc)))
+}
+
 /// Ends a lease: puts the document back (or drops it), also on unwind.
 struct Lease<'c> {
     connection: &'c Connection,
@@ -382,6 +398,8 @@ pub(crate) fn migrate_at_open(connection: &Connection) -> anyhow::Result<()> {
             eprintln!("cmux-tui: repaired the stored sidebar document");
         }
         changed |= lift_icon_urls(&mut repaired);
+        // A pin inside a group (`extra.pinned` on the member) is stored and
+        // kept: an open makes no change to it (pinning-DESIGN.md rule 7).
         if meta(&tx, ARRANGEMENT_KEY)?.is_none() {
             let layout = super::sidebar_layout_store::document(&tx)?;
             changed |= backfill_arrangement(&layout, &mut repaired);

@@ -26,8 +26,12 @@
 #                  free, build in the canonical root. Its DerivedData is kept,
 #                  so the build is incremental from the host's last Release
 #                  compile there (changes judged by content, not file times),
-#                  and every task that has to run asks the cache first. A node that does not answer, a busy root or a
-#                  failed clone builds the fallback way at once; nothing waits.
+#                  and every task that has to run asks the cache first. A node
+#                  that does not answer builds the same way in a second root,
+#                  CMUX_NEXT_RELEASE_PLAIN_ROOT (default FLEET_CAS_ROOT/
+#                  next-release-plain), with the cache off; "off" there builds
+#                  the fallback way. A busy root or a failed clone builds the
+#                  fallback way at once; nothing waits.
 #   write          The trusted writer only (cmuxterm-hq build-fleet catch-up
 #                  fill, under fleet-cas-writer-build.sh, which publishes the
 #                  fill's marker). Refused in GitHub Actions. The DerivedData
@@ -94,9 +98,22 @@ while IFS= read -r setting; do
     *) continue ;;
   esac
   plugin_settings+="$setting"$'\n'
-done <<< "$helper_output"
+done < <(printf '%s\n' "$helper_output")
 plugin_settings="${plugin_settings%$'\n'}"
-(( plugin_ok && remote_ok )) || refuse_or_fallback 3 "the fleet-cas node does not answer on $socket"
+use_cache=1
+if ! (( plugin_ok && remote_ok )); then
+  [[ "$mode" != write ]] || refuse_or_fallback 3 "the fleet-cas node does not answer on $socket"
+  # No node (every AWS Mac, a mini whose node is down): still build incrementally, in a canonical
+  # root of its own with the cache off. The fallback DerivedData is keyed on the runner's name, and
+  # a per-job runner's name is new for every job, so it was always cold: 6 of the 16 Release compiles
+  # cut at 60 min on per-job runners, 2026-11-24..26. Its own root, because turning the cache on or
+  # off in one DerivedData rebuilds everything. CMUX_NEXT_RELEASE_PLAIN_ROOT=off builds the old way.
+  plain_root="${CMUX_NEXT_RELEASE_PLAIN_ROOT:-$fleet_root/next-release-plain}"
+  [[ "$plain_root" != off ]] || fallback "the fleet-cas node does not answer on $socket"
+  note "the fleet-cas node does not answer on $socket; building in the host's plain root, cache off"
+  cas_root="$plain_root"
+  use_cache=0
+fi
 
 # The lock, without waiting: busy means another Release compile owns the root right now.
 lock_status=0
@@ -132,13 +149,58 @@ elif [[ -d "$derived_data" ]]; then
   fi
 fi
 
-# The local CAS path is part of the keys too, so it is the fleet root's fixed one.
-CMUX_NEXT_RELEASE_XCODE_SETTINGS="$(printf '%s\n' \
-  COMPILATION_CACHE_ENABLE_CACHING=YES \
-  "COMPILATION_CACHE_CAS_PATH=$fleet_root/cas" \
-  COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES \
-  "$plugin_settings")"
-export CMUX_NEXT_RELEASE_XCODE_SETTINGS
+if (( use_cache )); then
+  cas_limit_bytes=3221225472
+  if [[ -f "$here/lib/compilation-cache.sh" ]]; then
+    # shellcheck source=lib/compilation-cache.sh
+    source "$here/lib/compilation-cache.sh"
+    cas_limit_bytes="$(cmux_next_cas_limit_bytes "$fleet_root/cas")"
+  fi
+  # Match scripts/ci/fleet-compilation-cache.sh: prefix-map checkout and DerivedData to
+  # /^repo and /^dd so keys are path-portable across checkouts and reusable across channels,
+  # and disable Swift batch mode when caching is enabled (Xcode 27.2 replayCachedDiagnostics guard).
+  # Match scripts/ci/fleet-compilation-cache.sh: Xcode 26.6 does not unmap
+  # *_OTHER_PREFIX_MAPPINGS in appintentsmetadataprocessor; emit them only on
+  # Xcode >= 27 (or when version.plist cannot be read).
+  _xcode_major=""
+  _dev_dir="${DEVELOPER_DIR:-}"
+  [[ -n "$_dev_dir" ]] || _dev_dir="$(xcode-select -p 2>/dev/null || true)"
+  if [[ -n "$_dev_dir" && -f "$_dev_dir/../version.plist" ]]; then
+    _xcode_major="$(sed -n '/<key>CFBundleShortVersionString<\/key>/{n;s/.*<string>\([0-9][0-9]*\).*/\1/p;}' "$_dev_dir/../version.plist" | head -n 1)"
+  fi
+  prefix_maps=()
+  if [[ -z "$_xcode_major" ]] || (( _xcode_major >= 27 )); then
+    for _pair in "${src%/}:/^repo" "${derived_data%/}:/^dd"; do
+      _p="${_pair%%:*}" _t="${_pair#*:}"
+      case "$_p" in *[[:space:]]*) ;; /?*) prefix_maps+=("$_p=$_t") ;; esac
+    done
+  fi
+  other_prefix_lines=()
+  if (( ${#prefix_maps[@]} > 0 )); then
+    other_prefix_lines=(
+      "SWIFT_OTHER_PREFIX_MAPPINGS=${prefix_maps[*]}"
+      "CLANG_OTHER_PREFIX_MAPPINGS=${prefix_maps[*]}"
+    )
+  fi
+  # The local CAS path is part of the keys too, so it is the fleet root's fixed one.
+  CMUX_NEXT_RELEASE_XCODE_SETTINGS="$(printf '%s\n' \
+    COMPILATION_CACHE_ENABLE_CACHING=YES \
+    "COMPILATION_CACHE_LIMIT_SIZE=$cas_limit_bytes" \
+    "COMPILATION_CACHE_CAS_PATH=$fleet_root/cas" \
+    SWIFT_ENABLE_PREFIX_MAPPING=YES \
+    CLANG_ENABLE_PREFIX_MAPPING=YES \
+    SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+    CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+    COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES \
+    'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))' \
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES \
+    ${other_prefix_lines[@]+"${other_prefix_lines[@]}"} \
+    "$plugin_settings")"
+  export CMUX_NEXT_RELEASE_XCODE_SETTINGS
+else
+  unset CMUX_NEXT_RELEASE_XCODE_SETTINGS
+fi
 # clear-stale-scheme-build-state.sh accepts this root's DerivedData (stale-module recovery).
 export CMUX_NEXT_RELEASE_CAS_ROOT="$cas_root"
 # Every runner on the host has its own checkout, with its own file times, and the clone keeps
@@ -146,6 +208,10 @@ export CMUX_NEXT_RELEASE_CAS_ROOT="$cas_root"
 # whichever runner cloned it (as compile-app-host-test-product.sh does).
 export XCBUILD_FILE_SYSTEM_MODE=checksum-only
 [[ -z "${GITHUB_ENV:-}" ]] || echo "CMUX_NEXT_RELEASE_DERIVED_DATA=$derived_data" >> "$GITHUB_ENV" || true
-note "$mode: building $head in $src into $derived_data through the fleet-cas node"
+if (( use_cache )); then
+  note "$mode: building $head in $src into $derived_data through the fleet-cas node"
+else
+  note "$mode: building $head in $src into $derived_data (kept, no compile cache)"
+fi
 # The clone's own script, so the build's paths are the canonical ones.
 exec "$src/scripts/cmux-next/check-release-compile.sh" "$derived_data"

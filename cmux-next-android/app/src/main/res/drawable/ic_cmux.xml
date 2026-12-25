@@ -1,0 +1,4 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetTop="22%" android:insetBottom="22%"
+    android:insetLeft="27%" android:insetRight="27%"
+    android:drawable="@drawable/launch_mark" />

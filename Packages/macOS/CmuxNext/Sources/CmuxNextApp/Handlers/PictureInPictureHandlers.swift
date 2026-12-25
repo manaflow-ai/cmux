@@ -47,7 +47,7 @@ enum PictureInPictureHandlers {
             let (target, shown) = (invocation.target, invocation.target == nil ? card(cache) : nil)
             let media = target.flatMap { $0.kind == .tab ? cache.existingBrowser($0.id)?.tab.state.media : nil }
             return WindowRules().pipRow(.init(enabled: enabled(), target: target.map { $0.kind == .tab ? "tab" : "other" } ?? "card",
-                                              video: media?.isVideo ?? shown?.canPictureInPicture ?? false,
+                                              video: media?.canPictureInPicture ?? shown?.canPictureInPicture ?? false,
                                               floating: media?.isPictureInPicture ?? shown?.isPictureInPicture ?? false))
         }
         ActionTargetVisibility.hide(actionID, in: registry) { row($0)?.hidden ?? true }
@@ -83,10 +83,10 @@ enum PictureInPictureHandlers {
         // The card's tab by its page's tab id (a moved or adopted page keeps another key); runs only on this action.
         let shown = cache.pageRequests.sidebarNowPlaying.shownTab.flatMap { playing in
             cache.browsers.values.first(where: { $0.tab.id == playing })?.tab
-        }.flatMap { $0.state.media?.isVideo == true ? $0 : nil }
+        }.flatMap { $0.state.media?.canPictureInPicture == true ? $0 : nil }
         let focused = ctx.services.windows.active?.focusedPane?.stripModel.selectedID.flatMap { cache.existingBrowser($0.rawValue)?.tab }
         let facts = WindowRules.PipFacts(named: naming, namedPage: named != nil, card: invocation[cardArgument]?.boolValue == true,
-                                         shownVideo: shown != nil, focused: focused != nil, focusedVideo: focused?.state.media?.isVideo == true)
+                                         shownVideo: shown != nil, focused: focused != nil, focusedVideo: focused?.state.media?.canPictureInPicture == true)
         switch WindowRules().pipPage(facts) { // cmux-window-rules `browser::pip_page`
         case .named?: return named
         case .shown?: return shown
@@ -99,27 +99,27 @@ enum PictureInPictureHandlers {
 
 enum PictureInPictureStrings {
     static var exit: String {
-        String(localized: "pictureInPicture.menu.exit", defaultValue: "Exit Picture in Picture", table: "Music", bundle: .module)
+        String(localized: "pictureInPicture.menu.exit", defaultValue: "Exit Picture in Picture", table: "Music", bundle: .module.inAppLanguage)
     }
 
     static var off: String {
         String(localized: "pictureInPicture.refusal.off",
                defaultValue: "Picture in Picture is turned off: turn on media.pictureInPicture.enabled in Settings › Browser › Media.",
-               table: "Music", bundle: .module)
+               table: "Music", bundle: .module.inAppLanguage)
     }
 
     static var noVideo: String {
         String(localized: "pictureInPicture.refusal.noVideo", defaultValue: "No video to show in Picture in Picture.",
-               table: "Music", bundle: .module)
+               table: "Music", bundle: .module.inAppLanguage)
     }
 
     static var unsupported: String {
         String(localized: "pictureInPicture.refusal.unsupported", defaultValue: "This video can’t play in Picture in Picture.",
-               table: "Music", bundle: .module)
+               table: "Music", bundle: .module.inAppLanguage)
     }
 
     static var needsPage: String {
         String(localized: "pictureInPicture.refusal.needsPage", defaultValue: "Picture in Picture works on a web page’s video.",
-               table: "Music", bundle: .module)
+               table: "Music", bundle: .module.inAppLanguage)
     }
 }

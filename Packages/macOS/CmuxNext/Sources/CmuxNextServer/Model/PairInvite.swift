@@ -52,8 +52,6 @@ public nonisolated enum PairInviteFrame: Sendable, Equatable {
 
     /// The socket's close code at expiry.
     public static let expiryCloseCode = 4408
-    /// The two subprotocols the watch socket is opened with.
-    public static func protocols(secret: String) -> [String] { ["cmux.pair-invite.v1", "watch.\(secret)"] }
 
     /// One text frame; nil for an unknown or malformed one (it is skipped).
     public static func decode(_ data: Data) -> PairInviteFrame? {
@@ -79,9 +77,8 @@ public nonisolated enum PairInviteFrame: Sendable, Equatable {
             return Date(timeIntervalSince1970: number.doubleValue / 1000)
         }
         guard let text = value as? String else { return nil }
-        let full = ISO8601DateFormatter()
-        full.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return full.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(text))
     }
 }
 

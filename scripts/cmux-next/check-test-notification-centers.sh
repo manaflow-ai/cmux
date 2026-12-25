@@ -51,18 +51,31 @@ def swift_tests():
         return sorted(os.path.join(d, n) for d, _, names in os.walk(tests) for n in names if n.endswith(".swift"))
 
 failures = []
+root_dir = os.path.dirname(tests)
 for path in swift_tests():
     if not os.path.isfile(path):
         continue
-    lines = open(path, encoding="utf-8").read().split("\n")
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if b".default" not in raw and b"notificationCenter" not in raw:
+        continue
+    text = raw.decode("utf-8")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
     for index, line in enumerate(lines):
+        if ".default" not in line and "notificationCenter" not in line:
+            continue
+        if line.lstrip().startswith("//"):
+            continue
         code = code_of(line)
-        if line.lstrip().startswith("//") or not (POST.search(code) or PASSED.search(code)):
+        is_post = bool(POST.search(code))
+        if not is_post and not PASSED.search(code):
             continue
         if ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])):
             continue
-        what = "posts to" if POST.search(code) else "hands a poster"
-        failures.append(f"{os.path.relpath(path, os.path.dirname(tests))}:{index + 1}: {what} a process-global notification center")
+        what = "posts to" if is_post else "hands a poster"
+        failures.append(f"{os.path.relpath(path, root_dir)}:{index + 1}: {what} a process-global notification center")
 
 for failure in failures:
     print("test-notification-centers: " + failure)

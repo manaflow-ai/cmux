@@ -86,7 +86,84 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bench_launch import LaunchError  # noqa: E402  (a failed launch is a SystemExit subclass: a stage error, not a signal)
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
 SUBSYSTEM = "com.cmuxterm.app.next"
+
+
+def _linux_pid_ppid_command(proc="/proc"):
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    rows = []
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            pdir = entry.path
+            try:
+                with open(os.path.join(pdir, "stat"), "rb") as fh:
+                    raw_stat = fh.read(512)
+            except OSError:
+                continue
+            lparen = raw_stat.find(b"(")
+            rparen = raw_stat.rfind(b")")
+            if lparen < 0 or rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 2:
+                continue
+            try:
+                ppid = int(parts[1])
+            except ValueError:
+                continue
+            cmd = ""
+            try:
+                with open(os.path.join(pdir, "cmdline"), "rb") as fh:
+                    raw_cmd = fh.read()
+                if raw_cmd:
+                    cmd = raw_cmd.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "surrogateescape").strip()
+            except OSError:
+                pass
+            if not cmd:
+                comm = raw_stat[lparen + 1:rparen].decode("utf-8", "surrogateescape")
+                cmd = f"[{comm}]" if comm else ""
+            if cmd:
+                rows.append((int(name), ppid, cmd))
+    return rows
+
+
+def _linux_pgid_live_members(target_pgid, proc="/proc"):
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    found = []
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            try:
+                with open(os.path.join(entry.path, "stat"), "rb") as fh:
+                    raw = fh.read(512)
+            except OSError:
+                continue
+            rparen = raw.rfind(b")")
+            if rparen < 0:
+                continue
+            parts = raw[rparen + 1:].split()
+            if len(parts) < 3:
+                continue
+            if parts[0].startswith(b"Z"):
+                continue
+            try:
+                if int(parts[2]) == target_pgid:
+                    found.append(int(name))
+            except ValueError:
+                continue
+    return found
 # Tracks that are not OS threads (signpost lanes, daemon spans, stalls, syscalls, driver) get ids from here up
 # (SyntheticTracks). Perfetto's JSON importer reads pid and tid as uint32 and puts an event whose id does not fit
 # on the pid's own track, where slices of different tracks overlap without nesting and are dropped; under 2^31
@@ -416,7 +493,16 @@ def role_from_name(name):
 
 def ps_snapshot(bundle):
     """{pid: {role, command, ppid}} of the bundle's processes and WindowServer."""
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        rows = _linux_pid_ppid_command()
+        if rows is not None:
+            found = {}
+            for pid, ppid, cmd in rows:
+                role = role_of(cmd, bundle)
+                if role:
+                    found[pid] = {"role": role, "command": cmd[:400], "ppid": ppid}
+            return found
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
     found = {}
     for line in out.splitlines():
         parts = line.strip().split(None, 2)
@@ -606,6 +692,7 @@ class FileFollower:
 
     def __init__(self, source, stamped):
         self.source, self.stamped, self.proc, self.thread, self.out = source, stamped, None, None, None
+        self.bytes_seen = 0
 
     def start(self, hold=contextlib.nullcontext):
         open(self.source, "a").close()
@@ -613,6 +700,7 @@ class FileFollower:
 
         def read():
             for line in self.proc.stdout:
+                self.bytes_seen += len(line.encode())
                 line = line.strip()
                 if line:
                     self.out.write(json.dumps({"at_us": uptime_us(), "line": line}) + "\n")
@@ -625,7 +713,18 @@ class FileFollower:
             self.thread.start()
 
     def stop(self):
-        time.sleep(0.3)  # the last line written before the stop reaches tail (one kqueue wakeup)
+        # Wait until tail has passed on every byte the source held at the stop (the last line written before it).
+        # Best effort: a truncated or replaced source can leave the count off, then the stop goes on after 5 s.
+        if self.proc and self.thread:
+            try:
+                size = os.path.getsize(self.source)
+            except OSError:
+                size = 0
+            deadline = time.monotonic() + 5
+            while self.bytes_seen < size and self.thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if self.bytes_seen < size:
+                note(f"spans: tail passed on {self.bytes_seen} of {size} bytes before the stop")
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             self.proc.wait(timeout=10)
@@ -964,6 +1063,10 @@ class WrappedCommand:
         """PIDs in the command's process group that still run, its leader included while it runs."""
         if self.proc is None:
             return []
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            found = _linux_pgid_live_members(self.proc.pid)
+            if found is not None:
+                return found
         out = subprocess.run(["ps", "-axo", "pid=,pgid=,stat="], capture_output=True, text=True, timeout=PS_S).stdout
         found = []
         for line in out.splitlines():
@@ -1349,16 +1452,20 @@ class Recording:
         if opts.storm_hz > 0:
             self.storm = Storm(self.app.cli_run, self.workspaces, self.groups, opts.storm_hz, self.driver_events)
         self.typist = Typist(self.rpc, opts.key_interval, opts.chord_every, self.driver_events)
-        time.sleep(1.0)  # the recorders' first second is their own start-up cost; the scenario starts after it
+        # sleep-ok: a fixed one-second lead-in kept out of the scenario: the recorders' first second is their own
+        # start-up cost, and every trace gets the same lead-in so runs compare.
+        time.sleep(1.0)
         self.phase = {"kind": "phase", "name": f"scenario {opts.scenario}", "start_us": uptime_us(), "end_us": None,
                       "args": {}}
         self.driver_events.append(self.phase)
         if self.storm:
             self.storm.start()
         self.typist.start()
-        time.sleep(opts.seconds)  # the measured window itself
+        time.sleep(opts.seconds)  # sleep-ok: the measured window itself
         self.stop_driver()
-        time.sleep(1.0)  # the last action's frames and replies land inside the window
+        # sleep-ok: a fixed one-second tail of recording after the last action, part of the recorded window, so its
+        # frames and replies land inside every trace alike.
+        time.sleep(1.0)
 
     def kill_wrapped(self):
         """The wrap-stop stage passed its bound or failed: SIGKILL the command's group (bounded) and say so."""
@@ -3144,13 +3251,13 @@ def check_stage_bounds():
     stages = Stages(meta, heartbeat_s=0.1, log=lines.append)
     started = time.monotonic()
     with stages.run("window", bound=0.3, on_abort=lambda: cleaned.append("window")):
-        time.sleep(5)
+        time.sleep(5)  # sleep-ok: a simulated hung stage the 0.3 s bound must end
     assert time.monotonic() - started < 2, "the stage did not end at its bound"
     assert meta["timed_out"] == ["window"] and cleaned == ["window"], (meta, cleaned)
     assert any("still running" in line for line in lines) and any("PASSED ITS BOUND" in line for line in lines), lines
     try:
         with stages.run("launch", bound=0.2, fatal=True):
-            time.sleep(5)
+            time.sleep(5)  # sleep-ok: a simulated hung stage the 0.2 s bound must end
         raise AssertionError("a fatal stage past its bound must re-raise")
     except StageTimeout as error:
         assert error.name == "launch", error
@@ -3198,7 +3305,7 @@ def check_hold_defers_the_bound():
     try:
         with stages.run("recorders-start", bound=0.2, fatal=True):
             with stages.hold():
-                time.sleep(0.5)  # the alarm fires in here
+                time.sleep(0.5)  # sleep-ok: a simulated slow spawn the 0.2 s alarm fires inside
                 held.append("child")
             raise AssertionError("the deferred bound must raise when the hold ends")
     except StageTimeout:
@@ -3217,7 +3324,7 @@ class FakeSource:
         if self.behavior == "raise":
             raise RuntimeError("CDP error: tracingComplete never came")
         if self.behavior == "hang":
-            time.sleep(5)
+            time.sleep(5)  # sleep-ok: a simulated hung recorder stop
         return True
 
     def kill(self):
@@ -3304,7 +3411,7 @@ def check_xctrace_held_before_start():
         def start(self, hold=contextlib.nullcontext):
             with hold():
                 self.events.append("spawned")
-            time.sleep(5)  # xctrace waits for an authorization prompt nobody answers
+            time.sleep(5)  # sleep-ok: simulated: xctrace waits for an authorization prompt nobody answers
 
         def interrupt(self):
             self.events.append("interrupt")
@@ -3504,7 +3611,7 @@ def check_bound_inside_a_swallowing_wait():
     stages = Stages(meta, heartbeat_s=60, log=lambda line: None)
     started = time.monotonic()
     with stages.run("stress-build", bound=0.3):
-        stress_lib.wait(lambda: time.sleep(5), 30)
+        stress_lib.wait(lambda: time.sleep(5), 30)  # sleep-ok: a simulated slow predicate the bound must cut
     assert time.monotonic() - started < 2, f"the stage ran {time.monotonic() - started:.1f} s past its 0.3 s bound"
     assert meta["timed_out"] == ["stress-build"], meta
 

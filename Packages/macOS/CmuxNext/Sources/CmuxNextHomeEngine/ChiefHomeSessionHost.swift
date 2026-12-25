@@ -49,9 +49,12 @@ public nonisolated struct ChiefHomeSessionHost: AgentPaneHostProviding {
         await fallback.restartAcpmux(owner: owner)
     }
 
-    /// Restart agent service goes where the pane's handshake goes (``AcpmuxChiefSessionRouter``).
-    public func restartStuckAcpmux(sessionId: String?) async -> Bool {
-        await resolved().restartStuckAcpmux(sessionId: sessionId)
+    public func acpmuxAnswers() -> AsyncStream<Void>? {
+        fallback.acpmuxAnswers()
+    }
+
+    public func answerEnvironment(socket: String) async -> AcpmuxEnvironment? {
+        await resolved().answerEnvironment(socket: socket)
     }
 
 }

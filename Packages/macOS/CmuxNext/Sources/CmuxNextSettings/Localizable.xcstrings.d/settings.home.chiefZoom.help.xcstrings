@@ -1,0 +1,137 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "settings.home.chiefZoom.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The display size for the Chief chat. Cmd-0 resets it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حجم عرض دردشة Chief. يعيده Cmd-0 إلى الحجم الأصلي."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Veličina prikaza Chief chata. Cmd-0 je vraća na početnu vrijednost."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visningsstørrelsen for Chief-chat. Cmd-0 nulstiller den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Darstellungsgröße des Chief-Chats. Cmd-0 setzt sie zurück."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El tamaño de visualización del chat de Chief. Cmd-0 lo restablece."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La taille d’affichage du chat Chief. Cmd-0 la réinitialise."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La dimensione di visualizzazione della chat di Chief. Cmd-0 la reimposta."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief チャットの表示サイズです。Cmd-0 でリセットします。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ទំហំបង្ហាញសម្រាប់ជជែក Chief។ ចុច Cmd-0 ដើម្បីកំណត់ឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 채팅의 표시 크기입니다. Cmd-0으로 초기화합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visningsstørrelsen for Chief-chatten. Cmd-0 tilbakestiller den."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rozmiar wyświetlania czatu Chief. Cmd-0 przywraca domyślny."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O tamanho de exibição do chat do Chief. Cmd-0 redefine."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Размер отображения чата Chief. Cmd-0 сбрасывает его."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ขนาดการแสดงผลสำหรับแชท Chief กด Cmd-0 เพื่อรีเซ็ต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief sohbetinin görüntüleme boyutu. Cmd-0 sıfırlar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Розмір відображення чату Chief. Cmd-0 скидає його."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kích thước hiển thị cho trò chuyện Chief. Nhấn Cmd-0 để đặt lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 聊天的显示大小。按 Cmd-0 重置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 聊天的顯示大小。按 Cmd-0 重設。"
+          }
+        }
+      }
+    }
+  }
+}

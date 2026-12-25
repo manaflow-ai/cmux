@@ -13,7 +13,7 @@ extension SidebarListViewComponents {
     /// scrolling its row into view first.
     @discardableResult
     func showHoverCard(for id: WorkspaceID) -> Bool {
-        guard let window else { return false }
+        guard !model.isOnboardingLocked, let window else { return false }
         if workspaces[id] != nil, let row = displayed.row(for: .workspace(id)) {
             scrollToVisible(frame(for: row))
         } else if let pinned = blockItemView(for: id) {
@@ -32,7 +32,7 @@ extension SidebarListViewComponents {
     /// list's own hover rule, that may have a card now: none during a drag or rename, or off the visible rows.
     /// A pinned workspace's row (an item of a block, `blockWorkspace(at:)`) has the same card.
     func hoverCardWorkspace(at point: CGPoint) -> WorkspaceID? {
-        guard drag == nil, !inlineRename.isActive, visibleRect.contains(point), !isHiddenOrHasHiddenAncestor else { return nil }
+        guard !model.isOnboardingLocked, drag == nil, !inlineRename.isActive, visibleRect.contains(point), !isHiddenOrHasHiddenAncestor else { return nil }
         // The list's own rows (a dictionary): `model.isPlaceholder` walks every section, and this
         // runs on each scroll frame (hover geometry), O(workspaces) per frame at 1,000 rows.
         switch hoverHit(at: point)?.key {
@@ -49,7 +49,7 @@ extension SidebarListViewComponents {
     /// (`sidebar.hoverCards.groups.workspaceGroups`): none during a drag, a rename or an open group
     /// editor. One row lookup by position, like a workspace row's: a hover never walks the groups.
     func hoverCardGroup(at point: CGPoint) -> GroupID? {
-        guard DesignSettings.shared.groupHoverCard.workspaceGroups, drag == nil, !inlineRename.isActive,
+        guard !model.isOnboardingLocked, DesignSettings.shared.groupHoverCard.workspaceGroups, drag == nil, !inlineRename.isActive,
               visibleRect.contains(point), !isHiddenOrHasHiddenAncestor,
               case .group(let id)? = (stuckHit(at: point) ?? displayed.row(at: point.y))?.key, groups[id] != nil, !isEmptyTree(id) else { return nil }
         return id
@@ -74,6 +74,12 @@ extension SidebarListViewComponents {
         if let row = displayed.row(for: .workspace(id)) { return window.convertToScreen(convert(frame(for: row), to: nil)) }
         guard let pinned = blockItemView(for: id) else { return nil }
         return window.convertToScreen(pinned.convert(pinned.pill.frame, to: nil))
+    }
+    /// Workspace `id`'s row on screen, a list row scrolled into view first; a pinned workspace is its drawn pill,
+    /// which has no list row (`debug.mouse`'s `row` and the icon picker find pinned rows here too).
+    func rowFrameOnScreen(for id: WorkspaceID) -> CGRect? {
+        if let row = displayed.row(for: .workspace(id)) { scrollToVisible(frame(for: row)) }
+        return hoverCardAnchor(for: id)
     }
     /// A workspace preview touches the row's fill, before the sidebar's resize/drag thumb.
     /// Pinned items use their drawn pill rather than their wider layout cell.
@@ -123,16 +129,24 @@ extension SidebarViewComponents {
         set { list.hoverCard.timelineSource = newValue }
     }
 
+    /// A tab's picture for the workspace card's split miniature (#51768); nil draws each pane's kind mark only.
+    public var tabPictures: SidebarTabThumbnails.Provider? {
+        get { list.hoverCard.thumbnails.provider }
+        set { list.hoverCard.thumbnails.provider = newValue }
+    }
+
+    /// How often a showing workspace card asks for its tiles' newer pictures (``SidebarTabThumbnails/refreshInterval``).
+    public var tabPicturesRefreshInterval: Duration {
+        get { list.hoverCard.thumbnails.refreshInterval }
+        set { list.hoverCard.thumbnails.refreshInterval = newValue }
+    }
+
     /// True while the workspace hover card samples resources.
     public var isSamplingResources: Bool { list.hoverCard.resources.isOpen }
 
     /// Workspace `id`'s row on screen, scrolled into view first; nil when the
     /// row is not shown (the icon picker anchors its popover here).
-    public func rowFrameOnScreen(for id: WorkspaceID) -> CGRect? {
-        guard let row = list.displayed.row(for: .workspace(id)) else { return nil }
-        list.scrollToVisible(list.frame(for: row))
-        return list.hoverCardAnchor(for: id)
-    }
+    public func rowFrameOnScreen(for id: WorkspaceID) -> CGRect? { list.rowFrameOnScreen(for: id) }
 
     /// Group `id`'s row on screen (its header, or the one row it draws as), scrolled into view first; nil when
     /// neither is shown (the icon picker anchors its popover here).

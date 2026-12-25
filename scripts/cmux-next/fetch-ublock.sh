@@ -35,7 +35,7 @@ target="$cache_root/$UBLOCK_VERSION"
 
 stage() {
   /usr/bin/python3 -I - "$@" <<'PY'
-import base64, hashlib, json, os, shutil, stat, sys, tempfile, urllib.request, zipfile
+import base64, hashlib, http.client, json, os, shutil, stat, sys, tempfile, time, urllib.error, urllib.request, zipfile
 from pathlib import Path, PurePosixPath
 
 (target, version, ext_id, zip_url, zip_sha, source_url, key_b64, source_sha, manifest_sha) = sys.argv[1:10]
@@ -67,8 +67,24 @@ if ext_id_for(key) != ext_id:
 work = Path(tempfile.mkdtemp(prefix="cmux-ublock-", dir=target.parent if target.parent.exists() else None))
 try:
     zip_path = work / "ublock.zip"
-    with urllib.request.urlopen(zip_url, timeout=120) as response, zip_path.open("wb") as out:
-        shutil.copyfileobj(response, out)
+    # A cold cache downloads from GitHub. One dropped connection (RemoteDisconnected, a reset, a timeout, a 5xx)
+    # failed whole nightly builds (runs 49362009296 and 49364899165, 2026-12-14): retry it; the pinned sha256 below
+    # still decides what is staged. CMUX_UBLOCK_DOWNLOAD_URL only changes where the same pinned bytes come from.
+    download = os.environ.get("CMUX_UBLOCK_DOWNLOAD_URL") or zip_url
+    delay = float(os.environ.get("CMUX_UBLOCK_RETRY_DELAY_S", "5"))
+    attempts = 4
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(download, timeout=120) as response, zip_path.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            break
+        except (OSError, http.client.HTTPException) as error:
+            permanent = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
+            if permanent or attempt == attempts:
+                raise
+            print(f"uBlock Origin download attempt {attempt} of {attempts} failed ({error!r}); "
+                  f"retrying in {delay * attempt:.0f}s", file=sys.stderr)
+            time.sleep(delay * attempt)
     actual = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     if actual != zip_sha:
         sys.exit(f"uBlock Origin ZIP sha256 {actual} != pinned {zip_sha}")

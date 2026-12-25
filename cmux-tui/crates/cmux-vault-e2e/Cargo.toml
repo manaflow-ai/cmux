@@ -1,0 +1,36 @@
+[package]
+name = "cmux-vault-e2e"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "cmux vault (vault-v1): the end-to-end encrypted secrets vault's crypto, .env import, delivery plan and sans-I/O client, shared by the CLI, the daemon, the iPhone and cmux-host (cmuxterm-hq docs/design/e2e-vault.md)."
+
+[lints]
+workspace = true
+
+[features]
+# Default enables HPKE/ChaCha20-Poly1305 vault cryptography (`crypto`, `client`, `machine`).
+# Callers that only need `.env` parsing, delivery planning, snapshot policy, scopes, and
+# base64url helpers (`dotenv`, `plan`, `snapshot`, `Scope`, `b64`) can disable default features
+# to skip `hpke`, `chacha20poly1305`, `rand_core`, `getrandom`, and `sha2`.
+default = ["crypto"]
+crypto = [
+    "dep:chacha20poly1305",
+    "dep:getrandom",
+    "dep:hpke",
+    "dep:rand_core",
+    "dep:sha2",
+]
+
+[dependencies]
+base64 = "0.22"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
+getrandom = { workspace = true, optional = true }
+hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"], optional = true }
+rand_core = { version = "0.9", default-features = false, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true, optional = true }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }

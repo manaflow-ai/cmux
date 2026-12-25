@@ -82,12 +82,33 @@ import Testing
         #expect(gaps.isEmpty, "actions missing from their target's menu:\n\(gaps.joined(separator: "\n"))")
     }
 
+    /// The pane's + button menu offers New Browser Tab (`openBrowser.chromium`, a tab action) after the tab menu
+    /// lost its New folder (#76346, #81719): its rows create the pane's tabs, so it counts for the tab kind.
+    @Test func thePlusButtonMenuCountsForTheTabsItCreates() {
+        #expect(ActionMenuContext.newTab.contentKinds.contains(.tab))
+    }
+
     /// The menus are generated from the placements: each menu shows exactly
-    /// the actions placed in it, nothing hand-added and nothing dropped.
+    /// the actions placed in it, nothing hand-added and nothing dropped. A menu with a curated More
+    /// (`ContextMenuEssentials.Rows.more`, the workspace row, #66977) shows only placed rows and leaves
+    /// the rest to the palette, which must offer each.
     @Test func generatedMenusShowExactlyThePlacements() {
         for context in ActionMenuContext.allCases {
             let shown = Set(ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: context)))
-            let placed = Set(catalog.filter { $0.surfacePlan.contextMenus.contains { $0.context == context } }.map(\.id))
+            let placedAll = catalog.filter { $0.surfacePlan.contextMenus.contains { $0.context == context } }
+            // A palette-only action keeps its placements but never shows a menu row (``ActionID/isPaletteOnly``,
+            // #76650, ContextMenuCatalog); the palette must offer it instead.
+            for descriptor in placedAll where descriptor.id.isPaletteOnly {
+                #expect(descriptor.surfacePlan.palette.isOffered, "\(context): palette-only \(descriptor.id) is not in the palette")
+            }
+            let placed = Set(placedAll.filter { !$0.id.isPaletteOnly }.map(\.id))
+            if ContextMenuEssentials.menus[context]?.more != nil {
+                #expect(shown.isSubset(of: placed), "\(context): shown-only \(shown.subtracting(placed))")
+                for id in placed.subtracting(shown) {
+                    #expect(catalog.first { $0.id == id }?.surfacePlan.palette.isOffered == true, "\(context): \(id) left the menu and the palette")
+                }
+                continue
+            }
             #expect(shown == placed, "\(context): shown-only \(shown.subtracting(placed)), placed-only \(placed.subtracting(shown))")
             #expect(!shown.isEmpty, "\(context) menu is empty")
         }
@@ -103,13 +124,13 @@ import Testing
     /// some of its catalog rows is counted where it is built (``countedAtItsBuilder``), with
     /// the rows that builder hides; its catalog list here is longer than any menu it shows.
     /// A row the registry leaves out of every menu is not counted either: a catalog row whose App
-    /// handler has not landed is bound unavailable and hidden (``TerminalToChatPlaceholders``,
+    /// handler has not landed is bound unavailable and hidden (``HandlerPlaceholders``,
     /// #44082), so it is never seen. The catalog's own test (cmux-action-catalog
     /// `swift_parity.rs`, `menus_keep_a_short_top_level`) counts every row the crate places, so
     /// the next pin cannot bring them back over the cap once their handlers land.
     @Test func everyMenuKeepsAShortTopLevel() {
         let registry = ActionRegistry.standard()
-        TerminalToChatPlaceholders.bind(into: registry)
+        HandlerPlaceholders.bind(into: registry)
         for context in ActionMenuContext.allCases {
             let entries = ContextMenuCatalog.shared.entries(for: context)
             let target = ActionInvocation(target: context.targetKind.map { ActionTargetRef(kind: $0, id: "t1") })
@@ -120,10 +141,14 @@ import Testing
                 default: true
                 }
             }
-            // A workspace row's and a tab's menu also have Copy ▸ (ContextMenuEssentials.copyFolder, Leo 2026-10-29).
-            let cap = [.terminalSelection, .workspaceRow, .tab].contains(context) ? 13 : 12
+            // The tab menu has no More ▸ dumpster and includes conditional rows (reloadTab, toggleTabAudioMute,
+            // terminal.connectedDevices, tabGroup.removeTab) that never all show at once (at most 11-12 visible).
+            // The workspace row's also has Archive above Close and Mark as Read or Unread (one of the two, #44931).
+            let cap = context == .tab ? 15 : context == .workspaceRow ? 14 : context == .terminalSelection ? 13 : 12
+            // Rows of which the App shows one (Mark as Read or Unread) count once.
+            let shown = ContextMenuEssentials.shownRowCount(rows.compactMap { entry -> String? in if case .action(let id) = entry { id.rawValue } else { "" } })
             if !Self.countedAtItsBuilder.contains(context) {
-                #expect(rows.count <= cap, "\(context) has \(rows.count) top-level rows")
+                #expect(shown <= cap, "\(context) has \(shown) top-level rows")
             }
             for case .folder(let folder, let children) in entries {
                 let count = ContextMenuCatalog.shared.referencedIDs(children).count
@@ -205,7 +230,7 @@ import Testing
         let url = Self.planURL("action-surfaces.json")
         // The catalog as Rust declares it (its order, plain titles): swift_parity.rs pairs these rows with
         // the crate's actions by position. `ActionCatalog.all` lists debug rows last as "Debug: <name>".
-        let current = ActionSurfaceExport.json(Self.exportedCatalog, titles: try Self.titleCatalog())
+        let current = ActionExports.surfacesJSON(titles: try Self.titleCatalog())
         if ProcessInfo.processInfo.environment["CMUX_UPDATE_ACTION_SURFACES"] == "1" {
             try current.write(to: url, atomically: true, encoding: .utf8)
         }
@@ -222,18 +247,16 @@ import Testing
     @Test(.enabled(if: ["CMUX_CHECK_GENERATED_EXPORTS", "CMUX_UPDATE_ACTION_SURFACES"].contains { ProcessInfo.processInfo.environment[$0] == "1" })) func reportIsFresh() throws {
         let url = Self.planURL("actions.md")
         let text = try String(contentsOf: url, encoding: .utf8)
-        let current = ActionSurfaceReport(Self.exportedCatalog, menus: .shared).markdown
-        let start = try #require(text.range(of: ActionSurfaceReport.begin), "actions.md has no generated block")
-        let end = try #require(text.range(of: ActionSurfaceReport.end), "actions.md has no generated block end")
+        let current = try #require(ActionExports.report(replacingBlockIn: text), "actions.md has no generated block")
         if ProcessInfo.processInfo.environment["CMUX_UPDATE_ACTION_SURFACES"] == "1" {
-            try (String(text[..<start.lowerBound]) + current + String(text[end.upperBound...])).write(to: url, atomically: true, encoding: .utf8)
+            try current.write(to: url, atomically: true, encoding: .utf8)
             return
         }
-        #expect(String(text[start.lowerBound..<end.upperBound]) == current, "actions.md is stale; rerun with CMUX_UPDATE_ACTION_SURFACES=1")
+        #expect(text == current, "actions.md is stale; rerun with CMUX_UPDATE_ACTION_SURFACES=1")
     }
 
     /// What the exports list: the Rust catalog's descriptors in its order, with their plain titles, not the palette's "Debug: <name>" ones.
-    nonisolated static var exportedCatalog: [ActionDescriptor] { RustActionCatalog.shared.descriptors }
+    static var exportedCatalog: [ActionDescriptor] { ActionExports.exportedCatalog }
 
     /// Every string catalog of CmuxNextActions, from the source tree.
     static func titleCatalog() throws -> ActionTitleCatalog {
@@ -242,8 +265,8 @@ import Testing
             .appendingPathComponent("Sources/CmuxNextActions")
         let files = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "xcstrings" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        return try ActionTitleCatalog(catalogs: files.map { ($0.deletingPathExtension().lastPathComponent, try Data(contentsOf: $0)) })
+            .map { (name: $0.lastPathComponent, data: try Data(contentsOf: $0)) }
+        return try ActionExports.titleCatalog(files: files)
     }
 
     /// Nearly every title names its key, and a named key's English text is

@@ -9,94 +9,172 @@
 pub const MAX_CHARACTERS: usize = 400_000;
 pub const MAX_LINES: usize = 4000;
 
+#[inline]
+fn count_chars(text: &str) -> usize {
+    // Count UTF-8 lead bytes (every byte that is not a 10xxxxxx continuation byte).
+    text.bytes().filter(|&b| (b & 0xC0) != 0x80).count()
+}
+
+/// Byte offset of the `n`-th Unicode scalar in `text`, or `text.len()` if fewer than `n`.
+fn nth_char_offset(text: &str, n: usize) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    let mut seen = 0usize;
+    for (idx, &b) in text.as_bytes().iter().enumerate() {
+        if (b & 0xC0) != 0x80 {
+            if seen == n {
+                return idx;
+            }
+            seen += 1;
+        }
+    }
+    text.len()
+}
+
 /// The output to print for `scrollback`: the newest lines within the
 /// limits, colors reset before and after, ending on a fresh line. None when
 /// nothing printable is left.
 pub fn replay(scrollback: &str) -> Option<String> {
     let clean = printable(scrollback);
-    let mut lines: Vec<&str> = clean.split('\n').collect();
-    while lines.last().is_some_and(|line| line.is_empty()) {
-        lines.pop();
-    }
-    if lines.is_empty() {
+    let trimmed = clean.trim_end_matches('\n');
+    if trimmed.is_empty() {
         return None;
     }
-    let start = lines.len().saturating_sub(MAX_LINES);
-    let mut kept: &[&str] = lines.get(start..).unwrap_or_default();
-    let mut count: usize = kept.iter().map(|line| line.chars().count() + 1).sum();
-    while count > MAX_CHARACTERS {
-        let Some((first, rest)) = kept.split_first() else { break };
-        if rest.is_empty() {
-            break;
+
+    // Keep at most the last `MAX_LINES` lines without allocating a `Vec<&str>`.
+    let mut start = 0usize;
+    let bytes = trimmed.as_bytes();
+    let mut newlines = 0usize;
+    let mut pos = bytes.len();
+    while pos > 0 {
+        pos -= 1;
+        if bytes.get(pos) == Some(&b'\n') {
+            newlines += 1;
+            if newlines == MAX_LINES {
+                start = pos + 1;
+                break;
+            }
         }
-        count -= first.chars().count() + 1;
-        kept = rest;
     }
-    let body = kept.join("\n");
-    let length = body.chars().count();
-    let text = if length > MAX_CHARACTERS {
-        body.chars().skip(length - MAX_CHARACTERS).collect()
+
+    let mut kept = trimmed.get(start..).unwrap_or("");
+    // Since `count_chars(kept) <= kept.len()`, skip char counting when byte len already fits.
+    let text = if kept.len() < MAX_CHARACTERS {
+        kept
     } else {
-        body
+        // Original sums `(line.chars().count() + 1)` per kept line == `count_chars(kept) + 1`.
+        let mut count = count_chars(kept) + 1;
+        while count > MAX_CHARACTERS {
+            let Some(nl) = kept.find('\n') else { break };
+            let first = kept.get(..nl).unwrap_or("");
+            count -= count_chars(first) + 1;
+            kept = kept.get(nl + 1..).unwrap_or("");
+        }
+        let length = count - 1;
+        if length > MAX_CHARACTERS {
+            let skip_bytes = nth_char_offset(kept, length - MAX_CHARACTERS);
+            kept.get(skip_bytes..).unwrap_or("")
+        } else {
+            kept
+        }
     };
+
     // Reset before (a cut sequence) and after (a color still on).
-    Some(format!("\u{1b}[0m{text}\u{1b}[0m\n"))
+    let mut result = String::with_capacity(text.len() + 9);
+    result.push_str("\u{1b}[0m");
+    result.push_str(text);
+    result.push_str("\u{1b}[0m\n");
+    Some(result)
 }
 
 /// Printable text, `\n`, tabs and SGR sequences; `\r\n` becomes `\n`.
 /// Every other control character and escape sequence is dropped.
 fn printable(scrollback: &str) -> String {
-    let chars: Vec<char> = scrollback.chars().collect();
+    let bytes = scrollback.as_bytes();
     let mut out = String::with_capacity(scrollback.len());
-    let mut index = 0;
-    while let Some(&scalar) = chars.get(index) {
-        index += 1;
-        match scalar as u32 {
-            0x0A | 0x09 => out.push(scalar),
-            0x1B => index = escape(&chars, index, &mut out),
-            0x00..=0x1F | 0x7F..=0x9F => {}
-            _ => out.push(scalar),
+    let mut index = 0usize;
+    let mut run_start = 0usize;
+
+    while let Some(&b) = bytes.get(index) {
+        if (0x20..0x7F).contains(&b) || b == b'\n' || b == b'\t' {
+            index += 1;
+            continue;
         }
+        if b >= 0x80 {
+            // In UTF-8, U+0080..=U+009F (C1 controls) are exclusively `0xC2 0x80..=0x9F`.
+            if b == 0xC2 && bytes.get(index + 1).is_some_and(|&next| (0x80..=0x9F).contains(&next))
+            {
+                if run_start < index
+                    && let Some(seg) = scrollback.get(run_start..index)
+                {
+                    out.push_str(seg);
+                }
+                index += 2;
+                run_start = index;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        // Control byte (0x00..=0x1F except \n, \t) or 0x7F (DEL).
+        if run_start < index
+            && let Some(seg) = scrollback.get(run_start..index)
+        {
+            out.push_str(seg);
+        }
+        if b == 0x1B {
+            index = escape(scrollback, index + 1, &mut out);
+        } else {
+            index += 1;
+        }
+        run_start = index;
+    }
+
+    if run_start < bytes.len()
+        && let Some(seg) = scrollback.get(run_start..)
+    {
+        out.push_str(seg);
     }
     out
 }
 
 /// Skips the escape sequence after an ESC at `start - 1`, keeping it in
-/// `out` only when it is SGR; returns where the text resumes.
-fn escape(chars: &[char], start: usize, out: &mut String) -> usize {
-    let Some(&first) = chars.get(start) else { return start };
-    let within = |index: usize, range: std::ops::RangeInclusive<u32>| {
-        chars.get(index).is_some_and(|c| range.contains(&(*c as u32)))
-    };
+/// `out` only when it is SGR; returns the byte index where the text resumes.
+fn escape(scrollback: &str, start: usize, out: &mut String) -> usize {
+    let bytes = scrollback.as_bytes();
+    let Some(&first) = bytes.get(start) else { return start };
     match first {
-        '[' => {
+        b'[' => {
             // CSI: parameters and intermediates, then one final byte.
             let mut end = start + 1;
-            while within(end, 0x20..=0x3F) {
+            while bytes.get(end).is_some_and(|&b| (0x20..=0x3F).contains(&b)) {
                 end += 1;
             }
-            if !within(end, 0x40..=0x7E) {
+            if !bytes.get(end).is_some_and(|&b| (0x40..=0x7E).contains(&b)) {
                 return end;
             }
-            let parameters = chars.get(start + 1..end).unwrap_or_default();
-            if chars.get(end) == Some(&'m')
-                && parameters.iter().all(|c| (0x30..=0x3B).contains(&(*c as u32)))
+            if bytes.get(end) == Some(&b'm')
+                && bytes
+                    .get(start + 1..end)
+                    .is_some_and(|params| params.iter().all(|&b| (0x30..=0x3B).contains(&b)))
+                && let Some(seq) = scrollback.get(start..=end)
             {
                 out.push('\u{1b}');
-                out.extend(chars.get(start..=end).unwrap_or_default());
+                out.push_str(seq);
             }
             end + 1
         }
-        ']' | 'P' | 'X' | '^' | '_' => {
+        b']' | b'P' | b'X' | b'^' | b'_' => {
             // OSC, DCS, SOS, PM, APC: a string up to BEL or ST (`ESC \`).
             let mut end = start + 1;
-            while let Some(&c) = chars.get(end) {
-                if c == '\u{07}' {
+            while let Some(&b) = bytes.get(end) {
+                if b == 0x07 {
                     return end + 1;
                 }
                 // ST ends it; another ESC ends it and starts its own sequence.
-                if c == '\u{1b}' {
-                    return if chars.get(end + 1) == Some(&'\\') { end + 2 } else { end };
+                if b == 0x1B {
+                    return if bytes.get(end + 1) == Some(&b'\\') { end + 2 } else { end };
                 }
                 end += 1;
             }
@@ -105,76 +183,24 @@ fn escape(chars: &[char], start: usize, out: &mut String) -> usize {
         _ => {
             // Intermediates, then one final character (charset, keypad, save cursor, ...).
             let mut end = start;
-            while within(end, 0x20..=0x2F) {
+            while bytes.get(end).is_some_and(|&b| (0x20..=0x2F).contains(&b)) {
                 end += 1;
             }
-            if end < chars.len() { end + 1 } else { end }
+            match bytes.get(end) {
+                Some(&b) if b < 0x80 => end + 1,
+                Some(_) => {
+                    let step = scrollback
+                        .get(end..)
+                        .and_then(|s| s.chars().next())
+                        .map_or(1, char::len_utf8);
+                    end + step
+                }
+                None => end,
+            }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn wrapped(text: &str) -> String {
-        format!("\u{1b}[0m{text}\u{1b}[0m\n")
-    }
-
-    #[test]
-    fn text_and_colors_come_back_and_line_endings_become_newlines() {
-        assert_eq!(
-            replay("$ make test\r\n\u{1b}[32mall 12 passed\u{1b}[0m\r\n\n").as_deref(),
-            Some(wrapped("$ make test\n\u{1b}[32mall 12 passed\u{1b}[0m").as_str())
-        );
-        assert_eq!(replay("a\tb").as_deref(), Some(wrapped("a\tb").as_str()));
-    }
-
-    /// A saved title, clipboard write, hyperlink, mode change or cursor move never runs again.
-    #[test]
-    fn every_other_sequence_and_control_is_dropped() {
-        let saved = "\u{1b}]0;title\u{07}\u{1b}]52;c;cGFzdGU=\u{1b}\\\u{1b}]8;;https://x\u{07}link\
-                     \u{1b}]8;;\u{07}\u{1b}[?1049h\u{1b}[2J\u{1b}[1;31mred\u{1b}(B\u{1b}7\u{07}\u{08}\u{9b}x\
-                     \u{1b}Pdcs\u{1b}\\\u{1b}_apc\u{1b}[0m";
-        assert_eq!(
-            replay(saved).as_deref(),
-            Some(wrapped("link\u{1b}[1;31mredx\u{1b}[0m").as_str())
-        );
-        // An unterminated string is dropped to the end; a string cut by ESC hands over to it.
-        assert_eq!(replay("ok\u{1b}]0;never ends").as_deref(), Some(wrapped("ok").as_str()));
-        assert_eq!(
-            replay("\u{1b}]0;t\u{1b}[31mx").as_deref(),
-            Some(wrapped("\u{1b}[31mx").as_str())
-        );
-        // A CSI with a non-SGR parameter byte (private mode) is not color.
-        assert_eq!(replay("\u{1b}[?25ma").as_deref(), Some(wrapped("a").as_str()));
-    }
-
-    #[test]
-    fn nothing_printable_is_none() {
-        assert_eq!(replay(""), None);
-        assert_eq!(replay("\n\r\n\u{1b}]0;title\u{07}\u{07}"), None);
-    }
-
-    #[test]
-    fn the_newest_lines_within_the_limits_are_kept() {
-        let many: Vec<String> = (0..MAX_LINES + 10).map(|n| format!("line {n}")).collect();
-        let text = replay(&many.join("\n")).unwrap();
-        let body = text.trim_start_matches("\u{1b}[0m").trim_end_matches("\u{1b}[0m\n");
-        assert_eq!(body.lines().count(), MAX_LINES);
-        assert!(
-            body.starts_with("line 10\n") && body.ends_with(&format!("line {}", MAX_LINES + 9))
-        );
-
-        // Whole lines go first, oldest first, while more than one is left.
-        let long = format!("old\n{}\nnew", "x".repeat(MAX_CHARACTERS));
-        let text = replay(&long).unwrap();
-        assert_eq!(text, "\u{1b}[0mnew\u{1b}[0m\n");
-        // One line over the limit keeps its tail.
-        let line = format!("{}end", "x".repeat(MAX_CHARACTERS));
-        let text = replay(&line).unwrap();
-        let body = text.trim_start_matches("\u{1b}[0m").trim_end_matches("\u{1b}[0m\n");
-        assert_eq!(body.chars().count(), MAX_CHARACTERS);
-        assert!(body.ends_with("end"));
-    }
-}
+#[path = "replay_tests.rs"]
+mod tests;

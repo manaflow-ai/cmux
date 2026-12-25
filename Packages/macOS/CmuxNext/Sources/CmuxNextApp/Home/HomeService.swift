@@ -7,7 +7,7 @@ import CmuxNextDaemon
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
-import CmuxNextHostedChief
+import CmuxNextHostedChief; import CmuxNextPages
 import CmuxNextWakeups
 import Foundation
 import Observation
@@ -28,10 +28,6 @@ final class HomeService {
     /// The Chief conversation whose settings open once its Home view shows it: Toggle Chief
     /// Settings with no Home in front brings Home forward there (`HomeChiefActions`).
     @ObservationIgnored var pendingChiefSettings: ConversationID?
-    #if DEBUG || CMUX_BENCH_HOOKS
-    /// DEBUG: the Chiefs of `debug.home.sidebar_fixture`'s rows, which wear their own characters too.
-    var debugChiefs: Set<String> = []
-    #endif
     /// While a Chief turn waits for the compactor (ChiefSettleWatch).
     var settleNotice: String?
     @ObservationIgnored var settleWatch: ChiefSettleWatch?
@@ -64,7 +60,7 @@ final class HomeService {
         // The default Chief is this Mac's while its brain runs, so a brain that
         // just started or died re-runs the Chief tab check (HomeService+ChiefRoster).
         hostChanged: { [weak self] _ in self?.localChiefHostChanged() })
-    @ObservationIgnored private(set) var sessions: [String: HomeConversationSession] = [:]
+    @ObservationIgnored private(set) var sessions = HomeLiveSessions() // shown + unconfirmed + 8 used last
     @ObservationIgnored unowned let services: AppServices
     @ObservationIgnored private var availability: Task<Void, Never>?
     @ObservationIgnored private var listing: Task<Void, Never>?
@@ -78,15 +74,14 @@ final class HomeService {
     @ObservationIgnored var activationObserver: (any NSObjectProtocol)?
     /// The store's home workspace (`workspace-kind-v1`), from `workspace.ensure_home`.
     var homeWorkspaceID: ResourceID?
-    /// An `ensure_home` is in flight. A tree snapshot taken meanwhile can
-    /// show the new home workspace before its kind row, so launch waits for
-    /// the answer before it decides on a first workspace (`needsFirstWorkspace`).
-    var homeEnsureInFlight = false
-    /// The latest `ensure_home`; only it clears `homeEnsureInFlight`.
-    @ObservationIgnored var homeEnsureGeneration = 0
+    /// Its `ensure_home` requests: in flight, answered, and whether the launch waits for Home (`HomeEnsureState`).
+    @ObservationIgnored let ensure = HomeEnsureState()
     @ObservationIgnored var homeWorkspaceTask: Task<Void, Never>?
+    @ObservationIgnored let ensureOwner = HomeEnsureOwnerWait() // the ensure whose Chief tab step is on the owner
     /// The last step the home workspace setup reached, for `debug.home`.
     @ObservationIgnored var homeWorkspaceStep = "not started"
+    /// The last step the Chief tab's setup reached, beside the home workspace's (``HomeChiefTabStep``).
+    @ObservationIgnored var chiefTabStep = HomeChiefTabStep.notStarted
     /// The chief tab creation's idempotency key (one per creation).
     @ObservationIgnored let chiefTabKey = HomeChiefTabKey()
     @ObservationIgnored let chiefHomes = HomeChiefHomes() // each Home's turn actions; Start now on a queued agent
@@ -96,6 +91,8 @@ final class HomeService {
     private(set) var cloudChiefs = HomeCloudChiefs()
     /// Chief renames being saved, shown at once on every surface (``chiefName(of:)``).
     var chiefRenames = HomeChiefNames()
+    /// ``chiefNames`` and ``chiefName(of:)`` answered once per change of their inputs.
+    @ObservationIgnored let chiefNameCache = HomeChiefNameCache()
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Every live Home view, for `debug.home.api` `chief_names` (each one's header name).
     @ObservationIgnored let debugHostViews = NSHashTable<HomeHostView>.weakObjects()
@@ -134,8 +131,8 @@ final class HomeService {
     /// Mermaid fences in Home chat draw as diagrams with the bundled Ondine
     /// (`markdown-viewer/ondine.min.js`); one renderer (one JavaScriptCore context) for every pane.
     /// nil when the bundle lacks the script: fences stay text.
-    @ObservationIgnored private(set) lazy var diagrams: OndineMermaidRenderer? = OndineMermaidRenderer.bundled()
-    @ObservationIgnored let homeSource = DaemonHomeSource(me: HomeCoreMapping.participant(HomeService.localUser), startedAgents: { AgentLaneStore.chief.chiefSubagentPeers })
+    @ObservationIgnored private(set) lazy var diagrams: OndineMermaidRenderer? = OndineMermaidRenderer.bundled(exists: { PackedResource.app.exists($0) }, readData: { PackedResource.app.data($0) })
+    @ObservationIgnored let homeSource = DaemonHomeSource(me: HomeCoreMapping.participant(HomeService.localUser), startedAgents: { HomeAgentStarts(peers: AgentLaneStore.chief.chiefSubagentPeers, startedAt: AgentLaneStore.chief.chiefSubagentStarts) })
     /// Cloud conversations through the daemon's proxy (home-cloud-proxy.md),
     /// merged with the local ones into the one store.
     @ObservationIgnored let cloudSource = CloudHomeSource(me: HomeCoreMapping.participant(HomeService.localUser))
@@ -188,6 +185,15 @@ final class HomeService {
             guard let auth = self?.services.cloud.auth, let id = auth.user?.id else { return nil }
             return CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: id)
         })
+    /// New Chief's maker on this Mac's Chief owner (`chief.profile.create`), nil while the owner
+    /// is not connected. Tests give it a fake owner.
+    @ObservationIgnored lazy var localChiefCreator: @MainActor () -> HomeLocalChiefCreator? = { [weak self] in
+        guard let connection = self?.connection else { return nil }
+        return HomeLocalChiefCreator(connection: connection, me: Self.localUser)
+    }
+    /// New Chief's `chief.create` on the signed-in account's cloud Chiefs, the default for an engine
+    /// whose Chiefs are not this Mac's (Claude). Tests give it a fake owner.
+    @ObservationIgnored lazy var cloudChiefCreate: @MainActor (String) async throws -> HomeChiefRecord = { [weak self] in try await (self?.directory ?? { throw CancellationError() }()).createChief(named: $0) }
     /// The active team (`ActiveTeam`, Switch Active Team) as the Worker names it: Home lists its people only.
     var activeWorkerTeam: String? {
         let auth = services.cloud.auth
@@ -202,6 +208,7 @@ final class HomeService {
     var pendingSelection: ConversationID?
     /// Each chat's own bubble colours (`home.chatColors`), kept on this Mac, and the app's one Chat Colors… panel (AppKit).
     @ObservationIgnored let chatColors = HomeChatColorStore(defaults: .standard)
+    @ObservationIgnored private(set) lazy var clipboardHistory = HomeClipboardHistory { [weak services] in services?.settings } // the + menu's recent copies
     @ObservationIgnored private(set) lazy var chatColorsPanel = HomeChatColorsPanel(store: chatColors, design: .shared)
     @ObservationIgnored var cloudLinker: HomeCloudLink?
     /// Each conversation tab's view, by tab id; released with the tab.
@@ -237,7 +244,7 @@ final class HomeService {
             if self?.settleNotice != text { self?.settleNotice = text }
         }
         watchReplies()
-        DebugTimings.markLaunch("home.chief_owner_start"); chief.start()
+        DebugTimings.markLaunch("home.chief_owner_start"); chief.start(debugTunablesFile: services.debugSettings.fileURL)
         let local = services.machines.local
         let auth = services.cloud.auth
         let chief = chief
@@ -250,9 +257,12 @@ final class HomeService {
                 guard let self, let connection else { continue }
                 ensureHomeWorkspace(connection)
                 // The Chief's daemon link names this connection's socket, known only once it is up.
-                if homeWasOpened { publishAppLinks() }
+                // Before Home opens, links no running app holds are taken too (the Chief's agents
+                // outlive the app that published them).
+                if homeWasOpened { publishAppLinks() } else { claimUnclaimedAppLinks() }
             }
         }
+        observeActivation()
         observeChiefEngine()
         observeChiefTeleport()
         observeFeedRows()
@@ -267,6 +277,7 @@ final class HomeService {
         // task-owner: lives as long as the service; event-driven (Observation)
         homeStore.start()
         keepHomeListForLaunch()
+        followChiefAvatars()
         availability = Task { [weak self] in
             for await connection in ObservationStream({ chief.supports(DaemonCapability.localConversations.rawValue) ? chief.connection : nil }) {
                 guard let self else { continue }
@@ -274,16 +285,16 @@ final class HomeService {
                 homeInbox.connectionChanged(connection)
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
                 reloadList(connection)
-                // Home opened before the owner answered, or the owner came back
-                // after a stop: start the host now if it does not run.
-                if homeWasOpened { homeDidOpen(asked: false) }
+                // Home opened before the owner answered, or the owner came back after a stop: start the host now if it does
+                // not run. Without Home, adopt and watch a host that runs or ran here, so one an update hands off restarts.
+                if homeWasOpened { homeDidOpen(asked: false) } else { brain.ownerConnected(homeOpened: false) }
                 // The Chief tab may wait on this owner (a local Chief with history
-                // takes it back from a placed chief): check it again now.
-                if let local = services.machines.local.connection,
+                // takes it back from a placed chief): check it again now, unless the running ensure waits for this owner (CMUX-571).
+                if let local = services.machines.local.connection, !ensureOwner.follows(current: ensure.generation, connected: connection),
                    services.machines.local.supports(DaemonCapability.workspaceKind.rawValue) {
                     ensureHomeWorkspace(local)
                 }
-                for session in sessions.values {
+                for session in sessions.trimmed() {
                     session.load(from: connection) { [weak self, weak session] in
                         guard let self, let session else { return }
                         for send in session.log.resendable { submit(send, in: session) }
@@ -313,11 +324,11 @@ final class HomeService {
         brain.ensure(asked: asked)
     }
 
-    /// The open session for `conversation`, loaded on first use.
+    /// The open session for `conversation`, loaded on first use and again once it left the live set.
     func session(_ conversation: String) -> HomeConversationSession {
-        if let session = sessions[conversation] { return session }
+        if let session = sessions.use(conversation) { return session }
         let session = HomeConversationSession(id: conversation)
-        sessions[conversation] = session
+        sessions.insert(session, for: conversation)
         if let connection { session.load(from: connection) }
         return session
     }
@@ -368,10 +379,9 @@ final class HomeService {
             homeSource.publish(changed)
         case .cloudConversations(let event):
             handleCloud(event)
-        case .unknown(name: "chief-changed", let payload) where payload["change"]?.stringValue == "created":
-            // A Chief made by a Chief's chiefs tool or `cmux chief new` has no conversation yet:
-            // the list read again opens its direct message (openChiefDirectMessages).
-            if let connection { reloadList(connection) }
+        case .unknown(name: "chief-changed", let payload):
+            directory.refreshChiefAvatars()
+            if payload["change"]?.stringValue == "created", let connection { reloadList(connection) }
         default:
             break
         }
@@ -423,7 +433,7 @@ final class HomeService {
     }
 
     func retry(_ clientMsgID: String, in conversation: String) {
-        guard let session = sessions[conversation], let send = session.retry(clientMsgID) else { return }
+        guard let session = sessions.use(conversation), let send = session.retry(clientMsgID) else { return }
         submit(send, in: session)
     }
 

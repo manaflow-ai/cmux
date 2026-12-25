@@ -18,6 +18,8 @@ export type SessionRefTarget = {
   sessionId: string;
   name?: string;
   host?: string;
+  /// The harness it runs (`claude`, `codex`), when acpmux's answer names it.
+  harness?: string;
 };
 
 export type AgentRef =
@@ -45,6 +47,7 @@ const OPAQUE_ID = /^aid-[0-9a-f]{20}$/;
 
 /// The agent reference `text` (a code span's content) is, or undefined.
 export function agentRef(text: string): AgentRef | undefined {
+  if (!text.includes("/")) return undefined;
   const value = text.trim();
   if (value.length > 2048) return undefined;
   const web = WEB_LINK.exec(value);
@@ -82,7 +85,8 @@ export function resolvedTarget(reply: unknown): SessionRefTarget | null {
   const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const name = str(session?.name);
   const host = str(session?.host);
-  return { sessionId: id, ...(name && { name }), ...(host && { host }) };
+  const harness = str(session?.harness);
+  return { sessionId: id, ...(name && { name }), ...(host && { host }), ...(harness && { harness }) };
 }
 
 type Resolver = (query: string) => Promise<unknown>;

@@ -224,15 +224,27 @@ fn parity_from_the_authenticated_origin_rebuilds_without_sending_parity() {
     assert_eq!(wire.lock().unwrap().len(), 1, "no parity goes out");
 }
 
-/// A side with the mode off keeps nothing until the peer's first trusted
-/// parity: a loss in that first group stays lost (TCP retransmits it),
-/// and every later group is rebuilt.
+/// A side with the mode off keeps no bulk datagram until the peer's first
+/// trusted parity: a loss in that first group stays lost (TCP retransmits
+/// it), and every later group is rebuilt.
 #[test]
-fn an_off_receiver_rebuilds_from_the_second_group_on() {
+fn an_off_receiver_rebuilds_bulk_from_the_second_group_on() {
     let index = [7, 7, 7, 7];
     let peer = origin(1);
-    let (first_group, first_parity) = group_of(index, 0, 4);
-    let (second_group, second_parity) = group_of(index, 4, 4);
+    let big = |first| {
+        let sent: Vec<Vec<u8>> =
+            (0..4).map(|i| data(index, first + i, FLOOR_MAX_DATAGRAM, i as u8)).collect();
+        let group = Group {
+            index,
+            first,
+            ciphertexts: sent.iter().map(|d| d[WG_DATA_HEADER..].to_vec()).collect(),
+            priority: None,
+        };
+        let parities = parity_datagrams(&group, 4, 1);
+        (sent, parities)
+    };
+    let (first_group, first_parity) = big(0);
+    let (second_group, second_parity) = big(4);
     let mut inbox: Vec<_> = [0, 1, 3].map(|i| (first_group[i].clone(), peer)).to_vec();
     inbox.push((first_parity[0].clone(), peer));
     inbox.extend([0, 2, 3].map(|i| (second_group[i].clone(), peer)));
@@ -242,6 +254,35 @@ fn an_off_receiver_rebuilds_from_the_second_group_on() {
     assert!(!out.contains(&first_group[2]), "the first group is not rebuilt: {out:?}");
     assert_eq!(out.last(), Some(&second_group[1]), "the second group is: {out:?}");
     assert_eq!(ultra.counters.snapshot().recovered, 1);
+}
+
+/// Auto's floor on the peer: a fresh receiver with the mode off, whose
+/// first protected keystroke is lost, rebuilds it from the parity of its
+/// group of one right away (no second keystroke needed): small datagrams
+/// are kept before the first parity.
+#[test]
+fn an_off_receiver_rebuilds_the_first_lost_keystroke_from_its_parity() {
+    let index = [7, 7, 7, 8];
+    let peer = origin(1);
+    let (earlier, _) = rs_group(index, 0, &[80], 1);
+    let (keystroke, parity) = rs_group(index, 1, &[80], 1);
+    let inbox = vec![(earlier[0].clone(), peer), (parity[0].clone(), peer)];
+    let authentic = [earlier[0].clone(), keystroke[0].clone()];
+    let (ultra, out, _) = receive(UltraMode::Off, Some(peer), inbox, &authentic);
+    assert_eq!(out, vec![earlier[0].clone(), keystroke[0].clone()], "rebuilt at once");
+    assert_eq!(ultra.counters.snapshot().recovered, 1);
+}
+
+/// The same with a first group of four small datagrams, one lost.
+#[test]
+fn an_off_receiver_rebuilds_a_small_first_group() {
+    let index = [7, 7, 7, 9];
+    let peer = origin(1);
+    let (sent, parity) = group_of(index, 0, 4);
+    let mut inbox: Vec<_> = [0, 1, 3].map(|i| (sent[i].clone(), peer)).to_vec();
+    inbox.push((parity[0].clone(), peer));
+    let (_, out, _) = receive(UltraMode::Off, Some(peer), inbox, &sent);
+    assert_eq!(out.last(), Some(&sent[2]), "the first group is rebuilt: {out:?}");
 }
 
 /// An on-path attacker drops a genuine datagram and sends its unchanged
@@ -266,12 +307,14 @@ fn rewrapped_genuine_ciphertext_does_not_switch_the_mode() {
     let inbox = vec![
         (sent[0].clone(), peer),
         (rewrapped[0].clone(), peer), // stands in for the dropped counter 1
-        (sent[2].clone(), peer),      // places the counter epoch
+        (sent[2].clone(), peer),
     ];
     let (mut ultra, out, wire) = receive(UltraMode::Off, Some(peer), inbox, &sent);
+    // The small first datagram is kept with the mode off and places the
+    // counter epoch, so the parity rebuilds as soon as it arrives.
     assert_eq!(
         out,
-        vec![sent[0].clone(), sent[2].clone(), sent[1].clone()],
+        vec![sent[0].clone(), sent[1].clone(), sent[2].clone()],
         "the genuine datagram is rebuilt and authenticates"
     );
     assert_eq!(ultra.mode, UltraMode::Off, "the attacker's mode is not adopted");
@@ -437,7 +480,7 @@ fn rs_group(index: [u8; 4], first: u64, lengths: &[usize], m: u8) -> (Vec<Vec<u8
         ciphertexts: sent.iter().map(|d| d[WG_DATA_HEADER..].to_vec()).collect(),
         priority: None,
     };
-    let parities = rs_parity_datagrams(&group, lengths.len() as u8, m, None);
+    let parities = rs_parity_datagrams(&group, lengths.len() as u8, m, None, usize::MAX);
     (sent, parities)
 }
 
@@ -626,4 +669,424 @@ fn set_mode_says_when_repair_turned_on() {
     assert!(!ultra.set_mode(UltraMode::Fec { group: 8, parity: 2 }), "one repair to another");
     assert!(!ultra.set_mode(UltraMode::Off));
     assert!(ultra.set_mode(UltraMode::SETTING), "and again after it turned off");
+}
+
+/// A liveness ping or pong leaves as one datagram in every mode: no copies,
+/// no parity, and it leaves the data group around it alone.
+#[test]
+fn a_liveness_datagram_goes_alone_and_unrepaired() {
+    let index = [3, 3, 3, 3];
+    for mode in
+        [UltraMode::SETTING, UltraMode::fec(8, 2).unwrap(), UltraMode::Duplicate { copies: 3 }]
+    {
+        let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+        let wire = Arc::clone(&script.sent);
+        let mut ultra = UltraUnderlay::new(Box::new(script), mode, Arc::default());
+        ultra.send_liveness(&data(index, 0, 38, 0), false);
+        ultra.send_liveness(&data(index, 1, 38, 0), true);
+        ultra.flush();
+        assert_eq!(wire.lock().unwrap().len(), 2, "{mode:?}: one datagram each");
+        assert_eq!(ultra.counters.snapshot().parity_sent, 0, "{mode:?}");
+    }
+    // Between two data datagrams the group they form still gets its parity.
+    let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+    let wire = Arc::clone(&script.sent);
+    let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default());
+    ultra.send(&data(index, 0, 40, 0));
+    ultra.send_liveness(&data(index, 1, 38, 0), false);
+    ultra.flush();
+    let parity = wire.lock().unwrap().iter().filter(|d| d[0] == TAG).count();
+    assert!(parity >= 1, "the data datagram keeps its repair");
+}
+
+#[test]
+fn the_congestion_controller_defaults_to_bbr_and_cubic_goes_back() {
+    use smoltcp::socket::tcp::CongestionControl;
+    assert_eq!(congestion_from(None), CongestionControl::Bbr);
+    assert_eq!(congestion_from(Some("bbr")), CongestionControl::Bbr);
+    assert_eq!(congestion_from(Some(" Cubic ")), CongestionControl::Cubic);
+    assert_eq!(congestion_from(Some("none")), CongestionControl::None);
+    assert_eq!(congestion_from(Some("bogus")), CongestionControl::Bbr);
+}
+
+/// A pin that outlived its test, or reached another thread, would run the
+/// other tests of the binary on a controller nobody ships.
+#[test]
+fn a_congestion_pin_ends_with_its_guard_and_holds_on_its_own_thread() {
+    use smoltcp::socket::tcp::CongestionControl;
+    let before = congestion_from_env();
+    let pin = crate::testing::pin_loss_based_congestion();
+    assert_eq!(congestion_from_env(), CongestionControl::Cubic);
+    assert_eq!(std::thread::spawn(congestion_from_env).join().unwrap(), before);
+    drop(pin);
+    assert_eq!(congestion_from_env(), before);
+}
+
+/// An idle keepalive (an empty data message) leaves as one datagram in every
+/// mode and with Auto's floor: no copies, no parity. The session's first one
+/// (counter 0, which confirms a handshake) keeps its repair, and so does
+/// data around a keepalive.
+#[test]
+fn an_idle_keepalive_goes_alone_and_unrepaired() {
+    let index = [4, 4, 4, 4];
+    let keepalive = |counter| data(index, counter, WG_KEEPALIVE_LEN - WG_DATA_HEADER, 0);
+    for mode in [
+        UltraMode::SETTING,
+        UltraMode::fec(8, 2).unwrap(),
+        UltraMode::Duplicate { copies: 3 },
+        UltraMode::Off,
+    ] {
+        for metered in [false, true] {
+            let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+            let wire = Arc::clone(&script.sent);
+            let mut ultra = UltraUnderlay::new(Box::new(script), mode, Arc::default());
+            ultra.set_floor(true);
+            ultra.set_metered(metered);
+            for counter in 1..4 {
+                ultra.send(&keepalive(counter));
+                ultra.flush();
+            }
+            assert_eq!(wire.lock().unwrap().len(), 3, "{mode:?} metered={metered}");
+            let stats = ultra.counters.snapshot();
+            assert_eq!(stats.parity_sent + stats.copies_sent, 0, "{mode:?}");
+        }
+    }
+    let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+    let wire = Arc::clone(&script.sent);
+    let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default());
+    ultra.send(&keepalive(0));
+    ultra.flush();
+    assert!(wire.lock().unwrap().len() > 1, "the handshake's confirming keepalive is repaired");
+    wire.lock().unwrap().clear();
+    ultra.send(&data(index, 1, 40, 0));
+    ultra.send(&keepalive(2));
+    ultra.flush();
+    let parity = wire.lock().unwrap().iter().filter(|d| d[0] == TAG).count();
+    assert!(parity >= 1, "the data datagram keeps its repair");
+}
+
+/// What `n` datagrams of `class` leave as under `mode`, with the loss window
+/// at `lost` of `total`: (datagrams on the wire, parity or copies sent).
+fn class_cost(mode: UltraMode, class: Priority, lost: u64, total: u64) -> (usize, usize) {
+    let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+    let wire = Arc::clone(&script.sent);
+    let mut ultra = UltraUnderlay::new(Box::new(script), mode, Arc::default());
+    ultra.window.add(LossSample { lost, received: total - lost, ..LossSample::default() });
+    for counter in 0..8 {
+        ultra.send_classified(&data([5, 5, 5, 5], counter, 60, counter as u8), class);
+    }
+    ultra.flush();
+    let sent = wire.lock().unwrap().len();
+    (sent, sent - 8)
+}
+
+const REPAIR_MODES: [UltraMode; 3] = [
+    UltraMode::Duplicate { copies: 2 },
+    UltraMode::Fec { group: 8, parity: 2 },
+    UltraMode::SETTING,
+];
+
+#[test]
+fn bulk_keeps_the_modes_repair() {
+    for mode in REPAIR_MODES {
+        for (lost, total) in [(0, 1000), (200, 1000)] {
+            assert!(class_cost(mode, Priority::Bulk, lost, total).1 > 0, "{mode:?}");
+        }
+    }
+}
+
+/// Bulk sends fewer parities per group than input under the same mode
+/// (RFD 0164 row 106): at most [`BULK_PARITY`] per group, never none.
+#[test]
+fn bulk_sends_fewer_parities_than_input() {
+    for mode in [UltraMode::SETTING, UltraMode::Rs { group: 8, parity: 4 }] {
+        let bulk = class_cost(mode, Priority::Bulk, 0, 1000).1;
+        let input = class_cost(mode, Priority::Interactive, 0, 1000).1;
+        assert!(bulk >= 1, "{mode:?}: bulk keeps repair");
+        assert!(bulk < input, "{mode:?}: bulk {bulk} parities, input {input}");
+    }
+    // A mode already at or under the bulk cut keeps its own parities.
+    let fec = UltraMode::Fec { group: 8, parity: 2 };
+    assert_eq!(
+        class_cost(fec, Priority::Bulk, 0, 1000).1,
+        class_cost(fec, Priority::Interactive, 0, 1000).1
+    );
+    // Eight bulk datagrams in groups of four under Rs{4,4}: two parities each.
+    assert_eq!(class_cost(UltraMode::SETTING, Priority::Bulk, 0, 1000).1, 4);
+}
+
+#[test]
+fn bulk_parity_setting_reads_in_range_values_only() {
+    assert_eq!(bulk_parity_from(None), BULK_PARITY);
+    assert_eq!(bulk_parity_from(Some(" 1 ")), 1);
+    for bad in ["0", "16", "x", ""] {
+        assert_eq!(bulk_parity_from(Some(bad)), BULK_PARITY, "{bad:?}");
+    }
+}
+
+#[test]
+fn media_follows_its_class_only_when_asked() {
+    assert!(!media_follows_class_from(None));
+    assert!(media_follows_class_from(Some(" class ")));
+    for other in ["", "always", "1", "Class"] {
+        assert!(!media_follows_class_from(Some(other)), "{other:?}");
+    }
+}
+
+/// Under the class rule, media is repaired when the peer reports loss on its
+/// way in (the media direction), though this side's own window is clean; the
+/// report changes no other class's rule.
+#[test]
+fn class_media_reads_the_peers_loss_report() {
+    let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+    let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default());
+    ultra.window.add(LossSample { lost: 0, received: 1000, ..LossSample::default() });
+    assert!(!ultra.class_loss(Priority::Media));
+    ultra.trade_loss(true);
+    assert!(ultra.class_loss(Priority::Media));
+    assert!(!ultra.class_loss(Priority::Screen), "screen state still reads its own window");
+    ultra.trade_loss(false);
+    assert!(!ultra.class_loss(Priority::Media));
+}
+
+/// The lossy report turns on above media's line (0.25 %) over enough
+/// datagrams and off at or below 0.05 %, not on every crossing of the line.
+#[test]
+fn the_lossy_report_has_hysteresis() {
+    let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+    let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::Off, Arc::default());
+    let add = |ultra: &mut UltraUnderlay, lost, received| {
+        ultra.window.add(LossSample { lost, received, ..LossSample::default() });
+        ultra.trade_loss(false)
+    };
+    assert!(!add(&mut ultra, 1, 9), "one of ten is too few to report");
+    assert!(add(&mut ultra, 2, 988), "3 of 1000 is above 0.25 %");
+    assert!(add(&mut ultra, 0, 1000), "0.15 % stays on");
+    assert!(add(&mut ultra, 0, 1000), "1 of 1500 (halved) stays on");
+    assert!(!add(&mut ultra, 0, 1000), "a clean window turns it off");
+    assert!(!add(&mut ultra, 2, 998), "1 of 1125 does not turn it back on");
+}
+
+#[test]
+fn interactive_is_repaired_at_any_measured_loss() {
+    for mode in REPAIR_MODES {
+        for (lost, total) in [(0, 1000), (5, 1000), (20, 1000)] {
+            assert!(class_cost(mode, Priority::Interactive, lost, total).1 > 0, "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn screen_is_repaired_only_above_one_percent_loss() {
+    for mode in REPAIR_MODES {
+        assert_eq!(class_cost(mode, Priority::Screen, 0, 1000).1, 0, "{mode:?}: clean");
+        assert_eq!(class_cost(mode, Priority::Screen, 5, 1000).1, 0, "{mode:?}: 0.5 %");
+        assert_eq!(class_cost(mode, Priority::Screen, 10, 1000).1, 0, "{mode:?}: exactly 1 %");
+        assert!(class_cost(mode, Priority::Screen, 20, 1000).1 > 0, "{mode:?}: 2 %");
+    }
+}
+
+/// An underlay in the Auto setting's mode with repair on, and what it sent.
+fn repairing() -> (UltraUnderlay, Wire) {
+    let sent: Wire = Arc::default();
+    let script = Script { inbox: VecDeque::new(), sent: Arc::clone(&sent) };
+    (UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default()), sent)
+}
+
+/// A paced bulk flow on a link it fills sends one datagram a pass. While the pacer holds
+/// more, those datagrams fill groups of four with two parities each: half as many bytes
+/// again, not three times.
+#[test]
+fn a_paced_bulk_flows_one_datagram_a_pass_fills_its_groups() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    for counter in 0..8 {
+        ultra.send_classified(&data([3, 3, 3, 3], counter, 1200, 1), Priority::Bulk);
+        ultra.flush();
+    }
+    assert_eq!(ultra.counters.snapshot().parity_sent, 4, "two groups of four, two parities each");
+    assert_eq!(wire.lock().unwrap().len(), 12);
+}
+
+/// The last datagrams of a held group get their parity at the first pass that ends with
+/// nothing held by the pacer: no later than that.
+#[test]
+fn a_held_groups_parity_leaves_when_the_pacer_holds_nothing() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 1, "the group waits for the pacer's next datagram");
+    ultra.hold_bulk(false);
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 3, "a lone datagram and its two parities");
+}
+
+/// A keystroke's group is never held: its parity leaves with its pass, whatever the pacer
+/// holds. A bulk group waiting in front of it closes first.
+#[test]
+fn a_keystrokes_parity_never_waits_for_the_pacer() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
+    ultra.flush();
+    ultra.send_classified(&data([3, 3, 3, 3], 1, 60, 2), Priority::Interactive);
+    assert_eq!(wire.lock().unwrap().len(), 2, "the bulk group closed when the keystroke came");
+    ultra.flush();
+    assert_eq!(wire.lock().unwrap().len(), 4, "and the keystroke's two parities left in its pass");
+}
+
+/// The repair bytes sent beside `data` bytes of bulk datagrams (1216 bytes each): every datagram on the
+/// wire that long or longer, less the data.
+fn bulk_repair_bytes(wire: &Wire, data: usize) -> usize {
+    wire.lock().unwrap().iter().map(Vec::len).filter(|len| *len >= 1200).sum::<usize>() - data
+}
+
+/// Measured on the pair (1.5 Mbit/s and 150 ms, 2026-12-15, #83915's verdict): an upload with
+/// repair on sent 5.07 MB of repair beside 3.57 MB of data, with nothing lost, and took 79.8 s
+/// for 27 s. A group holds consecutive datagrams of one class, so each datagram of another
+/// class that leaves between two of a transfer's (an ACK of what the peer sends, a keystroke)
+/// closes the transfer's group at one or two members, and a short group was sent two parities
+/// whatever its size: twice a lone datagram's bytes. A transfer's repair is now paid from what
+/// its data earned: half its bytes, however its groups are cut.
+#[test]
+fn a_transfer_cut_into_short_groups_sends_repair_for_half_its_bytes_at_most() {
+    for between in [1, 2, 3] {
+        let (mut ultra, wire) = repairing();
+        ultra.hold_bulk(true);
+        let (mut counter, mut data) = (0, 0);
+        for _ in 0..200 {
+            for _ in 0..between {
+                ultra.send_classified(&data_of(counter, 1200), Priority::Bulk);
+                counter += 1;
+                data += 1216;
+            }
+            // The ACK of the peer's data, or a keystroke, in the same pass.
+            ultra.send_classified(&data_of(counter, 60), Priority::Interactive);
+            counter += 1;
+            ultra.flush();
+        }
+        let repair = bulk_repair_bytes(&wire, data);
+        assert!(
+            repair * 2 <= data + 2 * 1216,
+            "{between} between: {repair} repair bytes beside {data} of data"
+        );
+        assert!(repair * 3 >= data, "{between} between: only {repair} repair bytes for {data}");
+    }
+}
+
+/// A transfer that fills its groups pays what it did: two parities per four datagrams.
+#[test]
+fn a_transfer_in_full_groups_still_sends_two_parities_per_four() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    for counter in 0..400 {
+        ultra.send_classified(&data_of(counter, 1200), Priority::Bulk);
+        ultra.flush();
+    }
+    assert_eq!(ultra.counters.snapshot().parity_sent, 200);
+    assert_eq!(bulk_repair_bytes(&wire, 400 * 1216), 200 * 1216);
+}
+
+/// Input's repair is not paid from a budget: each keystroke's group gets its parities in its
+/// pass, however many transfers' datagrams leave between.
+#[test]
+fn keystrokes_between_a_transfers_datagrams_keep_their_two_parities_each() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    for round in 0..100 {
+        ultra.send_classified(&data_of(round * 2, 1200), Priority::Bulk);
+        ultra.send_classified(&data_of(round * 2 + 1, 60), Priority::Interactive);
+        ultra.flush();
+    }
+    let small = wire.lock().unwrap().iter().filter(|datagram| datagram.len() < 1200).count();
+    assert_eq!(small, 300, "a hundred keystrokes and two parities each");
+}
+
+/// On the pair every "still on" line of a 75 s upload read `resent=0 lost=0 gaps=0`: those
+/// were constants, a turn being the only thing that carried counts. The tunnel now counts
+/// what each pass of Auto read, so a host can say what happened between two turns, and
+/// which connection the delay window holds.
+#[test]
+fn what_auto_reads_between_turns_is_counted_for_the_watch() {
+    let (ultra, _) = repairing();
+    let watch = RepairWatch::new(&ultra.counters);
+    ultra.note_auto(true, LossSample::default(), 1);
+    ultra.note_pass(LossSample { lost: 1, gaps: 2, ..LossSample::default() }, 3, 0, None);
+    ultra.note_pass(LossSample::default(), 2, 4, Some((4800, 3600, 40)));
+    let stats = watch.stats().expect("the tunnel lives");
+    assert_eq!((stats.resent, stats.taken_back, stats.lost, stats.gaps), (5, 4, 1, 2));
+    assert_eq!((stats.held_window, stats.held_flight, stats.held_queued), (4800, 3600, 40));
+    ultra.note_pass(LossSample::default(), 0, 0, None);
+    let stats = watch.stats().expect("the tunnel lives");
+    assert_eq!((stats.held_window, stats.held_queued), (0, 0), "nothing is held any more");
+    assert_eq!(stats.resent, 5, "and the counts stay");
+}
+
+fn data_of(counter: u64, len: usize) -> Vec<u8> {
+    data([3, 3, 3, 3], counter, len, 1)
+}
+
+/// A host watching the repair state sees each turn of Auto with its cause and the tunnel's
+/// counters at that moment.
+#[test]
+fn a_turn_of_auto_reaches_the_watch_with_its_cause() {
+    let (ultra, _) = repairing();
+    let mut watch = RepairWatch::new(&ultra.counters);
+    let mut next = || watch.pending();
+    assert_eq!(next(), None, "off, and nothing turned it");
+    ultra.note_auto(true, LossSample::default(), 3);
+    let on = next().expect("the turn on");
+    assert!(on.on);
+    assert_eq!((on.why, on.resent, on.stats.auto_on), (RepairWhy::Resent, 3, 1));
+    ultra.note_auto(false, LossSample::default(), 0);
+    let off = next().expect("the turn off");
+    assert_eq!((off.on, off.why), (false, RepairWhy::Clean));
+    ultra.note_auto(true, LossSample { lost: 2, gaps: 5, ..LossSample::default() }, 0);
+    let lost = next().expect("the second turn on");
+    assert_eq!((lost.why, lost.lost, lost.gaps, lost.stats.auto_on), (RepairWhy::Lost, 2, 5, 2));
+    ultra.note_auto(true, LossSample { gaps: 1, ..LossSample::default() }, 0);
+    assert_eq!(next().map(|turn| turn.why), Some(RepairWhy::Gap));
+    assert_eq!(next(), None);
+}
+
+/// On the real pair the Mac logged three "turned on=false" lines whose counter said Auto had
+/// turned on 5, 7 and 8 times, and no line for any of those turns on: a turn off followed each
+/// before the logger ran, and the watch kept only the last.
+#[test]
+fn a_turn_on_that_a_turn_off_follows_at_once_still_reaches_the_watch() {
+    let (ultra, _) = repairing();
+    let mut watch = RepairWatch::new(&ultra.counters);
+    for _ in 0..3 {
+        ultra.note_auto(true, LossSample::default(), 1);
+        ultra.note_auto(false, LossSample::default(), 0);
+    }
+    let mut told = Vec::new();
+    while let Some(turn) = watch.pending() {
+        told.push((turn.on, turn.stats.auto_on));
+    }
+    assert_eq!(told, [(true, 1), (false, 1), (true, 2), (false, 2), (true, 3), (false, 3)]);
+}
+
+/// The Mac's repair bytes grew from 967,973 to 1,627,700 while its lines said the repair data
+/// was off: it sent repair data because the phone asked, and only its own Auto was logged.
+#[test]
+fn repair_data_sent_on_the_peers_ask_reaches_the_watch() {
+    let (mut ultra, _) = repairing();
+    ultra.set_mode(UltraMode::Off);
+    let mut watch = RepairWatch::new(&ultra.counters);
+    let mut next = || watch.pending().map(|turn| (turn.on, turn.why));
+    // The agreed mode turns on with this end's Auto off.
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), Some((true, RepairWhy::Peer)));
+    ultra.set_mode(UltraMode::Off);
+    assert_eq!(next(), Some((false, RepairWhy::Stopped)));
+    // This end's own Auto turns, then what it sends.
+    ultra.note_auto(true, LossSample::default(), 1);
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), Some((true, RepairWhy::Resent)));
+    assert_eq!(next(), Some((true, RepairWhy::Sending)));
+    // A mode that stays on is not a turn.
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), None);
 }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<!--cmux buddy: the terminal's block cursor with two eyes cut out (cmux-next iOS, 2026-12-15)-->
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3300" height="2200">
+ <!--glyph: "cmux.buddy"-->
+ <g id="Notes">
+  <rect height="2200" id="artboard" style="fill:white;opacity:1" width="3300" x="0" y="0"/>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;font-weight:bold;" transform="matrix(1 0 0 1 263 322)">Weight/Scale Variations</text>
+  <text id="template-version" style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1933)">Template v.3.0</text>
+ </g>
+ <g id="Guides">
+  <line id="Baseline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="696" y2="696"/>
+  <line id="Capline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="625.541" y2="625.541"/>
+  <line id="Baseline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1126" y2="1126"/>
+  <line id="Capline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1055.54" y2="1055.54"/>
+  <line id="Baseline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1556" y2="1556"/>
+  <line id="Capline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1485.54" y2="1485.54"/>
+  <line id="left-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="1324.000" x2="1324.000" y1="1030.79" y2="1150.12"/>
+  <line id="right-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="1405.067" x2="1405.067" y1="1030.79" y2="1150.12"/>
+ </g>
+ <g id="Symbols">
+  <g id="Regular-M">
+   <path d="M 1349.733 1053.770 L 1379.333 1053.770 C 1390.232 1053.770 1399.067 1062.605 1399.067 1073.503 L 1399.067 1108.037 C 1399.067 1118.935 1390.232 1127.770 1379.333 1127.770 L 1349.733 1127.770 C 1338.835 1127.770 1330.000 1118.935 1330.000 1108.037 L 1330.000 1073.503 C 1330.000 1062.605 1338.835 1053.770 1349.733 1053.770 Z M 1352.200 1075.970 C 1348.930 1075.970 1346.280 1078.620 1346.280 1081.890 L 1346.280 1092.743 C 1346.280 1096.013 1348.930 1098.663 1352.200 1098.663 L 1352.200 1098.663 C 1355.470 1098.663 1358.120 1096.013 1358.120 1092.743 L 1358.120 1081.890 C 1358.120 1078.620 1355.470 1075.970 1352.200 1075.970 L 1352.200 1075.970 Z M 1376.867 1075.970 C 1373.597 1075.970 1370.947 1078.620 1370.947 1081.890 L 1370.947 1092.743 C 1370.947 1096.013 1373.597 1098.663 1376.867 1098.663 L 1376.867 1098.663 C 1380.136 1098.663 1382.787 1096.013 1382.787 1092.743 L 1382.787 1081.890 C 1382.787 1078.620 1380.136 1075.970 1376.867 1075.970 L 1376.867 1075.970 Z"/>
+  </g>
+ </g>
+</svg>

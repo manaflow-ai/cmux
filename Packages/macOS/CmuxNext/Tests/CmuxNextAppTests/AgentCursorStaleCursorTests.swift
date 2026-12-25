@@ -1,5 +1,6 @@
 import CmuxAgentCursor
 @testable import CmuxNextAgentCursor
+@testable import CmuxNextApp
 import CoreGraphics
 import QuartzCore
 import Testing
@@ -38,7 +39,7 @@ struct AgentCursorStaleCursorTests {
     /// keeps the idle hide its agent's last action armed, so a faded cursor stays hidden.
     @Test func aTabSwitchOrScrollDoesNotBringBackAnIdleCursor() throws {
         let tab = Tab()
-        let host = AgentCursorLayerHost(hostLayer: CALayer(), color: { _ in CGColor(gray: 1, alpha: 1) })
+        let host = AgentCursorLayerHost(hostLayer: CALayer(), motion: AgentCursorWiring.motionPolicy)
         let model = AgentCursorOverlayModel(resolver: tab, host: host, animatesMovement: { true })
         model.render(Self.click("T"))
         let root = try #require(host.cursorLayer(for: "lin-shell2")).root

@@ -1,19 +1,17 @@
 import AppKit
-import CmuxNextAgentActivity
 import CmuxNextAgentPane
-import CmuxNextComputerUse
+import CmuxNextComputerUse; import CmuxNextComputerUsePreview
 import CmuxNextDaemon
 
-/// The App's ``ComputerUseFocusing``: the target app by pid,
-/// the calling terminal through the same reveal as a tab link.
-@MainActor
-final class AppComputerUseFocus: ComputerUseFocusing {
+/// The App's ``ComputerUseFocusing`` (target app by pid, calling terminal via tab reveal) and chat preview bridge.
+@MainActor final class AppComputerUseFocus: ComputerUseFocusing {
+    static func showPreview(_ card: ComputerUseChatPreview?, on view: AgentPaneView, onAction: @escaping @MainActor (String, ComputerUseChatPreview.Action) -> Void) {
+        let mapped = card.map { c in AgentPaneComputerUsePreview(session: c.session, app: c.app, done: c.done, frame: c.frame, pointer: c.pointer.map { .init(x: $0.x, y: $0.y, click: $0.click, windowWidth: $0.windowWidth) }, place: c.place.map { .init(x: $0.x, y: $0.y, size: .init(rawValue: $0.size.rawValue) ?? .small) }, hidden: c.hidden) }
+        AgentPaneComputerUsePreview.show(mapped, on: view) { session, action in switch action { case .open: onAction(session, .open); case .close: onAction(session, .close); case .show: onAction(session, .show); case .place(let m): onAction(session, .place(.init(x: m.x, y: m.y, size: m.size.flatMap { .init(rawValue: $0.rawValue) }))) } }
+    }
     private weak var services: AppServices?
 
-    init(services: AppServices) {
-        self.services = services
-    }
-
+    init(services: AppServices) { self.services = services }
     func raiseTarget(of session: ComputerUseLiveSession) -> Bool {
         guard let target = session.target else { return false }
         // The host reports the pid it acted on; a recycled pid of another app is refused by the bundle id.
@@ -23,34 +21,12 @@ final class AppComputerUseFocus: ComputerUseFocusing {
     }
 
     func revealCallingTerminal(of session: ComputerUseLiveSession) -> Bool {
-        guard let services, let terminal = session.terminalID else { return false }
+        guard let services else { return false }
+        // No terminal: an agent chat's session, shown by its chat tab (`.focus` activates cmux).
+        guard let terminal = session.terminalID else { return services.agentTabs.tab(showing: session.id).map { services.revealTab($0, intent: .focus) } ?? false }
         for daemon in services.machines.daemons {
-            let store = daemon.store
-            if let tab = store.tab(terminal: TerminalID(rawValue: terminal)) ?? store.tab(terminalResource: ResourceID(rawValue: terminal)) {
-                return services.revealTab(tab.id)
-            }
+            if let tab = daemon.store.tab(terminal: TerminalID(rawValue: terminal)) ?? daemon.store.tab(terminalResource: ResourceID(rawValue: terminal)) { return services.revealTab(tab.id, intent: .focus) }
         }
         return false
-    }
-}
-
-/// Computer use's live preview card (``ComputerUseLivePreview``) in the App's agent chats.
-extension AgentTabStore {
-    /// Every agent chat with a page, with what links it to a Computer Use session.
-    func computerUsePreviewChats() -> [ComputerUsePreviewChat] {
-        ComputerUsePreviewChat.chats(keys: views.keys.map { $0.relaunchKeyCandidates[0] }, session: { chat in self.views.keys.first { $0.relaunchKeyCandidates[0] == chat }.flatMap { self.session(of: $0.key, machine: $0.machine) } }, lanes: AgentLaneStore.shared.lanes)
-    }
-
-    /// Shows `card` (nil: none) in chat tab `chat`'s page; a click on it goes to `respond`.
-    func showComputerUsePreview(_ card: ComputerUsePreviewCard?, in chat: String,
-                                respond: @escaping @MainActor (String, ComputerUsePreviewClick) -> Void) {
-        guard let view = views.first(where: { $0.key.relaunchKeyCandidates[0] == chat })?.value else { return }
-        let pane = { (t: ComputerUsePreviewTelepointer) in AgentPaneComputerUsePreview.Telepointer(x: t.x, y: t.y, visible: t.visible, movedAt: t.movedAt, idle: t.idle) }
-        let preview = card.map { AgentPaneComputerUsePreview(session: $0.session, app: $0.app, done: $0.done, frame: $0.frame, icon: $0.icon,
-                                                             pointer: $0.pointer.map { .init(x: $0.x, y: $0.y, click: $0.click, windowWidth: $0.windowWidth) },
-                                                             telepointers: $0.telepointers.map { .init(agent: $0.agent.map(pane), person: $0.person.map(pane)) }) }
-        AgentPaneComputerUsePreview.show(preview, on: view) { session, action in
-            if let click = ComputerUsePreviewClick(rawValue: action.rawValue) { respond(session, click) }
-        }
     }
 }

@@ -1,10 +1,10 @@
-package import Foundation
+import Foundation
 
 /// TextBox composer strings (table TextBox.xcstrings).
 package nonisolated struct TextBoxStrings {
     package nonisolated init() {}
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "TextBox", bundle: .module)
+        String(localized: key, defaultValue: value, table: "TextBox", bundle: .localizedModule)
     }
 
     package static var placeholder: String { t("textbox.placeholder", "Prompt or command") }

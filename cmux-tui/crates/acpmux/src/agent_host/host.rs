@@ -11,6 +11,13 @@ use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::sync::mpsc;
 
+#[cfg(target_os = "linux")]
+mod descendants;
+mod input;
+#[cfg(target_os = "linux")]
+pub(crate) use descendants::owns_only;
+mod output;
+type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
 /// A host's own end once no daemon controls it ([`OrphanExit`]).
 mod orphan;
 use orphan::Orphan;
@@ -35,16 +42,16 @@ async fn run() -> Result<()> {
     let mut stdout = tokio::io::stdout();
     let spec: SpawnSpec =
         read_frame(&mut stdin).await?.ok_or_else(|| anyhow!("no spawn spec on stdin"))?;
-    // The host owns its daemon's local router while it lives: a kept agent
-    // keeps its router through a daemon restart. The path comes from the
-    // daemon, whose home may be a tagged build's override.
-    let _router_owner =
-        spec.router_owner_fifo.as_deref().and_then(crate::daemon_parts::open_router_owner);
+    #[cfg(target_os = "linux")]
+    let children = descendants::watch(&spec);
     match start(&spec).await {
         Ok(started) => {
             write_frame(&mut stdout, &BootstrapReply::Ready { record: started.record.clone() })
                 .await?;
             detach_stdio();
+            #[cfg(target_os = "linux")]
+            return descendants::serve(started, spec, children).await;
+            #[cfg(not(target_os = "linux"))]
             started.serve(spec).await
         }
         Err(e) => {
@@ -135,8 +142,7 @@ async fn start_adopted(spec: &SpawnSpec, adopt: Adopt) -> Result<Started> {
     let alive = match &pidfd {
         Some(fd) => !pidfd_exited(fd),
         None => {
-            // SAFETY: signal 0 only checks existence.
-            let exists = unsafe { libc::kill(pid as i32, 0) == 0 };
+            let exists = cmux_process::pid::running(pid);
             exists && (adopt.harness_start.is_none() || start_time(pid) == adopt.harness_start)
         }
     };
@@ -165,6 +171,12 @@ async fn start_adopted(spec: &SpawnSpec, adopt: Adopt) -> Result<Started> {
         protocol_max: PROTOCOL_MAX,
         host_build: crate::build_info::build().to_owned(),
         socket: spec.socket.clone(),
+        claude_translator: spec.translator.is_some(),
+        host_level: HOST_LEVEL,
+        // A replacement host is the holder of the harness it took over.
+        holder: Some(true),
+        local_chatgpt_expiry: spec.local_chatgpt_expiry,
+        local_kimi_expiry: spec.local_kimi_expiry,
     };
     write_record_atomic(&record_path(&spec.hosts_dir, &spec.session_id), &record)?;
     cleanup.paths.clear();
@@ -205,6 +217,7 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
     cmd.args(&spec.args)
         .env_clear()
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
+        .env_remove(crate::agent_credentials::LOCAL_REDACTION)
         // What this host started is found by it after the host is killed (`end_left_behind`).
         .env(super::HOST_MARK, &nonce)
         .current_dir(&spec.cwd)
@@ -215,8 +228,8 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
         // started (background shells included).
         .process_group(0)
         .kill_on_drop(false);
-    // Never at background class while it starts (`cpu_class.rs`): the daemon lowers it once its
-    // session's start is over.
+    // Never at background class or this host's utility disk tier (`cpu_class.rs`): the daemon
+    // lowers a `background` session's harness once its start is over.
     crate::cpu_class::start_at_normal(&mut cmd);
     // Bind before the harness starts, so a failure leaves nothing running.
     let _ = crate::home_fs::remove_file(&spec.socket);
@@ -235,6 +248,7 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
             anyhow!(e).context(format!("spawn harness process {}", spec.program))
         }
     })?;
+    let holder = spec.keeps_holder().then(|| holder_of(&child, spec)).flatten();
     let record = HostRecord {
         record_version: RECORD_VERSION,
         session_id: spec.session_id.clone(),
@@ -248,8 +262,24 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
         protocol_max: PROTOCOL_MAX,
         host_build: crate::build_info::build().to_owned(),
         socket: spec.socket.clone(),
+        claude_translator: spec.translator.is_some(),
+        host_level: HOST_LEVEL,
+        holder: Some(holder.is_some()),
+        local_chatgpt_expiry: spec.local_chatgpt_expiry,
+        local_kimi_expiry: spec.local_kimi_expiry,
     };
-    if let Err(e) = write_record_atomic(&record_path(&spec.hosts_dir, &spec.session_id), &record) {
+    let publish = || -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            // Publish the edge under the nonce-bound lock before the
+            // record is visible. Failure takes the same child cleanup path.
+            let pid = record.harness_pid.ok_or_else(|| anyhow!("missing harness pid"))?;
+            std::io::Write::write_all(&mut &live, &record.host_pid.to_le_bytes())?;
+            std::io::Write::write_all(&mut &live, &pid.to_le_bytes())?;
+        }
+        write_record_atomic(&record_path(&spec.hosts_dir, &spec.session_id), &record)
+    };
+    if let Err(e) = publish() {
         if let Some(pg) = child.id() {
             // SAFETY: the harness just started as the leader of this group.
             unsafe { libc::killpg(pg as i32, libc::SIGKILL) };
@@ -258,12 +288,6 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
         return Err(e);
     }
     cleanup.paths.clear();
-    // Only a harness that speaks ACP itself: a translator's state is the host's (`custody.rs`).
-    let holder = spec
-        .holder
-        .as_ref()
-        .filter(|_| spec.translator.is_none() && !spec.codex_bridge)
-        .and_then(|_| holder_of(&child, spec));
     Ok(Started { record, listener, harness: Harness::Spawned(child), holder, _live: live })
 }
 
@@ -329,6 +353,9 @@ enum Event {
     /// With no controller: a wait (its generation) ended, or its census answered (`Some`,
     /// `host/orphan.rs`).
     Orphan(u64, Option<bool>),
+    /// The Claude translator has stdin replies it worked out off the stdout reader (a
+    /// repo-sync hook's answer, `claude_stdio/hook_callback.rs`): write them now.
+    ClaudeReplies,
 }
 
 /// How long a pooled host waits for its first controller. A daemon may be
@@ -415,6 +442,8 @@ struct Retained {
 struct State {
     record: HostRecord,
     spec: SpawnSpec,
+    launch_key_index: Option<usize>,
+    harness_start: Option<u64>,
     /// Retained entries as their encoded frames: encoded once in `push`, sent as is
     /// (live and on resume), weighed by their size.
     entries: VecDeque<Retained>,
@@ -432,6 +461,16 @@ struct State {
     /// Unbounded: a harness that stops reading never blocks the loop; what
     /// waits here is bounded by the controller, which waits for answers.
     stdin_tx: mpsc::UnboundedSender<Stdin>,
+    /// Includes unfenced lines. A failed write leaves its count set.
+    writing: Arc<std::sync::atomic::AtomicUsize>,
+    interrupt_writer: std::sync::Weak<tokio::sync::Mutex<Writer>>,
+    interrupt_reader: output::Fence,
+    codex_turns: input::CodexTurns,
+    /// Keep these at the harness, across controller changes and retries
+    /// that already include the outbound interrupt tap.
+    yielded_turn: Option<String>,
+    interrupt_tools: input::InterruptTools,
+    uncertain_output: bool,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
     codex: Option<Arc<crate::codex_app_server::Translator>>,
@@ -540,20 +579,66 @@ fn claim_query_stall(harness_env: &[(String, String)]) -> bool {
     false
 }
 
+/// Debug builds only: `ACPMUX_TEST_TRANSLATOR_PANIC` in the harness's environment makes the
+/// Claude translator panic on a stdout line of type `acpmux_test_panic`, so the daemon's
+/// integration tests can drive a translator crash mid-turn. Release builds have no seam.
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+fn test_translator_panic(harness_env: &[(String, String)], raw: &Value) {
+    #[cfg(debug_assertions)]
+    if raw.get("type").and_then(Value::as_str) == Some("acpmux_test_panic")
+        && harness_env.iter().any(|(k, _)| k == "ACPMUX_TEST_TRANSLATOR_PANIC")
+    {
+        crate::daemon::test_panic("test: the translator panics on an acpmux_test_panic line");
+    }
+}
+
+/// Whether a Claude stdout line ends requests: its final `result`, or a control answer.
+fn claude_answer(raw: &Value) -> bool {
+    matches!(raw.get("type").and_then(Value::as_str), Some("result" | "control_response"))
+}
+
+/// Runs one call into a translator, the crash-prone part of a host, so that a panic in it ends
+/// that call and not the host that holds the harness's pipes (`translator_panicked`).
+async fn contained<T>(call: impl std::future::Future<Output = T>) -> Result<T, String> {
+    use futures::FutureExt as _;
+    std::panic::AssertUnwindSafe(call).catch_unwind().await.map_err(panic_text)
+}
+
+/// [`contained`], for the Codex translator's calls, which do not wait.
+fn contained_sync<T>(call: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).map_err(panic_text)
+}
+
+fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic with no message".to_owned())
+}
+
 impl Started {
     async fn serve(self, spec: SpawnSpec) -> Result<()> {
         let Started { record, listener, harness, holder, _live } = self;
+        // Keep the child's stdin open for this host's lifetime. EOF ends the relay
+        // after a host crash as well as on orderly shutdown.
+        let _broker_relay = crate::codex_app_server::broker_cache::start_session_relay(&spec);
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
-        type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
         // With the agent holder, stdout is read through its ring (`custody.rs`).
-        let ring_reader = |pipe: OwnedFd, holder: &Holder| -> Result<Reader> {
+        let ring_reader = |pipe: OwnedFd, holder: &Holder| -> Result<output::Pipe> {
             let ring = holder.fds.ring.clone();
             Ok(Box::new(super::custody::RingPipe::new(pipe, ring, holder.replay_from)?))
         };
+        let harness_start = match &harness {
+            Harness::Spawned(_) => record.harness_pid.and_then(crate::owner_exit::process_start),
+            Harness::Adopted { .. } => {
+                holder.as_ref().and_then(|h| h.adopt.as_ref()?.harness_start)
+            }
+        };
         let (stdin, stdout, stderr, pgid, exit): (
             Writer,
-            Reader,
+            output::Pipe,
             Reader,
             Option<i32>,
             HarnessExit,
@@ -563,7 +648,7 @@ impl Started {
                 let stderr = child.stderr.take().context("harness stderr")?;
                 let stdin = child.stdin.take().context("harness stdin")?;
                 let pgid = child.id().map(|p| p as i32);
-                let stdout: Reader = match &holder {
+                let stdout: output::Pipe = match &holder {
                     Some(h) => ring_reader(stdout.into_owned_fd()?, h)?,
                     None => Box::new(stdout),
                 };
@@ -593,18 +678,24 @@ impl Started {
 
         // stdin writer: a full pipe never blocks the event loop.
         let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<Stdin>();
+        let writing = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let flushing = writing.clone();
+        let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+        let interrupt_writer = Arc::downgrade(&stdin);
         let written = events_tx.clone();
         // task-owner: ends with the queue (the host's state) or the harness's stdin.
         tokio::spawn(async move {
-            let mut stdin = stdin;
             while let Some(item) = stdin_rx.recv().await {
                 match item {
                     Stdin::Line(line) => {
+                        let mut stdin = stdin.lock().await;
                         if stdin.write_all(line.as_bytes()).await.is_err()
                             || stdin.flush().await.is_err()
                         {
                             break;
                         }
+                        drop(stdin);
+                        flushing.fetch_sub(1, std::sync::atomic::Ordering::Release);
                     }
                     // Every line queued before it is written.
                     Stdin::Receipt(receipt) => {
@@ -624,6 +715,7 @@ impl Started {
                 }
             }
         });
+        let (stdout, interrupt_reader) = output::track(stdout, replay_base);
         // stdout reader: one line per permit, so the loop stops reading (and
         // the harness blocks on its pipe) while the buffer is over its cap.
         let (pace_tx, mut pace_rx) = mpsc::channel::<()>(1);
@@ -663,13 +755,22 @@ impl Started {
         {
             let tx = events_tx.clone();
             let alive = leader_alive.clone();
+            let scratch = spec.copilot_scratch.as_ref().map(|scratch| scratch.path.clone());
+            let session = spec.session_id.clone();
+            let home = spec.hosts_dir.parent().map(Path::to_owned);
             tokio::spawn(async move {
+                let clean = || {
+                    if let (Some(path), Some(home)) = (&scratch, &home) {
+                        crate::agent::copilot_auth::remove_host_launch(home, &session, path);
+                    }
+                };
                 let mut child = match exit {
                     HarnessExit::Child(child) => child,
                     // No child of this host: its exit status is not known here, and its leader
                     // is reaped by another, so its group is not proven ours once it exited.
                     HarnessExit::Watch(watch) => {
                         watch.exited().await;
+                        clean();
                         alive.store(false, std::sync::atomic::Ordering::SeqCst);
                         let _ = tx.send(Event::Exited(None)).await;
                         return;
@@ -687,6 +788,7 @@ impl Started {
                     unsafe { libc::killpg(pg, libc::SIGKILL) };
                 }
                 let code = child.wait().await.ok().and_then(|s| s.code());
+                clean();
                 // Reaped: from here the group id may be freed; nobody may
                 // signal it on the strength of the leader being alive.
                 alive.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -703,12 +805,16 @@ impl Started {
                 else {
                     return;
                 };
-                // Who sent it goes to the home's `agent-host-signals.log` (`daemon/term_sender.rs`).
                 crate::term_sender::record();
-                if term.recv().await.is_some() {
-                    let sender = crate::term_sender::settled().await;
-                    note_term(&signals_log, &session, sender);
-                    let _ = tx.send(Event::Term).await;
+                while term.recv().await.is_some() {
+                    let sender = crate::term_sender::settled_and_clear().await;
+                    let ignored =
+                        sender.is_some_and(crate::term_sender::is_app_exit_subordinate_sweep);
+                    note_term(&signals_log, &session, sender, ignored);
+                    if !ignored {
+                        let _ = tx.send(Event::Term).await;
+                        break;
+                    }
                 }
             });
         }
@@ -740,6 +846,13 @@ impl Started {
         crate::claude_stdio::prompt_suggestions::set_managed(spec.prompt_suggestions_managed);
         let translator = spec.translator.as_ref().map(|t| {
             let tr = Translator::new(t.acp_session_id.clone(), &t.mode, &t.model, &t.effort);
+            tr.stop_condition.store(t.stop_condition, std::sync::atomic::Ordering::Relaxed);
+            if let Some((_, home)) =
+                spec.env.iter().find(|(key, _)| key == crate::bg_hook::HOME_ENV)
+            {
+                let _ = tr.plugin_hook_home.set(home.into());
+            }
+            let _ = tr.hook_env.set(spec.env.clone());
             if t.fast
                 && let Ok(mut fast) = tr.fast.try_lock()
             {
@@ -752,14 +865,23 @@ impl Started {
             {
                 *slot = Some(sid.clone());
             }
+            if t.resumes_cut_turn {
+                tr.owe_resumed();
+            }
             tr
         });
-        let codex = (spec.translator.is_none() && spec.codex_bridge)
-            .then(crate::codex_app_server::translator);
+        let codex = (spec.translator.is_none() && spec.codex_bridge).then(|| {
+            crate::codex_app_server::translator_with_broker_cache(
+                spec.codex_prompt_suggestions,
+                spec.codex_broker_cache.clone(),
+            )
+        });
         let resumed_at = holder.as_ref().and_then(|h| h.adopt.as_ref());
         let (start_h, start_out_id) = resumed_at.map_or((0, 0), |a| (a.last_h, a.max_out_id));
         let mut state = State {
             record,
+            launch_key_index: spec.launch_key_index(),
+            harness_start,
             spec,
             entries: VecDeque::new(),
             weight: 0,
@@ -773,6 +895,15 @@ impl Started {
             pending_conns: Vec::new(),
             controller: None,
             stdin_tx,
+            writing,
+            interrupt_writer,
+            interrupt_reader,
+            codex_turns: Default::default(),
+            yielded_turn: None,
+            interrupt_tools: input::InterruptTools::default(),
+            // A replacement inherits a live pipe and only its unread
+            // suffix. A preceding yield or dropped tool is unknowable.
+            uncertain_output: resumed_at.is_some(),
             translator,
             codex,
             pgid,
@@ -814,6 +945,19 @@ impl Started {
             });
         }
 
+        if let Some(tr) = &state.translator {
+            let ready = tr.replies_ready();
+            let tx = events_tx.clone();
+            // Ends with the event loop (its channel closes) or the translator.
+            tr.scope().spawn_until_cancelled("claude-replies-ready", async move {
+                loop {
+                    ready.notified().await;
+                    if tx.send(Event::ClaudeReplies).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
         state.orphan_follow(&events_tx).await; // Its wait starts with no event (`host/orphan.rs`).
         while let Some(event) = events.recv().await {
             match event {
@@ -821,6 +965,9 @@ impl Started {
                 Event::Stdout(Some(_)) if state.exit_h.is_some() => {}
                 Event::Stderr(Some(_)) if state.exit_h.is_some() => {}
                 Event::Stdout(Some(line)) => {
+                    // The event loop processes this line before it can
+                    // take a controller request. A carry keeps it held.
+                    state.interrupt_reader.handled = line.1;
                     permit_out = false;
                     drain_gen += 1;
                     drain_armed = false;
@@ -840,9 +987,9 @@ impl Started {
                     state.read_held(&events_tx).await;
                     if state.exit_h.is_none() {
                         state.end_background_shells().await;
-                        state.codex_closed();
                     }
                     state.stdout_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Stderr(Some(line)) => {
@@ -852,6 +999,7 @@ impl Started {
                 }
                 Event::Stderr(None) => {
                     state.stderr_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Exited(code) => {
@@ -875,6 +1023,7 @@ impl Started {
                         state.maybe_push_exit();
                     }
                 }
+                Event::ClaudeReplies => state.write_late_claude_replies().await,
                 Event::OwnerWaitOver => {
                     if pooled_without_owner(still_pooled(&state.spec), state.last_owner) {
                         tracing::warn!("no daemon attached to this pooled host; ending it");
@@ -896,10 +1045,9 @@ impl Started {
                 Event::Accepted(stream) => {
                     next_conn += 1;
                     let id = next_conn;
-                    // Custody may be asked on it (`custody.rs`): a copy of its socket until then.
-                    if state.holder.is_some()
-                        && let Ok(sock) = super::custody::dup(stream.as_raw_fd())
-                    {
+                    // Custody may be asked on it (`custody.rs`): a copy of its socket until then,
+                    // so that even a host with no holder answers the ask (with no).
+                    if let Ok(sock) = super::custody::dup(stream.as_raw_fd()) {
                         state.custody_socks.insert(id, sock);
                     }
                     let (mut rd, mut wr) = stream.into_split();
@@ -980,8 +1128,13 @@ impl Started {
         }
         // What the harness moved out of its group outlives the group signal.
         super::tree::kill_still_running(&state.under);
+        // What left both its group and that tree outlives them too (`end_marked`).
+        state.end_marked().await;
         remove_own_artifacts(&state.spec.hosts_dir, &state.record);
         remove_promoted(&state.spec.hosts_dir, &state.record);
+        // What double-forked away after that look is still in the host's scope: end it there,
+        // the host with it, when switched on (`scope_kill.rs`). Nothing after this runs then.
+        super::scope_kill::end_own_scope();
         Ok(())
     }
 }
@@ -993,17 +1146,28 @@ impl Started {
 /// None only if even the note cannot be encoded.
 #[cfg(test)]
 fn encode_entry(h: u64, entry: &Entry, max: usize) -> Option<(Arc<[u8]>, bool)> {
-    encode_entry_at(h, entry, None, max)
+    encode_entry_at(h, entry, None, max, &mut false)
 }
 
 /// [`encode_entry`], carrying ring offset `o` (`custody.rs`).
-fn encode_entry_at(h: u64, entry: &Entry, o: Option<u64>, max: usize) -> Option<(Arc<[u8]>, bool)> {
+fn encode_entry_at(
+    h: u64,
+    entry: &Entry,
+    o: Option<u64>,
+    max: usize,
+    uncertain: &mut bool,
+) -> Option<(Arc<[u8]>, bool)> {
     let encode = |e: &Entry| {
         super::encode_frame_within(&super::EntryFrame::Entry { h, e, o }, max)
             .map(|bytes| (bytes, orphan::needs_a_daemon(e)))
     };
     encode(entry)
-        .or_else(|| encode(&over_frame_limit(h, entry)))
+        .or_else(|| {
+            if matches!(entry, Entry::In { .. } | Entry::Tap { dir: TapDir::In, .. }) {
+                *uncertain = true;
+            }
+            encode(&over_frame_limit(h, entry))
+        })
         .or_else(|| encode(&over_frame_limit_note(h)))
 }
 
@@ -1024,29 +1188,40 @@ fn over_frame_limit_note(h: u64) -> Entry {
     Entry::Err { line: format!("[entry {h} over the frame limit dropped]") }
 }
 
-impl State {
-    /// Note the processes under this host before its harness group is
-    /// ended, while the harness still parents what it moved out of it.
-    fn note_under(&mut self) {
-        for p in super::tree::descendants(&self.under_roots()) {
-            if !self.under.contains(&p) {
-                self.under.push(p);
+fn redact_launch_key(entry: &mut Entry, key: &str) {
+    fn redact_text(text: &mut String, key: &str) {
+        if text.contains(key) {
+            *text = text.replace(key, "[redacted]");
+        }
+    }
+
+    fn redact_json(value: &mut Value, key: &str) {
+        match value {
+            Value::String(text) => redact_text(text, key),
+            Value::Array(items) => items.iter_mut().for_each(|item| redact_json(item, key)),
+            Value::Object(fields) => {
+                if fields.keys().any(|name| name.contains(key)) {
+                    *fields = std::mem::take(fields)
+                        .into_iter()
+                        .map(|(name, value)| {
+                            (crate::agent_credentials::redact_line(name, Some(key)), value)
+                        })
+                        .collect();
+                }
+                fields.values_mut().for_each(|value| redact_json(value, key));
             }
+            _ => {}
         }
     }
 
-    /// Where the processes under this host's harness hang: this host, and a replacement host's
-    /// harness, which is not its child (`custody.rs`).
-    pub(super) fn under_roots(&self) -> Vec<u32> {
-        let mut roots = vec![std::process::id()];
-        if self.holder.as_ref().is_some_and(|h| h.adopt.is_some())
-            && let Some(pid) = self.record.harness_pid
-        {
-            roots.push(pid);
-        }
-        roots
+    match entry {
+        Entry::Tap { msg, .. } | Entry::In { msg } => redact_json(msg, key),
+        Entry::Err { line } => redact_text(line, key),
+        Entry::Exit { .. } => {}
     }
+}
 
+impl State {
     /// Number and retain one entry, and send it to a resumed controller. While a stdout line
     /// is handled with the agent holder, kept for [`Self::on_stdout_at`] instead.
     fn push(&mut self, entry: Entry) {
@@ -1058,12 +1233,20 @@ impl State {
     }
 
     /// [`Self::push`], carrying ring offset `o` (`custody.rs`).
-    fn push_at(&mut self, entry: Entry, o: Option<u64>) {
-        self.orphan.note_entry(&entry);
+    fn push_at(&mut self, mut entry: Entry, o: Option<u64>) {
+        if let Some(key) = self.spec.launch_key(self.launch_key_index) {
+            redact_launch_key(&mut entry, key);
+        }
+        if !self.uncertain_output {
+            self.uncertain_output = !self.interrupt_tools.observe(&entry);
+        }
+        self.orphan.note_entry(&entry, self.translator.is_none());
         let h = self.next_h + 1;
         // One serialization per entry: the bytes are sent and kept (perf100: the entry was
         // serialized to weigh it, copied to send it and serialized again to write it).
-        let Some((bytes, needed)) = encode_entry_at(h, &entry, o, super::MAX_FRAME) else {
+        let Some((bytes, needed)) =
+            encode_entry_at(h, &entry, o, super::MAX_FRAME, &mut self.uncertain_output)
+        else {
             // Not even a one-line note fits a frame: nothing to number, send or keep.
             tracing::warn!(h, "an agent host entry and its note are over the frame limit");
             return;
@@ -1191,12 +1374,18 @@ impl State {
         !self.hold.1
     }
 
+    fn unreadable_stdout(&mut self, line: String) {
+        self.uncertain_output = true;
+        self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+    }
+
     async fn on_stdout(&mut self, line: String) {
         if line.trim().is_empty() {
             return;
         }
         // A line no frame can carry would wedge every replay.
         if line.len() > MAX_FRAME - 4096 {
+            self.uncertain_output = true;
             self.push(Entry::Err {
                 line: format!(
                     "[stdout line of {} bytes dropped: over the frame limit]",
@@ -1207,23 +1396,23 @@ impl State {
             // For Claude only its final `result` (or a control answer) ends
             // requests; other oversized lines carry tool output and are
             // dropped with the note above.
-            let claude_answer = serde_json::from_str::<Value>(&line)
-                .ok()
-                .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_owned))
-                .is_some_and(|t| t == "result" || t == "control_response");
+            let parsed = serde_json::from_str::<Value>(&line).ok();
             if let Some(cx) = self.codex.clone() {
-                // An answer to one of the translator's requests: it gets an
-                // error in its place, so what waits on it is answered.
-                if let Ok(v) = serde_json::from_str::<Value>(&line)
-                    && let Some(id) = v.get("id").filter(|_| v.get("method").is_none())
-                {
-                    let err = serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "codex app-server answer was over the size limit"}});
-                    self.codex_out(cx.from_server(&err));
+                if let Some(v) = &parsed {
+                    self.codex_answer_failed(
+                        &cx,
+                        v,
+                        "codex app-server answer was over the size limit",
+                    );
                 }
             } else if let Some(tr) = self.translator.clone() {
-                if claude_answer {
-                    for m in tr.fail_pending("agent answer was over the size limit").await {
-                        self.push(Entry::In { msg: m.into_value() });
+                if parsed.as_ref().is_some_and(claude_answer) {
+                    let failed = contained(tr.fail_pending("agent answer was over the size limit"));
+                    match failed.await {
+                        Ok(failed) => failed
+                            .into_iter()
+                            .for_each(|m| self.push(Entry::In { msg: m.into_value() })),
+                        Err(why) => self.translator_panicked("Claude", &why),
                     }
                 }
             } else if let Ok(v) = serde_json::from_str::<Value>(&line)
@@ -1238,47 +1427,117 @@ impl State {
             let raw: Value = match serde_json::from_str(&line) {
                 Ok(v) => v,
                 Err(_) => {
-                    self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+                    self.unreadable_stdout(line);
                     return;
                 }
             };
+            self.codex_turns.observe(&raw);
             if let Some(kind) = crate::codex_app_server::tap_kind(&raw) {
                 self.push(Entry::Tap {
                     dir: TapDir::In,
-                    msg: Message::notification(&kind, crate::codex_app_server::redact(&raw))
+                    msg: Message::notification(&kind, crate::codex_app_server::logged(&raw))
                         .into_value(),
                 });
             }
-            self.codex_out(cx.from_server(&raw));
+            match contained_sync(|| cx.from_server(&raw)) {
+                Ok(outs) => self.codex_out(outs),
+                Err(why) => {
+                    self.translator_panicked("Codex", &why);
+                    self.codex_answer_failed(&cx, &raw, "the translator panicked on this answer");
+                }
+            }
             return;
         }
         let Some(tr) = self.translator.clone() else {
             match Message::parse(&line) {
                 Ok(m) => self.push(Entry::In { msg: m.into_value() }),
-                Err(_) => self.push(Entry::Err { line: format!("[non-json stdout] {line}") }),
+                Err(_) => self.unreadable_stdout(line),
             }
             return;
         };
         let raw: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(_) => {
-                self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+                self.unreadable_stdout(line);
                 return;
             }
         };
         // Keep the raw Claude line in the log under its own kind.
         // Translated first, so the raw line moves into its record instead of being
         // copied; the raw record still comes first.
-        let translated = tr.inbound(&raw).await;
-        self.push(Entry::Tap {
-            dir: TapDir::In,
-            msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
-        });
-        for l in tr.take_stdin_replies().await {
-            self.write_claude_line(l);
+        let answer = claude_answer(&raw);
+        let env = &self.spec.env;
+        let translated = contained(async {
+            test_translator_panic(env, &raw);
+            tr.inbound(&raw).await
+        })
+        .await;
+        // A hook run's report is counted (claude_stdio/hook_bytes.rs), not logged.
+        if !crate::claude_stdio::hook_line_unlogged(&raw) {
+            self.push(Entry::Tap {
+                dir: TapDir::In,
+                msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
+            });
+        }
+        let translated = match translated {
+            Ok(translated) => translated,
+            Err(why) => {
+                self.translator_panicked("Claude", &why);
+                // An answer it dropped still ends what waits on it.
+                if answer {
+                    contained(tr.fail_pending("the translator panicked on the agent's answer"))
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+        match contained(tr.take_stdin_replies()).await {
+            Ok(replies) => replies.into_iter().for_each(|l| self.write_claude_line(l)),
+            Err(why) => self.translator_panicked("Claude", &why),
         }
         for m in translated {
             self.push(Entry::In { msg: m.into_value() });
+        }
+    }
+
+    /// A translator call panicked (cmuxterm-hq `docs/handbook/durable-state-beside-crash-prone-code.md`):
+    /// the line it was on is dropped and named in the log. The host keeps the harness's pipes,
+    /// so the agent and its turn go on; ending the host would cut the turn, since a translated
+    /// harness gets no custody (`custody.rs`).
+    fn translator_panicked(&mut self, which: &str, why: &str) {
+        self.uncertain_output = true;
+        self.push(Entry::Err {
+            line: format!(
+                "[the {which} translator panicked on a line and dropped it: {why}; the agent and its turn go on]"
+            ),
+        });
+    }
+
+    /// The Codex app-server's answer `raw` was not translated (over the size limit, or the
+    /// translator panicked on it): the translator gets an error in its place, so what waits on
+    /// it is answered.
+    fn codex_answer_failed(
+        &mut self,
+        cx: &crate::codex_app_server::Translator,
+        raw: &Value,
+        why: &str,
+    ) {
+        let Some(id) = raw.get("id").filter(|_| raw.get("method").is_none()) else { return };
+        let err = serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": why}});
+        match contained_sync(|| cx.from_server(&err)) {
+            Ok(outs) => self.codex_out(outs),
+            Err(why) => self.translator_panicked("Codex", &why),
+        }
+    }
+
+    /// A controller request the translator panicked on gets an error answer, so it never waits.
+    fn request_failed(&mut self, message: &Message) {
+        if let Message::Request { id, .. } = message {
+            let err =
+                crate::rpc::RpcError::internal("the agent's translator panicked on this request");
+            self.push(Entry::In { msg: Message::err(id.clone(), err).into_value() });
         }
     }
 
@@ -1298,11 +1557,23 @@ impl State {
     /// it, before the exit entry.
     fn codex_closed(&mut self) {
         if let Some(cx) = self.codex.clone() {
-            self.codex_out(cx.server_closed("it exited"));
+            self.codex_out(cx.server_closed(crate::codex_app_server::EXITED));
+        }
+    }
+
+    /// [`Self::codex_closed`] once both of the app-server's pipes ended, so the line it printed
+    /// as it died (a sign-in failure, its account's limit) is logged before the error that
+    /// answers its open prompt: the hub classes the cut turn by that line, and a turn whose
+    /// answer overtook it would be continued as a plain process exit. An output that stays open
+    /// past the exit is closed by the drain bound, which answers too (`Event::DrainOver`).
+    fn codex_closed_after_stderr(&mut self) {
+        if self.stdout_done && self.stderr_done && self.exit_h.is_none() {
+            self.codex_closed();
         }
     }
 
     fn write_codex_line(&mut self, line: Value) {
+        self.codex_turns.sent(&line);
         self.push(Entry::Tap {
             dir: TapDir::Out,
             msg: Message::notification(
@@ -1311,62 +1582,7 @@ impl State {
             )
             .to_value(),
         });
-        let _ = self.stdin_tx.send(Stdin::Line(crate::codex_app_server::line(&line)));
-    }
-
-    /// Logs a line's receipt (`WRITTEN_METHOD`) as an entry, which reaches this controller or
-    /// the next one exactly once.
-    fn receipt(&mut self, receipt: u64, written: bool) {
-        self.orphan.unwritten = self.orphan.unwritten.saturating_sub(1);
-        let note = serde_json::json!({"receipt": receipt, "written": written});
-        self.push(Entry::Tap {
-            dir: TapDir::Out,
-            msg: Message::notification(super::WRITTEN_METHOD, note).to_value(),
-        });
-    }
-
-    fn write_claude_line(&mut self, line: Value) {
-        self.push(Entry::Tap {
-            dir: TapDir::Out,
-            msg: Message::notification("claude.stdin", line.clone()).to_value(),
-        });
-        let mut s = line.to_string();
-        s.push('\n');
-        let _ = self.stdin_tx.send(Stdin::Line(s));
-    }
-
-    async fn on_line(&mut self, msg: Value) {
-        let Ok(message) = Message::from_value(msg) else { return };
-        if let Message::Request { id, .. } = &message
-            && let Some(n) = id.as_i64()
-        {
-            self.max_out_id = self.max_out_id.max(n);
-        }
-        self.orphan.note_request(&message);
-        if let Some(cx) = self.codex.clone() {
-            self.push(Entry::Tap {
-                dir: TapDir::Out,
-                msg: crate::codex_app_server::redact(&message.to_value()),
-            });
-            // Answers and updates the translator gives itself go out as if Codex sent them.
-            self.codex_out(cx.from_client(&message.to_value()));
-            return;
-        }
-        let Some(tr) = self.translator.clone() else {
-            self.push(Entry::Tap { dir: TapDir::Out, msg: message.to_value() });
-            let _ = self.stdin_tx.send(Stdin::Line(message.to_line()));
-            return;
-        };
-        self.push(Entry::Tap { dir: TapDir::Out, msg: message.to_value() });
-        match tr.outbound(&message).await {
-            Outbound::Lines(lines) => {
-                for l in lines {
-                    self.write_claude_line(l);
-                }
-            }
-            // An immediate local answer, as if Claude replied.
-            Outbound::Reply(reply) => self.push(Entry::In { msg: reply.to_value() }),
-        }
+        self.send_line(crate::codex_app_server::line(&line));
     }
 
     async fn on_frame(&mut self, id: u64, frame: Option<ControllerFrame>) {
@@ -1424,15 +1640,29 @@ impl State {
                 let _ = old.tx.send(HostFrame::Superseded);
             }
             let exited = self.exit_h.map(|_| self.leader_code.unwrap_or(None));
+            let harness_start = self.harness_start;
+            // The base host omitted the start time from Hello even for a live harness.
+            #[cfg(all(target_os = "linux", debug_assertions))]
+            let harness_start = harness_start.filter(|_| {
+                !self
+                    .spec
+                    .env
+                    .iter()
+                    .any(|(key, value)| key == "ACPMUX_TEST_LEGACY_HOST_HELLO" && value == "1")
+            });
             let _ = tx.send(HostFrame::HostHello {
                 version,
                 host_build: self.record.host_build.clone(),
                 incarnation: self.record.incarnation.clone(),
                 harness_pid: self.record.harness_pid,
+                harness_start,
                 last_h: self.next_h,
                 acked_h: self.acked_h,
                 max_out_id: self.max_out_id,
                 exited,
+                launch_credential: super::LaunchCredential(
+                    crate::agent_credentials::launched_with(&self.spec.env),
+                ),
             });
             self.controller = Some(Controller { id, tx, resumed: false });
             self.last_owner = Some(id);
@@ -1444,6 +1674,10 @@ impl State {
         match frame {
             ControllerFrame::Hello { .. } | ControllerFrame::Custody { .. } => {}
             ControllerFrame::Resume { after } => {
+                // An earlier owner acknowledged something the journal
+                // cannot prove. Keep the hole even after newer text and
+                // another adoption make the high-water mark look intact.
+                self.uncertain_output |= after < self.acked_h;
                 // The controller logged everything through `after`.
                 self.drop_through(after);
                 let backlog: Vec<Arc<[u8]>> =
@@ -1486,7 +1720,19 @@ impl State {
                 }
             }
             ControllerFrame::Query { .. } if claim_query_stall(&self.spec.env) => {}
-            ControllerFrame::Query { id } => {
+            ControllerFrame::Query { id, interrupt_text: Some(check) } => {
+                let accepted = self.interrupt_text(check).await;
+                if let Some(c) = self.controller.as_ref() {
+                    let _ = c.tx.send(HostFrame::QueryReply {
+                        id,
+                        interrupted: Some(accepted),
+                        claude_session_id: None,
+                        modes: None,
+                        config_options: None,
+                    });
+                }
+            }
+            ControllerFrame::Query { id, interrupt_text: None } => {
                 let (claude_session_id, modes, config_options) = match self.translator.clone() {
                     Some(tr) => (
                         tr.session_id.lock().await.clone(),
@@ -1498,6 +1744,7 @@ impl State {
                 if let Some(c) = self.controller.as_ref() {
                     let _ = c.tx.send(HostFrame::QueryReply {
                         id,
+                        interrupted: None,
                         claude_session_id,
                         modes,
                         config_options,
@@ -1516,22 +1763,19 @@ impl State {
 impl State {
     /// `ControllerFrame::Custody` on connection `id` (`custody.rs`): the daemon gets copies of
     /// the harness's stdio, ring and pidfd, with the spawn spec, and the connection closes. A
-    /// wrong token gets nothing; a host with no holder, or whose harness's output ended, says no.
+    /// wrong token, a host with no holder, or one whose harness's output ended, says no
+    /// (`spec: None`), so the daemon reads an answer and never an end of file.
     fn custody(&mut self, id: u64, token: &str) {
+        let sock = self.custody_socks.remove(&id);
         let Some(pos) = self.pending_conns.iter().position(|(pid, _)| *pid == id) else { return };
         // Its writer ends with this sender: the connection closes once the daemon read it all.
         self.pending_conns.remove(pos);
-        let Some(sock) = self.custody_socks.remove(&id) else { return };
+        let Some(sock) = sock else { return };
         if !constant_time_eq(token.as_bytes(), self.record.owner_token.as_bytes()) {
+            super::custody::refuse(sock);
             return;
         }
-        // The nonce the harness was started with: this host's, or the first host's.
-        let mark = self
-            .holder
-            .as_ref()
-            .and_then(|h| h.adopt.as_ref())
-            .and_then(|a| a.harness_mark.clone())
-            .unwrap_or_else(|| self.record.start_nonce.clone());
+        let mark = self.harness_mark();
         match self.holder.as_ref().filter(|_| self.exit_h.is_none() && !self.stdout_done) {
             Some(holder) => {
                 if let Err(e) = holder.fds.send(sock, &self.spec, self.acked_o, &mark) {
@@ -1608,14 +1852,9 @@ pub(crate) const SIGNALS_LOG: &str = "agent-host-signals.log";
 
 /// Appends one line for a SIGTERM this host ends on: when, which host and session, and its
 /// sender when the kernel named one. Best effort: a failed write changes nothing.
-fn note_term(log: &Path, session: &str, sender: Option<i32>) {
+fn note_term(log: &Path, session: &str, sender: Option<i32>, ignored: bool) {
     use std::io::Write as _;
-    let from = sender.map_or_else(|| "an unknown sender".to_owned(), crate::term_sender::describe);
-    let line = format!(
-        "{} agent host {} (session {session}) stopping: SIGTERM from {from}\n",
-        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-        std::process::id()
-    );
+    let line = crate::term_sender::host_signal_line(session, sender, ignored);
     if let Ok(mut file) = crate::home_fs::OpenOptions::new().create(true).append(true).open(log) {
         let _ = file.write_all(line.as_bytes());
     }
@@ -1672,74 +1911,10 @@ fn can_enter(dir: &std::path::Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
 }
 
-#[cfg(test)]
-mod tests {
-    /// A pooled host ends at the end of its wait only when no controller
-    /// ever said `Hello`; a session's host never ends this way.
-    #[test]
-    fn only_a_pooled_host_with_no_controller_yet_ends_after_its_wait() {
-        assert!(super::pooled_without_owner(true, None));
-        assert!(!super::pooled_without_owner(true, Some(1)));
-        assert!(!super::pooled_without_owner(false, None));
-    }
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "host_tests.rs"]
+mod tests;
 
-    /// The leader is waited for without being reaped: while it is a zombie
-    /// its process group id cannot be reused, so ending the group then can
-    /// never signal another process group.
-    #[test]
-    fn waiting_for_the_leader_leaves_it_unreaped() {
-        let mut child =
-            std::process::Command::new("/bin/sh").args(["-c", "exit 3"]).spawn().unwrap();
-        let pid = child.id() as i32;
-        assert!(super::wait_exit_unreaped(pid), "the wait failed");
-        // SAFETY: signal 0 to this test's own child only checks existence.
-        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "the leader was reaped by the wait");
-        assert_eq!(child.wait().unwrap().code(), Some(3), "the exit status is kept for the reaper");
-    }
-
-    /// An entry too big for one frame is kept as a frame that fits, never as an empty one:
-    /// an answer whose id alone is over the limit becomes a stderr note, which a next daemon
-    /// does not need.
-    #[test]
-    fn an_entry_whose_replacement_is_over_the_limit_too_is_kept_as_a_note() {
-        use super::{Entry, encode_entry};
-        let answer = Entry::In { msg: serde_json::json!({"id": "x".repeat(300), "result": {}}) };
-        let (bytes, needed) = encode_entry(5, &answer, 200).expect("a note fits");
-        assert!(!needed, "a stderr note keeps no orphaned host waiting");
-        let body: serde_json::Value = serde_json::from_slice(&bytes[4..]).unwrap();
-        assert_eq!(body["h"], 5);
-        assert_eq!(body["e"]["line"], "[entry 5 over the frame limit dropped]", "{body}");
-
-        let small = Entry::In { msg: serde_json::json!({"id": 1, "result": "y".repeat(300)}) };
-        let (bytes, needed) = encode_entry(6, &small, 200).expect("the error answer fits");
-        assert!(needed, "an answer is logged by a next daemon");
-        let body: serde_json::Value = serde_json::from_slice(&bytes[4..]).unwrap();
-        assert_eq!(body["e"]["msg"]["id"], 1, "{body}");
-        assert!(body["e"]["msg"]["error"].is_object(), "{body}");
-
-        assert!(encode_entry(7, &small, 20).is_none(), "nothing fits: no empty frame");
-    }
-
-    /// An entry too big for one frame is replaced, not dropped with its connection: an
-    /// answer by an error answer to the same id, anything else by a stderr note.
-    #[test]
-    fn an_entry_over_the_frame_limit_is_answered_or_noted() {
-        use super::{Entry, TapDir, over_frame_limit};
-        let answer =
-            Entry::In { msg: serde_json::json!({"jsonrpc": "2.0", "id": 7, "result": {}}) };
-        let Entry::In { msg } = over_frame_limit(3, &answer) else { panic!("not an answer") };
-        assert_eq!(msg["id"], 7);
-        assert_eq!(msg["error"]["message"], "agent answer was over the frame limit");
-        assert!(msg.get("result").is_none());
-
-        let update =
-            serde_json::json!({"jsonrpc": "2.0", "method": "session/update", "params": {}});
-        for entry in [
-            Entry::In { msg: update },
-            Entry::Tap { dir: TapDir::In, msg: serde_json::json!({"id": 1, "result": {}}) },
-        ] {
-            let Entry::Err { line } = over_frame_limit(4, &entry) else { panic!("not a note") };
-            assert_eq!(line, "[entry 4 over the frame limit dropped]");
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "host_launch_key_redaction_tests.rs"]
+mod launch_key_redaction_tests;

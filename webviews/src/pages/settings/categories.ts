@@ -4,6 +4,8 @@
 // page and the GPUI client render it from there (layer-ownership.md L5). Routes still accept the schema's section
 // ids (`app settings <section>`, `#/settings/rooms`): each category lists them as `aliases`.
 import { rowsByKey, schema, type LocalizedText, type SchemaRow } from "./schema";
+import { PHASE1_LAYOUT } from "./phase1Overhaul";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /** The non-schema parts this page knows how to draw (Swift `SettingsPageLayout.Card`). */
 export const CATEGORY_CARDS = [
@@ -18,35 +20,55 @@ export const CATEGORY_CARDS = [
   "accounts",
   "agentHarnesses",
   "agentIntegrations",
+  "agentCustomization",
+  "agentTools",
+  "agentSkills",
   "chiefs",
   "advancedInfo",
   "advancedActions",
   "backdrops",
   "mobile",
   "devices",
-  "chiefPet",
   "density",
+  "textSize",
+  "replayIntro",
   "importSuggestions",
   "channels",
   "appUpdate",
   "webUpdates",
-  "voiceInput",
   "notices",
   "server",
+  "cloudCompute",
+  "billing",
+  "cloudModels",
   "cloudEnvironments",
+  "environmentVault",
   "worktreeSetup",
+  "extensions",
+  "helperApps",
   "contextMenus",
-  "personalization",
   "sharedLinks",
+  "archivedWorkspaces",
   "customizeLibrary",
+  "looksGallery",
+  "customizeProgress",
+  "customizeChecklist",
   "tailnet",
+  "models",
   "keys",
+  "mcpServers",
+  "integrationsHub",
+  "developerTokens",
+  "automationsCloud",
+  "accountDelete",
 ] as const;
 
 /** A non-schema part a category draws (host lists, the theme studio, file actions). */
 export type CategoryCard = (typeof CATEGORY_CARDS)[number];
 
-const isCard = (card: string): card is CategoryCard => (CATEGORY_CARDS as readonly string[]).includes(card);
+const CATEGORY_CARD_SET: ReadonlySet<string> = new Set(CATEGORY_CARDS);
+
+export const isCard = (card: string): card is CategoryCard => CATEGORY_CARD_SET.has(card);
 
 export type CategoryGroup = { key: string; title: LocalizedText; rows: SchemaRow[] };
 
@@ -88,31 +110,101 @@ function build(): { categories: Category[]; homes: Map<string, { category: strin
 const built = build();
 
 export const categories: readonly Category[] = built.categories;
+const CATEGORY_BY_ID: ReadonlyMap<string, Category> = new Map(categories.map((category) => [category.id, category]));
+const ROWS_BY_CATEGORY: ReadonlyMap<string, readonly SchemaRow[]> = new Map(
+  categories.map((category) => {
+    const rows: SchemaRow[] = [];
+    for (let i = 0; i < category.groups.length; i += 1) {
+      const groupRows = category.groups[i]!.rows;
+      for (let j = 0; j < groupRows.length; j += 1) rows.push(groupRows[j]!);
+    }
+    return [category.id, rows];
+  }),
+);
 
-/** A titled run of categories in the sidebar; the lead run (General, Updates) is untitled. */
-export type SidebarSection = { id: string; title: LocalizedText | null; categories: string[] };
+/** A titled run of categories in the sidebar; the lead run (General, Updates) is untitled. A
+ * `collapsed` run (More, the last) is drawn closed until opened or until one of its categories shows. */
+export type SidebarSection = { id: string; title: LocalizedText | null; collapsed?: boolean; categories: string[] };
 
 /** The sidebar's sections, as the Swift layout exports them. */
 export const sidebarSections: readonly SidebarSection[] = schema.page.sidebar_sections;
 
 /** The sections this build shows, each with its shown categories; a section left empty is dropped. */
-export function shownSidebarSections(devBuild: boolean): Array<{ section: SidebarSection; categories: Category[] }> {
-  const shown = new Map(shownCategories(devBuild).map((category) => [category.id, category]));
-  return sidebarSections.flatMap((section) => {
-    const members = section.categories.flatMap((id) => shown.get(id) ?? []);
-    return members.length === 0 ? [] : [{ section, categories: members }];
-  });
+export function shownSidebarSections(
+  devBuild: boolean,
+  anyRelease = false,
+): Array<{ section: SidebarSection; categories: Category[] }> {
+  const shownList = shownCategories(devBuild, anyRelease);
+  const shown = new Map<string, Category>();
+  for (let i = 0; i < shownList.length; i += 1) {
+    const cat = shownList[i]!;
+    shown.set(cat.id, cat);
+  }
+  const order = PHASE1_LAYOUT.sidebarOrder;
+  if (order && order.length > 0) {
+    const placed = new Set<string>();
+    const result: Array<{ section: SidebarSection; categories: Category[] }> = [];
+    for (let g = 0; g < order.length; g += 1) {
+      const group = order[g]!;
+      const members: Category[] = [];
+      const memberIds: string[] = [];
+      for (let i = 0; i < group.categories.length; i += 1) {
+        const rawId = group.categories[i]!;
+        const id = rawId === "mcp" ? "mcpServers" : rawId;
+        const cat = shown.get(id);
+        if (!cat || placed.has(id)) continue;
+        placed.add(id);
+        members.push(cat);
+        memberIds.push(cat.id);
+      }
+      if (members.length === 0) continue;
+      result.push({
+        section: {
+          id: group.id,
+          title: { text: group.label, key: null },
+          categories: memberIds,
+        },
+        categories: members,
+      });
+    }
+    return result;
+  }
+  const result: Array<{ section: SidebarSection; categories: Category[] }> = [];
+  for (let s = 0; s < sidebarSections.length; s += 1) {
+    const section = sidebarSections[s]!;
+    const members: Category[] = [];
+    for (let i = 0; i < section.categories.length; i += 1) {
+      const cat = shown.get(section.categories[i]!);
+      if (cat) members.push(cat);
+    }
+    if (members.length > 0) result.push({ section, categories: members });
+  }
+  return result;
 }
 
-/** The categories this build shows: DEV-only ones (Development) only when `devBuild`. */
-export function shownCategories(devBuild: boolean): readonly Category[] {
-  return devBuild ? categories : categories.filter((category) => !category.devOnly);
+/** Categories hidden from the Settings UI (Phase 1 overhaul, Lucas 2026-11-30). */
+const HIDDEN_CATEGORIES: ReadonlySet<string> = new Set(["customize", "mcpServers"]);
+/** cmux Cloud's categories (Cloud, and Projects: its Environments), and Keys (cmux issue
+ *  https://github.com/manaflow-ai/cmux/issues/83832; releaseCards.ts), hidden while cmux Cloud's release flag is off. */
+const CLOUD_CATEGORIES: ReadonlySet<string> = new Set(["cloud", "projects", "keys"]);
+
+/** Whether category `id` is hidden now: always for HIDDEN_CATEGORIES, cmux Cloud's while its release flag is off
+ *  (unless `anyRelease`: what the page shows with every release flag on, for caches built once). */
+export function categoryHidden(id: string, anyRelease = false): boolean {
+  return HIDDEN_CATEGORIES.has(id) || (!anyRelease && CLOUD_CATEGORIES.has(id) && !releaseFlagOn("cloudRelease"));
 }
 
-/** The category a route shows in this build: a DEV-only one (a deep link, `app settings
- * --section development`, a focused key) opens the default category outside DEV builds. */
+/** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
+export function shownCategories(devBuild: boolean, anyRelease = false): readonly Category[] {
+  return categories.filter((category) => !categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly));
+}
+
+/** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings
+ * --section development`, a focused key) opens the default category instead of an empty page. */
 export function shownSection(section: string, devBuild: boolean): string {
-  return categoryById(section).devOnly && !devBuild ? defaultCategory : section;
+  const category = categoryById(section);
+  if (categoryHidden(category.id)) return defaultCategory;
+  return category.devOnly && !devBuild ? defaultCategory : section;
 }
 
 /** Where each row lives: its category and group. */
@@ -120,12 +212,13 @@ export const homes: ReadonlyMap<string, { category: string; group: string }> = b
 
 export const defaultCategory = schema.page.default_category;
 
-const aliases: ReadonlyMap<string, string> = new Map(
-  schema.page.categories.flatMap((category) => category.aliases.map((alias) => [alias, category.id] as const)),
-);
+const aliases: ReadonlyMap<string, string> = new Map([
+  ...schema.page.categories.flatMap((category) => category.aliases.map((alias) => [alias, category.id] as const)),
+  ["mcp", "mcpServers"],
+]);
 
 export function isCategory(id: string | undefined): id is string {
-  return id !== undefined && categories.some((category) => category.id === id);
+  return id !== undefined && CATEGORY_BY_ID.has(id);
 }
 
 /** The category a route names: a category id, a schema section id (old links), else General. */
@@ -142,17 +235,38 @@ export function routeCard(
   focus: string | null | undefined,
   category: string,
 ): CategoryCard | null {
-  const named = focus?.startsWith("card.") ? focus.slice("card.".length) : section;
+  // `card.<card>:<N>` is the same card opened again (settingsLinks.ts resolveFocus).
+  const named = focus?.startsWith("card.") ? focus.slice("card.".length).split(":")[0] : section;
   if (!named || named === category || !isCard(named)) return null;
   const { lead, trail } = categoryById(category);
   return lead.includes(named) || trail.includes(named) ? named : null;
 }
 
 export function categoryById(id: string): Category {
-  return categories.find((category) => category.id === id) ?? categories[0]!;
+  return CATEGORY_BY_ID.get(id) ?? categories[0]!;
 }
 
 /** The rows of a category, in display order. */
 export function categoryRows(id: string): SchemaRow[] {
-  return categoryById(id).groups.flatMap((group) => group.rows);
+  const rows = ROWS_BY_CATEGORY.get(id) ?? ROWS_BY_CATEGORY.get(categories[0]!.id)!;
+  return rows.slice();
+}
+
+/** The category `section` opens, checked against where `key`'s row actually lives.
+ *
+ * A gallery variant or a test that names a section only to show one row has two ways to name the
+ * wrong page and no way to notice: a legacy alias opens its category (`personalization` is
+ * Appearance's, so it never looks wrong), and a row that moved to another category leaves the old
+ * page rendering fine, just without that row. Either way the capture shows the wrong page and the
+ * variant's `play` waits for a row that is never drawn. Refused here, with both pages named. */
+export function sectionShowing(section: string, key: string): string {
+  const home = homes.get(key)?.category;
+  if (home === undefined) throw new Error(`settings: no row ${JSON.stringify(key)} to show`);
+  const opens = categoryOf(section);
+  if (home !== opens)
+    throw new Error(
+      `settings: section ${JSON.stringify(section)} opens ${JSON.stringify(opens)}, but ` +
+        `${JSON.stringify(key)} is on ${JSON.stringify(home)}`,
+    );
+  return opens;
 }

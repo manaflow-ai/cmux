@@ -48,6 +48,12 @@ OWN_PROCESS |= {("CmuxNextAppTests", "IconPickerMotionTests"),  # the picker is 
                 ("CmuxNextAppTests", "SidebarHoverCardDwellTests"),  # the card fades out in 0.51 s of 0.33 s
                 ("CmuxNextAppTests", "TabHoverCardTimingTests"),
                 ("CmuxNextAppTests", "SpaceSwitchCostTests")}  # p50 at 500 workspaces 133 ms of 124 ms
+# A suite that reads exact values of a process counter after it lets the main actor run: each test of
+# RestoredWindowSidebarRowsPassTests sets the sidebar's counters to zero and reads `rebuilds` at 0 or 1 after its
+# hops. In a shard's shared process a sidebar that an earlier suite left open can run its own rows pass in those
+# hops and add to the count. No run showed that failure (2026-11-16): the entry gives the suite the process that
+# its counts are written for, before a shard's order makes one.
+OWN_PROCESS |= {("CmuxNextAppTests", "RestoredWindowSidebarRowsPassTests")}
 ALWAYS |= OWN_PROCESS
 # Suites the frame scan finds that stay in the shared pass. WindowScreenshotTests commits one frame of its own two
 # small windows per test (5 s in all), so it never held the main thread. In the shared pass it passes on CI
@@ -78,45 +84,72 @@ def top_level_blocks(text: str) -> list[tuple[str, str]]:
 
 def heavy_suites(tests_root: Path, targets: str = "all") -> list[tuple[str, str]]:
     """Every main-thread-heavy suite of the selected test targets ('all', or target names space-separated)."""
-    found = _heavy_suites(tests_root)
-    if targets.strip() == "all":
-        return found
-    wanted = set(targets.split())
-    return [(t, n) for t, n in found if t in wanted]
-
-
-def _heavy_suites(tests_root: Path) -> list[tuple[str, str]]:
-    files = {p: p.read_text(encoding="utf-8", errors="replace") for p in sorted(tests_root.rglob("*.swift"))}
-    driving = {p for p, text in files.items() if FRAME_DRIVERS.search(text)}
-    # Helper types a driving file declares with no tests of its own (a bench class): their users drive frames too.
-    helpers = {name for p in driving for name, body in top_level_blocks(files[p]) if "@Test" not in body}
-    if helpers:
-        uses = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, helpers))) + r")\s*[(.]")
-        driving |= {p for p, text in files.items() if uses.search(text)}
-    found = set(ALWAYS)
-    for p in driving:
-        target = p.relative_to(tests_root).parts[0]
-        for name, body in top_level_blocks(files[p]):
-            if "@Test" in body:
-                found.add((target, name))
+    wanted = None if targets.strip() == "all" else set(targets.split())
+    found = {(target, name) for target, name in ALWAYS if wanted is None or target in wanted}
+    directories = [path for path in tests_root.iterdir() if path.is_dir()]
+    shared_helpers: set[str] = set()
+    for directory in directories:
+        if not directory.name.endswith("Tests"):
+            shared_helpers.update(frame_helpers(driving_files(read_sources(directory))))
+    for directory in directories:
+        if wanted is not None and directory.name not in wanted:
+            continue
+        files = read_sources(directory)
+        driving = driving_files(files)
+        helpers = shared_helpers | frame_helpers(driving)
+        if helpers:
+            uses = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, helpers))) + r")\s*[(.]")
+            driving.update(text for text in files if "@Test" in text and uses.search(text))
+        for text in driving:
+            for name, body in top_level_blocks(text):
+                if "@Test" in body:
+                    found.add((directory.name, name))
     return sorted(found - SHARED)
 
 
+def read_sources(directory: Path) -> list[str]:
+    return [path.read_text(encoding="utf-8", errors="replace") for path in directory.rglob("*.swift")]
+
+
+def driving_files(files: list[str]) -> set[str]:
+    return {text for text in files if FRAME_DRIVERS.search(text)}
+
+
+def frame_helpers(driving: set[str]) -> set[str]:
+    return {name for text in driving for name, body in top_level_blocks(text) if "@Test" not in body}
+
+
+def suite_time_limits(tests_root: Path, suites: list[tuple[str, str]]) -> dict[tuple[str, str], int]:
+    """Read the first explicit suite time limit in sorted source order, once per target."""
+    wanted: dict[str, set[str]] = {}
+    for target, name in suites:
+        wanted.setdefault(target, set()).add(name)
+    found: dict[tuple[str, str], int] = {}
+    for target, remaining in wanted.items():
+        for path in sorted((tests_root / target).rglob("*.swift")):
+            for name, body in top_level_blocks(path.read_text(encoding="utf-8", errors="replace")):
+                if name in remaining and (m := SUITE_TIME_LIMIT.search(body.split("{", 1)[0])):
+                    found[target, name] = int(m.group(1)) * 60
+                    remaining.remove(name)
+            if not remaining:
+                break
+    return found
+
+
 def suite_time_limit(tests_root: Path, target: str, name: str) -> int:
-    """Seconds of the `.timeLimit(.minutes(N))` on the suite's own declaration (its attributes), 0 when none."""
-    for path in sorted((tests_root / target).rglob("*.swift")):
-        for block_name, body in top_level_blocks(path.read_text(encoding="utf-8", errors="replace")):
-            if block_name == name and (m := SUITE_TIME_LIMIT.search(body.split("{", 1)[0])):
-                return int(m.group(1)) * 60
-    return 0
+    """Seconds of the suite's own declared time limit, 0 when none."""
+    return suite_time_limits(tests_root, [(target, name)]).get((target, name), 0)
+
+
+def watchdog_limits(declared: int) -> tuple[int, int]:
+    if not declared:
+        return HANG_SECONDS, STUCK_SECONDS
+    return max(HANG_SECONDS, declared + 300), max(STUCK_SECONDS, declared + 120)
 
 
 def limits(tests_root: Path, target: str, name: str) -> tuple[int, int]:
     """(whole-run seconds, stuck seconds) for the suite's own process in the heavy step."""
-    declared = suite_time_limit(tests_root, target, name)
-    if not declared:
-        return HANG_SECONDS, STUCK_SECONDS
-    return max(HANG_SECONDS, declared + 300), max(STUCK_SECONDS, declared + 120)
+    return watchdog_limits(suite_time_limit(tests_root, target, name))
 
 
 def pattern(suites: list[tuple[str, str]]) -> str:
@@ -139,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     if not suites:
         return 0  # nothing heavy selected: no output, never a pattern that would match every test
     if args.runs:
-        print("\n".join(f"{t}.{n} {' '.join(map(str, limits(args.tests_root, t, n)))}" for t, n in suites))
+        declared = suite_time_limits(args.tests_root, suites)
+        print("\n".join(f"{t}.{n} {' '.join(map(str, watchdog_limits(declared.get((t, n), 0))))}"
+                        for t, n in suites))
     elif args.list:
         print("\n".join(f"{t}.{n}" for t, n in suites))
     else:

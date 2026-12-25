@@ -1,0 +1,22 @@
+[package]
+name = "cmux-deadline"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "One deadline for a whole operation, declared where it starts, that every layer under it takes its timeout from (a port of leo-workspace tools/deadline.py)"
+
+[lints]
+workspace = true
+
+[features]
+# `Deadline<tokio::time::Instant>`, so a paused test clock moves it.
+tokio = ["dep:tokio"]
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "sync", "time"], optional = true }
+
+[dev-dependencies]
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "rt", "test-util", "time"] }

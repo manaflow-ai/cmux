@@ -1,8 +1,8 @@
 /** A fork's intermediate uses the same durable capture protocol as a saved snapshot. */
 import { name, type Named } from "@gdp-ts/core";
 import { Effect } from "effect";
-import { scopedCreationKey } from "../auth/idempotency-key.ts";
-import type { Principal } from "../domain/principal.ts";
+import { scopedCreationKey, type CreationKey } from "../auth/idempotency-key.ts";
+import { isCloudCreatorRuleEnabled, type Principal } from "../domain/principal.ts";
 import { unavailable } from "../errors.ts";
 import type { VmId } from "../lib/ids.ts";
 import type { ForkCaptureProgress } from "../limits/ledger.ts";
@@ -36,7 +36,7 @@ export const acquireForkSnapshot = <C, V>(caller: Named<C, Principal>, source: N
   );
 
 /** Reconciliation adopts or deletes existing effects only; it never sends a capture or VM create. */
-export const reconcileForkCapture = <C>(caller: Named<C, Principal>, scope: KeyHasScope<C, "vm:write">, rawKey: string, expectedId?: string) => Effect.gen(function* () {
+export const reconcileForkCapture = <C>(caller: Named<C, Principal>, scope: KeyHasScope<C, "vm:write">, rawKey: CreationKey, expectedId?: string) => Effect.gen(function* () {
   const limits = yield* TenantLimits, tenant = caller.value.tenantId, key = yield* scopedCreationKey(caller.value, rawKey);
   const record = yield* limits.inspect(tenant, key).pipe(Effect.mapError(unavailable));
   const p = record?.progress;
@@ -50,7 +50,7 @@ export const reconcileForkCapture = <C>(caller: Named<C, Principal>, scope: KeyH
     if (p.cancelRequested) {
       const fenced = yield* limits.snapshotCapture(tenant, { op: "fence", key: p.captureKey,
         expectedId: child.state === "absent" || child.state === "fenced" ? null : p.snapshotId,
-        createdBy: p.createdBy, labels: p.receipt.labels }).pipe(Effect.mapError(unavailable));
+        createdBy: p.createdBy, labels: p.receipt.labels, cloudCreatorRule: isCloudCreatorRuleEnabled() }).pipe(Effect.mapError(unavailable));
       if (fenced.state === "fenced" && fenced.granted) {
         yield* limits.settleCancellation(tenant, key, p.vmId).pipe(Effect.mapError(unavailable));
         return;

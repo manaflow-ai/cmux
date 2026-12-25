@@ -73,6 +73,16 @@ describe("package validation", () => {
     const r = validatePackage(pkg({ ...base, id: "cmux/x", repository: "https://github.com/mallory/x" }))
     expect(r.errors.map((e) => e.code)).toContain("publisher.reserved")
   })
+  // The daemon refuses a whole package whose v2 manifest has a text field past the schema's cap, so the
+  // store never lists it; `build.ts --check` must fail on it and name the field and its length.
+  test("a v2 manifest field over its length cap is reported with the field and its length", () => {
+    const v2 = { manifestVersion: 2, id: "local/x", name: "X", version: "1.0.0", description: "x".repeat(412) }
+    const r = validatePackage(pkg(base, { "cmux-app.v2.json": JSON.stringify(v2) }))
+    const long = r.errors.find((e) => e.path === "cmux-app.v2.json/description")
+    expect(long?.code).toBe("maxLength")
+    expect(long?.message).toBe("must have at most 300 characters (has 412)")
+    expect(validatePackage(pkg(base, { "cmux-app.v2.json": JSON.stringify({ ...v2, description: "d" }) })).errors).toEqual([])
+  })
   test("files outside `files` are reported", () => {
     const r = validatePackage(pkg({ ...base, main: "src/m.js", files: ["dist/"] }, { "src/m.js": "var __cmuxAppExports = { a() {} }" }))
     expect(r.errors.map((e) => e.code)).toContain("path.notInFiles")
@@ -204,5 +214,23 @@ describe("pack", () => {
     writeFileSync(join(d, "node_modules/cmux-extension-sdk/index.js"), `export const section = (r) => r; export const Text = (t) => "own copy " + t\n`)
     const built = await pack(d, { sdk })
     expect(built).toContain("own copy ")
+  })
+
+  test("unused SDK scope and event tables are tree-shaken out of packed bundles", async () => {
+    const built = await pack(outside(), { sdk })
+    expect(built).not.toContain("scopes_default")
+    expect(built).not.toContain("events_default")
+    expect(built.length).toBeLessThan(4096)
+
+    const d = mkdtempSync(join(tmpdir(), "cmux-pack-meta-"))
+    mkdirSync(join(d, "src"))
+    writeFileSync(join(d, "src/main.ts"), `import { API_VERSION, EVENT_STREAMS, scopeFor } from "cmux-extension-sdk"\nexport const info = () => ({ api: API_VERSION, count: EVENT_STREAMS.length, scope: scopeFor("workspace.changed") })\n`)
+    const withMeta = await pack(d, { sdk })
+    const box: Record<string, unknown> = {}
+    new Function("globalThis", withMeta)(box)
+    const info = (box.__cmuxAppExports as { info(): { api: string; count: number; scope: string } }).info()
+    expect(info.api).toBe(JSON.parse(readFileSync(join(root, "generated/scopes.json"), "utf8")).apiVersion)
+    expect(info.count).toBe(Object.keys(JSON.parse(readFileSync(join(root, "schema/v2/events.json"), "utf8")).events).length)
+    expect(info.scope).toBe("workspace:read")
   })
 })

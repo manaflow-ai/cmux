@@ -1,11 +1,15 @@
-import { afterEach, describe, expect, test as bunTest } from "bun:test";
+import { afterAll, describe, expect, test as bunTest } from "bun:test";
 
 // Every run shells out once per catalog Price (ten, including the
 // grandfathered ones) through a mock curl, so the 5s default is too tight
-// on a loaded machine.
+// on a loaded machine. Scenarios are read-only and isolated in their own
+// temp roots, so concurrent tests share memoized results per (mode, scenario).
 const PROVISION_TEST_TIMEOUT_MS = 30_000;
+type ConcurrentTest = typeof bunTest & { concurrent?: typeof bunTest };
+const concurrentTest: typeof bunTest =
+  (bunTest as ConcurrentTest).concurrent ?? bunTest;
 const test = (name: string, fn: () => Promise<void>) =>
-  bunTest(name, fn, PROVISION_TEST_TIMEOUT_MS);
+  concurrentTest(name, fn, PROVISION_TEST_TIMEOUT_MS);
 import {
   chmodSync,
   mkdirSync,
@@ -16,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,8 +43,34 @@ const provisionScript = resolve(
   "scripts/stripe/provision-catalog.sh",
 );
 const temporaryRoots: string[] = [];
+const provisionCache = new Map<string, Promise<ProvisionResult>>();
 
-afterEach(() => {
+function resolveProvisionConcurrency(): number {
+  const detected = availableParallelism();
+  const rawBudget = process.env.CMUX_CI_CPU_BUDGET?.trim();
+  const budget = rawBudget && /^[1-9]\d*$/.test(rawBudget) ? Number.parseInt(rawBudget, 10) : detected;
+  return Math.max(1, Math.min(detected, budget, 12));
+}
+
+const maxConcurrentProvisions = resolveProvisionConcurrency();
+let activeProvisions = 0;
+const provisionWaiters: Array<() => void> = [];
+
+async function withProvisionSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeProvisions >= maxConcurrentProvisions) {
+    await new Promise<void>((resolve) => provisionWaiters.push(resolve));
+  }
+  activeProvisions += 1;
+  try {
+    return await fn();
+  } finally {
+    activeProvisions -= 1;
+    provisionWaiters.shift()?.();
+  }
+}
+
+afterAll(() => {
+  provisionCache.clear();
   for (const root of temporaryRoots.splice(0)) {
     rmSync(root, { force: true, recursive: true });
   }
@@ -289,6 +319,47 @@ describe("Stripe catalog provisioning", () => {
     );
   });
 
+  test("finds the cmux Cloud $1 pass as a one-time price and sets its description", async () => {
+    const result = await runProvision("test", "valid");
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Found price cmux-cloud-intro-1: price_cloud_intro_1");
+    expect(result.calls.some((call) =>
+      call.args.includes("POST") &&
+      call.args.includes("https://api.stripe.com/v1/products/prod_cloud_intro") &&
+      call.args.includes("description=cmux Cloud: $1 pass, 30 days, does not renew")
+    )).toBe(true);
+  });
+
+  test("creates the cmux Cloud $1 pass product and one-time price without a recurring interval", async () => {
+    const result = await runProvision("test", "cloud-intro-missing");
+
+    expect(result.exitCode).toBe(0);
+    const productCreate = result.calls.find((call) =>
+      call.args.includes("POST") &&
+      call.args.includes("https://api.stripe.com/v1/products") &&
+      call.args.includes("metadata[plan]=cloud_intro")
+    );
+    expect(productCreate?.args).toContain("name=cmux Cloud pass");
+    const priceCreate = result.calls.find((call) =>
+      call.args.includes("POST") &&
+      call.args.includes("https://api.stripe.com/v1/prices") &&
+      call.args.includes("lookup_key=cmux-cloud-intro-1")
+    );
+    expect(priceCreate).toBeDefined();
+    expect(priceCreate!.args).toContain("product=prod_new_cloud_intro");
+    expect(priceCreate!.args).toContain("unit_amount=100");
+    expect(priceCreate!.args).toContain("currency=usd");
+    expect(priceCreate!.args.some((argument) => argument.startsWith("recurring["))).toBe(false);
+  });
+
+  test("rejects a recurring price under the cmux Cloud $1 pass lookup key", async () => {
+    const result = await runProvision("test", "cloud-intro-recurring");
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("cmux-cloud-intro-1 exists with unexpected configuration");
+  });
+
   test("rejects duplicate live webhooks before mutating either endpoint", async () => {
     const result = await runProvision("live", "duplicate-webhooks");
 
@@ -346,7 +417,19 @@ describe("Stripe catalog provisioning", () => {
   });
 });
 
-async function runProvision(
+function runProvision(
+  mode: "test" | "live",
+  scenario: string,
+): Promise<ProvisionResult> {
+  const key = `${mode}:${scenario}`;
+  const cached = provisionCache.get(key);
+  if (cached) return cached;
+  const pending = withProvisionSlot(() => executeProvision(mode, scenario));
+  provisionCache.set(key, pending);
+  return pending;
+}
+
+async function executeProvision(
   mode: "test" | "live",
   scenario: string,
 ): Promise<ProvisionResult> {
@@ -469,6 +552,12 @@ const products = {
     active: true,
     metadata: { app: "cmux", plan: "go" },
   },
+  cloudIntro: {
+    id: "prod_cloud_intro",
+    name: "cmux Cloud pass",
+    active: true,
+    metadata: { app: "cmux", plan: "cloud_intro" },
+  },
 };
 const prices = {
   "cmux-starter-monthly-15": { id: "price_starter_month_15", unit_amount: 1500, interval: "month", product: "starter" },
@@ -544,6 +633,13 @@ const prices = {
     interval: "year",
     product: "team",
   },
+  // The cmux Cloud $1 pass is a one-time Price: no recurring interval.
+  "cmux-cloud-intro-1": {
+    id: "price_cloud_intro_1",
+    unit_amount: 100,
+    interval: scenario === "cloud-intro-recurring" ? "month" : null,
+    product: "cloudIntro",
+  },
 };
 
 if (url.endsWith("/prices") && !isPost) {
@@ -560,7 +656,8 @@ if (url.endsWith("/prices") && !isPost) {
     (
       scenario === "canonical-product-second-page" &&
       lookupKey?.startsWith("cmux-pro")
-    )
+    ) ||
+    (scenario === "cloud-intro-missing" && lookupKey === "cmux-cloud-intro-1")
   ) {
     respond({ data: [] });
   } else if (price) {
@@ -576,7 +673,8 @@ if (url.endsWith("/prices") && !isPost) {
         id: price.id,
         unit_amount: price.unit_amount,
         currency: "usd",
-        recurring: {
+        type: price.interval ? "recurring" : "one_time",
+        recurring: price.interval ? {
           interval: price.interval,
           interval_count:
             scenario === "wrong-interval-count" &&
@@ -584,7 +682,7 @@ if (url.endsWith("/prices") && !isPost) {
             !expandedProduct
               ? 2
               : 1,
-        },
+        } : null,
         product: expandedProduct ? returnedProduct : product.id,
         active: true,
       }],
@@ -620,7 +718,9 @@ if (url.endsWith("/prices") && !isPost) {
         ? "prod_new_max"
         : dataValue === "cmux Go"
           ? "prod_new_go"
-          : "prod_new_team",
+          : dataValue === "cmux Cloud pass"
+            ? "prod_new_cloud_intro"
+            : "prod_new_team",
   });
 } else if (url.includes("/products/prod_") && isPost) {
   respond({ id: url.split("/").at(-1) });

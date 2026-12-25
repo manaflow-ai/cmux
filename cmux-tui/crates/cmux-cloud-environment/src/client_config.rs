@@ -4,11 +4,16 @@
 use crate::{Configuration, Environment, Resolver, Selection, namespace};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::{self, OpenOptions};
+use std::fs;
+#[cfg(feature = "fetch")]
+use std::fs::OpenOptions;
+#[cfg(feature = "fetch")]
 use std::io::Write;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "fetch"))]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(feature = "fetch")]
 use std::path::Path;
+#[cfg(feature = "fetch")]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -39,6 +44,14 @@ pub struct ClientConfig {
 pub const ADVANCED_CREATE_FIELDS: &[&str] =
     &["size_name", "idle_seconds", "bootstrap", "machine_config_base64"];
 
+/// The Mac applies these fields itself once the machine exists (bootstrap, idle pause, named size); the create op
+/// never receives them. The backend's `capabilities.create` block answers whether it lets the Mac apply each,
+/// while `capabilities.machine_create` answers whether the create op itself takes it (cmux-platform
+/// CreateOptions.ts, #1703), which is false for all of them. So a field with a key here is read from `create`,
+/// and from `machine_create` only when the backend's `create` does not name it.
+const MAC_APPLIED_CREATE_KEYS: &[(&str, &str)] =
+    &[("size_name", "size"), ("idle_seconds", "idlePause"), ("bootstrap", "bootstrap")];
+
 /// Fail closed before a machine-create request is sent when a parameter needs
 /// a backend capability that was not advertised by `/v1/client-config`.
 /// `null` values are equivalent to an omitted optional field.
@@ -50,16 +63,35 @@ pub fn check_create_capabilities(selection: &Selection, params: &Value) -> Resul
         if object.get(*field).is_none_or(Value::is_null) {
             continue;
         }
-        let advertised = selection
-            .capabilities
-            .get("machine_create")
-            .and_then(Value::as_object)
-            .and_then(|capabilities| capabilities.get(*field));
+        let read = |group: &str, key: &str| {
+            selection
+                .capabilities
+                .get(group)
+                .and_then(Value::as_object)
+                .and_then(|capabilities| capabilities.get(key))
+                .map(|value| (format!("{group}.{key}"), value))
+        };
+        let mac_applied = MAC_APPLIED_CREATE_KEYS
+            .iter()
+            .find(|(name, _)| name == field)
+            .and_then(|(_, key)| read("create", key));
+        // A named size goes out as the `size` object the op always takes (`memory_mb`; the server's ladder
+        // picks the vCPUs), so the name needs no capability of its own when that object rides along. Only
+        // a backend whose create block says no to it (`create.size: false`) refuses it. A cache or
+        // fallback configuration from before the create block (2026-11-25: `cmux vm new --size small`,
+        // vm --help's own example, refused "machine_create.size_name") still takes it.
+        if *field == "size_name"
+            && object.get("size").is_some_and(Value::is_object)
+            && !matches!(mac_applied, Some((_, Value::Bool(false))))
+        {
+            continue;
+        }
+        let advertised = mac_applied.or_else(|| read("machine_create", field));
         match advertised {
-            Some(Value::Bool(true)) => {}
-            Some(Value::Bool(false)) => {
+            Some((_, Value::Bool(true))) => {}
+            Some((name, Value::Bool(false))) => {
                 return Err(format!(
-                    "backend capability refused: machine_create.{field} (backend {})",
+                    "backend capability refused: {name} (backend {})",
                     selection.api_origin
                 ));
             }
@@ -76,6 +108,7 @@ pub fn check_create_capabilities(selection: &Selection, params: &Value) -> Resul
 
 /// Whether a create's parameters name a field whose meaning needs a backend capability
 /// (check_create_capabilities). `null` is an omitted field.
+#[cfg(feature = "fetch")]
 pub(crate) fn create_needs_capabilities(params: &Value) -> Result<bool, String> {
     let object = params
         .as_object()
@@ -105,14 +138,17 @@ pub(crate) fn cached(
 }
 
 /// The launch answer that needs no fetch: a valid cache, else a known deployment's built-in
-/// configuration. None (fetch) for a custom origin with no cache or any unreadable cache.
+/// configuration. None (fetch) for a custom origin with no cache or any unreadable cache. A tailnet
+/// stack is custom too: it serves its own mobile and device hub origins, and a first launch on the
+/// development table instead would register the Mac with the shared mobile service while the
+/// tag's iPhone build, on the stack's, looks for it there (scripts/cmux-next/cloud-dev-stack).
 pub(crate) fn without_fetch(resolver: &Resolver, mut selection: Selection) -> Option<Selection> {
     match cached(resolver, selection.clone()) {
         Ok(Some(cached)) => Some(cached),
         Ok(None)
             if !matches!(
                 Environment::parse(&selection.api_origin),
-                Ok(Environment::LocalOrigin(_)) | Err(_)
+                Ok(Environment::LocalOrigin(_) | Environment::Tailnet(_)) | Err(_)
             ) =>
         {
             selection.config_source = ConfigSource::KnownOriginFallback;
@@ -131,6 +167,7 @@ fn cache_path(resolver: &Resolver, origin: &str) -> Result<std::path::PathBuf, S
         .join(format!("{}.json", namespace(origin))))
 }
 
+#[cfg(feature = "fetch")]
 pub(crate) async fn resolve(
     resolver: &Resolver,
     mut selection: Selection,
@@ -142,7 +179,8 @@ pub(crate) async fn resolve(
     let _ = rustls::crypto::ring::default_provider().install_default();
     // Short bounded fetches keep launch responsive; cache or the known-origin
     // fallback covers backend outages without mixing sign-in credentials.
-    let client = reqwest::Client::builder()
+    let client = cmux_egress::client_builder("cmux_cloud_environment::client_config")
+        .default_headers(cmux_build_space::headers().map_err(|error| error.to_string())?)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(5))
@@ -184,6 +222,7 @@ pub(crate) async fn resolve(
     }
 }
 
+#[cfg(feature = "fetch")]
 fn cached_or_fallback(
     mut selection: Selection,
     path: &Path,
@@ -198,8 +237,14 @@ fn cached_or_fallback(
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             // Temporary compatibility only for known deployments. A custom
-            // local API must expose its actual configuration.
-            if matches!(Environment::parse(origin)?, Environment::LocalOrigin(_)) {
+            // local API must expose its actual configuration, and so must a tag
+            // stack: the development table would register the Mac with the shared
+            // mobile service and device hub while the tag's iPhone build, on the
+            // stack's, looks for it there (the launch then has no cloud, and says why).
+            if matches!(
+                Environment::parse(origin)?,
+                Environment::LocalOrigin(_) | Environment::Tailnet(_)
+            ) {
                 return Err(format!("client-config unavailable and no cache for {origin}"));
             }
             selection.config_source = ConfigSource::KnownOriginFallback;
@@ -249,27 +294,117 @@ pub(crate) fn is_loopback_origin(value: &str) -> bool {
     })
 }
 
-fn allowed_origin(value: &str, selected: &str) -> Result<(), String> {
-    let origin = bare_origin(value)?;
+/// The classic web app's staging host. It still serves the staging sign-in page, so it is approved
+/// for `auth_web_origin` only: no service that receives credentials (VM, platform, share, device
+/// hub, Stack) may be pointed at it.
+const CLASSIC_STAGING_SIGN_IN_HOST: &str = "cmux-staging.vercel.app";
+
+/// A tailnet backend: `https://<machine>.tail137216.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
+/// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
+/// certificate); another tailnet's name, a bare `ts.net` or an IP never matches.
+pub(crate) fn is_tailnet_origin(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https"
+            && matches!(url.host(), Some(url::Host::Domain(_)))
+            && url.host_str().is_some_and(|host| {
+                host.strip_suffix(TEAM_TAILNET_SUFFIX).is_some_and(|machine| {
+                    !machine.is_empty()
+                        && machine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            })
+    })
+}
+
+/// The team's tailnet (its MagicDNS suffix): a tailnet origin is one machine of it,
+/// `https://<machine>.tail137216.ts.net[:port]`. Any other `*.ts.net` name is refused: a Tailscale
+/// Funnel name of another tailnet is public, so it is no dev stack of ours.
+pub(crate) const TEAM_TAILNET_SUFFIX: &str = ".tail137216.ts.net";
+
+/// The public suffix of a tag stack's origins (scripts/cmux-next/cloud-dev-stack/gateway).
+const PUBLIC_STACK_SUFFIX: &str = ".wdev.cmux.dev";
+
+/// A tag stack's public slot (`s<N>`, 1-3 digits) in a host `<svc>.s<N>.wdev.cmux.dev`, or None.
+fn public_stack_slot(host: &str) -> Option<(&str, &str)> {
+    let (service, rest) = host.strip_suffix(PUBLIC_STACK_SUFFIX)?.split_once('.')?;
+    let digits = rest.strip_prefix('s')?;
+    (!digits.is_empty() && digits.len() <= 3 && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some((service, rest))
+}
+
+/// A tag stack's public API origin: `https://api.s<N>.wdev.cmux.dev`, HTTPS on the default port, the
+/// one host the gateway answers for a slot's API. Its mobile and hub siblings are never a backend.
+pub(crate) fn is_public_stack_origin(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.port().is_none()
+            && url
+                .host_str()
+                .and_then(public_stack_slot)
+                .is_some_and(|(service, _)| service == "api")
+    })
+}
+
+fn host(value: &str) -> Option<String> {
+    url::Url::parse(value).ok()?.host_str().map(str::to_owned)
+}
+
+fn allowed_origin(field: &str, value: &str, selected: &str) -> Result<(), String> {
+    let origin = bare_origin(value).map_err(|error| format!("client-config {field}: {error}"))?;
     if is_loopback_origin(&origin) {
         return if is_loopback_origin(selected) {
             Ok(())
         } else {
-            Err(format!("remote client-config cannot name a loopback origin: {value}"))
+            Err(format!("remote client-config cannot name a loopback origin for {field}: {value}"))
         };
     }
-    if approved_remote_host(&origin) {
+    // A public stack may name its own other services (the same slot's mobile and hub); no other
+    // backend may send credentials to a tag stack's public host, though it is under cmux.dev.
+    if let Some((service, slot)) = host(&origin).as_deref().and_then(public_stack_slot) {
+        let own_slot = is_public_stack_origin(selected)
+            && host(selected)
+                .as_deref()
+                .and_then(public_stack_slot)
+                .is_some_and(|(_, selected_slot)| selected_slot == slot);
+        return if own_slot
+            && matches!(service, "api" | "mobile" | "hub")
+            && url::Url::parse(&origin).is_ok_and(|u| u.scheme() == "https" && u.port().is_none())
+        {
+            Ok(())
+        } else {
+            Err(format!("client-config cannot name another tag stack's public host: {value}"))
+        };
+    }
+    // A tailnet stack may name its own other services (same host, any port); no other backend
+    // may send credentials to a tailnet host.
+    if is_tailnet_origin(&origin) {
+        return if is_tailnet_origin(selected) && host(&origin) == host(selected) {
+            Ok(())
+        } else {
+            Err(format!("client-config cannot name another tailnet host: {value}"))
+        };
+    }
+    if approved_remote_host(&origin)
+        || (field == "auth_web_origin" && is_classic_staging_sign_in(&origin))
+    {
         Ok(())
     } else {
-        Err(format!("client-config service origin is outside the approved host policy: {value}"))
+        Err(format!("client-config {field} is outside the approved host policy: {value}"))
     }
+}
+
+fn is_classic_staging_sign_in(origin: &str) -> bool {
+    url::Url::parse(origin).is_ok_and(|url| {
+        url.scheme() == "https" && url.host_str() == Some(CLASSIC_STAGING_SIGN_IN_HOST)
+    })
 }
 
 /// Client-config is backend-owned, but it is also allowed to name credential
 /// destinations. Keep that data constrained to domains operated by cmux (and
 /// Stack's documented API) so a compromised response cannot exfiltrate tokens.
 fn approved_remote_host(origin: &str) -> bool {
-    let Ok(url) = url::Url::parse(origin) else { return false };
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
     if url.scheme() != "https" || url.host_str().is_none() {
         return false;
     }
@@ -279,7 +414,6 @@ fn approved_remote_host(origin: &str) -> bool {
         || host.ends_with(".cmux.com")
         || host == "cmux.dev"
         || host.ends_with(".cmux.dev")
-        || host == "cmux-staging.vercel.app"
         || host.ends_with(".debussy.workers.dev")
 }
 
@@ -290,18 +424,33 @@ fn validate(config: &ClientConfig, selected: &str) -> Result<(), String> {
     if bare_origin(&config.configuration.api_origin)? != selected {
         return Err("client-config API origin differs from the selected backend".into());
     }
-    for origin in [
-        &config.configuration.api_origin,
-        &config.configuration.auth_web_origin,
-        &config.configuration.vm_origin,
-        &config.configuration.platform_origin,
-        &config.configuration.mobile_origin,
-        &config.configuration.device_hub_origin,
-        &config.configuration.share_room_origin,
-        &config.configuration.share_api_origin,
-        &config.configuration.stack_origin,
+    let c = &config.configuration;
+    for (field, origin) in [
+        ("api_origin", &c.api_origin),
+        ("auth_web_origin", &c.auth_web_origin),
+        ("vm_origin", &c.vm_origin),
+        ("platform_origin", &c.platform_origin),
+        ("mobile_origin", &c.mobile_origin),
+        ("device_hub_origin", &c.device_hub_origin),
+        ("share_room_origin", &c.share_room_origin),
+        ("share_api_origin", &c.share_api_origin),
+        ("stack_origin", &c.stack_origin),
     ] {
-        allowed_origin(origin, selected)?;
+        allowed_origin(field, origin, selected)?;
+    }
+    // Production signs in at the official site with a production project, whatever the response or the
+    // cache file says: the staging sign-in host allowed above is only for the other backends.
+    if selected == crate::PRODUCTION_API {
+        let official = crate::PRODUCTION_DEPLOYMENT.auth_web_origin;
+        if bare_origin(&c.auth_web_origin)? != official {
+            return Err(format!(
+                "production client-config auth_web_origin must be {official}: {}",
+                c.auth_web_origin
+            ));
+        }
+        if c.stack_project_id == crate::DEVELOPMENT_STACK_PROJECT {
+            return Err("production client-config names the development Stack project".into());
+        }
     }
     if config.configuration.stack_project_id.is_empty() {
         return Err("client-config Stack project is empty".into());
@@ -313,6 +462,7 @@ fn validate(config: &ClientConfig, selected: &str) -> Result<(), String> {
 }
 
 /// When a fetch started, in ms since the epoch: what its cache write is fenced by.
+#[cfg(feature = "fetch")]
 fn fetch_stamp() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis())
 }
@@ -322,6 +472,7 @@ fn fetch_stamp() -> u128 {
 /// launch's starts, a `cloud env get` beside them), and their answers land in any order: without
 /// this an older answer could replace a newer one. Each write keeps its fetch's start beside the
 /// cache (`.started`), checked and written under an exclusive lock on `.lock`.
+#[cfg(feature = "fetch")]
 fn fenced_cache(path: &Path, body: &[u8], started: u128) -> Result<bool, String> {
     let stamp = path.with_extension("json.started");
     let lock_path = path.with_extension("json.lock");
@@ -348,6 +499,7 @@ fn fenced_cache(path: &Path, body: &[u8], started: u128) -> Result<bool, String>
     Ok(true)
 }
 
+#[cfg(feature = "fetch")]
 fn atomic_cache(path: &Path, body: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("client-config cache has no parent")?;
     fs::create_dir_all(parent).map_err(|error| format!("create client-config cache: {error}"))?;
@@ -370,287 +522,7 @@ fn atomic_cache(path: &Path, body: &[u8]) -> Result<(), String> {
     result
 }
 
+#[cfg(feature = "fetch")]
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{BufRead, BufReader};
-    use std::net::TcpListener;
-
-    struct Home(std::path::PathBuf);
-    impl Home {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "cmux-client-config-test-{}-{}",
-                std::process::id(),
-                crate::next_revision()
-            ));
-            fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn config(origin: &str) -> ClientConfig {
-        let mut configuration = Environment::Dev.configuration();
-        configuration.api_origin = origin.into();
-        ClientConfig {
-            version: 1,
-            configuration,
-            capabilities: serde_json::json!({"machine_create": {"size": true}}),
-            image_channel: "development".into(),
-        }
-    }
-
-    #[test]
-    fn create_capability_preflight_fails_closed_and_accepts_dynamic_flags() {
-        let home = Home::new();
-        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
-        let mut selection = resolver.resolve(Some("dev")).unwrap();
-        selection.capabilities = serde_json::json!({
-            "machine_create": {"size": true, "name": true, "bootstrap": false}
-        });
-        check_create_capabilities(&selection, &serde_json::json!({"image": "ubuntu"})).unwrap();
-        check_create_capabilities(
-            &selection,
-            &serde_json::json!({"size": {"cpu": 2}, "name": "worker"}),
-        )
-        .unwrap();
-        let named =
-            check_create_capabilities(&selection, &serde_json::json!({"size_name": "large"}))
-                .unwrap_err();
-        assert!(named.contains("machine_create.size_name"));
-        let refused = check_create_capabilities(&selection, &serde_json::json!({"bootstrap": "x"}))
-            .unwrap_err();
-        assert!(refused.contains("backend capability refused: machine_create.bootstrap"));
-        let missing =
-            check_create_capabilities(&selection, &serde_json::json!({"size_name": "large"}))
-                .unwrap_err();
-        assert!(
-            missing
-                .contains("backend capability not declared/unavailable: machine_create.size_name")
-        );
-        selection.capabilities["machine_create"]["size_name"] = serde_json::json!(true);
-        check_create_capabilities(&selection, &serde_json::json!({"size_name": "large"})).unwrap();
-    }
-
-    #[tokio::test]
-    async fn check_create_reads_the_backend_only_for_a_field_that_needs_a_capability() {
-        // The app runs check-create before every Cloud create, on the create's path. A create that names no
-        // advanced field needs no capability: it must answer without a client-config round trip. Against a
-        // backend that takes the connection and never answers, any fetch waits out its 5 s timeout.
-        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-        silent.set_nonblocking(true).unwrap();
-        let origin = format!("http://{}", silent.local_addr().unwrap());
-        let home = Home::new();
-        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
-        let selected = resolver.resolve(Some(&origin)).unwrap();
-        let plain = serde_json::json!({
-            "name": "chat",
-            "size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 16384},
-            "size_name": null,
-        });
-        let started = std::time::Instant::now();
-        let checked = resolver.check_create(selected.clone(), &plain).await;
-        let elapsed = started.elapsed();
-        assert!(checked.is_ok(), "{checked:?}");
-        assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
-        assert!(
-            matches!(silent.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
-            "check-create of a plain create connected to the backend"
-        );
-        drop(silent);
-
-        // A field that needs a capability still reads the backend's advertised capabilities, and fails closed.
-        let (origin, server) =
-            serve(|origin| http_json(&serde_json::to_string(&config(origin)).unwrap()));
-        let selected = resolver.resolve(Some(&origin)).unwrap();
-        let refused = resolver
-            .check_create(selected, &serde_json::json!({"size_name": "large"}))
-            .await
-            .unwrap_err();
-        server.join().unwrap();
-        assert!(refused.contains("machine_create.size_name"), "{refused}");
-    }
-
-    #[test]
-    fn project_change_isolates_historical_credentials() {
-        let home = Home::new();
-        let resolver = Resolver::new("com.cmuxterm.app", &home.0).unwrap();
-        let mut selection = resolver.resolve(None).unwrap();
-        assert!(selection.legacy_storage);
-        let mut updated = config(crate::PRODUCTION_API);
-        updated.configuration.stack_project_id = "replacement-project".into();
-        apply(&mut selection, updated, ConfigSource::Backend);
-        assert!(!selection.legacy_storage);
-        assert_eq!(
-            selection.auth_storage_namespace.as_deref(),
-            Some(selection.auth_namespace.as_str())
-        );
-        assert_eq!(selection.stack_project_id, "replacement-project");
-    }
-
-    #[test]
-    fn credential_origin_validation_rejects_embedded_and_insecure_destinations() {
-        let valid = config(crate::DEVELOPMENT_API);
-        validate(&valid, crate::DEVELOPMENT_API).unwrap();
-        for origin in [
-            "http://service.example",
-            "https://user@cmux.com",
-            "https://cmux.com/path",
-            "https://cmux.com?redirect=evil",
-            "http://localhost:3777",
-        ] {
-            let mut invalid = valid.clone();
-            invalid.configuration.auth_web_origin = origin.into();
-            assert!(validate(&invalid, crate::DEVELOPMENT_API).is_err(), "{origin}");
-        }
-        let mut dynamic = valid.clone();
-        dynamic.configuration.share_room_origin = "https://links.cmux.dev".into();
-        validate(&dynamic, crate::DEVELOPMENT_API).unwrap();
-        dynamic.configuration.stack_origin = "https://api.stack-auth.com".into();
-        validate(&dynamic, crate::DEVELOPMENT_API).unwrap();
-        dynamic.configuration.stack_origin = "https://auth-service.example".into();
-        assert!(validate(&dynamic, crate::DEVELOPMENT_API).is_err());
-        let mut invalid = valid;
-        invalid.configuration.api_origin = crate::PRODUCTION_API.into();
-        assert!(validate(&invalid, crate::DEVELOPMENT_API).is_err());
-    }
-
-    #[test]
-    fn absent_known_backend_uses_explicit_compatibility_source_but_invalid_cache_fails_closed() {
-        let home = Home::new();
-        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
-        let selected = resolver.resolve(Some("staging")).unwrap();
-        let cache = home.0.join("cache.json");
-        let fallback = cached_or_fallback(selected.clone(), &cache, crate::STAGING_API).unwrap();
-        assert_eq!(fallback.config_source, ConfigSource::KnownOriginFallback);
-        fs::write(&cache, "{bad").unwrap();
-        assert!(cached_or_fallback(selected, &cache, crate::STAGING_API).is_err());
-    }
-
-    fn serve(
-        response: impl FnOnce(&str) -> String + Send + 'static,
-    ) -> (String, std::thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let server_origin = origin.clone();
-        let server = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let mut reader = BufReader::new(socket.try_clone().unwrap());
-            let mut request = String::new();
-            reader.read_line(&mut request).unwrap();
-            assert_eq!(request, "GET /v1/client-config HTTP/1.1\r\n");
-            loop {
-                request.clear();
-                reader.read_line(&mut request).unwrap();
-                if request == "\r\n" {
-                    break;
-                }
-            }
-            socket.write_all(response(&server_origin).as_bytes()).unwrap();
-        });
-        (origin, server)
-    }
-
-    fn http_json(body: &str) -> String {
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-    }
-
-    #[tokio::test]
-    async fn fetch_validates_then_cache_survives_outage_and_stays_per_backend() {
-        let (origin, server) =
-            serve(|origin| http_json(&serde_json::to_string(&config(origin)).unwrap()));
-        let home = Home::new();
-        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
-        let selected = resolver.resolve(Some(&origin)).unwrap();
-        let served = resolver.client_config(selected.clone()).await.unwrap();
-        server.join().unwrap();
-        assert_eq!(served.config_source, ConfigSource::Backend);
-        assert_eq!(served.image_channel.as_deref(), Some("development"));
-        assert_eq!(served.client_config_version, Some(1));
-        let cached = resolver.client_config(selected).await.unwrap();
-        assert_eq!(cached.config_source, ConfigSource::Cache);
-        assert_eq!(served.configuration, cached.configuration);
-        let other = resolver.resolve(Some("http://127.0.0.1:1")).unwrap();
-        assert!(resolver.client_config(other).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn cache_first_reads_the_cache_or_a_known_deployment_without_the_network() {
-        // A backend that takes the connection and never answers: any fetch waits out its timeout.
-        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-        let origin = format!("http://{}", silent.local_addr().unwrap());
-        let home = Home::new();
-        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
-        let selected = resolver.resolve(Some(&origin)).unwrap();
-        let body = serde_json::to_vec(&config(&origin)).unwrap();
-        atomic_cache(&cache_path(&resolver, &origin).unwrap(), &body).unwrap();
-        let started = std::time::Instant::now();
-        let cached = resolver.client_config_cache_first(selected).await.unwrap();
-        assert_eq!(cached.config_source, ConfigSource::Cache);
-        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
-        drop(silent);
-
-        // A known deployment with no cache takes its built-in configuration, still without a fetch.
-        let known = resolver
-            .client_config_cache_first(resolver.resolve(Some("staging")).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(known.config_source, ConfigSource::KnownOriginFallback);
-
-        // A custom origin with no cache is fetched.
-        let (origin, server) =
-            serve(|origin| http_json(&serde_json::to_string(&config(origin)).unwrap()));
-        let fetched = resolver
-            .client_config_cache_first(resolver.resolve(Some(&origin)).unwrap())
-            .await
-            .unwrap();
-        server.join().unwrap();
-        assert_eq!(fetched.config_source, ConfigSource::Backend);
-    }
-
-    #[test]
-    fn an_older_fetch_never_replaces_a_newer_fetchs_cache() {
-        let home = Home::new();
-        let path = home.0.join("client-config").join("origin.json");
-        assert!(fenced_cache(&path, b"second", 20).unwrap());
-        // The first fetch's answer lands after the second's: it is not written.
-        assert!(!fenced_cache(&path, b"first", 10).unwrap());
-        assert_eq!(fs::read(&path).unwrap(), b"second");
-        // A fetch that started later still replaces it.
-        assert!(fenced_cache(&path, b"third", 30).unwrap());
-        assert_eq!(fs::read(&path).unwrap(), b"third");
-    }
-
-    #[tokio::test]
-    async fn malformed_success_never_becomes_fallback() {
-        let (origin, server) = serve(|_| http_json("{bad"));
-        let home = Home::new();
-        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
-        let error =
-            resolver.client_config(resolver.resolve(Some(&origin)).unwrap()).await.unwrap_err();
-        server.join().unwrap();
-        assert!(error.contains("invalid client-config"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn redirect_is_refused_without_following() {
-        let (origin, server) = serve(|_| {
-            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/should-not-request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
-        });
-        let home = Home::new();
-        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
-        let error =
-            resolver.client_config(resolver.resolve(Some(&origin)).unwrap()).await.unwrap_err();
-        server.join().unwrap();
-        assert!(error.contains("redirect refused"), "{error}");
-    }
-}
+#[path = "client_config_tests.rs"]
+mod tests;

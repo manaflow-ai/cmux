@@ -10,7 +10,8 @@ attached (the chat on screen). The model is the stand-in of scripts/cmux-next/ac
 first calls one cmux tool (`--tool`, default `mcp__cmux__cmux_exec`; Codex the function of that name), then
 answers "ok".
 
-Then, `--settle` seconds after the last turn ended, `ps` is read every `--interval` seconds for
+Then, once the daemon's process tree has held the same pids for 3 s after the last turn ended (at most
+`--settle` x 4, at least 60 s, of waiting), `ps` is read every `--interval` seconds for
 `--sample` seconds (phase `awake`). Only the daemon's process tree counts (the daemon, each
 `hosts/<id>.json` host and harness, and everything under them). Per kind (argv-matched):
   count   processes (median over the samples)
@@ -253,9 +254,71 @@ def cpu_seconds(s):
     return days * 86400 + secs
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_ps_table(proc: str = "/proc"):
+    rows = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    sfd = os.open(f"{proc}/{name}/stat", os.O_RDONLY)
+                    try:
+                        sraw = os.read(sfd, 4096)
+                    finally:
+                        os.close(sfd)
+                except OSError:
+                    continue
+                lparen = sraw.find(b"(")
+                rparen = sraw.rfind(b")")
+                if lparen < 0 or rparen <= lparen:
+                    continue
+                fields = sraw[rparen + 2:].split()
+                if len(fields) < 22:
+                    continue
+                try:
+                    pid = int(name)
+                    ppid = int(fields[1])
+                    cpu_s = (int(fields[11]) + int(fields[12])) / _CLK_TCK
+                    rss_kb = int(fields[21]) * _PAGE_KIB
+                except ValueError:
+                    continue
+                cmd = ""
+                try:
+                    cfd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        craw = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                    if craw:
+                        cmd = craw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                except OSError:
+                    pass
+                if not cmd:
+                    comm = sraw[lparen + 1:rparen].decode("utf-8", "replace")
+                    cmd = f"[{comm}]"
+                rows[pid] = (ppid, rss_kb, cpu_s, cmd)
+    except OSError:
+        return {}
+    return rows
+
+
 def ps_table():
     """{pid: (ppid, rss_kb, cpu_s, argv string)} of every process."""
-    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,rss=,time=,command="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_ps_table()
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,rss=,time=,command="], capture_output=True, text=True, timeout=15).stdout
     rows = {}
     for line in out.splitlines():
         f = line.split(None, 4)
@@ -272,7 +335,8 @@ def roots_of(daemon):
     roots = [daemon.p.pid]
     for path in glob.glob(os.path.join(daemon.home, "hosts", "*.json")):
         try:
-            rec = json.load(open(path))
+            with open(path) as fh:
+                rec = json.load(fh)
         except (OSError, ValueError):
             continue
         roots += [p for p in (rec.get("host_pid"), rec.get("harness_pid")) if isinstance(p, int)]
@@ -283,11 +347,12 @@ def tree(rows, roots):
     kids = {}
     for pid, r in rows.items():
         kids.setdefault(r[0], []).append(pid)
-    seen, stack = [], [p for p in roots if p in rows]
+    seen, seen_set, stack = [], set(), [p for p in roots if p in rows]
     while stack:
         p = stack.pop()
-        if p in seen:
+        if p in seen_set:
             continue
+        seen_set.add(p)
         seen.append(p)
         stack.extend(kids.get(p, []))
     return seen
@@ -302,9 +367,12 @@ def kind_of(argv: str) -> str:
     if "__bg-run" in rest:
         return "bg-run"
     if base == "acpmux" or base.startswith("acpmux"):
+        # Any subcommand word, not only the first: acpmux's own servers run as `acpmux acp tools-mcp`
+        # too. A flag or a path (`--cwd /w/x-mcp`) names no kind.
+        mcp = next((t for t in rest if t.endswith("-mcp") and not t.startswith("-") and "/" not in t), "")
+        if mcp:
+            return "acpmux-" + mcp
         sub = next((t for t in rest if not t.startswith("-")), "")
-        if sub.endswith("-mcp"):
-            return "acpmux-" + sub
         if sub == "daemon":
             return "acpmux-daemon"
         return "acpmux-" + (sub or "other")
@@ -364,8 +432,24 @@ def open_chats(client, harness, n, scratch, parallel):
     return out
 
 
+def settle_tree(daemon, settle, quiet=3.0):
+    """Wait until the daemon's process tree keeps the same pids for `quiet` s (the turn's tool and MCP
+    children have come and gone), under a deadline of max(60, 4 x settle) s."""
+    deadline = time.monotonic() + max(60.0, 4.0 * settle)
+    last, since = None, time.monotonic()
+    while time.monotonic() < deadline:
+        pids = frozenset(tree(ps_table(), roots_of(daemon)))
+        if pids != last:
+            last, since = pids, time.monotonic()
+        elif time.monotonic() - since >= quiet:
+            return
+        time.sleep(0.5)
+    print(f"MCP-FANOUT-NOTE process tree still changing after {max(60.0, 4.0 * settle):.0f} s; sampling anyway",
+          file=sys.stderr, flush=True)
+
+
 def measure(daemon, settle, sample, interval):
-    time.sleep(settle)
+    settle_tree(daemon, settle)
     samples = []
     t_end = time.monotonic() + sample
     while True:
@@ -437,7 +521,7 @@ def emit_raw(harness, n, snap, stop_at):
         print(f"MCP-FANOUT-RAW harness={harness} n={n} (no tool-server process)")
         return
     out = subprocess.run(["ps", "-ww", "-o", "pid,ppid,lstart,rss,%cpu,command", "-p", ",".join(map(str, pids))],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=15).stdout
     for line in out.splitlines():
         print(f"MCP-FANOUT-RAW harness={harness} n={n} {redact(line)}")
     rows = ps_table()
@@ -465,10 +549,15 @@ def cleanup(client, daemon, sids, known):
         except Exception:
             pass
     daemon.close()
-    time.sleep(2)
-    # Anything of this run's tree that outlived the daemon: ended by pid (they are ours).
-    rows = ps_table()
-    left = [p for p in known if p in rows and p != os.getpid()]
+    # Give the tree up to 10 s to exit on its own with the daemon; anything still there is ended by pid
+    # (they are ours).
+    deadline = time.monotonic() + 10
+    while True:
+        rows = ps_table()
+        left = [p for p in known if p in rows and p != os.getpid()]
+        if not left or time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for p in left:
             try:
@@ -543,7 +632,7 @@ def run_one(args, harness, n, stand, url):
         if args.after_idle:
             wait = args.after_idle - (time.monotonic() - t_last)
             if wait > 0:
-                time.sleep(wait)
+                time.sleep(wait)  # sleep-ok: the idle read is taken --after-idle s after the last turn (past hibernation)
             rows = ps_table()
             known |= set(tree(rows, roots_of(daemon)))
             idle = add_total(snapshot_counts(daemon))
@@ -556,7 +645,7 @@ def run_one(args, harness, n, stand, url):
             # first call of a chat whose MCP servers were stopped.
             wait = args.idle_call - (time.monotonic() - t_last)
             if wait > 0:
-                time.sleep(wait)
+                time.sleep(wait)  # sleep-ok: the chat must sit idle --idle-call s (past hibernation) before the call
             before = snapshot_counts(daemon)
             ts = time.monotonic()
             try:

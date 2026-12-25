@@ -184,7 +184,9 @@ nonisolated final class ScreenFrameStream: NSObject, SCStreamOutput, SCStreamDel
             throw Failure(description: "ScreenCaptureKit lists no display for this process")
         }
         // Every on-screen window of this app on that display: the Chromium page windows and the panels over the window.
-        let own = content.windows.filter { $0.isOnScreen && $0.frame.intersects(display.frame) }
+        // Never a window only the person may see (CaptureExcludedWindows: the join consent ask).
+        let excluded = CaptureExcludedWindows().windowIDs
+        let own = content.windows.filter { $0.isOnScreen && $0.frame.intersects(display.frame) && !excluded.contains($0.windowID) }
         let filter = SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
         let configuration = SCStreamConfiguration()
         // Points, as the window list's nominal-resolution image: frames compare the same and WindowFrame scales them.
@@ -254,13 +256,15 @@ nonisolated final class ScreenFrameStream: NSObject, SCStreamOutput, SCStreamDel
     }
 
     /// A copy of a BGRA pixel buffer as an image.
+    private nonisolated static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     private static func image(of buffer: CVPixelBuffer) -> CGImage? {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer),
               let context = CGContext(data: base, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer),
                                       bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: Self.sRGBColorSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }
         return context.makeImage()

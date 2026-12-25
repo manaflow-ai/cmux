@@ -12,9 +12,13 @@ import {
   type RowToolBinding,
 } from "./nativeRowTools";
 import type { Translate } from "../i18n";
+import { receiveNativeRowPopup } from "./nativeRowPopup";
 
 export interface NativeRowToolsHost {
   enabled: boolean;
+  /// Host accepts `pane.tabRowTools.set` (Flat mode top strip); used to clear stale tools when `enabled` is false (e.g. Inspector/New Tab).
+  hostCapable?: boolean;
+  onFallback?: (fallenBack: boolean) => void;
   callNative(method: string, params: Record<string, unknown>): Promise<unknown>;
   panel?: NativeRowPanel;
 }
@@ -26,6 +30,8 @@ export interface NativeRowMenus {
   extra?: readonly RowToolBinding[];
   /// The worktree, pull request and Needs You tools the header hands to the native row.
   extras?: NativeRowExtras;
+  /// Draw native controls on the host's chrome glass while the glass toolbar arm is on.
+  glass?: boolean;
   t?: Translate;
 }
 
@@ -35,14 +41,18 @@ export function useNativeRowTools(
   menus?: NativeRowMenus,
 ): boolean {
   const enabled = host?.enabled === true;
+  const hostCapable = host?.hostCapable === true;
+  const onFallback = host?.onFallback;
   const callNative = host?.callNative;
   const [menuKeys] = useState(createNativeMenuKeys);
-  const baseBindings = nativeRowToolBindings(quick, host?.panel, menus?.extras, menus?.t, menuKeys).map((binding) => {
-    const context = menus?.customize?.get(binding.tool.id);
-    return context
-      ? { ...binding, tool: { ...binding.tool, contextMenu: context.items }, runMenu: context.invoke }
-      : binding;
-  });
+  const baseBindings = nativeRowToolBindings(quick, host?.panel, menus?.extras, menus?.t, menuKeys, menus?.glass).map(
+    (binding) => {
+      const context = menus?.customize?.get(binding.tool.id);
+      return context
+        ? { ...binding, tool: { ...binding.tool, contextMenu: context.items }, runMenu: context.invoke }
+        : binding;
+    },
+  );
   const extraBindings = (menus?.extra ?? []).slice(0, 16);
   // Reserve room for host-owned controls such as the chat menu so the 16-tool protocol cap
   // cannot silently discard the extra that supplies the native overflow button.
@@ -52,7 +62,10 @@ export function useNativeRowTools(
   ]);
   const current = useRef(bindings);
   current.current = bindings;
-  const payload = JSON.stringify({ tools: bindings.map(({ tool }) => tool) });
+  // A click menu is this page's React menu or popover at the button (Leo 2026-12-09: "the popover/react?").
+  const payload = JSON.stringify({
+    tools: bindings.map(({ tool }) => (tool.menu?.length ? { ...tool, popup: true } : tool)),
+  });
   const sent = useRef<string | undefined>(undefined);
   const [failed, setFailed] = useState<string>();
   useEffect(() => {
@@ -63,6 +76,11 @@ export function useNativeRowTools(
       void callNative("pane.tabRowTools.set", { tools: [] }).catch(() => undefined);
     };
   }, [enabled, callNative]);
+  useEffect(() => {
+    if (enabled || !hostCapable || !callNative) return;
+    sent.current = undefined;
+    void callNative("pane.tabRowTools.set", { tools: [] }).catch(() => undefined);
+  }, [enabled, hostCapable, callNative]);
   useEffect(() => {
     if (!enabled || !callNative || sent.current === payload) return;
     sent.current = payload;
@@ -82,9 +100,16 @@ export function useNativeRowTools(
     };
   }, [enabled, callNative, payload]);
   const active = enabled && failed !== payload;
+  const fallenBack = enabled && failed === payload;
+  useEffect(() => {
+    onFallback?.(fallenBack);
+  }, [onFallback, fallenBack]);
   useEffect(() => {
     if (!active) return;
-    return onNativeRowToolInvocation((value) => dispatchNativeRowTool(value, current.current));
-  }, [active]);
+    return onNativeRowToolInvocation((value) => {
+      if (receiveNativeRowPopup(value, () => current.current, callNative)) return;
+      dispatchNativeRowTool(value, current.current);
+    });
+  }, [active, callNative]);
   return active;
 }

@@ -4,6 +4,7 @@
 // - Layout: which views are turned on, the one in the pane and the one beside it (split or
 //   sidebar). Client view state: kept in this page's localStorage, nothing reaches the app.
 import { isPageError, type PageClient } from "../shared/pageClient";
+import { keptAgents, keptReply } from "./model";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import {
   ChiefViewsErrors,
@@ -124,20 +125,29 @@ export class ChiefViewsStore {
   /** The first agents read, then the stream. */
   async start(): Promise<void> {
     if (!this.client) return this.set({ agents: { status: "unavailable" } });
-    try {
-      this.unsubscribe = await this.client.subscribe<ChiefAgentsReply>(ChiefViewsOps.agentsChanged, (reply) =>
-        this.set({ agents: { status: "ready", reply: reply.agents ?? [] } }),
-      );
-    } catch {
-      // An app without the stream still answers the read; the rows then show as of the read.
-    }
-    try {
-      const reply = await this.client.call<ChiefAgentsReply>(ChiefViewsOps.agents, {});
-      // A stream event that arrived first is as new as the read.
-      if (this.snapshot.agents.status !== "ready") this.set({ agents: { status: "ready", reply: reply.agents ?? [] } });
-    } catch {
-      if (this.snapshot.agents.status !== "ready") this.set({ agents: { status: "failed" } });
-    }
+    await Promise.all([
+      this.client
+        .subscribe<ChiefAgentsReply>(ChiefViewsOps.agentsChanged, (reply) => {
+          const previous = this.snapshot.agents.status === "ready" ? this.snapshot.agents.reply : [];
+          this.set({ agents: { status: "ready", reply: keptAgents(previous, reply.agents ?? []) } });
+        })
+        .then((unsubscribe) => {
+          this.unsubscribe = unsubscribe;
+        })
+        .catch(() => {
+          // An app without the stream still answers the read; the rows then show as of the read.
+        }),
+      this.client
+        .call<ChiefAgentsReply>(ChiefViewsOps.agents, {})
+        .then((reply) => {
+          // A stream event that arrived first is as new as the read.
+          if (this.snapshot.agents.status !== "ready")
+            this.set({ agents: { status: "ready", reply: reply.agents ?? [] } });
+        })
+        .catch(() => {
+          if (this.snapshot.agents.status !== "ready") this.set({ agents: { status: "failed" } });
+        }),
+    ]);
   }
 
   stop() {
@@ -168,7 +178,9 @@ export class ChiefViewsStore {
     try {
       const op = kind === "fleet" ? ChiefViewsOps.fleet : ChiefViewsOps.landing;
       const value = await this.client.call<FleetReply | LandingReply>(op, {});
-      if (id === this.reads[kind]) this.set({ [kind]: { status: "ready", reply: value } });
+      // Unchanged pull requests and machines keep their objects, so their rows do not draw again.
+      if (id === this.reads[kind])
+        this.set({ [kind]: { status: "ready", reply: reply ? keptReply(reply, value) : value } });
     } catch (error) {
       if (id !== this.reads[kind]) return;
       const unavailable =

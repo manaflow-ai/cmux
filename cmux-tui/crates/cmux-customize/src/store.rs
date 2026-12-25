@@ -73,6 +73,11 @@ pub struct Generation {
     /// Files that differ from the parent.
     pub changed: u32,
     pub parts: Vec<Part>,
+    /// The library entries that were on while this generation was current
+    /// (`None`: recorded before the library kept this). A restore to it turns
+    /// the library to match, so what the library says is on is what is live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_on: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +146,20 @@ pub struct TryOn {
     /// What is being tried on, in one line.
     pub label: String,
     pub origin: String,
+    /// The library before the first of the try-ons in a row. A revert puts
+    /// it back: an entry a try-on added goes (nobody kept it), and one it
+    /// turned on is off again where it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<LibraryMark>,
+}
+
+/// What the library was at one moment: every entry's name, top first, and
+/// the names of those that were on. Code entries are left out: their web
+/// part follows its own switch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryMark {
+    pub names: Vec<String>,
+    pub on: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -313,10 +332,42 @@ impl Store {
         for n in &dropped {
             let _ = fs::remove_file(self.dir.join(format!("gen/{n}.json")));
         }
-        for shard in read_names(&self.dir.join("objects"))? {
-            for tail in read_names(&self.dir.join("objects").join(&shard))? {
-                if !live.contains(&format!("{shard}{tail}")) {
-                    let _ = fs::remove_file(self.dir.join("objects").join(&shard).join(&tail));
+        let objects_dir = self.dir.join("objects");
+        let shards = match fs::read_dir(&objects_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(dropped.len()),
+            Err(error) => return Err(error),
+        };
+        let mut key = String::with_capacity(64);
+        for shard_entry in shards {
+            let shard_entry = shard_entry?;
+            if shard_entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let shard_os = shard_entry.file_name();
+            let Some(shard) = shard_os.to_str() else { continue };
+            let shard_dir = objects_dir.join(shard);
+            let tails = match fs::read_dir(&shard_dir) {
+                Ok(entries) => entries,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            for tail_entry in tails {
+                let tail_entry = tail_entry?;
+                let tail_os = tail_entry.file_name();
+                let Some(tail) = tail_os.to_str() else { continue };
+                key.clear();
+                key.push_str(shard);
+                key.push_str(tail);
+                if !live.contains(key.as_str()) {
+                    let _ = fs::remove_file(shard_dir.join(tail));
                 }
             }
         }
@@ -335,21 +386,6 @@ impl Store {
 
 fn corrupt(name: &str) -> impl Fn(serde_json::Error) -> io::Error + '_ {
     move |error| io::Error::new(io::ErrorKind::InvalidData, format!("{name}: {error}"))
-}
-
-fn read_names(dir: &Path) -> io::Result<Vec<String>> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        if let Some(name) = entry?.file_name().to_str() {
-            names.push(name.to_owned());
-        }
-    }
-    Ok(names)
 }
 
 /// The settings file can hold credentials, so its copies are the owner's

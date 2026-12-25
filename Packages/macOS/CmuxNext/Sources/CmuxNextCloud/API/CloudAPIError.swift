@@ -32,6 +32,13 @@ public enum CloudAPIError: Error, Sendable, Equatable, Codable, CustomStringConv
     /// past the app keeps only the codes it knows.
     public var code: String { words(trace: "(trace %@)")?.code ?? "bad_response" }
 
+    /// The machine's exec or file route refused because the machine does not run (`vm_not_running`, the Cloud API's
+    /// `MachineGuest` refusal): it is paused, pausing or still starting, and a start or resume lets the call go again.
+    public var isMachineNotRunning: Bool {
+        if case .http(_, let code?, _, _, _) = self { return code == "vm_not_running" }
+        return false
+    }
+
     private struct Words: Decodable { var text: String, code: String }
 
     private func words(trace: String) -> Words? {
@@ -41,39 +48,55 @@ public enum CloudAPIError: Error, Sendable, Equatable, Codable, CustomStringConv
 
     /// Parses the standard VM error body (`web/services/vms/routeHelpers.ts`
     /// `vmErrorResponse`: `{error, message, action, traceId, ui:{message, traceId}}`);
-    /// a refusal a paid plan lifts is ``planRequired(message:upgradeURL:plan:)``.
+    /// a refusal a paid plan lifts is ``planRequired(message:upgradeURL:plan:)``. Read by
+    /// cmux-cloud-machine `error::from_response` (op `cloud_model_api_error`).
     static func from(status: Int, data: Data, headerCode: String?) -> CloudAPIError {
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        let ui = object?["ui"] as? [String: Any]
-        func text(_ value: Any?) -> String? {
-            guard let value = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
-            return value
+        struct Request: Encodable { var status: Int, body: String, headerCode: String? }
+        struct Reply: Decodable { var error: CloudAPIError }
+        let request = Request(status: status, body: String(decoding: data, as: UTF8.self), headerCode: headerCode)
+        return CloudMachineRules().call("cloud_model_api_error", request, as: Reply.self)?.error
+            ?? .http(status: status, code: headerCode, message: nil)
+    }
+}
+
+extension CloudDaemon {
+    /// `cmux_cloud_api`'s `Failure` JSON (`kind` and its fields) as the ``CloudAPIError`` case it names.
+    static func daemonFailure(_ error: [String: Any], call: String, baseURL: URL) -> CloudAPIError {
+        func text(_ name: String) -> String? { (error[name] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        switch text("kind") {
+        case "timed_out": return .timedOut(text("path") ?? "cloud.\(call)")
+        case "transport": return .transport(text("message") ?? "cmux did not answer cloud.\(call)")
+        case "no_backend": return .noBackend(baseURL)
+        case "http":
+            guard let status = error["status"] as? Int else { return .decoding("cloud.\(call): no status") }
+            return .http(status: status, code: text("code"), message: text("message"), action: text("action"), traceId: text("trace_id"))
+        case "plan_required":
+            return .planRequired(message: text("message"), upgradeURL: text("upgrade_url").flatMap { URL(string: $0) }, plan: text("plan") ?? "pro")
+        case "decoding": return .decoding(text("message") ?? "cloud.\(call)")
+        default: return .decoding("cloud.\(call): unreadable failure")
         }
-        // The cmux API Worker nests its refusal: `{ok: false, error: {code, message}}`.
-        let nested = object?["error"] as? [String: Any]
-        let code = headerCode ?? text(object?["error"]) ?? text(nested?["code"])
-        let message = text(ui?["message"]) ?? text(object?["message"]) ?? text(nested?["message"])
-        if let object, let plan = liftingPlan(object, code: code) {
-            return .planRequired(message: message, upgradeURL: upgradeURL(object), plan: plan)
-        }
-        return .http(status: status, code: code, message: message,
-                     action: text(object?["action"]), traceId: text(object?["traceId"]) ?? text(ui?["traceId"]))
     }
 
-    /// The plan an `upgradeRequired` refusal names (the server spreads `extra`
-    /// to the top level): `upgradePlanId`, else `pro`; nil for a plan cmux does
-    /// not sell here, and for a credits top-up, a purchase rather than a plan
-    /// (web/services/vms/routeHelpers.ts).
-    private static func liftingPlan(_ object: [String: Any], code: String?) -> String? {
-        guard object["upgradeRequired"] as? Bool == true, code != "vm_create_credits_insufficient" else { return nil }
-        let plan = (object["upgradePlanId"] as? String) ?? "pro"
-        return plan == "pro" || plan == "max" ? plan : nil
+    /// Strips `selection` unconditionally in Release builds (`#if !DEBUG`).
+    static func debugCloudBackend(_ selection: CloudBackendSelection?) -> CloudBackendSelection? {
+        #if DEBUG
+        return selection
+        #else
+        return nil
+        #endif
     }
 
-    /// The refusal's `upgradeUrl`, only an https cmux.com link.
-    private static func upgradeURL(_ object: [String: Any]) -> URL? {
-        guard let text = object["upgradeUrl"] as? String, let url = URL(string: text), url.scheme == "https",
-              let host = url.host, host == "cmux.com" || host.hasSuffix(".cmux.com") else { return nil }
-        return url
+    /// Extracts server-reported `cloud_backend_diagnostics` into `Sendable` values before actor hop.
+    static func parseCloudBackendDiagnostics(from object: [String: Any]) -> (resolved: String, reason: String?, statusCode: Int)? {
+        guard let d = object["cloud_backend_diagnostics"] as? [String: Any],
+              let resolved = d["resolved_backend"] as? String else { return nil }
+        return (resolved, d["cohort_reason"] as? String, (d["status_code"] as? Int) ?? 200)
+    }
+
+    /// Records a parsed diagnostic tuple into `cloudBackendDiagnostics`.
+    func recordCloudBackendDiagnostics(_ parsed: (resolved: String, reason: String?, statusCode: Int)?, call: String) async {
+        guard let parsed else { return }
+        await cloudBackendDiagnostics.record(resolvedBackend: parsed.resolved, cohortReason: parsed.reason,
+                                             requestedBackend: cloudBackend, route: "cloud.\(call)", statusCode: parsed.statusCode)
     }
 }

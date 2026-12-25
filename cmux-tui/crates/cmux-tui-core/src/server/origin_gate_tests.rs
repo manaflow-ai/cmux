@@ -27,7 +27,7 @@ fn mux(label: &str) -> Arc<Mux> {
 fn connect(mux: &Arc<Mux>) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     Conn { client, writer, outbound, scheduler }
@@ -161,6 +161,24 @@ fn only_the_verified_app_mints_and_rotates() {
     let app = verified_app(&mux, "token:20.1");
     assert_eq!(send(&mux, &app, &mint_request)["ok"], true);
     assert_eq!(send(&mux, &app, &rotate)["ok"], true);
+    mux.shutdown();
+}
+
+/// The app asks where a tab is for a helper, only about tabs it gave that
+/// helper; any other connection could ask about any tab.
+#[test]
+fn only_the_verified_app_looks_up_tabs() {
+    let mux = mux("closed-lookup-owner");
+    let tab = format!("tab_{}", "0".repeat(32));
+    let lookup = v2(
+        "closed.lookup",
+        json!({"machine": "current", "session": "current", "tabs": [tab]}),
+        None,
+        None,
+    );
+    assert_forbidden(&send(&mux, &connect(&mux), &lookup));
+    let answer = send(&mux, &verified_app(&mux, "token:20.2"), &lookup);
+    assert_eq!(answer["ok"], true, "{answer}");
     mux.shutdown();
 }
 
@@ -537,8 +555,14 @@ fn legacy_apps_set_is_refused_from_every_connection_but_the_verified_app() {
     mux.bind_conversation_principal(agent.client, "agent:test".to_string()).unwrap();
     // A self-declared kind app is still not the verified app.
     let declared_app = connect(&mux);
-    mux.control_clients.state.lock().unwrap().clients.get_mut(&declared_app.client).unwrap().kind =
-        Some("app".to_string());
+    mux.control_clients()
+        .state
+        .lock()
+        .unwrap()
+        .clients
+        .get_mut(&declared_app.client)
+        .unwrap()
+        .kind = Some("app".to_string());
     for request in apps_set_changes() {
         assert_legacy_a2_refusal(&send(&mux, &client, &request), "agent");
         assert_legacy_a2_refusal(&send(&mux, &page_relay, &request), "page");
@@ -564,12 +588,18 @@ fn legacy_user_origin_gestures_need_the_verified_app() {
     });
     // A connection that only declares kind app is not the hosting app.
     let declared_app = connect(&mux);
-    mux.control_clients.state.lock().unwrap().clients.get_mut(&declared_app.client).unwrap().kind =
-        Some("app".to_string());
+    mux.control_clients()
+        .state
+        .lock()
+        .unwrap()
+        .clients
+        .get_mut(&declared_app.client)
+        .unwrap()
+        .kind = Some("app".to_string());
     let agent = connect(&mux);
     mux.bind_conversation_principal(agent.client, "agent:test".to_string()).unwrap();
     let page_relay = relay(&mux, "token:10.1");
-    mux.control_clients.state.lock().unwrap().clients.get_mut(&page_relay.client).unwrap().kind =
+    mux.control_clients().state.lock().unwrap().clients.get_mut(&page_relay.client).unwrap().kind =
         Some("app".to_string());
     assert_legacy_a2_refusal(&send(&mux, &declared_app, &gesture), "agent");
     assert_legacy_a2_refusal(&send(&mux, &agent, &gesture), "agent");
@@ -699,7 +729,7 @@ fn a_line_whose_connection_record_is_gone_is_refused() {
     // refused, never run as an agent. The connection loop treats a client
     // without a record as remote (remote_denied) before the gate.
     let relay = relay(&mux, "token:10.1");
-    assert!(mux.control_clients.remove(relay.client).is_some());
+    assert!(mux.control_clients().remove(relay.client).is_some());
     assert!(handle_connection_frame(
         &mux,
         relay.client,
@@ -718,7 +748,7 @@ fn a_line_whose_connection_record_is_gone_is_refused() {
 fn the_gate_refuses_a_client_without_a_registry_record() {
     let mux = mux("record-gone-gate");
     let conn = connect(&mux);
-    assert!(mux.control_clients.remove(conn.client).is_some());
+    assert!(mux.control_clients().remove(conn.client).is_some());
     let envelope = crate::resource_router::parse_resource_line(&ping(None).to_string())
         .expect("a v2 line")
         .expect("a typed envelope");

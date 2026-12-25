@@ -73,7 +73,7 @@ public struct DiffFileScreen: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .transition(.opacity)
                 }
-                .scrollEdgeEffectStyle(.hard, for: .top)
+                .cmuxMobileScrollEdgeEffect(.hard, for: .top)
             } else if let model = renderer.model, model.key.fileID == file.id {
                 DiffCodeList(model: model, currentLine: currentMatchLine, scrollTarget: scrollTarget) { expand($0) }
                     .ignoresSafeArea(.container, edges: .bottom)
@@ -102,7 +102,11 @@ public struct DiffFileScreen: View {
             if let first = matches.first { scroll(to: first) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        // The file's header and find bar are the code's top bar: the code scrolls under them into
+        // the system's hard scroll edge (`.cmuxMobileScrollEdgeEffect(.hard, for: .top)` on the Viewed note,
+        // `topEdgeEffect.style = .hard` on DiffCodeList's collection view),
+        // with no material strip or divider drawn by hand.
+        .cmuxMobileSafeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 stickyHeader(isViewed: isViewed)
                 if searching { findBar(isViewed: isViewed) }
@@ -135,7 +139,11 @@ public struct DiffFileScreen: View {
                     .disabled(isViewed || DiffNavigation.step(starts, from: hunkLine, forward: true) == nil)
                     .accessibilityIdentifier("diff.nextHunk")
             }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
+            if #available(iOS 26, *) {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+            } else {
+                ToolbarItem(placement: .bottomBar) { Spacer() }
+            }
             ToolbarItem(placement: .bottomBar) {
                 Button {
                     withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { state.toggleViewed(file) }
@@ -252,8 +260,6 @@ public struct DiffFileScreen: View {
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .frame(minHeight: 44)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 
@@ -322,8 +328,6 @@ public struct DiffFileScreen: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
     }
 
     private func expand(_ range: ClosedRange<Int>) {

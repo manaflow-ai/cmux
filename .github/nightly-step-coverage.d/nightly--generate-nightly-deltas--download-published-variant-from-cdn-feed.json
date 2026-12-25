@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "generate-nightly-deltas",
+  "step": "Download published variant from CDN feed",
+  "plumbing": true,
+  "note": "Fetches the already-published variant DMG and appcast from the channel CDN feed before falling back to GitHub Actions artifact download"
+}

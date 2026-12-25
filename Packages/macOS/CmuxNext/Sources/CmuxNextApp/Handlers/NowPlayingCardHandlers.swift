@@ -15,6 +15,11 @@ enum NowPlayingCardHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
         let dismissal = services.cache.pageRequests.nowPlayingCard
+        services.cache.pageRequests.sidebarNowPlaying.onRevealTab = { [weak services] tabID in
+            guard let services else { return }
+            let key = services.cache.browsers.first(where: { $0.value.tab.id == tabID })?.key ?? tabID.rawValue
+            _ = services.registry.perform("tab.focus", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key), origin: .user))
+        }
         registry.bind("nowPlaying.hideCard", invoke: { [weak registry] _ in
             if !dismissal.hideShown() { registry?.refuse(NowPlayingCardStrings.noCard, quiet: true) }
         })
@@ -64,14 +69,14 @@ enum NowPlayingCardStrings {
     static var disabledToast: String {
         String(localized: "nowPlaying.toast.disabled",
                defaultValue: "Media card turned off.",
-               table: "Music", bundle: .module)
+               table: "Music", bundle: .module.inAppLanguage)
     }
 
     static var noCard: String {
-        String(localized: "nowPlaying.refusal.noCard", defaultValue: "No media card is showing.", table: "Music", bundle: .module)
+        String(localized: "nowPlaying.refusal.noCard", defaultValue: "No media card is showing.", table: "Music", bundle: .module.inAppLanguage)
     }
 
     static var nothingPlaying: String {
-        String(localized: "nowPlaying.refusal.nothingPlaying", defaultValue: "Nothing is playing.", table: "Music", bundle: .module)
+        String(localized: "nowPlaying.refusal.nothingPlaying", defaultValue: "Nothing is playing.", table: "Music", bundle: .module.inAppLanguage)
     }
 }

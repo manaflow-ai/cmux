@@ -8,6 +8,20 @@ import Testing
 /// its own personal VM) decides a start's `vm_kind: "owner"`, and with it the VM boundary for that
 /// machine's remote chains (acpmux `hub/vm_boundary.rs`).
 struct CloudVmKindTests {
+    @Test func onlyTheOwnersCapableMachineReceivesAnEndpoint() {
+        let endpoint = AgentSessionAttachClient.LaunchEndpoint(kind: .openAI, baseUrl: "https://provider.example", models: ["small"])
+        let params = { (owns: Bool, supports: Bool) in
+            AgentSessionAttachClient.startParams(cwd: nil, harness: "opencode", homeConfirmed: false, personKey: nil,
+                servesKeyedReason: false, callerOwnsVM: owns, servesVMKind: true, model: "byo/small", servesModel: true,
+                servesCredentials: true, credentials: ["CMUX_BYO_API_KEY": "fixture-secret"],
+                servesEndpointCredentials: supports, launchEndpoint: endpoint)
+        }
+        #expect(params(true, false)["credentials"] == nil)
+        #expect(params(false, true)["credentials"] == nil)
+        let wire = params(true, true)["credentials"] as? [String: any Sendable]
+        #expect((wire?["endpoint"] as? [String: any Sendable])?["models"] as? [String] == ["small"])
+    }
+
     /// `agent-session-start` sends `vm_kind: "owner"` only on the caller's owner answer and only
     /// to a daemon that takes the param (an older one refuses an unknown param).
     @Test func aStartSendsTheOwnerWordOnlyToADaemonThatTakesIt() {
@@ -36,6 +50,29 @@ struct CloudVmKindTests {
         #expect(DaemonCapability.agentSessionStartModel.rawValue == "agent-session-start-model-v1")
     }
 
+    /// A Cloud chat on the person's own machine starts in their `agents.defaultPermissionMode`, as a local new chat does
+    /// (unset: full access, acpmux's default), sent only to a daemon that takes it and only for the
+    /// owner's own VM or a verified keyed SSH start. An unkeyed SSH start keeps asking.
+    @Test func anOwnersStartSendsThePersonsPermissionMode() {
+        let params = { (setting: String?, owns: Bool, keyed: Bool, serves: Bool) in
+            AgentSessionAttachClient.startParams(cwd: nil, harness: nil, homeConfirmed: false,
+                                                 personKey: keyed ? .init(instance: "person") : nil,
+                                                 servesKeyedReason: keyed,
+                                                 callerOwnsVM: owns, servesVMKind: true, servesPermissionMode: serves,
+                                                 permissionMode: setting)["permission_mode"] as? String
+        }
+        #expect(params(nil, true, false, true) == "fullAccess")
+        #expect(params("bypassPermissions", true, false, true) == "fullAccess")
+        #expect(params("standard", true, false, true) == "standard")
+        #expect(params("ask", true, false, true) == "ask")
+        #expect(params("anything", true, false, true) == nil)
+        #expect(params("fullAccess", false, false, true) == nil, "an unkeyed SSH start keeps asking")
+        #expect(params("fullAccess", false, true, true) == "fullAccess", "a keyed SSH start uses the person's default")
+        #expect(params("ask", false, true, true) == "ask")
+        #expect(params("fullAccess", false, true, false) == nil, "an older daemon refuses an unknown param")
+        #expect(DaemonCapability.agentSessionStartPermissionMode.rawValue == "agent-session-start-permission-mode-v1")
+    }
+
     /// The person's mode pick goes only with the owner word, and only to a daemon that takes it: a
     /// teammate's or a team machine's start never names a mode (the daemon would ignore it anyway).
     @Test func aStartSendsTheModePickOnlyWithTheOwnerWord() {
@@ -57,5 +94,22 @@ struct CloudVmKindTests {
         #expect(params["cwd"] == nil)
         #expect(params["vm_kind"] as? String == "owner")
         #expect(DaemonCapability.agentSessionStartNoCwd.rawValue == "agent-session-start-no-cwd-v1")
+    }
+
+    /// The chat's hosted MCP pick goes only with the owner word, only to a daemon that takes it, and an empty pick
+    /// (none) is sent as empty, never dropped into "every server".
+    @Test func aStartSendsTheHostedMcpPickOnlyWithTheOwnerWord() {
+        let params = { (owns: Bool, servesKind: Bool, serves: Bool, servers: [String]?) in
+            AgentSessionAttachClient.startParams(cwd: "/w", harness: "claude", homeConfirmed: false, personKey: nil,
+                                                 servesKeyedReason: false, callerOwnsVM: owns, servesVMKind: servesKind,
+                                                 servesHostedMcp: serves, hostedMcpServers: servers)
+        }
+        #expect(params(true, true, true, ["cmux-hosted", "mcps_1"])["hosted_mcp_servers"] as? [String] == ["cmux-hosted", "mcps_1"])
+        #expect(params(true, true, true, [])["hosted_mcp_servers"] as? [String] == [])
+        #expect(params(true, true, true, nil)["hosted_mcp_servers"] == nil)
+        #expect(params(true, true, false, ["mcps_1"])["hosted_mcp_servers"] == nil)
+        #expect(params(true, false, true, ["mcps_1"])["hosted_mcp_servers"] == nil)
+        #expect(params(false, true, true, ["mcps_1"])["hosted_mcp_servers"] == nil)
+        #expect(AgentSessionAttachClient.startHostedMcpCapability == "agent-session-start-hosted-mcp-v1")
     }
 }

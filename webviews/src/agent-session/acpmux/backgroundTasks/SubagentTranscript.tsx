@@ -1,8 +1,8 @@
 // A subagent's transcript inside the Background tasks panel (BackgroundTasksPanel.tsx): its replies,
 // and between them its work: a stretch of two or more tool calls folds under one quiet line, "Ran 11
 // commands, read a file, 2 failed", which opens to its steps, each thought under "Thought process" and
-// each call on a line that opens to what it ran and said; a lone call keeps its own line. The shared
-// spinner sits under the last row while it runs. Claude Code's drill-in, in our type (Leo, 2026-11-09:
+// each call on a line that opens to what it ran and said; a lone call keeps its own line. A running
+// call carries its own spinner; the shared one shows only while the agent has no row yet. Claude Code's drill-in, in our type (Leo, 2026-11-09:
 // "this claude background tasks thing and being able to click into subagents'/helpers' stuff is really
 // good"); before, every call and every thought drew a line of its own (transcriptRuns.experiment.ts
 // keeps that as its `lines` arm).
@@ -21,13 +21,14 @@
 // The sentinels' IntersectionObservers (one above the mounted rows, one below a window opened around
 // a task) are the only observers here: each disconnects when it fires, once every row on its side is
 // mounted, and on unmount.
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { Button } from "../../../ui/Button";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { useFold } from "../conversation/fold";
 import { Markdown } from "../conversation/Markdown";
-import { Spinner } from "../conversation/icons";
+import { Bot, Spinner } from "../conversation/icons";
 import { toolRunSummary } from "../conversation/toolRunSummary";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -45,6 +46,7 @@ import {
   type TranscriptBlock,
 } from "./subagentTranscriptModel";
 import { transcriptRunsLook } from "./transcriptRuns.experiment";
+import { cssEscape } from "../../../cssEscape";
 /// A tool call's output shown when opened, at most (the full output stays in the transcript).
 const OUTPUT_CHARS = 4000;
 /// How close to the bottom counts as at the bottom, in px.
@@ -65,7 +67,7 @@ function capture(view: HTMLElement, settled: boolean): Hold {
 
 /// Puts the held row's bottom edge back where it was; with that row gone, the distance from the bottom.
 function restore(view: HTMLElement, hold: Hold) {
-  const row = hold.id ? view.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(hold.id)}"]`) : null;
+  const row = hold.id ? view.querySelector<HTMLElement>(`[data-row-id="${cssEscape(hold.id)}"]`) : null;
   if (!row) {
     view.scrollTop = view.scrollHeight - hold.fromBottom;
     return;
@@ -162,7 +164,7 @@ export function SubagentTranscript({
   // Scrolled up, the row the reader is on and its edge, taken from their scrolling once a frame: the
   // place a replacement of the rows keeps (`replaced`), read from the rows drawn before it.
   const place = useRef<Hold | undefined>(undefined);
-  const placeFrame = useRef(0);
+  const cancelPlaceFrame = useRef<(() => void) | null>(null);
   // Rows removed: the window is taken again before the paint (the layout effect below), around the
   // reader's row when they were scrolled up.
   const [replaced, setReplaced] = useState(false);
@@ -189,10 +191,17 @@ export function SubagentTranscript({
     if (!placed.current) {
       if (units.length === 0) return;
       placed.current = true;
-      const target = anchor ? view.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(anchor)}"]`) : null;
+      const target = anchor ? view.querySelector<HTMLElement>(`[data-row-id="${cssEscape(anchor)}"]`) : null;
       if (target) view.scrollTop = Math.max(0, target.offsetTop - view.clientHeight / 3);
       else view.scrollTop = view.scrollHeight;
       return;
+    }
+    // Flush any rAF-coalesced scroll read before checking pin-to-bottom or row replacement.
+    if (cancelPlaceFrame.current) {
+      cancelPlaceFrame.current();
+      cancelPlaceFrame.current = null;
+      atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+      if (!atBottom.current && held.current === undefined) place.current = capture(view, true);
     }
     // The window moved: hold what the reader sees where it was.
     if (held.current !== undefined) {
@@ -216,7 +225,13 @@ export function SubagentTranscript({
     setRange(windowRange(units, unit));
   }, [replaced, units]);
 
-  useEffect(() => () => cancelAnimationFrame(placeFrame.current), []);
+  useEffect(
+    () => () => {
+      cancelPlaceFrame.current?.();
+      cancelPlaceFrame.current = null;
+    },
+    [],
+  );
 
   // Rows streaming in keep the mounted units bounded. Following the newest row, once a window's worth
   // has streamed in under the reader, the units above the newest window unmount (the top sentinel
@@ -232,20 +247,21 @@ export function SubagentTranscript({
   // that reaches the newest row follows it from then on.
   useEffect(() => {
     const view = scroller.current;
-    if (!view || typeof IntersectionObserver === "undefined") return;
-    const observers: IntersectionObserver[] = [];
+    if (!view || !hasIntersectionObserver(view)) return;
+    const stops: Array<() => void> = [];
     const watch = (sentinel: HTMLElement | null, margin: string, grow: () => void) => {
       if (!sentinel) return;
-      const observer = new IntersectionObserver(
-        (entries) => {
-          if (!entries.some((entry) => entry.isIntersecting)) return;
-          observer.disconnect();
-          grow();
-        },
-        { root: view, rootMargin: margin },
+      stops.push(
+        observeElementIntersection(
+          sentinel,
+          (entry, stop) => {
+            if (!entry.isIntersecting) return;
+            stop();
+            grow();
+          },
+          { root: view, rootMargin: margin },
+        ),
       );
-      observer.observe(sentinel);
-      observers.push(observer);
     };
     // Each move keeps at most MOUNTED units: a window gained at one end unmounts as many at the other.
     if (first > 0)
@@ -278,7 +294,7 @@ export function SubagentTranscript({
             : { start: Math.max(first, end - MOUNTED), end },
         );
       });
-    return () => observers.forEach((observer) => observer.disconnect());
+    return () => stops.forEach((stop) => stop());
   }, [first, last, units.length, loadOlder]);
 
   return (
@@ -287,12 +303,27 @@ export function SubagentTranscript({
       className="acpmux-bg__transcript"
       onScroll={(event) => {
         const view = event.currentTarget;
-        atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
-        if (atBottom.current || placeFrame.current !== 0) return;
-        placeFrame.current = requestAnimationFrame(() => {
-          placeFrame.current = 0;
-          place.current = capture(view, true);
+        if (cancelPlaceFrame.current) return;
+        const win = view.ownerDocument.defaultView;
+        const raf =
+          win?.requestAnimationFrame ??
+          (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
+        const caf =
+          win?.cancelAnimationFrame ?? (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : undefined);
+        const readScroll = () => {
+          if (!view.isConnected) return;
+          atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+          if (!atBottom.current) place.current = capture(view, true);
+        };
+        if (!raf) {
+          readScroll();
+          return;
+        }
+        const id = raf(() => {
+          cancelPlaceFrame.current = null;
+          readScroll();
         });
+        cancelPlaceFrame.current = () => caf?.(id);
       }}
     >
       {notice && <p className="acpmux-bg__notice">{notice}</p>}
@@ -318,7 +349,9 @@ export function SubagentTranscript({
         );
       })}
       {last !== undefined && <div ref={bottom} className="acpmux-bg__sentinel" aria-hidden="true" />}
-      {running && last === undefined && (
+      {/* A spinner of its own only while nothing else shows the agent works: a running call carries its
+          own, and an empty spinner-only row under the last one said nothing (Leo, 2026-11-24). */}
+      {running && last === undefined && units.length === 0 && !notice && (
         <div className="acpmux-bg__working">
           <Spinner size={14} loading />
         </div>
@@ -333,7 +366,9 @@ const TranscriptRow = memo(
     if (row.kind === "assistant" && row.text)
       return (
         <div className="acpmux-bg__reply" data-row-id={row.id}>
-          <Markdown streaming={row.streaming === true}>{row.text}</Markdown>
+          <Markdown streaming={row.streaming === true} messageAt={row.at}>
+            {row.text}
+          </Markdown>
         </div>
       );
     if (row.kind === "user" && row.text)
@@ -429,22 +464,23 @@ function NestedAgent({ id, name, running, opens }: { id: string; name: string; r
   const { open: openAgent, stop } = useContext(NestedAgents);
   const open = opens ? openAgent : undefined;
   return (
-    <div className="acpmux-bg__task" data-state={running ? "running" : "done"}>
-      <Button
-        variant="ghost"
-        type="button"
-        className="acpmux-bg__task-open"
-        disabled={!open}
-        onClick={() => open?.(id)}
-      >
+    // A list row (BackgroundTasksPanel.tsx ListRow's markup), hung on the list's grid: its glyph in the
+    // gutter, its name on the title's column.
+    <div className="acpmux-bg__row" data-state={running ? "running" : "done"} data-kind="agent">
+      <Button variant="ghost" type="button" className="acpmux-bg__row-open" disabled={!open} onClick={() => open?.(id)}>
         {running ? (
           <Spinner size={12} loading />
         ) : (
-          <span className="acpmux-bg__disclosure" aria-hidden="true">
-            <Icon name="disclosure.collapsed" size={12} row />
+          <span className="acpmux-bg__glyph" data-kind="agent" aria-hidden="true">
+            <Bot size={14} />
           </span>
         )}
         <span className="acpmux-bg__label">{name}</span>
+        {open && (
+          <span className="acpmux-bg__chevron" aria-hidden="true">
+            <Icon name="disclosure.collapsed" size={12} row />
+          </span>
+        )}
       </Button>
       {running && stop?.(id, name)}
     </div>

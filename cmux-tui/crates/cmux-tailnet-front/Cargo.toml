@@ -1,0 +1,41 @@
+[package]
+name = "cmux-tailnet-front"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The stable per-user tailnet node's proxy front: a placement table (workspace -> where it runs now) and a TCP front that forwards each new connection to the current placement"
+
+[lints]
+workspace = true
+
+[features]
+# Default enables the async TCP forwarding front (`front`) on top of the pure placement
+# table and wire messages (`placement`, `messages`). Callers that only need the placement
+# table or wire protocol messages can opt out of `front` to avoid pulling `tokio` and
+# `cmux-scope`.
+default = ["front"]
+front = ["dep:cmux-scope", "dep:tokio"]
+# The front on a real embedded tailnet node (cmux-tailnet, which builds libtailscale with Go).
+# Off by default: the placement table, the messages and the TCP front need none of it.
+tsnet = ["front", "dep:cmux-tailnet", "dep:libc"]
+
+[dependencies]
+cmux-tailnet = { workspace = true, optional = true }
+libc = { version = "0.2", optional = true }
+cmux-scope = { workspace = true, optional = true }
+serde.workspace = true
+tokio = { version = "1", default-features = false, features = ["io-util", "net", "rt", "sync", "time"], optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[[example]]
+name = "stable_node"
+required-features = ["tsnet"]
+
+[[test]]
+name = "move_keeps_open_connections"
+required-features = ["front"]

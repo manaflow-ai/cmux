@@ -20,10 +20,10 @@
           },
           "help": {
             "key": "settings.agents.guidance.claude.help",
-            "text": "New Claude Code chats are told how cmux shows their work: the plan checklist, side sessions, session links and the closing recap."
+            "text": "Tells new Claude Code chats how cmux shows plans, side sessions and recaps."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "guidance",
             "skills",
@@ -43,10 +43,10 @@
           },
           "help": {
             "key": "settings.agents.guidance.codex.help",
-            "text": "New Codex chats are told how cmux shows their work: the plan checklist, side sessions, session links and the closing recap."
+            "text": "Tells new Codex chats how cmux shows plans, side sessions and recaps."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "guidance",
             "skills",
@@ -66,10 +66,10 @@
           },
           "help": {
             "key": "settings.agents.guidance.otherAgents.help",
-            "text": "Other agents (Gemini, OpenCode and the ones you added) get the same guidance about how cmux shows their work."
+            "text": "Gemini, OpenCode and agents you added get the same guidance."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "guidance",
             "skills",
@@ -88,7 +88,7 @@
           },
           "help": {
             "key": "settings.agents.guidance.userSkills.help",
-            "text": "Skills you put in ~/.config/cmux/skills, one folder each with a SKILL.md, reach every new agent chat."
+            "text": "Skills in ~/.config/cmux/skills (a folder with a SKILL.md each) reach every new chat."
           },
           "kind": "toggle",
           "default": true,

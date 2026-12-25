@@ -2,7 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { readFileSearch, type FileMatch, type FileSearchSource } from "./fileSearchModel";
 
 /// How long typing settles before the picker asks again (as Search files does).
+// motion-allow: a typing debounce
 const MENTION_DEBOUNCE_MS = 80;
+
+const MENTION_QUERY_RE = /(^|\s|&#x20;|&#32;|&nbsp;)@((?:\\.|(?!&#x20;|&#32;|&nbsp;)[^\s\\@])*)$/i;
+const BACKTICK_RE = /`/g;
+const UNESCAPE_RE = /\\(.)/g;
+const WHITESPACE_RE = /\s/;
+const MENTION_ESCAPE_RE = /[\\`*_[\]~<&]/g;
+
+function hasOddBackticksBefore(text: string, limit: number): boolean {
+  if (limit <= 0) return false;
+  const first = text.indexOf("`");
+  if (first < 0 || first >= limit) return false;
+  return (text.slice(first, limit).match(BACKTICK_RE)?.length ?? 0) % 2 === 1;
+}
 
 /// The `@` picker (cx-ncc.68): typing `@` at a word start in the prompt lists other chats, then the
 /// folders and files of the chat's folder that match what follows, under the caret, the way the
@@ -13,15 +27,28 @@ const MENTION_DEBOUNCE_MS = 80;
 /// email address) or inside an inline code span is not a mention. The prompt's markdown writes a
 /// space after an escaped character as an entity (`\_\_init\_\_.py&#x20;`), which ends the word too.
 export function mentionQuery(markdown: string, at: number): { start: number; query: string } | undefined {
+  if (at === 0 || Number.isNaN(at)) return undefined;
   // A mention never spans a line, so only the caret's line is read: per key, not per draft.
   const line = markdown.lastIndexOf("\n", at - 1) + 1;
-  const before = markdown.slice(line, at);
-  const found = /(^|\s|&#x20;|&#32;|&nbsp;)@((?:\\.|(?!&#x20;|&#32;|&nbsp;)[^\s\\@])*)$/i.exec(before);
+  let before: string;
+  if (at > 0) {
+    const end = at < markdown.length ? at : markdown.length;
+    if (line >= end) return undefined;
+    // Only scan the caret's line (never the whole draft): skip slice and regex when the line has no `@`.
+    const atPos = markdown.indexOf("@", line);
+    if (atPos < 0 || atPos >= end) return undefined;
+    before = markdown.slice(line, end);
+  } else {
+    before = markdown.slice(line, at);
+    if (!before.includes("@")) return undefined;
+  }
+  const found = MENTION_QUERY_RE.exec(before);
   if (!found) return undefined;
-  const start = line + before.length - found[2]!.length - 1;
+  const rawQuery = found[2]!;
+  const start = line + before.length - rawQuery.length - 1;
   // An odd number of backticks before it: inside a code span.
-  if ((markdown.slice(0, start).match(/`/g)?.length ?? 0) % 2 === 1) return undefined;
-  return { start, query: found[2]!.replace(/\\(.)/g, "$1") };
+  if (hasOddBackticksBefore(markdown, start)) return undefined;
+  return { start, query: rawQuery.includes("\\") ? rawQuery.replace(UNESCAPE_RE, "$1") : rawQuery };
 }
 
 /// Where the caret, counted in the characters the prompt shows, falls in its markdown: a
@@ -34,6 +61,9 @@ const ESCAPE_START = /[\\&\uFFFC]/g;
 const ESCAPE = /\\[!-/:-@[-`{-~]|&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);|\uFFFC[\w.~%-]+\uFFFC/iy;
 // perf-hot: 1ms composer-draft-typing
 export function markdownOffset(markdown: string, shown: number): number {
+  // A caret at or past the markdown end is already mapped. This is the ordinary append case for
+  // plain prompt text, and avoids scanning the whole draft for escape starters on every key.
+  if (shown >= markdown.length) return markdown.length;
   let index = 0;
   let count = 0;
   while (count < shown && index < markdown.length) {
@@ -55,8 +85,8 @@ export function markdownOffset(markdown: string, shown: number): number {
 /// mention up to the first one), with markdown's specials escaped so `__init__.py` is not bold.
 /// `shown` is what the person sees, for the caret.
 export function mentionText(path: string): { markdown: string; shown: string } {
-  const shown = `@${/\s/.test(path) ? `"${path}"` : path} `;
-  return { markdown: shown.replace(/[\\`*_[\]~<&]/g, "\\$&"), shown };
+  const shown = `@${WHITESPACE_RE.test(path) ? `"${path}"` : path} `;
+  return { markdown: shown.replace(MENTION_ESCAPE_RE, "\\$&"), shown };
 }
 
 export type MentionState =

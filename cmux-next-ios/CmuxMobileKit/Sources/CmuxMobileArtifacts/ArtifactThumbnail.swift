@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import CmuxStreamingVideo
 import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
@@ -96,7 +97,8 @@ enum ArtifactThumbnail: Equatable, @unchecked Sendable {
     }
 
     private static func videoFrame(_ url: URL) async -> UIImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        // A streamed video reads only its index and the frame's bytes.
+        let generator = AVAssetImageGenerator(asset: StreamingVideo.asset(for: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = pixelSize
         guard let image = try? await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image else { return nil }
@@ -186,6 +188,7 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
         configuration.websiteDataStore = .nonPersistent()
         // No scripts in a thumbnail: a static first paint is enough.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        // width-allow: an offscreen web view only snapshotted to `pixelSize`, never on screen
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 390), configuration: configuration)
         web.navigationDelegate = self
         let loaded = await withTaskCancellationHandler {
@@ -268,6 +271,8 @@ extension ArtifactMemo where Value == ArtifactThumbnail {
 public enum ArtifactThumbnailCacheLifecycle {
     public static func clearForSignOut() {
         ArtifactThumbnail.cache.clear()
+        // Files kept from the signed-out account's Macs go with its thumbnails.
+        PreviewCopyCache.shared.clear()
     }
 }
 #endif

@@ -23,7 +23,11 @@ import {
   type MachineEvent,
   type MachineResult,
   type TransferChanged,
+  type CloudUsage,
+  type CloudSurge,
 } from "./ops";
+
+import { parseSpendLimit, SPEND_LIMIT_SET, type PoolStanding } from "./pool";
 
 export { sampleMachines } from "./mockData";
 
@@ -104,6 +108,8 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 export class MockCloudProvider implements PageClient {
   readonly calls: MockCall[] = [];
   machines: CloudMachine[] = sampleMachines();
+  /** The latest surge the list's last page reports (the server computes it); absent: no surge. */
+  surge?: CloudSurge;
   snapshots: CloudSnapshot[] = sampleSnapshots();
   account = sampleAccount();
   /** Machines whose daemon reports `fs-v1`; file ops on the others answer `unsupported`. */
@@ -117,6 +123,8 @@ export class MockCloudProvider implements PageClient {
   offline = false;
   /** The next call of this op fails with a retryable owner error. */
   failNext?: string;
+  /** Every call of this op fails as `failNext` does, until cleared (a read that stays down). */
+  failAlways?: string;
   /** The code (and backend text "raw backend text") of the `failNext` failure; default upstream_error. */
   failCode?: string;
   /** Runs after the list result is taken and before it is answered (an event during the list). */
@@ -157,8 +165,26 @@ export class MockCloudProvider implements PageClient {
    * create answers `spend_cap_reached`. Unset: a server without the cap.
    */
   spendCap?: NonNullable<CloudPlan["spend_cap"]>;
+  /** The plan's hours and the spend limit past them as `cloud.plan.get` answers them (RFD 0081, pool.ts). */
+  pool?: PoolStanding;
+  /** The spend limit's setter answers `spend_limit_forbidden` (the caller is not a team admin). */
+  spendLimitForbidden = false;
   /** The member's own monthly budget is spent: a start or create answers `member_budget_reached`. */
   memberBudget?: { spent_usd: number; limit_usd: number };
+  /**
+   * The app's billing read (`cmux.cloud.billing.status`, served by the app, not the Cloud app server):
+   * true answers `{payment_past_due: true}`; `"fail"` makes the read fail.
+   */
+  paymentPastDue: boolean | "fail" = false;
+  /**
+   * This month's usage (`cloud.usage.current`): a record answers it, `"fail"` makes the read fail, `"hold"`
+   * never answers (the loading state). Unset: a server that does not serve it.
+   */
+  usage?: CloudUsage | "fail" | "hold";
+  /** Checkout answers `cloud.billing.off` (payments not open yet). */
+  billingOff = false;
+  /** How many times Manage Billing (`billing.openPortal`) ran. */
+  billingPortalOpens = 0;
   holdTransfers: boolean;
   pageSize: number;
   /** The owner's normalization of a new name (the echo then differs from the intent). */
@@ -194,8 +220,8 @@ export class MockCloudProvider implements PageClient {
   async call<R>(op: string, params: unknown): Promise<R> {
     this.calls.push({ op, params });
     if (this.offline) throw pageError("cmux.protocol.transport", "disconnected", true);
-    if (this.failNext === op) {
-      this.failNext = undefined;
+    if (this.failNext === op || this.failAlways === op) {
+      if (this.failNext === op) this.failNext = undefined;
       if (this.failCode) throw pageError(this.failCode, "raw backend text", false);
       throw pageError("cmux.cloud.upstream_error", "The Cloud service did not answer.", true);
     }
@@ -203,7 +229,21 @@ export class MockCloudProvider implements PageClient {
     if (op === CloudOps.authStatus) return this.authStatus() as R;
     if (op === ACTION_RUN && p.action === AccountOps.signIn) return this.runAction(p) as R;
     if (!this.signedIn) throw pageError("cmux.cloud.auth_required", "Sign in to cmux Cloud.");
+    if (op === ACTION_RUN && p.action === CloudActions.manageBilling)
+      return ((this.billingPortalOpens += 1), { ran: true }) as R;
     if (op === ACTION_RUN) return this.runAction(p) as R;
+    if (op === CloudOps.usageCurrent) {
+      if (this.usage === undefined) throw pageError("cmux.cloud.unknown_op", `${op} is not a Cloud op`);
+      if (this.usage === "fail")
+        throw pageError("cmux.cloud.upstream_error", "The Cloud service did not answer.", true);
+      if (this.usage === "hold") return new Promise<R>(() => {});
+      return structuredClone(this.usage) as R;
+    }
+    if (op === CloudOps.billingStatus) {
+      if (this.unsupported.has(op)) throw pageError("cmux.cloud.unknown_op", `${op} is not a Cloud op`);
+      if (this.paymentPastDue === "fail") throw pageError("cmux.cloud.unavailable", "cmux.com did not answer", true);
+      return { payment_past_due: this.paymentPastDue } as R;
+    }
     return this.keyed(op, p, false) as R;
   }
 
@@ -259,7 +299,8 @@ export class MockCloudProvider implements PageClient {
       },
       ...(this.retention ? { retention: structuredClone(this.retention) } : {}),
       ...(this.spendCap ? { spend_cap: this.spendCap } : {}),
-    };
+      ...(this.pool ? { pool: { ...this.pool } } : {}),
+    } as CloudPlan;
   }
 
   /** The archives taken by archive and delete are ready: each machine is removed, its archive listed. */
@@ -300,7 +341,7 @@ export class MockCloudProvider implements PageClient {
   /** The owner changed a machine (or added one) and notifies: one change, one revision. */
   emitUpsert(machine: CloudMachine): void {
     const index = this.machines.findIndex((m) => m.id === machine.id);
-    if (index >= 0 && JSON.stringify(this.machines[index]) === JSON.stringify(machine)) return;
+    if (index >= 0 && sameCloudMachineJson(this.machines[index], machine)) return;
     if (index < 0) this.machines.push(machine);
     else this.machines[index] = machine;
     this.emit({ type: "upsert", revision: ++this.revision, machine });
@@ -365,7 +406,12 @@ export class MockCloudProvider implements PageClient {
 
   /** The account stream's event: the auth status plus the user. */
   private accountEvent() {
-    return { ...this.authStatus(), user: this.signedIn ? this.user : null };
+    // Signed out, the app's line under Sign In (a dev build's, as the gallery shows it).
+    return {
+      ...this.authStatus(),
+      user: this.signedIn ? this.user : null,
+      ...(!this.signedIn && { signInBackend: "Signs in to Development backend · dev-abc.cmux.dev" }),
+    };
   }
 
   private machine(params: Params): CloudMachine {
@@ -524,6 +570,7 @@ export class MockCloudProvider implements PageClient {
           machines: this.machines.slice(start, end),
           next_cursor: end < this.machines.length ? `cur_${end}` : null,
           revision: this.revision,
+          ...(end >= this.machines.length && this.surge ? { surge: this.surge } : {}),
         };
         this.onList?.();
         return result;
@@ -665,7 +712,8 @@ export class MockCloudProvider implements PageClient {
         return this.plan;
       case CloudOps.billingCheckout:
         only(p, ["plan"]);
-        return { url: `https://checkout.example.test/c/${String(p.plan)}` };
+        if (this.billingOff) throw pageError("cmux.cloud.billing_off", "payments are not open yet");
+        return { url: `https://checkout.example.test/c/${p.plan === undefined ? "card" : String(p.plan)}` };
       case CloudOps.migrationStatus:
         only(p, []);
         return { ...a.migration };
@@ -695,9 +743,26 @@ export class MockCloudProvider implements PageClient {
     return this.fs.serve(op, p, machine.id);
   }
 
+  /**
+   * The spend limit's setter, as the platform answers it: an admin's, parsed like PoolLimit.ts, `{pool}`. With no pool
+   * the server's switch is off (`cloud.spend_limit.off`).
+   */
+  private setSpendLimit(args: Params): unknown {
+    if (!this.pool) throw pageError("cmux.cloud.spend_limit_off", "the spend limit is not on for this server");
+    if (this.spendLimitForbidden)
+      throw pageError("cmux.cloud.spend_limit_forbidden", "only a team admin sets the spend limit");
+    const limit = parseSpendLimit(String(args.spend_limit_usd));
+    if (limit === null) throw pageError("cmux.cloud.spend_limit_invalid", "spend_limit_usd must be 0 to 10000");
+    const pool = this.pool;
+    const mayRun = pool.percent < 100 || pool.overage_usd < limit;
+    this.pool = { ...pool, spend_limit_usd: limit, may_run: mayRun };
+    return { confirmed: true, pool: this.pool };
+  }
+
   /** The host's native confirmation: on yes it runs the op as origin user and answers its result. */
   private runAction(p: Params): unknown {
     const action = String(p.action);
+    if (action === SPEND_LIMIT_SET) return this.setSpendLimit((p.args ?? {}) as Params);
     if (action === HostActions.browserTabOpen) {
       if (this.unsupported.has(action)) throw pageError("cmux.app.unknown_action", action);
       if (this.tabError) throw pageError(this.tabError, "the browser refused the proxied tab");
@@ -762,4 +827,72 @@ function hostFields(action: string, args: Params): Params {
     default:
       return args;
   }
+}
+
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  let current = value;
+  if (current !== null && (typeof current === "object" || typeof current === "function")) {
+    const toJson = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") current = (toJson as (k: string) => unknown).call(current, key);
+  }
+  if (current instanceof Number) return current.valueOf();
+  if (current instanceof String) return current.valueOf();
+  if (current instanceof Boolean) return current.valueOf();
+  return current;
+}
+
+function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray) {
+    const aOmitted = isOmittedJsonProp(a);
+    const bOmitted = isOmittedJsonProp(b);
+    if (aOmitted || bOmitted) return aOmitted && bOmitted;
+  }
+  const aNull = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
+  const bNull = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
+  if (aNull || bNull) return aNull && bNull;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const left = a as readonly unknown[];
+    const right = b as readonly unknown[];
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!sameCloudMachineJson(left[i], right[i], String(i), true)) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const k in left) {
+    if (!Object.hasOwn(left, k)) continue;
+    const lv = normalizeJsonValue(left[k], k);
+    if (isOmittedJsonProp(lv)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, k)) return false;
+    const rv = normalizeJsonValue(right[k], k);
+    if (isOmittedJsonProp(rv)) return false;
+    if (!sameNormalizedJson(lv, rv, false)) return false;
+  }
+  let rightCount = 0;
+  for (const k in right) {
+    if (!Object.hasOwn(right, k)) continue;
+    if (isOmittedJsonProp(normalizeJsonValue(right[k], k))) continue;
+    rightCount += 1;
+  }
+  return leftCount === rightCount;
+}
+
+function sameCloudMachineJson(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJson(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

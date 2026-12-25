@@ -57,6 +57,7 @@ export type ChatRowsSnapshot = {
   /// drawn apart from `rows`, in rowId order. They join `rows` when a page reaches them.
   readonly apart: readonly ChatRowEntry[];
   readonly hasBefore: boolean;
+  readonly canLoadOlder: boolean;
   readonly hasAfter: boolean;
   readonly queue: ChatQueueHead;
   readonly seen: number | undefined;
@@ -112,6 +113,7 @@ function marked(entry: ChatRowEntry, gap: boolean): ChatRowEntry {
 function lowerBound(ids: readonly number[], id: number): number {
   let lo = 0;
   let hi = ids.length;
+  // ends: binary search: each pass halves hi - lo
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (ids[mid]! < id) lo = mid + 1;
@@ -126,6 +128,8 @@ class SidRows {
   anchor: ChatAnchor;
   private entries = new Map<number, ChatRowEntry>();
   private ids: number[] = [];
+  /// Sorted ids whose entry has a gap before it. Edge reads need only search gap markers.
+  private gapIds: number[] = [];
   /// Each entry's bytes, kept so a text op adds its delta instead of measuring the row again.
   private sizes = new Map<number, number>();
   private bytes = 0;
@@ -165,14 +169,24 @@ class SidRows {
   edge(side: "before" | "after"): number | null {
     const count = this.ids.length;
     if (!count) return null;
+    if (!this.gapIds.length) return this.ids[side === "before" ? 0 : count - 1]!;
     const anchor = this.anchor;
-    let at = anchor === "end" ? count - 1 : Math.min(lowerBound(this.ids, anchor.rowId), count - 1);
-    if (side === "before") {
-      while (at > 0 && !this.entries.get(this.ids[at]!)!.gapBefore) at -= 1;
-    } else {
-      while (at + 1 < count && !this.entries.get(this.ids[at + 1]!)!.gapBefore) at += 1;
-    }
-    return this.ids[at]!;
+    const at = anchor === "end" ? count - 1 : Math.min(lowerBound(this.ids, anchor.rowId), count - 1);
+    const id = this.ids[at]!;
+    const gapAt = lowerBound(this.gapIds, id);
+    // The stretch begins at the last gap at or before the anchor, and ends just before the next.
+    const nextGap = this.gapIds[gapAt] === id ? gapAt + 1 : gapAt;
+    if (side === "before") return nextGap > 0 ? this.gapIds[nextGap - 1]! : this.ids[0]!;
+    return nextGap < this.gapIds.length
+      ? this.ids[lowerBound(this.ids, this.gapIds[nextGap]!) - 1]!
+      : this.ids[count - 1]!;
+  }
+
+  private canLoadOlder(): boolean {
+    if (this.hasBefore) return true;
+    if (!this.gapIds.length) return false;
+    const edge = this.edge("before");
+    return edge !== null && this.entries.get(edge)?.gapBefore === true;
   }
 
   pageAsked(ask: PageAsk): void {
@@ -254,6 +268,7 @@ class SidRows {
     } else this.ids.splice(lowerBound(this.ids, entry.id), 0, entry.id);
     if (this.apart.delete(entry.id)) this.touchApart();
     this.entries.set(entry.id, entry);
+    if (entry.gapBefore && !was?.gapBefore) this.indexGap(entry.id, true);
     this.sizes.set(entry.id, size);
     this.bytes += size;
     this.touchRows();
@@ -263,6 +278,7 @@ class SidRows {
     const at = lowerBound(this.ids, id);
     if (this.ids[at] !== id) return;
     this.ids.splice(at, 1);
+    if (this.entries.get(id)?.gapBefore) this.indexGap(id, false);
     this.bytes -= this.sizes.get(id)!;
     this.sizes.delete(id);
     this.entries.delete(id);
@@ -270,10 +286,18 @@ class SidRows {
     this.touchRows();
   }
 
+  private indexGap(id: number, gap: boolean): void {
+    const at = lowerBound(this.gapIds, id);
+    if (gap) {
+      if (this.gapIds[at] !== id) this.gapIds.splice(at, 0, id);
+    } else if (this.gapIds[at] === id) this.gapIds.splice(at, 1);
+  }
+
   private setGap(id: number, gap: boolean): void {
     const entry = this.entries.get(id);
     if (!entry || Boolean(entry.gapBefore) === gap) return;
     this.entries.set(id, marked(entry, gap));
+    this.indexGap(id, gap);
     this.touchRows();
   }
 
@@ -314,6 +338,7 @@ class SidRows {
       // In one step: the old rows are there until the new ones are.
       this.entries = new Map(incoming.map((entry) => [entry.id, entry]));
       this.ids = [...this.entries.keys()].sort((a, b) => a - b);
+      this.gapIds = [];
       this.sizes = new Map();
       this.bytes = 0;
       for (const entry of this.entries.values()) {
@@ -562,6 +587,7 @@ class SidRows {
       anchor === "end" ? this.ids.length - 1 : Math.min(lowerBound(this.ids, anchor.rowId), this.ids.length - 1);
     let lo = 0;
     let hi = this.ids.length - 1;
+    // ends: each pass takes `lo` up or `hi` down by one, until they meet
     while ((rows > STORE_MAX_ROWS || bytes > STORE_MAX_BYTES) && lo < hi) {
       let front = at - lo >= hi - at;
       // Never the anchor's row.
@@ -573,6 +599,7 @@ class SidRows {
       const entry = this.entries.get(id)!;
       const size = this.sizes.get(id)!;
       this.entries.delete(id);
+      if (entry.gapBefore) this.indexGap(id, false);
       this.sizes.delete(id);
       this.bytes -= size;
       if (isOpen(entry)) {
@@ -603,6 +630,7 @@ class SidRows {
       rows: list,
       apart: apartList,
       hasBefore: this.hasBefore,
+      canLoadOlder: this.canLoadOlder(),
       hasAfter: this.hasAfter,
       queue: this.queue,
       seen: this.seen,
@@ -641,6 +669,11 @@ export class ChatRowStore {
 
   close(sid: string): void {
     this.sids.delete(sid);
+  }
+
+  /// The sids held now.
+  sidsHeld(): string[] {
+    return [...this.sids.keys()];
   }
 
   has(sid: string): boolean {

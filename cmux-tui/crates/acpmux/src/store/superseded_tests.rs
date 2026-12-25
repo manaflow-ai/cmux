@@ -90,10 +90,14 @@ pub(super) fn read_back(log: &[EventRecord]) -> Vec<EventRecord> {
     let mut slots: Vec<Option<EventRecord>> = Vec::new();
     for rec in log.iter().rev() {
         let mut rec = rec.clone();
-        if let Some(slot) = superseded.read(&mut rec, slots.len(), |_| true) {
-            slots[slot] = None;
+        match superseded.read(&mut rec, slots.len(), |_| true) {
+            SupersededVerdict::Keep => slots.push(Some(rec)),
+            SupersededVerdict::DropSlot(slot) => {
+                slots[slot] = None;
+                slots.push(Some(rec));
+            }
+            SupersededVerdict::DropCurrent => {}
         }
-        slots.push(Some(rec));
     }
     slots.into_iter().rev().flatten().collect()
 }
@@ -241,7 +245,174 @@ fn an_update_too_big_to_send_supersedes_nothing() {
     let log = [output(1, "c", "small"), output(2, "c", "too big")];
     let mut superseded = Superseded::default();
     let (mut newest, mut older) = (log[1].clone(), log[0].clone());
-    assert_eq!(superseded.read(&mut newest, 0, |_| false), None);
-    assert_eq!(superseded.read(&mut older, 1, |_| true), None);
+    assert_eq!(superseded.read(&mut newest, 0, |_| false), SupersededVerdict::Keep);
+    assert_eq!(superseded.read(&mut older, 1, |_| true), SupersededVerdict::Keep);
     assert_eq!(older, log[0], "the older output is the one the reader gets");
+}
+
+/// Helper: constructs an annotated `subagent_progress` record.
+fn subagent_progress_rec(
+    seq: u64,
+    id: &str,
+    update_extra: Value,
+    meta_entry: Value,
+) -> EventRecord {
+    let mut u = json!({
+        "sessionUpdate": "subagent_progress",
+        "subagentSessionId": id,
+    });
+    if let (Some(dst), Some(src)) = (u.as_object_mut(), update_extra.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "a",
+            "update": u,
+            "_meta": {"acpmux": {"subagents": [meta_entry]}}
+        }
+    });
+    EventRecord {
+        seq,
+        at: seq,
+        dir: "in".into(),
+        kind: "subagent_progress".into(),
+        msg,
+        host_seq: None,
+    }
+}
+
+/// Legacy cumulative `subagent_progress` records collapse to the newest tick while keeping every
+/// unique `parentMessages` ID and stripping the duplicate `params.update.parentMessages` copy;
+/// delta-only `parentMessages` ticks and ticks introducing unseen binding fields (`agentId`,
+/// `background`) are preserved with zero data loss, even across turn boundaries.
+#[test]
+fn subagent_progress_deduplicates_without_losing_parent_messages_or_bindings() {
+    let m1 = json!({"id": "sub1:1", "at": 10, "text": "first"});
+    let m2 = json!({"id": "sub1:2", "at": 20, "text": "second"});
+    let m3 = json!({"id": "sub1:3", "at": 30, "text": "third"});
+
+    // Delta-only stream across a turn boundary, where an older tick carries `agentId`/`background`
+    // not repeated on the newest tick, and two intermediate ticks carry distinct `parentMessages`.
+    let log = vec![
+        subagent_progress_rec(
+            1,
+            "sub1",
+            json!({"tokens": 100, "toolUses": 1, "parentMessages": [m1]}),
+            json!({"id": "sub1", "state": "running", "agentId": "conv-1", "background": true, "startedAt": 1000, "tokens": 100, "toolUses": 1, "parentMessages": [m1]}),
+        ),
+        subagent_progress_rec(
+            2,
+            "sub1",
+            json!({"tokens": 200, "toolUses": 2}),
+            json!({"id": "sub1", "state": "running", "startedAt": 1000, "tokens": 200, "toolUses": 2}),
+        ),
+        EventRecord {
+            seq: 3,
+            at: 3,
+            dir: "mux".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": "next turn"}),
+            host_seq: None,
+        },
+        subagent_progress_rec(
+            4,
+            "sub1",
+            json!({"tokens": 300, "toolUses": 3, "parentMessages": [m2]}),
+            json!({"id": "sub1", "state": "running", "startedAt": 1000, "tokens": 300, "toolUses": 3, "parentMessages": [m2]}),
+        ),
+        subagent_progress_rec(
+            5,
+            "sub1",
+            json!({"tokens": 400, "toolUses": 4}),
+            json!({"id": "sub1", "state": "running", "startedAt": 1000, "tokens": 400, "toolUses": 4}),
+        ),
+        subagent_progress_rec(
+            6,
+            "sub1",
+            json!({"tokens": 500, "toolUses": 5, "parentMessages": [m3]}),
+            json!({"id": "sub1", "state": "running", "startedAt": 1000, "tokens": 500, "toolUses": 5, "parentMessages": [m3]}),
+        ),
+    ];
+
+    let kept = read_back(&log);
+    let kept_seqs: Vec<u64> = kept.iter().map(|r| r.seq).collect();
+    // seq 2 and seq 5 are redundant telemetry ticks and MUST be dropped (even across user_message 3).
+    // seq 1 (m1 + agentId/background), seq 3 (user_message), seq 4 (m2), seq 6 (newest + m3) MUST survive!
+    assert_eq!(kept_seqs, vec![1, 3, 4, 6]);
+    for rec in kept.iter().filter(|r| r.kind == "subagent_progress") {
+        assert!(
+            rec.msg.pointer("/params/update/parentMessages").is_none(),
+            "duplicate params.update.parentMessages must be stripped on seq {}",
+            rec.seq
+        );
+    }
+    let all_ids: Vec<&str> = kept
+        .iter()
+        .filter_map(|r| {
+            r.msg.pointer("/params/_meta/acpmux/subagents/0/parentMessages")?.as_array()
+        })
+        .flatten()
+        .filter_map(|m| m.get("id").and_then(Value::as_str))
+        .collect();
+    assert_eq!(all_ids, vec!["sub1:1", "sub1:2", "sub1:3"]);
+}
+
+/// When a terminal `subagent_state_update` already carries all cumulative `parentMessages`, older
+/// `subagent_progress` ticks have their already-seen `parentMessages` pruned and only the newest
+/// tick carrying unseen telemetry (`toolUses`/`action`) survives, stripped of redundant replies.
+#[test]
+fn terminal_subagent_state_update_prunes_older_cumulative_progress_parent_messages() {
+    let m1 = json!({"id": "sub1:1", "at": 10, "text": "report 1"});
+    let m2 = json!({"id": "sub1:2", "at": 20, "text": "report 2"});
+    let log = vec![
+        subagent_progress_rec(
+            1,
+            "sub1",
+            json!({"tokens": 100, "toolUses": 1, "action": "read", "parentMessages": [m1]}),
+            json!({"id": "sub1", "state": "running", "agentId": "c1", "startedAt": 100, "tokens": 100, "toolUses": 1, "action": "read", "parentMessages": [m1]}),
+        ),
+        subagent_progress_rec(
+            2,
+            "sub1",
+            json!({"tokens": 200, "toolUses": 2, "action": "edit", "parentMessages": [m1, m2]}),
+            json!({"id": "sub1", "state": "running", "agentId": "c1", "startedAt": 100, "tokens": 200, "toolUses": 2, "action": "edit", "parentMessages": [m1, m2]}),
+        ),
+        EventRecord {
+            seq: 3,
+            at: 3,
+            dir: "in".into(),
+            kind: "subagent_state_update".into(),
+            msg: json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": "a",
+                    "update": {"sessionUpdate": "subagent_state_update", "subagentSessionId": "sub1", "state": "completed", "parentMessages": [m1, m2]},
+                    "_meta": {"acpmux": {"subagents": [{"id": "sub1", "state": "completed", "agentId": "c1", "startedAt": 100, "tokens": 300, "endedAt": 500, "parentMessages": [m1, m2]}]}}
+                }
+            }),
+            host_seq: None,
+        },
+    ];
+    let kept = read_back(&log);
+    let kept_seqs: Vec<u64> = kept.iter().map(|r| r.seq).collect();
+    // seq 2 survives solely for `toolUses`/`action` (with already-seen parentMessages pruned!),
+    // seq 1 is completely superseded and dropped, seq 3 is always kept.
+    assert_eq!(kept_seqs, vec![2, 3]);
+    assert!(kept[0].msg.pointer("/params/_meta/acpmux/subagents/0/parentMessages").is_none());
+    assert!(kept[0].msg.pointer("/params/update/parentMessages").is_none());
+    assert!(kept[1].msg.pointer("/params/update/parentMessages").is_none());
+    assert_eq!(
+        kept[1]
+            .msg
+            .pointer("/params/_meta/acpmux/subagents/0/parentMessages")
+            .and_then(Value::as_array)
+            .unwrap()
+            .len(),
+        2
+    );
 }

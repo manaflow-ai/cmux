@@ -45,6 +45,8 @@ final class ConversationHeaderView: UIView {
     /// AX3), so this empty label sits 52 pt above the capsule's bottom.
     private let pocketAnchor = UILabel()
     static let pocketBelowCapsule: CGFloat = 8
+    /// Where the pocket ends under the avatar in iPhone Duo's leading header (``isLeading``).
+    static let leadingPocketBelowAvatar: CGFloat = 48
     static let floatingElementPocketExtent: CGFloat = 60
 
     var onBack: (() -> Void)?
@@ -55,7 +57,40 @@ final class ConversationHeaderView: UIView {
         didSet {
             if let label = presentation.avatarAccessibilityLabel { avatarTapButton.accessibilityLabel = label }
             if let hint = presentation.avatarAccessibilityHint { avatarTapButton.accessibilityHint = hint }
+            if presentation.leading != oldValue.leading { applyLeading() }
+            if presentation.systemBar != oldValue.systemBar { applySystemBar() }
         }
+    }
+
+    /// How far the header rises above its top safe area: under a host's navigation bar
+    /// (``ConversationHeaderPresentation/systemBar``) the bar's height, so the avatar sits on the
+    /// bar's row between its items, as it sat between the header's own circles.
+    var topLift: CGFloat = 0 {
+        didSet { if topLift != oldValue { setNeedsLayout() } }
+    }
+
+    /// The top the header lays out from: its safe area's, less ``topLift``.
+    private var layoutTop: CGFloat { max(0, safeAreaInsets.top - topLift) }
+
+    /// Under the host's navigation bar (``ConversationHeaderPresentation/systemBar``) the bar's items
+    /// are Back and the trailing control: the header's own glass circles go.
+    private func applySystemBar() {
+        let bar = presentation.systemBar
+        backGlass.isHidden = bar
+        trailingGlass.isHidden = bar
+        setNeedsLayout()
+    }
+
+    /// Back's chevron, or the host's own leading button (``ConversationHeaderPresentation/leading``).
+    private func applyLeading() {
+        let leading = presentation.leading
+        let symbol = leading?.symbol ?? "chevron.left"
+        // The chevron is Messages' semibold back glyph; a host's glyph is a bar button's (body, regular).
+        let weight: UIImage.SymbolWeight = leading == nil ? .semibold : .regular
+        backButton.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: weight)), for: .normal)
+        backButton.accessibilityLabel = leading?.accessibilityLabel
+            ?? String(localized: "conversation.header.back", defaultValue: "Back", bundle: .module)
+        backButton.accessibilityIdentifier = leading?.accessibilityIdentifier
     }
     private(set) var trailingMode: TrailingMode = .action
     /// The host's page menu: the trailing control opens it in the normal
@@ -83,9 +118,8 @@ final class ConversationHeaderView: UIView {
         super.init(frame: frame)
         addSubview(backGlass)
         backGlass.contentView.addSubview(backButton)
-        backButton.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
+        applyLeading()
         backButton.tintColor = .label
-        backButton.accessibilityLabel = String(localized: "conversation.header.back", defaultValue: "Back", bundle: .module)
         backButton.addAction(UIAction { [weak self] _ in self?.onBack?() }, for: .touchUpInside)
         // Dark: a near-white pill (243) under the count; light keeps the inverse.
         unreadPill.backgroundColor = UIColor.resolving { $0.userInterfaceStyle == .dark ? UIColor(white: 243.0 / 255, alpha: 1) : UIColor(white: 0.25, alpha: 1) }
@@ -95,6 +129,9 @@ final class ConversationHeaderView: UIView {
         backGlass.contentView.addSubview(unreadPill)
         unreadPill.addSubview(unreadLabel)
         unreadPill.isUserInteractionEnabled = false
+        // No count until `configure` gives one: a header whose conversation is not known yet
+        // (Chief before it answers) showed an empty pill beside its back glyph.
+        unreadPill.isHidden = true
         // The count is spoken as the back button's value, not as a stray "349".
         unreadPill.isAccessibilityElement = false
         unreadPill.accessibilityElementsHidden = true
@@ -137,6 +174,15 @@ final class ConversationHeaderView: UIView {
         // The buttons sit on the navigation bar's layout margin (16 or 20 pt).
         preservesSuperviewLayoutMargins = true
         addSubview(trailingGlass)
+        if #available(iOS 26.0, *) {
+            // The page menu grows out of the button and its glass and closes back into them, and that
+            // morph shapes its glass by their corner configuration, not by `layer.cornerRadius` or a
+            // menu preview: without one the menu closed into a 44 pt square that held until the morph
+            // ended (Aziz, 2026-12-04, Chief's "…": "theres a brief moment where top right more button
+            // becomes a square as it morphs back from becoming a menu").
+            trailingGlass.cornerConfiguration = .capsule()
+            trailingButton.cornerConfiguration = .capsule()
+        }
         trailingGlass.contentView.addSubview(trailingButton)
         trailingButton.tintColor = .label
         trailingButton.addAction(UIAction { [weak self] _ in self?.onTrailing?() }, for: .touchUpInside)
@@ -234,6 +280,13 @@ final class ConversationHeaderView: UIView {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.changesTextMetrics(from: previousTraitCollection) { applyScaledFonts() }
         if traitCollection.verticalSizeClass != previousTraitCollection?.verticalSizeClass { setNeedsLayout() }
+        // The Duo's vertical bar came or went (a fold, a turn): the header changes layout and
+        // height, and the conversation reads that height in its own layout.
+        if isLeading != laidOutLeading {
+            laidOutLeading = isLeading
+            setNeedsLayout()
+            superview?.setNeedsLayout()
+        }
     }
 
     func applyScaledFonts() {
@@ -241,10 +294,31 @@ final class ConversationHeaderView: UIView {
         setNeedsLayout()
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        // A Duo's side bar can appear or move with no size change.
+        setNeedsLayout()
+    }
+
+    /// Back's and the trailing button's margins: the navigation bar's layout margin, and past the
+    /// window controls' corner on iPad (an iPhone app in a window: close, minimize and arrange sit
+    /// in the top-leading corner over the header), as a navigation bar's items move.
+    private var sideMargins: (left: CGFloat, right: CGFloat) {
+        var left = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        var right = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right)
+        if #available(iOS 26.0, *) {
+            let adapted = edgeInsets(for: .margins(cornerAdaptation: .horizontal))
+            left = max(left, adapted.left)
+            right = max(right, adapted.right)
+        }
+        return (left, right)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let top = safeAreaInsets.top
-        let margin = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        let top = layoutTop
+        let margins = sideMargins
+        let margin = margins.left
         let hasUnread = !unreadPill.isHidden
         unreadLabel.sizeToFit()
         let unreadWidth = hasUnread ? unreadLabel.bounds.width : nil
@@ -258,16 +332,25 @@ final class ConversationHeaderView: UIView {
             unreadLabel.frame = unreadPill.bounds
         }
 
-        trailingGlass.frame = CGRect(x: bounds.width - ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right) - 44, y: top, width: 44, height: 44)
-        trailingButton.frame = trailingGlass.bounds
+        trailingGlass.frame = CGRect(x: bounds.width - margins.right - 44, y: top, width: 44, height: 44)
+        // In a host's bar (``ConversationHeaderPresentation/systemBar``) the bar places it.
+        if trailingButton.superview === trailingGlass.contentView { trailingButton.frame = trailingGlass.bounds }
 
+        if isLeading {
+            layoutLeading()
+            return
+        }
+        statusLabel.textAlignment = .center
         if isCompact {
             layoutCompact(margin: margin)
             return
         }
         restorePillGlass()
         setAvatarShadowScale(1)
-        let centerX = bounds.midX
+        // The avatar, name and status centre on the safe band, clear of a
+        // Duo's vertical system bar (its middle on an iPhone in portrait).
+        let safe = ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
+        let centerX = ConversationHeaderGeometry.centerX(midX: bounds.midX, safe: safe)
         avatarContainer.frame = CGRect(x: centerX - 30, y: top, width: 60, height: 60)
         if avatars.count <= 1 {
             avatars.first?.frame = avatarContainer.bounds
@@ -281,7 +364,11 @@ final class ConversationHeaderView: UIView {
 
         nameLabel.sizeToFit()
         let chevronInk: CGFloat = 4.7
-        let pillWidth2 = min(bounds.width - 2 * (margin + 60), 13 + nameLabel.bounds.width + 5.9 + chevronInk + 10.9)
+        let pillCap = ConversationHeaderGeometry.namePillCap(
+            width: bounds.width, centerX: centerX,
+            leftMargin: margin, rightMargin: margins.right
+        )
+        let pillWidth2 = min(pillCap, 13 + nameLabel.bounds.width + 5.9 + chevronInk + 10.9)
         // 32.33 pt at Large; grows with the (capped) Dynamic Type name.
         let pillHeight = Self.namePillHeight + max(0, ceil(nameLabel.font.lineHeight) - ceil(Self.largeNameFont.lineHeight))
         namePillGlass.layer.cornerRadius = pillHeight / 2
@@ -291,7 +378,7 @@ final class ConversationHeaderView: UIView {
         let chevronSize = chevron.image?.size ?? CGSize(width: 8, height: 15)
         chevron.frame = CGRect(x: pillWidth2 - 10.9 - chevronInk / 2 - chevronSize.width / 2, y: (pillHeight - chevronSize.height) / 2, width: chevronSize.width, height: chevronSize.height)
         nameButton.frame = namePillGlass.bounds
-        statusLabel.frame = CGRect(x: 0, y: namePillGlass.frame.maxY + 2, width: bounds.width, height: 14)
+        statusLabel.frame = CGRect(x: safe.left, y: namePillGlass.frame.maxY + 2, width: bounds.width - safe.left - safe.right, height: 14)
         let anchorTop = namePillGlass.frame.maxY + Self.pocketBelowCapsule - Self.floatingElementPocketExtent
         pocketAnchor.frame = CGRect(x: centerX, y: anchorTop, width: 1, height: 1)
     }
@@ -300,12 +387,24 @@ final class ConversationHeaderView: UIView {
     /// `ConversationHeaderGeometry.compactLayout`).
     var isCompact: Bool { traitCollection.verticalSizeClass == .compact && traitCollection.userInterfaceIdiom == .phone }
 
+    /// iPhone Duo with the system's bars in its vertical bar (``ConversationHeaderGeometry/leadingLayout``):
+    /// the avatar and name in the top-leading corner, as Messages seats them there. The trait says
+    /// where the system puts that bar in this context, and is unspecified wherever it never does
+    /// (every other iPhone, the Duo's inner display upright), so those keep the centred stack.
+    var isLeading: Bool {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) { return traitCollection.verticalBarEdge != .unspecified }
+        #endif
+        return false
+    }
+
     /// The header's height below the safe top: the 92 pt stack, or the
-    /// compact bar's bottom.
+    /// compact bar's bottom, from the top it lays out from (``topLift``).
     var heightBelowSafeTop: CGFloat {
-        guard isCompact else { return Self.contentHeight }
+        if isLeading { return layoutTop + ConversationHeaderGeometry.leadingHeight - safeAreaInsets.top }
+        guard isCompact else { return layoutTop + Self.contentHeight - safeAreaInsets.top }
         let bar = ConversationHeaderGeometry.compactBarTop
-        return max(safeAreaInsets.top, bar) + ConversationHeaderGeometry.compactBarHeight - safeAreaInsets.top
+        return max(layoutTop, bar) + ConversationHeaderGeometry.compactBarHeight - safeAreaInsets.top
     }
 
     private var avatarShadowScale: CGFloat = 0
@@ -339,9 +438,19 @@ final class ConversationHeaderView: UIView {
         clearPillGlass()
         let chevronSize = chevron.image?.size ?? CGSize(width: 8, height: 15)
         nameLabel.sizeToFit()
-        let maxName = max(0, bounds.width - 2 * (margin + 44 + 8) - ConversationHeaderGeometry.compactAvatarSize - 24 - chevronSize.width)
+        // Centred on the safe band, each side clear of its own button margin
+        // (a Duo's vertical system bar is on one side only).
+        let safe = ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
+        let centerX = ConversationHeaderGeometry.centerX(midX: bounds.midX, safe: safe)
+        let groupCap = ConversationHeaderGeometry.centeredCap(
+            width: bounds.width, centerX: centerX, leftMargin: margin,
+            rightMargin: sideMargins.right, clearance: 44 + 8
+        )
+        let maxName = max(0, groupCap - ConversationHeaderGeometry.compactAvatarSize - 24 - chevronSize.width)
         let nameSize = CGSize(width: min(nameLabel.bounds.width, maxName), height: ceil(nameLabel.font.lineHeight))
-        let layout = ConversationHeaderGeometry.compactLayout(width: bounds.width, safeTop: safeAreaInsets.top, nameSize: nameSize, chevronSize: chevronSize)
+        let layout = ConversationHeaderGeometry.compactLayout(
+            width: bounds.width, safeTop: layoutTop, nameSize: nameSize, chevronSize: chevronSize, centerX: centerX
+        )
         backGlass.frame.origin.y = layout.barTop
         trailingGlass.frame.origin.y = layout.barTop
         avatarContainer.frame = layout.avatar
@@ -361,9 +470,61 @@ final class ConversationHeaderView: UIView {
         nameLabel.frame = layout.name.offsetBy(dx: -pill.minX, dy: -pill.minY)
         chevron.frame = layout.chevron.offsetBy(dx: -pill.minX, dy: -pill.minY)
         nameButton.frame = namePillGlass.bounds
-        statusLabel.frame = CGRect(x: 0, y: layout.avatar.maxY + 2, width: bounds.width, height: 14)
+        statusLabel.frame = CGRect(x: safe.left, y: layout.avatar.maxY + 2, width: bounds.width - safe.left - safe.right, height: 14)
         let anchorTop = layout.barTop + layout.barHeight + Self.pocketBelowCapsule - Self.floatingElementPocketExtent
-        pocketAnchor.frame = CGRect(x: bounds.midX, y: anchorTop, width: 1, height: 1)
+        pocketAnchor.frame = CGRect(x: centerX, y: anchorTop, width: 1, height: 1)
+    }
+
+    /// iPhone Duo's vertical bar (``isLeading``): the avatar on the leading margin, the bold name and
+    /// chevron inline to its right, no capsule; under a host's bar Back is in the vertical bar, and
+    /// the header's own Back (no host bar) comes first in the row.
+    private var laidOutLeading = false
+
+    private func layoutLeading() {
+        clearPillGlass()
+        let geometry = ConversationHeaderGeometry.self
+        let top = layoutTop
+        var leading = safeAreaInsets.left + geometry.leadingMargin
+        if !presentation.systemBar {
+            backGlass.frame.origin = CGPoint(x: leading, y: top + geometry.leadingAvatarTop)
+            leading = backGlass.frame.maxX + geometry.leadingNameGap
+        }
+        let trailingLimit = bounds.width - safeAreaInsets.right - geometry.leadingMargin
+            - (presentation.systemBar ? 0 : geometry.buttonSize + geometry.leadingNameGap)
+        if !presentation.systemBar { trailingGlass.frame.origin.y = top + geometry.leadingAvatarTop }
+        nameLabel.sizeToFit()
+        let chevronSize = chevron.image?.size ?? CGSize(width: 8, height: 15)
+        let layout = geometry.leadingLayout(
+            top: top, leading: leading, trailingLimit: trailingLimit,
+            nameSize: CGSize(width: nameLabel.bounds.width, height: ceil(nameLabel.font.lineHeight)), chevronSize: chevronSize
+        )
+        avatarContainer.frame = layout.avatar
+        setAvatarShadowScale(layout.avatar.width / 60)
+        if avatars.count <= 1 {
+            avatars.first?.frame = avatarContainer.bounds
+        } else {
+            clusterDisc.frame = avatarContainer.bounds
+            for (avatar, slot) in zip(avatars, geometry.groupClusterSlots(in: avatarContainer.bounds)) { avatar.frame = slot }
+        }
+        avatarTapButton.frame = layout.avatar
+        // The name's tap target: the row from the name to past the chevron, as tall as the avatar.
+        let pill = CGRect(x: layout.name.minX - geometry.compactNameGap / 2, y: layout.avatar.minY,
+                          width: layout.chevron.maxX + geometry.compactTrailingPadding - layout.name.minX + geometry.compactNameGap / 2,
+                          height: layout.avatar.height)
+        namePillGlass.layer.cornerRadius = pill.height / 2
+        namePillGlass.frame = pill
+        nameLabel.frame = layout.name.offsetBy(dx: -pill.minX, dy: -pill.minY)
+        chevron.frame = layout.chevron.offsetBy(dx: -pill.minX, dy: -pill.minY)
+        nameButton.frame = namePillGlass.bounds
+        // "Connecting…" under the name, on its leading edge.
+        statusLabel.textAlignment = .natural
+        statusLabel.frame = CGRect(x: layout.name.minX, y: layout.name.maxY + 1, width: max(0, trailingLimit - layout.name.minX), height: 14)
+        // The soft pocket fades out over its last stretch: ending 8 pt under the avatar, as under the
+        // centred capsule, left the transcript sharp behind the name, which has no capsule here. Ending
+        // it ``leadingPocketBelowAvatar`` under the avatar puts the name on blur (measured on the
+        // Duo cover display with the keyboard up, the transcript's newest rows behind the header).
+        let anchorTop = layout.avatar.maxY + Self.leadingPocketBelowAvatar - Self.floatingElementPocketExtent
+        pocketAnchor.frame = CGRect(x: layout.avatar.midX, y: anchorTop, width: 1, height: 1)
     }
 
     /// Select mode hides the back button; the trailing X (Cancel) is the way out.
@@ -384,49 +545,6 @@ final class ConversationHeaderView: UIView {
         // Pass touches through the empty header area to the transcript.
         let view = super.hitTest(point, with: event)
         return view === self ? nil : view
-    }
-}
-/// Messages' top scroll edge: the transcript washes out toward the
-/// background under the header without blurring. Measured on iOS 26
-/// Messages: a flat 85.5% wash (60% in dark mode) down to 74 pt above the
-/// header's bottom, then an S-shaped ramp that clears 46 pt below it. The
-/// system soft edge effect blurs the whole header height instead, so this
-/// replaces it.
-///
-/// Over a conversation background there is no single color to wash toward
-/// (gradients, animated looks, photos), so the transcript is masked with the
-/// same ramp instead (`TranscriptCollectionView.topFadeHeaderBottom`): its
-/// content fades out and the background itself shows under the header.
-final class ConversationTopEdgeFade: UIView {
-    static let extent = ConversationTopEdgeGeometry.extent
-
-    private let gradient = CAGradientLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        layer.addSublayer(gradient)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        gradient.frame = bounds
-        guard bounds.height > 0 else { return }
-        let color = ConversationTheme.background.resolvedColor(with: traitCollection)
-        let ramp = ConversationTopEdgeGeometry.ramp(height: bounds.height, headerBottom: bounds.height - Self.extent, dark: traitCollection.userInterfaceStyle == .dark)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.colors = ramp.map { color.withAlphaComponent($0.wash).cgColor }
-        gradient.locations = ramp.map { NSNumber(value: Double($0.location)) }
-        CATransaction.commit()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        setNeedsLayout()
     }
 }
 #endif

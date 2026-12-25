@@ -1,0 +1,154 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "appearance-glass",
+  "title": "Settings Window & Glass Material Surfaces",
+  "why": "Verifies Settings window navigation, light/dark wallpaper contrast, theme swatches, and native floating glass material parity.",
+  "backend": "dual",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/pages/settings/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/**"
+    ],
+    "symbols": [
+      "BackgroundShelf",
+      "TransientMaterial",
+      "FloatingGlass",
+      "SettingsWindow",
+      "AppearanceSettings",
+      "ThemeSwatch"
+    ],
+    "intent_keywords": [
+      "settings",
+      "glass",
+      "wallpaper contrast",
+      "theme swatch",
+      "floating material",
+      "settings caption",
+      "appearance"
+    ],
+    "routes": [
+      "settings"
+    ]
+  },
+  "fixture": {
+    "id": "settings-themes-glass",
+    "description": "Deterministic Settings state with light and dark themes, custom wallpaper preview, and glass backdrop tokens.",
+    "seed": 12004,
+    "gallery_entry": "pages/settings/BackgroundShelf",
+    "host_world": {
+      "workspaces": 2,
+      "sessions": 2,
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "theme": "dark",
+      "viewport": {
+        "width": 1200,
+        "height": 780
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "glass-system-floating",
+      "label": "Floating glass surface material",
+      "gallery": "ui.glass-system/floating-b1",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "wallpaper-switch-light-dark",
+      "label": "Settings wallpaper light/dark switch",
+      "gallery": "settings.wallpaper-switch/segmented-light-dark",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "settings-theme-tokens",
+      "label": "Settings theme token swatches",
+      "gallery": "pages.settings.theme-tokens",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open Settings window",
+      "action": "ui.goto",
+      "args": {
+        "route": "settings"
+      },
+      "wait_ms": 400
+    },
+    {
+      "name": "Capture dark Settings glass",
+      "shot": "settings-dark",
+      "keyframe": true
+    },
+    {
+      "name": "Switch appearance to light mode",
+      "action": "theme.set",
+      "args": {
+        "mode": "light"
+      },
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture light Settings contrast",
+      "shot": "settings-light",
+      "keyframe": true
+    },
+    {
+      "name": "Restore dark mode",
+      "action": "theme.set",
+      "args": {
+        "mode": "dark"
+      },
+      "wait_ms": 300
+    }
+  ],
+  "assertions": [
+    "wcag_contrast_pass",
+    "zero_horizontal_overflow",
+    "css_var_parity"
+  ],
+  "cleanup": []
+}

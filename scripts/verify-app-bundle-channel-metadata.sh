@@ -63,15 +63,50 @@ case "$CHANNEL" in
     ;;
 esac
 
-plist_value() {
-  /usr/libexec/PlistBuddy -c "Print :$1" "$INFO_PLIST"
-}
+# Read all 6 Info.plist channel metadata fields in one python3 -I (plistlib)
+# pass instead of 6 sequential /usr/libexec/PlistBuddy forks (bash 3.2 safe).
+PLIST_KEYS=()
+PLIST_VALS=()
+while IFS=$'\t' read -r _k _v; do
+  PLIST_KEYS+=("$_k")
+  PLIST_VALS+=("$_v")
+done < <(
+  python3 -I - "$INFO_PLIST" <<'PY'
+import plistlib
+import sys
+
+try:
+    with open(sys.argv[1], "rb") as f:
+        data = plistlib.load(f)
+except Exception:
+    data = {}
+if not isinstance(data, dict):
+    data = {}
+
+for key in (
+    "CFBundleName",
+    "CFBundleDisplayName",
+    "CFBundleIdentifier",
+    "CrProductDirName",
+    "CFBundleIconFile",
+    "CFBundleIconName",
+):
+    val = data.get(key)
+    s = "" if val is None else str(val).replace("\t", " ").replace("\n", " ")
+    print(f"{key}\t{s}")
+PY
+)
 
 expect_plist_value() {
   local key="$1"
   local expected="$2"
-  local actual
-  actual="$(plist_value "$key" 2>/dev/null || true)"
+  local actual="" i
+  for (( i = 0; i < ${#PLIST_KEYS[@]}; i++ )); do
+    if [[ "${PLIST_KEYS[$i]}" == "$key" ]]; then
+      actual="${PLIST_VALS[$i]}"
+      break
+    fi
+  done
   if [[ "$actual" != "$expected" ]]; then
     echo "error: $key expected '$expected', found '${actual:-<missing>}'" >&2
     exit 1
@@ -81,6 +116,7 @@ expect_plist_value() {
 expect_plist_value CFBundleName "$EXPECTED_NAME"
 expect_plist_value CFBundleDisplayName "$EXPECTED_NAME"
 expect_plist_value CFBundleIdentifier "$EXPECTED_BUNDLE_ID"
+expect_plist_value CrProductDirName "${EXPECTED_BUNDLE_ID}/Chromium"
 expect_plist_value CFBundleIconFile "$EXPECTED_ICON_NAME"
 expect_plist_value CFBundleIconName "$EXPECTED_ICON_NAME"
 

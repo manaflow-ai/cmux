@@ -5,10 +5,12 @@
 // fails as a refused open does with a retryable `native.timed_out` that names its wait, and a late
 // answer's connection is closed instead of left running.
 import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
-import { BridgeSocket } from "../src/agent-session/acpmux/bridgeSocket";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { hostIsReconnecting } from "../src/agent-session/acpmux/hostRetry";
-import { AcpWireLog } from "../src/agent-session/acpmux/wire";
+import { importWithDom } from "./support/importWithDom";
+
+const { BridgeSocket } = await importWithDom(() => import("../src/agent-session/acpmux/bridgeSocket"));
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { hostIsReconnecting } = await importWithDom(() => import("../src/agent-session/acpmux/hostRetry"));
+const { AcpWireLog } = await importWithDom(() => import("../src/agent-session/acpmux/wire"));
 
 /// The open's deadline (bridgeSocket.ts TRANSPORT_OPEN_TIMEOUT_MS), literal so the test reads the
 /// same on a base that has none.
@@ -169,14 +171,14 @@ test("an open whose frames the host then drops ends the handshake as reconnectin
 });
 
 /// A daemon over a fake socket that answers the handshake reads, then can drop the connection.
-function answeringSocket() {
+function answeringSocket(shouldAnswer: (method: string) => boolean = () => true) {
   const sockets: { onclose?: (event: unknown) => void; readyState: number }[] = [];
   const open = () => {
     const socket: any = {
       readyState: 1,
       send(raw: string) {
         const message = JSON.parse(raw);
-        if (message.id === undefined) return;
+        if (message.id === undefined || !shouldAnswer(message.method)) return;
         const result =
           message.method === "initialize"
             ? { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } }
@@ -193,6 +195,47 @@ function answeringSocket() {
   };
   return { open, sockets };
 }
+
+test("a stalled permission refresh probes the local daemon on the chat-open deadline", async () => {
+  jest.useFakeTimers();
+  let readAt: number | undefined;
+  const probes: number[] = [];
+  const daemon = answeringSocket((method) => {
+    if (method === "_acpmux/permission_groups") readAt = Date.now();
+    if (readAt === undefined) return true;
+    if (method === "_acpmux/peers") {
+      probes.push(Date.now() - readAt);
+      return true;
+    }
+    return method !== "_acpmux/permission_groups";
+  });
+  const client = await AcpmuxDirectClient.connect(
+    { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://127.0.0.1:1/", token: "t" },
+    () => {},
+    undefined,
+    daemon.open,
+    "daemon",
+  );
+  try {
+    client.permissions.configure(true);
+    client.permissions.select("gemini-chat");
+    void client.permissions.refresh().catch(() => {});
+    await flush();
+    expect(readAt).toBeDefined();
+    // Cross the chat-open progress mark, then let the probe reply settle before its
+    // answer deadline. Advancing past that deadline without flushing the queued fake
+    // socket reply would make an answered probe look dead under fake timers.
+    jest.advanceTimersByTime(10_001);
+    await flush();
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toBeGreaterThanOrEqual(10_000);
+    expect(probes[0]).toBeLessThanOrEqual(10_001);
+    // A progress check must leave the read pending for a late reply.
+    expect(client.permissions.state.loading).toBe(true);
+  } finally {
+    client.close();
+  }
+});
 
 test("the pane's own reconnect after a lost daemon is jittered", async () => {
   const scheduled: number[] = [];

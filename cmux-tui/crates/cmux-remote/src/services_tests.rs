@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use cmux_remote_protocol::{
     ByteString, FrameFlags, ProcessEnvironment, ProcessEvent, ProcessIo, ProcessLifetime,
-    ProcessSignal, RpcEvent, WorkspaceId, WorkspaceResponse,
+    ProcessSignal, RpcEvent, WorkspaceId, WorkspaceRequest, WorkspaceResponse,
 };
+use serde_json::json;
 use tempfile::tempdir;
 #[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -18,11 +19,79 @@ use crate::crypto::ServiceAuthority;
 use crate::service::{ServiceMultiplexer, SessionEndpoint};
 use crate::session::ReceivedFrame;
 
+#[tokio::test]
+async fn workspace_api_discovery_returns_strict_manifest_and_errors_for_unknown_methods() {
+    let workspace = WorkspaceService::new();
+    let WorkspaceResponse::ApiList { manifest } =
+        workspace.handle_request(WorkspaceRequest::ApiList {}).await.unwrap()
+    else {
+        panic!("api-list returned the wrong response variant")
+    };
+    assert_eq!(manifest.contract, "cmux-remote-workspace");
+    assert!(!manifest.digest.is_empty());
+    assert!(manifest.methods.iter().any(|method| method.name == "api-describe"));
+    assert!(
+        manifest
+            .methods
+            .iter()
+            .all(|method| method.request["additionalProperties"] == json!(false))
+    );
+
+    let WorkspaceResponse::ApiDescription { method } = workspace
+        .handle_request(WorkspaceRequest::ApiDescribe { method: "diff".into() })
+        .await
+        .unwrap()
+    else {
+        panic!("api-describe returned the wrong response variant")
+    };
+    assert_eq!(method.name, "diff");
+    assert_eq!(method.response["oneOf"].as_array().map(Vec::len), Some(2));
+
+    let WorkspaceResponse::ApiLlms { text } =
+        workspace.handle_request(WorkspaceRequest::ApiLlms {}).await.unwrap()
+    else {
+        panic!("api-llms returned the wrong response variant")
+    };
+    assert!(text.contains("- api-list capability api-describe-v1"));
+
+    let error = workspace
+        .handle_request(WorkspaceRequest::ApiDescribe { method: "does-not-exist".into() })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "method-not-found");
+}
+
+#[test]
+fn workspace_api_requests_reject_unknown_fields_at_the_rpc_boundary() {
+    let error = serde_json::from_value::<WorkspaceRequest>(json!({
+        "type": "api-list",
+        "unknown": true,
+    }))
+    .unwrap_err();
+    assert!(error.to_string().contains("unknown field"));
+}
+
+#[cfg(test)]
+#[path = "wire_lockstep.rs"]
+mod wire_lockstep;
+
+#[cfg(all(test, unix))]
+#[path = "wire_lockstep_mux.rs"]
+mod wire_lockstep_mux;
+
 pub(super) struct TestEndpoint {
+    probe: Option<wire_lockstep::FrameProbe>,
     outgoing: mpsc::Sender<ReceivedFrame>,
     incoming: Mutex<mpsc::Receiver<ReceivedFrame>>,
     sequence: AtomicU64,
     generation: watch::Sender<u64>,
+}
+
+impl TestEndpoint {
+    /// Moves this side's session to `generation`, as a resume does.
+    pub(super) fn set_generation(&self, generation: u64) {
+        let _ = self.generation.send(generation);
+    }
 }
 
 #[async_trait]
@@ -35,6 +104,9 @@ impl SessionEndpoint for TestEndpoint {
         payload: Bytes,
         flags: FrameFlags,
     ) -> Result<u64, ServiceError> {
+        if let Some(probe) = &self.probe {
+            probe.observe(lane, stream, flags, &payload);
+        }
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
         self.outgoing
             .send(ReceivedFrame { generation: 0, lane, stream, sequence, flags, payload })
@@ -57,18 +129,27 @@ impl SessionEndpoint for TestEndpoint {
 }
 
 pub(super) fn endpoint_pair() -> (Arc<TestEndpoint>, Arc<TestEndpoint>) {
+    endpoints(None, None)
+}
+
+fn endpoints(
+    client_probe: Option<wire_lockstep::FrameProbe>,
+    daemon_probe: Option<wire_lockstep::FrameProbe>,
+) -> (Arc<TestEndpoint>, Arc<TestEndpoint>) {
     let (left_tx, left_rx) = mpsc::channel(64);
     let (right_tx, right_rx) = mpsc::channel(64);
     let (left_generation, _) = watch::channel(0);
     let (right_generation, _) = watch::channel(0);
     (
         Arc::new(TestEndpoint {
+            probe: client_probe,
             outgoing: left_tx,
             incoming: Mutex::new(right_rx),
             sequence: AtomicU64::new(0),
             generation: left_generation,
         }),
         Arc::new(TestEndpoint {
+            probe: daemon_probe,
             outgoing: right_tx,
             incoming: Mutex::new(left_rx),
             sequence: AtomicU64::new(0),
@@ -670,8 +751,9 @@ async fn blocked_process_input_does_not_delay_process_signal() {
                         let scope = scope.clone();
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
-                            let _ =
-                                services.serve_stream(scope, request_slots, None, incoming).await;
+                            let _ = services
+                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .await;
                         });
                     }
                 }
@@ -813,8 +895,9 @@ async fn dropped_wait_requests_release_control_admission() {
                         let scope = scope.clone();
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
-                            let _ =
-                                services.serve_stream(scope, request_slots, None, incoming).await;
+                            let _ = services
+                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .await;
                         });
                     }
                 }
@@ -937,8 +1020,9 @@ async fn predeclared_process_stream_never_silently_loses_immediate_large_output(
                         let scope = scope.clone();
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
-                            let _ =
-                                services.serve_stream(scope, request_slots, None, incoming).await;
+                            let _ = services
+                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .await;
                         });
                     }
                 }
@@ -1004,6 +1088,7 @@ async fn predeclared_process_stream_never_silently_loses_immediate_large_output(
                     }
                     ProcessEvent::Exit { .. } => break,
                     ProcessEvent::Stderr { .. } => {}
+                    ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
                 }
             }
             assert!(
@@ -1114,6 +1199,7 @@ async fn reserved_process_stream_delivers_every_byte_to_a_slow_reader() {
                 panic!("replay gap after {} bytes ({requested_after}, {range:?})", output.len())
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     let expected: String = (0..LINES).map(|i| format!("line{i:06} {PAD}\n")).collect();
@@ -1207,6 +1293,7 @@ async fn reserved_process_stream_keeps_mixed_stdout_and_stderr_for_a_slow_reader
                 panic!("replay gap after {stdout}+{stderr} bytes ({requested_after}, {range:?})")
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     assert_eq!((stdout, stderr), (STDOUT, STDERR));
@@ -1293,6 +1380,7 @@ async fn reserved_process_stream_with_a_small_budget_drains_stderr_only_output()
                 panic!("replay gap after {stderr} bytes ({requested_after}, {range:?})")
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     assert_eq!(stderr, STDERR);
@@ -1324,8 +1412,9 @@ async fn reconnect_process_stream_reports_a_structured_replay_gap() {
                         let scope = scope.clone();
                         let request_slots = request_slots.clone();
                         tokio::task::spawn_local(async move {
-                            let _ =
-                                services.serve_stream(scope, request_slots, None, incoming).await;
+                            let _ = services
+                                .serve_stream(scope, request_slots, None, None, incoming)
+                                .await;
                         });
                     }
                 }
@@ -1553,8 +1642,7 @@ async fn completed_process_event_stream_uses_bulk_lane_then_finishes() {
 }
 
 /// A reconnect's READY snapshot is large and the bytes printed right after it
-/// are small. Both must reach the app in host order: output tagged with the
-/// new generation that overtakes its READY is wiped when the READY lands.
+/// are small. They ride two lanes; the app must see the output last (READY wipes it).
 #[tokio::test]
 #[cfg(unix)]
 async fn mux_control_delivers_a_large_snapshot_before_the_output_after_it() {
@@ -1590,15 +1678,14 @@ async fn mux_control_delivers_a_large_snapshot_before_the_output_after_it() {
         None,
         incoming.stream,
         MuxUploadBudget::new(),
+        false,
     ));
-
     let read = async {
         let mut assembler = crate::mux_codec::MuxLineAssembler::<()>::default();
-        let mut events = Vec::new();
-        while events.len() < 2 {
+        let mut order = crate::mux_resume_order::SnapshotResumeOrder::default();
+        let (mut lanes, mut shown) = (Vec::new(), Vec::new());
+        while lanes.len() < 2 {
             let chunk = stream.receive().await.unwrap().expect("stream ended early");
-            // Empty frames carry flow control, and every lane opens with the
-            // service's `opened` answer; neither is a mux packet.
             if chunk.payload.is_empty()
                 || serde_json::from_slice::<serde_json::Value>(&chunk.payload)
                     .is_ok_and(|answer| answer["type"] == "opened")
@@ -1606,17 +1693,152 @@ async fn mux_control_delivers_a_large_snapshot_before_the_output_after_it() {
                 continue;
             }
             if let Some(line) = assembler.push_retaining(chunk.lane, chunk.payload, ()).unwrap() {
-                let value: serde_json::Value = serde_json::from_slice(line.payload()).unwrap();
-                events.push((value["event"].as_str().unwrap().to_owned(), line.lane()));
+                lanes.push(line.lane());
+                for line in order.admit(line.payload()) {
+                    let value: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                    shown.push(value["event"].as_str().unwrap().to_owned());
+                }
             }
         }
-        events
+        (lanes, shown)
     };
-    let events = acpmux_bridge::tests::within(read).await;
-    let expected = [("snapshot".to_owned(), Lane::Bulk), ("output".to_owned(), Lane::Bulk)];
-    assert_eq!(events, expected);
+    let (lanes, shown) = acpmux_bridge::tests::within(read).await;
+    assert_ne!(lanes[0], lanes[1]);
+    assert!(shown.ends_with(&["snapshot".into(), "output".into()]), "{shown:?}");
     serve.abort();
     fake.abort();
     client_mux.shutdown().await;
     daemon_mux.shutdown().await;
+}
+
+/// Serve one mux-control stream whose session daemon writes `line` once, opened
+/// with `metadata`; returns the client's stream and the serving tasks.
+#[cfg(unix)]
+async fn mux_control_writing(
+    directory: &Path,
+    line: Vec<u8>,
+    metadata: BTreeMap<String, String>,
+) -> (Arc<ServiceMultiplexer>, ServiceStream, Vec<tokio::task::JoinHandle<()>>) {
+    let path = directory.join("mux.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let fake = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.write_all(&line).await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    let (client_endpoint, daemon_endpoint) = endpoint_pair();
+    let client_mux = ServiceMultiplexer::new(client_endpoint, EndpointRole::Client);
+    let daemon_mux = ServiceMultiplexer::new(daemon_endpoint, EndpointRole::Daemon);
+    let stream = client_mux.open(Service::MuxControl, metadata).await.unwrap();
+    let incoming = daemon_mux.accept().await.unwrap().unwrap();
+    let line_zlib = mux_line_zlib_requested(&incoming.metadata);
+    let serve = tokio::spawn(async move {
+        let _ = DaemonServices::serve_mux_control_with_budget(
+            Some(path),
+            None,
+            incoming.stream,
+            MuxUploadBudget::new(),
+            line_zlib,
+        )
+        .await;
+        drop(daemon_mux);
+    });
+    (client_mux, stream, vec![fake, serve])
+}
+
+/// The `opened` features and the magic of every line packet the client reads
+/// until the line is whole.
+#[cfg(unix)]
+async fn opened_features_and_packets(stream: &ServiceStream) -> (Vec<String>, Vec<Bytes>) {
+    let mut features = Vec::new();
+    let mut packets = Vec::new();
+    let mut assembler = crate::mux_codec::MuxLineAssembler::<()>::default().accepting_zlib(true);
+    loop {
+        let chunk = stream.receive().await.unwrap().expect("stream ended early");
+        if chunk.payload.is_empty() {
+            continue;
+        }
+        if let Ok(answer) = serde_json::from_slice::<serde_json::Value>(&chunk.payload)
+            && answer["type"] == "opened"
+        {
+            features = serde_json::from_value(answer["features"].clone()).unwrap();
+            continue;
+        }
+        packets.push(chunk.payload.clone());
+        if assembler.push_retaining(chunk.lane, chunk.payload, ()).unwrap().is_some() {
+            return (features, packets);
+        }
+    }
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn mux_control_compresses_large_lines_only_for_a_client_that_asks() {
+    let line = crate::mux_codec::tests::chat_attach_line();
+    for (metadata, compressed) in
+        [(BTreeMap::new(), false), (crate::bridge::mux_control_open_metadata(), true)]
+    {
+        let directory = tempdir().unwrap();
+        let (client_mux, stream, tasks) =
+            mux_control_writing(directory.path(), line.clone(), metadata).await;
+        let (features, packets) =
+            acpmux_bridge::tests::within(opened_features_and_packets(&stream)).await;
+        assert_eq!(
+            features.iter().any(|feature| feature == MUX_LINE_ZLIB_V1_FEATURE),
+            compressed,
+            "{features:?}"
+        );
+        let magic: &[u8] = if compressed { b"CMXZ" } else { b"CMXL" };
+        assert!(packets.iter().all(|packet| packet.starts_with(magic)));
+        let wire: usize = packets.iter().map(Bytes::len).sum();
+        assert_eq!(wire * 3 < line.len(), compressed, "{} bytes went to {wire}", line.len());
+        tasks.iter().for_each(tokio::task::JoinHandle::abort);
+        client_mux.shutdown().await;
+    }
+}
+
+/// The whole client path: a bridge that asks for zlib hands the app's socket
+/// the daemon's exact line.
+#[tokio::test]
+#[cfg(unix)]
+async fn the_mux_bridge_inflates_a_compressed_line_to_the_daemons_bytes() {
+    let line = crate::mux_codec::tests::chat_attach_line();
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("mux.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let written = line.clone();
+    let fake = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.write_all(&written).await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    let (client_endpoint, daemon_endpoint) = endpoint_pair();
+    let client_mux = ServiceMultiplexer::new(client_endpoint, EndpointRole::Client);
+    let daemon_mux = ServiceMultiplexer::new(daemon_endpoint, EndpointRole::Daemon);
+    let serve = tokio::spawn(async move {
+        let incoming = daemon_mux.accept().await.unwrap().unwrap();
+        let line_zlib = mux_line_zlib_requested(&incoming.metadata);
+        assert!(line_zlib);
+        let _ = DaemonServices::serve_mux_control_with_budget(
+            Some(path),
+            None,
+            incoming.stream,
+            MuxUploadBudget::new(),
+            line_zlib,
+        )
+        .await;
+    });
+    let opened = crate::bridge::OpenedMuxControl::open(&client_mux).await.unwrap();
+    let (app, bridge_side) = tokio::io::duplex(1 << 20);
+    let (bridge_reader, bridge_writer) = tokio::io::split(bridge_side);
+    let bridge = tokio::spawn(opened.bridge(bridge_reader, bridge_writer));
+    let mut app = BufReader::new(app);
+    let mut received = Vec::new();
+    acpmux_bridge::tests::within(app.read_until(b'\n', &mut received)).await.unwrap();
+    assert_eq!(received, line);
+    for task in [fake, serve] {
+        task.abort();
+    }
+    bridge.abort();
+    client_mux.shutdown().await;
 }

@@ -6,6 +6,7 @@ network, no cargo, no zig)."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -186,14 +187,43 @@ class ToolchainNoticesTest(unittest.TestCase):
         return app
 
     def test_install_copies_every_text_under_the_bundle_dir(self) -> None:
+        # Zig's LICENSE as is; Rust's COPYRIGHT-library.html gzip-compressed,
+        # decompressing to the reviewed bytes.
         app = self.app_with(b"")
         bundled = app / "Contents/Resources/toolchain-licenses"
+        expected = {rel + (".gz" if rel.startswith("rust-") else ""): data for rel, data in self.fx.files.items()}
         self.assertEqual(
             sorted(p.relative_to(bundled).as_posix() for p in bundled.rglob("*") if p.is_file()),
-            sorted(self.fx.files),
+            sorted(expected),
         )
-        for rel, data in self.fx.files.items():
-            self.assertEqual((bundled / rel).read_bytes(), data)
+        for rel, data in expected.items():
+            raw = (bundled / rel).read_bytes()
+            self.assertEqual(gzip.decompress(raw) if rel.endswith(".gz") else raw, data)
+
+    def test_install_is_deterministic(self) -> None:
+        # gzip with no name and mtime 0: the same bytes on every build, so a
+        # signed bundle does not change when nothing else did.
+        first = self.app_with(b"") / "Contents/Resources/toolchain-licenses/rust-1.95.0/COPYRIGHT-library.html.gz"
+        before = first.read_bytes()
+        self.assertEqual(before[4:8], b"\0\0\0\0")
+        self.app_with(b"")
+        self.assertEqual(first.read_bytes(), before)
+
+    def test_rust_std_fails_on_an_uncompressed_or_corrupt_bundled_text(self) -> None:
+        binary = b"/rustc/" + COMMIT_A.encode() + b"/library/a.rs"
+        app = self.app_with(binary)
+        gz = app / "Contents/Resources/toolchain-licenses/rust-1.95.0/COPYRIGHT-library.html.gz"
+        gz.write_bytes(b"not gzip")
+        [problem] = tn.rust_std_problems(self.fx.load(), app, "Contents/Resources/bin/tool")
+        self.assertIn("not a readable gzip", problem)
+        gz.write_bytes(gzip.compress(b"<html>edited</html>\n"))
+        [problem] = tn.rust_std_problems(self.fx.load(), app, "Contents/Resources/bin/tool")
+        self.assertIn("differs from the reviewed text", problem)
+        # The plain text in place of the .gz is not what the bundle ships.
+        gz.unlink()
+        (gz.parent / "COPYRIGHT-library.html").write_bytes(self.fx.files["rust-1.95.0/COPYRIGHT-library.html"])
+        [problem] = tn.rust_std_problems(self.fx.load(), app, "Contents/Resources/bin/tool")
+        self.assertIn("COPYRIGHT-library.html.gz is not bundled", problem)
 
     def test_install_replaces_an_old_tree(self) -> None:
         stale = self.fx.root / "x.app/Contents/Resources/toolchain-licenses/rust-1.80.0/COPYRIGHT-library.html"
@@ -201,6 +231,42 @@ class ToolchainNoticesTest(unittest.TestCase):
         stale.write_text("old\n")
         self.app_with(b"")
         self.assertFalse(stale.exists())
+
+    def test_install_reuses_unchanged_files_and_repairs_corrupt_entries(self) -> None:
+        import os
+        from unittest import mock
+
+        manifest = self.fx.load()
+        resources = self.fx.root / "inc.app/Contents/Resources"
+        dest = tn.install(manifest, resources)
+        gz = dest / "rust-1.95.0/COPYRIGHT-library.html.gz"
+        zig_lic = dest / "zig-0.16.0/LICENSE"
+        old_time = 1_600_000_000
+        os.utime(gz, (old_time, old_time))
+        os.utime(zig_lic, (old_time, old_time))
+        stale_file = dest / "rust-1.95.0/obsolete.txt"
+        stale_file.write_text("stale\n")
+        stale_dir = dest / "rust-1.70.0"
+        stale_dir.mkdir()
+        (stale_dir / "COPYRIGHT-library.html.gz").write_bytes(b"old")
+
+        # Warm rerun skips gzip.compress for unchanged entries, preserves mtimes, and prunes stale paths.
+        with mock.patch.object(tn.gzip, "compress", side_effect=AssertionError("unexpected gzip.compress on warm rerun")):
+            tn.install(manifest, resources)
+        self.assertEqual(int(gz.stat().st_mtime), old_time)
+        self.assertEqual(int(zig_lic.stat().st_mtime), old_time)
+        self.assertFalse(stale_file.exists())
+        self.assertFalse(stale_dir.exists())
+
+        # Corrupt .gz is rewritten cleanly on the next install.
+        gz.write_bytes(b"corrupt")
+        tn.install(manifest, resources)
+        self.assertEqual(gzip.decompress(gz.read_bytes()), self.fx.files["rust-1.95.0/COPYRIGHT-library.html"])
+
+        # Valid gzip header with corrupt deflate stream (raises zlib.error) is also repaired cleanly.
+        gz.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xff\xff\xff")
+        tn.install(manifest, resources)
+        self.assertEqual(gzip.decompress(gz.read_bytes()), self.fx.files["rust-1.95.0/COPYRIGHT-library.html"])
 
     def test_install_refuses_a_text_that_does_not_match(self) -> None:
         (self.fx.texts / "rust-1.95.0/COPYRIGHT-library.html").write_bytes(b"edited\n")
@@ -222,9 +288,9 @@ class ToolchainNoticesTest(unittest.TestCase):
     def test_rust_std_needs_the_bundled_text_of_every_linked_toolchain(self) -> None:
         binary = b"/rustc/" + COMMIT_A.encode() + b"/library/a.rs\0/rustc/" + COMMIT_B.encode() + b"/library/b.rs"
         app = self.app_with(binary)
-        (app / "Contents/Resources/toolchain-licenses/rust-1.88.0/COPYRIGHT-library.html").unlink()
+        (app / "Contents/Resources/toolchain-licenses/rust-1.88.0/COPYRIGHT-library.html.gz").unlink()
         [problem] = tn.rust_std_problems(self.fx.load(), app, "Contents/Resources/bin/tool")
-        self.assertIn("rust-1.88.0/COPYRIGHT-library.html", problem)
+        self.assertIn("rust-1.88.0/COPYRIGHT-library.html.gz", problem)
 
     def test_rust_std_fails_when_the_binary_names_no_rustc_commit(self) -> None:
         app = self.app_with(b"no rust here")

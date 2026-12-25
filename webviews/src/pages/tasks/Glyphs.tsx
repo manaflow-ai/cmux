@@ -1,7 +1,8 @@
 // The Tasks page's small marks: status, priority, attention, assignee and labels. Status and label
 // colors are Ghostty palette indices drawn from the terminal theme (`--tasks-ansi-N`, palette.ts), so
 // Tasks always matches the person's theme; few words, glyphs carry status, priority and people.
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
+import { TASKS_ICONS } from "./tasksIcons";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
 import { shortName, stableId } from "./model";
 import type { Attention, Category, Label, Principal, AgentRef, Priority } from "./types";
@@ -26,7 +27,7 @@ export function StatusMark({ category, color, title }: { category: Category; col
       style={{ color: ansi(color) }}
       title={title}
     >
-      <Icon name={STATUS_ICONS[category]} size={12} />
+      <SubsetIcon catalog={TASKS_ICONS} name={STATUS_ICONS[category]} size={12} />
     </span>
   );
 }
@@ -144,6 +145,7 @@ export function AssigneeBadge({
   if (id) {
     const name = shortName(id);
     return (
+      // tooltip-allow: the badge shows the name's first letter only.
       <span className="tasks-assignee person" style={{ width: size, height: size, fontSize: size * 0.5 }} title={name}>
         {name.slice(0, 1).toUpperCase()}
       </span>

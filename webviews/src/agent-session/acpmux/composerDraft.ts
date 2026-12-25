@@ -17,11 +17,6 @@ function daemonDraft(result: unknown): string | undefined {
   return composerDraft(result);
 }
 
-/** The composer text once a draft arrives: the draft, unless the user already typed something. */
-export function seededText(current: string, draft: string | undefined): string {
-  return draft && !current ? draft : current;
-}
-
 /**
  * The prompt once a saved draft (acpmux's, the tab's kept unsent text, the page's remount cache)
  * meets text the composer already holds, typed before this page ever read the chat's draft (the
@@ -41,6 +36,18 @@ export function mergedDraft(typed: string, saved: string | undefined): string {
   if (typed.startsWith(`${saved}${DRAFT_SEPARATOR}`)) return typed;
   if (saved.endsWith(`${DRAFT_SEPARATOR}${typed}`)) return saved;
   return `${saved}${DRAFT_SEPARATOR}${typed}`;
+}
+
+/**
+ * The prompt once a prompt comes back into it (`ComposerHandle.restore`: a send that failed or was
+ * refused, one taken back from the queue, one a hold gives back): `back` goes first, or after what
+ * the prompt holds when `behind`. The same rule as `mergedDraft`, so a prompt that is already there
+ * is never doubled. Before, a send that failed while the chat loaded came back ahead of the same
+ * text the draft had already put in the prompt, and the draft was saved twice over (Mango,
+ * 2026-11-24: "big disaster in Mango! i had a draft too that i wanted to send :(").
+ */
+export function restoredPrompt(typed: string, back: string, behind = false): string {
+  return behind ? mergedDraft(back, typed) : mergedDraft(typed, back);
 }
 
 /** What goes between a saved draft and text typed after it (`mergedDraft`). */
@@ -212,18 +219,25 @@ export function notifyDraftActionsChanged(): void {
   draftActionsChangedAndFlush();
 }
 
-/** Re-renders a composer when a reconnect installs the native action map. */
+/// Calls `listener` each time the native action map is installed or replaced, with no render: the
+/// composer reads its chat's draft again then (Composer.tsx), and a drop and its reconnect draw
+/// nothing in it. Returns the unsubscribe. The page's event listener stays while any subscriber does
+/// (one subscriber's unsubscribe removed it for all before).
+export function onDraftActionsChanged(listener: () => void): () => void {
+  const page = (globalThis as typeof globalThis & { window?: Window }).window;
+  if (!draftActionSubscribers.size) page?.addEventListener(DRAFT_ACTIONS_CHANGED, draftActionsChangedAndFlush);
+  const subscriber = () => listener();
+  draftActionSubscribers.add(subscriber);
+  return () => {
+    draftActionSubscribers.delete(subscriber);
+    if (!draftActionSubscribers.size) page?.removeEventListener(DRAFT_ACTIONS_CHANGED, draftActionsChangedAndFlush);
+  };
+}
+
+/** Re-renders a component when a reconnect installs the native action map. */
 export function useDraftActionsVersion(): number {
   return useSyncExternalStore(
-    (subscriber) => {
-      draftActionSubscribers.add(subscriber);
-      const page = (globalThis as typeof globalThis & { window?: Window }).window;
-      page?.addEventListener(DRAFT_ACTIONS_CHANGED, draftActionsChangedAndFlush);
-      return () => {
-        draftActionSubscribers.delete(subscriber);
-        page?.removeEventListener(DRAFT_ACTIONS_CHANGED, draftActionsChangedAndFlush);
-      };
-    },
+    onDraftActionsChanged,
     () => draftActionsVersion,
     () => 0,
   );
@@ -370,13 +384,61 @@ export async function readDurableDraft(sessionId: string | undefined): Promise<s
 // `generation` counts the edits and sends, so a write knows whether one came after it was queued.
 // How many of the page's writes acpmux answered, by session (`readDurableDraftState`); one entry per
 // chat the page wrote a draft for.
+/** Most settled per-session draft metadata entries kept in LRU order; sessions with pending,
+ *  queued, or in-flight writes are never evicted. */
+export const MAX_CHAT_DRAFTS = 256;
+
 const draftSettles = new Map<string, number>();
 const chatDrafts = new Map<string, { read: boolean; edited: boolean; sent: boolean; generation: number }>();
 
+function hasLiveDraftState(sessionId: string): boolean {
+  return hasPendingDraftWrite(sessionId) || lastQueuedDraft.has(sessionId) || sentDraftWrites.has(sessionId);
+}
+
+function canEvictChatDraft(sessionId: string, entry: { read: boolean; edited: boolean; sent: boolean }): boolean {
+  if (hasLiveDraftState(sessionId) || entry.edited || entry.sent) return false;
+  // An unread chat with a localStorage remount copy may hold unsaved text typed before the first read.
+  if (!entry.read && readPersistedDraft(sessionId)) return false;
+  return true;
+}
+
+function pruneChatDrafts(keepSessionId?: string): void {
+  if (chatDrafts.size > MAX_CHAT_DRAFTS) {
+    for (const [candidate, entry] of chatDrafts) {
+      if (chatDrafts.size <= MAX_CHAT_DRAFTS) break;
+      if (candidate === keepSessionId || !canEvictChatDraft(candidate, entry)) continue;
+      // Discard the stale remount copy when evicting a settled read history so returning after
+      // another pane edited the draft cannot treat that old copy as first-read typed text.
+      if (entry.read) cachePersistedDraft(candidate, "");
+      chatDrafts.delete(candidate);
+      draftSettles.delete(candidate);
+    }
+  }
+  if (draftSettles.size > MAX_CHAT_DRAFTS) {
+    for (const candidate of draftSettles.keys()) {
+      if (draftSettles.size <= MAX_CHAT_DRAFTS) break;
+      if (candidate === keepSessionId || hasLiveDraftState(candidate) || chatDrafts.has(candidate)) continue;
+      draftSettles.delete(candidate);
+    }
+  }
+}
+
 function chatDraft(sessionId: string) {
   let entry = chatDrafts.get(sessionId);
-  if (!entry) chatDrafts.set(sessionId, (entry = { read: false, edited: false, sent: false, generation: 0 }));
+  if (entry) {
+    chatDrafts.delete(sessionId);
+    chatDrafts.set(sessionId, entry);
+    return entry;
+  }
+  entry = { read: false, edited: false, sent: false, generation: 0 };
+  chatDrafts.set(sessionId, entry);
+  pruneChatDrafts(sessionId);
   return entry;
+}
+
+/** Current occupancy of the per-session draft metadata maps, for tests. */
+export function composerDraftStats(): { chatDrafts: number; draftSettles: number } {
+  return { chatDrafts: chatDrafts.size, draftSettles: draftSettles.size };
 }
 
 /** acpmux answered `write`: when nothing of the page's is still on its way for that chat and no
@@ -386,7 +448,10 @@ function chatDraft(sessionId: string) {
  * read (another pane changed the draft meanwhile) kept this page's older text over the newer draft
  * and wrote it back. */
 function settleDraftWrite(write: DraftWrite): void {
-  draftSettles.set(write.sessionId, (draftSettles.get(write.sessionId) ?? 0) + 1);
+  const nextCount = (draftSettles.get(write.sessionId) ?? 0) + 1;
+  draftSettles.delete(write.sessionId);
+  draftSettles.set(write.sessionId, nextCount);
+  pruneChatDrafts(write.sessionId);
   const entry = chatDrafts.get(write.sessionId);
   if (!entry || !entry.read || entry.generation !== write.generation) return;
   if (hasPendingDraftWrite(write.sessionId)) return;

@@ -70,8 +70,17 @@
       "target": "Cloudflare Worker iroh-v2 (relay); no auto-deploy, listed, not guarded",
       "guarded": false,
       "paths": [
-        "workers/iroh-v2/**",
-        "Packages/Shared/CmuxIrxTransport/**"
+        "workers/iroh-v2/**"
+      ]
+    },
+    {
+      "id": "cloudflare-relay",
+      "branch": "main",
+      "trigger": ".github/workflows/cloudflare-relay.yml: a push to main only dry-runs",
+      "target": "Cloudflare Durable Object relay (cmux-tui/relays/cloudflare-do); no auto-deploy, listed, not guarded",
+      "guarded": false,
+      "paths": [
+        "cmux-tui/relays/cloudflare-do/**"
       ]
     },
     {

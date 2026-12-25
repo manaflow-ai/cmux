@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextCompat
 
 /// The Cloud machine record's rules and the small Cloud API models' readers, asked of Rust
 /// (cmux-tui/crates/cmux-cloud-machine, with their tests) over the app FFI's JSON channel (ops
@@ -10,18 +11,15 @@ public nonisolated struct CloudMachineRules: Sendable {
 
     /// One call: `request` encoded, the reply decoded as `Reply`; nil when the FFI does not answer.
     public func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
-        let encoder = JSONEncoder(), decoder = JSONDecoder()
-        encoder.dateEncodingStrategy = .millisecondsSince1970
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        guard let data = try? encoder.encode(request),
+        guard let data = try? JSONCoders.encodeMillisecondsSince1970(request),
               let reply = CloudStartCore().callData(operation, data, startingCapacity: 4096) else { return nil }
-        return try? decoder.decode(Reply.self, from: reply)
+        return try? JSONCoders.decodeMillisecondsSince1970(Reply.self, from: reply)
     }
 
     /// A server answer of `kind` (cmux-cloud-machine `models::KINDS`) read into `T`; throws
     /// ``CloudAPIError/decoding(_:)`` naming `context` when the answer is not one.
     public func read<T: Decodable>(_ kind: String, _ answer: Data, as: T.Type, context: String) throws -> T {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: answer) else {
+        guard let value = try? JSONCoders.decode(JSONValue.self, from: answer) else {
             throw CloudAPIError.decoding("\(context): not JSON")
         }
         return try read(kind, value, as: T.self, context: context)
@@ -33,6 +31,11 @@ public nonisolated struct CloudMachineRules: Sendable {
             throw CloudAPIError.decoding("\(context): the app FFI did not answer")
         }
         guard let read = reply.value else { throw CloudAPIError.decoding("\(context): \(reply.error ?? "unreadable")") }
+        // The pinned app FFI can omit the environment the Cloud API supplied.
+        if var machine = read as? CloudMachine, machine.environmentId == nil {
+            machine.environmentId = value["environment_id"]?.stringValue?.nonEmpty ?? value["environmentId"]?.stringValue?.nonEmpty
+            if let restored = machine as? T { return restored }
+        }
         return read
     }
 
@@ -69,7 +72,7 @@ public nonisolated struct CloudMachineRules: Sendable {
 }
 
 /// A Cloud API answer cmux-cloud-machine reads (`models::KINDS`): its fields are the crate's, not
-/// the server's, so ``CloudAPIClient`` reads one only through ``CloudMachineRules/answer(_:as:context:)``.
+/// the server's, so ``CloudDaemon`` reads one only through ``CloudMachineRules/answer(_:as:context:)``.
 public protocol CloudServerModel: Decodable {
     static var cloudModelKind: String { get }
 }
@@ -81,7 +84,7 @@ extension CloudMachineRules {
         if let model = T.self as? any CloudServerModel.Type {
             return try read(model.cloudModelKind, data, as: T.self, context: context)
         }
-        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw CloudAPIError.decoding("\(context): \(error)") }
+        do { return try JSONCoders.decode(T.self, from: data) } catch { throw CloudAPIError.decoding("\(context): \(error)") }
     }
 }
 
@@ -96,7 +99,7 @@ private struct ModelReadReply<T: Decodable>: Decodable {
     var error: String?
 }
 
-// The answers ``CloudAPIClient`` reads through the crate, each with its `models::KINDS` kind.
+// The answers ``CloudDaemon`` reads through the crate, each with its `models::KINDS` kind.
 extension CloudMachine: CloudServerModel { public static var cloudModelKind: String { "machine_classic" } }
 extension CloudSCPEndpoint: CloudServerModel { public static var cloudModelKind: String { "scp_endpoint" } }
 extension CloudExecResult: CloudServerModel { public static var cloudModelKind: String { "exec_result" } }

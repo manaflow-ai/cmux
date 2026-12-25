@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A Stop that comes while a prompt's model-sized copies are made (`model_copies.rs`,
 //! `turns::agent_blocks`) is never overtaken: the prompt is not written to the agent, at a
 //! turn's start, for a steer into a running turn, or on the fallback after a failover.
@@ -11,7 +12,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// (`FAKE_FALLBACK=1`) when `fails_over`.
 async fn chat(env: &[&str], fails_over: bool) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut argv = vec!["/usr/bin/env"];
     argv.extend(env);
     argv.extend(["python3", fake]);
@@ -366,6 +367,7 @@ async fn compaction_queue_interrupt_preserves_only_its_replacement_prompt() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_delayed_remote_floor_cancel_cannot_cancel_the_next_turn() {
     let (hub, s) = chat(&["FAKE_RESET_CANCEL_ON_PROMPT=1"], false).await;
+    let mut events = hub.subscribe();
     let running = {
         let (hub, s) = (hub.clone(), s.clone());
         tokio::spawn(async move {
@@ -373,9 +375,15 @@ async fn a_delayed_remote_floor_cancel_cannot_cancel_the_next_turn() {
                 .await
         })
     };
+    // The agent's own "running", not the chat's Running status: this agent forgets a cancel
+    // that comes before it starts the prompt (FAKE_RESET_CANCEL_ON_PROMPT), and the chat is
+    // Running once the prompt is written, which on a loaded runner can be well before that.
     let started = async {
-        while s.meta().status != SessionStatus::Running {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "running" {
+                break;
+            }
         }
     };
     tokio::time::timeout(WAIT, started).await.expect("the first turn runs");
@@ -535,4 +543,39 @@ async fn workflow_runs_compaction_pause_preserves_queued_person_prompts() {
     );
     assert_eq!(next["stopReason"], "end_turn");
     assert_eq!(written(&hub, &s, "slow"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_during_copies_lets_the_next_prompt_write() {
+    use crate::config::{Config, StoreMode};
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let cfg = json!({"harnesses":{"fake":{"argv":["python3",fake]}},"defaultHarness":"fake","permissionPolicy":"approve-all"});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::open(&cfg.store, dir.path()).unwrap();
+    let hub = Hub::new(cfg, store);
+    let s = hub
+        .new_session(NewRequest { cwd: Some(dir.path().to_owned()), ..Default::default() })
+        .await
+        .unwrap();
+    let text = |value: &str| vec![json!({"type":"text","text":value})];
+    hub.prompt(&s, text("warm"), "test", false).await.unwrap();
+    let (arrived, release) = arm(&hub);
+    let run = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move { hub.prompt(&s, text("held"), "test", false).await })
+    };
+    tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
+    let turn = s.turn().unwrap();
+    hub.conditional_cancel(&s, &json!({"_meta":{"acpmux":{"ifRunningPromptId":turn.prompt_id}}}))
+        .await
+        .unwrap();
+    release.send(()).unwrap();
+    stopped(tokio::time::timeout(WAIT, run).await.unwrap().unwrap());
+    assert_eq!(written(&hub, &s, "held"), 0);
+    let response = hub.prompt(&s, text("fswrite: following.txt"), "test", false).await.unwrap();
+    assert_eq!(response["stopReason"], "end_turn", "{response}");
+    assert_eq!(std::fs::read_to_string(dir.path().join("following.txt")).unwrap(), "ok\n");
+    hub.shutdown_all().await;
 }

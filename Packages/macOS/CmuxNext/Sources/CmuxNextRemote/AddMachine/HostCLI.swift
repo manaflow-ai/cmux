@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxNextProcessEnvironment
 import CmuxNextCompat
 public import Foundation
 
@@ -30,10 +30,23 @@ public struct HostCLI: Sendable {
         self.environment = environment
     }
 
+    /// This CLI asking the platform `launch` names: its `CMUX_PLATFORM_ORIGIN` (the app resolves its Cloud selection
+    /// into its launch environment at launch, which its daemon gets) over this CLI's own. A `machine list|add|doctor`
+    /// or `device` run then reaches the platform the app signed in to, not the CLI's production default, where a
+    /// staging or development token lists no joined machine. Unchanged when `launch` names none.
+    public func onPlatform(of launch: [String: String]) -> HostCLI {
+        guard let origin = launch[Self.platformOriginKey] else { return self }
+        let environment = environment
+        return HostCLI(binary: binary) { await environment().merging([Self.platformOriginKey: origin]) { _, chosen in chosen } }
+    }
+
+    /// The variable cmux-tui reads the platform origin from (`cmux_cloud_client::backend::platform_origin_from`).
+    public static let platformOriginKey = "CMUX_PLATFORM_ORIGIN"
+
     /// `host candidates --json [--probe]`: the Tailscale peers' JSON, nil when there is no Tailscale,
     /// or the run failed or timed out. Without `probe` it is one local tailscale call; `--probe` also
     /// tries ssh to the user's own machines (at most 32, eight at a time, 5 s each).
-    public func candidates(probe: Bool) async -> Data? {
+    @concurrent public func candidates(probe: Bool) async -> Data? {
         let argv = [binary.path, "acp", "host", "candidates", "--json"] + (probe ? ["--probe"] : [])
         guard let result = try? await SSHProcessRunner.run(argv, environment: await Self.grouped(environment()),
                                                            deadline: .seconds(probe ? 30 : 15), label: "host candidates",
@@ -44,7 +57,7 @@ public struct HostCLI: Sendable {
 
     /// The stdout of one short `cmux-tui <arguments>` run that prints JSON (`device list --json`,
     /// `device remove ID --yes --json`); nil when it failed or passed `deadline`.
-    public func json(_ arguments: [String], deadline: Duration = .seconds(20), label: String) async -> Data? {
+    @concurrent public func json(_ arguments: [String], deadline: Duration = .seconds(20), label: String) async -> Data? {
         guard let result = try? await SSHProcessRunner.run([binary.path] + arguments, environment: await Self.grouped(environment()),
                                                            deadline: deadline, label: label, stop: Self.stop),
               result.status == 0 else { return nil }
@@ -54,7 +67,7 @@ public struct HostCLI: Sendable {
     /// One short `cmux-tui <arguments>` run that reads `secret` as one line on its stdin (a cmux
     /// access token for `--cloud-token-stdin`), so no argv, environment or log carries it. Its status
     /// and output, or nil when it did not start or passed `deadline`.
-    public func run(_ arguments: [String], secret: String, deadline: Duration = .seconds(20), label: String) async -> SSHProcessResult? {
+    @concurrent public func run(_ arguments: [String], secret: String, deadline: Duration = .seconds(20), label: String) async -> SSHProcessResult? {
         let line = Data((secret + "\n").utf8)
         return try? await SSHProcessRunner.run([binary.path] + arguments, input: .writer { fd in
             line.withUnsafeBytes { bytes in
@@ -162,6 +175,7 @@ public struct HostCLI: Sendable {
         // The stream may end (Cancel) at any point up to here; the gate decides under one lock
         // whether this start still runs, and a cancel that lands after it stops the process.
         do {
+            OpenDescriptors.noteBudgetSoon(launching: process)
             try gate.start { try process.run() }
         } catch is CancellationError {
             // No process, so no exit to close the pipes at.

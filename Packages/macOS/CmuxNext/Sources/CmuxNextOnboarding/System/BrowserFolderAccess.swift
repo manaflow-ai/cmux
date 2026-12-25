@@ -33,21 +33,35 @@ public final class BrowserFolderAccess {
 
     public func folder(_ browser: ImportBrowser) -> URL? { grants.folder(browser) }
 
-    /// The open panel at `browser`'s data folder, prompt Allow Access; only
-    /// that folder is accepted and kept (`BrowserFolderGrants`).
-    public func request(_ browser: ImportBrowser) async -> Bool {
-        let grants = grants
-        let panel = NSOpenPanel()
+    /// Configures `panel` for `browser`'s data folder without setting `NSWindow.identifier`.
+    /// Setting `panel.identifier` makes AppKit persist `<identifier> - NSOSPLastRootDirectory` in
+    /// UserDefaults and restore the previous browser's folder (e.g. Google Chrome) over
+    /// `directoryURL` on every subsequent browser request.
+    static func configurePanel(_ panel: NSOpenPanel, for browser: ImportBrowser, folder: URL) {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
-        panel.directoryURL = grants.folder(browser)
+        panel.identifier = nil
+        // macOS can keep the window's own "open-panel" identifier even after
+        // setAccessibilityIdentifier. Keep the same stable target on its content.
+        let identifier = "cmux.browserImport.folderAccess"
+        panel.setAccessibilityIdentifier(identifier)
+        panel.contentView?.setAccessibilityIdentifier(identifier)
+        panel.directoryURL = URL(fileURLWithPath: folder.path, isDirectory: true)
         panel.prompt = OnboardingStrings.accessPanelPrompt
         panel.message = OnboardingStrings.accessPanelMessage(browser.displayName)
-        panel.identifier = NSUserInterfaceItemIdentifier("cmux.browserImport.folderAccess")
+    }
+
+    /// The open panel at `browser`'s data folder, prompt Allow Access; only
+    /// that folder is accepted and kept (`BrowserFolderGrants`).
+    public func request(_ browser: ImportBrowser) async -> Bool {
+        let grants = grants
+        UserDefaults.standard.removeObject(forKey: "cmux.browserImport.folderAccess - NSOSPLastRootDirectory")
+        let panel = NSOpenPanel()
+        Self.configurePanel(panel, for: browser, folder: grants.folder(browser))
         let response: NSApplication.ModalResponse
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow, window.styleMask.contains(.titled) {
             response = await panel.beginSheetModal(for: window)
         } else {
             response = await panel.begin()
@@ -59,11 +73,11 @@ public final class BrowserFolderAccess {
     /// Keep in Sync over `store`, reading through the same folder grants as an import. Imported cookies
     /// are kept in sync into `cookies` (``ImportCookieSync``, its state beside the store's); `stopped`
     /// says once that a browser's cookies stopped syncing.
-    public func historySync(store: ImportedDataStore, cookies: any CookieDestination, stopped: @escaping ImportCookieSync.Stopped,
-                            deliver: @escaping ImportHistorySync.Deliver) -> ImportHistorySync {
+    public func historySync(store: ImportedDataStore, reader: BrowserDataReader, cookies: any CookieDestination,
+                            stopped: @escaping ImportCookieSync.Stopped, deliver: @escaping ImportHistorySync.Deliver) -> ImportHistorySync {
         let cookieSync = ImportCookieSync(store: store, grants: grants, destination: cookies, keys: SafeStorageKeys().live(),
                                           stateDirectory: store.directory.appending(path: "cookie-sync", directoryHint: .isDirectory), stopped: stopped)
-        return ImportHistorySync(store: store, grants: grants, cookies: cookieSync, deliver: deliver)
+        return ImportHistorySync(store: store, grants: grants, reader: reader, cookies: cookieSync, deliver: deliver)
     }
 
     /// Puts the granted folders of the plan's browsers in scope; call the

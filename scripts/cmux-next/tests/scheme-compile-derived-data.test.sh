@@ -67,6 +67,15 @@ first=$(sed -n 1p "$TMP/paths"); second=$(sed -n 2p "$TMP/paths")
 [[ ! -e "$TMP/existed" ]] || fail "a run started on a DerivedData that held earlier build state"
 [[ ! -e "$first" && ! -e "$second" ]] || fail "a run left its DerivedData behind"
 
+# 1b. In a fleet step (CI_JOB_DIR set) the fresh DerivedData goes in the step's job directory on the work
+#     volume, not in its TMPDIR, a small disk image per step (lib/build-scratch.sh; four Release compile steps
+#     ran out of space there on 2026-12-02), and is still removed.
+reset; mkdir -p "$TMP/work/jobs/j1"
+run CMUX_CI_WORK_ROOT="$TMP/work" CI_JOB_DIR="$TMP/work/jobs/j1" || fail "fleet run exited $?"
+fleet=$(sed -n 1p "$TMP/paths")
+[[ "$fleet" == "$TMP/work/jobs/j1/cmux-scheme-compile."* ]] || fail "fleet DerivedData $fleet is not in the job directory"
+[[ ! -e "$fleet" ]] || fail "a fleet run left its DerivedData behind"
+
 # 2. A failed fresh build keeps its status, removes its DerivedData and does
 #    not retry: a fresh directory has no stale modules to clear.
 reset
@@ -134,7 +143,31 @@ SC_ARG="$cas_dd" run CMUX_NEXT_COMPILATION_CACHE=1 CMUX_NEXT_SWIFT_COMPILATION_M
   || fail "kept build products survived into a cache build"
 [[ -e "$cas_dd/CompilationCache.noindex/v1.1/data" && -e "$cas_dd/SourcePackages/checkouts/pkg" ]] \
   || fail "the cache or the package checkouts were removed"
-grep -q 'COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472' "$TMP/args" || fail "no cache settings: $(cat "$TMP/args")"
+grep -Eq 'COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=(3221225472|10737418240)' "$TMP/args" || fail "no cache settings: $(cat "$TMP/args")"
+for want in SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES \
+  SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+  COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
+  "SWIFT_OTHER_PREFIX_MAPPINGS=" "CLANG_OTHER_PREFIX_MAPPINGS="; do
+  grep -Fq -- "$want" "$TMP/args" || fail "scheme cache missing $want: $(cat "$TMP/args")"
+done
+# Disk-aware CAS limit sizing: >= 60 GiB free uses 10 GiB (20 GiB bound); < 60 GiB uses 3 GiB (6 GiB bound).
+mkdir -p "$TMP/df-low" "$TMP/df-high"
+cat > "$TMP/df-low/df" <<'EOF'
+#!/bin/sh
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk 100000000 90000000 10485760 90% /"
+EOF
+cat > "$TMP/df-high/df" <<'EOF'
+#!/bin/sh
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk 200000000 100000000 104857600 50% /"
+EOF
+chmod +x "$TMP/df-low/df" "$TMP/df-high/df"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' PATH="$TMP/df-low:$PATH" cmux_next_cas_limit_bytes "$cas_dd")" == "3221225472" ]] || fail "low-disk CAS limit was not 3 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' CMUX_NEXT_CAS_MAX_KIB='' PATH="$TMP/df-low:$PATH" cmux_next_cas_max_kib "$cas_dd")" == "$((6 * 1024 * 1024))" ]] || fail "low-disk CAS max KiB was not 6 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' PATH="$TMP/df-high:$PATH" cmux_next_cas_limit_bytes "$cas_dd")" == "10737418240" ]] || fail "high-disk CAS limit was not 10 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' CMUX_NEXT_CAS_MAX_KIB='' PATH="$TMP/df-high:$PATH" cmux_next_cas_max_kib "$cas_dd")" == "$((20 * 1024 * 1024))" ]] || fail "high-disk CAS max KiB was not 20 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES=4294967296 cmux_next_cas_limit_bytes "$cas_dd")" == "4294967296" ]] || fail "explicit CMUX_NEXT_CAS_LIMIT_BYTES override ignored"
 grep -q 'SWIFT_COMPILATION_MODE=singlefile' "$TMP/args" || fail "no SWIFT_COMPILATION_MODE"
 reset
 SC_ARG="$cas_dd" run CMUX_NEXT_COMPILATION_CACHE=1 STUB_CAS_FAIL_ONCE=1 || fail "a cache failure failed the build"
@@ -181,6 +214,16 @@ printf '%s\n' "<unknown>:0: error: fatal error encountered during compilation; p
   "7  swift-frontend           0x000000010b7091a0 llvm::report_fatal_error(llvm::Twine const&, bool) + 292" \
   "9  swift-frontend           0x0000000108cd11d0 swift::TypeChecker::typeCheckDecl(swift::Decl*) + 60" > "$TMP/caslog"
 cmux_next_runtime_cas_failed "$TMP/caslog" && fail "a compiler crash outside the CAS triggered the retry"
+# A build service crash early in a long log, under this file's pipefail: nightly-next runs 46051203184 and
+# 46060011808 had ~110k lines after it, and the old `awk | grep -q` read that as no crash.
+{ echo "error: unexpected service error: The Xcode build system has crashed. Build again to continue."
+  seq 1 200000 | sed 's/^/note: filler /'; echo "xcodebuild exit status: 65"; } > "$TMP/caslog"
+cmux_next_build_service_crashed "$TMP/caslog" || fail "a build service crash before a long log tail was not recognized"
+{ seq 1 200000 | sed 's/^/note: filler /'; echo "xcodebuild exit status: 65"
+  echo "error: unexpected service error: The Xcode build system has crashed. Build again to continue."; } > "$TMP/caslog"
+cmux_next_build_service_crashed "$TMP/caslog" && fail "a crash line after xcodebuild's exit status counted"
+printf '%s\n' "/x/a.swift:1:2: error: cannot find 'x' in scope" "xcodebuild exit status: 65" > "$TMP/caslog"
+cmux_next_build_service_crashed "$TMP/caslog" && fail "a compile error counted as a build service crash"
 reset
 status=0; SC_ARG="$cas_dd" run CMUX_NEXT_COMPILATION_CACHE=1 STUB_XCODEBUILD_STATUS=65 || status=$?
 [[ $status -eq 65 && $(wc -l < "$TMP/args") -eq 1 ]] || fail "a code failure exited $status after $(wc -l < "$TMP/args") builds (want 65 after 1)"
@@ -200,3 +243,14 @@ status=0; run CMUX_NEXT_SWIFT_COMPILATION_MODE=fast || status=$?
 [[ $status -eq 2 ]] || fail "an unknown compilation mode exited $status (want 2)"
 
 printf 'scheme compile DerivedData tests: ok\n'
+
+# 7. A runner's CMUX_DERIVED_DATA_SLOT (glaeda disk registry) is the DerivedData
+#    when no path argument is given: used as is and kept. An explicit path wins.
+reset
+mkdir -p "$TMP/slot"
+run CMUX_DERIVED_DATA_SLOT="$TMP/slot" || fail "slot run exited $?"
+[[ $(sort -u "$TMP/paths") == "$TMP/slot" ]] || fail "the slot was not the DerivedData: $(cat "$TMP/paths")"
+[[ -d "$TMP/slot" ]] || fail "the slot was removed"
+reset
+SC_ARG="$TMP/kept-dd" run CMUX_DERIVED_DATA_SLOT="$TMP/slot" || fail "slot with an argument exited $?"
+[[ $(sort -u "$TMP/paths") == "$TMP/kept-dd" ]] || fail "an explicit path did not win over the slot"

@@ -126,7 +126,7 @@ public final class ProgramStatusSeenStore {
     public func persist(to defaults: UserDefaults) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.defaultsKey),
-           let keys = try? JSONDecoder().decode([ProgramStatusSeen.Key].self, from: data) {
+           let keys = try? JSONCoders.decode([ProgramStatusSeen.Key].self, from: data) {
             seen = ProgramStatusSeen(keys: keys)
             loads &+= 1
         }
@@ -175,7 +175,7 @@ public final class ProgramStatusSeenStore {
     }
 
     private func save() {
-        guard let defaults, let data = try? JSONEncoder().encode(seen.keys) else { return }
+        guard let defaults, let data = try? JSONCoders.encode(seen.keys) else { return }
         defaults.set(data, forKey: Self.defaultsKey)
     }
 }
@@ -186,8 +186,10 @@ public struct ViewedProgramStatus: Equatable, Sendable {
     public var tab: String
     public var records: [ProgramStatusRecord]
     public var unread: Bool
-    public init(tab: String, records: [ProgramStatusRecord], unread: Bool = false) {
-        (self.tab, self.records, self.unread) = (tab, records, unread)
+    /// The agent's needs-you request on the tab (tab-attention-v1), if any: a new one is a new look.
+    public var attention: String?
+    public init(tab: String, records: [ProgramStatusRecord], unread: Bool = false, attention: String? = nil) {
+        (self.tab, self.records, self.unread, self.attention) = (tab, records, unread, attention)
     }
 }
 

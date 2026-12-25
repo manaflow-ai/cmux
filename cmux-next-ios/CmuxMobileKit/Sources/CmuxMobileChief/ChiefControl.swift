@@ -15,17 +15,34 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         /// True when `model` is what the default resolves to; nil from an
         /// older Mac, which does not say.
         public var modelIsDefault: Bool?
+        /// The owner's memory-only route. The conversation, reactions
+        /// and attachments each keep their own routing.
+        public var compactorHarness: String?
+        public var compactorModel: String?
+        /// Effective attachment and default reaction provider, when reported.
+        public var auxiliaryHarness: String?
+        /// The reaction classifier's harness when the owner set one (engine.json
+        /// or cmux.json); nil: the compactor's.
+        public var classifierHarness: String?
 
-        public init(harness: String? = nil, model: String? = nil, effort: String? = nil, modelIsDefault: Bool? = nil) {
+        public init(harness: String? = nil, model: String? = nil, effort: String? = nil, modelIsDefault: Bool? = nil,
+                    compactorHarness: String? = nil, compactorModel: String? = nil, classifierHarness: String? = nil) {
             self.harness = harness
             self.model = model
             self.effort = effort
             self.modelIsDefault = modelIsDefault
+            self.compactorHarness = compactorHarness
+            self.compactorModel = compactorModel
+            self.classifierHarness = classifierHarness
         }
 
         enum CodingKeys: String, CodingKey {
             case harness, model, effort
             case modelIsDefault = "model_is_default"
+            case compactorHarness = "compactor_harness"
+            case compactorModel = "compactor_model"
+            case auxiliaryHarness = "auxiliary_harness"
+            case classifierHarness = "classifier_harness"
         }
     }
 
@@ -62,7 +79,52 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         }
     }
 
+    /// The key uses both IDs. Two profiles may offer identically named models.
+    struct SummarySelection: Hashable, Sendable {
+        var harness: String?
+        var model: String?
+        static let automatic = SummarySelection()
+        var fields: [String: String] {
+            ["compactor_harness": harness ?? "default", "compactor_model": model ?? "default", "compactor_speed": "default"]
+        }
+    }
+
+    struct Compactor: Codable, Sendable, Equatable {
+        var harness: String
+        var model: String?
+        var name: String
+        var particle: Bool?
+        var catalogPending: Bool?
+        var selection: SummarySelection { .init(harness: harness, model: model) }
+    }
+
+    var summarySelection: SummarySelection {
+        .init(harness: choice.compactorHarness, model: choice.compactorModel)
+    }
+
+    /// A first model list can arrive after a successful pick. The phone
+    /// only updates the menu, leaving the accepted settings alone.
+    @MainActor
+    func refreshedSummaryOptions(clock: any Clock<Duration>, read: () async throws -> ChiefEngineReport) async -> [Compactor]? {
+        let selection = summarySelection
+        guard selection.harness != nil, selection.model == nil,
+              offered.compactors.contains(where: { $0.selection == selection && $0.catalogPending == true }) else { return nil }
+        // The final read covers acpmux’s first probe retry after 10 seconds.
+        for seconds in [1, 2, 4, 8] {
+            do { try await clock.sleep(for: .seconds(seconds)) } catch { return nil }
+            guard !Task.isCancelled else { return nil }
+            guard let fresh = try? await read() else { continue }
+            guard !Task.isCancelled, fresh.summarySelection == selection else { return nil }
+            if fresh.offered.compactors.contains(where: { $0.selection == selection && $0.catalogPending != true }) {
+                return fresh.offered.compactors
+            }
+        }
+        return nil
+    }
+
     public struct Offered: Codable, Sendable, Equatable {
+        var compactors: [Compactor] = []
+        var canResetCompactor = false
         public var models: [Model] = []
         public var efforts: [String] = []
         /// What the default resolves to (#20531), {id, name}; nil when the
@@ -81,13 +143,17 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         }
 
         enum CodingKeys: String, CodingKey {
-            case models, efforts, skills
+            case models, efforts, skills, compactors, canResetCompactor
             case defaultModel = "default_model"
         }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             models = try c.decodeIfPresent([Model].self, forKey: .models) ?? []
+            // This client does not ship the Particle release gate.
+            let rows = (try? c.decode([Compactor].self, forKey: .compactors)) ?? []
+            canResetCompactor = try c.decodeIfPresent(Bool.self, forKey: .canResetCompactor) ?? false
+            compactors = rows.filter { $0.particle != true }
             efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
             defaultModel = try? c.decodeIfPresent(Model.self, forKey: .defaultModel)
             // One malformed row drops the list, never the engine report.
@@ -174,6 +240,23 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         return nil
     }
 
+    /// The model the default runs, when the Mac resolves it and offers it to pick: the Model picker
+    /// selects that row while no model is chosen, in place of a "Default" item (Lucas 2026-12-08).
+    /// nil from an older Mac, which keeps the "Default" item.
+    public var standingModelID: String? {
+        let resolved = offered.defaultModel?.id ?? defaultEntry?.resolvesTo.flatMap { $0.isEmpty ? nil : $0 }
+            ?? (engine.modelIsDefault == true ? engine.model : nil)
+        guard let resolved, resolved != "default", pickableModels.contains(where: { $0.id == resolved }) else { return nil }
+        return resolved
+    }
+
+    /// The effort that runs while none is chosen, when the Mac offers it: the Effort picker selects it
+    /// in place of a "Default" item.
+    public var standingEffort: String? {
+        guard let effort = engine.effort, offered.efforts.contains(effort) else { return nil }
+        return effort
+    }
+
     /// The models to pick, without acpmux's "default" entry.
     public var pickableModels: [Model] { offered.models.filter { $0.id != "default" } }
 
@@ -198,9 +281,11 @@ public struct ChiefControlError: Error, Sendable, Equatable, CustomStringConvert
     public var reason: String?
     public var message: String
 
+    /// The Mac's own words for anything but the states the phone names itself; an
+    /// `origin.forbidden` is the Mac's refusal, never a phone rule (T45, Aziz: "Everything
+    /// should be allowed by default.").
     public var description: String {
         switch (code, reason) {
-        case ("origin.forbidden", _): return String(localized: "This Mac does not let a phone change Chief.")
         case (_, "not_configured"?): return String(localized: "Chief isn't running on this Mac. Open Home in cmux on the Mac to start it.")
         case (_, "unavailable"?): return String(localized: "Chief isn't answering on this Mac.")
         default: return message.isEmpty ? code : message
@@ -242,6 +327,12 @@ public struct ChiefControl: Sendable {
         if let avatar { params["avatar"] = avatar }
         return try await request("chief.engine.set", params: params, mutation: true,
                                  key: "cmux-next-ios-chief-engine-" + UUID().uuidString.lowercased())
+    }
+
+    /// A single idempotent write clears an incompatible speed tier too.
+    func setCompactor(_ selection: ChiefEngineReport.SummarySelection) async throws -> ChiefEngineReport {
+        try await request("chief.engine.set", params: selection.fields, mutation: true,
+                          key: "cmux-next-ios-chief-engine-" + UUID().uuidString.lowercased())
     }
 
     /// True when a running turn was stopped.

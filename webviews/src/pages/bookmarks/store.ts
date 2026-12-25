@@ -39,6 +39,7 @@ import {
   type SearchResult,
   type StateResult,
 } from "./types";
+import type { LinkClick } from "../shared/linkClick";
 
 export type Connection = "connecting" | "connected" | "disconnected";
 
@@ -102,6 +103,20 @@ export interface BookmarksStoreOptions {
 }
 
 const EMPTY_TREE = buildTree([]);
+
+/** The listing with each node whose fields all match the tree's kept as the tree's object: a list
+ * row takes its node as a prop, so a re-read after one change elsewhere re-renders that row only. */
+function keepUnchanged(listing: readonly Bookmark[], previous: ReadonlyMap<string, Bookmark>): Bookmark[] {
+  return listing.map((node) => {
+    const kept = previous.get(node.id);
+    return kept && sameFields(kept, node) ? kept : node;
+  });
+}
+
+function sameFields(a: Bookmark, b: Bookmark): boolean {
+  const keys = Object.keys(a) as (keyof Bookmark)[];
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
 
 export class BookmarksStore {
   private snapshot: BookmarksSnapshot;
@@ -300,8 +315,8 @@ export class BookmarksStore {
   }
 
   private take(listing: ListResult): void {
-    const tree = buildTree(listing.bookmarks);
-    const { folder, selection, focus } = this.snapshot;
+    const tree = buildTree(keepUnchanged(listing.bookmarks, this.snapshot.tree.nodes));
+    const { folder, selection, focus, anchor } = this.snapshot;
     // A shown folder that went away (deleted elsewhere) falls back to the bar.
     const shown = isRoot(folder) || tree.nodes.has(folder) ? folder : "bar";
     this.set({
@@ -312,6 +327,7 @@ export class BookmarksStore {
       folder: shown,
       selection: selection.filter((id) => tree.nodes.has(id)),
       focus: focus !== undefined && tree.nodes.has(focus) ? focus : undefined,
+      anchor: anchor !== undefined && tree.nodes.has(anchor) ? anchor : undefined,
     });
     const pending = this.pendingReveal;
     if (pending !== undefined && tree.nodes.has(pending)) {
@@ -340,9 +356,15 @@ export class BookmarksStore {
     try {
       const reply = await this.client.call<SearchResult>(BookmarkOps.search, { browser_profile_id: profile, text });
       if (generation !== this.searchGeneration || profile !== this.snapshot.profile) return;
-      const results = reply.bookmarks;
-      const shown = new Set(results.map((row) => row.id));
-      this.set({ results, selection: this.snapshot.selection.filter((id) => shown.has(id)) });
+      // Each result that did not change keeps the object it had (as the last results or the tree
+      // hold it): a relist runs the search again, and a list row takes its node as a prop.
+      const last = new Map((this.snapshot.results ?? []).map((row) => [row.id, row]));
+      const nodes = this.snapshot.tree.nodes;
+      const results = reply.bookmarks.map((row) => {
+        const kept = last.get(row.id) ?? nodes.get(row.id);
+        return kept && sameFields(kept, row) ? kept : row;
+      });
+      this.set({ results });
     } catch (error) {
       if (generation !== this.searchGeneration) return;
       this.set(failure(error));
@@ -382,21 +404,39 @@ export class BookmarksStore {
       const next = selection.includes(id) ? selection.filter((other) => other !== id) : [...selection, id];
       this.set({ selection: next, focus: id, anchor: id });
     } else if (how === "range") {
-      this.set({ selection: rangeSelection(rows, anchor ?? id, id), focus: id, anchor: anchor ?? id });
+      const base = anchor !== undefined && rows.some((row) => row.id === anchor) ? anchor : id;
+      this.set({ selection: rangeSelection(rows, base, id), focus: id, anchor: base });
     } else {
       this.set({ selection: [id], focus: id, anchor: id });
     }
   }
 
-  /** Show in Folder and the `reveal` page command: clear the search, show the node's folder,
-   * select it and scroll to it. */
+  /** Show in Folder and the `reveal` page command: clear the search, open the folders it sits in
+   * (as Finder does), show the node's folder, select it and scroll to it. */
   reveal(id: string): void {
-    const node = this.snapshot.tree.nodes.get(id);
+    const { tree, collapsed } = this.snapshot;
+    const node = tree.nodes.get(id);
     // Asked before the tree arrived (the page opened to reveal it): shown with the first listing.
     this.pendingReveal = node ? undefined : id;
     if (!node) return;
+    // A folder inside a collapsed one is not a line of the left tree: open its folder and every
+    // folder above, in the update that selects it, so the tree lists it and scrolls to it.
+    let opened: Set<string> | undefined;
+    for (let folder: string | undefined = node.parent; folder !== undefined; folder = tree.nodes.get(folder)?.parent) {
+      if (!collapsed.has(folder)) continue;
+      opened ??= new Set(collapsed);
+      opened.delete(folder);
+    }
     this.searchGeneration += 1;
-    this.set({ text: "", results: null, folder: node.parent, selection: [id], focus: id, anchor: id });
+    this.set({
+      text: "",
+      results: null,
+      folder: node.parent,
+      selection: [id],
+      focus: id,
+      anchor: id,
+      ...(opened ? { collapsed: opened } : {}),
+    });
   }
 
   dismissNotice(): void {
@@ -410,8 +450,8 @@ export class BookmarksStore {
     else void this.open(node, "current");
   }
 
-  async open(node: Bookmark, disposition: Disposition): Promise<void> {
-    await this.host(HostOps.open, { bookmark: node.id, ...(node.url ? { url: node.url } : {}), disposition });
+  async open(node: Bookmark, disposition: Disposition, click?: LinkClick): Promise<void> {
+    await this.host(HostOps.open, { bookmark: node.id, ...(node.url ? { url: node.url } : {}), disposition, ...click });
   }
 
   async openAll(folder: Bookmark): Promise<void> {
@@ -508,7 +548,11 @@ export class BookmarksStore {
     const ops = deleteOps(this.snapshot.tree, ids);
     if (ops.length === 0 || this.tooMany(ops.length)) return;
     const gone = new Set(ids);
-    this.set({ selection: this.snapshot.selection.filter((id) => !gone.has(id)) });
+    this.set({
+      selection: this.snapshot.selection.filter((id) => !gone.has(id)),
+      focus: this.snapshot.focus !== undefined && !gone.has(this.snapshot.focus) ? this.snapshot.focus : undefined,
+      anchor: this.snapshot.anchor !== undefined && !gone.has(this.snapshot.anchor) ? this.snapshot.anchor : undefined,
+    });
     await this.apply(ops);
   }
 
@@ -669,6 +713,18 @@ export class BookmarksStore {
     const next = { ...this.snapshot, ...patch };
     if ("tree" in patch || "folder" in patch || "results" in patch) {
       next.rows = next.results ?? childrenOf(next.tree, next.folder);
+      // Keep selection, focus, and range anchor within the visible rows so clearing search,
+      // narrowing results, or moving rows out of the shown folder never leaves hidden rows selected.
+      const visible = new Set(next.rows.map((row) => row.id));
+      if (next.selection.some((id) => !visible.has(id))) {
+        next.selection = next.selection.filter((id) => visible.has(id));
+      }
+      if (next.focus !== undefined && !visible.has(next.focus)) {
+        next.focus = undefined;
+      }
+      if (next.anchor !== undefined && !visible.has(next.anchor)) {
+        next.anchor = undefined;
+      }
     }
     this.snapshot = next;
     for (const listener of this.listeners) listener();

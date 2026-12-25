@@ -1,0 +1,6 @@
+# Main-thread ratchet: today's hits of guardrails.py's session-scale rules (main-thread-ratchet.py; rows only go
+# down). Columns: rule, path, line, code. A hit matches a row by rule, path and code; the line is for the reader.
+# Fixed one? `python3 -I scripts/cmux-next/main-thread-ratchet.py update` after committing drops its row. Never add
+# a row by hand: a new hit takes the fix the check prints, or an inline `// <rule>-allow: <why>` a reviewer accepts.
+observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextCompat/ObservedMap.swift	23	public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
+observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextWakeups/WorkTurn.swift	49	public final class WorkLine<Result: Sendable> {

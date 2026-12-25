@@ -2,8 +2,8 @@ import AppKit
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
-import CmuxNextBrowser
-public import CmuxNextSidebar
+import CmuxNextWakeups
+public import CmuxNextCompat
 public import Foundation
 public import Observation
 
@@ -12,7 +12,9 @@ public import Observation
 /// `run(_:)` keeps it running (the card shows). cmux's own entries (its
 /// player and browser tabs, which have their own sources) are left out. The
 /// artwork is drawn into a small PNG once per image; the controls go back to
-/// the app that plays.
+/// the app that plays. Play or Pause shows at once: the app reports the change
+/// a moment later (Spotify: up to a second), so until it does, or until
+/// ``pendingWait`` passes with no report, the card shows the asked state.
 @Observable
 public final class SystemNowPlaying: NowPlayingSource {
     private var feed = SystemNowPlayingFeed()
@@ -25,19 +27,28 @@ public final class SystemNowPlaying: NowPlayingSource {
     nonisolated static let artworkSide = 320
     /// Decodes the shown artwork off the main actor.
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    /// A Play or Pause asked for and not reported yet: what the card shows meanwhile.
+    private var pending: Pending?
+    @ObservationIgnored private let pendingTimeout = DemandTimer(owner: "now-playing.system-pending")
+    /// Bumped by each press, so a wait that fires as a new press lands leaves the new one.
+    @ObservationIgnored private var pendingCount = 0
+    /// How long an asked Play or Pause shows with no report before the card goes back to what the app says.
+    @ObservationIgnored let pendingWait: Duration
 
-    /// A source over `adapter` that leaves out reports from `ignored` (cmux's bundle
-    /// identifiers), with the browser media controls' titles.
-    public convenience init(adapter: (any SystemNowPlayingAdapter)?, ignoring ignored: Set<String>) {
-        self.init(adapter: adapter, ignoring: ignored,
-                  labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause,
-                                                   previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next))
+    /// The asked state for one track: playing or not, from this position at `date`.
+    private struct Pending: Equatable {
+        var playing: Bool
+        var position: TimeInterval?
+        var date: Date
+        var mediaKey: String
     }
 
-    public init(adapter: (any SystemNowPlayingAdapter)?, ignoring ignored: Set<String>, labels: SidebarNowPlaying.Labels) {
+    public init(adapter: (any SystemNowPlayingAdapter)?, ignoring ignored: Set<String>, labels: SidebarNowPlaying.Labels,
+                pendingWait: Duration = .seconds(3)) {
         self.adapter = adapter
         self.ignored = ignored
         self.labels = labels
+        self.pendingWait = pendingWait
     }
 
     /// Streams Now Playing while `on` (the card follows it, `followNowPlaying`); off stops the
@@ -50,14 +61,15 @@ public final class SystemNowPlaying: NowPlayingSource {
         } else {
             adapter.stop()
             artworkTask?.cancel()
+            settlePending()
             feed = SystemNowPlayingFeed()
             artwork = nil
         }
     }
 
     /// cmux's source for other apps: the bundled adapter, leaving out this app's own entries.
-    public static func bundled() -> SystemNowPlaying {
-        SystemNowPlaying(adapter: MediaRemoteAdapterProcess.bundled(), ignoring: Set([Bundle.main.bundleIdentifier].compactMap { $0 }))
+    public static func bundled(labels: SidebarNowPlaying.Labels) -> SystemNowPlaying {
+        SystemNowPlaying(adapter: MediaRemoteAdapterProcess.bundled(), ignoring: Set([Bundle.main.bundleIdentifier].compactMap { $0 }), labels: labels)
     }
 
     /// What another app plays, nil while nothing does or cmux itself plays.
@@ -69,11 +81,17 @@ public final class SystemNowPlaying: NowPlayingSource {
     public var nowPlaying: SidebarNowPlaying? {
         guard let report else { return nil }
         let image = report.artwork.flatMap { base64 in artwork?.base64 == base64 ? artwork?.data : nil }
-        return SidebarNowPlaying(
+        var shown = SidebarNowPlaying(
             title: report.title, artist: report.artist, artwork: image, isPlaying: report.isPlaying,
             position: report.elapsed, duration: report.duration, rate: report.rate > 0 ? report.rate : 1,
             positionDate: report.timestamp ?? Date(), canPrevious: true, canNext: true, labels: labels,
             app: Self.app(report.parentBundleIdentifier ?? report.bundleIdentifier))
+        if let pending, pending.mediaKey == shown.mediaKey {
+            shown.isPlaying = pending.playing
+            shown.position = pending.position
+            shown.positionDate = pending.date
+        }
+        return shown
     }
 
     /// The names of the apps that played, by bundle identifier. An app not found is looked up again
@@ -99,13 +117,47 @@ public final class SystemNowPlaying: NowPlayingSource {
     public func perform(_ command: SidebarNowPlayingCommand) {
         guard report != nil, let adapter else { return }
         switch command {
-        case .playPause: adapter.send(.togglePlayPause)
+        case .playPause:
+            showPending()
+            adapter.send(.togglePlayPause)
         case .previous: adapter.send(.previous)
         case .next: adapter.send(.next)
-        case .seek(let seconds): adapter.send(.seek(seconds))
-        // Another app's video floats in that app.
-        case .pictureInPicture: break
+        case .seek(let seconds):
+            // A seek while a press waits shows where it went, still as pressed.
+            if pending != nil { pending?.position = seconds; pending?.date = Date() }
+            adapter.send(.seek(seconds))
+        // Another app's video floats in that app and has no cmux tab to reveal.
+        case .pictureInPicture, .reveal: break
         }
+    }
+
+    /// Shows the other state of the shown track at once, from where it is now, until the app
+    /// reports it or ``pendingWait`` passes. A second press before the report flips it back.
+    private func showPending() {
+        guard let shown = nowPlaying else { return }
+        let now = Date()
+        pending = Pending(playing: !shown.isPlaying, position: shown.position(at: now), date: now, mediaKey: shown.mediaKey)
+        pendingCount &+= 1
+        let press = pendingCount
+        pendingTimeout.schedule(after: pendingWait) { @MainActor [weak self] in
+            guard let self, self.pendingCount == press else { return }
+            self.pending = nil
+        }
+    }
+
+    private func settlePending() {
+        pendingTimeout.cancel()
+        if pending != nil { pending = nil }
+    }
+
+    /// Whether the report settles the asked state: the app's report read after the press (playing
+    /// or not, so a seek or Previous it did shows), or with no read time one that plays as asked,
+    /// or another track. A report read before the press holds the old position and changes nothing.
+    private var pendingSettled: Bool {
+        guard let pending else { return false }
+        guard let report, nowPlaying?.mediaKey == pending.mediaKey else { return true }
+        guard let read = report.timestamp else { return report.isPlaying == pending.playing }
+        return read >= pending.date
     }
 
     /// Takes one update of the adapter's stream (decoded off the main actor). New artwork is
@@ -116,6 +168,7 @@ public final class SystemNowPlaying: NowPlayingSource {
         next.apply(update)
         guard next != feed else { return }
         feed = next
+        if pendingSettled { settlePending() }
         let base64 = next.report?.artwork
         guard base64 != artwork?.base64 else { return }
         artworkTask?.cancel()
@@ -133,11 +186,11 @@ public final class SystemNowPlaying: NowPlayingSource {
         }
     }
 
-    /// The image drawn into a `side`-pixel square, as PNG. ImageIO and Core Graphics, so it runs
-    /// on any thread.
+    /// The image drawn into a `side`-pixel square, as PNG. Downsamples oversized artwork through
+    /// ImageIO before drawing so large album covers never allocate full-resolution bitmaps.
     nonisolated static func png(_ data: Data, side: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = decodedArtwork(from: source, targetSide: side),
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -148,5 +201,23 @@ public final class SystemNowPlaying: NowPlayingSource {
         guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, scaled, nil)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
+    private nonisolated static func decodedArtwork(from source: CGImageSource, targetSide: Int) -> CGImage? {
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int,
+           width > targetSide, height > targetSide {
+            let maxSide = Int(ceil(Double(targetSide) * Double(max(width, height)) / Double(min(width, height))))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxSide,
+            ]
+            if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return thumbnail
+            }
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }

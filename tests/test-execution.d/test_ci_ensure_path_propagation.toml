@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_ensure_path_propagation.py"
+lane = "manual"
+reason = "Structural CI step-table guard verifying single-script callers of scripts/ci/ensure-*.sh propagate PATH/env within the same shell process; run via cmux-ci test and local validation."

@@ -1,17 +1,19 @@
 // The background picker's scope (cx-t2x.5): Change Background… on a workspace opens the picker for
 // that workspace, which can keep its own background over appearance.background.
 import { Button } from "../../../ui/Button";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "../context";
 import type { WorkspaceBackground } from "../ops";
 import { t } from "../strings";
 import { rangeFill } from "../format";
+import { rangeDrag } from "../../../ui/rangeRelease";
 
 /** The tile that clears a workspace's own background, so it follows All Workspaces again. */
 export const FOLLOW_ID = "follow";
 
-/** The workspace `id`'s own background, read once per workspace; null without a workspace or when
- * the host has none. The setter records a saved value; `read` is false until the host answered. */
+/** The workspace `id`'s own background, read once per workspace and again after an undo or redo
+ * wrote it; null without a workspace or when the host has none. The setter records a saved value;
+ * `read` is false until the host answered. */
 export function useWorkspaceBackground(id: string | null) {
   const store = useStore();
   const [background, setBackground] = useState<WorkspaceBackground | null>(null);
@@ -21,13 +23,18 @@ export function useWorkspaceBackground(id: string | null) {
     setRead(id === null);
     if (!id) return;
     let live = true;
-    void store.workspaceBackground(id).then((reply) => {
-      if (!live) return;
-      setBackground(reply);
-      setRead(true);
-    });
+    const read = () =>
+      void store.workspaceBackground(id).then((reply) => {
+        if (!live) return;
+        setBackground(reply);
+        setRead(true);
+      });
+    read();
+    // An undo or redo put this workspace's background or tint back: show what it is now.
+    const stop = store.onWorkspaceBackground((changed) => changed === id && read());
     return () => {
       live = false;
+      stop();
     };
   }, [store, id]);
   return [background, setBackground, read] as const;
@@ -106,12 +113,18 @@ export function WorkspaceOpacity({
     void save(next);
   };
   // Closing Settings mid-change saves nothing and drops the preview.
-  const endOnLeave = useRef(() => {});
-  endOnLeave.current = () => {
+  const onDragStart = useEffectEvent(() => {
+    dragging.current = true;
+  });
+  const onDragEnd = useEffectEvent(() => {
+    dragging.current = false;
+    release();
+  });
+  const onLeave = useEffectEvent(() => {
     if (keySave.current !== null) clearTimeout(keySave.current);
     if (pending.current !== null) store.previewWorkspaceBackground(background.workspace, undefined);
-  };
-  useEffect(() => () => endOnLeave.current(), []);
+  });
+  useEffect(() => () => onLeave(), []);
   return (
     <div className="rows">
       <div className="row" data-workspace-opacity="">
@@ -146,17 +159,11 @@ export function WorkspaceOpacity({
                   if (keySave.current !== null) clearTimeout(keySave.current);
                   keySave.current = setTimeout(release, KEY_SAVE_MS);
                 }}
-                onPointerDown={() => {
-                  dragging.current = true;
-                }}
-                onPointerUp={() => {
-                  dragging.current = false;
-                  release();
-                }}
-                onBlur={() => {
-                  dragging.current = false;
-                  release();
-                }}
+                // A drag on the thumb ends on its mouseup, with no pointerup (rangeRelease.ts).
+                {...rangeDrag({
+                  start: onDragStart,
+                  end: onDragEnd,
+                })}
               />
               {stored !== null && (
                 <Button variant="ghost" size="sm" type="button" className="link-button" onClick={() => void save(null)}>

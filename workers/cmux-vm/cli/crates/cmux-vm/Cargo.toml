@@ -1,5 +1,6 @@
 [package]
 name = "cmux-vm"
+autotests = false
 description = "Command-line client for the cmux VM API"
 version = "0.1.0"
 edition.workspace = true
@@ -23,6 +24,7 @@ preserve-order = ["serde_json/preserve_order"]
 clap.workspace = true
 base64.workspace = true
 cmux-vm-client = { path = "../cmux-vm-client", default-features = false }
+cmux-lifeline = { path = "../../../../../cmux-tui/crates/cmux-lifeline" }
 # The agent-key mint's rules, shared with the cmux app (pure: serde only).
 cmux-cloud-config = { path = "../../../../../cmux-tui/crates/cmux-cloud-config" }
 futures.workspace = true
@@ -40,3 +42,7 @@ wiremock.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

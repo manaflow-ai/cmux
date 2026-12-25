@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextFileGrid
 public import CmuxNextFiles
 import Observation
@@ -13,7 +14,7 @@ public final class ScreenshotsView: NSView {
     public let model: ScreenshotsModel
     /// The grid (the shared file-grid core).
     public let grid: FileGridView
-    private let sourceMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sourceMenu: NSPopUpButton
     private let search = NSSearchField()
     private let count = NSTextField(labelWithString: "")
     private let saver: ScreenshotDropSaver
@@ -57,8 +58,10 @@ public final class ScreenshotsView: NSView {
     ///   - files: copies drops in, renames and trashes (CmuxNextFiles).
     ///   - appearance: grid colors and tile size.
     public init(model: ScreenshotsModel, cache: ThumbnailCache, workspace: any ScreenshotsWorkspace,
-                files: any FileOperating = FileOperator(), appearance: FileGridAppearance = FileGridAppearance()) {
+                files: any FileOperating = FileOperator(), appearance: FileGridAppearance = FileGridAppearance(),
+                sourceMenu: NSPopUpButton = NSPopUpButton(frame: .zero, pullsDown: false)) {
         self.model = model
+        self.sourceMenu = sourceMenu
         self.grid = FileGridView(cache: cache, appearance: appearance)
         self.saver = ScreenshotDropSaver(files: files)
         self.commands = ScreenshotsCommands(workspace: workspace, files: files)
@@ -206,8 +209,11 @@ public final class ScreenshotsView: NSView {
 
     // MARK: State
 
+    /// The armed tracking of the model: one at a time, cancelled when the view is released.
+    private var modelTracking: CancellableTracking.Held?
+
     private func observe() {
-        withObservationTracking {
+        modelTracking = CancellableTracking.track {
             _ = model.visibleItems
             _ = model.sources
             _ = model.unreadableSourceIDs
@@ -218,7 +224,7 @@ public final class ScreenshotsView: NSView {
                 self?.refresh()
                 self?.observe()
             }
-        }
+        }.registration.held
     }
 
     private func refresh() {

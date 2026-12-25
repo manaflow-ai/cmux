@@ -7,6 +7,7 @@ import CmuxNextWakeups
 ///
 ///       ^
 ///       |  Drag cmux Computer Use to the list above to allow Screenshots
+///       |  Then turn it on.
 ///     < [icon] cmux Computer Use
 ///
 /// An accent arrow that bobs up toward the list stands over the helper's
@@ -14,16 +15,19 @@ import CmuxNextWakeups
 /// starts where the helper's name starts. Under them, a round back button and
 /// the helper app's row to drag, styled like a row of the list it goes into.
 /// The two names are white, the rest of the line secondary.
-/// It never takes focus, so System Settings stays the active app. It waits
-/// at the bottom center of the screen until the System Settings window is
-/// on screen (a few reads while System Settings opens), then docks to it as
-/// the next row of its list: the helper's row spans the list's rows and its
-/// icon stands in the list's icon column. For Screenshots its top is just
+/// It never takes focus, so System Settings stays the active app. It shows
+/// only docked to a System Settings window (a few reads while System Settings
+/// opens; none found: the panel ends, ``onLost``), as the next row of its
+/// list: the helper's row spans the list's rows and its icon stands in the
+/// list's icon column. For Screenshots its top is just
 /// under the pane's first list (``SystemSettingsList``, or a measured place
 /// without it), so the arrow never points into "System Audio Recording Only";
-/// for Accessibility (one list) it docks over the window's bottom. Then it follows that window
-/// (``SystemSettingsFollower``): it moves with it, hides while it is off
-/// screen, and goes back to the bottom center to look again when it closes.
+/// for Accessibility and Full Disk Access (one list) it docks over the window's bottom. Then it follows that window
+/// (``SystemSettingsFollower``): it moves with it and hides while it is off screen. It floats over
+/// every app, so a window behind another app counts as off screen: it shows only while System
+/// Settings is the app in front (``SystemSettingsWindow/seen(_:frontmost:)``). When the window
+/// closes the panel ends (``onLost``) instead of waiting on screen for one (cmux#65901: a panel left
+/// over a terminal, with no System Settings window anywhere).
 final class HelperDragPanel: NSPanel {
     private static let padding: CGFloat = 12
     /// Room between the back button and the row, and between the text and the row.
@@ -37,15 +41,23 @@ final class HelperDragPanel: NSPanel {
     /// The helper row's corner; the panel's corner is concentric around it.
     static var rowRadius: CGFloat { Metrics.insetCornerRadius }
     private let onBack: () -> Void
-    /// The grant the panel helps with: it decides where the panel docks.
-    let pane: ComputerUsePermissionPane
+    /// System Settings closed, or never showed a window to dock to: the panel's help is over.
+    private let onLost: () -> Void
+    enum Target {
+        case computerUse(appURL: URL, pane: ComputerUsePermissionPane)
+        case fullDiskAccess(helper: URL)
+    }
+
+    private let tracksFirstList: Bool
+    let tile: HelperAppTile
     let arrow = HelperPanelArrow()
     let back = HelperPanelBackButton(target: nil, action: nil)
     /// A text field, not a chrome label: a chrome label draws one color, and this line has two
     /// (the names white, the rest secondary).
     let line: NSTextField = {
         let field = NSTextField(wrappingLabelWithString: "")
-        field.maximumNumberOfLines = 2
+        // The drag line and "Then turn it on." under it; a longer translation wraps, never cut.
+        field.maximumNumberOfLines = 0
         field.isSelectable = false
         return field
     }()
@@ -56,22 +68,37 @@ final class HelperDragPanel: NSPanel {
     let follower: SystemSettingsFollower
     /// Between ``beginDocking(on:)`` and ``orderOut(_:)``.
     private var shown = false
-    /// Ordered out while the System Settings window is off screen (minimized, hidden, another Space).
+    /// Docked to a System Settings window: the panel never shows before (or without) one.
+    private(set) var isDocked = false
+    /// Ordered out while the System Settings window is off screen (minimized, hidden, another Space,
+    /// or behind the app in front).
     private(set) var isAway = false
     /// Frames set to follow the window (tests).
     private(set) var followMoves = 0
 
     /// `follower` stands in for the window list, the list reads and the display frames (tests).
-    init(appURL: URL, pane: ComputerUsePermissionPane, onBack: @escaping () -> Void, onDrop: @escaping () -> Void,
-         follower: SystemSettingsFollower? = nil) {
+    init(target: Target, onBack: @escaping () -> Void, onDrop: (() -> Void)? = nil,
+         onLost: @escaping () -> Void = {}, follower: SystemSettingsFollower? = nil) {
         self.onBack = onBack
-        self.pane = pane
-        let grant = OnboardingStrings.computerUseName(pane)
+        self.onLost = onLost
+        let grant: String
+        switch target {
+        case let .computerUse(appURL, pane):
+            grant = OnboardingStrings.computerUseName(pane)
+            tracksFirstList = pane == .screenRecording
+            // Older helper bundles don't declare an icon.
+            tile = HelperAppTile(appURL: appURL, image: ComputerUseAppIcon.image(forApp: appURL))
+        case let .fullDiskAccess(appURL):
+            grant = OnboardingStrings.fullDiskAccess
+            tracksFirstList = false
+            tile = HelperAppTile(appURL: appURL, image: NSWorkspace.shared.icon(forFile: appURL.path))
+        }
         let pace = LiveSettingsFollowPace()
         self.follower = follower ?? SystemSettingsFollower(reader: LiveSettingsWindowReader(), pace: pace,
-                                                           list: pane == .screenRecording ? LiveSettingsListReader() : nil)
+                                                           list: tracksFirstList ? LiveSettingsListReader() : nil)
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         pace.window = self
+        if case .fullDiskAccess = target { arrow.contentTintColor = .systemBlue }
         self.follower.onEvent = { [weak self] in self?.followed($0) }
         isOpaque = false
         backgroundColor = .clear
@@ -83,11 +110,10 @@ final class HelperDragPanel: NSPanel {
         let padding = Self.padding, gap = Self.gap
         // The text starts where the helper's name starts; the arrow stands over the helper's icon.
         let textWidth = Self.width - 2 * padding - HelperPanelBackButton.side - gap - HelperAppTile.nameInset
-        line.attributedStringValue = Self.dragLine(helper: HelperAppTile.displayName(appURL), grant: grant)
+        line.attributedStringValue = Self.dragLine(helper: HelperAppTile.displayName(tile.appURL), grant: grant)
         line.preferredMaxLayoutWidth = textWidth
         // A longer translation wraps to a second line and grows the panel; it is never cut.
         line.setContentCompressionResistancePriority(.required, for: .vertical)
-        let tile = HelperAppTile(appURL: appURL)
         tile.onDrop = onDrop
         let card = OnboardingCardView(cornerRadius: Self.rowRadius)
         let circle = HelperPanelBackButton.makeCircle()
@@ -125,7 +151,7 @@ final class HelperDragPanel: NSPanel {
             ])
         }
         let size = NSSize(width: Self.width, height: content.fittingSize.height)
-        let surface = Glass.makeOverlayPanel(content: content, cornerRadius: Metrics.cornerRadius(nestedIn: Self.rowRadius, inset: -padding))
+        let surface = Glass.makeOverlayPanel(content: content, cornerRadius: Metrics.cornerRadius(nestedIn: Self.rowRadius, inset: -padding), tone: .neutralGlass(.transient))
         // A window's content view sizes by its frame, not constraints.
         surface.translatesAutoresizingMaskIntoConstraints = true
         surface.frame = NSRect(origin: .zero, size: size)
@@ -141,45 +167,43 @@ final class HelperDragPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// The back button: the panel goes and the Computer Use window comes back.
+    /// The back button returns to the window that requested access.
     @objc func backPressed() { onBack() }
 
-    /// "Drag **helper** to the list above to allow **grant**": the two names bold.
+    /// "Drag **helper** to the list above to allow **grant**": the two names bold. Under it, in
+    /// the secondary color, "Then turn it on.": a helper dropped into the list lands switched off.
     static func dragLine(helper: String, grant: String) -> NSAttributedString {
-        let text = OnboardingStrings.computerUseDragLine(helper: helper, grant: grant)
+        let drag = OnboardingStrings.computerUseDragLine(helper: helper, grant: grant)
+        let text = drag + "\n" + OnboardingStrings.computerUseTurnOn
         let result = NSMutableAttributedString(string: text, attributes: [
             .font: Typography.system(size: TypeScale.body), .foregroundColor: Palette.textSecondary,
         ])
         let bold: [NSAttributedString.Key: Any] = [.font: Typography.system(size: TypeScale.body, weight: TypeScale.emphasis),
                                                    .foregroundColor: Palette.textPrimary]
         for name in [helper, grant] {
-            let range = (text as NSString).range(of: name)
+            let range = (drag as NSString).range(of: name)
             if range.location != NSNotFound { result.addAttributes(bold, range: range) }
         }
         return result
     }
 
-    /// Shows the panel docked to System Settings (or at the bottom center of
-    /// `screen` until a System Settings window is on screen).
+    /// Shows the panel docked to System Settings once its window is on screen; it fades in there.
     func show(on screen: NSScreen?) {
         alphaValue = 0
         beginDocking(on: screen)
-        orderFrontRegardless()
-        Motion.overlays.animate(.fadeIn, in: contentView) { animator().alphaValue = 1 }
-        arrow.bounce(true)
     }
 
-    /// Places the panel at the bottom center of `screen` and looks for the System Settings window.
+    /// Looks for the System Settings window (`screen`: where the panel belongs while none is known).
     func beginDocking(on screen: NSScreen?) {
         fallbackScreen = screen ?? NSScreen.main
         shown = true
-        moveToFallback()
         dock()
     }
 
-    /// Reads before the panel stays at its fallback place: System Settings
-    /// may still be opening when Allow shows the panel.
-    static let dockReads = 6
+    /// Reads before the panel gives up when System Settings is not even running (about 8 s with the
+    /// backoff: it may still be launching). While it runs (macOS's own prompt may be in front of it, or
+    /// the person is elsewhere) the panel keeps looking, unseen, until System Settings comes to the front.
+    static let dockReads = 10
 
     /// Moves the panel onto the System Settings window, then follows it.
     private func dock() {
@@ -188,7 +212,8 @@ final class HelperDragPanel: NSPanel {
         // task-owner: a few window list reads while System Settings opens; orderOut cancels them.
         locating = Task { [weak self] in
             var backoff = Backoff(initial: .milliseconds(150), maximum: .seconds(1), jitter: 0)
-            for _ in 0..<Self.dockReads {
+            var misses = 0
+            while misses < Self.dockReads {
                 if let found = await reader.find() {
                     // Screenshots: where the pane's first list ends, before the first frame (nil without the grant).
                     let bottom = await list?.firstListBottom(in: found)
@@ -196,18 +221,20 @@ final class HelperDragPanel: NSPanel {
                     locating = nil
                     follower.follow(found, listBottom: bottom)
                     if let target = dockedFrame(for: found.bounds), target != frame {
-                        // The panel glides from its waiting place when on screen; it never animates hidden.
-                        if isVisible {
-                            Motion.overlays.animateTimed(.panel, in: contentView) { animator().setFrame(target, display: true) }
-                        } else {
-                            Motion.overlays.withoutAnimation { animator().setFrame(target, display: true) }
-                        }
+                        Motion.overlays.withoutAnimation { animator().setFrame(target, display: false) }
                     }
+                    isDocked = true
+                    updateVisibility()
                     return
                 }
-                // concurrency-allow: Backoff.wait spaces a few reads after one found no window, not a poll period.
+                if !reader.isRunning() { misses += 1 }
+                // concurrency-allow: Backoff.wait spaces reads after one found no window in front (at most 1 s apart), not a poll period.
                 do { try await backoff.wait(owner: "onboarding.helper-panel.dock") } catch { return }
             }
+            // No System Settings window came: the panel never waits on screen without one.
+            guard let self, !Task.isCancelled, shown else { return }
+            locating = nil
+            onLost()
         }
     }
 
@@ -221,15 +248,9 @@ final class HelperDragPanel: NSPanel {
     }
 
     /// Where the pane's first list ends, from the window's top: Screenshots only (read, else
-    /// measured); nil for Accessibility, which docks over the window's bottom.
+    /// measured). Single lists dock over the window's bottom.
     var listBottom: CGFloat? {
-        pane == .screenRecording ? follower.listBottom : nil
-    }
-
-    private func moveToFallback() {
-        guard let visible = fallbackScreen?.visibleFrame else { return }
-        let target = SystemSettingsWindow.fallbackFrame(panel: frame.size, visible: visible)
-        if target != frame { Motion.overlays.withoutAnimation { animator().setFrame(target, display: isVisible) } }
+        tracksFirstList ? follower.listBottom : nil
     }
 
     private func followed(_ event: SystemSettingsFollower.Event) {
@@ -242,28 +263,37 @@ final class HelperDragPanel: NSPanel {
                 Motion.overlays.withoutAnimation { animator().setFrame(target, display: true) }
                 followMoves += 1
             }
-            comeBack()
+            isAway = false
+            updateVisibility()
         case .hide:
             isAway = true
-            arrow.bounce(false)
-            super.orderOut(nil)
+            updateVisibility()
         case .lost:
-            moveToFallback()
-            comeBack()
-            dock()
+            // System Settings closed: the help is over; the panel never waits on screen for another window.
+            isDocked = false
+            updateVisibility()
+            onLost()
         }
     }
 
-    /// Shows the panel again after the window it follows was off screen.
-    private func comeBack() {
-        guard isAway else { return }
-        isAway = false
-        orderFrontRegardless()
-        arrow.bounce(true)
+    /// Whether the panel is on screen: docked to a window that is on screen with System Settings in front.
+    var wantsVisible: Bool { shown && isDocked && !isAway }
+
+    private func updateVisibility() {
+        if wantsVisible {
+            guard !isVisible else { return }
+            orderFrontRegardless()
+            if alphaValue < 1 { Motion.overlays.animate(.fadeIn, in: contentView) { animator().alphaValue = 1 } }
+            arrow.bounce(true)
+        } else if isVisible {
+            arrow.bounce(false)
+            super.orderOut(nil)
+        }
     }
 
     override func orderOut(_ sender: Any?) {
         shown = false
+        isDocked = false
         isAway = false
         locating?.cancel()
         locating = nil

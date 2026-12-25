@@ -7,12 +7,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
 use super::{PathRole, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record, read_whole_json};
+use memchr::memmem;
+
+use crate::lines::{OpenedSession, fold_lines, read_whole_json};
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::text::{prompt_text, title_line};
@@ -114,13 +117,14 @@ pub(super) fn read(
         let entry = read_typescript_rollout(path, entry)?;
         return Ok(FileRead { entry, state: whole });
     }
-    let first = read_first_record(path)?;
+    let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
+    let first = session.first_record()?;
     // Rollouts before rust-v0.32.0 have no RolloutLine wrapper: line 1 is
     // `{"id","timestamp","instructions"}` and then bare response items.
     let wrapped = first.as_ref().is_some_and(|record| record.get("payload").is_some());
     if let Some(meta) = first.as_ref().filter(|record| record_type(record) == Some("session_meta"))
     {
-        let payload = &meta["payload"];
+        let payload = meta.get("payload").unwrap_or(&Value::Null);
         if is_subagent(payload) {
             return Ok(FileRead { entry: None, state: whole });
         }
@@ -137,10 +141,13 @@ pub(super) fn read(
     {
         id.clone_into(&mut entry.session_id);
     }
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let user_message_finder = memmem::Finder::new(br#""type":"user_message""#);
+    let user_text_finder = memmem::Finder::new(br#""user.text""#);
+    let role_user_finder = memmem::Finder::new(br#""role":"user""#);
+    let offset = session.fold_from(from, |line| {
         if wrapped {
-            if contains(line, br#""type":"user_message""#) {
+            if user_message_finder.find(line).is_some() {
                 tally.messages += 1;
                 if tally.first_prompt.is_none() {
                     let record: Option<Value> = serde_json::from_slice(line).ok();
@@ -149,13 +156,13 @@ pub(super) fn read(
                         .and_then(|record| record.pointer("/payload/message"))
                         .and_then(request_text);
                 }
-            } else if contains(line, br#""user.text""#)
+            } else if user_text_finder.find(line).is_some()
                 && let Some(prompt) = typed_prompt(line)
             {
                 tally.messages += 1;
                 tally.first_prompt.get_or_insert(prompt);
             }
-        } else if contains(line, br#""role":"user""#) {
+        } else if role_user_finder.find(line).is_some() {
             let Ok(item) = serde_json::from_slice::<Value>(line) else { return };
             if item.get("type").and_then(Value::as_str) != Some("message") {
                 return;
@@ -176,7 +183,7 @@ pub(super) fn read(
     if entry.cwd.is_none() {
         entry.cwd.clone_from(&tally.cwd);
     }
-    let state = FileState::folded(path, stamp, offset, tally);
+    let state = session.folded_state(stamp, offset, tally);
     Ok(FileRead { entry: (!entry.session_id.is_empty()).then_some(entry), state })
 }
 
@@ -305,18 +312,10 @@ fn newest_state_db(root: &Path) -> io::Result<Option<PathBuf>> {
 
 /// Names from `session_index.jsonl` replace every title except a DB name.
 pub(super) fn apply_session_index(root: &Path, entries: &mut [ChatEntry]) {
-    let mut names: HashMap<String, Option<String>> = HashMap::new();
-    let folded = fold_lines(&root.join("session_index.jsonl"), 0, |line| {
-        if let Ok(record) = serde_json::from_slice::<Value>(line)
-            && let Some(id) = record.get("id").and_then(Value::as_str)
-        {
-            let name = record.get("thread_name").and_then(Value::as_str).and_then(title_line);
-            names.insert(id.to_owned(), name);
-        }
-    });
-    if folded.is_err() {
+    if entries.is_empty() {
         return;
     }
+    let Some(names) = session_index_names(&root.join("session_index.jsonl")) else { return };
     for entry in entries {
         if entry.title_source == Some(TitleSource::Custom) {
             continue;
@@ -326,6 +325,40 @@ pub(super) fn apply_session_index(root: &Path, entries: &mut [ChatEntry]) {
             entry.title_source = Some(TitleSource::Custom);
         }
     }
+}
+
+type Names = HashMap<String, Option<String>>;
+
+/// Each session index read, by path, with the stamp it was read at.
+type ReadIndexes = HashMap<PathBuf, (FileStamp, Arc<Names>)>;
+static SESSION_INDEXES: Mutex<Option<ReadIndexes>> = Mutex::new(None);
+
+/// The names `index` gives (last line per id wins), None when it cannot be read. Read again
+/// only when its stamp moved: a watcher applies each rollout write through
+/// [`apply_session_index`], and the index holds a line per named thread, so reading it whole
+/// each time made one rollout line cost the whole index.
+fn session_index_names(index: &Path) -> Option<Arc<Names>> {
+    let stamp = FileStamp::of(&fs::metadata(index).ok()?);
+    let mut guard = SESSION_INDEXES.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = guard.get_or_insert_with(HashMap::new);
+    if let Some((at, names)) = known.get(index)
+        && *at == stamp
+    {
+        return Some(names.clone());
+    }
+    let mut names = Names::new();
+    fold_lines(index, 0, |line| {
+        if let Ok(record) = serde_json::from_slice::<Value>(line)
+            && let Some(id) = record.get("id").and_then(Value::as_str)
+        {
+            let name = record.get("thread_name").and_then(Value::as_str).and_then(title_line);
+            names.insert(id.to_owned(), name);
+        }
+    })
+    .ok()?;
+    let names = Arc::new(names);
+    known.insert(index.to_path_buf(), (stamp, names.clone()));
+    Some(names)
 }
 
 fn record_type(record: &Value) -> Option<&str> {

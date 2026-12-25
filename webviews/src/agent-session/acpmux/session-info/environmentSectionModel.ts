@@ -2,9 +2,21 @@ import { type StringKey } from "../i18n";
 import type { SavedEnvironmentDraft } from "../environments";
 import type { AcpmuxSnapshot } from "../model";
 import { chatMachine, type ChatPlace } from "../chatMachine";
+import { isCloudV2Chat } from "../cloudV2";
 import { chatProject } from "./chatFolders";
 
 export type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
+
+/// A chat brought back still has the bridge harness and can retain its old Cloud machine.
+/// Only the panel's machine row and card follow the observed place. Keep the daemon's
+/// identity for a peer or remote viewer, where local to the daemon need not mean this Mac.
+export function sessionInfoMachineSource(
+  summary: Summary | undefined,
+): Pick<Summary, "peer" | "machine" | "host" | "hostKind" | "harness" | "cloudV2"> | undefined {
+  if (summary?.cloudV2?.moved?.place === "local" && isCloudV2Chat(summary))
+    return { peer: summary.peer, machine: summary.machine };
+  return summary;
+}
 
 /// Remote Control's row icon. Shipped: `computeruse.click`, a pointer, as Claude Code desktop marks its
 /// Remote Control row; Leo, 2026-11-01: "i think we should rethink what symbol we have for remote
@@ -20,6 +32,20 @@ export const MACHINE_KIND_LABELS: Readonly<Record<"local" | "ssh" | "cloud", Str
   ssh: "composer.envSSH",
   cloud: "composer.cloud",
 };
+
+/// Session Info's machine row's end word: where the chat runs, said plainly beside the machine's own name. This Mac
+/// rather than Local: Austin (https://github.com/manaflow-ai/cmux/issues/76198) asked that the panel make it very
+/// obvious whether the chat runs on this Mac or on Cloud. The composer chip keeps MACHINE_KIND_LABELS.
+export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "cloud", StringKey>> = {
+  local: "place.thisMac",
+  ssh: "composer.envSSH",
+  cloud: "composer.cloud",
+};
+
+/// Whether Session Info's machine row offers moving the chat (the composer chip's menu, Local, AutoCloud and Cloud).
+/// Off for now (https://github.com/manaflow-ai/cmux/issues/76198): the row says where the chat runs and is no
+/// dropdown. A move already under way still shows its line, Cancel and Retry under the row.
+export const SESSION_INFO_MACHINE_MOVES: boolean = false;
 
 /// What Save keeps of the chat's environment (environments.ts, the New Tab page's saved
 /// environments): this Mac or the SSH machine, and the chat's folder, named after its project. Only

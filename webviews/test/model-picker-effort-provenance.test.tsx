@@ -3,8 +3,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { openEffort } from "./support/effortDropdown";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { openEffort } = await importWithDom(() => import("./support/effortDropdown"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -82,7 +84,8 @@ test.each(["absent", "empty", "unmarked-empty"] as const)(
   "the real picker preserves %s effort capability",
   async (capability) => {
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
-    const { BUNDLED_MODEL_CATALOG, buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+    const { buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+    const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
     const joined = buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,
       acpmux: [

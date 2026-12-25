@@ -8,6 +8,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
 import { stripAnsi } from "./toolOutputModel";
+import { useKept } from "../session-info/keptValue";
 
 /// How much of the end of a task's output an opened note reads.
 export const BACKGROUND_TAIL_BYTES = 16 * 1024;
@@ -27,17 +28,48 @@ export type BackgroundTaskOutput = {
 
 /// The bounded view shown in an expanded tray row. Keeping this at the render edge means a
 /// completed process can retain its full tail in the reader without growing the row indefinitely.
+const CRLF_RE = /\r\n/g;
+const utf8Decoder = new TextDecoder();
+
 export function tailLines(output: string | undefined, maxLines = 10): string | undefined {
   if (!output || maxLines <= 0) return undefined;
-  const lines = stripAnsi(output).replace(/\r\n/g, "\n").split("\n");
-  while (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-  return lines.slice(-maxLines).join("\n");
+  const clean = stripAnsi(output);
+  let end = clean.length;
+  while (end > 0 && clean.charCodeAt(end - 1) === 10) {
+    end -= 1;
+    if (end > 0 && clean.charCodeAt(end - 1) === 13) end -= 1;
+  }
+  if (end === 0) return "";
+  const limit = Math.trunc(maxLines);
+  let start = 0;
+  if (limit > 0) {
+    let cursor = end;
+    let kept = 0;
+    while (kept < limit && cursor > 0) {
+      const nl = clean.lastIndexOf("\n", cursor - 1);
+      kept += 1;
+      if (nl < 0) {
+        start = 0;
+        break;
+      }
+      if (kept === limit) {
+        start = nl + 1;
+        break;
+      }
+      cursor = nl;
+    }
+  }
+  const slice = clean.slice(start, end);
+  return slice.includes("\r\n") ? slice.replace(CRLF_RE, "\n") : slice;
 }
 
 /// What the pane's acpmux client offers for a chat's background processes.
 export type BackgroundTaskOutputSource = {
   listProcesses(sessionId: string): Promise<unknown>;
   tailProcess(processId: string, maxBytes: number): Promise<unknown>;
+  /// The end of an acpmux background task's output and its record (`_acpmux/bg/output`), by its
+  /// `bg-…` id: what a "Background task finished: bg-…" line opens to (backgroundTurnTask.ts).
+  tailTask?(taskId: string, maxBytes: number): Promise<unknown>;
 };
 
 /// The source and the chat it reads for; none outside the app's pane (tests, the gallery's preview).
@@ -63,7 +95,9 @@ function processFor(
     return {
       id: raw.id,
       ...(Number.isInteger(raw.exitCode) ? { exitCode: raw.exitCode as number } : {}),
-      codex: raw.harness === "codex",
+      // A task acpmux's daemon runs keeps its output in acpmux's own spool, whatever the chat's
+      // harness (acpmux hub/bg_registry.rs): only a Codex harness's own process has none.
+      codex: raw.harness === "codex" && raw.daemonTask !== true,
       running: raw.state === "running",
     };
   }
@@ -78,8 +112,9 @@ export function tailText(reply: unknown): { output: string; cut: boolean } | und
   let text: string;
   try {
     const binary = atob(raw.data);
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    text = new TextDecoder().decode(bytes);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    text = utf8Decoder.decode(bytes);
   } catch {
     return undefined;
   }
@@ -160,6 +195,11 @@ export function prefetchBackgroundTaskOutput(
 
 /// How long a note must stay drawn before it reads its task (a fast scroll past reads nothing).
 export const BACKGROUND_PREFETCH_DELAY_MS = 150;
+/// The first wait before a drawn note reads again a read that failed or found its task running; it
+/// doubles each time (0.5, 1, 2, 4, 8 s), and a note reads again at most BACKGROUND_REREAD_LIMIT times
+/// (a task that never ends reads a bounded number of times however long its note stays drawn).
+export const BACKGROUND_REREAD_MS = 500;
+export const BACKGROUND_REREAD_LIMIT = 5;
 
 export type BackgroundTaskRead = {
   output: BackgroundTaskOutput;
@@ -196,11 +236,30 @@ export function useBackgroundTaskOutput(toolCallId: string, wanted: boolean): Ba
     return read;
   }, [reader, toolCallId, key]);
   const missing = output === undefined && Boolean(key);
+  // A read that failed (a daemon too busy to answer) or found the task still running is read again
+  // while the note stays drawn, after a backoff, so the reader's click finds it answered. Before,
+  // only the click read again; on a busy daemon that read outlasted the click's hold, so the note
+  // opened to its stub and grew into the card when the read came (Leo, 11-28 frames: "3 background
+  // tasks finished", a note opening in two stages).
+  const unsettled = Boolean(key) && output !== undefined && (output.unread === true || output.running === true);
+  const retries = useRef({ key: "", count: 0 });
+  // Started over for a new read, through useKept (keptValue.ts): a ref read during render keeps this
+  // hook out of the React Compiler.
+  useKept(retries, (last) => (last.key !== key ? { key, count: 0 } : last));
   useEffect(() => {
-    if (!wanted || !missing) return;
-    const timer = setTimeout(request, BACKGROUND_PREFETCH_DELAY_MS);
+    if (!wanted) return;
+    if (missing) {
+      const timer = setTimeout(request, BACKGROUND_PREFETCH_DELAY_MS);
+      return () => clearTimeout(timer);
+    }
+    if (!unsettled || retries.current.count >= BACKGROUND_REREAD_LIMIT) return;
+    const delay = BACKGROUND_REREAD_MS * 2 ** retries.current.count;
+    const timer = setTimeout(() => {
+      retries.current.count += 1;
+      void request();
+    }, delay);
     return () => clearTimeout(timer);
-  }, [wanted, missing, request]);
+  }, [wanted, missing, unsettled, output, request]);
   // A read that failed, or found the process still running (the harness said it ended before the
   // registry wrote its exit), is not final: a click reads again rather than opening what it has.
   return {

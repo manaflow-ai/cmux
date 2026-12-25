@@ -2,12 +2,13 @@
 // by their precomputed top. Scrolling re-renders only when the first visible row changes, and the
 // row keys are stable, so React keeps the DOM of rows that stay on screen. The viewport is a tiny
 // external store driven by the scroll and resize events (no effects).
+import { observeElementResize } from "../ui/sharedResizeObserver";
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { rowAt, scrollToReveal, visibleRows, type GridLayout } from "./gridModel";
 
 export class GridViewport {
   private element: HTMLElement | null = null;
-  private observer?: ResizeObserver;
+  private stopResize?: () => void;
   private state = { row: 0, height: 0, top: 0 };
   private readonly listeners = new Set<() => void>();
   /** Called with the usable width when it changes (the store derives columns from it). */
@@ -26,14 +27,12 @@ export class GridViewport {
   readonly attach = (element: HTMLElement | null) => {
     if (this.element === element) return;
     this.element?.removeEventListener("scroll", this.onScroll);
-    this.observer?.disconnect();
+    this.stopResize?.();
+    this.stopResize = undefined;
     this.element = element;
     if (!element) return;
     element.addEventListener("scroll", this.onScroll, { passive: true });
-    if (typeof ResizeObserver !== "undefined") {
-      this.observer = new ResizeObserver(() => this.measure());
-      this.observer.observe(element);
-    }
+    this.stopResize = observeElementResize(element, () => this.measure());
     this.measure();
   };
 
@@ -119,6 +118,7 @@ export function VirtualGrid<T>({
           <div className="icon-grid-empty">{empty}</div>
         ) : (
           <div className="icon-grid-body" style={{ height: layout.height }}>
+            {/* visible-only-ok: `rows` is the grid's windowed rows (only those near the viewport), not every icon. */}
             {rows.map((row) =>
               row.kind === "header" ? (
                 <div key={row.key} className="icon-grid-header" style={{ transform: `translateY(${row.top}px)` }}>
@@ -127,6 +127,7 @@ export function VirtualGrid<T>({
                 </div>
               ) : (
                 <div key={row.key} className="icon-grid-row" style={{ transform: `translateY(${row.top}px)` }}>
+                  {/* visible-only-ok: one grid row's icons, bounded by the column count. */}
                   {row.items.map((item, offset) => {
                     const index = row.first + offset;
                     return (
@@ -166,9 +167,4 @@ export function dockedHeader<T>(layout: GridLayout<T>, top: number): { title: st
     if (row.kind === "header") return { title: row.title, count: row.count };
   }
   return null;
-}
-
-/** The docked header's title, or null. */
-export function dockedTitle<T>(layout: GridLayout<T>, top: number): string | null {
-  return dockedHeader(layout, top)?.title ?? null;
 }

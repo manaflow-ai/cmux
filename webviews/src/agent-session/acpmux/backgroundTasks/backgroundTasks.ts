@@ -10,6 +10,11 @@
 // group the running tasks come first, oldest first, then the finished ones, the latest first, which
 // the panel folds under "N finished". The group's counts line ("39 tasks, 3 failed") counts both.
 //
+// Subagents the rows no longer hold (a chat whose page is only its newest records, while its helpers
+// started hours earlier) come from acpmux's own list of the chat's subagents (`listed`,
+// listedSubagents.ts): each is a group of its own with no tasks, which drills into its transcript
+// as any other does (its own records, read by id).
+//
 // All of it is derived from acpmux's snapshot: the rows and `subagentViews` (subagentFold.ts), the
 // process registry's commands (session-info/processes.ts `backgroundCommands`) and the started chats
 // (started/startedSessions.ts). Nothing here is kept by hand; the panel's own state is which groups
@@ -27,10 +32,12 @@
 // agent; the workflow's own line opens no transcript, since it has none. Stop is the workflow's own,
 // on its line, as in the workflow pane (summary/WorkflowSideTab.tsx): acpmux stops a run, not one
 // agent of it, so a workflow's agents carry no stop button of their own.
+import { intl } from "../../../ui/intl";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import type { BackgroundCommand } from "../session-info/processes";
+import { stopId, type BackgroundCommand } from "../session-info/processes";
 import type { StartedSession } from "../started/startedSessions";
 import { subagentsIn } from "../subagents/subagentRows";
+import type { ListedSubagent } from "./listedSubagents";
 import type { Subagent } from "../subagents/subagentFold";
 import { workflowDetailRequest, workflowOf } from "../summary/foldWorkflows";
 import type { WorkflowAgent } from "../summary/workflow";
@@ -56,6 +63,10 @@ export type BackgroundTask = {
   /// The subagent whose transcript holds the task (the group's own, or for a nested subagent
   /// itself): clicking the task opens that transcript in the panel, scrolled to `rowId`.
   agentId?: string;
+  /// Harness child conversation id for on-demand `_acpmux/subagent_transcript` readback (Antigravity).
+  transcriptAgentId?: string;
+  /// Folded subagent snapshot, whose live progress refreshes a pulled transcript while open.
+  subagent?: Subagent;
   rowId?: string;
   /// A command's tool call, which its terminal opens by (processTerminal.ts).
   toolCallId?: string;
@@ -87,6 +98,10 @@ export type BackgroundGroup = {
   failed: number;
   /// The subagent the group is (drills into its transcript), or the started chat (opens it).
   agentId?: string;
+  /// Harness child conversation id for on-demand `_acpmux/subagent_transcript` readback (Antigravity).
+  transcriptAgentId?: string;
+  /// Folded subagent snapshot, whose live progress refreshes a pulled transcript while open.
+  subagent?: Subagent;
   sessionId?: string;
   stop?: StopTarget;
 };
@@ -103,6 +118,9 @@ export type BackgroundInput = {
   /// Groups the person cleared (Clear finished): ended groups whose id is here are left out. A
   /// group that runs again (a restarted subagent keeps its id) shows again.
   dismissed?: ReadonlySet<string>;
+  /// Every subagent acpmux lists for the chat (`_acpmux/subagents`): those the rows lack join as
+  /// groups of their own; the rows' own say wins for the rest.
+  listed?: readonly ListedSubagent[];
 };
 
 /// A subagent's tasks by the view array they were read from (see the header's Cost).
@@ -223,16 +241,33 @@ function workflowTasks(node: Subagent, sessionId: string | undefined): Backgroun
   return tasks;
 }
 
-const byStart = (a: { startedAt?: number; id: string }, b: { startedAt?: number; id: string }) =>
-  (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.id.localeCompare(b.id);
-const byLatestEnd = (a: BackgroundTask, b: BackgroundTask) =>
-  (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0) || a.id.localeCompare(b.id);
+const compareStart = (
+  collator: Intl.Collator,
+  a: { startedAt?: number; id: string },
+  b: { startedAt?: number; id: string },
+) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || collator.compare(a.id, b.id);
+const compareLatestEnd = (
+  collator: Intl.Collator,
+  a: { endedAt?: number; startedAt?: number; id: string },
+  b: { endedAt?: number; startedAt?: number; id: string },
+) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0) || collator.compare(a.id, b.id);
 
 /// Splits tasks into running (oldest first) and finished (the latest first) and counts them.
-function split(tasks: readonly BackgroundTask[]) {
-  const running = tasks.filter((task) => task.state === "running").sort(byStart);
-  const finished = tasks.filter((task) => task.state !== "running").sort(byLatestEnd);
-  const failed = finished.reduce((n, task) => n + (task.state === "failed" ? 1 : 0), 0);
+function split(tasks: readonly BackgroundTask[], collator: Intl.Collator = intl.Collator()) {
+  const running: BackgroundTask[] = [];
+  const finished: BackgroundTask[] = [];
+  let failed = 0;
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
+    if (task.state === "running") {
+      running.push(task);
+    } else {
+      finished.push(task);
+      if (task.state === "failed") failed += 1;
+    }
+  }
+  if (running.length > 1) running.sort((a, b) => compareStart(collator, a, b));
+  if (finished.length > 1) finished.sort((a, b) => compareLatestEnd(collator, a, b));
   return { running, finished, total: tasks.length, failed };
 }
 
@@ -243,7 +278,8 @@ export const isLive = (group: BackgroundGroup): boolean => group.state === "runn
 /// The panel's groups: the running ones first, oldest first, so a group never jumps while it runs;
 /// then the ended ones, the latest first. Cleared groups that ended are left out.
 export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new WeakMap()): BackgroundGroup[] {
-  const { rows, views, commands, sessions, chatName, sessionId, dismissed } = input;
+  const { rows, views, commands, sessions, chatName, sessionId, dismissed, listed } = input;
+  const idCollator = intl.Collator();
   const agents = subagentsIn(rows, views);
   const children = new Map<string, Subagent[]>();
   for (const agent of agents.values()) {
@@ -257,7 +293,11 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
   // subagents' commands stay the chat's, as Session Info lists them.
   const rootOf = (id: string): string | undefined => {
     let at = agents.get(id);
-    const seen = new Set<string>();
+    if (!at || at.parent === null || !agents.has(at.parent)) return at?.id;
+    const firstId = at.id;
+    at = agents.get(at.parent);
+    if (!at || at.parent === null || !agents.has(at.parent) || at.id === firstId) return at?.id;
+    const seen = new Set<string>([firstId]);
     while (at && at.parent !== null && agents.has(at.parent) && !seen.has(at.id)) {
       seen.add(at.id);
       at = agents.get(at.parent);
@@ -275,7 +315,7 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
     command: command.command,
     ...(command.processId !== undefined && { processId: command.processId }),
     ...(command.state === "running" &&
-      command.processId !== undefined && { stop: { kind: "process", id: command.processId } as StopTarget }),
+      stopId(command) !== undefined && { stop: { kind: "process", id: stopId(command)! } as StopTarget }),
   });
   const ownCommands: BackgroundCommand[] = [];
   const agentCommands = new Map<string, BackgroundTask[]>();
@@ -289,7 +329,10 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
       continue;
     }
     if (command.workflowAgent !== undefined) startedBy.set(command.id, command.workflowAgent);
-    agentCommands.set(root, [...(agentCommands.get(root) ?? []), commandTask(command)]);
+    const cmdList = agentCommands.get(root);
+    const task = commandTask(command);
+    if (cmdList) cmdList.push(task);
+    else agentCommands.set(root, [task]);
   }
   const groups: BackgroundGroup[] = [];
   for (const agent of agents.values()) {
@@ -318,7 +361,10 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
         startedAt: child.startedAt,
         endedAt: child.endedAt,
         // A nested workflow has no transcript of its own to open (its agents' are in its run).
-        ...(child.kind !== "workflow" && { agentId: child.id }),
+        ...(child.kind !== "workflow" && {
+          agentId: child.id,
+          ...(child.agentId ? { transcriptAgentId: child.agentId, subagent: child } : {}),
+        }),
         ...(nodeState(child) === "running" && { stop: { kind: "agent", id: child.id } as StopTarget }),
       });
     // A nested workflow's agents are tasks of the top agent too, each opening its own transcript.
@@ -352,13 +398,18 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
       kind: "agent",
       name: agent.task?.trim() || agent.name,
       state,
-      startedAt: agent.startedAt,
+      // An unknown start shows no time (subagent.ts `startUnknown`), never a "0s".
+      startedAt: agent.startUnknown ? undefined : agent.startedAt,
       endedAt: agent.endedAt,
-      ...(!isWorkflow && { agentId: agent.id }),
+      ...(!isWorkflow && {
+        agentId: agent.id,
+        ...(agent.agentId ? { transcriptAgentId: agent.agentId, subagent: agent } : {}),
+      }),
       ...(state === "running" && { stop: { kind: "agent", id: agent.id } as StopTarget }),
-      ...split(tasks),
+      ...split(tasks, idCollator),
     });
   }
+  groups.push(...listedGroups(listed, agents, idCollator));
   for (const session of sessions) {
     const state = sessionState(session);
     groups.push({
@@ -379,31 +430,106 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
   );
   if (keptCommands.length > 0) {
     const tasks: BackgroundTask[] = keptCommands.map(commandTask);
-    const parts = split(tasks);
-    const starts = tasks.map((task) => task.startedAt).filter((at): at is number => at !== undefined);
-    const ends = tasks.map((task) => task.endedAt).filter((at): at is number => at !== undefined);
+    const parts = split(tasks, idCollator);
+    let minStart: number | undefined;
+    let maxEnd: number | undefined;
+    let hasStopped = false;
+    for (let i = 0; i < tasks.length; i += 1) {
+      const task = tasks[i]!;
+      if (task.state === "stopped") hasStopped = true;
+      if (task.startedAt !== undefined && (minStart === undefined || task.startedAt < minStart)) {
+        minStart = task.startedAt;
+      }
+      if (task.endedAt !== undefined && (maxEnd === undefined || task.endedAt > maxEnd)) {
+        maxEnd = task.endedAt;
+      }
+    }
     groups.push({
       id: "commands",
       kind: "commands",
       name: chatName,
-      state:
-        parts.running.length > 0
-          ? "running"
-          : parts.failed > 0
-            ? "failed"
-            : tasks.some((task) => task.state === "stopped")
-              ? "stopped"
-              : "done",
-      startedAt: starts.length > 0 ? Math.min(...starts) : undefined,
-      endedAt: parts.running.length > 0 || ends.length === 0 ? undefined : Math.max(...ends),
+      state: parts.running.length > 0 ? "running" : parts.failed > 0 ? "failed" : hasStopped ? "stopped" : "done",
+      startedAt: minStart,
+      endedAt: parts.running.length > 0 ? undefined : maxEnd,
       ...parts,
     });
   }
-  const live = groups.filter(isLive).sort(byStart);
-  const ended = groups
-    .filter((group) => !isLive(group) && !dismissed?.has(clearKey(group)))
-    .sort((a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0) || a.id.localeCompare(b.id));
-  return [...live, ...ended];
+  const live: BackgroundGroup[] = [];
+  const ended: BackgroundGroup[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (isLive(group)) live.push(group);
+    else if (!dismissed?.has(clearKey(group))) ended.push(group);
+  }
+  if (live.length > 1) live.sort((a, b) => compareStart(idCollator, a, b));
+  if (ended.length > 1) ended.sort((a, b) => compareLatestEnd(idCollator, a, b));
+  for (let i = 0; i < ended.length; i += 1) live.push(ended[i]!);
+  return live;
+}
+
+/// Groups for the listed subagents the rows lack: one per top one (started by the chat, or by a
+/// subagent nobody lists), its listed descendants its tasks. One under a subagent the rows hold is
+/// that subagent's, whose own rows name it, and is left out here.
+function listedGroups(
+  listed: readonly ListedSubagent[] | undefined,
+  agents: ReadonlyMap<string, Subagent>,
+  idCollator: Intl.Collator,
+): BackgroundGroup[] {
+  if (!listed || listed.length === 0) return [];
+  const missing = new Map<string, ListedSubagent>();
+  for (const each of listed) if (!agents.has(each.id) && !missing.has(each.id)) missing.set(each.id, each);
+  const rootOf = (each: ListedSubagent): ListedSubagent | undefined => {
+    let at = each;
+    if (at.parent === null) return at;
+    if (agents.has(at.parent)) return undefined;
+    const next = missing.get(at.parent);
+    if (!next) return at;
+    const firstId = at.id;
+    at = next;
+    if (at.parent === null || at.id === firstId) return at;
+    const seen = new Set<string>([firstId]);
+    while (at.parent !== null && !seen.has(at.id)) {
+      seen.add(at.id);
+      if (agents.has(at.parent)) return undefined;
+      const up = missing.get(at.parent);
+      if (!up) break;
+      at = up;
+    }
+    return at;
+  };
+  const tasks = new Map<string, BackgroundTask[]>();
+  const roots: ListedSubagent[] = [];
+  for (const each of missing.values()) {
+    const root = rootOf(each);
+    if (!root) continue;
+    if (root === each) {
+      roots.push(each);
+      continue;
+    }
+    const list = tasks.get(root.id) ?? [];
+    list.push({
+      id: each.id,
+      kind: "agent",
+      title: each.title ?? each.id,
+      state: each.state,
+      startedAt: each.startedAt,
+      endedAt: each.endedAt,
+      ...(each.kind !== "workflow" && { agentId: each.id }),
+      ...(each.state === "running" && { stop: { kind: "agent", id: each.id } as StopTarget }),
+    });
+    tasks.set(root.id, list);
+  }
+  return roots.map((each) => ({
+    id: `agent:${each.id}`,
+    kind: "agent" as const,
+    name: each.title ?? each.id,
+    state: each.state,
+    startedAt: each.startedAt,
+    endedAt: each.endedAt,
+    ...(each.kind !== "workflow" && { agentId: each.id }),
+    ...(each.state === "running" && { stop: { kind: "agent", id: each.id } as StopTarget }),
+    ...split(tasks.get(each.id) ?? [], idCollator),
+  }));
 }
 
 /// What Clear finished records for a group: its id with what it ended as (its end, its task count).

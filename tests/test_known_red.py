@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import multiprocessing
+import os
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -20,6 +24,47 @@ ROOT = HERE.parent
 _spec = importlib.util.spec_from_file_location("known_red", HERE / "known_red.py")
 known_red = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(known_red)
+
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _audit_chunk(chunk: list[Path]) -> list[str]:
+    return known_red.audit(chunk)
+
+
+def _audit_parallel(paths: list[Path]) -> list[str]:
+    if sys.platform == "win32" or threading.active_count() != 1 or len(paths) < 64:
+        return known_red.audit(paths)
+    if getattr(sys.modules.get(__name__), "_audit_chunk", None) is not _audit_chunk:
+        return known_red.audit(paths)
+    workers = min(_usable_cpus(), max(1, len(paths) // 64))
+    if workers < 2:
+        return known_red.audit(paths)
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return known_red.audit(paths)
+    chunk_size = (len(paths) + workers - 1) // workers
+    chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+    try:
+        pool = ctx.Pool(processes=len(chunks))
+    except (OSError, ValueError):
+        return known_red.audit(paths)
+    try:
+        parts = pool.map(_audit_chunk, chunks)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    return [item for part in parts for item in part]
 
 
 def outcome(until: str, today: str) -> unittest.TestResult:
@@ -93,10 +138,10 @@ class KnownRed(unittest.TestCase):
 
     def test_no_tracked_test_skips_against_an_issue_without_an_expiry(self) -> None:
         listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", ":(glob)**/test_*.py"],
-                                capture_output=True, text=True, check=True).stdout.split("\0")
+                                capture_output=True, text=True, check=True, timeout=60).stdout.split("\0")
         paths = [ROOT / p for p in listed if p and (ROOT / p).is_file()]
         self.assertGreater(len(paths), 100)
-        self.assertEqual(known_red.audit(paths), [],
+        self.assertEqual(_audit_parallel(paths), [],
                          "use tests/known_red.py's @known_red(issue, until, reason) for a skip against an issue")
 
 

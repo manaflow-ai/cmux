@@ -22,6 +22,9 @@ public struct WorkspaceAddressSuggestions: View {
                 TabsKitAddressSuggestions(below(editing))
             }
             .padding(.top, editing.safeTop + 8)
+            // Rows between the screen's side insets; the background still fills the screen.
+            .padding(.leading, editing.safeLeading)
+            .padding(.trailing, editing.safeTrailing)
             .background(theme.colors.pageBackground)
         } else {
             TabsKitAddressSuggestions(editing)
@@ -48,7 +51,7 @@ public struct WorkspaceAddressSuggestions: View {
                     hit.run()
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: hit.systemImage).font(.system(size: 17))
+                        Image(symbol: hit.systemImage).font(.system(size: 17))
                             .frame(width: 24, height: 24)
                             .foregroundStyle(theme.colors.secondaryLabel)
                         VStack(alignment: .leading, spacing: 2) {
@@ -121,10 +124,13 @@ public struct WorkspaceAddressSuggestions: View {
         }
     }
 
-    /// The kit's suggestions start right under the row, not under the status bar.
+    /// The kit's suggestions start right under the row, not under the status bar, and inside the
+    /// side insets this view already keeps.
     private func below(_ editing: TabsKitAddressEditing) -> TabsKitAddressEditing {
         var editing = editing
         editing.safeTop = 0
+        editing.safeLeading = 0
+        editing.safeTrailing = 0
         return editing
     }
 }

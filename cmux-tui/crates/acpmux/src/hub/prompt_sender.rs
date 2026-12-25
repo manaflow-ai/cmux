@@ -7,6 +7,7 @@
 //! so with no name. A person's prompt carries none. The agent's blocks are
 //! unchanged; harnesses that do not know the key ignore it.
 
+use crate::claude_stdio::prompt_suggestions::PERSON_TURN;
 use serde_json::{Map, Value, json};
 
 /// [`add_sender`] for a steer's class and provenance.
@@ -27,9 +28,57 @@ pub(super) fn run_params(
     prompt: Value,
     run: &super::queue::PromptRun,
     provenance: Option<&Value>,
+    chief_relay: bool,
 ) -> Value {
     let class = run.class.map(crate::prompt_class::PromptClass::as_str);
-    turn_params(agent_sid, prompt, run.agent.as_deref(), class, run.provenance.as_ref(), provenance)
+    let mut params = turn_params(
+        agent_sid,
+        prompt,
+        run.agent.as_deref(),
+        class,
+        run.provenance.as_ref(),
+        provenance,
+    );
+    if person_turn(run, provenance) {
+        // Only this relay path skips restoring team and session
+        // context. Older personTurn prompts could contain both.
+        let direct =
+            chief_relay && run.agent.is_none() && run.provenance.is_none() && provenance.is_none();
+        mark_person_turn(&mut params, direct);
+    }
+    params
+}
+
+/// Whether a person's own prompt starts the turn of `run` (`provenance`: the turn's effective
+/// one): no other agent's message, none of acpmux's own prompts (`inbox::persons_prompt`) and no
+/// trigger's delivery. Only such a turn asks Claude Code to predict the next prompt
+/// (`claude_stdio/prompt_suggestions.rs`) or makes a recap worth asking for (`away_recap.rs`):
+/// another agent never reads either.
+pub(super) fn person_turn(run: &super::queue::PromptRun, provenance: Option<&Value>) -> bool {
+    super::inbox::persons_prompt(run.agent.as_deref(), provenance)
+        && !crate::prompt_provenance::is_trigger(run.provenance.as_ref())
+        && !crate::prompt_provenance::is_trigger(provenance)
+}
+
+/// `_meta.acpmux.personTurn: true` ([`PERSON_TURN`], which the backend reads) on a turn's params
+/// ([`person_turn`]), beside its sender.
+fn mark_person_turn(params: &mut Value, direct: bool) {
+    let Some(fields) = params.as_object_mut() else { return };
+    let meta = fields.entry("_meta").or_insert_with(|| json!({}));
+    if !meta.is_object() {
+        *meta = json!({});
+    }
+    let Some(meta) = meta.as_object_mut() else { return };
+    let acpmux = meta.entry("acpmux").or_insert_with(|| json!({}));
+    if !acpmux.is_object() {
+        *acpmux = json!({});
+    }
+    if let Some(acpmux) = acpmux.as_object_mut() {
+        acpmux.insert(PERSON_TURN.into(), json!(true));
+        if direct {
+            acpmux.insert("directChiefMessage".into(), json!(true));
+        }
+    }
 }
 
 /// [`run_params`] apart from the run: marks by `effective`, sender by `own`.
@@ -86,9 +135,39 @@ fn sender_meta(
     // learns who first sent it, beside its `editedBy`.
     let edited = provenance.is_some_and(|p| p.get(crate::prompt_provenance::EDITED_BY).is_some());
     let named = edited.then(|| super::digest::named_sender(provenance)).flatten();
-    let name = agent.filter(|n| !n.is_empty()).or(named.as_deref());
-    let unverified = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str)
-        == Some(crate::prompt_provenance::UNVERIFIED_KIND);
+    // Already queued notices may outlive the daemon that batched
+    // them. Neither an internal prompt nor a digest authorizes acting
+    // as the person. Keep that property at the ACP boundary, including
+    // steers, even when there is no single originating agent.
+    let unverified = crate::prompt_provenance::is_unverified(provenance);
+    // Only the person's own prompt has no provenance. A teammate
+    // (person_message) or an unfamiliar daemon-generated delivery
+    // must never become an owner message just because it lacks an agent.
+    let internal = !unverified && provenance.is_some();
+    let teammate = crate::author::of_provenance(provenance)
+        .map(|id| provenance.and_then(|p| p.get("fromName")).and_then(Value::as_str).unwrap_or(id));
+    // The sender flag is a display preference. A proven session's own
+    // name, never an alias supplied with --from, is its relay identity.
+    let bound = provenance
+        .filter(|p| {
+            p.get("kind").and_then(Value::as_str) == Some("session_message")
+                && p.get("verified").and_then(Value::as_bool) == Some(true)
+        })
+        .and_then(|p| {
+            // Legacy stamped labels contain no independent binding.
+            if p.get(crate::prompt_provenance::FROM_CHIEF).is_some() {
+                p.get("boundSessionName")
+            } else {
+                p.get("fromName")
+            }
+        })
+        .and_then(Value::as_str);
+    let name = bound
+        .or(teammate)
+        .or(agent)
+        .filter(|n| !n.is_empty())
+        .or(named.as_deref())
+        .or(internal.then_some("acpmux"));
     if name.is_none() && !unverified {
         return;
     }
@@ -97,6 +176,12 @@ fn sender_meta(
         sender.insert("name".into(), json!(name));
     }
     origin_fields(&mut sender, provenance);
+    // A verified caller, relay or host token may still attach a
+    // display-only label. Only session_message was constructed by the
+    // daemon from the sending session, without a caller-supplied name.
+    if let Some(bound) = bound.filter(|n| !n.is_empty()) {
+        sender.insert("sessionName".into(), json!(bound));
+    }
     if let Some(class) = class {
         sender.insert("class".into(), json!(class));
     }
@@ -109,6 +194,11 @@ fn sender_meta(
     let chief = provenance.and_then(|p| p.get(crate::prompt_provenance::FROM_CHIEF));
     if let Some(chief) = chief.and_then(Value::as_str) {
         sender.insert("chief".into(), json!(chief));
+        if bound.is_some()
+            && let Some(label) = provenance.and_then(|p| p.get("fromName")).and_then(Value::as_str)
+        {
+            sender.insert("chiefLabel".into(), json!(label));
+        }
     }
     // Params are always an object here (`prompt_params`, a steer's); anything
     // else is left as it is.
@@ -120,6 +210,34 @@ fn sender_meta(
     if let Some(meta) = meta.as_object_mut() {
         meta.insert("acpmux".into(), json!({"sender": Value::Object(sender)}));
     }
+}
+
+/// A Chief already running at daemon upgrade may interpret any name as
+/// a grant, including a sanitized alias, or a name cleaned to nothing
+/// as an owner prompt. Omit it when old receivers cannot safely use
+/// it. They handle a sender with no name as an unverified agent.
+pub(super) fn for_chief(params: &mut Value) {
+    let Some(sender) = params.pointer_mut("/_meta/acpmux/sender").and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(name) = sender.remove("name") else {
+        return;
+    };
+    let bound = sender.get("verified") == Some(&Value::Bool(true))
+        && sender.get("sessionName") == Some(&name)
+        && sender.get("sessionId").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+    let slot = if !bound {
+        sender.remove("chief");
+        "displayName"
+    } else if sender.contains_key("chief")
+        || name.as_str().is_none_or(|s| s.len() > 64 || crate::session_name::validate(s).is_err())
+    {
+        "relayName"
+    } else {
+        "name"
+    };
+    sender.insert(slot.into(), name);
 }
 
 /// Who the daemon knows sent it, apart from its name: copied from the provenance as the daemon
@@ -154,118 +272,6 @@ fn origin_fields(sender: &mut Map<String, Value>, provenance: Option<&Value>) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_agent_message_names_its_sender_class_and_thread() {
-        let provenance = json!({"kind": "agent_message", "threadId": "t1"});
-        let params =
-            prompt_params("s", json!([]), Some("lane-a"), Some("question"), Some(&provenance));
-        assert_eq!(
-            params["_meta"]["acpmux"]["sender"],
-            json!({"name": "lane-a", "class": "question", "threadId": "t1"})
-        );
-        assert_eq!(params["sessionId"], "s");
-    }
-
-    #[test]
-    fn a_steer_keeps_its_own_meta_and_names_its_sender() {
-        let mut params = json!({"sessionId": "s", "prompt": [], "_meta": {"steer": true}});
-        add_sender(&mut params, Some("lane-a"), None, None);
-        assert_eq!(
-            params["_meta"],
-            json!({"steer": true, "acpmux": {"sender": {"name": "lane-a"}}})
-        );
-    }
-
-    #[test]
-    fn a_chiefs_message_names_its_chief() {
-        // A Chief's turn session sent it (`prompt_provenance::stamp_chief`):
-        // the relay of another Chief (`cmux chief acp`) routes its reply
-        // back into that Chief's chat by this id.
-        let provenance = json!({"kind": "session_message", "from": "s-turn",
-            "fromName": "Codex Chief", "fromChief": "agent_codex", "threadId": "t2"});
-        let params =
-            prompt_params("s", json!([]), Some("Codex Chief"), Some("question"), Some(&provenance));
-        assert_eq!(
-            params["_meta"]["acpmux"]["sender"],
-            json!({"name": "Codex Chief", "sessionId": "s-turn", "class": "question", "threadId": "t2",
-                   "chief": "agent_codex"})
-        );
-    }
-
-    #[test]
-    fn the_agent_learns_who_the_daemon_knows_sent_it_apart_from_its_name() {
-        let session = crate::prompt_provenance::session_message("s-a", "lane-a", "s-b");
-        let session = crate::prompt_provenance::observed(session, "unix");
-        let params = prompt_params("s", json!([]), Some("lane-a"), None, Some(&session));
-        assert_eq!(
-            params["_meta"]["acpmux"]["sender"],
-            json!({"name": "lane-a", "verified": true, "transport": "unix", "sessionId": "s-a"})
-        );
-        let named = crate::prompt_provenance::observed(
-            crate::prompt_provenance::named_sender("codex@box", "s-b"),
-            "unix",
-        );
-        let params = prompt_params("s", json!([]), Some("codex@box"), None, Some(&named));
-        assert_eq!(params["_meta"]["acpmux"]["sender"]["verified"], false);
-        // A prompt no proof attributes says so, with no name: never the owner's.
-        let unknown = crate::prompt_provenance::unverified("s-b", "unix", Map::new());
-        let params = prompt_params("s", json!([]), None, None, Some(&unknown));
-        assert_eq!(
-            params["_meta"]["acpmux"]["sender"],
-            json!({"verified": false, "transport": "unix"})
-        );
-        // The program the daemon saw send it goes along (`sender_program.rs`).
-        let mut seen = unknown.clone();
-        seen["program"] = json!({"name": "next-autoland"});
-        let params = prompt_params("s", json!([]), None, None, Some(&seen));
-        assert_eq!(
-            params["_meta"]["acpmux"]["sender"]["program"],
-            json!({"name": "next-autoland"})
-        );
-    }
-
-    #[test]
-    fn an_edited_agent_message_still_names_its_sender_to_the_agent() {
-        let provenance = json!({
-            "kind": "agent_message",
-            "from": "lane-a",
-            "editedBy": {"actor": "owner"},
-        });
-        let params = prompt_params("s", json!([]), None, None, Some(&provenance));
-        assert_eq!(
-            params["_meta"]["acpmux"]["sender"],
-            json!({"name": "lane-a", "editedBy": {"actor": "owner"}})
-        );
-    }
-
-    #[test]
-    fn a_fan_in_turn_routes_its_sender_by_its_heads_chief_and_thread() {
-        // A fan-in turn marks its blocks by its digest (`turns.rs`), but a relay
-        // (`cmux chief acp`) still routes the reply by the head message's Chief and thread.
-        let head = json!({"kind": "session_message", "from": "s-turn",
-            "fromName": "Codex Chief", "fromChief": "agent_codex", "threadId": "t2"});
-        let digest = json!({"kind": "agent_digest", "messages": [head.clone()]});
-        let params = turn_params(
-            "s",
-            json!([{"type": "text", "text": "hi"}]),
-            Some("Codex Chief"),
-            Some("question"),
-            Some(&head),
-            Some(&digest),
-        );
-        let sender = &params["_meta"]["acpmux"]["sender"];
-        assert_eq!(sender["chief"], "agent_codex");
-        assert_eq!(sender["threadId"], "t2");
-        assert_eq!(sender["sessionId"], "s-turn");
-    }
-
-    #[test]
-    fn a_persons_prompt_names_no_sender() {
-        let params = prompt_params("s", json!([{"type": "text", "text": "hi"}]), None, None, None);
-        assert_eq!(params, json!({"sessionId": "s", "prompt": [{"type": "text", "text": "hi"}]}));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "prompt_sender_tests.rs"]
+mod tests;

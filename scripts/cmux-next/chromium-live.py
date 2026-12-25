@@ -56,6 +56,7 @@ import sys
 import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+import live_frames  # noqa: E402  (a frame of each swapped engine in the chat, RFD 0152)
 
 FRAMEWORK_REL = Path("Contents/Frameworks/Chromium Embedded Framework.framework")
 BINARY_NAME = "Chromium Embedded Framework"
@@ -96,6 +97,50 @@ def run(argv: list[str], *, input: bytes | None = None, check: bool = True,
 # --- the app and its helpers ---------------------------------------------------------------------
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+
+
+def _linux_ps_table(proc: str = "/proc") -> list[tuple[int, int, str]]:
+    procs: list[tuple[int, int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        stat_raw = fh.read()
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        cmd_raw = fh.read()
+                except OSError:
+                    continue
+                if not cmd_raw:
+                    continue
+                rparen = stat_raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = stat_raw[rparen + 2:].split()
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                args = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if args:
+                    procs.append((int(name), int(fields[1]), args))
+    except OSError:
+        return []
+    return procs
+
+
+def _linux_pid_args(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
 def parse_ps(text: str) -> list[tuple[int, int, str]]:
     procs = []
     for line in text.splitlines():
@@ -127,7 +172,10 @@ def helpers_to_end(procs: list[tuple[int, int, str]], app_pid: int, gpu: bool) -
 
 def running_app() -> Path:
     """The running cmux app bundle that embeds Chromium (one, else --app is needed)."""
-    procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="]).stdout.decode(errors="replace"))
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        procs = _linux_ps_table()
+    else:
+        procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="], timeout=10).stdout.decode(errors="replace"))
     apps = set()
     for _, _, args in procs:
         if "--type=" in args or ".app/Contents/MacOS/" not in args:
@@ -193,7 +241,10 @@ def chromium_tabs() -> list[str]:
 
 
 def respawn(app: Path, gpu: bool = False) -> dict:
-    procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="]).stdout.decode(errors="replace"))
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        procs = _linux_ps_table()
+    else:
+        procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="], timeout=10).stdout.decode(errors="replace"))
     app_pid = app_process(app, procs)
     tabs = chromium_tabs()  # before the renderers end, while every page can still answer
     ended = helpers_to_end(procs, app_pid, gpu)
@@ -364,7 +415,9 @@ class Builder:
             shutil.copy2(previous[-1] / BINARY_NAME, dest)  # rsync sends only the delta
         rsh = shlex.join(self.ssh()[:-1])
         # -L: the build's link to the framework (its own path has spaces) comes back as the file.
-        run(["rsync", "-a", "-L", "-z", "--inplace", "-e", rsh,
+        # No -z: the delta is a few hundred KB, but compression still runs over every matched byte. A
+        # client that falls back to zlib (macOS rsync 2.6.9, openrsync) spent 21.8 s on 460 MB, against 0.77 s.
+        run(["rsync", "-a", "-L", "--inplace", "-e", rsh,
              self.rsync_remote(self.keep + "/framework"), str(dest)])
         if sha256(dest) != report["sha256"]:
             raise LiveError("the fetched framework does not match the build host's sha256")
@@ -378,19 +431,35 @@ class Builder:
 
 
 def sha256(path: Path) -> str:
-    h = hashlib.sha256()
     with path.open("rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 def scan(root: Path) -> dict[str, int]:
-    seen = {}
-    if root.is_dir():
-        for p in root.rglob("*"):
-            if p.is_file() and not p.name.startswith("."):
-                seen[p.relative_to(root).as_posix()] = p.stat().st_mtime_ns
+    seen: dict[str, int] = {}
+    if not root.is_dir():
+        return seen
+    stack = [(os.fspath(root), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{name}/"))
+                        elif not name.startswith(".") and entry.is_file(follow_symlinks=True):
+                            seen[f"{rel_prefix}{name}"] = entry.stat(follow_symlinks=True).st_mtime_ns
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return seen
 
 
@@ -422,6 +491,7 @@ def cycle(cfg: dict, state: Path, builder: Builder, rels: list[str], saved_at: f
         result = swap(app, built, cfg.get("gpu", False))
         t.update(result.pop("seconds"))
         entry["respawn"] = result
+        live_frames.built("chromium", tree=cfg.get("tree"))  # the pages reloaded on the new engine: the chat's frame shows it
     t["save_to_reloaded"] = time.time() - saved_at
     entry["seconds"] = {k: round(v, 3) for k, v in t.items()}
     record(state, entry)
@@ -447,7 +517,10 @@ def pid_file(state: Path) -> Path:
 
 def is_watcher(pid: int) -> bool:
     """Whether PID is still this tool's watcher: a recorded pid can be reused by an unrelated process."""
-    out = run(["ps", "-ww", "-o", "args=", "-p", str(pid)], check=False).stdout.decode(errors="replace")
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        out = _linux_pid_args(pid)
+    else:
+        out = run(["ps", "-ww", "-o", "args=", "-p", str(pid)], check=False, timeout=10).stdout.decode(errors="replace")
     return "chromium-live.py" in out and ("_watch" in out or "--foreground" in out)
 
 
@@ -542,6 +615,7 @@ def start_locked(args, state: Path) -> dict:
     edits.mkdir(parents=True, exist_ok=True)
     cfg = {"build_host": args.build_host, "src": args.src, "out": args.out, "target": args.target,
            "binary_rel": args.binary_rel, "edits": str(edits), "app": str(app), "gpu": args.gpu,
+           "tree": str(tree),
            "session": hashlib.sha256(f"{tree}:{time.time()}".encode()).hexdigest()[:12]}
     (state / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
     (state / "stop").unlink(missing_ok=True)
@@ -571,7 +645,12 @@ def stop_locked(state: Path) -> int:
             time.sleep(0.2)
         if running_pid(state) == pid:
             os.kill(pid, signal.SIGTERM)  # our own watcher, started by `start`
-            time.sleep(0.5)
+            # It exits on SIGTERM: wait until its pid is gone before restoring.
+            gone_by = time.monotonic() + 10
+            while running_pid(state) == pid and time.monotonic() < gone_by:
+                time.sleep(0.1)
+            if running_pid(state) == pid:
+                safe_print(f"note: the watcher {pid} still runs 10 s after SIGTERM; restoring anyway")
     cfg_path = state / "config.json"
     if cfg_path.is_file():
         cfg = json.loads(cfg_path.read_text())

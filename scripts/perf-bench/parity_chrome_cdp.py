@@ -33,7 +33,7 @@ Honesty rules (`selfcheck` proves them on the host):
     whose display went away, is "not run". `--allow-locked-screen` keeps its numbers for a look, with status
     "invalid": they are never table numbers.
 
-It is a bench tool, never a CI gate, job, step or perf-gate row. Python 3.9 standard library only; the installed
+It is a bench tool, not a CI gate, job, step or perf-gate row. Python 3.9 standard library only; the installed
 Google Chrome stable only; no flag that changes rendering, vsync or throttling. It creates no display, changes no
 setting and stops only the Chrome it started (Browser.close, then that exact pid).
 
@@ -70,6 +70,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import chrome_parity as cp  # noqa: E402  (pages, Server, stats, late, LOST_LATE, WINDOW: one definition for both tools)
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _ps_is_system():
+    which = shutil.which("ps")
+    return which is not None and os.path.realpath(which) in ("/bin/ps", "/usr/bin/ps")
+
 
 CHROME_DEFAULT = cp.CHROME_DEFAULT
 # Not one of these changes rendering, vsync, the frame rate or background throttling.
@@ -647,7 +655,32 @@ class Chrome:
 
     @staticmethod
     def main_pid(data):
-        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True).stdout
+        if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+            needle = f"--user-data-dir={data}".encode("utf-8", "surrogateescape")
+            try:
+                with os.scandir("/proc") as it:
+                    for entry in it:
+                        name = entry.name
+                        if not name.isdigit():
+                            continue
+                        fd = -1
+                        try:
+                            fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                            raw = os.read(fd, 65536)
+                        except OSError:
+                            continue
+                        finally:
+                            if fd >= 0:
+                                try:
+                                    os.close(fd)
+                                except OSError:
+                                    pass
+                        if b"Google Chrome" in raw and needle in raw and b"--type=" not in raw:
+                            return int(name)
+            except OSError:
+                pass
+            return None
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=30).stdout
         for line in out.splitlines():
             pid, _, cmd = line.strip().partition(" ")
             if f"--user-data-dir={data}" in cmd and "--type=" not in cmd and "Google Chrome" in cmd:

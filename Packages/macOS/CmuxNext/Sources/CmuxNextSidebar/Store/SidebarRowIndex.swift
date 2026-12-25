@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextSignposts
 
 /// Where each workspace row sits in a window's sections, so a row content
 /// change (agent status, OSC 7501 program status, title, unread, progress,
@@ -117,17 +118,43 @@ extension SidebarListView {
     /// height changes reloads the layout; nothing rebuilds the sections.
     func patchRows(_ patched: [SidebarWorkspace]) {
         SidebarPerfCounters.add(.rowPatches, patched.count)
+        let signpost = Signposter.stall.begin(.stallSidebarRows, "kind=patch")
+        defer { Signposter.stall.end(.stallSidebarRows, signpost) }
         // A height change lays the list out again (outside the timed patch: `reload` times itself), with no
         // motion unless the user asked for it, and not under the pointer (`showModelChange`, calm-sidebar-movement);
         // provisional rows swap in place, as on any reload (`SidebarView.animatesReload`).
-        // A changed height leaves the shown layout behind the model until that reload: no insert splices onto it.
+        // A changed height leaves the shown layout behind the model until that reload: no insert splices onto it. The
+        // reload moves the rows below the changed ones (`spliceHeights`), laying out none (cmuxterm-hq#13493).
+        // A Pin or Unpin inside a group that moves no row comes as a patch: it flies as a reload's does (+PinFlight).
+        let flies = startPatchedPinFlight(patched)
         if SidebarPerfCounters.timed({ patchRowsNow(patched) }) { spliceBase = nil; showModelChange(animates: !model.sections.contains(where: \.hasProvisionalRows)) }
+        if flies { followPinFlight() }
+    }
+
+    /// Whether the model's last set only closed or moved one loose row of section `id` and the list has yet to show it
+    /// (`spliceRemoval`): the list's copy of that section is the one the splice starts from, so a row patch that comes
+    /// before the reload leaves it as drawn. The splice writes the section as the model has it, the patch included.
+    func awaitsRemovalSplice(in id: SectionID) -> Bool {
+        guard let removal = model.rowRemoval, removal.to == model.sectionsRevision, removal.content == model.contentRevision,
+              spliceBase?.revision == removal.from else { return false }
+        return removal.section.id == id || removal.insertion?.section.id == id
+    }
+
+    /// Lightweight options for in-place row patches: avoids structural-only work (`blockHeights`, `settledChats`,
+    /// `workspaceKeycaps`, full `parentTitles`) that `patchRowsNow` never reads.
+    func patchRowOptions(drawnTree: SidebarSessionTreeState?) -> SidebarLayoutOptions {
+        var o = SidebarRowPatchOptions.make(from: model)
+        o.pullRequests = SidebarSessionTree.shared.pullRequests
+        o.sessionTree = drawnTree
+        return o
     }
 
     /// Patches each row in place; true when one row's height changed.
     func patchRowsNow(_ patched: [SidebarWorkspace]) -> Bool {
         spacePages.cachesTookChange(at: model.structureRevision)
+        let drawnTree = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)
         var options: SidebarLayoutOptions?
+        var resolvedMetrics: SidebarLayoutMetrics?
         var heightChanged = false
         let shownCard = hoverCard.shownID
         let shownGroupCard = hoverCard.shownGroupID
@@ -147,7 +174,7 @@ extension SidebarListView {
                 let nodeID = modelRows[path.section].nodes[path.node].id
                 if sections[sectionID].map({ SidebarRowIndex.lists(ws.id, in: nodeID, node: path.node, member: path.member, in: $0.nodes) }) == true {
                     sections[sectionID]?.setRow(listed, node: path.node, member: path.member)
-                } else {
+                } else if !awaitsRemovalSplice(in: sectionID) {
                     sections[sectionID] = modelRows[path.section] // another arrangement than the shown one: as the model has it
                 }
                 // A group header draws its members' activity and unread total when
@@ -167,26 +194,62 @@ extension SidebarListView {
                 }
             }
             if cardChanged, shownCard == ws.id { hoverCards.contentChanged(WorkspaceHoverCardController.targetID(ws.id)) }
-            guard let row = displayed.row(for: .workspace(ws.id)), let section = sections[row.section] else {
-                // A session a folded parent hides: the parent's roll-up counts its state, so the list lays out
-                // again when that state moves, not on each step or title it reports.
-                if SidebarSessionTree.shared.drawn?.patchChangesRollUp(from: previous, to: ws) == true { heightChanged = true }
-                continue
-            }
-            let o = options ?? self.options(includeGap: true)
-            options = o
-            var content = o.rowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
-            content.treeDepth = row.content?.treeDepth ?? 0 // a patch moves no row: it stays where the tree put it
-            (content.treeFold, content.rollUp) = (row.content?.treeFold, row.content?.rollUp) // and keeps its chevron and roll-up
-            let m = metrics.resolved(for: o)
-            guard m.height(for: content) == row.height else {
+            // An agent-started session that began or stopped waiting on the person shows or hides again
+            // (`SidebarSessionTreeState.hidesStarted`): the list lays out, whether it draws the row now or not.
+            if drawnTree?.patchChangesHidden(from: previous, to: ws) == true {
                 heightChanged = true
                 continue
             }
+            guard let row = displayed.row(for: .workspace(ws.id)), let section = sections[row.section] else {
+                // A session a folded parent hides: the parent's roll-up counts its state, so the list lays out
+                // again when that state moves, not on each step or title it reports.
+                if drawnTree?.patchChangesRollUp(from: previous, to: ws, lists: model.listsHolding(ws.id)) == true {
+                    heightChanged = true
+                    pendingHeights = (nil, [:]) // the parent's row changes: no height splice shows it
+                }
+                continue
+            }
+            if options == nil {
+                let built = patchRowOptions(drawnTree: drawnTree)
+                options = built
+                resolvedMetrics = metrics.resolved(for: built)
+            }
+            if let parentID = drawnTree?.parents[ws.id], options?.parentTitles[ws.id] == nil,
+               let title = model.workspace(parentID)?.title {
+                options?.parentTitles[ws.id] = title
+            }
+            guard let o = options, let m = resolvedMetrics else { continue }
+            var content = o.rowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
+            content.keycap = row.content?.keycap // a patch moves no row: its Cmd-digit stays as laid out
+            content.treeDepth = row.content?.treeDepth ?? 0 // a patch moves no row: it stays where the tree put it
+            (content.treeFold, content.rollUp) = (row.content?.treeFold, row.content?.rollUp) // and keeps its chevron and roll-up
+            guard m.height(for: content) == row.height else {
+                heightChanged = true
+                // The first height change since the last reload names the full layout it changes; a later one keeps it.
+                if pendingHeights == nil { pendingHeights = (spliceBase, [:]) }
+                pendingHeights?.rows[row.key] = content
+                continue
+            }
+            pendingHeights?.rows[row.key] = nil // back to the height it shows: nothing left to move for it
             displayed.setContent(content, for: row.key)
+            keepPatch(content, for: row.key) // a held drag's look keeps it (`SidebarListView+HeldDragChange`)
             reconfigure(row.key)
         }
         return heightChanged
+    }
+
+    /// Shows band look changes (`SidebarModel.itemInfo`) of the built-ins listed as rows (the Chief in a group
+    /// or a machine list): no info change reloads the list, so their realized views are configured again.
+    /// Only the changed infos are visited.
+    func patchItemInfo(from old: [LayoutItemID: SidebarItemInfo], to new: [LayoutItemID: SidebarItemInfo]) {
+        for id in Self.changedItemInfo(from: old, to: new) where listItems[id.rawValue]?.ref.builtIn != nil {
+            reconfigure(.item(id.rawValue))
+        }
+    }
+
+    /// The items whose info `new` adds, changes or drops from `old`.
+    static func changedItemInfo(from old: [LayoutItemID: SidebarItemInfo], to new: [LayoutItemID: SidebarItemInfo]) -> [LayoutItemID] {
+        new.compactMap { old[$0.key] == $0.value ? nil : $0.key } + old.keys.filter { new[$0] == nil }
     }
 
     /// Configures `key`'s realized view from the shown layout; a row with no view is drawn when it scrolls in.
@@ -214,7 +277,9 @@ nonisolated extension SidebarLayout {
     /// all this weird stuff at the bottom of the sidebar"). A remote group that draws as one sidebar
     /// group (``SidebarSection/drawsAsGroup``) has its group bar instead. The one rule for every header kind.
     static func keepsHeaderInOneList(_ section: SidebarSection) -> Bool {
-        (section.isHostGroup || section.machine?.kind == .cloud) && !section.drawsAsGroup
+        // A Cloud machine has no header of its own (2026-11-10: a Cloud chat's workspace is an ordinary row
+        // with no cloud mark, cmux#55668; the machine's name is never shown): only a remote group a person made.
+        section.isHostGroup && !section.drawsAsGroup
     }
 
     /// The computer a workspace row of `section` names in the one-list sidebar
@@ -224,6 +289,8 @@ nonisolated extension SidebarLayout {
     static func machineLabel(_ section: SidebarSection, options o: SidebarLayoutOptions) -> String? {
         guard o.flattensMachines, let machine = section.machine, machine.kind != .local
         else { return nil }
+        // A Cloud row never names its machine (its chat's tab wears the cloud): only a status the person must act on is said.
+        if machine.kind == .cloud { return o.machineStatusLabels[machine.id] }
         return o.machineStatusLabels[machine.id].map { machine.name + WorkspaceRowContent.separator + $0 } ?? machine.name
     }
 }

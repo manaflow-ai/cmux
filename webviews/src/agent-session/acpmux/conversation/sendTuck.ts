@@ -17,6 +17,8 @@
 // back has not passed) nothing is drawn: the composer just clears.
 import { MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { motionToken } from "../../../ui/motion/motionTokens";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
 import { INLINE_TOKEN } from "../attachments";
@@ -115,19 +117,22 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
     timing,
   );
   // The composer clears in the same frame and gives back the height its text and chips took, so its
-  // top edge moves down: the copies and the edge move with it, before that frame paints (a resize
-  // observer runs after layout and before paint), so the copy starts where the text was in the
-  // composer and falls behind the edge where it is now.
-  const placed = edge;
-  const moved =
-    typeof ResizeObserver === "function"
-      ? new ResizeObserver(() => {
-          const now = box.getBoundingClientRect().top - main.getBoundingClientRect().top;
-          under.style.height = `${Math.max(0, now)}px`;
-          for (const copy of [ghost, lower]) copy.style.top = `${top + now - placed}px`;
-        })
-      : undefined;
-  moved?.observe(box);
+  // top edge moves down: the edge moves with it, and the copies with the field, before that frame
+  // paints (a resize observer runs after layout and before paint), so the copy starts where the text
+  // is in the composer and falls behind the edge where it is now. The copies follow the field, not
+  // the box's top: the attachment tray over the field (the default view since #55723) goes away with
+  // the send, which moves the box's top by its height while the field stays, and a copy moved by the
+  // box's top started under the composer.
+  const placed = top;
+  const stopMoved = observeElementResize(box, () => {
+    const mainTop = main.getBoundingClientRect().top;
+    const now = box.getBoundingClientRect().top - mainTop;
+    under.style.height = `${Math.max(0, now)}px`;
+    const typed = editor.isConnected ? editor : box.querySelector(".acpmux-composer-prompt [contenteditable]");
+    const fieldNow = typed?.getBoundingClientRect().top;
+    const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
+    for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
+  });
   const away = () => {
     if (doc.visibilityState === "hidden") end();
   };
@@ -135,7 +140,7 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
   const end = () => {
     if (running !== end) return;
     running = undefined;
-    moved?.disconnect();
+    stopMoved();
     doc.removeEventListener("visibilitychange", away);
     view.removeEventListener("pagehide", end);
     upper.cancel();
@@ -211,8 +216,7 @@ function tuckStyle(box: Element): SendTuckStyle {
 
 /// The send clock (`--agent-motion-send`, scaled with the host's speed), the scale's value without one.
 function sendMs(box: Element): number {
-  const token = box.ownerDocument.defaultView?.getComputedStyle(box).getPropertyValue("--agent-motion-send") ?? "";
-  return cssTimeMs(token) ?? MOTION_SEND_MS;
+  return cssTimeMs(motionToken(box, "--agent-motion-send")) ?? MOTION_SEND_MS;
 }
 
 /// A layer over the pane for one half of the tuck: it takes no pointer and draws nothing itself.
@@ -268,9 +272,4 @@ function shownText(box: HTMLElement): string | undefined {
   for (const chip of copy.querySelectorAll('[contenteditable="false"], .acpmux-md-inline-chip, .acpmux-attachment'))
     chip.remove();
   return (copy.textContent ?? "").replace(/[^\S\n]+/g, " ").trim();
-}
-
-/// Ends a tuck still drawing (tests).
-export function endSendTuck(): void {
-  running?.();
 }

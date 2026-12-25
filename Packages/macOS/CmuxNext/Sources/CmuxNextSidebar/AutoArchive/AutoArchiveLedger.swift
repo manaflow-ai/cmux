@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// When this Mac last saw each workspace used (plans/cmux-next/auto-archive-DESIGN.md "Idle signal"),
 /// the workspaces auto-archive archived itself, and the suggestion card's snooze. A value: the
@@ -13,21 +14,6 @@ public nonisolated struct AutoArchiveLedger: Codable, Equatable, Sendable {
     public var snoozedUntil: Double?
 
     public init() {}
-
-    /// Records a use of `workspace` at `date` (the newer of the two wins).
-    public mutating func saw(_ workspace: String, at date: Date) {
-        let time = date.timeIntervalSince1970
-        if seen[workspace].map({ $0 < time }) ?? true { seen[workspace] = time }
-    }
-
-    /// The last use of `workspace`, if recorded.
-    public func lastSeen(_ workspace: String) -> Date? { seen[workspace].map(Date.init(timeIntervalSince1970:)) }
-
-    /// Drops the records of workspaces that are gone, so the ledger stays as large as the sidebar.
-    public mutating func keep(only workspaces: Set<String>, items: Set<String>) {
-        seen = seen.filter { workspaces.contains($0.key) }
-        autoArchived = autoArchived.intersection(items)
-    }
 }
 
 /// Loads and saves the ``AutoArchiveLedger`` in one `UserDefaults` key (Repository). The defaults are
@@ -46,7 +32,7 @@ public final class AutoArchiveLedgerStore {
 
     /// The saved ledger, or an empty one.
     public func load() -> AutoArchiveLedger {
-        guard let data = defaults.data(forKey: key), let ledger = try? JSONDecoder().decode(AutoArchiveLedger.self, from: data) else {
+        guard let data = defaults.data(forKey: key), let ledger = try? JSONCoders.decode(AutoArchiveLedger.self, from: data) else {
             return AutoArchiveLedger()
         }
         return ledger
@@ -54,7 +40,7 @@ public final class AutoArchiveLedgerStore {
 
     /// Saves `ledger`.
     public func save(_ ledger: AutoArchiveLedger) {
-        guard let data = try? JSONEncoder().encode(ledger) else { return }
+        guard let data = try? JSONCoders.encode(ledger) else { return }
         defaults.set(data, forKey: key)
     }
 }

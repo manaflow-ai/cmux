@@ -30,6 +30,18 @@ const SESSION_JOURNAL_PROTOCOL_MAXIMUM: u64 = cmux_tui_core::server::PROTOCOL_VE
 /// it twice (plans/cmux-next/state-ownership.md, section 4). Streams are never
 /// resent. `mutation.outcome_unknown` is printed only after the last try.
 pub(super) fn run(global: GlobalArgs, mut plan: RequestPlan) -> i32 {
+    // `--machine <Cloud VM>`: the whole request goes to the VM's daemon over the app's link
+    // (cloud_route.rs); the local daemon has no such machine.
+    #[cfg(unix)]
+    let global = match super::cloud_route::route(&global, &plan) {
+        Some(super::cloud_route::Route::Link { socket, .. }) => {
+            super::cloud_route::routed(&global, &socket)
+        }
+        Some(super::cloud_route::Route::Refused(error)) => {
+            return print_local_error(&error, global.output, 1);
+        }
+        Some(super::cloud_route::Route::Local) | None => global,
+    };
     if !plan.stream
         && plan.operation.class() == OperationClass::Mutation
         && plan.idempotency_key.is_none()
@@ -140,6 +152,14 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
     // The caller's terminal belongs to the session its environment names; an
     // explicit route targets that session's current workspace.
     let caller_route = routes_to_caller_session(global);
+    // A Cloud chat's own workspace or tab is the app's that shows the chat (cmux#66086).
+    #[cfg(unix)]
+    if caller_route
+        && let Some(code) =
+            super::cloud_host_call::run_cli(global, &plan, &socket, socket_is_derived)
+    {
+        return code;
+    }
     // An agent's terminal with no place goes beside its chat (beside.rs).
     #[cfg(unix)]
     match super::beside::run_cli(
@@ -147,6 +167,7 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
         &mut plan,
         &mut request,
         &mut reader,
+        &socket,
         caller_route,
         &key_report,
     ) {
@@ -192,7 +213,8 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
         return code;
     }
     if notify_desktop::drop_unsupported(&mut reader, &socket, &mut request)
-        | workspace_created_by::drop_unsupported(&mut reader, &socket, &mut request)
+        | created_by_stamp::stamp(&mut request)
+        | created_by_stamp::drop_unsupported(&mut reader, &socket, &mut request)
         | super::launch_credential::attach(&mut reader, &socket, &mut request)
         | list_order::apply(&mut plan, &mut request, &socket)
     {
@@ -301,8 +323,7 @@ impl KeyReport {
                     "details": {"idempotency_key": key},
                     "retryable": true,
                 });
-                let _ = serde_json::to_writer(io::stderr().lock(), &error);
-                eprintln!();
+                write_stderr_json_line(&error);
             }
             OutputMode::Quiet | OutputMode::Human => eprintln!("{note}"),
         }
@@ -381,9 +402,7 @@ fn require_server_capability(
             }
         })?;
     let response = read_envelope(reader, false)
-        .map_err(|error| {
-            transport_failure(global.output, envelope_error_code(&error), &error, true)
-        })?
+        .map_err(|error| report_reply_failure(global.output, &error))?
         .ok_or_else(|| {
             transport_failure(
                 global.output,
@@ -490,6 +509,8 @@ pub(super) fn response_read_timeout(
                 | cmux_tui_core::resource::ResourceOperation::GitWorktreeCreate
                 | cmux_tui_core::resource::ResourceOperation::GitWorktreeApply
                 | cmux_tui_core::resource::ResourceOperation::GitWorktreeRemove
+                | cmux_tui_core::resource::ResourceOperation::GitReviewStart
+                | cmux_tui_core::resource::ResourceOperation::GitReviewComment
         )
     ) {
         return Some(Duration::from_secs(200));
@@ -573,7 +594,7 @@ fn run_response(
                 if !accepted_stream && tries.may_retry(retry::Failure::from_read_error(&error)) {
                     return retry::AGAIN;
                 }
-                return transport_failure(global.output, envelope_error_code(&error), &error, true);
+                return report_reply_failure(global.output, &error);
             }
         };
         match value.get("type").and_then(Value::as_str) {
@@ -640,6 +661,10 @@ fn run_response(
                     {
                         error = outdated;
                     }
+                    // An unknown id that was closed says so and names its reopen.
+                    if global.output != OutputMode::Quiet {
+                        closed_hint::annotate_not_found(plan, reader, &mut error);
+                    }
                     if matches!(global.output, OutputMode::Quiet | OutputMode::Human) {
                         localize_operation_error(plan, &mut error);
                     }
@@ -664,23 +689,21 @@ fn run_response(
                         WireOperation::Raw { .. } => result,
                     };
                     // The app's Cloud machines, the team's joined machines and the machines
-                    // acpmux reaches itself join the daemon's machine list: each is a
-                    // `cmux chat --on` target.
+                    // acpmux reaches itself join the daemon's machine list (read at once):
+                    // each is a `cmux chat --on` target.
                     #[cfg(unix)]
                     let result = match &plan.operation {
                         WireOperation::Typed(
                             cmux_tui_core::resource::ResourceOperation::MachineList,
-                        ) => super::machine_join::merge_peers(
-                            global,
-                            super::machine_join::merge(
-                                global,
-                                super::cloud_machines::merge(global, result),
-                            ),
-                        ),
+                        ) => super::machine_list_reads::merge(global, result),
                         // The app's Cloud machines' workspaces join the daemon's list.
                         WireOperation::Typed(
                             cmux_tui_core::resource::ResourceOperation::WorkspaceList,
                         ) => super::cloud_workspaces::merge(global, result),
+                        // A Screen Sharing tab carries the app's state of its share.
+                        WireOperation::Typed(
+                            cmux_tui_core::resource::ResourceOperation::TabGet,
+                        ) => super::mac_screen_view::with_tab_state(global, result),
                         _ => result,
                     };
                     let result = match list_filter::apply(reader, plan, result) {
@@ -688,6 +711,7 @@ fn run_response(
                         Err(error) => return print_operation_error(&error, global.output),
                     };
                     let result = agent_roster::with_terminals(reader, plan, result);
+                    let result = closed_hint::mark_closed_read(plan, reader, result);
                     // The agent status words come from terminal_talk, which is unix
                     // only; elsewhere the program's own records stay as they are.
                     #[cfg(unix)]
@@ -901,6 +925,9 @@ pub(super) fn print_result(global: &GlobalArgs, plan: &RequestPlan, result: Valu
     {
         result = program_status_view::human_records(result);
     }
+    if global.output == OutputMode::Human {
+        created_by_stamp::human_rows(plan, &mut result);
+    }
     if global.output == OutputMode::Human
         && plan.view == super::command::ResponseView::ScreenText
         && let Some(text) = result.get("text").and_then(Value::as_str)
@@ -968,10 +995,18 @@ fn human_view<'a>(plan: &RequestPlan, result: &'a Value) -> std::borrow::Cow<'a,
     ) {
         return std::borrow::Cow::Owned(super::command::settings_human_rows(result));
     }
-    let personal = matches!(
+    let workspaces = matches!(
         &plan.operation,
         WireOperation::Typed(cmux_tui_core::resource::ResourceOperation::WorkspaceList)
-    ) && plan.params.get("order").and_then(Value::as_str) == Some("personal");
+    );
+    if workspaces
+        && plan.filter.tree
+        && let Some(rows) = result.as_array()
+    {
+        return std::borrow::Cow::Owned(list_filter::tree_human_rows(rows));
+    }
+    let personal =
+        workspaces && plan.params.get("order").and_then(Value::as_str) == Some("personal");
     match result.as_array() {
         Some(rows) if personal => std::borrow::Cow::Owned(Value::Array(
             rows.iter()
@@ -1038,66 +1073,6 @@ pub(super) fn print_operation_error(error: &Value, output: OutputMode) -> i32 {
     print_local_error(error, output, 1)
 }
 
-fn localize_operation_error(plan: &RequestPlan, error: &mut Value) {
-    localize_operation_error_with_catalog(plan, error, crate::localization::catalog());
-}
-
-fn localize_operation_error_with_catalog(
-    plan: &RequestPlan,
-    error: &mut Value,
-    catalog: &crate::localization::Catalog,
-) {
-    if matches!(
-        &plan.operation,
-        WireOperation::Typed(
-            cmux_tui_core::resource::ResourceOperation::TerminalInputWrite
-                | cmux_tui_core::resource::ResourceOperation::TerminalInputKeys
-                | cmux_tui_core::resource::ResourceOperation::TerminalInputMouse
-                | cmux_tui_core::resource::ResourceOperation::TerminalInputFocus
-        )
-    ) && error["code"] == "operation.failed"
-    {
-        let message = match error["details"]["reason"].as_str() {
-            Some("terminal_input_too_large") => Some(catalog.terminal_input.too_large),
-            Some("terminal_input_unavailable") => Some(catalog.terminal_input.unavailable),
-            Some("terminal_input_confirmation_unsupported") => {
-                Some(catalog.terminal_input.confirmation_unsupported)
-            }
-            Some("terminal_input_delivery_failed") => Some(catalog.terminal_input.delivery_failed),
-            _ => None,
-        };
-        if let Some(message) = message {
-            error["message"] = Value::String(message.into());
-        }
-    }
-
-    // A browser the cmux app draws, with no app method for the verb (or no
-    // app owning the session): name the tab verbs that work.
-    let extra = &error["details"]["extra"];
-    if error["code"] == "operation.failed" && extra["code"] == "browser_rendered_by_app" {
-        let tab = extra["tab_id"].as_str().unwrap_or("tab_…").to_owned();
-        error["message"] = Value::String(catalog.browser.rendered_by_app.replace("{tab}", &tab));
-    }
-
-    let is_lifecycle_operation = matches!(
-        &plan.operation,
-        WireOperation::Typed(
-            cmux_tui_core::resource::ResourceOperation::SessionShutdown
-                | cmux_tui_core::resource::ResourceOperation::SessionReloadConfig
-        )
-    );
-    if is_lifecycle_operation && error["code"] == "operation.failed" {
-        let message = match error["details"]["reason"].as_str() {
-            Some("lifecycle_not_ready") => Some(catalog.local_server.starting),
-            Some("owner_stopped") => Some(catalog.local_server.reload_owner_stopped),
-            _ => None,
-        };
-        if let Some(message) = message {
-            error["message"] = Value::String(message.to_string());
-        }
-    }
-}
-
 /// A command this CLI cannot send as given: `usage.invalid`, exit code 2.
 fn usage_failure(output: OutputMode, message: &str) -> i32 {
     print_local_error(
@@ -1127,16 +1102,19 @@ fn protocol_failure(output: OutputMode, message: &str) -> i32 {
     )
 }
 
-/// The error code of a [`read_envelope`] failure, from its message.
-fn envelope_error_code(message: &str) -> &'static str {
+/// Classify a reply failure the same way at capability negotiation, selector
+/// lookup and the final response. A truncated line is a lost connection,
+/// matching the existing bounded reconnect policy; a complete invalid reply
+/// is a protocol error and should not be retried.
+pub(super) fn report_reply_failure(output: OutputMode, message: &str) -> i32 {
     if message == hints::no_answer() {
-        "session.no_answer"
-    } else if message.starts_with("protocol error")
-        || message.starts_with("transport closed with a partial")
-    {
-        "protocol.invalid"
+        transport_failure(output, "session.no_answer", message, true)
+    } else if message.starts_with("protocol error") {
+        protocol_failure(output, message)
+    } else if message.starts_with("transport closed") {
+        transport_failure(output, "transport.closed", message, true)
     } else {
-        "transport.failed"
+        transport_failure(output, "transport.failed", message, true)
     }
 }
 
@@ -1164,9 +1142,7 @@ pub(super) fn print_local_error(error: &Value, output: OutputMode, exit_code: i3
     };
     match output {
         OutputMode::Json | OutputMode::JsonLines => {
-            let error = json_error_envelope(error);
-            let _ = serde_json::to_writer(io::stderr().lock(), &error);
-            eprintln!();
+            write_stderr_json_line(&json_error_envelope(error));
         }
         OutputMode::Quiet | OutputMode::Human => {
             eprint!("{}", human_error_lines(error));
@@ -1246,10 +1222,40 @@ fn print_stream_item(value: &Value, output: OutputMode) -> io::Result<()> {
 }
 
 fn write_json_line(value: &Value) -> io::Result<()> {
+    let line = encode_json_line(value)?;
     let mut stdout = io::stdout().lock();
-    serde_json::to_writer(&mut stdout, value).map_err(io::Error::other)?;
-    stdout.write_all(b"\n")?;
+    stdout.write_all(&line)?;
     stdout.flush()
+}
+
+/// One JSON line to stderr (an error envelope). An encoding that fails its
+/// check still prints, through serde_json alone, so a script never gets an
+/// empty stderr with a failing exit.
+fn write_stderr_json_line(value: &Value) {
+    let mut stderr = io::stderr().lock();
+    match encode_json_line(value) {
+        Ok(line) => {
+            let _ = stderr.write_all(&line);
+        }
+        Err(_) => {
+            let _ = serde_json::to_writer(&mut stderr, value);
+            let _ = stderr.write_all(b"\n");
+        }
+    }
+}
+
+/// The one encoder of every `--json` and `--jsonl` line the request path
+/// prints (results, stream items, errors): strict JSON, so a string's
+/// U+0000-U+001F (terminal text carries ESC, BEL, CR) are escapes, never raw
+/// bytes, and `jq` reads any line (FEEDBACK 8). The line ends in one `\n`,
+/// the only raw control byte it holds.
+pub(super) fn encode_json_line(value: &Value) -> io::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
+    if let Some(raw) = line.iter().position(|byte| *byte < 0x20) {
+        return Err(io::Error::other(format!("JSON output held a raw control byte at {raw}")));
+    }
+    line.push(b'\n');
+    Ok(line)
 }
 
 fn write_json_lines(value: &Value) -> io::Result<()> {
@@ -1272,11 +1278,14 @@ fn write_json_lines(value: &Value) -> io::Result<()> {
 }
 
 mod agent_roster;
+pub(super) mod closed_hint;
 mod closed_view;
+mod created_by_stamp;
 mod hints;
 mod human;
 mod list_filter;
 mod list_order;
+mod localize;
 mod notify_desktop;
 #[cfg(unix)]
 mod program_status_view;
@@ -1284,23 +1293,35 @@ mod retry;
 mod sanitize;
 mod socket;
 pub(super) mod wait_timeout;
-mod workspace_created_by;
 pub(super) use agent_roster::across as agent_roster_across;
 pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 // terminal_talk (unix-only) reads unread notifications the same way.
 #[cfg(unix)]
 pub(super) use agent_roster::unseen_terminals;
+#[cfg(unix)]
+pub(super) use created_by_stamp::agent_session;
+pub(super) use created_by_stamp::{
+    drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
+};
 pub(super) use hints::connect_failure;
 #[cfg(test)]
 use human::human_text;
 use human::{append_table_row, human_cell, write_human};
+use localize::localize_operation_error;
+#[cfg(test)]
+use localize::localize_operation_error_with_catalog;
 use sanitize::{sanitize_human_block, sanitize_human_cell};
-pub(super) use workspace_created_by::drop_unsupported as drop_unsupported_created_by;
 
 /// Remote-supplied error text made safe for a terminal (cx-8mla8: the chief
 /// CLI shows a daemon's own words).
 pub(in crate::cli) fn sanitize_remote_text(value: &str) -> String {
     sanitize_human_block(value)
+}
+
+/// A remote-supplied string for one line or table cell of human output: controls become inert and
+/// line breaks a visible `\n`.
+pub(in crate::cli) fn sanitize_remote_cell(value: &str) -> String {
+    sanitize_human_cell(value)
 }
 #[cfg(unix)]
 pub(super) use socket::resolve_failure_message;
@@ -1312,5 +1333,7 @@ pub(super) use socket::routes_to_caller_session;
 pub(super) use socket::routes_to_caller_session_with;
 pub(super) use socket::{RESOLVE_FAILURE_EXIT, resolve_failure, resolve_socket_or_report};
 
+#[cfg(test)]
+mod json_line_tests;
 #[cfg(test)]
 mod tests;

@@ -83,7 +83,8 @@ import Testing
         #expect(h.sidebar.newButton.alphaValue == 1)
         #expect(h.sidebar.searchButton.alphaValue == 1)
         #expect(h.sidebar.footerRegion.alphaValue == 1)
-        #expect(!h.sidebar.profileBar.isHidden && h.sidebar.profileBar.alphaValue == 1)
+        // Spaces is off by default (#48486): no space strip at rest, so nothing of it to fade (`SidebarBandHideTests`).
+        #expect(h.sidebar.profileBar.isHidden, "Spaces is off by default, yet the space strip shows")
     }
 
     @Test func controlsOnHoverFadesTheControlsInPlace() async throws {

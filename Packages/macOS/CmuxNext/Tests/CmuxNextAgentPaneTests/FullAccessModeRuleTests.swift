@@ -19,10 +19,10 @@ struct FullAccessModeRuleTests {
 
     @Test func idsAreFoldedBeforeMatching() {
         for id in ["bypassPermissions", "agent-full-access", "danger-full-access", "yolo", "auto-approve",
-                   "Auto Approve", "dangerously_skip_permissions", "skip-permissions"] {
+                   "Auto Approve", "dangerously_skip_permissions", "skip-permissions", "allowAll"] {
             #expect(AgentPaneModeConfirmation.isFullAccess(id), "\(id)")
         }
-        for id in ["default", "agent", "ask", "read-only", "plan", "acceptEdits", "full-auto", "fullscreen", "full-context"] {
+        for id in ["default", "agent", "ask", "read-only", "plan", "acceptEdits", "full-auto", "fullscreen", "full-context", "onRequest", "promptUnmatched"] {
             #expect(!AgentPaneModeConfirmation.isFullAccess(id), "\(id)")
         }
     }

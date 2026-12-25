@@ -124,12 +124,15 @@ impl Brief {
 /// surface, another device) is refused busy instead of starting the helper twice.
 #[derive(Default)]
 pub(crate) struct Resumes(
-    Mutex<HashMap<String, Vec<(String, Brief)>>>,
+    Mutex<HashMap<String, std::collections::VecDeque<(String, Brief)>>>,
     Mutex<HashSet<(String, String)>>,
 );
 
 impl Resumes {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<(String, Brief)>>> {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, std::collections::VecDeque<(String, Brief)>>>
+    {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
@@ -140,9 +143,9 @@ impl Resumes {
         let before = subs.iter().find(|(i, _)| i == id).map(|(_, b)| b.clone());
         if before.is_none() {
             if subs.len() >= MAX_BRIEFS {
-                subs.remove(0);
+                subs.pop_front();
             }
-            subs.push((id.to_owned(), Brief::default()));
+            subs.push_back((id.to_owned(), Brief::default()));
         }
         let mut now = Brief::default();
         if let Some((_, brief)) = subs.iter_mut().find(|(i, _)| i == id) {
@@ -396,18 +399,22 @@ impl Hub {
     /// The harness process ended and its background subagents with it (`work_below.rs`
     /// `end_background_subagents`): each top-level one acpmux saw running ends `disconnected`,
     /// resumable when acpmux has its brief.
-    pub(super) fn subagents_lost(&self, session: &Session) {
+    /// Returns the ones it ended.
+    pub(super) fn subagents_lost(&self, session: &Session) -> Vec<String> {
         let running: Vec<(String, Brief)> = {
             let all = self.subagent_resumes.lock();
             let subs = all.get(&session.id).into_iter().flatten();
             subs.filter(|(_, b)| b.state == "running" && b.background).cloned().collect()
         };
+        let mut lost = Vec::with_capacity(running.len());
         for (id, _) in running {
             let (_, now) =
                 self.subagent_resumes.apply(&session.id, &id, &json!({"state": "disconnected"}));
             let extra = json!({"resumable": now.resumable(), "reason": "harness_exit"});
             self.append_resume_entry(session, &id, "disconnected", extra);
+            lost.push(id);
         }
+        lost
     }
 
     /// A chat closed: nothing of it resumes.
@@ -576,6 +583,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "subagent_resume_tests.rs"]
 mod tests;

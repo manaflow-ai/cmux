@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { act, memo } from "react";
+import { act, memo, startTransition, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { useStableHandlers } from "./stableHandlers";
@@ -47,4 +47,67 @@ test("a parent's new handler draws a memoized child no more, and calls the lates
   act(() => root.render(<Parent label="b" render={() => "y"} />));
   expect(renders).toBe(5);
   act(() => root.unmount());
+});
+
+test("a named call-time function prop holds its identity and calls the latest one", () => {
+  renders = 0;
+  let seen: Props["render"];
+  const Spy = memo(function Spy(props: Props) {
+    renders++;
+    seen = props.render;
+    return null;
+  });
+  function Holder(props: Props) {
+    return <Spy {...useStableHandlers(props, ["render"])} />;
+  }
+  const root = createRoot(document.getElementById("root")!);
+  act(() => root.render(<Holder label="a" render={() => "x"} />));
+  act(() => root.render(<Holder label="a" render={() => "y"} />));
+  expect(renders).toBe(1);
+  expect(seen?.()).toBe("y");
+  act(() => root.unmount());
+});
+
+test("a suspended transition cannot retarget the committed composer's event handler", async () => {
+  const never = new Promise<void>(() => {});
+  let attempted = false;
+  let seen: Props["onPick"];
+  const Spy = memo(function Spy(props: Props) {
+    seen = props.onPick;
+    return <span>{props.label}</span>;
+  });
+  function Holder({ suspend, ...props }: Props & { suspend: boolean }) {
+    const stable = useStableHandlers(props);
+    if (suspend) {
+      attempted = true;
+      throw never;
+    }
+    return <Spy {...stable} />;
+  }
+  const host = document.getElementById("root")!;
+  const root = createRoot(host);
+  const view = (label: string, value: number, suspend: boolean) => (
+    <Suspense fallback={<span>Loading</span>}>
+      <Holder label={label} onPick={(n) => n + value} suspend={suspend} />
+    </Suspense>
+  );
+  try {
+    await act(async () => root.render(view("Committed", 1, false)));
+    const committed = seen;
+    expect(committed?.(1)).toBe(2);
+
+    await act(async () => {
+      startTransition(() => root.render(view("Uncommitted", 100, true)));
+    });
+    expect(attempted).toBe(true);
+    expect(host.textContent).toBe("Committed");
+    expect(committed?.(1)).toBe(2);
+
+    await act(async () => root.render(view("Next committed", 2, false)));
+    expect(host.textContent).toBe("Next committed");
+    expect(seen).toBe(committed);
+    expect(committed?.(1)).toBe(3);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

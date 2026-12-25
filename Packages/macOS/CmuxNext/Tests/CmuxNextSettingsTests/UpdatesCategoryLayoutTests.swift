@@ -12,11 +12,14 @@ struct UpdatesCategoryLayoutTests {
         #expect(updates.groups.flatMap(\.rows).contains("updates.channel"))
         #expect(updates.spec.lead == [.appUpdate])
         #expect(updates.spec.trail == [.webUpdates, .channels])
-        #expect(Self.categories.map(\.spec.id).prefix(2) == ["general", "updates"])
+        // Updates follows General and Customize (cmux#49739).
+        #expect(Self.categories.map(\.spec.id).prefix(3) == ["general", "customize", "updates"])
     }
 
+    /// Show Feature Tips moved to General > Announcements with the announcements (cmux#77259, Leo 2026-12-08:
+    /// "agreed updates"); every other update row stays in Updates.
     @Test func generalNoLongerHoldsThem() throws {
         let general = try #require(Self.categories.first { $0.spec.id == "general" })
-        #expect(!general.groups.flatMap(\.rows).contains { $0.hasPrefix("updates.") })
+        #expect(general.groups.flatMap(\.rows).filter { $0.hasPrefix("updates.") } == ["updates.showFeatureTips"])
     }
 }

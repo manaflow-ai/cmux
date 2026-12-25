@@ -216,8 +216,8 @@ test("a send reads Sent to <recipient>, the recipient one chip, its status in th
     expect({ kind, chips: chips.length }).toEqual({ kind, chips: 1 });
     expect(chips[0]!.classList.contains("cv-agentmsg__name")).toBe(true);
     // The status is the trailing column's word, never part of the sentence.
-    // The shell send's word is the CLI's own lowercase "queued"; .cv-row-status capitalises its
-    // first letter in CSS, so both rows draw "Queued".
+    // The shell send's word is the CLI's own lowercase "queued"; tagWord.ts capitalises its first
+    // letter (#68663), so both rows draw "Queued".
     const trail = row.querySelector(".cv-tool__trail");
     const status = trail?.textContent?.toLowerCase();
     expect({ kind, status }).toEqual({ kind, status: "queued" });
@@ -229,7 +229,7 @@ test("a send reads Sent to <recipient>, the recipient one chip, its status in th
   const line = rows["acpmux-send"]!;
   expect(line.querySelector(".cv-received__sender .cv-sent__words")!.textContent).toBe("Sent to");
   expect([...line.querySelectorAll(".cv-recipient")].map((chip) => chip.textContent)).toEqual(["fanout-infra"]);
-  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent).toBe("queued");
+  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent).toBe("Queued");
   expect(line.querySelector(".cv-agentmsg__sentence")!.textContent).not.toContain("queued");
 });
 
@@ -267,7 +267,8 @@ test("a subagent's line with no harness known draws the subagent mark, not the c
 
 // Leo, 2026-11-04: "these all being claude": a subagent of the chat's own family draws its toned
 // subagent mark, not the chat's harness mark on every line.
-test("a subagent of the chat's own family draws its toned subagent mark", async () => {
+test("a subagent of the chat's own family wears the chat's mark with its toned badge, never the sparkle alone", async () => {
+  // Leo, 2026-11-22: "when did we decide to omit the claude/codex or whatever icons and only do the diamonds?"
   const container = await render(
     <SubagentHarnessContext.Provider value="claude">
       <SubagentDoneLine row={subagentRow} />
@@ -275,7 +276,9 @@ test("a subagent of the chat's own family draws its toned subagent mark", async 
   );
   const icon = container.querySelector(".cv-tool__icon")!;
   expect(icon.querySelector('[data-icon="agent.session"]')).toBeNull();
-  expect(icon.querySelector('[data-agent-tone] [data-icon="task.ai"]')).not.toBeNull();
+  expect(icon.querySelector('[data-icon="task.ai"]')).toBeNull();
+  expect(icon.querySelector(".cv-sender-icon[data-badged]")).not.toBeNull();
+  expect(icon.querySelector('[data-badge="diamond"] [data-agent-tone]')).not.toBeNull();
 });
 
 test("a subagent of another family than the chat's draws its harness's mark", async () => {

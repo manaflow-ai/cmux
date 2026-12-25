@@ -22,6 +22,7 @@ mod fetch;
 mod guards;
 #[cfg(unix)]
 mod history;
+mod lease_tiers;
 mod press;
 mod private_data;
 mod proxy;
@@ -66,7 +67,7 @@ pub struct Gate {
     vault: Mutex<Vault>,
     grants: Grants,
     /// Navigations the policy refused (`session.blockedNavigations()`).
-    log: Arc<Mutex<Vec<Value>>>,
+    log: Arc<Mutex<std::collections::VecDeque<Value>>>,
     /// `net.fetch` calls in flight (at most [`fetch::MAX_FETCHES`]; the
     /// request filter stays installed while any runs, so every redirect hop
     /// meets the range rule) and whether the session ended.
@@ -76,7 +77,7 @@ pub struct Gate {
     /// The host fetch log (policy op "corsLog"): HOST-FETCH-CORS
     /// relaxations and redirect hops whose address never arrived; kept apart
     /// from the blocked-request log the runtime shows as blockedNavigations().
-    cors_log: Mutex<Vec<Value>>,
+    cors_log: Mutex<std::collections::VecDeque<Value>>,
     /// The newest requests the filter refused (URL, reason), so a fetch
     /// that failed on a redirect hop can say which hop and why. Not the
     /// agent-visible log: main logs navigations and fetches, not
@@ -145,7 +146,7 @@ impl Gate {
             log: Arc::default(),
             fetches: Mutex::default(),
             fetch_slot_free: std::sync::Condvar::new(),
-            cors_log: Mutex::new(Vec::new()),
+            cors_log: Mutex::new(std::collections::VecDeque::new()),
             filtered: Arc::default(),
             filter_enforced: std::sync::atomic::AtomicBool::new(true),
             tab_secrets: Arc::default(),
@@ -239,6 +240,24 @@ impl Gate {
         self.sync_request_filter()
     }
 
+    /// Owner-side lease change (RFD 0125 D7.2): the live grants this
+    /// session holds on the person's profile, from the daemon's
+    /// `browser_grants` rows. `None` (no grant) leaves the domain policy
+    /// alone. A session on the agent profile borrows no sign-in, so it
+    /// takes none.
+    pub fn set_leases(
+        &self,
+        leases: Option<cmux_browser_grants::Leases>,
+    ) -> Result<(), DriverError> {
+        if leases.is_some() && !self.grants.signed_in_profile {
+            return Err(DriverError::invalid(
+                "leases: this session runs in the agent profile, which lends no sign-in",
+            ));
+        }
+        self.policy.lock().unwrap_or_else(PoisonError::into_inner).set_leases(leases);
+        self.sync_request_filter()
+    }
+
     /// Hands the engine a request filter while any policy layer is active,
     /// so requests the page makes itself (script navigation, links, popups,
     /// redirects, fetch) are decided before they are sent. The engine also
@@ -247,7 +266,7 @@ impl Gate {
     fn sync_request_filter(&self) -> Result<(), DriverError> {
         let active = {
             let policy = self.policy.lock().unwrap_or_else(PoisonError::into_inner);
-            policy.base().is_active() || policy.agent().is_active()
+            policy.is_active()
         };
         let fetching = self.fetches.lock().unwrap_or_else(PoisonError::into_inner).running > 0;
         let filter: Option<crate::driver::RequestFilter> = (active || fetching).then(|| {
@@ -264,7 +283,17 @@ impl Gate {
                 let parsed = url::Url::parse(url).ok()?;
                 let reason = {
                     let policy = policy.lock().unwrap_or_else(PoisonError::into_inner);
-                    policy.subresource_refusal(&parsed).or_else(|| match &isolated {
+                    let lease = || match request.kind {
+                        // A passive asset (image, font, style, script,
+                        // media) follows its page: its CDN is not a sign-in,
+                        // and the page cannot read a cross-site answer.
+                        // Every other request (fetch, XHR, a WebSocket, a
+                        // beacon, a document, a kind the engine did not
+                        // name) can carry a sign-in, so it needs a lease.
+                        crate::driver::RequestKind::Asset => None,
+                        _ => policy.lease_refusal(&parsed),
+                    };
+                    policy.subresource_refusal(&parsed).or_else(lease).or_else(|| match &isolated {
                         // The isolated rule, literal hosts only (the owner
                         // allow list applies; names go to the listener).
                         Some(isolated) => isolated.rule().literal_refusal(&parsed),
@@ -482,9 +511,15 @@ impl Gate {
         method: &str,
         params: &Value,
     ) -> Option<(crate::automation_input::Typing, Option<crate::automation_input::Rect>)> {
-        use crate::automation_input::{Typing, is_agent_fill};
+        use crate::automation_input::{Typing, is_agent_fill, is_agent_select, selected_text};
         self.inputs.as_ref()?;
         let target = params.get("targetId").and_then(Value::as_str)?;
+        if method == "frame.evaluate" && is_agent_select(params) {
+            // A select's choice is no secret: the caption shows it, the cursor goes to the select
+            // (its handle is where a fill's is).
+            let typing = Typing { text: selected_text(params), replace: true, ..Typing::default() };
+            return Some((typing, self.measure_fill(params).rect));
+        }
         let fill = method == "frame.evaluate" && is_agent_fill(params);
         let raw = match method {
             "input.insertText" => params.get("text"),
@@ -496,17 +531,7 @@ impl Gate {
         };
         let key =
             (method == "input.key").then(|| params.get("key").and_then(Value::as_str)).flatten();
-        let modifiers: Vec<String> = match method {
-            "input.key" => params
-                .get("modifiers")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
-        };
+        let modifiers = crate::automation_input::key_modifiers(method, params);
         // A `{__secret}` handle: its value is never read here.
         let secret = raw.is_some_and(Value::is_object);
         let text = raw.and_then(Value::as_str).filter(|t| !t.is_empty());
@@ -616,6 +641,7 @@ impl VmHost for Gate {
         }
         self.check(method, &params)?;
         self.check_cookies(method, &params)?;
+        self.check_lease_tier(method, &params)?;
         let mut params = params;
         if method == "input.insertText" {
             Self::secret_insert(&mut params)?;
@@ -815,11 +841,16 @@ impl Gate {
             // The host's own log of blocked navigations (cmux-next: the host
             // blocks before the request, so the runtime does not see these).
             "corsLog" => Ok(Value::Array(
-                self.cors_log.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+                self.cors_log
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                    .cloned()
+                    .collect(),
             )),
-            "log" => {
-                Ok(Value::Array(self.log.lock().unwrap_or_else(PoisonError::into_inner).clone()))
-            }
+            "log" => Ok(Value::Array(
+                self.log.lock().unwrap_or_else(PoisonError::into_inner).iter().cloned().collect(),
+            )),
             // Agent code may only narrow: the host intersects with the user's
             // layer and refuses changes after a lock.
             "set" => {
@@ -873,13 +904,13 @@ fn clip_log_text(entry: &mut Value) {
 }
 
 /// Appends to the host's CORS log, keeping the newest MAX_LOG entries.
-fn push_cors_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
+fn push_cors_log(log: &Mutex<std::collections::VecDeque<Value>>, mut entry: Value) {
     clip_log_text(&mut entry);
     let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
     if log.len() >= MAX_LOG {
-        log.remove(0);
+        log.pop_front();
     }
-    log.push(entry);
+    log.push_back(entry);
 }
 
 /// Appends to the session's policy log (blocked requests and private-data
@@ -888,7 +919,7 @@ fn push_cors_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
 /// repeats the newest one (same URL, reason, kind and tab) adds to its
 /// `count` and `lastAt`; once older entries are dropped the log starts with
 /// `{blocked: "dropped", count}`.
-fn push_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
+fn push_log(log: &Mutex<std::collections::VecDeque<Value>>, mut entry: Value) {
     clip_log_text(&mut entry);
     let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
     let same = |last: &Value| {
@@ -897,7 +928,7 @@ fn push_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
                 .iter()
                 .all(|key| last.get(key) == entry.get(key))
     };
-    if let Some(last) = log.last_mut()
+    if let Some(last) = log.back_mut()
         && last.get("blocked").and_then(Value::as_str) != Some("dropped")
         && same(last)
     {
@@ -906,27 +937,22 @@ fn push_log(log: &Mutex<Vec<Value>>, mut entry: Value) {
         last["lastAt"] = entry.get("at").cloned().unwrap_or(Value::Null);
         return;
     }
-    log.push(entry);
-    let dropped_row = log.first().and_then(|first| first.get("blocked")).and_then(Value::as_str)
+    log.push_back(entry);
+    let dropped_row = log.front().and_then(|first| first.get("blocked")).and_then(Value::as_str)
         == Some("dropped");
     if log.len() > MAX_LOG + usize::from(dropped_row) {
-        if dropped_row {
-            log.remove(1);
-            if let Some(first) = log.first_mut() {
-                let count = first.get("count").and_then(Value::as_u64).unwrap_or(0) + 1;
-                first.set("count", json!(count));
-            }
-        } else {
-            log.remove(0);
-            log.insert(
-                0,
-                json!({
-                    "blocked": "dropped",
-                    "count": 1,
-                    "url": "",
-                    "reason": format!("older entries past the newest {MAX_LOG} were dropped"),
-                }),
-            );
+        if dropped_row && let Some(mut first) = log.pop_front() {
+            log.pop_front();
+            let count = first.get("count").and_then(Value::as_u64).unwrap_or(0) + 1;
+            first.set("count", json!(count));
+            log.push_front(first);
+        } else if let Some(first) = log.front_mut() {
+            *first = json!({
+                "blocked": "dropped",
+                "count": 1,
+                "url": "",
+                "reason": format!("older entries past the newest {MAX_LOG} were dropped"),
+            });
         }
     }
 }
@@ -957,12 +983,18 @@ fn effective(policy: &Policy) -> Value {
             prohibited.push(p);
         }
     }
-    json!({
+    let mut effective = json!({
         "allowed": allowed,
         "prohibited": prohibited,
         "blockIPs": base.block_ips || agent.block_ips,
         "locked": policy.locked(),
-    })
+    });
+    // The sites lent to the session now (RFD 0125 D7.2), only when it
+    // holds a grant.
+    if let Some(leases) = policy.leases() {
+        effective.set("leasedSites", json!(leases.live_sites(now_ms())));
+    }
+    effective
 }
 
 #[cfg(test)]

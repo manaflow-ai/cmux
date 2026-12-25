@@ -12,6 +12,52 @@ import Testing
 /// reply is waited for on the same connection; only a real signal (EOF, an error, the daemon process
 /// gone) ends it.
 @Suite(.timeLimit(.minutes(1))) struct HeartbeatLiveDaemonTests {
+    @Test func healthyOwnerRecoversOnlyTheSilentControlSocket() async throws {
+        let daemon = try SlowDaemon()
+        defer { daemon.stop() }
+        daemon.answerEverything()
+        var configuration = DaemonConnection.Configuration(requiredCapabilities: [], terminalEnvironment: nil)
+        configuration.localHeartbeat = true
+        configuration.heartbeat = .milliseconds(40)
+        let connection = DaemonConnection(endpoint: DaemonEndpoint(socketPath: daemon.path), configuration: configuration)
+        try await connection.start()
+        let original = try #require(await connection.ready)
+        await connection.reconnectIfSilent { true }
+        #expect(!original.transport.isClosed)
+
+        // Only the app socket stalls. Other clients can still read from this daemon.
+        original.transport.pauseReading()
+        // A timed-out read leaves a FIFO slot for a late reply, not an active request.
+        do {
+            _ = try await original.transport.request(cmd: "list-workspaces", timeout: .milliseconds(10)) { id in
+                Data(#"{"id":\#(id),"cmd":"list-workspaces"}"#.utf8)
+            }
+            Issue.record("the paused socket answered")
+        } catch DaemonError.timedOut { }
+        let sequence = try await connection.syncBarrierSequence()
+        #expect(sequence == nil)
+        #expect(!connection.daemonAnswering)
+        #expect(await connection.inFlight == 0)
+        await connection.reconnectIfSilent { false }
+        #expect(!original.transport.isClosed)
+        await connection.reconnectIfSilent {
+            guard let probe = try? LineTransport(path: daemon.path) else { return false }
+            defer { probe.close() }
+            probe.start(onEvent: { _, _, _ in }, onClose: { _ in })
+            return (try? await DaemonConnection.perform(IdentifyRequest(), on: probe, timeout: .seconds(2))) != nil
+        }
+        #expect(original.transport.isClosed)
+        for _ in 0..<500 {
+            if let next = await connection.ready, next.serial != original.serial { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let next = try #require(await connection.ready)
+        #expect(next.serial != original.serial)
+        #expect(next.identity.generation == original.identity.generation)
+        #expect(try await connection.syncBarrierSequence() != nil)
+        await connection.close()
+    }
+
     /// The daemon (a thread of this process, so its process is alive) reads every request and
     /// answers none until released. The heartbeat asks again and again; the create sent before it
     /// must still get its reply once the daemon answers, on the same connection.
@@ -39,6 +85,8 @@ import Testing
         #expect(!transport.isClosed, "the transport was closed while the daemon process was alive")
         #expect(!heartbeat.answering, "past its misses the heartbeat must say the daemon does not answer")
 
+        transport.closeIfOnlyIdentifiesPending()
+        #expect(!transport.isClosed, "a successful independent probe must not cut an outstanding create")
         daemon.answerEverything()
         let reply = await create.result
         switch reply {
@@ -122,7 +170,8 @@ nonisolated final class SlowDaemon: @unchecked Sendable {  // the fd is written 
     }
 
     private static func answer(_ id: Int, on client: Int32) {
-        guard var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": [String: Any]()]) else { return }
+        let data: [String: Any] = ["app": "cmux-tui", "protocol": 12, "generation": "test-boot", "capabilities": [String]()]
+        guard var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": data]) else { return }
         reply.append(0x0A)
         _ = reply.withUnsafeBytes { send(client, $0.baseAddress, reply.count, 0) }
     }
@@ -137,6 +186,9 @@ nonisolated final class SlowDaemon: @unchecked Sendable {  // the fd is written 
         }
         return .timedOut
     }
+
+    /// The `identify` asks read so far.
+    var identifyAskCount: Int { state.withLock { $0.identifyAsks } }
 
     func answerEverything() {
         let pending = state.withLock { state -> [(client: Int32, id: Int)] in

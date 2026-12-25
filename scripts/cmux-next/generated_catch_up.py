@@ -34,8 +34,8 @@ DEFAULT_LIMIT = 12
 # answers UNKNOWN.
 MERGEABLE_POLLS = 6
 # Whose branches CI pushes to. The rulebook forbids pushing to a teammate's PR
-# without Leo's OK (2026-10-21), so only Leo's agents (they act as
-# teamleaderleo) are caught up by default; any other owner opts in with the label.
+# unasked (2026-10-21), so only agents' PRs (they act as teamleaderleo) are
+# caught up by default; any other owner opts in with the label.
 AGENT_AUTHORS = frozenset({"teamleaderleo"})
 OPT_IN_LABEL = "generated-catch-up"
 MERGEABLE_POLL_SECONDS = 20

@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct PointerMenuTrimTests {
     private static let tabTrimmed: Set<ActionID> = [
-        "terminal.keep", "terminal.setTheme", "terminal.clearTheme", "palette.toggleTabUnread",
+        "terminal.keep", "palette.toggleTabUnread",
         "palette.toggleFullWidthTab", "tab.muteOtherAudio", "agentChat.toggleNotificationMute",
         "hibernateTab", "wakeTab", "neverHibernateSite", "cloudMove", "cloudBringBack",
         "browser.resetPinnedTab", "tab.screenshot",
@@ -22,30 +22,18 @@ struct PointerMenuTrimTests {
         let catalog = ContextMenuCatalog.shared
         let shown = Set(catalog.referencedIDs(catalog.entries(for: .tab)))
         #expect(shown.isDisjoint(with: Self.tabTrimmed))
-        // Includes every More/Copy row and every target-dependent action.
-        let retained: Set<ActionID> = [
-            // agent.share: Share Chat with Guest, a tab-menu row #27959 added after this list was written;
-            // agent.share.invite: Invite People..., the invite sheet's tab-menu row.
-            "agent.share", "agent.share.invite", "agentChat.copyIdentifier", "agentChat.subagentLimit",
-            "browser.editSource", "browser.openInChromium", "browserProfile.duplicateTab", "browserProfile.moveTab",
-            "closeOtherTabsInPane", "closeTab", "closeTabsToLeft",
-            "closeTabsToRight", "disconnectRemoteTab", "duplicateTab", "file.openAsPage",
-            "home.messageAbout", "moveSurfaceLeft", "moveSurfaceRight",
-            "moveSurfaceToNextPane", "moveSurfaceToPaneDown", "moveSurfaceToPaneLeft",
-            "moveSurfaceToPaneRight", "moveSurfaceToPaneUp", "moveSurfaceToPreviousPane",
-            "newSurface", "newTab.atEnd", "newTab.atStart",
-            "newTab.ofKind", "newTab.toRight", "openBrowser.chromium",
-            "palette.clearTabName", "palette.copyIdentifiers", "palette.copyPaneID",
-            "palette.copyPaneLink", "palette.copySurfaceID", "palette.copySurfaceLink",
-            "palette.moveTabToNewWorkspace", "palette.toggleTabPin", "reloadTab",
-            "renameTab", "tab.clearIcon", "tab.moveToNewColumn",
-            "tab.moveToNewDockColumn", "tab.moveToNewSplit", "tab.moveToNewWindow",
-            "tab.moveToWorkspace", "tab.pictureInPicture", "tab.restart",
-            "tab.setIcon", "tab.setTint", "tab.showResources",
-            "tab.stash", "tab.stashOthers", "tab.stashToRight",
-            "tabGroup.addTab", "tabGroup.create", "tabGroup.removeTab",
-            "toggleTabAudioMute",
+        // Menu Redesign: curated top-level tab actions only (no More ▸ dumpster, no Copy ▸ IDs, no 12-direction Move ▸).
+        // Screen Sharing (macScreen.open) is also palette-only (#76644).
+        var retained: Set<ActionID> = [
+            "newTab.toRight", "duplicateTab", "reloadTab", "renameTab",
+            "palette.toggleTabPin", "toggleTabAudioMute",
+            "tabGroup.create", "tabGroup.addTab", "tabGroup.removeTab", "tab.moveToNewWindow",
+            "palette.copySurfaceLink",
+            "closeTab", "closeOtherTabsInPane", "closeTabsToRight",
         ]
+        if ActionCatalog.all.contains(where: { $0.id == "terminal.connectedDevices" }) {
+            retained.insert("terminal.connectedDevices")
+        }
         #expect(shown == retained)
         for id in Self.tabTrimmed {
             let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
@@ -54,26 +42,20 @@ struct PointerMenuTrimTests {
                 #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "\(id)")
             }
         }
-        // Shared commands retain their other pointer surfaces.
-        for (context, id): (ActionMenuContext, ActionID) in [(.workspaceRow, "home.messageAbout"),
-                                                            (.agentChat, "home.messageAbout"), (.agentChat, "cloudMove"), (.agentChat, "cloudBringBack")] {
-            #expect(catalog.referencedIDs(catalog.entries(for: context)).contains(id))
-        }
+        // The menu redesign (a6787f360cb, #76346) condensed the agent chat menu too: Message About and the
+        // cloud moves left it with the tab's long tail, so it holds exactly these rows.
+        #expect(catalog.referencedIDs(catalog.entries(for: .agentChat))
+            == ["palette.forkAgentConversation", "agentPane.toggleSessionRecap", "find"])
     }
 
     @Test func thePaneMenuKeepsCommonAndConditionalActionsAndExemptsTheLongTail() throws {
         let catalog = ContextMenuCatalog.shared
         let shown = Set(catalog.referencedIDs(catalog.entries(for: .pane)))
+        // Menu Redesign: 7 everyday pane rows (no 40-row New ▸ matrix, no Split ▸, no More ▸ dumpster).
         let retained: Set<ActionID> = [
-            "splitRight", "splitDown", "splitLeft", "splitUp", "toggleSplitZoom", "renamePane", "closePane", "newColumnLeft",
-            "newColumn", "newRow", "splitBrowserRight", "splitBrowserDown", "pane.moveToNewWorkspace", "pane.moveToNewWindow",
-            "swapPaneLeft", "swapPaneRight", "swapPaneUp", "swapPaneDown", "pane.closeOthers", "pane.setBackground",
-            "pane.setTint", "pane.clearBackground", "reconnectPane", "palette.copyPaneID", "palette.copyPaneLink",
-            "pane.screenshot", "equalizeSplits", "pane.toggleTabBar", "agentPaneZoomIn", "agentPaneZoomOut", "agentPaneZoomReset",
-            "remote.openRemote",
+            "splitRight", "splitDown", "toggleSplitZoom", "equalizeSplits", "renamePane", "palette.copyPaneLink", "closePane",
         ]
-        // New ▸ Kind ▸ place: the four kind submenus and their forty places (NewPlacementActionCatalog).
-        #expect(shown == retained.union(ActionID.newPlacementSubmenus).union(ActionID.newPlacementActions))
+        #expect(shown == retained)
         for id in Self.paneTrimmed {
             let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
             #expect(descriptor.isPaletteVisible, "\(id)")

@@ -39,7 +39,7 @@ public final class CloudVmHostStore {
         self.now = now
     }
 
-    public convenience init(api: CloudAPIClient, vmHost: CloudVmHost = CloudVmHost()) {
+    public convenience init(api: CloudDaemon, vmHost: CloudVmHost = CloudVmHost()) {
         self.init(vmHost: vmHost, exec: { id, command in try await api.exec(id, command: command, timeoutMs: vmHost.timeoutMs) })
     }
 
@@ -105,7 +105,7 @@ public final class CloudVmHostStore {
     public func forget(_ machineID: String) {
         generation[machineID, default: 0] += 1
         reading.removeValue(forKey: machineID)?.task.cancel()
-        entries[machineID] = nil
+        if entries[machineID] != nil { entries[machineID] = nil }
     }
 
     private struct Failure: Error {

@@ -21,8 +21,10 @@ private final class Handles: Sendable {
 }
 
 /// A host on a real socket to a daemon of this test process.
-private func socketHost(_ daemon: ChatDaemonSocket, handles: Handles, receiver: ChatRowsReceiver) -> AcpmuxChatRowsHost {
-    let host = AcpmuxChatRowsHost(socketPath: daemon.path, deliver: receiver.deliver, makeClient: handles.make, connector: .socket)
+private func socketHost(_ daemon: ChatDaemonSocket, handles: Handles, receiver: ChatRowsReceiver,
+                        ackWait: TimeInterval = AcpmuxChatRowsHost.ackWait) -> AcpmuxChatRowsHost {
+    let host = AcpmuxChatRowsHost(socketPath: daemon.path, deliver: receiver.deliver, makeClient: handles.make, connector: .socket,
+                                  ackWait: ackWait)
     receiver.attach(host)
     return host
 }
@@ -44,7 +46,9 @@ struct AcpmuxChatRowsSocketTests {
         let handles = Handles()
         let receiver = ChatRowsReceiver()
         receiver.hold(true)
-        let host = socketHost(daemon, handles: handles, receiver: receiver)
+        // A page holding taken longer than ``AcpmuxChatRowsHost/ackWait`` is a lost taken, and the batch goes
+        // again (#47334): this page holds for 2 s, so its host's ack wait is longer than the hold.
+        let host = socketHost(daemon, handles: handles, receiver: receiver, ackWait: 60)
         #expect(await host.open(sid: "rows.1", request: ChatWire.open) == .success("rows.1"))
         #expect(await eventually { !receiver.batches.isEmpty })
         try await Task.sleep(for: .milliseconds(200))
@@ -87,6 +91,9 @@ struct AcpmuxChatRowsSocketTests {
         var host: AcpmuxChatRowsHost? = socketHost(daemon, handles: handles, receiver: receiver)
         #expect(await host?.open(sid: "rows.1", request: ChatWire.open) == .success("rows.1"))
         #expect(await eventually { receiver.rowIds.count == 10 })
+        // The fake daemon writes its script on accept and records what the client sent on another
+        // thread, so rows arriving do not prove that thread has recorded the sub yet: wait for it to.
+        #expect(await eventually { daemon.count("\"method\":\"sub\"", in: 0) >= 1 }, "the sub recorded")
         #expect(daemon.count("\"method\":\"sub\"", in: 0) == 1)
         host?.pageGone()
         #expect(await eventually { daemon.count("\"method\":\"unsub\"", in: 0) == 1 }, "unsub on the wire")
@@ -105,6 +112,9 @@ struct AcpmuxChatRowsSocketTests {
         await driver.flushForTesting()
         _ = await host?.snapshotForTesting()
         #expect(daemon.connections == 2 && handles.count == 2)
+        // As above: the daemon's read thread records the sub on its own schedule (base run 49242034332
+        // read 0 subs here after a stall of the whole test process).
+        #expect(await eventually { daemon.count("\"method\":\"sub\"", in: 1) >= 1 }, "the sub recorded")
         #expect(daemon.count("\"method\":\"sub\"", in: 1) == 1)
         #expect(again.kinds().filter { $0 == "chatWindow" }.count == 1)
         host?.pageGone()

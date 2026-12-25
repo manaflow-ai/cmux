@@ -27,7 +27,6 @@ use tokio::sync::mpsc;
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
-use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as TungsteniteError, Message};
 use tokio_util::sync::CancellationToken;
@@ -65,22 +64,6 @@ const MAX_PTY_INGRESS_FRAMES: usize = 64;
 const MAX_INBOUND_FRAME_BYTES: usize = 4 << 20;
 const CONNECTION_TASK_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const CONNECTION_TASK_ABORT_TIMEOUT: Duration = Duration::from_secs(1);
-/// One suspend/read-liveness sample per period while a socket is open.
-const LIVENESS_CHECK_INTERVAL: Duration = Duration::from_secs(5);
-/// Wall clock moving more than this relative to the monotonic clock between
-/// two liveness samples means the host slept under us (or the guest clock
-/// was stepped); either way the peer likely closed the socket while this
-/// process was not running, and no FIN/RST will ever arrive.
-const SUSPEND_CLOCK_JUMP: Duration = Duration::from_secs(30);
-/// The server answers every heartbeat with `heartbeat_ack` and marks a
-/// relay stale after 3 heartbeat intervals + 10s (the Relay DO `presence()`
-/// rule). Use the same budget here: a socket with no inbound traffic for
-/// that long is dead, whatever the OS says about the TCP connection.
-const READ_LIVENESS_HEARTBEATS: u32 = 3;
-const READ_LIVENESS_GRACE: Duration = Duration::from_secs(10);
-/// Before hello_accepted names the negotiated cadence, budget for the
-/// server-default 20s heartbeat interval.
-const PRE_HELLO_READ_DEADLINE: Duration = Duration::from_secs(70);
 
 pub struct SessionState {
     pub first_connect: bool,
@@ -368,29 +351,6 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-/// True when the wall clock moved more than `threshold` relative to the
-/// monotonic clock between two liveness samples. Deltas, not absolutes: a
-/// wall clock that is wrong but ticking (a guest that never resynced after
-/// a pause) advances in step with the monotonic clock and never trips this;
-/// a host suspend advances the wall clock while the monotonic clock stands
-/// still, and a clock step moves it without any monotonic time passing.
-fn clock_jumped(wall_delta_ms: i64, monotonic_delta: Duration, threshold: Duration) -> bool {
-    let monotonic_ms = i64::try_from(monotonic_delta.as_millis()).unwrap_or(i64::MAX);
-    let threshold_ms = i64::try_from(threshold.as_millis()).unwrap_or(i64::MAX);
-    wall_delta_ms.saturating_sub(monotonic_ms).saturating_abs() > threshold_ms
-}
-
-/// How long a socket may stay silent before it is treated as dead. Follows
-/// the negotiated heartbeat cadence once hello_accepted names it.
-fn read_liveness_deadline(heartbeat_interval: Option<Duration>) -> Duration {
-    match heartbeat_interval {
-        Some(interval) => {
-            interval.saturating_mul(READ_LIVENESS_HEARTBEATS).saturating_add(READ_LIVENESS_GRACE)
-        }
-        None => PRE_HELLO_READ_DEADLINE,
-    }
-}
-
 fn jitter() -> f64 {
     let mut byte = [0_u8; 1];
     let _ = getrandom::fill(&mut byte);
@@ -589,6 +549,16 @@ fn make_context(
     }
 }
 
+/// The relay socket for the saved pairing's backend.
+fn socket_url(config: &Config) -> String {
+    if config.managed.is_none() {
+        // The person named this host (the paired backend in the relay config); a redirect off it
+        // is still checked.
+        cmux_egress::allow_named(&config.backend);
+    }
+    websocket_url(&format!("{}/v2/relays/{}/socket", config.backend, config.device_id))
+}
+
 async fn relay_session(
     config: &mut Config,
     config_path: &Path,
@@ -601,13 +571,17 @@ async fn relay_session(
             "The relay config has no backend URL. Re-pair with: npx cmux-relay --pair",
         ));
     }
-    let socket_url =
-        websocket_url(&format!("{}/v2/relays/{}/socket", config.backend, config.device_id));
+    let socket_url = socket_url(config);
     // Reject oversized websocket messages during framing, before JSON parsing.
     let websocket_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_INBOUND_FRAME_BYTES))
         .max_frame_size(Some(MAX_INBOUND_FRAME_BYTES));
-    let connect = connect_async_with_config(socket_url.as_str(), Some(websocket_config), true);
+    let connect = cmux_egress::ws::connect_async_with_config(
+        socket_url.as_str(),
+        Some(websocket_config),
+        true,
+        "chatmux_relay::session",
+    );
     let (socket, _response) = tokio::select! {
         biased;
         _ = cancellation.cancelled() => return Ok(false),
@@ -695,17 +669,10 @@ async fn relay_session(
     let mut unknown_types: HashSet<String> = HashSet::new();
     let mut unknown_type_order: VecDeque<String> = VecDeque::new();
     let mut heartbeat: Option<tokio::time::Interval> = None;
-    let mut heartbeat_interval: Option<Duration> = None;
-    // Suspend and read-liveness watchdog. A VM pause or host sleep leaves
-    // this side holding an ESTABLISHED socket whose peer closed long ago;
-    // no FIN/RST arrives, so without this the relay would sit on the zombie
-    // socket until the kernel's TCP retransmission timeout (10+ minutes).
-    let mut liveness = tokio::time::interval(LIVENESS_CHECK_INTERVAL);
-    liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    liveness.reset();
-    let mut last_inbound = tokio::time::Instant::now();
-    let mut last_wall_ms = now_ms();
-    let mut last_monotonic = tokio::time::Instant::now();
+    // Suspend and read-liveness watchdog driven by the exact read-liveness
+    // deadline and existing heartbeat/I/O wakeups (no 5 s polling timer).
+    let mut liveness =
+        crate::session_liveness::SessionLiveness::new(now_ms(), tokio::time::Instant::now());
     let mut critical_burst = 0_u8;
 
     let result = loop {
@@ -731,10 +698,11 @@ async fn relay_session(
         enum Wake {
             Shutdown,
             Heartbeat,
-            Liveness,
+            ReadDeadline,
             Outbound(bool, Option<OutboundFrame>),
             Incoming(Option<Result<Message, TungsteniteError>>),
         }
+        let read_deadline = liveness.read_deadline();
         let wake = {
             let mut guard = socket.lock().await;
             if critical_burst >= 8 {
@@ -752,7 +720,7 @@ async fn relay_session(
                             None => std::future::pending().await,
                         }
                     }, if heartbeat.is_some() => Wake::Heartbeat,
-                    _ = liveness.tick() => Wake::Liveness,
+                    _ = tokio::time::sleep_until(read_deadline) => Wake::ReadDeadline,
                     incoming = guard.next() => Wake::Incoming(incoming),
                 }
             } else {
@@ -770,7 +738,7 @@ async fn relay_session(
                             None => std::future::pending().await,
                         }
                     }, if heartbeat.is_some() => Wake::Heartbeat,
-                    _ = liveness.tick() => Wake::Liveness,
+                    _ = tokio::time::sleep_until(read_deadline) => Wake::ReadDeadline,
                     incoming = guard.next() => Wake::Incoming(incoming),
                 }
             }
@@ -779,7 +747,12 @@ async fn relay_session(
             Wake::Shutdown => break Ok(connected),
             Wake::Heartbeat => {
                 critical_burst = 0;
-                let frame = heartbeat_frame(now_ms()).to_string();
+                let wall_ms = now_ms();
+                if let Err(error) = liveness.check_clock_jump(wall_ms, tokio::time::Instant::now())
+                {
+                    break Err(error);
+                }
+                let frame = heartbeat_frame(wall_ms).to_string();
                 if send_socket_text(&socket, frame, cancellation, &connection_cancellation)
                     .await
                     .is_err()
@@ -787,29 +760,12 @@ async fn relay_session(
                     break Ok(connected);
                 }
             }
-            Wake::Liveness => {
+            Wake::ReadDeadline => {
                 critical_burst = 0;
-                let wall_ms = now_ms();
-                let monotonic = tokio::time::Instant::now();
-                let wall_delta_ms = wall_ms.saturating_sub(last_wall_ms);
-                let monotonic_delta = monotonic.saturating_duration_since(last_monotonic);
-                last_wall_ms = wall_ms;
-                last_monotonic = monotonic;
-                if clock_jumped(wall_delta_ms, monotonic_delta, SUSPEND_CLOCK_JUMP) {
-                    break Err(RelayError::wake_redial(format!(
-                        "the host slept or its clock jumped ({wall_delta_ms}ms of wall time \
-                         across {}ms of run time); the socket peer is presumed gone",
-                        monotonic_delta.as_millis()
-                    )));
-                }
-                let idle = monotonic.saturating_duration_since(last_inbound);
-                let deadline = read_liveness_deadline(heartbeat_interval);
-                if idle >= deadline {
-                    break Err(RelayError::wake_redial(format!(
-                        "no server traffic for {}s (deadline {}s); the socket is presumed dead",
-                        idle.as_secs(),
-                        deadline.as_secs()
-                    )));
+                if let Err(error) =
+                    liveness.check_read_deadline(now_ms(), tokio::time::Instant::now())
+                {
+                    break Err(error);
                 }
             }
             Wake::Outbound(is_critical, Some(frame)) => {
@@ -819,13 +775,18 @@ async fn relay_session(
                     }
                     continue;
                 }
+                let text = frame.text;
+                let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
+                if let Err(error) = liveness.check_clock_jump(now_ms(), tokio::time::Instant::now())
+                {
+                    pending.fetch_sub(size.min(pending.load(Ordering::SeqCst)), Ordering::SeqCst);
+                    break Err(error);
+                }
                 if is_critical {
                     critical_burst += 1;
                 } else {
                     critical_burst = 0;
                 }
-                let text = frame.text;
-                let size = text.len() as u64;
                 let sent =
                     send_socket_text(&socket, text, cancellation, &connection_cancellation).await;
                 pending.fetch_sub(size.min(pending.load(Ordering::SeqCst)), Ordering::SeqCst);
@@ -843,12 +804,26 @@ async fn relay_session(
                 critical_burst = 0;
                 let message = match incoming {
                     Some(Ok(message)) => message,
-                    Some(Err(error)) => break Err(RelayError::transient(error.to_string())),
-                    None => break Ok(connected),
+                    Some(Err(error)) => {
+                        if let Err(wake_err) =
+                            liveness.check_clock_jump(now_ms(), tokio::time::Instant::now())
+                        {
+                            break Err(wake_err);
+                        }
+                        break Err(RelayError::transient(error.to_string()));
+                    }
+                    None => {
+                        if let Err(wake_err) =
+                            liveness.check_clock_jump(now_ms(), tokio::time::Instant::now())
+                        {
+                            break Err(wake_err);
+                        }
+                        break Ok(connected);
+                    }
                 };
                 // Any inbound traffic (heartbeat_ack included) proves the
                 // socket is alive; the read-liveness deadline restarts here.
-                last_inbound = tokio::time::Instant::now();
+                liveness.note_inbound(tokio::time::Instant::now());
                 let text = match message {
                     Message::Text(text) => text,
                     Message::Ping(payload) => {
@@ -994,7 +969,7 @@ async fn relay_session(
                         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                         interval.reset();
                         heartbeat = Some(interval);
-                        heartbeat_interval = Some(cadence);
+                        liveness.set_heartbeat_interval(cadence);
                     }
                     ServerFrame::UpgradeRequired { min_version, message } => {
                         let advertised = advertised_protocol();
@@ -1085,7 +1060,7 @@ async fn relay_session(
                                     "actionId": action_id,
                                     "ok": false,
                                     "code": "busy",
-                                    "message": "relay is busy; retry this action",
+                                    "message": "relay is busy: too many actions are running, so this one was not started",
                                 });
                                 let size = serde_json::to_string(&result)
                                     .map(|text| text.len() as u64)
@@ -1196,7 +1171,7 @@ async fn relay_session(
                                             "type": "pty_error",
                                             "ptyId": id,
                                             "code": "busy",
-                                            "message": if is_slow { "relay is busy; retry this terminal request" } else { "relay is busy; retry this terminal command" },
+                                            "message": if is_slow { "relay is busy: too many terminal requests are queued, so this one was not run" } else { "relay is busy: too many terminal commands are queued, so this one was not run" },
                                         }))
                                         .or_else(|| raw.get("requestId").and_then(Value::as_str).map(|id| serde_json::json!({
                                             "version": PTY_PROTOCOL_VERSION,
@@ -1204,7 +1179,7 @@ async fn relay_session(
                                             "requestId": id,
                                             "surfaces": [],
                                             "code": "busy",
-                                            "message": "relay is busy; retry this terminal request",
+                                            "message": "relay is busy: too many terminal requests are queued, so this one was not run",
                                         })));
                                     if let Some(reply) = reply {
                                         // This response is mandatory. Send it directly so a full
@@ -1304,4 +1279,23 @@ async fn relay_session(
     #[cfg(unix)]
     runtime.pty.detach_transport(&transport_id);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_paired_backend_passes_the_egress_gate_and_nothing_else_does() {
+        cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+        let config = Config {
+            backend: "https://relay-session-named-test.org".into(),
+            device_id: "device".into(),
+            ..Default::default()
+        };
+        let url = socket_url(&config);
+        assert_eq!(url, "wss://relay-session-named-test.org/v2/relays/device/socket");
+        assert!(cmux_egress::check("relay-session-named-test.org", "test").is_ok());
+        assert!(cmux_egress::check("unrelated-relay-session-test.org", "test").is_err());
+    }
 }

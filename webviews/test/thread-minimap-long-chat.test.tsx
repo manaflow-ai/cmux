@@ -5,8 +5,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
+import { railFrame as drawRailTicks } from "./support/railFrame";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
@@ -34,16 +34,28 @@ const replacements: Record<string, unknown> = {
   },
   // Kept, so a test that changes the transcript's height can tell the pane it resized.
   ResizeObserver: class {
-    constructor(private readonly callback: () => void) {
+    private readonly targets = new Set<Element>();
+    constructor(private readonly callback: (entries: { target: Element; contentRect: { height: number } }[]) => void) {
       resizeObservers.add(this);
     }
-    observe() {}
-    unobserve() {}
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
     disconnect() {
+      this.targets.clear();
       resizeObservers.delete(this);
     }
+    /// The pane resized: a report with an entry for each transcript scroller this observes, as a
+    /// browser's has (the rows kept their size). A callback always gets its entries.
     fire() {
-      this.callback();
+      this.callback(
+        [...this.targets]
+          .filter((target) => target.classList.contains("acpmux-scroll"))
+          .map((target) => ({ target, contentRect: { height: target.clientHeight } })),
+      );
     }
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -56,6 +68,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -65,12 +78,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { config
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 1040 });
 const offsets = new WeakMap<object, number>();
 // Read the pitch the mounted rail gives CSS; jsdom does not lay out its rows.
-const railPitch = () =>
-  Number.parseFloat(
-    dom.window.document
-      .querySelector<HTMLElement>(".acpmux-minimap__list")!
-      .style.getPropertyValue("--acpmux-minimap-pitch"),
-  );
+const railPitch = (list: HTMLElement) => Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-pitch"));
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   configurable: true,
   get(this: object) {
@@ -88,11 +96,12 @@ dom.window.document.addEventListener(
     const tick = (event.target as HTMLElement).closest?.<HTMLElement>("[data-tick]");
     const list = tick?.closest<HTMLElement>(".acpmux-minimap__list");
     if (!tick || !list) return;
-    const top = Number(tick.dataset.tick) * railPitch();
+    const pitch = railPitch(list);
+    const top = Number(tick.dataset.tick) * pitch;
     const room = Number.parseFloat(list.parentElement!.style.height);
     const at = list.scrollTop;
-    if (top >= at && top + railPitch() <= at + room) return;
-    list.scrollTop = top < at ? top : top + railPitch() - room;
+    if (top >= at && top + pitch <= at + room) return;
+    list.scrollTop = top < at ? top : top + pitch - room;
     list.dispatchEvent(new dom.window.Event("scroll"));
   },
   true,
@@ -105,11 +114,27 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 } as typeof HTMLElement.prototype.scrollTo;
 
 const { act } = await import("react");
-// The minimap places its band in the frame after a scroll event, as a browser runs it.
+// The minimap places its band in the frame after a scroll event, and its list in the frame after that,
+// as a browser runs them.
+const framesAfterScroll = async () => {
+  for (let frames = 0; frames < 2; frames++)
+    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+};
+/// The rail's ticks drawn (support/railFrame.ts), then the frames in which it places its list at the band.
+const railFrame = async () => {
+  await drawRailTicks();
+  await act(async () => {
+    await framesAfterScroll();
+  });
+};
+const withRail = async (acted: PromiseLike<unknown>) => {
+  await acted;
+  await railFrame();
+};
 const scrolledFrame = (target: EventTarget) =>
   act(async () => {
     target.dispatchEvent(new dom.window.Event("scroll"));
-    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+    await framesAfterScroll();
   });
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
@@ -137,6 +162,7 @@ test("a 2,000-turn chat draws a bounded number of ticks, and the keyboard reache
         <VirtualTranscript rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
+    await railFrame();
     const ticks = () => [...document.querySelectorAll<HTMLElement>(".acpmux-minimap__tick")];
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     const tick = (index: number) => document.querySelector<HTMLElement>(`[data-tick="${index}"]`);
@@ -155,12 +181,11 @@ test("a 2,000-turn chat draws a bounded number of ticks, and the keyboard reache
     expect(ticks().length).toBeLessThanOrEqual(MAX_TICKS);
     expect(tick(TURNS - 1)).not.toBeNull();
     expect(tick(0)).toBeNull();
+    const pitch = railPitch(list);
     const height = [...list.children].reduce(
       (sum, child) =>
         sum +
-        (child.querySelector("[data-tick]")
-          ? railPitch()
-          : Number.parseFloat((child as HTMLElement).style.height) || 0),
+        (child.querySelector("[data-tick]") ? pitch : Number.parseFloat((child as HTMLElement).style.height) || 0),
       0,
     );
     expect(height).toBe(TURNS * 10);
@@ -215,14 +240,16 @@ test("older turns arriving above keep focus on the focused prompt's tick", async
   const document = dom.window.document;
   const root = createRoot(document.getElementById("root")!);
   const show = (rows: AcpmuxRow[]) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId="long-prepend"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId="long-prepend"
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   try {
@@ -249,14 +276,16 @@ test("a rail scrolled to the end of a long chat shows every tick of a short one 
   const document = dom.window.document;
   const root = createRoot(document.getElementById("root")!);
   const show = (rows: AcpmuxRow[], sessionId: string) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId={sessionId}
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId={sessionId}
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   try {
@@ -281,6 +310,7 @@ test("each drawn tick is a list item that names its place among every prompt", a
         <VirtualTranscript rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
+    await railFrame();
     /// An element's role, its own or its tag's.
     const roleOf = (node: Element) =>
       node.getAttribute("role") ?? ({ OL: "list", UL: "list", LI: "listitem" } as Record<string, string>)[node.tagName];
@@ -317,6 +347,7 @@ test("a clicked tick keeps focus while the chat scrolls it out of the rail's win
         />,
       ),
     );
+    await railFrame();
     // A pointer click on the latest prompt's tick: it takes focus as a clicked button does, which
     // neither grows it nor opens the card (no keyboard focus, no hover, no card hold it drawn).
     const clicked = document.querySelector<HTMLElement>(`[data-tick="1999"]`)!;
@@ -332,7 +363,7 @@ test("a clicked tick keeps focus while the chat scrolls it out of the rail's win
       scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -1000, bubbles: true }));
       scroller.scrollTop = 0;
       scroller.dispatchEvent(new dom.window.Event("scroll"));
-      await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+      await framesAfterScroll();
     });
     expect(scroller.scrollTop).toBe(0);
     expect(document.querySelector(`[data-tick="0"]`)).not.toBeNull();
@@ -362,14 +393,16 @@ test("after earlier turns go, streaming does no search of the ticks, and the car
     return findIndex.apply(this, args);
   } as typeof findIndex;
   const show = (rows: AcpmuxRow[]) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId="long-shrink"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId="long-shrink"
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   try {
@@ -409,14 +442,16 @@ test("a focused tick that goes away with its chat is not held drawn when the cha
   const document = dom.window.document;
   const root = createRoot(document.getElementById("root")!);
   const show = (rows: AcpmuxRow[], sessionId: string) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId={sessionId}
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId={sessionId}
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   try {
@@ -448,14 +483,16 @@ test("a focused tick whose rail hides and comes back in the same chat is not hel
   const document = dom.window.document;
   const root = createRoot(document.getElementById("root")!);
   const show = (rows: AcpmuxRow[]) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId="long-hide"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId="long-hide"
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   const scroller = () => document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -490,14 +527,16 @@ test("a keyboard-focused tick whose rail hides comes back with no tick held and 
   const document = dom.window.document;
   const root = createRoot(document.getElementById("root")!);
   const show = (rows: AcpmuxRow[]) =>
-    act(async () =>
-      root.render(
-        <VirtualTranscript
-          rows={turnView(rows, new Set())}
-          sessionId="long-hide-key"
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
+    withRail(
+      act(async () =>
+        root.render(
+          <VirtualTranscript
+            rows={turnView(rows, new Set())}
+            sessionId="long-hide-key"
+            onToggleActivity={() => {}}
+            expanded={new Set()}
+          />,
+        ),
       ),
     );
   const scroller = () => document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -533,10 +572,19 @@ test("a scrolled rail hidden for lack of room comes back at its place, its rows 
   /// The pane at `height` px: the transcript measures it as a resize tells it to.
   const resize = async (height: number) => {
     viewport = height;
+    // A laid-out pane: the transcript takes a resize only from a box that has one (VirtualTranscript
+    // `measure`: a hidden view keeps its last size), and jsdom gives no element one.
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    scroller.getClientRects = () => {
+      const box = new dom.window.DOMRect(0, 0, 1040, viewport);
+      return Object.assign([box], { item: (at: number) => (at === 0 ? box : null) }) as unknown as DOMRectList;
+    };
     await act(async () => {
       // A copy: a measure that re-renders can add or drop observers while this runs.
       for (const observer of Array.from(resizeObservers)) observer.fire();
     });
+    // The rail places a list it mounts in the frame after (ThreadMinimap.tsx `place`).
+    await railFrame();
   };
   try {
     await act(async () =>
@@ -549,6 +597,7 @@ test("a scrolled rail hidden for lack of room comes back at its place, its rows 
         />,
       ),
     );
+    await railFrame();
     // It opens at the latest message, the rail's list scrolled to its end.
     const before = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     expect(before.scrollTop).toBeGreaterThan(1000);
@@ -561,10 +610,8 @@ test("a scrolled rail hidden for lack of room comes back at its place, its rows 
     expect(list).not.toBe(before);
     expect(list.scrollTop).toBeGreaterThan(1000);
     const height = Number.parseFloat(list.parentElement!.style.height);
-    for (const row of [
-      Math.floor(list.scrollTop / railPitch()),
-      Math.floor((list.scrollTop + height) / railPitch()) - 1,
-    ])
+    const pitch = railPitch(list);
+    for (const row of [Math.floor(list.scrollTop / pitch), Math.floor((list.scrollTop + height) / pitch) - 1])
       expect(document.querySelector(`[data-tick="${row}"]`)).not.toBeNull();
     expect(document.querySelector(`[data-tick="1999"]`)).not.toBeNull();
   } finally {

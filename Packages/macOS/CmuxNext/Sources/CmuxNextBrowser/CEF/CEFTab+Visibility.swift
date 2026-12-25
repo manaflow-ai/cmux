@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 
 extension CEFTab: BrowserContentVisibilityReporting {
     /// The page window over this tab's content view, if the fork shows one
@@ -36,6 +36,24 @@ extension CEFTab: BrowserContentVisibilityReporting {
     nonisolated static func frame(_ frame: CGRect, isPlacedAt rect: CGRect) -> Bool {
         abs(frame.minX - rect.minX) <= 2 && abs(frame.minY - rect.minY) <= 2
             && abs(frame.width - rect.width) <= 2 && abs(frame.height - rect.height) <= 2
+    }
+}
+
+/// Starts Chromium browser creation and loading for an explicitly opened background tab
+/// without showing it or taking focus (e.g. Cmd-Return, Cmd-click, middle-click).
+/// Restored and hibernated tabs stay lazy until first shown.
+public struct CEFBackgroundLoad {
+    public init() {}
+    public static func start(_ tab: CEFTab, inPane pane: BrowserPaneID? = nil) {
+        guard !tab.isClosed, tab.browserID == nil, !tab.isCreationPending,
+              tab.pendingURL != nil || tab.pendingRestore != nil else { return }
+        if let pane, tab.host.key.pane != pane, tab.host.isOwnTabHost,
+           let paneHost = tab.runtime.hosts[tab.host.paneKey(pane)],
+           !paneHost.holdsOwnTab, !paneHost.isSpare {
+            tab.host.move(tab, to: paneHost)
+        }
+        tab.startLoadAwaitingBrowser()
+        tab.host.createAfterCommit(tab)
     }
 }
 

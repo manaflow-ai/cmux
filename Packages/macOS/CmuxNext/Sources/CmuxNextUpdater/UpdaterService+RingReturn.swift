@@ -1,5 +1,5 @@
 public import CmuxUpdater
-public import Foundation
+import Foundation
 
 /// The way back from a faster ring (``RingReturn``): read on demand when the Channels card
 /// shows a ring, and taken by the card's Go Back button through the one drop-back path
@@ -13,7 +13,7 @@ extension UpdaterService {
         var feedIdentity = identity
         if let testFeedURL { feedIdentity.infoFeedURL = testFeedURL }
         guard let offered = try? await prober.offered(feedIdentity, allowedChannels: allowed) else { return .none }
-        let kept = await Task.detached { [keptVersions] in keptVersions.list() }.value
+        let kept = await Task.detached { [keptVersions] in keptVersions.list(teams: false) }.value
         let folder = changelogNotes.map { Self.channelFolder(notesBase: $0.notesBase) }
         var promoted: Set<String> = []
         if ring == .nightly {

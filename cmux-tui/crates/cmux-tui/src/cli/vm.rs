@@ -110,14 +110,15 @@ pub(super) fn split(command_args: &[String]) -> Option<(Scope, &[String])> {
     scope.owns(rest.first().map(String::as_str)).then_some((scope, rest))
 }
 
-const VERBS: &str =
-    "run, new, show, pause, resume, start, stop, rm, exec, fork, snapshot, access, key, creation";
+const VERBS: &str = "run, new, show, pause, resume, start, stop, rm, exec, fork, snapshot, access, key, creation, file, logout, tailnet";
 
 /// `cmux vm`'s usage for the VM API verbs; `cmux vm --help` adds the Cloud verbs.
 fn help() -> String {
+    let japanese = crate::localization::catalog().is_japanese();
     format!(
         "usage: cmux vm <verb> [options]\n\n{}\nUse `cmux vm --help` for every VM verb, and `cmux vm <verb> --help` for one verb's options.",
-        super::surface::VM_VERBS_HELP.trim_end()
+        (if japanese { super::surface::VM_VERBS_HELP_JA } else { super::surface::VM_VERBS_HELP })
+            .trim_end()
     )
 }
 
@@ -167,6 +168,41 @@ fn sub_verb(tail: &[String], map: &[(&str, &str)]) -> Vec<String> {
     words
 }
 
+/// What `cmux vm <verb> --help` prints of its own.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum HelpNote {
+    /// All of it: a verb that only redirects (`resize` is `resize-machine`).
+    Whole(String),
+    /// A line naming the verb `verb` spells, before the VM API's help of that verb (`ls` is `list`).
+    Before(String),
+}
+
+/// `-h` or `--help` among a verb's words.
+fn verb_asks_help(tail: &[String]) -> bool {
+    tail.iter().take_while(|w| *w != "--").any(|w| matches!(w.as_str(), "-h" | "--help"))
+}
+
+/// The help of a `cmux vm` verb that is another verb's spelling. Before, `vm resize --help`
+/// exited 2 with its redirect, and `vm ls --help` printed `list`'s help without naming `ls`.
+pub(super) fn verb_help_note(verb: &str, japanese: bool) -> Option<HelpNote> {
+    if verb == "resize" {
+        return super::cloud_help::verb_help(verb, japanese).map(HelpNote::Whole);
+    }
+    let long = match verb {
+        "ls" => "list",
+        "show" => "get",
+        "rm" => "delete",
+        "access" => "client-session",
+        "key" => "token",
+        _ => return None,
+    };
+    Some(HelpNote::Before(if japanese {
+        format!("`cmux vm {verb}` は `cmux vm {long}` と同じです。\n\n")
+    } else {
+        format!("`cmux vm {verb}` is `cmux vm {long}`.\n\n")
+    }))
+}
+
 /// The `cmux-vm` argument list for `cmux machine <rest>` (or `cmux vm <rest>`).
 pub(super) fn plan(rest: &[String], output: OutputMode) -> Result<Vec<String>, UsageError> {
     const NEW_LS: &[(&str, &str)] = &[("new", "create"), ("ls", "list")];
@@ -187,7 +223,7 @@ pub(super) fn plan(rest: &[String], output: OutputMode) -> Result<Vec<String>, U
         "snapshot" => ("snapshot", sub_verb(tail, SNAPSHOT)),
         // `shutdown` is `pause` here too, as with the app (vm_short.rs).
         "shutdown" => ("pause", tail.to_vec()),
-        "pause" | "resume" | "start" | "stop" | "exec" | "fork" | "run" | "creation" => {
+        "pause" | "resume" | "start" | "stop" | "exec" | "fork" | "run" | "creation" | "file" => {
             (verb.as_str(), tail.to_vec())
         }
         "start-chat" | "chat" => {
@@ -453,7 +489,7 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     if scope != Scope::Vm {
         return None;
     }
-    let (rest, _) = without_json(after);
+    let (rest, output) = without_output(after);
     let verb = rest.first()?.as_str();
     let targeted = || {
         rest.iter()
@@ -466,8 +502,47 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     }
     let before = args.get(..args.len().checked_sub(after.len())?.checked_sub(1)?)?;
     let mut rewritten = before.to_vec();
+    rewritten.extend(output.into_iter().map(long_quiet));
     rewritten.push("cloud".to_owned());
-    rewritten.extend(yes_as_confirm(after));
+    rewritten.extend(yes_as_confirm(&rest));
+    Some(rewritten)
+}
+
+/// `cloud open VM:port/PORT[/PATH]` is the retired spelling of the browser action. Keep the
+/// command working for scripts while the app's action catalog uses `open-browser`.
+pub(super) fn cloud_open_alias(args: &[String]) -> Option<Vec<String>> {
+    let (_, at) = scope_at(args, |word| word == "cloud")?;
+    let after = args.get(at.checked_add(1)?..)?;
+    let (words, output) = without_output(after);
+    let [verb, endpoint, rest @ ..] = words.as_slice() else { return None };
+    if verb != "open" {
+        return None;
+    }
+    let (selector, port_and_path) = endpoint.split_once(":port/")?;
+    let selector = super::vm_words::bare_id(selector);
+    if selector.is_empty() {
+        return None;
+    }
+    let (port, path) = match port_and_path.split_once('/') {
+        Some((port, path)) => (port, Some(format!("/{path}"))),
+        None => (port_and_path, None),
+    };
+    let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
+
+    let mut rewritten = args.get(..at)?.to_vec();
+    rewritten.extend(output.into_iter().map(long_quiet));
+    rewritten.push("cloud".to_owned());
+    rewritten.extend([
+        "open-browser".to_owned(),
+        "--target".to_owned(),
+        format!("machine:{selector}"),
+        "--port".to_owned(),
+        port.to_string(),
+    ]);
+    if let Some(path) = path {
+        rewritten.extend(["--path".to_owned(), path]);
+    }
+    rewritten.extend(rest.iter().cloned());
     Some(rewritten)
 }
 
@@ -538,7 +613,19 @@ pub(super) fn vm_runs_cloud_verb(verb: &str) -> bool {
 
 /// Words `vm` answers itself that are not [`MACHINE_VERBS`]: the VM API's list, help, and the
 /// pointers of [`plan`].
-const VM_OWN_WORDS: &[&str] = &["ls", "list", "help", "resize", "workspace", "start-chat", "chat"];
+const VM_OWN_WORDS: &[&str] = &[
+    "ls",
+    "list",
+    "help",
+    "resize",
+    "workspace",
+    "start-chat",
+    "chat",
+    "pool",
+    "runner",
+    "file",
+    "tailnet",
+];
 
 /// `cmux cloud …` typed at a terminal: one line on stderr with its new name. A script (no
 /// terminal on stderr) and this binary's own steps read nothing new.
@@ -656,13 +743,21 @@ pub(super) enum NewRoute {
     VmApi,
 }
 
-/// Flags only the app's Cloud create takes (`cmux action describe cloud new-machine`).
-const APP_CREATE_FLAGS: [&str; 6] =
-    ["--size", "--persistent", "--repo", "--machine-config", "--bootstrap", "--bootstrap-script"];
+/// Flags only the app's Cloud create takes (`cmux action describe cloud new-machine`). `--size`,
+/// `--persistent`, `--machine-config`, `--bootstrap` and `--bootstrap-script` both routes take
+/// (headless: vm_bootstrap.rs), so they pick no side; `--repo` needs the app's GitHub link.
+const APP_CREATE_FLAGS: [&str; 1] = ["--repo"];
 
 /// Flags only the VM API's create takes (cmux-vm's `CreateArgs`).
-const VM_API_CREATE_FLAGS: [&str; 5] =
-    ["--snapshot", "--image", "--image-revision", "--public-egress", "--idle-timeout"];
+const VM_API_CREATE_FLAGS: [&str; 7] = [
+    "--snapshot",
+    "--image",
+    "--image-revision",
+    "--public-egress",
+    "--egress-allow",
+    "--idle-timeout",
+    "--label",
+];
 
 /// Where `vm new <tail>` (or its old spelling `machine new`) goes. A flag only one side takes
 /// picks that side; otherwise the app makes it when there is one (`app_present`), with its own
@@ -705,10 +800,10 @@ pub(super) fn app_present(
 
 /// `cmux vm new --help`: both routes, the app's first.
 const NEW_HELP: &str = "\
-usage: cmux vm new [--name NAME] [--size small|medium|large|xlarge] [--persistent]
+usage: cmux vm new [--name NAME] [--size small|medium|large|xlarge|VCPUxGIB] [--persistent]
                    [--repo OWNER/NAME[@REF]] [--machine-config FILE]
                    [--bootstrap lane --bootstrap-script FILE]
-                   [--wait [--timeout SECONDS]] [--json]
+                   [--wait [--timeout SECONDS]] [--timings] [--json]
 
 Make a Cloud VM. With the cmux app signed in, this is the same VM
 File > New Cloud Machine… makes: it shows in the sidebar, the app asks you to
@@ -719,7 +814,7 @@ running; a few minutes on cmux Cloud) and resumes when you open it again.
 --persistent keeps it running; `cmux vm set-idle-pause` sets the timeout.
 
   cmux vm new
-  cmux vm new --name api-dev --size medium --repo OWNER/NAME
+  cmux vm new --name api-dev --size 6x12 --repo OWNER/NAME   (any VCPUxGIB; 1 vCPU is made at the 2 floor)
   cmux vm new --name api-dev --machine-config .cmux/machine.toml --wait
 
 --wait answers once the VM is ready: running, its machine config applied
@@ -728,10 +823,34 @@ secrets that file names delivered from this Mac (`cmux vm secret set NAME`).
 A failed setup answers with its status and the log to read. --timeout
 SECONDS (default 1200) ends the wait; the VM goes on starting.
 
+--json answers stages too: the milliseconds from the command's start to each
+mark it reached (created, running, machine_config, secrets) and total, by the
+names scripts/cmux-next/cloud-journey.ts uses. --timings prints them as a
+table on stderr.
+
 Headless (CI, no app) or with a VM API key of your own (CMUX_VM_API_KEY, a
 config file or `cmux vm key new`), it makes a VM API VM instead, which also
 takes --snapshot SNAPSHOT_ID, --image IMAGE_ID --image-revision REV,
---public-egress, --idle-timeout SECONDS and --idempotency-key KEY.
+--public-egress, --egress-allow PRESET|HOST, --idle-timeout SECONDS, --label KEY=VALUE
+and --idempotency-key KEY. --egress-allow locks the VM to an allowlist: `--egress-allow npm`
+reaches the npm registry and the hosts every cmux VM needs, and nothing else.
+There --size, --persistent (--idle-timeout -1), --bootstrap lane --bootstrap-script
+FILE, --machine-config FILE and --wait [--timeout SECONDS] work as well, with
+no app: the script and the file go to the VM over the VM API, and --wait
+answers once the bootstrap and the machine config ended. --repo needs the app.
+
+  CMUX_VM_API_KEY=... cmux vm new --name lane-7 --size large --persistent \
+      --bootstrap lane --bootstrap-script lane-vm-bootstrap.sh --wait
+
+--provider freestyle (the default) is all of the above. --provider gcp makes a
+fleet VM on our own Compute Engine capacity (the CI builder pool, lanes),
+never a customer's: it goes straight to the cmux API with --cloud-api URL (or
+CMUX_CLOUD_API_URL), --cloud-token-file PATH (or CMUX_CLOUD_ACCESS_TOKEN) and
+--team TEAM_ID (or CMUX_CLOUD_TEAM), takes only --name, --size and
+--idempotency-key, and is refused unless the deployment's CLOUD_GCE_TEAMS
+names the team.
+
+  cmux vm new --provider gcp --name ci-builder-1 --size large --team TEAM_ID
 ";
 
 /// What a person reads after `cmux vm new` (the app's `cloud new-machine`)
@@ -768,8 +887,20 @@ pub(super) fn created_line(params: &Value, result: &Value, global: &GlobalArgs) 
     let title = result.get("title").and_then(Value::as_str).filter(|title| !title.is_empty());
     let status = result.get("status").and_then(Value::as_str).unwrap_or("created");
     let name = title.map_or_else(|| id.to_owned(), |title| format!("{title} ({id})"));
+    // A machine the server made before this request (a warm spare, a same-key replay) is not
+    // "Created": say what it is and when it was made (2026-11-25, a `vm new` that got a VM made
+    // 7 minutes earlier).
+    let made = if result.get("reused").and_then(Value::as_bool) == Some(true) {
+        let when = result.get("created_at").and_then(Value::as_str).unwrap_or("earlier");
+        format!(
+            "Got Cloud VM {name}: {status}. It was made at {when}, before this request \
+             (a ready spare, not a new boot)."
+        )
+    } else {
+        format!("Created Cloud VM {name}: {status}.")
+    };
     Some(format!(
-        "Created Cloud VM {name}: {status}.\n\n\
+        "{made}\n\n\
          Next:\n  \
          open a terminal:  {cmux} vm ssh {id}\n  \
          start an agent:   {cmux} chat --on {target} 'PROMPT'\n  \
@@ -812,310 +943,13 @@ pub(super) fn vm_help(japanese: bool) -> String {
     format!(
         "{}\n{}\n{}\n",
         super::cloud_help::overview(japanese).trim_end(),
-        super::surface::VM_VERBS_HELP.trim_end(),
+        (if japanese { super::surface::VM_VERBS_HELP_JA } else { super::surface::VM_VERBS_HELP })
+            .trim_end(),
         vm_help_note(japanese)
     )
 }
 
-/// `cmux vm …` and its old spelling `cmux machine VERB …` for this module's verbs. `None` for
-/// any other command.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, scope, rest) = prepared(args)?;
-    let rest = rest.as_slice();
-    if scope == Scope::Machine {
-        machine_rename_note(rest);
-    }
-    if scope == Scope::Vm
-        && rest.len() == 1
-        && rest.first().is_some_and(|word| matches!(word.as_str(), "-h" | "--help" | "help"))
-    {
-        print!("{}", vm_help(crate::localization::catalog().is_japanese()));
-        return Some(0);
-    }
-    if let Some(words) = cloud_access(rest) {
-        return Some(super::cloud_client_session::run_words(&global, &words));
-    }
-    let env = |name: &str| std::env::var(name).ok();
-    if let [verb, tail @ ..] = rest
-        && matches!(verb.as_str(), "new" | "create")
-    {
-        if new_wants_help(tail) {
-            print!("{NEW_HELP}");
-            return Some(0);
-        }
-        // A `--socket` counts only when it answers as the app: a daemon's socket would refuse
-        // the app action (`socket.wrong_kind`), so the VM API takes it as before.
-        let app_present = app_present(
-            global.app_socket.is_some(),
-            global.socket.is_some(),
-            || super::app::connect_command(&global).is_ok(),
-            super::cloud_machines::app_found,
-        );
-        // `--wait`: the create, then the waits a person does by hand (vm_ready.rs). The app's verbs only.
-        if app_present
-            && new_route(tail, app_present) == NewRoute::App
-            && let Some(code) = super::vm_ready::run_if_requested(&global, tail)
-        {
-            return Some(code);
-        }
-        if new_route(tail, app_present) == NewRoute::App
-            && let Some(code) = super::app::run_cli_action(&global, "cloud new-machine", tail)
-        {
-            return Some(code);
-        }
-    }
-    let plan = match plan_with_globals(rest, &global) {
-        Ok(plan) => plan,
-        Err(error) => {
-            return Some(super::app::failure(
-                "usage.invalid",
-                &format!("cmux: {}", error.0),
-                global.output,
-                2,
-            ));
-        }
-    };
-    if is_token_create(&plan) && !has_own_credential(&env) {
-        return Some(mint_through_app(&global, &plan));
-    }
-    Some(run_in_process(plan, scope, &env))
-}
-
-/// Runs the cmux-vm CLI on its own runtime, with this process's stdio.
-fn run_in_process(plan: Vec<String>, scope: Scope, env: &dyn Fn(&str) -> Option<String>) -> i32 {
-    let runtime = match client_runtime() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("cmux: cannot start the VM client: {error}");
-            return 1;
-        }
-    };
-    let name = match scope {
-        Scope::Machine => "cmux machine",
-        Scope::Vm => "cmux vm",
-    };
-    let args = std::iter::once(name.to_owned()).chain(plan);
-    runtime.block_on(cmux_vm::run(
-        args,
-        env,
-        &mut cmux_vm::StdinPrompt,
-        &mut std::io::stdout().lock(),
-        &mut std::io::stderr().lock(),
-    ))
-}
-
-/// A runtime for the cmux-vm client. reqwest rides cmux's rustls without a
-/// provider of its own (cmux-vm's default-tls feature is off here): install
-/// ring, as the other HTTPS verbs do.
-fn client_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    tokio::runtime::Builder::new_multi_thread().enable_all().build()
-}
-
-/// `token create` that the app may mint. With an explicit issuer or team
-/// (`--config`, `--base-url`, `--team`) or `-h`/`--help`, cmux-vm handles it
-/// in process instead: the app mints only at its own signed-in issuer and team.
-pub(super) fn is_token_create(plan: &[String]) -> bool {
-    let words: Vec<&str> =
-        plan.iter().map(String::as_str).filter(|word| *word != "--json").collect();
-    let in_process = |word: &&str| {
-        matches!(*word, "-h" | "--help")
-            || ["--config", "--base-url", "--team"].iter().any(|flag| {
-                *word == *flag || word.strip_prefix(flag).is_some_and(|rest| rest.starts_with('='))
-            })
-    };
-    matches!(words.as_slice(), ["token", "create", ..]) && !words.iter().any(in_process)
-}
-
-/// Whether cmux-vm already has a credential that can mint (an API key in the
-/// environment or a config file). Without one, the app mints.
-pub(super) fn has_own_credential(env: &dyn Fn(&str) -> Option<String>) -> bool {
-    let set = |name: &str| env(name).is_some_and(|value| !value.is_empty());
-    if set("CMUX_VM_API_KEY") || set("CMUX_VM_CONFIG") {
-        return true;
-    }
-    let base = env("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| env("HOME").map(|home| std::path::PathBuf::from(home).join(".config")));
-    let Some(text) = base.and_then(|base| std::fs::read(base.join("cmux").join("vm.json")).ok())
-    else {
-        return false;
-    };
-    // A file with no API key (only a base URL or team) leaves the app to
-    // mint; one that cannot be parsed is cmux-vm's to report.
-    match serde_json::from_slice::<Value>(&text) {
-        Ok(file) => file["apiKey"].as_str().is_some_and(|key| !key.is_empty()),
-        Err(_) => true,
-    }
-}
-
-/// The `vm.agent_key.create` params for `token create`'s flags.
-pub(super) fn mint_params(plan: &[String]) -> Result<Map<String, Value>, UsageError> {
-    let mut params = Map::new();
-    let mut words = plan.iter().filter(|word| *word != "--json").skip(2);
-    while let Some(word) = words.next() {
-        let (name, value) = match word.split_once('=') {
-            Some((name, value)) => (name.to_owned(), value.to_owned()),
-            None => (
-                word.clone(),
-                words
-                    .next()
-                    .cloned()
-                    .ok_or_else(|| UsageError::new(format!("{word} needs a value")))?,
-            ),
-        };
-        match name.as_str() {
-            "--name" => {
-                params.insert("name".into(), json!(value));
-            }
-            "--ttl" => {
-                let seconds = cmux_vm::token::parse_ttl(&value)
-                    .map_err(|_| UsageError::new("--ttl takes 1m to 24h (90s, 30m, 8h, 1d)"))?;
-                params.insert("ttlSeconds".into(), json!(seconds));
-            }
-            "--max-vms" => {
-                let vms: u32 = value
-                    .parse()
-                    .ok()
-                    .filter(|n| (1..=20).contains(n))
-                    .ok_or_else(|| UsageError::new("--max-vms takes 1 to 20"))?;
-                params.insert("maxVms".into(), json!(vms));
-            }
-            "--max-usd-per-hour" => {
-                let usd: f64 =
-                    value.parse().ok().filter(|n| *n > 0.0 && *n <= 50.0).ok_or_else(|| {
-                        UsageError::new("--max-usd-per-hour takes more than 0 and at most 50")
-                    })?;
-                params.insert("maxUsdPerHour".into(), json!(usd));
-            }
-            other => {
-                return Err(UsageError::new(format!(
-                    "unknown key new option {other} (cmux's own options, like --app-socket, go before `vm`)"
-                )));
-            }
-        }
-    }
-    params.entry("ttlSeconds").or_insert(json!(cmux_vm::token::DEFAULT_TTL_SECONDS));
-    params.entry("maxVms").or_insert(json!(cmux_vm::token::DEFAULT_MAX_VMS));
-    params.entry("maxUsdPerHour").or_insert(json!(cmux_vm::token::DEFAULT_MAX_USD_PER_HOUR));
-    Ok(params)
-}
-
-/// The exit code for an app mint error: the VM CLI's own codes for what the
-/// service answered (401 11, 402 12, 403 13, 429 16, 503 18, no answer 3), so
-/// scripts tell the cases apart the same way on either mint path.
-pub(super) fn mint_exit(code: &str, status: Option<u64>) -> i32 {
-    use cmux_cloud_config::agent_key::{Outcome, outcome};
-    use cmux_vm::exit;
-    // What each refusal means is the app's and this CLI's shared rule (cmux-cloud-config).
-    match outcome(code, status) {
-        Outcome::Network => exit::NETWORK,
-        Outcome::Unauthenticated => exit::UNAUTHENTICATED,
-        Outcome::PaymentRequired => exit::PAYMENT_REQUIRED,
-        Outcome::Forbidden => exit::FORBIDDEN,
-        Outcome::QuotaExceeded => exit::QUOTA_EXCEEDED,
-        Outcome::Usage => exit::USAGE,
-        Outcome::MethodNotFound => 5,
-        Outcome::ServiceUnavailable => exit::SERVICE_UNAVAILABLE,
-        Outcome::Status(status) => exit::for_status(status),
-        Outcome::Unexpected => exit::UNEXPECTED,
-    }
-}
-
-/// `cmux vm key new` (`cmux vm token create`) through the app: it mints with the signed-in
-/// session; the key goes straight to the store and is never printed.
-fn mint_through_app(global: &GlobalArgs, plan: &[String]) -> i32 {
-    let fail = |code: &str, message: &str, exit: i32| {
-        super::app::failure(code, &format!("cmux: {message}"), global.output, exit)
-    };
-    let params = match mint_params(plan) {
-        Ok(params) => params,
-        Err(error) => return fail("usage.invalid", &error.0, 2),
-    };
-    let env = |name: &str| std::env::var(name).ok();
-    // Held until the new key is stored or revoked (see begin_create).
-    let _lock = match cmux_vm::token::begin_create(&env, cmux_vm::token::now_unix()) {
-        Ok(lock) => lock,
-        Err(error) => return fail("vm.token_stored", error.message(), error.exit_code()),
-    };
-    let mut stream = match super::app::connect_command(global) {
-        Ok(stream) => stream,
-        Err(_) => {
-            return fail(
-                "app.unreachable",
-                "cmux vm key new needs the cmux app (signed in) when no CMUX_VM_API_KEY is set; run it in a cmux terminal",
-                3,
-            );
-        }
-    };
-    let created = match super::app::request(
-        &mut stream,
-        "vm.agent_key.create",
-        Value::Object(params),
-        MINT_TIMEOUT,
-    ) {
-        Ok(Ok(created)) => created,
-        Ok(Err(error)) => {
-            let code =
-                error.get("code").and_then(Value::as_str).unwrap_or("vm.token_failed").to_owned();
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("the app could not mint a VM token")
-                .to_owned();
-            let status = error.get("data").and_then(|data| data["status"].as_u64());
-            let exit = mint_exit(&code, status);
-            if code == "method_not_found" {
-                return fail(
-                    &code,
-                    "this cmux app has no vm.agent_key.create; set CMUX_VM_API_KEY, or run `cmux vm key new --config ISSUER.json`",
-                    exit,
-                );
-            }
-            return fail(&code, &message, exit);
-        }
-        // The app may have minted before its answer was lost. The service
-        // takes no idempotency key for agent keys, so that key cannot be
-        // found again; it was never shown, has no VMs and expires within its
-        // --ttl (the same window as a lost answer on the API path).
-        Err(message) => {
-            return fail(
-                "app.transport",
-                &format!(
-                    "{message}; if the app minted a key, it was never shown, has no VMs and expires within its --ttl"
-                ),
-                cmux_vm::exit::NETWORK,
-            );
-        }
-    };
-    let text = |name: &str| created.get(name).and_then(Value::as_str).map(str::to_owned);
-    let body = serde_json::to_vec(&created).unwrap_or_default();
-    let runtime = match client_runtime() {
-        Ok(runtime) => runtime,
-        // Nothing can revoke the key without a client: say what was left.
-        Err(error) => {
-            return fail(
-                "vm.token_failed",
-                &format!(
-                    "cannot start the VM client ({error}); the minted key was never shown and expires within its --ttl"
-                ),
-                1,
-            );
-        }
-    };
-    let json_output = global.output == OutputMode::Json;
-    // A key that cannot be kept (an unreadable answer, a failed store)
-    // revokes itself, so it never outlives this command.
-    match runtime.block_on(cmux_vm::token::keep_minted(
-        &body,
-        text("teamId"),
-        text("baseUrl"),
-        &env,
-        json_output,
-        &mut std::io::stdout().lock(),
-    )) {
-        Ok(()) => 0,
-        Err(error) => fail("vm.token_failed", error.message(), 1),
-    }
-}
+mod dispatch;
+pub(super) use dispatch::{client_runtime, has_own_credential, run_if_requested};
+#[cfg(test)]
+use dispatch::{is_token_create, mint_exit, mint_params, run_in_process};

@@ -1,4 +1,5 @@
-import SwiftUI
+#if canImport(SwiftUI)
+public import SwiftUI
 
 /// An agent's brand mark, or the generic agent glyph when it has none.
 ///
@@ -78,3 +79,4 @@ private struct AgentBrandAccessibility: ViewModifier {
         }
     }
 }
+#endif

@@ -45,6 +45,9 @@ import Testing
             // The tab bar above the toolbar (the default): no header band, so a switch to a page
             // that has not painted holds the browser on screen (`PaneContentView.show`).
             pane.barOrder = .aboveToolbar
+            // Its controller's answer while the tab's page is still on screen (its hide is owed): only then does a
+            // paint hold keep a browser (`PaneContentView.browserPageStays`, #77860), as `PaneHoldKeepsPlaceTests` sets.
+            pane.browserPageStays = { _ in true }
             pane.frame = window.contentLayoutRect
             window.contentView = pane
             window.orderFrontRegardless()

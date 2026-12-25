@@ -1,8 +1,8 @@
 public import CoreGraphics
 
 /// A window's Chief panel (user 2026-11-06): the Chief chat over the workspace the window shows, never over Home
-/// (Home already is the Chief's place). It opens only on purpose: a link clicked in the Chief, or Show/Hide Chief
-/// (Cmd-I). It floats by default, dragged and resized freely; Dock pins it to an edge as a Chief-only pane that
+/// (Home already is the Chief's place). It opens only on purpose: Show/Hide Chief (Cmd-I), or a link clicked in the
+/// Chief when `home.chiefDock.openBeside` is on (off by default, cmux#45889). It floats by default, dragged and resized freely; Dock pins it to an edge as a Chief-only pane that
 /// takes space from the stage, and Undock floats it again. Pure value: the window controller places it, the window
 /// record persists it.
 ///
@@ -81,6 +81,20 @@ public nonisolated struct ChiefPanel: Hashable, Sendable {
         guard dockedEdge != nil else { return false }
         placement = .floating
         return true
+    }
+
+    /// The stage's area in a content area of `size` (y down) beside the panel, `gap` from a docked one; all of it
+    /// under a floating one. `ChiefPanelView.place` and the window's arrangement read it.
+    public func stageArea(in size: CGSize, gap: CGFloat) -> CGRect {
+        var stage = split(CGRect(origin: .zero, size: size)).stage
+        switch dockedEdge {
+        case .left?: stage = CGRect(x: stage.minX + gap, y: stage.minY, width: max(0, stage.width - gap), height: stage.height)
+        case .right?: stage.size.width = max(0, stage.width - gap)
+        case .top?: stage = CGRect(x: stage.minX, y: stage.minY + gap, width: stage.width, height: max(0, stage.height - gap))
+        case .bottom?: stage.size.height = max(0, stage.height - gap)
+        case nil: break
+        }
+        return stage
     }
 
     /// The panel's rect and the stage's rect in a content area of `bounds` (y runs down). Floating: the panel at

@@ -10,12 +10,12 @@
 //! - A group an earlier run made is reused while it exists, so a merge after
 //!   a downgrade puts new workspaces into the same group.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::{Entry, Ledger, Load, Stage, State};
-use crate::model::{Group, Rect, Snapshot, Workspace};
+use crate::model::{Group, Rect, Snapshot, Tab, Workspace};
 use crate::source::Source;
 
 /// Who started the run.
@@ -44,8 +44,12 @@ pub enum SkipReason {
     /// recorded as seen ([`baseline`]), none made.
     InUseBefore,
     /// The person cancelled the launch's import preview
-    /// ([`Ledger::declined_at`]); a manual run still imports.
+    /// ([`Ledger::declined_at`]). No longer decided: the launch imports
+    /// without asking, past a recorded No. Kept so older replies still decode.
     Declined,
+    /// The one migration from classic finished: the launch never imports from classic by itself again (Austin
+    /// 2026-12-17: "only autoresume from cmux classic once"). Import from cmux Classic still brings a later save.
+    AlreadyMigrated,
 }
 
 /// Whether an automatic run starts at launch.
@@ -82,23 +86,41 @@ pub fn decision(load: &Load, source: Option<&Source>, classic_running: bool) -> 
     if ledger.state == State::InProgress {
         return Decision::Resume;
     }
-    // A No stands until the person imports by hand.
+    // The launch no longer asks: a No an earlier build recorded does not hold
+    // classic's save back, even when it is the save that No was given on.
     if ledger.declined_at.is_some() {
-        return Decision::Skip(SkipReason::Declined);
+        return if classic_running {
+            Decision::Skip(SkipReason::ClassicRunning)
+        } else {
+            Decision::Merge
+        };
     }
     if ledger.source.as_ref().is_some_and(|last| last.is_same_save(source)) {
         return Decision::Skip(SkipReason::Unchanged);
     }
-    if classic_running { Decision::Skip(SkipReason::ClassicRunning) } else { Decision::Merge }
+    if classic_running {
+        return Decision::Skip(SkipReason::ClassicRunning);
+    }
+    // One migration per install: once a run finished, a later classic save (classic used beside cmux NEXT, or a
+    // downgrade and a new update) waits for Import from cmux Classic.
+    if ledger.declined_at.is_none()
+        && (ledger.observed_classic_files.is_some() || ledger.source.is_some())
+    {
+        return Decision::Skip(SkipReason::AlreadyMigrated);
+    }
+    Decision::Merge
 }
 
-/// One classic window's workspaces that come over in this run, in sidebar order.
+/// One classic window's workspaces that come over in this run, in sidebar order, plus its Dock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanWindow {
     pub frame: Option<Rect>,
     /// The key of the workspace classic had selected, when it comes over in this run.
     pub selected_key: Option<String>,
     pub workspaces: Vec<Workspace>,
+    /// Classic's per-window Dock (`window.dock`) to restore into this window's right dock, hidden by default (cmux#74660).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock: Option<Workspace>,
 }
 
 /// A classic group the run needs: one to make, or one an earlier run made.
@@ -129,7 +151,33 @@ pub struct Plan {
     /// cmux NEXT workspaces a cut-off run left half made: closed before they are made again.
     pub cleanup: Vec<String>,
     pub skipped: BTreeMap<String, Skip>,
+    /// Terminals whose scrollback was cut to its newest lines so the plan
+    /// fits one reply ([`Plan::fit`]); classic's own file and its backup
+    /// keep all of it.
+    #[serde(default)]
+    pub scrollback_trimmed: usize,
 }
+
+/// The plan does not fit its reply even with no scrollback: `needed` bytes of
+/// JSON against a budget of `budget`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooLarge {
+    pub needed: usize,
+    pub budget: usize,
+}
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "classic's save is too large to import: its plan takes {} bytes without scrollback, over the {}-byte reply limit",
+            self.needed, self.budget
+        )
+    }
+}
+
+/// Bytes room for `scrollback_trimmed`'s digits, which [`Plan::fit`] sets after measuring.
+const COUNT_ROOM: usize = 24;
 
 impl Plan {
     /// Every workspace that comes over, window after window.
@@ -144,11 +192,68 @@ impl Plan {
             && self.cleanup.is_empty()
     }
 
+    /// Fits the plan's JSON in `budget` bytes, so one reply carries it
+    /// (the daemon's control replies are bounded). Scrollback is shared out
+    /// fairly: a terminal under its share keeps all of its own, and the rest
+    /// split what is left, each keeping its newest lines. Sizes are counted
+    /// as JSON writes them (an escape byte takes six), so the budget holds
+    /// for the encoded reply. Too large when the plan without any scrollback
+    /// is over `budget`; the plan then holds no scrollback.
+    pub fn fit(&mut self, budget: usize) -> Result<(), TooLarge> {
+        // Every tab's scrollback, in tab order, taken out to be measured apart.
+        let mut texts: Vec<Option<String>> = Vec::new();
+        for tab in self.tabs_mut() {
+            texts.push(tab.scrollback.take());
+        }
+        self.scrollback_trimmed = 0;
+        let needed = json_len(self).saturating_add(COUNT_ROOM);
+        if needed > budget {
+            return Err(TooLarge { needed, budget });
+        }
+        // A tab's `null` becomes a string: its quotes and its escaped text.
+        let costs: Vec<usize> = texts
+            .iter()
+            .map(|text| text.as_deref().map_or(0, |text| escaped_len(text) + 2))
+            .collect();
+        let shares = fair_shares(&costs, budget - needed);
+        let mut trimmed = 0;
+        let fitted: Vec<Option<String>> = texts
+            .into_iter()
+            .zip(costs.iter().zip(shares))
+            .map(|(text, (cost, share))| {
+                let text = text?;
+                if share >= *cost {
+                    return Some(text);
+                }
+                trimmed += 1;
+                newest(&text, share.saturating_sub(2))
+            })
+            .collect();
+        for (tab, text) in self.tabs_mut().into_iter().zip(fitted) {
+            tab.scrollback = text;
+        }
+        self.scrollback_trimmed = trimmed;
+        Ok(())
+    }
+
+    fn tabs_mut(&mut self) -> Vec<&mut Tab> {
+        self.windows
+            .iter_mut()
+            .flat_map(|window| {
+                window
+                    .workspaces
+                    .iter_mut()
+                    .chain(window.dock.iter_mut())
+                    .flat_map(|workspace| workspace.layout.tabs_mut())
+            })
+            .collect()
+    }
+
     /// This plan without any terminal's scrollback: what a caller that only
     /// counts or lists folders needs, at a fraction of the size.
     pub fn outline(mut self) -> Plan {
         for window in &mut self.windows {
-            for workspace in &mut window.workspaces {
+            for workspace in window.workspaces.iter_mut().chain(window.dock.iter_mut()) {
                 workspace.layout.for_each_tab(&mut |tab| tab.scrollback = None);
             }
         }
@@ -178,6 +283,7 @@ pub fn plan(
     let mut plan = Plan::default();
     let mut seen = BTreeSet::new();
     let mut needed: Vec<&str> = Vec::new();
+    let mut needed_set: HashSet<&str> = HashSet::new();
     let mut by_id: HashMap<&str, &Group> = HashMap::new();
     for group in snapshot.windows.iter().flat_map(|window| window.groups.iter()) {
         by_id.entry(group.id.as_str()).or_insert(group);
@@ -216,7 +322,7 @@ pub fn plan(
             coming.push(workspace.clone());
             if let Some(group) = workspace.group_id.as_deref()
                 && by_id.contains_key(group)
-                && !needed.contains(&group)
+                && needed_set.insert(group)
             {
                 needed.push(group);
             }
@@ -224,11 +330,38 @@ pub fn plan(
         // A pinned group comes over even with no member in this run, once.
         for group in &window.groups {
             let made_before = ledger.is_some_and(|ledger| ledger.groups.contains_key(&group.id));
-            if group.pinned && !needed.contains(&group.id.as_str()) && !made_before {
+            if group.pinned && !made_before && needed_set.insert(group.id.as_str()) {
                 needed.push(&group.id);
             }
         }
-        if coming.is_empty() {
+        let dock = window.dock.as_ref().and_then(|dock| {
+            if !seen.insert(dock.key.as_str()) {
+                plan.skipped.entry(dock.key.clone()).or_insert(Skip::Duplicate);
+                return None;
+            }
+            if let Some(entry) = ledger.and_then(|ledger| ledger.workspaces.get(&dock.key)) {
+                match entry.stage {
+                    Stage::Done | Stage::Skipped => {
+                        let open =
+                            entry.next_workspace.as_ref().is_some_and(|made| live.contains(made));
+                        let reopen = mode == Mode::Manual && entry.stage == Stage::Done && !open;
+                        if !reopen {
+                            plan.skipped.insert(dock.key.clone(), Skip::AlreadyMigrated);
+                            return None;
+                        }
+                    }
+                    Stage::Pending | Stage::Created => {
+                        if let Some(half) =
+                            entry.next_workspace.as_ref().filter(|half| live.contains(*half))
+                        {
+                            plan.cleanup.push(half.clone());
+                        }
+                    }
+                }
+            }
+            Some(dock.clone())
+        });
+        if coming.is_empty() && dock.is_none() {
             continue;
         }
         let selected = window
@@ -241,6 +374,7 @@ pub fn plan(
             frame: window.frame,
             selected_key: selected,
             workspaces: coming,
+            dock,
         });
     }
     plan.groups = needed
@@ -262,7 +396,9 @@ pub fn plan(
 /// A manual run still brings each one over; an automatic merge brings only
 /// later ones.
 pub fn baseline(snapshot: &Snapshot, mut ledger: Ledger) -> Ledger {
-    for workspace in snapshot.workspaces() {
+    for workspace in
+        snapshot.workspaces().chain(snapshot.windows.iter().filter_map(|w| w.dock.as_ref()))
+    {
         ledger.workspaces.entry(workspace.key.clone()).or_insert_with(|| {
             if workspace.cloud_vm.is_some() {
                 Entry::new(Stage::Skipped, None, Some("cloud-vm"))
@@ -318,7 +454,7 @@ pub struct Preview {
     /// Browser tabs on `file:` pages.
     pub local_file_pages: usize,
     pub ssh_workspaces: usize,
-    /// Local agent sessions that resume as chats.
+    /// Local terminal agent sessions (the original wire key is retained).
     pub agent_chats: usize,
 }
 
@@ -351,4 +487,124 @@ impl Preview {
                 .count(),
         }
     }
+}
+
+/// The bytes `value`'s JSON takes, counted without keeping it.
+fn json_len<T: Serialize>(value: &T) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // Writing to a counter fails only for a value that has no JSON, which a plan always has.
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
+}
+
+/// Precomputed escaped byte length for each byte value inside a JSON string.
+const ESCAPED_BYTE_LEN: [u8; 256] = [
+    6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 2, 6, 2, 2, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+];
+
+#[inline]
+fn escaped_byte_len(byte: u8) -> usize {
+    usize::from(ESCAPED_BYTE_LEN.get(usize::from(byte)).copied().unwrap_or(1))
+}
+
+#[inline]
+fn swar_has_zero(word: u64) -> bool {
+    word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0
+}
+
+#[inline]
+fn swar_all_plain_ascii(word: u64) -> bool {
+    // True when every byte is in 0x20..=0x7F and is neither `"` (0x22) nor `\` (0x5C).
+    (word & 0x8080_8080_8080_8080) == 0
+        && (word.wrapping_sub(0x2020_2020_2020_2020) & !word & 0x8080_8080_8080_8080) == 0
+        && !swar_has_zero(word ^ 0x2222_2222_2222_2222)
+        && !swar_has_zero(word ^ 0x5c5c_5c5c_5c5c_5c5c)
+}
+
+/// The bytes `text` takes inside a JSON string, quotes left out.
+fn escaped_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut total = 0usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let word = u64::from_ne_bytes(arr);
+            if swar_all_plain_ascii(word) {
+                total += 8;
+                continue;
+            }
+        }
+        for &b in chunk {
+            total += escaped_byte_len(b);
+        }
+    }
+    for &b in chunks.remainder() {
+        total += escaped_byte_len(b);
+    }
+    total
+}
+
+/// Each cost's share of `budget`: the smallest costs are met in full and the
+/// rest split what is left evenly, so no terminal's scrollback crowds out the others'.
+fn fair_shares(costs: &[usize], budget: usize) -> Vec<usize> {
+    let mut order: Vec<(usize, usize)> = costs.iter().copied().enumerate().collect();
+    order.sort_by_key(|(_, cost)| *cost);
+    let mut shares = vec![0; costs.len()];
+    let mut left = budget;
+    let count = order.len();
+    for (done, (index, cost)) in order.into_iter().enumerate() {
+        let share = cost.min(left / (count - done));
+        left -= share;
+        if let Some(slot) = shares.get_mut(index) {
+            *slot = share;
+        }
+    }
+    shares
+}
+
+/// The newest part of `text` that takes at most `budget` escaped bytes,
+/// starting on a line of its own when it holds a line break (a cut line's
+/// half could start inside a color sequence); none when nothing fits.
+fn newest(text: &str, budget: usize) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut start = bytes.len();
+    let mut spent = 0usize;
+    while start > 0 {
+        let prev = start - 1;
+        let b = bytes.get(prev).copied().unwrap_or(0);
+        let cost = escaped_byte_len(b);
+        if spent + cost > budget {
+            break;
+        }
+        spent += cost;
+        start = prev;
+    }
+    // If the budget ran out mid-character, advance to the next UTF-8 boundary so the
+    // partial multi-byte scalar is excluded, matching `char_indices().rev()`.
+    while start < bytes.len() && bytes.get(start).is_some_and(|&b| (b & 0xC0) == 0x80) {
+        start += 1;
+    }
+    let kept = text.get(start..)?;
+    let kept = match kept.find('\n') {
+        Some(line) if start > 0 => kept.get(line + 1..)?,
+        _ => kept,
+    };
+    (!kept.is_empty()).then(|| kept.to_string())
 }

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "id": "reload-relink-output",
+  "incident": "https://github.com/manaflow-ai/cmux/pull/79280",
+  "invariant": "A live-code reload that re-execs itself returns its final app path on the original caller's stdout and preserves stderr.",
+  "history": {
+    "culprit": "9499734d216524cf97d0eab67a178f75ccc57e3f",
+    "bad": "de443f6260e015f82d4fdbc9f5c9358c32d7969e",
+    "good": "e50b2267bb938f82fba55006ffdc12135db733e7",
+    "bad_source_blob": "01d0edc0328fdc3dff4da9a6758b3145821ee972",
+    "good_source_blob": "acf85965a1f960a2eda79acc615068036125f062",
+    "reported_red_green": "https://github.com/manaflow-ai/cmux/pull/79280",
+    "reported_good_head": "92c550aa43fb766cb37d8cee23c70950cf377b2c"
+  },
+  "detector": {
+    "id": "reload-relink-output/v1",
+    "kind": "python",
+    "path": "tests/test_reload_relink_keeps_output.py",
+    "lane": "linux-guard",
+    "command": [
+      "python3",
+      "tests/test_reload_relink_keeps_output.py"
+    ],
+    "recorded_blob": "aea6969c2c0bb9db6fd25adcfbd014a99ae3f61c",
+    "red_test": "test_every_self_exec_hands_the_callers_streams_back",
+    "minimum_tests": 3
+  },
+  "trigger_paths": [
+    "scripts/reload.sh"
+  ],
+  "historical_ci": [
+    {
+      "head": "6c0f661e829d722cf6ce0f24bab46641b8b31046",
+      "workflow": "pr router",
+      "job": "cmux-next guards",
+      "result": "skipped",
+      "url": "https://github.com/manaflow-ai/cmux/actions/runs/48715675483/job/149750259447"
+    }
+  ]
+}

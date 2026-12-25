@@ -21,8 +21,10 @@ import Foundation
 /// most ten looks, while a report waits for the binding: an idle frame costs
 /// its renderer no wakeup and no work per DOM change. A paused element the
 /// page removes (its events fire on a detached node no listener here sees)
-/// reports null at the next natural event: a media event, or the page
-/// showing again.
+/// reports null at the next natural event: a media event, the page
+/// showing again, or the hidden-tab freeze probe's `cmux-media-recheck`
+/// (`BrowserPageBusy.fieldProbeScript`), so a stale paused report keeps no
+/// hidden page awake.
 nonisolated extension BrowserMediaState {
     /// WebKit's message handler and Chromium's binding.
     static let channel = "cmuxMedia"
@@ -49,6 +51,11 @@ nonisolated extension BrowserMediaState {
           // The elements the tab's mute muted, which Unmute unmutes.
           const hushed = new WeakSet();
           const media = (e) => !!e && (e.tagName === 'VIDEO' || e.tagName === 'AUDIO');
+          const hasVideo = (e) => !!e && e.tagName === 'VIDEO' && (typeof e.videoWidth !== 'number' || (e.videoWidth > 0 && e.videoHeight > 0));
+          const supportsPip = (e) => hasVideo(e) && !e.disablePictureInPicture && (
+            (!!e.ownerDocument && !!e.ownerDocument.pictureInPictureEnabled && typeof e.requestPictureInPicture === 'function')
+            || (typeof e.webkitSupportsPresentationMode === 'function' && e.webkitSupportsPresentationMode('picture-in-picture'))
+          );
           const hush = (e) => { if (tabMuted && !e.muted) { e.muted = true; hushed.add(e); } };
           const send = (report) => {
             if (!(\#(ready))) { pending = true; return false; }
@@ -106,7 +113,8 @@ nonisolated extension BrowserMediaState {
               artwork: artwork(meta),
               playing: from ? !!from.playing : !element.paused && !element.ended,
               muted: from ? !!from.muted : element.muted || element.volume === 0,
-              video: from ? !!from.video : element.tagName === 'VIDEO',
+              video: from ? !!from.video : hasVideo(element),
+              canPip: !from && (pip || supportsPip(element)),
               pip: !from && pip, soundOnly: !!alone, sound,
               tabMuted, actions,
             };
@@ -117,13 +125,13 @@ nonisolated extension BrowserMediaState {
             // The position leaves the key: the heartbeat corrects its drift, and a seek reports at once.
             const key = JSON.stringify(state) + '#' + (duration === null ? '' : Math.round(duration))
               + (seeked && position !== null ? '#' + Math.round(position) : '');
-            seeked = false;
             state.position = position;
             state.duration = duration;
             state.rate = from ? (typeof from.rate === 'number' ? from.rate : 1) : element.playbackRate;
             // Again every few seconds while it plays: the position the app runs on may have drifted.
-            if (key === last && !heartbeat) return;
+            if (key === last && !heartbeat && !seeked) return;
             if (!send(state)) return;
+            seeked = false;
             last = key;
             reported = true;
             held = from ? null : element;
@@ -154,10 +162,15 @@ nonisolated extension BrowserMediaState {
             follow();
           };
           const schedule = () => { if (!timer) timer = setTimeout(report, 250); };
-          for (const type of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange', 'loadedmetadata', 'durationchange',
-            'enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']) {
+          for (const type of ['play', 'pause', 'ended', 'emptied', 'volumechange', 'loadedmetadata', 'loadeddata',
+            'durationchange', 'resize', 'enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']) {
             addEventListener(type, schedule, true);
           }
+          let stalled = false;
+          for (const type of ['waiting', 'stalled']) {
+            addEventListener(type, (event) => { if (media(event.target)) stalled = true; }, true);
+          }
+          addEventListener('playing', () => { if (stalled) { stalled = false; seeked = true; } schedule(); }, true);
           // The document goes (navigation, its frame removed): its report goes with it. A page
           // restored from the back-forward cache looks again.
           addEventListener('pagehide', () => {
@@ -170,6 +183,11 @@ nonisolated extension BrowserMediaState {
           addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') return;
             if (pending || (reported && held && !held.isConnected)) schedule();
+          }, true);
+          // The hidden-tab freeze probe asks first (`BrowserPageBusy.fieldProbeScript`): a paused session keeps a
+          // hidden page awake, so a reported element the page removed reports null now, before the probe's answer.
+          addEventListener('cmux-media-recheck', () => {
+            if (reported && held && !held.isConnected) report();
           }, true);
           for (const type of ['seeked', 'ratechange']) {
             addEventListener(type, () => { seeked = true; schedule(); }, true);
@@ -288,9 +306,13 @@ nonisolated extension BrowserMediaCommand {
       const videos = docs.flatMap((d) => Array.from(d.querySelectorAll('video')));
       const shown = videos.find((v) => v.webkitPresentationMode === 'picture-in-picture');
       if (shown) { shown.webkitSetPresentationMode('inline'); return 'exited'; }
+      const hasVideo = (v) => typeof v.videoWidth !== 'number' || (v.videoWidth > 0 && v.videoHeight > 0);
+      const playable = videos.filter(hasVideo);
+      const eligible = playable.filter((v) => !v.disablePictureInPicture);
       const area = (v) => v.clientWidth * v.clientHeight;
-      const v = videos.find((m) => !m.paused && !m.ended) || videos.find((m) => m.currentTime > 0 && !m.ended)
-        || videos.filter((m) => m.readyState > 0).sort((a, b) => area(b) - area(a))[0];
+      const pick = (list) => list.find((m) => !m.paused && !m.ended) || list.find((m) => m.currentTime > 0 && !m.ended)
+        || list.filter((m) => m.readyState > 0).sort((a, b) => area(b) - area(a))[0];
+      const v = pick(eligible) || pick(playable);
       if (!v) return 'noVideo';
       if (v.disablePictureInPicture) return 'unsupported';
       if (v.ownerDocument.pictureInPictureEnabled && typeof v.requestPictureInPicture === 'function') {
@@ -317,6 +339,10 @@ extension BrowserTab {
         case .play, .playPause, .nextTrack, .previousTrack, .pictureInPicture: .agent
         case .pause, .toggleMute, .seek, .muteTab: .cmux
         }
+        // A frozen page runs no script, so the person's Play from Now Playing or the media menu did nothing
+        // (https://github.com/manaflow-ai/cmux/issues/51079): the command wakes it first, and the hidden-tab
+        // planner freezes it again only once its probe allows.
+        if let frozen = self as? any BrowserFreezeReporting, frozen.isFrozen { frozen.setFrozen(false) }
         _ = try? await evaluate(script.source, world: script.world, gesture: gesture)
     }
 
@@ -324,6 +350,7 @@ extension BrowserTab {
     /// one back (``BrowserMediaCommand/pictureInPicture``); nil when the
     /// page did not answer (closed, still loading).
     public func togglePictureInPicture() async -> BrowserPictureInPicture? {
+        if let frozen = self as? any BrowserFreezeReporting, frozen.isFrozen { frozen.setFrozen(false) }
         let script = BrowserMediaCommand.pictureInPicture.script
         guard case .string(let answer)? = try? await evaluate(script.source, world: script.world, gesture: .agent) else { return nil }
         return BrowserPictureInPicture(rawValue: answer)

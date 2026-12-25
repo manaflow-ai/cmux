@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile the cmux app scheme (cmux.xcodeproj: the app host and every local
 # package it links, CmuxControlSocket among them) for arm64, without signing,
-# CEF or the zig CLI. The default remains the Debug cmux DEV build used by
+# CEF (but for the published DEV app, CMUX_NEXT_DEV_PRODUCT=1) or the zig CLI. The default remains the Debug cmux DEV build used by
 # dogfood; CMUX_NEXT_CONFIGURATION and the product overrides are used by the
 # separate Release cmux NEXT DEV channel.
 #
@@ -14,8 +14,9 @@
 # Bundle cmux-tui phase copies instead of building it from source.
 #
 # Usage: scripts/cmux-next/check-cmux-scheme-compile.sh [derived-data-path]
-#   default derived data: a new directory in $TMPDIR (per fleet step),
-#   removed when the script ends. Never a host-shared fixed path: explicit
+#   default derived data: a new directory (in a fleet step in its job directory
+#   on the work volume, else in $TMPDIR: lib/build-scratch.sh), removed when
+#   the script ends. Never a host-shared fixed path: explicit
 #   precompiled modules are keyed by compile arguments, not header content, so
 #   a kept host-wide DerivedData reused modules built from an older xcframework
 #   header (check-release-compile.sh failed this way on cmuxs-Mac-mini-4,
@@ -56,15 +57,27 @@ case "$configuration" in
   Debug|Release) ;;
   *) echo "check-cmux-scheme-compile: unsupported configuration '$configuration'" >&2; exit 2 ;;
 esac
+# The compile check builds without the Chromium engine. The published DEV app (CMUX_NEXT_DEV_PRODUCT=1,
+# compile-dev-release.sh, which fetched the pinned engine into CMUX_CEF_CACHE_DIR) embeds it, as NIGHTLY does.
+skip_cef=1
+[[ "${CMUX_NEXT_DEV_PRODUCT:-0}" == 1 ]] && skip_cef=0
 case "$compilation_cache" in 0|1) ;; *) echo "check-cmux-scheme-compile: CMUX_NEXT_COMPILATION_CACHE must be 0 or 1, not '$compilation_cache'" >&2; exit 2 ;; esac
 case "$swift_compilation_mode" in ""|wholemodule|singlefile) ;; *) echo "check-cmux-scheme-compile: unsupported CMUX_NEXT_SWIFT_COMPILATION_MODE '$swift_compilation_mode'" >&2; exit 2 ;; esac
+# shellcheck source=lib/build-scratch.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/build-scratch.sh"
 kept_path=0
 if [[ -n "${1:-}" ]]; then
   derived_data="$1"
   kept_path=1
+elif [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
+  # The runner's per-stream DerivedData slot (glaeda disk registry): kept, never removed.
+  derived_data="$CMUX_DERIVED_DATA_SLOT"
+  kept_path=1
 else
-  derived_data="$(mktemp -d "${TMPDIR:-/tmp}/cmux-scheme-compile.XXXXXX")"
+  # In a fleet step on the work volume, not in its small TMPDIR image (lib/build-scratch.sh).
+  derived_data="$(cmux_next_build_scratch_dir cmux-scheme-compile)"
 fi
+echo "check-cmux-scheme-compile: DerivedData $derived_data ($(cmux_next_free_space_line "$derived_data"))"
 
 echo "check-cmux-scheme-compile: $(xcodebuild -version | tr '\n' ' ')"
 cd "$repo_root"
@@ -124,7 +137,7 @@ build() {
   result_bundle=""
   [[ -z "$timeline_dir" ]] || result_bundle="$timeline_dir/attempt-${build_attempt}.xcresult"
   xcode_args=(
-    -project cmux.xcodeproj -scheme cmux -configuration "$configuration"
+    -project cmux.xcodeproj -scheme cmux -configuration "$configuration" -skipPackagePluginValidation
     -destination 'platform=macOS,arch=arm64'
     -derivedDataPath "$derived_data"
     # Each build its own SwiftPM download cache: the default ~/Library/Caches/org.swift.swiftpm is shared by
@@ -132,6 +145,7 @@ build() {
     # with "... already exists in file system" (DEV Release compile, 4 feat runs on 2026-11-05). Under
     # SourcePackages, which cmux_next_cas_fresh_tree keeps, so a kept path does not download it again.
     -packageCachePath "$derived_data/SourcePackages/.package-cache"
+    ${package_update_args[@]+"${package_update_args[@]}"}
     ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
     # This is a compile check; release packaging retains the project dSYM setting.
     DEBUG_INFORMATION_FORMAT=dwarf
@@ -149,13 +163,23 @@ build() {
   # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
   [[ -n "$swift_import_flags" ]] && xcode_args+=("OTHER_SWIFT_FLAGS=\$(inherited) $swift_import_flags")
   [[ -n "$swift_compilation_mode" ]] && xcode_args+=("SWIFT_COMPILATION_MODE=$swift_compilation_mode")
+  if [[ "$configuration" == Release && -f "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh" ]]; then
+    # Match reload.sh --release, check-release-compile.sh, nightly-golden-compile.sh,
+    # app-build-release.sh, and release.yml so Release scheme compiles share Xcode CAS keys.
+    # shellcheck source=lib/swift-size-opt.sh
+    source "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh"
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
+  fi
   # The Linux whole-app build's REF capture (hybrid_ref_capture.py) reads the frontend lines from the log.
   [[ "${CMUX_NEXT_EMIT_FRONTEND_COMMAND_LINES:-}" == 1 ]] && xcode_args+=(EMIT_FRONTEND_COMMAND_LINES=YES)
   if (( use_cache )); then
-    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings)
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings "$derived_data" "$repo_root")
   fi
   [[ -z "$result_bundle" ]] || xcode_args+=(-resultBundlePath "$result_bundle")
-  CMUX_NEXT_SKIP_CEF=1 CMUX_SKIP_ZIG_BUILD=1 \
+  local env_scrub=()
+  [[ -f "$repo_root/scripts/lib/xcodebuild_env.py" ]] && env_scrub=(python3 -I "$repo_root/scripts/lib/xcodebuild_env.py" --)
+  CMUX_NEXT_SKIP_CEF="$skip_cef" CMUX_SKIP_ZIG_BUILD=1 \
+    ${env_scrub[@]+"${env_scrub[@]}"} \
     "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
     xcodebuild "${xcode_args[@]}" \
     -showBuildTimingSummary build 2>&1 | tee "$log"
@@ -181,13 +205,35 @@ if [[ "$compilation_cache" == 1 ]] && (( kept_path )); then
 fi
 echo "check-cmux-scheme-compile: compilation cache $( (( use_cache )) && echo on || echo off), SWIFT_COMPILATION_MODE=${swift_compilation_mode:-project}"
 SECONDS=0
+package_update_args=()
+# The job's token for github.com package fetches (CMUX_GITHUB_GIT_TOKEN, the
+# workflow passes github.token): anonymous ones share the office's per-address
+# limit (scripts/ci/swiftpm-binary-module-guard.sh, github_git_auth_env).
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
+github_git_auth_env
+# Seed this build's isolated -packageCachePath from the host's checksum-keyed
+# SwiftPM binary-artifact store (matching app-build-release.sh, nightly-golden-compile.sh,
+# and compile-app-host-test-product.sh) so PR scheme and DEV Release compiles hard-link
+# binary xcframeworks instead of re-downloading them from GitHub.
+if [[ "${CMUX_SWIFTPM_SKIP_SEED:-0}" != 1 && ( "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" || -n "${CMUX_SWIFTPM_ARTIFACT_STORE:-}" ) ]] \
+    && [[ -f "$repo_root/scripts/ci/lib/swiftpm-seed.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source "$repo_root/scripts/ci/lib/swiftpm-seed.sh"
+  swiftpm_seed_package_cache "$repo_root" "$derived_data/SourcePackages/.package-cache"
+fi
 # A cache build starts from a fresh tree: like a fresh directory it has no
 # precompiled modules to guard or clear (and the guard would remove the cache).
 if (( kept_path && ! use_cache )); then
-  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
-  source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
-  xcode_binary_module_guard "$repo_root" "$derived_data" -project cmux.xcodeproj -scheme cmux
+  xcode_binary_module_guard "$repo_root" "$derived_data" -project cmux.xcodeproj -scheme cmux || {
+    guard_status=$?
+    echo "${0##*/}: the packages did not resolve (exit $guard_status); no build ran" >&2
+    exit "$guard_status"
+  }
+  # Every pin resolved from the kept packages: the build fetches nothing either.
+  [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" "$use_cache" || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && use_cache )) && cmux_next_cas_failed "$log"; then
@@ -233,7 +279,7 @@ if [[ -n "${CMUX_BUILD_METRICS_OUTPUT:-}" ]]; then
   # Xcode's phase summary and cache remarks. Metrics are advisory: a parser or
   # upload problem must never change the compile verdict.
   cp -f "$log" "$derived_data/cmux-next-build.log" 2>/dev/null || true
-  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS")
+  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS" --build-log "$log")
   metrics_args+=(--compile-outcome "$([[ "$status" == 0 ]] && echo success || echo failure)")
   [[ -n "${CMUX_BUILD_METRICS_SUMMARY:-}" ]] && metrics_args+=(--summary "$CMUX_BUILD_METRICS_SUMMARY")
   python3 "$repo_root/scripts/ci/build_metrics.py" "$derived_data" "${metrics_args[@]}" \

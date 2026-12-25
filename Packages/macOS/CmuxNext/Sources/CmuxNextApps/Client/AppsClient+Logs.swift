@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// App logs: `apps-logs` with follow, then `apps-log` events.
 extension AppsClient {

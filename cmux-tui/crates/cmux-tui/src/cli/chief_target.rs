@@ -17,20 +17,22 @@ pub(super) const APP_DAEMON_KEY: &str = "CMUX_APP_DAEMON_SOCKET";
 pub(super) const OWNER_KEY: &str = "CMUX_CHIEF_OWNER_SOCKET";
 
 /// The daemon of a Chief's `cmux` call; `None` outside a Chief's env (no
-/// owner daemon named), where the usual resolution applies.
+/// owner daemon named), where the usual resolution applies. The flag
+/// requests private-directory and peer checks on a derived owner link.
 pub(super) fn daemon_socket(
     env: impl Fn(&str) -> Option<String>,
     is_socket: impl Fn(&Path) -> bool,
-) -> Option<PathBuf> {
+) -> Option<(PathBuf, bool)> {
     let named = |key: &str| env(key).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
     let owner = named(OWNER_KEY)?;
     if let (Some(control), Some(daemon)) = (named(APP_CONTROL_KEY), named(APP_DAEMON_KEY))
         && is_socket(&control)
         && is_socket(&daemon)
     {
-        return Some(daemon);
+        return Some((daemon, false));
     }
-    Some(owner)
+    let derived = owner.is_absolute() && owner.ends_with("optchat/owner.sock");
+    Some((owner, derived))
 }
 
 /// Whether `path` (a link is followed) is a socket now.
@@ -47,36 +49,5 @@ pub(super) fn is_socket(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::Value;
-
-    #[test]
-    fn every_vector_picks_the_daemon_the_rule_names() {
-        let vectors: Value = serde_json::from_str(include_str!(
-            "../../../../../schemas/chief-cmux-target/vectors.json"
-        ))
-        .unwrap();
-        let env = vectors["case_environment"].as_object().unwrap();
-        for case in vectors["cases"].as_array().unwrap() {
-            let exists: Vec<&str> =
-                case["sockets"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-            let got = daemon_socket(
-                |key| env.get(key).and_then(Value::as_str).map(str::to_owned),
-                |path| exists.iter().any(|name| path == Path::new(name)),
-            );
-            assert_eq!(
-                got.as_deref(),
-                case["expect"]["daemon"].as_str().map(Path::new),
-                "{}",
-                case["name"]
-            );
-        }
-    }
-
-    #[test]
-    fn outside_a_chief_env_the_usual_resolution_applies() {
-        let env = |key: &str| (key == APP_DAEMON_KEY).then(|| "/x/app-daemon.sock".to_owned());
-        assert_eq!(daemon_socket(env, |_| true), None);
-    }
-}
+#[path = "chief_target_tests.rs"]
+mod tests;

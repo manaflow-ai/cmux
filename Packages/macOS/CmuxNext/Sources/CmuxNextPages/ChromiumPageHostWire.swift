@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CmuxNextSettings
 import Foundation
 
 /// The JSON shapes ``ChromiumPageHostBridge`` reads and writes. Pure, so tests check each shape.
@@ -28,6 +29,9 @@ nonisolated struct ChromiumPageHostWire {
         /// Set for the replying handler.
         var seq: Int?
         var body: Any
+        /// The replying handler's envelope as the router reads it, made here with the parse (off the main
+        /// actor, ``ChromiumPageHostBridge``): the main actor converts nothing of a page call's payload.
+        var json: JSONValue?
 
         init?(payload: String) {
             guard let object = ChromiumPageHostWire.object(payload), let name = object["name"] as? String,
@@ -37,8 +41,12 @@ nonisolated struct ChromiumPageHostWire {
             self.name = name
             self.seq = seq
             self.body = body
+            json = seq == nil ? nil : JSONValue(foundation: body)
         }
     }
+
+    /// What the bridge asks a context to learn who sent its messages (``Sender``).
+    static let senderExpression = "[location.href, window === window.top]"
 
     /// The `Runtime.evaluate` result of `[location.href, window === window.top]`.
     struct Sender: Equatable {
@@ -124,5 +132,29 @@ nonisolated struct ChromiumPageHostWire {
             value = "null"
         }
         return "globalThis.\(ChromiumPageHostBridge.resolveName)?.(\(seq), \(value));"
+    }
+}
+
+extension ChromiumPageHostBridge {
+    /// DevTools events after which a context number may name another document's context.
+    nonisolated static func endsContexts(_ method: String?) -> Bool {
+        method == "Page.frameNavigated" || method == "Runtime.executionContextsCleared" || method == "Runtime.executionContextDestroyed"
+    }
+
+    /// A binding call, parsed off the caller's actor.
+    nonisolated enum ParsedCall {
+        case call(ChromiumPageHostWire.Message, context: Int)
+        case refused
+        /// Another binding's call, or no binding call at all.
+        case other
+    }
+
+    /// The parse makes its result and keeps no reference to it, so the result is `sending`.
+    @concurrent
+    nonisolated static func parse(_ json: String) async -> sending ParsedCall {
+        guard let call = ChromiumPageHostWire.BindingCall(event: json), call.name == bindingName else { return .other }
+        guard call.payload.utf8.count <= maximumPayloadBytes,
+              let message = ChromiumPageHostWire.Message(payload: call.payload) else { return .refused }
+        return .call(message, context: call.contextID)
     }
 }

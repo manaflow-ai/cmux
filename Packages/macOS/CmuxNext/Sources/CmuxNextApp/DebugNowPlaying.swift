@@ -67,6 +67,7 @@ extension DebugNowPlaying {
             "toggle": .bool(remote.togglePlayPauseCommand.isEnabled),
             "next": .bool(remote.nextTrackCommand.isEnabled),
             "previous": .bool(remote.previousTrackCommand.isEnabled),
+            "change_position": .bool(remote.changePlaybackPositionCommand.isEnabled),
         ]
         let sessions: [JSONValue] = services.map { services in
             services.cache.pageRequests.media.sessions(in: services.cache).map { session in

@@ -2,7 +2,7 @@
 //! client (`cmux::raw::Client::request_raw`), and each call family against a fake Cloud API on a
 //! local port. Covers the result shapes, the scrub of a refusal and refused fields.
 
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -197,10 +197,10 @@ fn a_classic_vm_call_is_refused_at_once_and_sends_nothing() {
 }
 
 #[test]
-fn a_run_is_the_daemons_own_and_sends_nothing_to_the_api() {
+fn a_run_is_retired_and_sends_nothing_to_the_api() {
     let (origin, seen) = fake(|_| (200, r#"{"run":{"id":"r1"},"receipt":null}"#.into()));
     let daemon = Daemon::start("runs");
-    let (code, _, details) = daemon
+    let (code, _, _) = daemon
         .send(
             "cloud.runs.wait",
             params(&origin, "owner", json!({"id": "run_nope", "timeoutMs": 1})),
@@ -208,95 +208,7 @@ fn a_run_is_the_daemons_own_and_sends_nothing_to_the_api() {
         )
         .unwrap_err();
     assert_eq!(code, "operation.failed");
-    let failure = &details["extra"]["failure"];
-    assert_eq!(failure["status"], 404);
-    assert_eq!(failure["code"], "run_not_found");
-    let (_, _, details) = daemon
-        .send(
-            "cloud.runs.create",
-            params(&origin, "owner", json!({"task": "hi", "idempotencyKey": "k", "image": "img"})),
-            Some("run-1"),
-        )
-        .unwrap_err();
-    assert_eq!(details["extra"]["failure"]["code"], "run_image_invalid");
     assert!(seen.lock().unwrap().is_empty(), "no Run call goes over HTTP");
-}
-
-/// Codex's review of #39022 at e59d43c8 (F1): a Run the app followed from before the daemon ran
-/// Runs is classic Cloud's. Its wait and cancel drain there with the app's Stack session, in the
-/// Run's team, so an upgrade never drops its result; a Run the daemon knows never goes there.
-#[test]
-fn a_run_from_before_the_upgrade_drains_on_classic_cloud() {
-    let (origin, seen) = fake(|seen| {
-        if seen.line.starts_with("GET") {
-            let done =
-                r#"{"run":{"id":"r-old","status":"succeeded"},"receipt":{"status":"succeeded"}}"#;
-            (200, done.into())
-        } else {
-            (200, r#"{"run":{"id":"r-old","status":"cancelled"}}"#.into())
-        }
-    });
-    let daemon = Daemon::start("classic-drain");
-    let classic = |args: Value| {
-        let mut args = args;
-        args["classicApi"] = json!(origin);
-        args["classicTeam"] = json!("team_stack");
-        params("https://owner.invalid", "owner", args)
-    };
-    let waited = daemon
-        .send("cloud.runs.wait", classic(json!({"id": "r-old", "timeoutMs": 1})), None)
-        .unwrap();
-    assert_eq!(waited["receipt"]["status"], "succeeded", "{waited}");
-    let cancelled = daemon
-        .send("cloud.runs.cancel", classic(json!({"id": "r-old"})), Some("drain-cancel"))
-        .unwrap();
-    assert_eq!(cancelled["value"]["run"]["status"], "cancelled", "{cancelled}");
-    {
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 2);
-        assert!(
-            seen[0].line.starts_with("GET /api/runs/r-old/wait?timeoutMs=1 "),
-            "{}",
-            seen[0].line
-        );
-        assert!(seen[1].line.starts_with("POST /api/runs/r-old/cancel "), "{}", seen[1].line);
-        for request in seen.iter() {
-            assert_eq!(request.header("authorization").as_deref(), Some("Bearer secret-access"));
-            assert_eq!(request.header("x-stack-refresh-token").as_deref(), Some("secret-refresh"));
-            assert_eq!(request.header("x-cmux-team-id").as_deref(), Some("team_stack"));
-        }
-    }
-    // With no classic session (not the app's), a Run the daemon never made is just not found,
-    // and nothing is sent.
-    let (_, _, details) = daemon
-        .send(
-            "cloud.runs.wait",
-            params(&origin, "owner", json!({"id": "r-x", "timeoutMs": 1})),
-            None,
-        )
-        .unwrap_err();
-    assert_eq!(details["extra"]["failure"]["code"], "run_not_found");
-    assert_eq!(seen.lock().unwrap().len(), 2);
-}
-
-/// #39022 review at 946e940e, F1: an incognito send's Run was a daemon Run, an ordinary Cloud chat
-/// the app opens and keeps. Classic Cloud runs it with no chat in the app (cmux-tui
-/// `tests/cli/cloud_runs_app_route.rs` sends one under a signed-in app), and at 855beb0d (audit 1)
-/// only while the app is on the account it was sent in: with no app to say so, nothing is sent and
-/// no daemon Run starts.
-#[test]
-fn an_incognito_run_never_goes_without_the_account_check() {
-    let (origin, seen) =
-        fake(|_| (200, r#"{"id":"r-private","status":"queued","environment":"sandboxed"}"#.into()));
-    let daemon = Daemon::start("incognito-create");
-    let args = json!({"task": "private", "agent": "codex", "timeoutMs": 30_000,
-        "idempotencyKey": "k-private", "incognito": true, "classicApi": origin,
-        "classicTeam": "team_stack", "expectedAccount": {"user_id": "u1", "team_id": "team_1"}});
-    let (_, _, details) = daemon
-        .send("cloud.runs.create", params("https://owner.invalid", "owner", args), Some("c-1"))
-        .unwrap_err();
-    assert_eq!(details["extra"]["failure"]["code"], "run_not_signed_in", "{details}");
-    assert!(seen.lock().unwrap().is_empty(), "nothing went to classic Cloud");
 }
 
 #[test]
@@ -309,6 +221,77 @@ fn an_owner_read_sends_only_authorization_and_the_team() {
     assert!(seen[0].line.starts_with("GET /v1/handoffs?limit=100 "));
     assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team_1"));
     assert_eq!(seen[0].header("x-stack-refresh-token"), None);
+}
+
+/// The app's `CloudAccountAPI` through the daemon: the route under Cloud's mount, the session in
+/// both of its headers, and a refusal answered as its status and body (the app reads it).
+#[test]
+fn an_account_route_answers_its_status_and_body_through_the_daemon() {
+    let (origin, seen) = fake(|seen| {
+        if seen.line.starts_with("PUT ") {
+            (403, r#"{"error":{"code":"inference.team_admin_required","message":"no"}}"#.into())
+        } else {
+            (200, r#"{"state":"included"}"#.into())
+        }
+    });
+    let daemon = Daemon::start("account");
+    let api = format!("{origin}/v1/cloud/v2");
+    let read = json!({"method": "GET", "path": "v1/model-route/inference"});
+    let result = daemon.send("cloud.owner.account", params(&api, "owner", read), Some("acct-1"));
+    assert_eq!(result.unwrap()["value"], json!({"status": 200, "body": r#"{"state":"included"}"#}));
+    let write = json!({"method": "PUT", "path": "v1/model-route/retention",
+        "body_json": r#"{"team_enabled":true}"#});
+    let result = daemon.send("cloud.owner.account", params(&api, "owner", write), Some("acct-2"));
+    let refused = r#"{"error":{"code":"inference.team_admin_required","message":"no"}}"#;
+    assert_eq!(result.unwrap()["value"], json!({"status": 403, "body": refused}));
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].line.starts_with("GET /v1/cloud/v2/v1/model-route/inference "));
+    assert!(seen[1].line.starts_with("PUT /v1/cloud/v2/v1/model-route/retention "));
+    assert_eq!(seen[1].body, br#"{"team_enabled":true}"#);
+    for request in seen.iter() {
+        assert_eq!(request.header("authorization").as_deref(), Some("Bearer secret-access"));
+        assert_eq!(request.header("x-cmux-account-token").as_deref(), Some("secret-access"));
+        assert_eq!(request.header("x-cmux-team").as_deref(), Some("team_1"));
+        assert_eq!(request.header("x-stack-refresh-token"), None);
+    }
+}
+
+/// The app reads its flags before sign-in: `cloud.owner.flags` alone takes an empty access token
+/// and sends no Authorization; every other call still refuses one before any request.
+#[test]
+fn only_the_feature_flags_run_signed_out_and_send_no_authorization() {
+    let (origin, seen) = fake(|_| (200, r#"{"env":"production","flags":{}}"#.into()));
+    let daemon = Daemon::start("flags");
+    let mut signed_out = params(
+        &origin,
+        "owner",
+        json!({"route": "evaluate", "body_json": r#"{"installId":"i-1"}"#}),
+    );
+    signed_out["access_token"] = json!("");
+    let result = daemon.send("cloud.owner.flags", signed_out.clone(), Some("flags-1"));
+    assert_eq!(
+        result.unwrap()["value"],
+        json!({"status": 200, "body": r#"{"env":"production","flags":{}}"#})
+    );
+    let signed_in = params(&origin, "owner", json!({"route": "events", "body": {"events": []}}));
+    daemon.send("cloud.owner.flags", signed_in, Some("flags-2")).unwrap();
+    for operation in ["cloud.owner.account", "cloud.owner.handoffs", "cloud.owner.op"] {
+        let mut empty = signed_out.clone();
+        empty["args"] = json!({"method": "GET", "path": "v1/account/usage"});
+        let (code, _, _) = daemon.send(operation, empty, Some("empty-1")).unwrap_err();
+        assert_eq!(code, "validation.invalid", "{operation}");
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "only the two flags calls reached the API");
+    assert!(seen[0].line.starts_with("POST /v1/flags/evaluate "));
+    assert_eq!(seen[0].header("authorization"), None);
+    assert_eq!(seen[0].body, br#"{"installId":"i-1"}"#);
+    assert!(seen[1].line.starts_with("POST /v1/flags/events "));
+    assert_eq!(seen[1].header("authorization").as_deref(), Some("Bearer secret-access"));
+    for request in seen.iter() {
+        assert_eq!(request.header("x-cmux-team"), None);
+        assert_eq!(request.header("x-stack-refresh-token"), None);
+    }
 }
 
 #[test]
@@ -373,6 +356,71 @@ fn share_with_me_puts_the_grant_through_the_platform_client() {
 }
 
 #[test]
+fn an_artifacts_read_goes_through_the_daemon_with_the_bearer_only_to_the_platform() {
+    let (origin, seen) = fake(|_| (200, r#"{"entries":[]}"#.into()));
+    let daemon = Daemon::start("artifacts");
+    let result = daemon
+        .send(
+            "cloud.artifacts.read",
+            params(&origin, "worker", json!({"route": "tree", "ref": "main", "path": "a b"})),
+            None,
+        )
+        .unwrap();
+    let answer = if result.get("value").is_some() { &result["value"] } else { &result };
+    assert_eq!(answer["status"], 200);
+    assert_eq!(answer["content_type"], "application/json");
+    let body = base64::engine::general_purpose::STANDARD
+        .decode(answer["body_base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(body, br#"{"entries":[]}"#);
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(
+            seen[0].line.starts_with("GET /v1/artifacts/tree?ref=main&path=a+b "),
+            "{}",
+            seen[0].line
+        );
+        assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer secret-access"));
+        assert_eq!(seen[0].header("x-stack-refresh-token"), None);
+        assert_eq!(seen[0].header("cookie"), None);
+    }
+
+    // Bad params are the caller's (400 artifacts.invalid_params), not a transport failure.
+    let (code, _, details) = daemon
+        .send(
+            "cloud.artifacts.read",
+            params(&origin, "worker", json!({"route": "history", "limit": 0})),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(code, "operation.failed");
+    let failure = &details["extra"]["failure"];
+    assert_eq!(failure["kind"], "http");
+    assert_eq!(failure["status"], 400);
+    assert_eq!(failure["code"], "artifacts.invalid_params");
+
+    // Stack auth (classic Cloud) has no artifacts: 501, nothing sent.
+    let (_, _, details) = daemon
+        .send("cloud.artifacts.read", params(&origin, "stack", json!({"route": "tree"})), None)
+        .unwrap_err();
+    assert_eq!(details["extra"]["failure"]["status"], 501);
+
+    // A plain-http origin that is not loopback never gets the bearer.
+    let refused = daemon
+        .send(
+            "cloud.artifacts.read",
+            params("http://example.com", "worker", json!({"route": "tree"})),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(refused.0, "operation.failed");
+    let text = format!("{} {}", refused.1, refused.2);
+    assert!(!text.contains("secret-access"), "{text}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn a_classic_machine_exec_is_refused_before_any_request() {
     let (origin, seen) = fake(|_| (200, r#"{"exitCode":0,"stdout":"ok","stderr":""}"#.into()));
     let daemon = Daemon::start("machine");
@@ -418,11 +466,6 @@ fn a_refusal_names_its_kind_and_never_carries_a_credential_back() {
 fn a_request_that_is_not_a_call_runs_nothing_and_echoes_nothing() {
     let (origin, seen) = fake(|_| (200, "{}".into()));
     let daemon = Daemon::start("invalid");
-    let mut unknown = params(&origin, "stack", json!({}));
-    unknown["extra_field"] = json!("secret-extra");
-    let (code, message, details) = daemon.send("cloud.owner.handoffs", unknown, None).unwrap_err();
-    assert_eq!(code, "validation.invalid");
-    assert!(!format!("{message} {details}").contains("secret-access"));
 
     let mut no_token = params(&origin, "stack", json!({}));
     no_token["access_token"] = json!("   ");
@@ -440,6 +483,19 @@ fn a_request_that_is_not_a_call_runs_nothing_and_echoes_nothing() {
     let (code, _, _) = daemon.send("cloud.owner.handoff_open", open, None).unwrap_err();
     assert_eq!(code, "validation.invalid", "a mutation needs its idempotency key");
     assert!(seen.lock().unwrap().is_empty());
+
+    // A param the operation does not name is dropped unread: the call runs and
+    // the value is never sent on.
+    let mut unknown = params(&origin, "owner", json!({}));
+    unknown["extra_field"] = json!("secret-extra");
+    let _ = daemon.send("cloud.owner.handoffs", unknown, None);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "the call ran once");
+    let sent = seen
+        .iter()
+        .map(|s| format!("{} {} {}", s.line, s.headers, String::from_utf8_lossy(&s.body)))
+        .collect::<String>();
+    assert!(!sent.contains("secret-extra"), "{sent}");
 }
 
 /// Every file under `root`, read whole.
@@ -486,4 +542,159 @@ fn no_record_or_log_of_the_daemon_holds_a_credential() {
             assert!(!text.contains(secret), "{} holds {secret}", path.display());
         }
     }
+}
+
+#[test]
+fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
+    // Hold more concurrent long-polls than the old 32/64 thread caps on the shared async runtime,
+    // and verify that a short owner call still completes immediately and every wait succeeds.
+    // Several on each connection, as the app sends them: the daemon serves 64 connections at once.
+    const CONCURRENT_WAITS: usize = 70;
+    const CONNECTIONS: usize = 10;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let wait_origin = format!("http://{}", listener.local_addr().unwrap());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let server_release = Arc::clone(&release);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let entered_tx = entered_tx.clone();
+            let release = Arc::clone(&server_release);
+            std::thread::spawn(move || {
+                let mut chunk = [0_u8; 4096];
+                let _ = stream.read(&mut chunk);
+                let _ = entered_tx.send(());
+                let (lock, cvar) = &*release;
+                let mut guard = lock.lock().unwrap();
+                while !*guard {
+                    let (g, timeout) = cvar.wait_timeout(guard, Duration::from_secs(10)).unwrap();
+                    guard = g;
+                    if timeout.timed_out() {
+                        break;
+                    }
+                }
+                let text = r#"{"handoff":{"id":"ho_0123456789abcdef0123","version":4}}"#;
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        text.len()
+                    )
+                    .as_bytes(),
+                );
+            });
+        }
+    });
+
+    let (short_origin, _) =
+        fake(|_| (200, r#"{"handoffs":[{"id":"h"}],"nextCursor":null}"#.into()));
+    let daemon = Daemon::start("async-runtime-no-cap");
+
+    let mut connections = Vec::with_capacity(CONNECTIONS);
+    for _ in 0..CONNECTIONS {
+        let mut stream = std::os::unix::net::UnixStream::connect(&daemon.socket).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        for id in 0..CONCURRENT_WAITS / CONNECTIONS {
+            let args = json!({"id": "ho_0123456789abcdef0123", "after": 0, "timeoutMs": 5000});
+            let mut params = params(&wait_origin, "owner", args);
+            params["machine"] = json!("current");
+            params["session"] = json!("current");
+            let request = json!({"protocol": "cmux.protocol/2", "type": "request",
+                "id": id.to_string(), "operation": "cloud.owner.handoff_wait", "params": params});
+            stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+        }
+        connections.push(std::io::BufReader::new(stream));
+    }
+
+    for i in 0..CONCURRENT_WAITS {
+        entered_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|e| panic!("wait {i}/{CONCURRENT_WAITS} did not reach fake API: {e}"));
+    }
+
+    let short =
+        daemon.send("cloud.owner.handoffs", params(&short_origin, "owner", json!({})), None);
+    assert_eq!(short, Ok(json!([{"id": "h"}])));
+
+    {
+        let (lock, cvar) = &*release;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    for connection in connections {
+        for line in connection.lines().take(CONCURRENT_WAITS / CONNECTIONS) {
+            let reply: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            assert_eq!(reply["result"]["handoff"]["version"], 4, "{reply}");
+        }
+    }
+}
+
+#[test]
+fn read_ops_keep_raw_body_for_default_and_non_vm_calls_even_with_backend_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let raw = String::from_utf8_lossy(&buf[..n]);
+            let line = raw.lines().next().unwrap_or_default();
+            let body = if line.contains("/v1/handoffs") {
+                r#"{"handoffs":[{"id":"h1"}],"nextCursor":null}"#
+            } else {
+                r#"{"team":"team_1","mesh":"mesh_1","ipv4_cidr":"10.0.0.0/24"}"#
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nx-cmux-resolved-cloud-backend: v3\r\nx-cmux-cloud-cohort-reason: header_override\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+
+    let daemon = Daemon::start("read-op-contract");
+    let expected_net = json!([{
+        "id": "team_1",
+        "meshId": "mesh_1",
+        "cidr": "10.0.0.0/24",
+        "cidrV6": null,
+        "scope": "team",
+    }]);
+
+    // 1) Non-VM read op (`cloud.owner.handoffs`) returns raw JSON array even when `cloud_backend`
+    //    was passed AND upstream sets `X-Cmux-Resolved-Cloud-Backend: v3`.
+    let mut non_vm_params = params(&origin, "owner", json!({}));
+    non_vm_params["cloud_backend"] = json!("v3");
+    let non_vm = daemon.send("cloud.owner.handoffs", non_vm_params, None);
+    assert_eq!(non_vm, Ok(json!([{"id": "h1"}])));
+
+    // 2) Default VM read op (`cloud.vm.networks` with no `cloud_backend` override) returns raw
+    //    JSON body even when upstream sets `X-Cmux-Resolved-Cloud-Backend: v3`.
+    let default_vm = daemon.send("cloud.vm.networks", params(&origin, "worker", json!({})), None);
+    assert_eq!(default_vm, Ok(expected_net.clone()));
+
+    // 3) Debug non-prod VM read op with explicit `cloud_backend: "v3"` wraps with diagnostics.
+    let mut v3_vm_params = params(&origin, "worker", json!({}));
+    v3_vm_params["cloud_backend"] = json!("v3");
+    let v3_vm = daemon.send("cloud.vm.networks", v3_vm_params, None).unwrap();
+    assert_eq!(v3_vm["__cmux_cloud_api_envelope"], json!(true));
+    assert_eq!(v3_vm["value"], expected_net);
+    assert_eq!(v3_vm["cloud_backend_diagnostics"]["resolved_backend"], json!("v3"));
+}
+
+/// A client may write any `cloud_backend` beside any address: the daemon keeps it for a
+/// development address only, and never for production.
+#[test]
+fn the_daemon_drops_a_backend_named_for_a_production_address() {
+    let operation: ResourceOperation = serde_json::from_value(json!("cloud.vm.networks")).unwrap();
+    let kept = |api: &str| {
+        let mut fields = params(api, "worker", json!({}));
+        fields["cloud_backend"] = json!("v3");
+        calls::parse(operation, fields.as_object().unwrap()).unwrap().0.cloud_backend
+    };
+    for api in ["https://cloud-api.cmux.dev", " https://vm.cmux.dev. ", "https://api.cmux.com"] {
+        assert_eq!(kept(api), None, "{api}");
+    }
+    assert_eq!(kept("https://vm-staging.cmux.dev").as_deref(), Some("v3"));
 }

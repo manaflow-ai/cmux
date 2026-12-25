@@ -1,6 +1,9 @@
+#[cfg(feature = "node")]
 use std::io::{Read, Write};
+#[cfg(feature = "node")]
 use std::net::TcpListener;
 
+#[cfg(feature = "node")]
 fn local_api(reply: &'static str) -> (crate::localapi::LocalApi, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -19,6 +22,7 @@ fn local_api(reply: &'static str) -> (crate::localapi::LocalApi, std::thread::Jo
     (crate::localapi::LocalApi::new(&address.to_string(), "private-password").unwrap(), worker)
 }
 
+#[cfg(feature = "node")]
 #[test]
 fn logout_is_authenticated_and_signin_uses_the_correct_action() {
     for (action, path) in [(false, "/localapi/v0/logout"), (true, "/localapi/v0/login-interactive")]
@@ -36,6 +40,7 @@ fn logout_is_authenticated_and_signin_uses_the_correct_action() {
     }
 }
 
+#[cfg(feature = "node")]
 #[test]
 fn local_api_refuses_redirects_without_exposing_error_bodies() {
     let (api, worker) = local_api(
@@ -48,6 +53,7 @@ fn local_api_refuses_redirects_without_exposing_error_bodies() {
     assert!(!error.contains("private-password"));
 }
 
+#[cfg(feature = "node")]
 #[test]
 fn certificate_is_requested_as_an_in_memory_pair() {
     let (api, worker) =
@@ -59,4 +65,24 @@ fn certificate_is_requested_as_an_in_memory_pair() {
             .unwrap()
             .starts_with("GET /localapi/v0/cert/example.test.ts.net?type=pair HTTP/1.1")
     );
+}
+
+#[test]
+fn status_reads_peers_and_their_path_and_tolerates_an_old_reply() {
+    // An older reply: no Peer map, no path fields.
+    let old: crate::Status =
+        serde_json::from_str(r#"{"BackendState":"Running","Self":{"HostName":"mac"}}"#).unwrap();
+    assert!(old.peer.is_none());
+    assert!(!old.self_status.unwrap().is_direct());
+
+    let new: crate::Status = serde_json::from_str(
+        r#"{"BackendState":"Running","SomeFutureField":1,"Peer":{
+            "nodekey:a":{"HostName":"mac","TailscaleIPs":["100.64.0.2"],"Online":true,"CurAddr":"10.0.0.2:41641","Relay":"fra"},
+            "nodekey:b":{"HostName":"vm","TailscaleIPs":["100.64.0.3"],"Online":true,"CurAddr":"","Relay":"fra"}}}"#,
+    )
+    .unwrap();
+    let peers = new.peer.unwrap();
+    assert!(peers["nodekey:a"].online && peers["nodekey:a"].is_direct());
+    assert!(!peers["nodekey:b"].is_direct());
+    assert_eq!(peers["nodekey:b"].relay, "fra");
 }

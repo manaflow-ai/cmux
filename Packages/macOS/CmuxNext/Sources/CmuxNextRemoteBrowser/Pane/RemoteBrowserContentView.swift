@@ -31,12 +31,16 @@ public final class RemoteBrowserContentView: NSView {
         }
     }
 
-    /// The page size in CSS pixels at the window's scale (`rb.screen`).
+    /// The page size in CSS pixels at the window's scale and screen refresh rate (`rb.screen`).
     public var viewport: RemoteBrowserViewport {
-        RemoteBrowserViewport(bounds: bounds.size, backingScale: window?.backingScaleFactor ?? 2)
+        RemoteBrowserViewport(
+            bounds: bounds.size,
+            backingScale: window?.backingScaleFactor ?? 2,
+            refreshHz: window?.screen?.maximumFramesPerSecond ?? RemoteBrowserViewport.defaultRefreshHz
+        )
     }
 
-    /// Called when the viewport may have changed (size or screen scale).
+    /// Called when the viewport may have changed (size, screen scale, or display refresh rate).
     public var onViewport: ((RemoteBrowserViewport) -> Void)?
 
     /// Called when the view may have moved on screen or been hidden or
@@ -57,6 +61,7 @@ public final class RemoteBrowserContentView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window != nil { onViewport?(viewport) }
         onPlacementChange?()
     }
 

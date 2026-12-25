@@ -5,7 +5,9 @@
 //! `ChromiumExtensionsReader.swift`).
 
 use crate::json::{self, Object};
-use crate::model::{Bookmark, Extension, HistoryEntry, ReadError, SearchEngine, Tab};
+use crate::model::{
+    Bookmark, Extension, HistoryEntry, InstalledExtension, ReadError, SearchEngine, Tab,
+};
 use crate::pickle::{self, Pickle};
 use crate::place::Place;
 use crate::sqlite;
@@ -297,18 +299,18 @@ const BUILT_INS: [&str; 8] = [
 /// EXTERNAL_PREF_DOWNLOAD (6). EXTERNAL_POLICY_DOWNLOAD (7) is policy, left out.
 const STORE_LOCATIONS: [i64; 2] = [1, 6];
 
+/// Chromium `Manifest::Location` values of a folder loaded in place: UNPACKED (4, Load Unpacked)
+/// and COMMAND_LINE (8, `--load-extension`). Their `path` is the folder, outside the profile.
+const UNPACKED_LOCATIONS: [i64; 2] = [4, 8];
+
 struct Manifest<'a> {
     json: Object,
     folder: Place<'a>,
 }
 
-/// The Chrome Web Store extensions of a profile, by name. Sources, merged per id:
-/// `Preferences` then `Secure Preferences` (`extensions.settings.<id>`) and the unpacked copies
-/// under `Extensions/<id>/<version>/manifest.json` (the name resolving `__MSG_x__` through
-/// `_locales/<default_locale>/messages.json`). Component, policy, default-installed, unpacked
-/// extensions and themes are left out: they cannot be reinstalled from the store.
-pub fn extensions<'a>(profile: impl Into<Place<'a>>) -> Vec<Extension> {
-    let profile = profile.into();
+/// `extensions.settings` of `Preferences` then `Secure Preferences`, merged per id and field
+/// (Secure Preferences wins).
+fn extension_settings(profile: &Place<'_>) -> BTreeMap<String, Object> {
     let mut settings: BTreeMap<String, Object> = BTreeMap::new();
     for name in ["Preferences", "Secure Preferences"] {
         let Some(root) = profile.join(name).read().ok().and_then(|d| json::object_or_none(&d))
@@ -328,6 +330,28 @@ pub fn extensions<'a>(profile: impl Into<Place<'a>>) -> Vec<Extension> {
             }
         }
     }
+    settings
+}
+
+/// An unpacked extension's folder: its settings' `path` when that is absolute (a store install's
+/// is `<id>/<version>`, relative to `Extensions`).
+fn unpacked_folder(entry: &Object) -> Option<String> {
+    let location = json::int(entry.get("location"))?;
+    if !UNPACKED_LOCATIONS.contains(&location) {
+        return None;
+    }
+    json::non_empty(entry.get("path")).filter(|p| p.starts_with('/')).map(str::to_owned)
+}
+
+/// The extensions a profile can bring, by name: Chrome Web Store installs (reinstalled from the
+/// store) and unpacked ones (their folder is copied). Sources, merged per id: `Preferences` then
+/// `Secure Preferences` (`extensions.settings.<id>`) and the unpacked copies under
+/// `Extensions/<id>/<version>/manifest.json` (the name resolving `__MSG_x__` through
+/// `_locales/<default_locale>/messages.json`). Component, policy, default-installed and
+/// off-store extensions and themes are left out: neither the store nor a folder brings them.
+pub fn extensions<'a>(profile: impl Into<Place<'a>>) -> Vec<Extension> {
+    let profile = profile.into();
+    let settings = extension_settings(&profile);
     let installed = profile.join("Extensions");
     let mut ids: Vec<String> = settings.keys().cloned().collect();
     ids.extend(installed.names());
@@ -339,8 +363,10 @@ pub fn extensions<'a>(profile: impl Into<Place<'a>>) -> Vec<Extension> {
         .filter(|id| Extension::is_valid_id(id) && !BUILT_INS.contains(&id.as_str()))
         .filter_map(|id| {
             let entry = settings.get(&id).unwrap_or(&empty);
+            let unpacked_path = unpacked_folder(entry);
             if let Some(location) = json::int(entry.get("location"))
                 && !STORE_LOCATIONS.contains(&location)
+                && unpacked_path.is_none()
             {
                 return None;
             }
@@ -349,7 +375,9 @@ pub fn extensions<'a>(profile: impl Into<Place<'a>>) -> Vec<Extension> {
             {
                 return None;
             }
-            let manifest = latest_manifest(&installed.join(&id));
+            // An unpacked folder is outside the profile: its settings' copy of the manifest names it.
+            let manifest =
+                if unpacked_path.is_some() { None } else { latest_manifest(&installed.join(&id)) };
             let pref_manifest = json::object(entry.get("manifest"));
             let name = display_name(manifest.as_ref(), pref_manifest)?;
             let field = |key: &str| {
@@ -361,24 +389,54 @@ pub fn extensions<'a>(profile: impl Into<Place<'a>>) -> Vec<Extension> {
             if field("theme").is_some() {
                 return None; // Themes are not extensions.
             }
-            let from_store = json::boolean(entry.get("from_webstore"))
-                .or_else(|| {
-                    json::string(manifest.as_ref().and_then(|m| m.json.get("update_url")))
-                        .map(|u| u.contains("google.com"))
-                })
-                .unwrap_or(true);
+            let from_store = unpacked_path.is_none()
+                && json::boolean(entry.get("from_webstore"))
+                    .or_else(|| {
+                        json::string(manifest.as_ref().and_then(|m| m.json.get("update_url")))
+                            .map(|u| u.contains("google.com"))
+                    })
+                    .unwrap_or(true);
+            if !from_store && unpacked_path.is_none() {
+                return None; // An off-store package: no store page and no folder to copy.
+            }
             let state = json::int(entry.get("state"));
             let disabled =
                 state == Some(0) || json::int(entry.get("disable_reasons")).unwrap_or(0) != 0;
             let version = json::string(manifest.as_ref().and_then(|m| m.json.get("version")))
                 .or_else(|| json::string(pref_manifest.and_then(|p| p.get("version"))))
                 .map(str::to_owned);
-            Some(Extension { id, name, version, enabled: !disabled, from_web_store: from_store })
+            Some(Extension {
+                id,
+                name,
+                version,
+                enabled: !disabled,
+                from_web_store: from_store,
+                unpacked_path,
+            })
         })
-        .filter(|e| e.from_web_store)
         .collect();
     result.sort_by_key(|e| e.name.to_lowercase());
     result
+}
+
+/// Every extension a profile has, from anywhere (cmux's own Chromium profile, before an import
+/// installs into it): the ids in its settings and its `Extensions` folder, with an unpacked
+/// one's folder. Sorted by id.
+pub fn installed_extensions<'a>(profile: impl Into<Place<'a>>) -> Vec<InstalledExtension> {
+    let profile = profile.into();
+    let settings = extension_settings(&profile);
+    let mut found: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (id, entry) in &settings {
+        if Extension::is_valid_id(id) {
+            found.insert(id.clone(), unpacked_folder(entry));
+        }
+    }
+    for id in profile.join("Extensions").names() {
+        if Extension::is_valid_id(&id) {
+            found.entry(id).or_insert(None);
+        }
+    }
+    found.into_iter().map(|(id, path)| InstalledExtension { id, path }).collect()
 }
 
 /// The manifest in the highest version folder that has a readable one.
@@ -399,13 +457,14 @@ fn display_name(manifest: Option<&Manifest<'_>>, pref_manifest: Option<&Object>)
         .and_then(|m| m.json.get("name"))
         .or_else(|| pref_manifest.and_then(|p| p.get("name")));
     let raw = json::non_empty(raw)?;
-    let Some(manifest) = manifest.filter(|_| raw.starts_with("__MSG_") && raw.ends_with("__"))
-    else {
+    let Some(key_raw) = raw.strip_prefix("__MSG_").and_then(|s| s.strip_suffix("__")) else {
         return Some(raw.to_owned());
     };
-    let inner: Vec<char> = raw.chars().skip(6).collect();
-    let key: String =
-        inner.iter().take(inner.len().saturating_sub(2)).collect::<String>().to_lowercase();
+    let Some(manifest) = manifest else {
+        return Some(raw.to_owned());
+    };
+    let key_ascii = key_raw.is_ascii();
+    let key_lower = (!key_ascii).then(|| key_raw.to_lowercase());
     let default_locale = json::string(manifest.json.get("default_locale"));
     for locale in default_locale.into_iter().chain(["en", "en_US"]) {
         let file = manifest.folder.join("_locales").join(locale).join("messages.json");
@@ -413,7 +472,16 @@ fn display_name(manifest: Option<&Manifest<'_>>, pref_manifest: Option<&Object>)
             continue;
         };
         // Message keys are case-insensitive.
-        let entry = messages.iter().find(|(k, _)| k.to_lowercase() == key).map(|(_, v)| v);
+        let entry = messages
+            .iter()
+            .find(|(k, _)| {
+                if key_ascii {
+                    k.eq_ignore_ascii_case(key_raw)
+                } else {
+                    key_lower.as_deref().is_some_and(|kl| k.to_lowercase() == kl)
+                }
+            })
+            .map(|(_, v)| v);
         if let Some(message) = json::non_empty(json::object(entry).and_then(|e| e.get("message"))) {
             return Some(message.to_owned());
         }
@@ -421,35 +489,35 @@ fn display_name(manifest: Option<&Manifest<'_>>, pref_manifest: Option<&Object>)
     None
 }
 
-/// `String.compare(_:options: .numeric)`: runs of digits compare as numbers.
+/// `String.compare(_:options: .numeric)`: runs of digits compare as numbers, zero heap allocs.
 fn numeric_compare(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let mut xa = a;
+    let mut xb = b;
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        let mut ia = xa.chars();
+        let mut ib = xb.chars();
+        match (ia.next(), ib.next()) {
             (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let run = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
-                    let mut digits = String::new();
-                    while let Some(ch) = it.peek().copied().filter(char::is_ascii_digit) {
-                        digits.push(ch);
-                        it.next();
-                    }
-                    digits.trim_start_matches('0').to_owned()
-                };
-                let (m, n) = (run(&mut x), run(&mut y));
-                let order = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
+                let na = xa.bytes().take_while(u8::is_ascii_digit).count();
+                let nb = xb.bytes().take_while(u8::is_ascii_digit).count();
+                let ra = xa.get(..na).unwrap_or_default().trim_start_matches('0');
+                let rb = xb.get(..nb).unwrap_or_default().trim_start_matches('0');
+                let order = ra.len().cmp(&rb.len()).then_with(|| ra.cmp(rb));
                 if order != Ordering::Equal {
                     return order;
                 }
+                xa = xa.get(na..).unwrap_or_default();
+                xb = xb.get(nb..).unwrap_or_default();
             }
             (Some(c), Some(d)) => {
                 if c != d {
                     return c.cmp(&d);
                 }
-                x.next();
-                y.next();
+                xa = ia.as_str();
+                xb = ib.as_str();
             }
         }
     }

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "find-nightly-next-recovery",
+  "step": "Stage the pending notarizations for the signer",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation"
+}

@@ -58,10 +58,10 @@ pub(super) const KIND_META_PATCH: u16 = 7;
 const SAW_FILE: u8 = 1;
 /// The key `session.json` keeps the LSN of the image it holds under (absent without the journal):
 /// the replay never writes an older image over a newer one.
-const JOURNAL_LSN_KEY: &str = "journalLsn";
+pub(super) const JOURNAL_LSN_KEY: &str = "journalLsn";
 /// The key beside it with the id of the journal that gave the LSN, as 16 hex digits (a string: a
 /// JSON reader may keep a number only to 2^53).
-const JOURNAL_ID_KEY: &str = "journalId";
+pub(super) const JOURNAL_ID_KEY: &str = "journalId";
 
 #[cfg(test)]
 type SettleHold = (String, std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
@@ -166,7 +166,7 @@ pub(super) struct FileStamp {
 }
 
 impl FileStamp {
-    fn of(meta: &std::fs::Metadata) -> Self {
+    pub(super) fn of(meta: &std::fs::Metadata) -> Self {
         Self { ino: file_id(meta), modified_ns: nanos(meta.modified()), len: meta.len() }
     }
 }
@@ -183,7 +183,7 @@ enum SessionFile {
 }
 
 /// A journal id as `session.json` keeps it.
-fn journal_id_text(id: u64) -> String {
+pub(super) fn journal_id_text(id: u64) -> String {
     format!("{id:016x}")
 }
 
@@ -224,24 +224,14 @@ fn session_file(dir: &Path, journal: u64) -> std::io::Result<SessionFile> {
     })
 }
 
-/// The image `dir`'s `session.json` holds when this journal (`journal`) wrote it: its LSN and the
-/// image as compact JSON, without the journal's keys. `None` for any other file, or none.
-fn journaled_image(dir: &Path, journal: u64) -> Option<(Lsn, Vec<u8>)> {
-    let path = dir.join("session.json");
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut crate::config::private_state_file(&path).ok()?, &mut bytes)
-        .ok()?;
-    let mut object: serde_json::Map<String, Value> = serde_json::from_slice(&bytes).ok()?;
-    let lsn = object.remove(JOURNAL_LSN_KEY)?.as_u64().filter(|lsn| *lsn > 0)?;
-    let id = object.remove(JOURNAL_ID_KEY)?;
-    (id.as_str() == Some(journal_id_text(journal).as_str())).then_some(())?;
-    Some((lsn, serde_json::to_vec(&object).ok()?))
-}
-
-/// The stamp of `dir`'s `session.json` for a save's record: one `lstat`, no read. `None` when
-/// there is none, or when it does not stat (a file there at the replay then counts as moved on).
-fn saw_file(dir: &Path) -> Option<FileStamp> {
-    crate::home_fs::symlink_metadata(dir.join("session.json")).ok().map(|meta| FileStamp::of(&meta))
+#[derive(Clone)]
+pub(super) enum PendingParts {
+    /// Already written to `session.parts.json` with this fingerprint.
+    Written(String),
+    /// New-folder parts write failed or raced; preserve any newer file on disk.
+    RetryWrite,
+    /// Replayed inline parts from an older build; must replace any stale pre-downgrade file.
+    UnsplitReplay,
 }
 
 /// The newest image of a chat that its `session.json` does not hold yet.
@@ -251,6 +241,9 @@ pub(super) struct Pending {
     pub(super) meta: SessionMeta,
     /// The folder this image belongs to.
     folder: FolderId,
+    pub(super) parts: PendingParts,
+    /// Chat was evicted while this checkpoint was pending; drop `order.images` on finish.
+    pub(super) evicted: bool,
 }
 
 /// The newest replayed image of a chat, after its last `forget`.
@@ -264,7 +257,7 @@ pub(super) struct Replayed {
 }
 
 /// A replayed chat's image through its newest record.
-enum Image {
+pub(super) enum Image {
     /// Whole: a whole image, with the patches after it applied.
     Whole(Vec<u8>),
     /// Patches over the image of `base`, a record the checkpoint retired: its `session.json`
@@ -277,7 +270,7 @@ enum Image {
 
 impl Image {
     /// What goes aside for it: the image, or the patches (one JSON body per line).
-    fn aside(&self) -> Vec<u8> {
+    pub(super) fn aside(&self) -> Vec<u8> {
         match self {
             Self::Whole(image) => image.clone(),
             Self::Chain { patches, .. } => {
@@ -313,14 +306,43 @@ impl LastImage {
     }
 }
 
-/// The interned name list of `fields`, sorted, and their value hashes in that order.
-fn shape(fields: &[(String, &serde_json::value::RawValue)]) -> (Arc<[Arc<str>]>, Box<[u64]>) {
+/// The interned name list of `fields`, sorted, and their value hashes (`hashes`, in `fields`'
+/// order) in that order. A chat's save keeps the fields of its previous image (`last`), nearly
+/// always: their list is reused, with no sort and no lookup of a name.
+fn shape(
+    fields: &[(Name<'_>, &serde_json::value::RawValue)],
+    hashes: &[u64],
+    last: Option<&LastImage>,
+) -> (Arc<[Arc<str>]>, Box<[u64]>) {
+    if let Some(last) = last
+        && last.names.len() == fields.len()
+    {
+        let mut ordered = vec![0u64; fields.len()];
+        let mut placed = vec![false; fields.len()];
+        let same = fields.iter().zip(hashes).all(|((name, _), hash)| {
+            let Ok(at) = last.names.binary_search_by(|have| (**have).cmp(name)) else {
+                return false;
+            };
+            match (placed.get_mut(at), ordered.get_mut(at)) {
+                (Some(seen @ false), Some(slot)) => {
+                    *seen = true;
+                    *slot = *hash;
+                    true
+                }
+                _ => false,
+            }
+        });
+        if same {
+            return (Arc::clone(&last.names), ordered.into());
+        }
+    }
     static SHAPES: std::sync::LazyLock<Mutex<std::collections::HashSet<Arc<[Arc<str>]>>>> =
         std::sync::LazyLock::new(Default::default);
-    let mut sorted: Vec<&(String, &serde_json::value::RawValue)> = fields.iter().collect();
-    sorted.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut sorted: Vec<(&str, u64)> =
+        fields.iter().zip(hashes).map(|((name, _), hash)| (&**name, *hash)).collect();
+    sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
     let names: Vec<Arc<str>> = sorted.iter().map(|(name, _)| intern(name)).collect();
-    let hashes = sorted.iter().map(|(_, value)| fnv(value.get().as_bytes())).collect();
+    let hashes = sorted.iter().map(|(_, hash)| *hash).collect();
     let mut shapes = SHAPES.lock_or_recover();
     if let Some(known) = shapes.get(names.as_slice()) {
         return (Arc::clone(known), hashes);
@@ -350,9 +372,31 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
+/// A top-level field's name, borrowed from the image unless it holds an escape.
+type Name<'a> = std::borrow::Cow<'a, str>;
+
 /// The top-level fields of a compact image, each with its raw JSON value.
-fn raw_fields(image: &[u8]) -> Result<Vec<(String, &serde_json::value::RawValue)>> {
-    struct Fields<'a>(Vec<(String, &'a serde_json::value::RawValue)>);
+fn raw_fields(image: &[u8]) -> Result<Vec<(Name<'_>, &serde_json::value::RawValue)>> {
+    struct Key<'a>(Name<'a>);
+    impl<'de> Deserialize<'de> for Key<'de> {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+            struct Visit;
+            impl<'de> serde::de::Visitor<'de> for Visit {
+                type Value = Key<'de>;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a field name")
+                }
+                fn visit_borrowed_str<E>(self, name: &'de str) -> std::result::Result<Key<'de>, E> {
+                    Ok(Key(Name::Borrowed(name)))
+                }
+                fn visit_str<E>(self, name: &str) -> std::result::Result<Key<'de>, E> {
+                    Ok(Key(Name::Owned(name.to_owned())))
+                }
+            }
+            d.deserialize_str(Visit)
+        }
+    }
+    struct Fields<'a>(Vec<(Name<'a>, &'a serde_json::value::RawValue)>);
     impl<'de> Deserialize<'de> for Fields<'de> {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
             struct Visit;
@@ -365,9 +409,9 @@ fn raw_fields(image: &[u8]) -> Result<Vec<(String, &serde_json::value::RawValue)
                     self,
                     mut map: A,
                 ) -> std::result::Result<Self::Value, A::Error> {
-                    let mut out = Vec::new();
-                    while let Some(entry) = map.next_entry()? {
-                        out.push(entry);
+                    let mut out = Vec::with_capacity(map.size_hint().unwrap_or(64));
+                    while let Some((Key(name), value)) = map.next_entry()? {
+                        out.push((name, value));
                     }
                     Ok(Fields(out))
                 }
@@ -378,30 +422,55 @@ fn raw_fields(image: &[u8]) -> Result<Vec<(String, &serde_json::value::RawValue)
     Ok(serde_json::from_slice::<Fields<'_>>(image)?.0)
 }
 
+/// A digest of an image (`Store::save_digest`): SHA-256 of each field's name and value hash, in
+/// order. A change the per-field hashes miss is one the save's patch misses too, so it matches
+/// what the journal holds; hashing the hashes is a few hundred bytes, not the image again.
+fn image_digest(fields: &[(Name<'_>, &serde_json::value::RawValue)], hashes: &[u64]) -> MetaDigest {
+    use sha2::{Digest, Sha256};
+    let mut sha = Sha256::new();
+    for ((name, _), hash) in fields.iter().zip(hashes) {
+        sha.update((name.len() as u64).to_le_bytes());
+        sha.update(name.as_bytes());
+        sha.update(hash.to_le_bytes());
+    }
+    sha.finalize().into()
+}
+
+/// Each field's value hash, in `fields`' order: hashed once per save, for its patch and its shape.
+fn field_hashes(fields: &[(Name<'_>, &serde_json::value::RawValue)]) -> Vec<u64> {
+    fields.iter().map(|(_, value)| fnv(value.get().as_bytes())).collect()
+}
+
 /// The patch body of `fields` (a new image's) over `last` (sorted by name): `None` when no
 /// field changed.
 fn patch_body(
-    fields: &[(String, &serde_json::value::RawValue)],
+    fields: &[(Name<'_>, &serde_json::value::RawValue)],
+    hashes: &[u64],
     last: &LastImage,
 ) -> Result<Option<Vec<u8>>> {
-    let was = |name: &str| {
-        last.names
-            .binary_search_by(|have| (**have).cmp(name))
-            .ok()
-            .and_then(|at| last.hashes.get(at))
-    };
     let mut set = Vec::new();
-    for (name, value) in fields {
-        if was(name).copied() != Some(fnv(value.get().as_bytes())) {
-            set.push((name, value));
+    let mut kept = 0usize;
+    for ((name, value), hash) in fields.iter().zip(hashes) {
+        match last.names.binary_search_by(|have| (**have).cmp(name)) {
+            Ok(at) => {
+                kept += 1;
+                if last.hashes.get(at) != Some(hash) {
+                    set.push((name, value));
+                }
+            }
+            Err(_) => set.push((name, value)),
         }
     }
-    let unset: Vec<&str> = last
-        .names
-        .iter()
-        .map(|name| &**name)
-        .filter(|name| !fields.iter().any(|(have, _)| have == name))
-        .collect();
+    // Names are unique: when every old one is still here, none was removed.
+    let unset: Vec<&str> = if kept == last.names.len() {
+        Vec::new()
+    } else {
+        last.names
+            .iter()
+            .map(|name| &**name)
+            .filter(|name| !fields.iter().any(|(have, _)| have == name))
+            .collect()
+    };
     if set.is_empty() && unset.is_empty() {
         return Ok(None);
     }
@@ -508,20 +577,6 @@ fn decode_meta(payload: &[u8]) -> Option<Decoded<'_>> {
     Some(Decoded { chat, folder, saw, image })
 }
 
-/// `session.json` for `meta`, written as `LocalStore::save` writes it (its large fields in the
-/// parts file, `parts` their fingerprint: `store/meta_parts.rs`), with the image's LSN and its
-/// journal's id.
-fn session_json(meta: &SessionMeta, parts: &str, lsn: Lsn, journal: u64) -> Result<Vec<u8>> {
-    let mut text = meta_parts::to_string_pretty(meta, parts)?;
-    // The struct's field order kept: the keys go before the closing brace of a non-empty object.
-    let Some(close) = text.rfind('}') else { anyhow::bail!("a chat's metadata is not an object") };
-    let body = text.get(..close).unwrap_or_default().trim_end().to_owned();
-    let id = journal_id_text(journal);
-    text =
-        format!("{body},\n  \"{JOURNAL_LSN_KEY}\": {lsn},\n  \"{JOURNAL_ID_KEY}\": \"{id}\"\n}}");
-    Ok(text.into_bytes())
-}
-
 /// Writes `meta` (the image of LSN `lsn`) to `dir`'s `session.json`: whole under a temporary
 /// name (owner-only, never through a symlink), synced in write order, renamed into place, the
 /// folder synced in write order. The checkpoint that writes it (or recovery's, which ends the
@@ -555,7 +610,7 @@ fn write_session_json(
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)
             .with_context(|| format!("write {}", tmp.display()))?;
-        file.write_all(&session_json(meta, parts, lsn, journal)?)
+        file.write_all(&super::open_helpers::session_json(meta, parts, lsn, journal)?)
             .with_context(|| format!("write {}", tmp.display()))?;
         log_sync::sync_segment_ordered(&file)
             .map_err(SyncFailed)
@@ -585,7 +640,7 @@ fn write_session_json(
 ) -> Result<()> {
     crate::config::write_atomic(
         &dir.join("session.json"),
-        &session_json(meta, parts, lsn, journal)?,
+        &super::open_helpers::session_json(meta, parts, lsn, journal)?,
     )
 }
 
@@ -652,7 +707,10 @@ impl Inner {
     /// ([module docs](self)). A kept change's record (`keep`, `super::durability`) is a `Stream`
     /// record, except the save that makes the chat's folder: a new chat is shown only once
     /// durable ([`super::new_folders`]).
-    pub(super) fn save_meta(&self, meta: &SessionMeta, keep: ShowAfter) -> Result<()> {
+    /// Returns the image's digest ([`image_digest`]).
+    pub(super) fn save_meta(&self, meta: &SessionMeta, keep: ShowAfter) -> Result<MetaDigest> {
+        // A full disk: refused before anything is written (`super::space`).
+        self.space.refuse()?;
         let dir = self.local.dir(&meta.id);
         // The large fields go to the parts file, only when they changed (`store/meta_parts.rs`),
         // before the record: the record's image is the rest. A new chat's folder is made below,
@@ -666,18 +724,22 @@ impl Inner {
         };
         let image = match &parts {
             Some(parts) => meta_parts::to_vec(meta, parts)?,
-            None => meta_parts::to_vec(meta, &meta_parts::fingerprint(meta))?,
+            None => meta_parts::to_vec(meta, &self.local.parts.fingerprint(meta))?,
         };
         // The file there now, stamped before the appends' lock: only the store's own writes
         // change it meanwhile, and a stamp of a file the store wrote is harmless (the replay
         // compares such a file's `journalLsn`, never its stamp).
-        let saw = saw_file(&dir);
+        let saw = super::open_helpers::saw_file(&dir);
         let fields = raw_fields(&image)?;
+        let hashes = field_hashes(&fields);
+        let digest = image_digest(&fields, &hashes);
         let mut order = self.order.lock_or_recover();
         drop(self.local.writable()?);
-        // Checked before the folder is made: a refused save makes nothing.
-        self.journal
-            .check_append(meta_payload_len(&meta.id, saw, &image))
+        // Reserved before the folder is made: a refused save makes nothing, and the record is
+        // taken once it is (log appends of other chats fill the queue meanwhile, off this lock).
+        let room = self
+            .journal
+            .reserve(meta_payload_len(&meta.id, saw, &image))
             .map_err(JournalStore::journal_error)?;
         let made = folder_id(&dir)?.is_none();
         if made {
@@ -693,7 +755,7 @@ impl Inner {
         // Only the fields that changed since this chat's previous record ([module docs](self)).
         let base = order.images.get(&meta.id).filter(|last| last.base_for(folder, saw));
         let patch = match base {
-            Some(last) => patch_body(&fields, last)?.map(|body| (last.lsn, body)),
+            Some(last) => patch_body(&fields, &hashes, last)?.map(|body| (last.lsn, body)),
             None => None,
         };
         if let Some(last) = base
@@ -708,7 +770,7 @@ impl Inner {
             {
                 pending.meta = meta.clone();
             }
-            return Ok(());
+            return Ok(digest);
         }
         let (kind, payload) = match (base, patch) {
             (Some(last), Some((base_lsn, body)))
@@ -726,38 +788,59 @@ impl Inner {
         // change (a prompt) does not sync a burst of drafts in its own turn.
         let append = || {
             if kept {
-                self.journal.append_kept(kind, &payload)
+                room.append_kept(kind, &payload)
             } else {
-                self.journal.append(kind, Class::Ack, &payload)
+                room.append(kind, Class::Ack, &payload)
             }
             .map_err(JournalStore::journal_error)
         };
         // A new folder's record is held back from the gate until the folder's entry is synced.
         let lsn = if made { self.new_folders.append_made(append)? } else { append()? };
-        shown.store(lsn, std::sync::atomic::Ordering::SeqCst);
-        order.applied = lsn;
+        shown.fetch_max(lsn, std::sync::atomic::Ordering::SeqCst);
+        order.applied = order.applied.max(lsn);
         order.bytes = order.bytes.saturating_add(u64::try_from(payload.len()).unwrap_or(u64::MAX));
-        order.metas.insert(meta.id.clone(), Pending { lsn, meta: meta.clone(), folder });
-        let (names, hashes) = shape(&fields);
+        let pending_parts = parts.clone().map_or(PendingParts::RetryWrite, PendingParts::Written);
+        order.metas.insert(
+            meta.id.clone(),
+            Pending { lsn, meta: meta.clone(), folder, parts: pending_parts, evicted: false },
+        );
+        let (names, hashes) = shape(&fields, &hashes, order.images.get(&meta.id));
         order.images.insert(
             meta.id.clone(),
             LastImage { lsn, folder, names, hashes, saw, whole_next: false },
         );
         let full = order.bytes > CHECKPOINT_BYTES && !order.frozen;
         drop(order);
-        if parts.is_none()
-            && let Err(error) = self.local.parts.write(&dir, meta)
-        {
-            // Its record holds no parts: the next save, or the checkpoint's write of this image
-            // (`ensure`), writes them.
-            self.local.parts.forget(&meta.id);
-            tracing::warn!(session = %meta.id, "write the chat's metadata parts: {error}");
+        if parts.is_none() {
+            match self.local.parts.write(&dir, meta) {
+                Ok(fp) => {
+                    if let Some(pending) = self.order.lock_or_recover().metas.get_mut(&meta.id)
+                        && pending.lsn == lsn
+                    {
+                        pending.parts = PendingParts::Written(fp);
+                    }
+                }
+                Err(error) => {
+                    // Its record holds no parts: the next save, or the checkpoint's write of this
+                    // image (`ensure`), writes them.
+                    self.local.parts.forget(&meta.id);
+                    tracing::warn!(session = %meta.id, "write the chat's metadata parts: {error}");
+                }
+            }
         }
         if full {
             self.want_checkpoint();
         }
         self.touched();
-        Ok(())
+        Ok(digest)
+    }
+
+    /// The digest `save_meta` returns for `meta`: its image as a save makes it, hashed the same
+    /// way. Only the shutdown's compare of a chat asks (`hub/meta_save.rs`).
+    pub(super) fn meta_digest(&self, meta: &SessionMeta) -> Result<MetaDigest> {
+        let image = meta_parts::to_vec(meta, &self.local.parts.fingerprint(meta))?;
+        let fields = raw_fields(&image)?;
+        Ok(image_digest(&fields, &field_hashes(&fields)))
     }
 
     /// The overlay's image of `id`, when its `session.json` does not hold it yet and its folder
@@ -822,6 +905,11 @@ impl Inner {
     /// durable by now) to its `session.json`.
     pub(super) fn project_metas(&self, metas: BTreeMap<String, Pending>) -> Result<()> {
         for (id, pending) in metas {
+            // The seal began: the images stay in the journal for the next daemon's open, and
+            // this checkpoint writes no LSN past them (`checkpoint::SealCut`).
+            if self.sealing.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(anyhow::Error::new(super::checkpoint::SealCut));
+            }
             self.write_through(&id, &pending)?;
         }
         Ok(())
@@ -857,13 +945,29 @@ impl Inner {
                 Ok(SessionFile::Journaled(lsn)) if lsn >= pending.lsn
             );
             if !held {
-                // An image no save of this run split (replayed from an older build's journal)
-                // writes its parts first (`store/meta_parts.rs`).
-                let parts = self
-                    .local
-                    .parts
-                    .ensure(&dir, &pending.meta)
-                    .with_context(|| format!("write the metadata parts of {id}"))?;
+                let parts = match &pending.parts {
+                    PendingParts::Written(fp) => fp.clone(),
+                    PendingParts::RetryWrite => self
+                        .local
+                        .parts
+                        .ensure_if_missing(&dir, &pending.meta)
+                        .with_context(|| format!("write the metadata parts of {id}"))?,
+                    PendingParts::UnsplitReplay => {
+                        if self
+                            .order
+                            .lock_or_recover()
+                            .metas
+                            .get(id)
+                            .is_some_and(|now| now.lsn != pending.lsn)
+                        {
+                            return Ok(());
+                        }
+                        self.local
+                            .parts
+                            .ensure(&dir, &pending.meta)
+                            .with_context(|| format!("write the metadata parts of {id}"))?
+                    }
+                };
                 // Counted, the checkpoint's own write too: a failed sync freezes the store (F3),
                 // and a checkpoint under way never writes an LSN past it.
                 self.counted_sync("a chat's metadata failed to sync", || {
@@ -879,7 +983,7 @@ impl Inner {
                 // A save that sees this file and changes nothing journals nothing (the file
                 // holds this chain's image); one that changes something journals a whole image,
                 // so no patch's base is this file ([module docs](self)).
-                let stamp = saw_file(&dir);
+                let stamp = super::open_helpers::saw_file(&dir);
                 let mut order = self.order.lock_or_recover();
                 if let Some(last) = order.images.get_mut(id)
                     && last.folder == pending.folder
@@ -907,7 +1011,11 @@ impl Inner {
         }
         let mut order = self.order.lock_or_recover();
         if order.metas.get(id).is_some_and(|now| now.lsn == pending.lsn) {
-            order.metas.remove(id);
+            if order.metas.remove(id).is_some_and(|p| p.evicted) {
+                order.images.remove(id);
+                drop(order);
+                self.local.parts.forget(id);
+            }
         }
         Ok(())
     }
@@ -919,14 +1027,30 @@ impl Inner {
     /// folder is gone (removed: never made again, [module docs](self)) or replaced, or when its
     /// `session.json` moved on without the journal (F1 of the review of #35483).
     pub(super) fn apply_metas(&self, metas: BTreeMap<String, Replayed>) -> Result<()> {
+        let journal = self.journal.journal_id();
         for (chat, replayed) in metas {
             let dir = self.local.dir(&chat);
+            // Its `session.json` holds this image or a newer one already (the checkpoint wrote it
+            // after this record): nothing to do. Asked first, from the file's two journal keys,
+            // and not after rebuilding the image, parsing it and reading its parts file: a clean
+            // restart of a 525-chat home replays every chat's metadata record, and that work per
+            // chat was 54 ms of its store open idle and 660 ms under load (#67999).
+            if folder_id(&dir).ok().flatten() == Some(replayed.folder)
+                && matches!(
+                    session_file(&dir, journal),
+                    Ok(SessionFile::Journaled(lsn)) if lsn >= replayed.lsn
+                )
+            {
+                continue;
+            }
             let image = match &replayed.image {
                 Image::Whole(image) => image.clone(),
                 Image::Chain { base, patches } => {
                     let here = folder_id(&dir).ok().flatten();
                     let held = (here == Some(replayed.folder))
-                        .then(|| journaled_image(&dir, self.journal.journal_id()))
+                        .then(|| {
+                            super::open_helpers::journaled_image(&dir, self.journal.journal_id())
+                        })
                         .flatten();
                     match held {
                         // The file holds the newest image already.
@@ -965,11 +1089,13 @@ impl Inner {
                     continue;
                 }
             };
-            let meta: SessionMeta = match serde_json::from_slice(&image) {
+            let (meta, merged_parts): (SessionMeta, Option<String>) = match serde_json::from_slice(
+                &image,
+            ) {
                 Ok(mut meta) => {
                     // A split image's large fields are in its folder's parts file.
-                    self.local.parts.merge(&dir, &image, &mut meta);
-                    meta
+                    let merged = self.local.parts.merge(&dir, &image, &mut meta);
+                    (meta, merged)
                 }
                 Err(error) => {
                     let kept = self.keep_aside_meta(&chat, replayed.lsn, &image)?;
@@ -998,36 +1124,16 @@ impl Inner {
                 tracing::error!(session = %chat, kept = %kept.display(), "journaled metadata of a chat not written again: {why}");
                 continue;
             }
-            self.order
-                .lock_or_recover()
-                .metas
-                .insert(chat, Pending { lsn: replayed.lsn, meta, folder: replayed.folder });
+            let parts = merged_parts.map_or(PendingParts::UnsplitReplay, PendingParts::Written);
+            self.order.lock_or_recover().metas.insert(
+                chat,
+                Pending { lsn: replayed.lsn, meta, folder: replayed.folder, parts, evicted: false },
+            );
         }
         Ok(())
     }
-
-    /// Keeps a chat's metadata image beside the logs:
-    /// `<home>/journal-unapplied/<id>.<lsn>.session.json`, owner-only, written whole under a
-    /// temporary name, synced, renamed into place, the folder synced (`Inner::write_kept`; an
-    /// error at any step is returned, as for kept lines). A new file each time, so a restart that
-    /// keeps the image aside again after a failed folder sync makes its entry again (review of
-    /// #35963, finding 1): the folder's next sync covers that new entry.
-    fn keep_aside_meta(&self, id: &str, lsn: Lsn, image: &[u8]) -> Result<PathBuf> {
-        self.write_kept(id, &format!("{lsn}.session.json"), None, &[image.to_vec()])
-    }
-
-    /// Keeps a replayed image aside: a whole one as [`Self::keep_aside_meta`] does, the changes
-    /// of one that does not rebuild as `<id>.<lsn>.session-changes.ndjson`, one JSON body per
-    /// line, oldest first.
-    fn keep_aside_image(&self, id: &str, lsn: Lsn, image: &Image) -> Result<PathBuf> {
-        match image {
-            Image::Whole(image) => self.keep_aside_meta(id, lsn, image),
-            _ => self.write_kept(
-                id,
-                &format!("{lsn}.session-changes.ndjson"),
-                None,
-                &[image.aside()],
-            ),
-        }
-    }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "meta_shape_tests.rs"]
+mod shape_tests;

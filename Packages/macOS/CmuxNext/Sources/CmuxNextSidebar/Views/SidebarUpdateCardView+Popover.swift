@@ -26,8 +26,13 @@ extension SidebarUpdateCardView {
     func showNotes() {
         cancelNotesOpen()
         cancelNotesClose()
-        guard card != nil, let highlights, highlights.contentHeight > 0, let window, !isHiddenOrHasHiddenAncestor,
+        guard card != nil, let highlights = ensureHighlights(), let window, !isHiddenOrHasHiddenAncestor,
               let cards = hoverCards() else { return }
+        guard highlights.contentHeight > 0 else {
+            if isHovered { pendingNotesShow = true }
+            return
+        }
+        pendingNotesShow = false
         let host = notesHost
         wireNotes(highlights)
         host.adopt(highlights)
@@ -112,6 +117,7 @@ extension SidebarUpdateCardView {
     /// Closes the popup (Hide, an action, the card going away). A close under the pointer is
     /// noted as it starts, so a move during its fade does not reopen it.
     func hideNotes() {
+        pendingNotesShow = false
         notesPinned = false
         cancelNotesOpen()
         cancelNotesClose()
@@ -124,11 +130,18 @@ extension SidebarUpdateCardView {
     private func wireNotes(_ highlights: any SidebarSurfaceIsland) {
         notesHost.onPointerExit = { [weak self] in self?.pointerLeftNotes() }
         notesHost.onPointerEnter = { [weak self] in self?.cancelNotesClose() }
-        highlights.onHeightChange = { [weak self, weak highlights] in
-            guard let self, let highlights, highlights.contentHeight > 0 else { return }
-            self.notesHost.fit(height: self.notesHeight(for: highlights.contentHeight), width: highlights.contentWidth)
-            self.hoverCards()?.refitOwned(Self.notesID)
+        highlights.onHeightChange = { [weak self] in self?.highlightsResized() }
+    }
+
+    func highlightsResized() {
+        guard let highlights, highlights.contentHeight > 0 else { return }
+        if notesAreShown {
+            notesHost.fit(height: notesHeight(for: highlights.contentHeight), width: highlights.contentWidth)
+            hoverCards()?.refitOwned(Self.notesID)
+            return
         }
+        parking.frame.size.height = max(1, highlights.contentHeight)
+        if pendingNotesShow, isHovered, !notesDismissedWhileHovered { showNotes() }
     }
 
     /// Whether `point` (screen, default the pointer now) is over the popup,
@@ -187,6 +200,7 @@ extension SidebarUpdateCardView {
         if notesPinned { return }
         notesCloseWaited += Self.notesCloseDelay
         if isHovered && !isHiddenOrHasHiddenAncestor { return }
+        if hoverCards()?.mouseButtonDown() == true { notesCloseWaited = .zero; return armNotesClose() }
         if let notes = notesFrame, notes.contains(screenPointer()) { return }
         let onTheWay = pointerIsInNotesCorridor() || pointerIsOverCard() || pointerIsOverNotes()
         if onTheWay, notesCloseWaited < Self.notesCorridorLimit { return armNotesClose() }

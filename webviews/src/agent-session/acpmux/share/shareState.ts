@@ -6,7 +6,7 @@
 // and the link Copy link puts on the clipboard.
 import { postNative } from "../native";
 
-export type ShareRole = "view" | "talk";
+export type ShareRole = "view" | "talk" | "drive";
 export type GeneralAccess = "restricted" | "anyone";
 
 export interface ShareGuest {
@@ -15,6 +15,15 @@ export interface ShareGuest {
   account: string | null;
   role: ShareRole | null;
   joined: boolean;
+}
+
+/** A signed-in account that opened the link without access and asked in (the daemon's pending
+ * `requests` of a share, agent_session_shares.rs `AccessRequest`; a declined one is never listed). */
+export interface ShareAccessRequest {
+  account: string;
+  name: string;
+  avatarUrl: string | null;
+  requestedAt: number;
 }
 
 export interface ShareInvitee {
@@ -30,14 +39,15 @@ export interface ChatShare {
   state: string;
   url: string | null;
   inviteUrl: string | null;
-  /** The role every link guest gets: `view` for a dialog's Anyone with the link; null for a link
-   * made elsewhere (Share with Guest…, whose guests may send held messages). */
-  role: ShareRole | null;
+  /** The role every link guest gets: `view` or `talk`; Drive is never a link role. */
+  role: Exclude<ShareRole, "drive"> | null;
   createdAt: number;
   expiresAt: number;
   usesLeft: number;
   guests: ShareGuest[];
   invitees: ShareInvitee[];
+  /** Pending access requests; missing from a host older than requests. */
+  requests?: ShareAccessRequest[];
 }
 
 /** A person with access, one row of the dialog. */
@@ -46,6 +56,9 @@ export interface SharePerson {
   role: ShareRole;
   /** A device of theirs has the chat open now. */
   joined: boolean;
+  /** They have opened the chat at least once (a guest record with their account, gone or not):
+   * false is an invite still pending, which the row says. Missing (an older host): not shown. */
+  opened?: boolean;
 }
 
 export interface ShareView {
@@ -57,6 +70,8 @@ export interface ShareView {
   inviteUrl: string | null;
   /** Link guests in the chat now (not invitees). */
   guestsNow: number;
+  /** Accounts asking for access, oldest first, one row per account (above People with access). */
+  requests: ShareAccessRequest[];
 }
 
 const live = (share: ChatShare) => share.state === "active" || share.state === "provisioning";
@@ -64,30 +79,81 @@ const live = (share: ChatShare) => share.state === "active" || share.state === "
 /** The dialog's rows from the chat's shares: invitees across live shares (oldest first, one row per
  * account), viewer links, and the invite link of the newest live share that has invitees. */
 export function shareView(shares: readonly ChatShare[]): ShareView {
-  const open = shares.filter(live);
+  const open: ChatShare[] = [];
   const people = new Map<string, SharePerson>();
-  for (const share of open) {
-    for (const invitee of share.invitees) {
+  const links: ChatShare[] = [];
+  let inviteShare: ChatShare | undefined;
+  let guestsNow = 0;
+
+  for (let i = 0; i < shares.length; i += 1) {
+    const share = shares[i]!;
+    if (!live(share)) continue;
+    open.push(share);
+    const guests = share.guests;
+    const isLink = share.role === "view";
+    if (isLink) links.push(share);
+
+    let guestJoinedByAccount: Map<string, boolean> | undefined;
+    if (share.invitees.length > 0 && guests.length > 0) {
+      guestJoinedByAccount = new Map<string, boolean>();
+      for (let g = 0; g < guests.length; g += 1) {
+        const guest = guests[g]!;
+        if (isLink && guest.joined) guestsNow += 1;
+        const account = guest.account;
+        if (account === null) continue;
+        if (guest.joined) guestJoinedByAccount.set(account, true);
+        else if (!guestJoinedByAccount.has(account)) guestJoinedByAccount.set(account, false);
+      }
+    } else if (isLink) {
+      for (let g = 0; g < guests.length; g += 1) {
+        if (guests[g]!.joined) guestsNow += 1;
+      }
+    }
+
+    let hasInvited = false;
+    for (let j = 0; j < share.invitees.length; j += 1) {
+      const invitee = share.invitees[j]!;
       if (invitee.state !== "invited") continue;
-      const joined = share.guests.some((guest) => guest.joined && guest.account === invitee.account);
+      hasInvited = true;
+      const joinedFlag = guestJoinedByAccount?.get(invitee.account);
+      const opened = joinedFlag !== undefined;
+      const joined = joinedFlag === true;
       const known = people.get(invitee.account);
-      if (known) known.joined ||= joined;
-      else people.set(invitee.account, { account: invitee.account, role: invitee.role, joined });
+      if (known) {
+        known.joined ||= joined;
+        known.opened ||= opened;
+      } else {
+        people.set(invitee.account, { account: invitee.account, role: invitee.role, joined, opened });
+      }
+    }
+
+    if (hasInvited && (!inviteShare || share.createdAt > inviteShare.createdAt)) {
+      inviteShare = share;
     }
   }
-  // Every live view-role share is a bearer link, whatever invite records it also holds: Restricted
-  // must end each one, or a link would keep working while the dialog says Restricted.
-  const links = open.filter((share) => share.role === "view");
-  const inviteShare = [...open]
-    .filter((share) => share.invitees.some((invitee) => invitee.state === "invited"))
-    .sort((a, b) => b.createdAt - a.createdAt)[0];
-  const guestsNow = links.reduce((count, share) => count + share.guests.filter((guest) => guest.joined).length, 0);
+
+  // One row per account (it may have asked on two live shares of the chat; the host approves or
+  // declines every one), and none for an account that has access by now.
+  const requests = new Map<string, ShareAccessRequest>();
+  for (let i = 0; i < open.length; i += 1) {
+    const shareRequests = open[i]!.requests;
+    if (!shareRequests?.length) continue;
+    for (let j = 0; j < shareRequests.length; j += 1) {
+      const request = shareRequests[j]!;
+      if (people.has(request.account) || requests.has(request.account)) continue;
+      requests.set(request.account, request);
+    }
+  }
+  const sortedRequests = requests.size > 0 ? [...requests.values()] : [];
+  if (sortedRequests.length > 1) sortedRequests.sort((a, b) => a.requestedAt - b.requestedAt);
+
   return {
     people: [...people.values()],
     general: links.length > 0 ? "anyone" : "restricted",
     links,
     inviteUrl: inviteShare?.inviteUrl ?? null,
     guestsNow,
+    requests: sortedRequests,
   };
 }
 
@@ -96,9 +162,22 @@ export type ShareCall = (op: string, params?: Record<string, unknown>) => Promis
 
 export const nativeShareCall: ShareCall = (op, params = {}) => postNative("share.op", { op, ...params });
 
+/** Cap on in-memory viewer links retained per session in LRU order. */
+export const MAX_MADE_LINKS = 128;
+
 /** A link's secret is answered only by its create (the daemon keeps its hash), so the page keeps
  * the viewer link it made for each chat while it lives; after a reload Copy link makes a new one. */
 const madeLinks = new Map<string, { shareId: string; url: string }>();
+
+function rememberMadeLink(sessionId: string, entry: { shareId: string; url: string }): void {
+  madeLinks.delete(sessionId);
+  madeLinks.set(sessionId, entry);
+  while (madeLinks.size > MAX_MADE_LINKS) {
+    const oldest = madeLinks.keys().next().value;
+    if (oldest === undefined) break;
+    madeLinks.delete(oldest);
+  }
+}
 
 /** Forgets the kept links (tests). */
 export function forgetShareLinks(): void {
@@ -111,7 +190,7 @@ const RESTRICT_ROUNDS = 5;
 
 export function shareClient(sessionId: string, host: ShareCall = nativeShareCall) {
   // Every op names the chat it is for: the host refuses one whose tab shows another chat by now, so
-  // a step (a role change's two calls included) never lands on a chat the person did not share.
+  // a step never lands on a chat the person did not share.
   const call: ShareCall = (op, params = {}) => host(op, { ...params, session: sessionId });
   return {
     async state(): Promise<ShareView> {
@@ -120,15 +199,17 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
     },
     invite: (account: string, role: ShareRole) => call("invite", { account, role }),
     remove: (account: string) => call("uninvite", { account }),
-    /** A role change is a remove, then an invite (the daemon refuses another role on an invited account). */
-    async setRole(account: string, role: ShareRole) {
-      await call("uninvite", { account });
-      await call("invite", { account, role });
-    },
+    /** A role change is the invite again with the new role: the daemon changes it in place, so a
+     * failed change leaves the person their access as it was. */
+    setRole: (account: string, role: ShareRole) => call("invite", { account, role }),
     /** The viewer link Copy link hands out: the one this page made while it is live, else a new one. */
     async viewerLink(view: ShareView): Promise<string> {
       const kept = madeLinks.get(sessionId);
-      if (kept && view.links.some((share) => share.shareId === kept.shareId)) return kept.url;
+      if (kept && view.links.some((share) => share.shareId === kept.shareId)) {
+        madeLinks.delete(sessionId);
+        madeLinks.set(sessionId, kept);
+        return kept.url;
+      }
       const made = (await call("link", { role: "view" })) as { shareId?: string; url?: string | null } | undefined;
       if (!made?.shareId || !made.url) {
         // A share with no room has no link to hand out: end it, so each try does not leave one
@@ -136,7 +217,7 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
         if (made?.shareId) await call("revoke", { shareId: made.shareId }).catch(() => undefined);
         throw new Error("share.no_room");
       }
-      madeLinks.set(sessionId, { shareId: made.shareId, url: made.url });
+      rememberMadeLink(sessionId, { shareId: made.shareId, url: made.url });
       return made.url;
     },
     /** Restricted: every viewer link ends, and its guests leave at once (the daemon's revoke). The
@@ -153,11 +234,32 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
       }
       throw new Error("share.restrict_raced");
     },
+    /** Approve: the account is invited as `role` on every share of this chat it asked on (the host's
+     * `agent-session-share-request-approve`). */
+    approve: (account: string, role: ShareRole) => call("approve", { account, role }),
+    /** Decline: silent; the account is not told and cannot ask again (`agent-session-share-request-decline`). */
+    decline: (account: string) => call("decline", { account }),
     manage: () => call("manage"),
   };
 }
 
-export type ShareClient = ReturnType<typeof shareClient>;
+/** An account as the daemon compares it (agent_session_shares.rs `normal_account`): trimmed, lowercased. */
+export function normalAccount(text: string): string {
+  return text.trim().toLowerCase();
+}
+
+/** What Invite does with `account`: someone already with access keeps one row, so the same role
+ * again only says so (`already`) and another role changes theirs (`role`; the daemon refuses a
+ * second invite with another role, `share.invited`); anyone else is invited. */
+export function inviteStep(
+  view: ShareView,
+  account: string,
+  role: ShareRole,
+): { kind: "invite" } | { kind: "already" | "role"; account: string } {
+  const known = view.people.find((person) => person.account === normalAccount(account));
+  if (!known) return { kind: "invite" };
+  return { kind: known.role === role ? "already" : "role", account: known.account };
+}
 
 /** Whether `text` reads as an account the daemon takes: an email address or a cmux `@handle`. */
 export function isAccount(text: string): boolean {

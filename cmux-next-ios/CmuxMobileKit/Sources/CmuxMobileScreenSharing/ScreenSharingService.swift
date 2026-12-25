@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 public import CmuxDeviceHub
 import enum CmuxMobileModel.UserFacingError
 public import Foundation
@@ -49,9 +50,9 @@ public final class ScreenSharingService {
             if listed { return .listed }
             if let listError { return .failed(listError) }
             switch connection {
-            case .replaced: return .failed(String(localized: "Another connection of this iPhone took over."))
-            case .removed: return .failed(String(localized: "This iPhone was removed from your devices."))
-            case .signedOut: return .failed(String(localized: "This iPhone is signed out of your devices."))
+            case .replaced: return .failed(String(localized: "Another connection of this \(CmuxMobileDevice.name) took over."))
+            case .removed: return .failed(String(localized: "This \(CmuxMobileDevice.name) was removed from your devices."))
+            case .signedOut: return .failed(String(localized: "This \(CmuxMobileDevice.name) is signed out of your devices."))
             case .disconnected, .connecting, .connected, .reconnecting: return .finding
             }
         }
@@ -101,14 +102,18 @@ public final class ScreenSharingService {
         public var tokens: any DeviceHubAccountTokenProvider
         /// The signed-in account: the Macs list it last read draws before the next read (nil: none).
         public var accountID: String?
+        /// The build's cloud data space (``DeviceHubBuildSpace``): a tagged Debug build lists and reaches only its
+        /// own tag's Macs on the hub, never NIGHTLY's or another tag's of the same account.
+        public var buildSpace: DeviceHubBuildSpace
 
         public init(baseURL: URL, bundleIdentifier: String, deviceName: String, tokens: any DeviceHubAccountTokenProvider,
-                    accountID: String? = nil) {
+                    accountID: String? = nil, buildSpace: DeviceHubBuildSpace = .nightly) {
             self.baseURL = baseURL
             self.bundleIdentifier = bundleIdentifier
             self.deviceName = deviceName
             self.tokens = tokens
             self.accountID = accountID
+            self.buildSpace = buildSpace
         }
     }
 
@@ -116,13 +121,15 @@ public final class ScreenSharingService {
     public static let developmentHubURL = URL(string: "https://cmux-device-hub-dev.debussy.workers.dev")!
     public static let productionHubURL = URL(string: "https://cmux-device-hub.debussy.workers.dev")!
 
-    /// The hub a build uses: DEBUG builds the dev hub (or `CMUX_MOBILE_DEVICE_HUB_URL`), others production.
-    public static func hubURL(isDebug: Bool, environment: [String: String]) -> URL {
+    /// The hub a build uses: DEBUG builds `CMUX_MOBILE_DEVICE_HUB_URL`, else the tag stack's own hub when the
+    /// build's Cloud backend is a tag's stack (`stackHub`, CloudBackendOverride.deviceHub), else the dev hub;
+    /// others production.
+    public static func hubURL(isDebug: Bool, environment: [String: String], stackHub: URL? = nil) -> URL {
         guard isDebug else { return productionHubURL }
         if let text = environment["CMUX_MOBILE_DEVICE_HUB_URL"], let url = URL(string: text), url.scheme?.hasPrefix("http") == true {
             return url
         }
-        return developmentHubURL
+        return stackHub ?? developmentHubURL
     }
 
     public init(configuration: Configuration, preferences: ScreenSharingPreferences = ScreenSharingPreferences()) {
@@ -202,7 +209,8 @@ public final class ScreenSharingService {
             let hub: DeviceHub
             do {
                 hub = try await DeviceHub.forApp(baseURL: configuration.baseURL, bundleIdentifier: configuration.bundleIdentifier,
-                                                 deviceName: configuration.deviceName, platform: .ios, tokens: configuration.tokens)
+                                                 deviceName: configuration.deviceName, platform: .ios, tokens: configuration.tokens,
+                                                 buildSpace: configuration.buildSpace)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.loadStatus = .failed(UserFacingError.message(error, fallback: "Screen sharing couldn't start. Try again."))

@@ -65,8 +65,11 @@ pub struct ChiefSettings {
     pub trust_agents: bool,
     /// The acpmux sessions whose messages the owner trusts
     /// (`relay.trustedAgents`): exact names or one `*` glob each. Default
-    /// [`DEFAULT_TRUSTED_AGENTS`]; the `contact` session is trusted too.
+    /// none ([`DEFAULT_TRUSTED_AGENTS`]); the `contact` session is trusted too.
     pub trusted_agents: Vec<String>,
+    /// The MCP servers whose tools a trusted agent's turn may call through
+    /// `mcp` (`relay.mcpServers`, action `call` only). Default none.
+    pub relay_mcp_servers: Vec<String>,
 }
 
 /// `replies.thread`: when a Chief reply in its DM is threaded under the user
@@ -118,12 +121,16 @@ impl Default for ChiefSettings {
             cloud_delete_after_paused_days: 7,
             trust_agents: true,
             trusted_agents: default_trusted_agents(),
+            relay_mcp_servers: Vec::new(),
         }
     }
 }
 
-/// The owner's coordinator sessions, by the fleet's naming (`<name>-coord`).
-pub const DEFAULT_TRUSTED_AGENTS: [&str; 1] = ["*-coord"];
+/// No agent session is trusted until the owner names it (or sets `contact`):
+/// a session's name is not a credential, so no naming scheme is trusted by
+/// default (Leo 2026-11-26: "identify all the weird opinoinated fleet things
+/// we shipped into the app and remove them"; it was the fleet's `*-coord`).
+pub const DEFAULT_TRUSTED_AGENTS: [&str; 0] = [];
 
 fn default_trusted_agents() -> Vec<String> {
     DEFAULT_TRUSTED_AGENTS
@@ -137,6 +144,9 @@ pub const TRUST_AGENTS: &str = "relay.trustAgents";
 
 /// The key of `ChiefSettings::trusted_agents`.
 pub const TRUSTED_AGENTS: &str = "relay.trustedAgents";
+
+/// The key of `ChiefSettings::relay_mcp_servers`.
+pub const RELAY_MCP_SERVERS: &str = "relay.mcpServers";
 
 /// The key of `ChiefSettings::cache_ttl`.
 pub const CACHE_TTL: &str = "cache.ttl";
@@ -208,20 +218,35 @@ impl ChiefSettings {
                         .collect()
                 })
                 .unwrap_or_else(default_trusted_agents),
+            relay_mcp_servers: value["relay"]["mcpServers"]
+                .as_array()
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
     /// Whether a message the acpmux session `name` sent through the owner's
     /// CLI may drive `tell` and `spawn` to the Chief's own subagents: the
-    /// setting is on and the name (or, for a peer's `host/name`, its last
-    /// part) matches `relay.trustedAgents` or is the `contact` session.
+    /// setting is on and the full name matches `relay.trustedAgents` or is the `contact` session.
     pub fn trusts_agent(&self, name: &str) -> bool {
         if !self.trust_agents {
             return false;
         }
         let name = name.trim();
         let short = name.rsplit('/').next().unwrap_or(name);
-        if short.is_empty() {
+        // These names are placeholders for unsigned or internal deliveries,
+        // including old CLI inbox rows. They identify no contact.
+        // Chief handles are display labels made by folding case and
+        // punctuation. Several distinct sessions can have the same handle.
+        if matches!(short, "" | "acpmux" | "unverified") || short.starts_with("chief:") {
             return false;
         }
         let contact = self
@@ -229,12 +254,15 @@ impl ChiefSettings {
             .as_deref()
             .and_then(|c| c.split_once('/'))
             .map(|(_, session)| session);
-        if contact == Some(short) {
-            return true;
+        // Local children are named parent/short. A matching last
+        // component is not proof that a peer or contact sent this.
+        if name.contains('/') {
+            return self
+                .trusted_agents
+                .iter()
+                .any(|p| p.contains('/') && glob_matches(p, name));
         }
-        self.trusted_agents
-            .iter()
-            .any(|p| glob_matches(p, name) || glob_matches(p, short))
+        contact == Some(name) || self.trusted_agents.iter().any(|p| glob_matches(p, name))
     }
 
     pub fn to_json(&self) -> Value {
@@ -260,6 +288,7 @@ impl ChiefSettings {
         value["relay"] = json!({
             "trustAgents": self.trust_agents,
             "trustedAgents": self.trusted_agents,
+            "mcpServers": self.relay_mcp_servers,
         });
         value
     }
@@ -375,6 +404,30 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
     }
 }
 
+/// A `relay.mcpServers` value: MCP server names (letters, digits, `_`, `-`,
+/// `.`), separated by commas or spaces; duplicates dropped.
+pub fn parse_mcp_servers(value: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in value
+        .split([',', ' '])
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        {
+            return Err(format!(
+                "{RELAY_MCP_SERVERS}: {name:?} is not an MCP server name"
+            ));
+        }
+        if !out.iter().any(|n| n == name) {
+            out.push(name.to_owned());
+        }
+    }
+    Ok(out)
+}
+
 /// A `relay.trustedAgents` value: session names or `*` globs, separated by
 /// commas or spaces; empty clears the list (only the `contact` stays trusted).
 pub fn parse_trusted_agents(value: &str) -> Result<Vec<String>, String> {
@@ -400,13 +453,40 @@ mod trusted_agent_tests {
     use super::*;
 
     #[test]
-    fn coordinator_sessions_are_trusted_by_default_and_others_are_not() {
+    fn no_session_is_trusted_by_default() {
         let s = ChiefSettings::default();
-        assert!(s.trusts_agent("claude-sr2-coord"));
-        assert!(s.trusts_agent("big-red/claude-sr2-coord"));
+        assert!(!s.trusts_agent("claude-sr2-coord"));
+        assert!(!s.trusts_agent("peer/claude-sr2-coord"));
         assert!(!s.trusts_agent("lane-a"));
         assert!(!s.trusts_agent("coord-lane"));
         assert!(!s.trusts_agent(""));
+    }
+
+    #[test]
+    fn neither_relay_nor_fallback_can_be_a_trusted_contact() {
+        for who in ["acpmux", "unverified", "chief:lead", "local/chief:lead"] {
+            let s = ChiefSettings {
+                contact: Some(format!("mac/{who}")),
+                trusted_agents: vec![who.to_owned()],
+                ..ChiefSettings::default()
+            };
+            assert!(!s.trusts_agent(who));
+        }
+    }
+
+    #[test]
+    fn a_child_does_not_inherit_the_matching_contact_or_lane() {
+        let s = ChiefSettings {
+            contact: Some("mac/lead".into()),
+            trusted_agents: vec!["ops".into(), "project/privileged".into()],
+            ..ChiefSettings::default()
+        };
+        assert!(s.trusts_agent("lead"));
+        // A local parent named mac can also create mac/lead.
+        assert!(!s.trusts_agent("mac/lead"));
+        assert!(!s.trusts_agent("parent/lead"));
+        assert!(!s.trusts_agent("parent/ops"));
+        assert!(s.trusts_agent("project/privileged"));
     }
 
     #[test]
@@ -428,12 +508,18 @@ mod trusted_agent_tests {
         assert_eq!(list, vec!["ops-coord".to_owned(), "lead-*".to_owned()]);
         assert!(parse_trusted_agents("*").is_err());
         assert!(parse_trusted_agents("a*b*").is_err());
+        assert_eq!(
+            parse_mcp_servers("tracker docs tracker").unwrap(),
+            vec!["tracker".to_owned(), "docs".to_owned()]
+        );
+        assert!(parse_mcp_servers("tracker;rm").is_err());
         assert_eq!(parse_trusted_agents("").unwrap(), Vec::<String>::new());
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         let s = ChiefSettings {
             trust_agents: false,
             trusted_agents: list.clone(),
+            relay_mcp_servers: parse_mcp_servers("tracker, docs").unwrap(),
             ..ChiefSettings::default()
         };
         s.save(&file).unwrap();

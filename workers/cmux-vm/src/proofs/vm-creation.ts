@@ -2,9 +2,9 @@
 import { defineProof, type Named, type Proof } from "@gdp-ts/core";
 import { Effect, Option } from "effect";
 import type { VmCreationState } from "../api/creations.ts";
-import { scopedCreationKey } from "../auth/idempotency-key.ts";
+import { scopedCreationKey, type CreationKey } from "../auth/idempotency-key.ts";
 import { OwnershipStore } from "../db/stores.ts";
-import { actorRef, carriesRequiredLabels, type Principal } from "../domain/principal.ts";
+import { actorRef, carriesRequiredLabels, reachesCloudResource, type Principal } from "../domain/principal.ts";
 import type { RetainedVmCreation } from "../domain/vm-creation.ts";
 import { unavailable, vmNotFound } from "../errors.ts";
 import { parseSnapshotId, parseVmId, type VmId } from "../lib/ids.ts";
@@ -27,9 +27,10 @@ const stateOf = (status: VmCreationState): VmCreationState => status;
 
 const allowed = (principal: Principal, id: string, labels: Readonly<Record<string, string>>, createdBy: string) =>
   (principal.resourceAllowlist === null || principal.resourceAllowlist.has(id)) && carriesRequiredLabels(principal, labels)
+  && reachesCloudResource(principal, { labels, createdBy })
   && (principal.actor.kind !== "service" || actorRef(principal.actor) === createdBy);
 
-const lookup = <C>(caller: Named<C, Principal>, rawKey: string) => Effect.gen(function* () {
+const lookup = <C>(caller: Named<C, Principal>, rawKey: CreationKey) => Effect.gen(function* () {
   const key = yield* scopedCreationKey(caller.value, rawKey);
   const record = yield* (yield* TenantLimits).inspect(caller.value.tenantId, key).pipe(Effect.mapError(unavailable));
   const progress = record?.progress;
@@ -52,7 +53,8 @@ const lookup = <C>(caller: Named<C, Principal>, rawKey: string) => Effect.gen(fu
   // An uncommitted row (its growth failed) is still the journal's pending creation, never a committed one.
   if (receipt !== null && (receipt.committed || receipt.deleted) && (record === null || (journalId !== null && journalId === receipt.receipt.id))) {
     if (!allowed(caller.value, receipt.receipt.id, receipt.labels, receipt.createdBy)
-      || !carriesRequiredLabels(caller.value, receipt.receipt.labels)) return yield* Effect.fail(vmNotFound());
+      || !carriesRequiredLabels(caller.value, receipt.receipt.labels)
+      || !reachesCloudResource(caller.value, { labels: receipt.receipt.labels, createdBy: receipt.createdBy })) return yield* Effect.fail(vmNotFound());
     return { status: stateOf({ state: receipt.deleted ? "deleted" : "committed", id: receipt.receipt.id, receipt: receipt.receipt }), pending: null };
   }
   if (record === null) return yield* Effect.fail(vmNotFound());
@@ -66,11 +68,13 @@ const lookup = <C>(caller: Named<C, Principal>, rawKey: string) => Effect.gen(fu
   if (progress?.phase === "snapshotted" && record.generated !== undefined) {
     const generated = record.generated;
     if (caller.value.resourceAllowlist !== null || !carriesRequiredLabels(caller.value, generated.labels)
+      || !reachesCloudResource(caller.value, generated)
       || (caller.value.actor.kind === "service" && actorRef(caller.value.actor) !== generated.createdBy)) return yield* Effect.fail(vmNotFound());
     const snapshotId = parseSnapshotId(progress.snapshotId);
     if (Option.isNone(snapshotId)) return yield* Effect.fail(unavailable());
     const snapshot = yield* (yield* OwnershipStore).find(caller.value.tenantId, "snapshot", snapshotId.value).pipe(Effect.mapError(unavailable));
-    if (Option.isNone(snapshot) || !carriesRequiredLabels(caller.value, snapshot.value.labels)) return yield* Effect.fail(vmNotFound());
+    if (Option.isNone(snapshot) || !carriesRequiredLabels(caller.value, snapshot.value.labels)
+      || !reachesCloudResource(caller.value, snapshot.value)) return yield* Effect.fail(vmNotFound());
     return { status: stateOf({ state: "unresolved", id: null }), pending: null };
   }
   // Legacy journals do not prove labels, image or network intent. Never reinterpret them as a new request.
@@ -78,10 +82,10 @@ const lookup = <C>(caller: Named<C, Principal>, rawKey: string) => Effect.gen(fu
   return { status: stateOf({ state: "unresolved", id: null }), pending: null };
 });
 
-export const readVmCreation = <C>(caller: Named<C, Principal>, rawKey: string) => lookup(caller, rawKey).pipe(Effect.map((result) => result.status));
+export const readVmCreation = <C>(caller: Named<C, Principal>, rawKey: CreationKey) => lookup(caller, rawKey).pipe(Effect.map((result) => result.status));
 
 /** Re-read the intent before minting authority bound to this exact caller and public VM. */
-export const pendingVmCreation = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>, rawKey: string) => Effect.gen(function* () {
+export const pendingVmCreation = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>, rawKey: CreationKey) => Effect.gen(function* () {
   const result = yield* lookup(caller, rawKey);
   if (result.status.state !== "pending" || result.pending === null || result.status.id !== vm.value) return null;
   const proof: PendingVmCreation<C, V> = Object.freeze({ ...Pending.prove(caller, vm) });
@@ -95,7 +99,7 @@ export const cancellingVmCreationEvidenceOf = <C, V>(proof: CancellingVmCreation
   if (value === undefined) throw new Error("CancellingVmCreation proof was not minted by src/proofs");
   return value;
 };
-export const cancellingVmCreation = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>, rawKey: string) => Effect.gen(function* () {
+export const cancellingVmCreation = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>, rawKey: CreationKey) => Effect.gen(function* () {
   const result = yield* lookup(caller, rawKey);
   if (result.status.state !== "cancelling" || result.pending === null || result.status.id !== vm.value) return null;
   const proof: CancellingVmCreation<C, V> = Object.freeze({ ...Cancelling.prove(caller, vm) });

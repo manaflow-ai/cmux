@@ -95,6 +95,41 @@ impl VtBoundaryTracker {
         }
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) only appends to the
+    /// pending bytes: inside an OSC, DCS passthrough or ignore, or SOS/PM/APC
+    /// string with no code point in progress. No such byte ends or restarts
+    /// the string there, so [`Self::absorb_printable_run`] equals stepping it.
+    #[inline]
+    pub(super) fn absorbs_printable_run(&self) -> bool {
+        self.utf8_remaining == 0
+            && matches!(
+                self.state,
+                VtBoundaryState::OscString
+                    | VtBoundaryState::SosPmApcString
+                    | VtBoundaryState::DcsPassthrough
+                    | VtBoundaryState::DcsIgnore
+            )
+    }
+
+    /// Steps a run of printable ASCII where [`Self::absorbs_printable_run`]
+    /// holds: [`Self::record_pending`] of each byte, in one copy.
+    #[inline]
+    pub(super) fn absorb_printable_run(&mut self, run: &[u8]) {
+        if run.is_empty() {
+            return;
+        }
+        self.utf8_next = (0x80, 0xbf);
+        if self.pending_overflowed {
+            return;
+        }
+        if run.len() <= VT_PENDING_SEQUENCE_REPLAY_MAX_BYTES.saturating_sub(self.pending.len()) {
+            self.pending.extend_from_slice(run);
+        } else {
+            self.pending = Vec::new();
+            self.pending_overflowed = true;
+        }
+    }
+
     pub(super) fn is_safe(&self) -> bool {
         self.state == VtBoundaryState::Ground && self.utf8_remaining == 0
     }
@@ -284,6 +319,27 @@ impl C1Normalizer {
         output.map(Cow::Owned).unwrap_or(Cow::Borrowed(data))
     }
 
+    /// Steps `byte` as [`Self::normalize`] would when that leaves it
+    /// unchanged, and returns true; returns false, and steps nothing, for a
+    /// byte the normalizer would replace (a standalone 8-bit C1 form).
+    #[inline(always)]
+    pub(super) fn step_if_unchanged(&mut self, byte: u8) -> bool {
+        if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
+            self.utf8_remaining -= 1;
+            return true;
+        }
+        if matches!(byte, 0x90 | 0x98 | 0x9c..=0x9f) {
+            return false;
+        }
+        self.utf8_remaining = match byte {
+            0xc2..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf4 => 3,
+            _ => 0,
+        };
+        true
+    }
+
     /// Original byte-at-a-time normalizer, kept as the exactness reference.
     pub(super) fn normalize_reference<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
         let mut output: Option<Vec<u8>> = None;
@@ -347,14 +403,9 @@ pub(super) struct EmptyKittyProbeFilter;
 
 impl EmptyKittyProbeFilter {
     pub(super) fn write<'a>(&mut self, data: Cow<'a, [u8]>) -> Cow<'a, [u8]> {
-        // Every match starts with ESC, so testing only at ESC positions finds
-        // a match exactly when `windows(..).any(..)` does.
-        let bytes = data.as_ref();
-        let mut at = byte_scan::find_esc(bytes, 0);
-        while at < bytes.len() && !bytes[at..].starts_with(Self::EMPTY_PROBE) {
-            at = byte_scan::find_esc(bytes, at + 1);
-        }
-        if at == bytes.len() {
+        // One substring search finds a match exactly when `windows(..).any(..)`
+        // does, without restarting a scan at every ESC of SGR-colored text.
+        if memchr::memmem::find(data.as_ref(), Self::EMPTY_PROBE).is_none() {
             return data;
         }
         self.write_matched(data)

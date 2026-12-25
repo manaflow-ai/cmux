@@ -322,30 +322,31 @@ fn a_create_in_another_workspace_after_a_restart_leaves_the_journal_equal_to_the
         let workspace = state.workspaces.iter().find(|w| w.name == "workspace-9").unwrap();
         workspace.public_id.to_string()
     });
-    // As an older daemon stored and journaled it: the person's name, never renamed.
+    // As an older daemon stored and journaled it: the person's name, never renamed. A name asked
+    // for today starts at revision 1 (#56422); that daemon stored it at 0.
     {
         let registry = mux.workspace_registry.lock().unwrap();
         let changed = registry
             .connection
             .get()
             .execute(
-                "UPDATE workspaces SET name_source = 'user'
-                 WHERE name = 'workspace-9' AND name_revision = 0",
+                "UPDATE workspaces SET name_source = 'user', name_revision = 0
+                 WHERE name = 'workspace-9'",
                 [],
             )
             .unwrap();
-        assert_eq!(changed, 1, "the row of workspace-9 is not at name revision 0");
+        assert_eq!(changed, 1, "there is no row of workspace-9");
     }
     {
         let mut state = mux.state.lock().unwrap();
         let workspace = state.workspaces.iter_mut().find(|w| w.name == "workspace-9").unwrap();
         workspace.name_source = NameSource::User;
+        workspace.name_revision = 0;
     }
     restate(&mux, "older-daemon-values");
     assert_eq!(journal_workspaces(&mux)[&named]["extra"]["name_source"], "user");
     assert_journal_states_the_rows(&mux);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = holding_the_parts(|| open_persistent_test_mux(session, &root));
     reopened.stop_journal_maintenance();
@@ -382,8 +383,7 @@ fn a_create_in_another_workspace_after_a_restart_leaves_the_journal_equal_to_the
     // writes other rows than the full one would.
     reopened.create_terminal_in_workspace(other, None, None, None, Some((80, 24))).unwrap();
     assert_journal_states_the_rows(&reopened);
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -397,8 +397,7 @@ fn the_parts_after_a_start_state_each_workspace_one_time() {
     for name in ["one", "two", "three"] {
         mux.new_workspace(Some(name.into()), Some((80, 24))).unwrap();
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = holding_the_parts(|| open_persistent_test_mux(session, &root));
     reopened.stop_journal_maintenance();
@@ -442,8 +441,7 @@ fn the_parts_after_a_start_state_each_workspace_one_time() {
         );
     }
     assert_journal_states_the_rows(&reopened);
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -464,8 +462,7 @@ fn a_start_with_no_workspace_commits_no_part() {
     let root = new_root("start-empty");
     let file = open_persistent_test_mux("start-empty", &root);
     assert_eq!(full_projections(&file), 0);
-    file.shutdown();
-    drop(file);
+    stop_test_daemon(file);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -482,8 +479,7 @@ fn a_part_that_fails_keeps_its_workspace_out_and_the_next_create_is_right() {
     let mux = open_persistent_test_mux(session, &root);
     mux.new_workspace(Some("one".into()), Some((80, 24))).unwrap();
     mux.new_workspace(Some("two".into()), Some((80, 24))).unwrap();
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     registry
@@ -529,7 +525,6 @@ fn a_part_that_fails_keeps_its_workspace_out_and_the_next_create_is_right() {
         "the create after the failed start was not scoped"
     );
     assert_journal_states_the_rows(&reopened);
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }

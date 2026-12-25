@@ -27,7 +27,17 @@ import { getInitialFileTreeRowCount } from "./FilesSidebar";
 import { withoutImportOnlyHunks } from "./importHunks";
 import { markDiffAdopted, markDiffOpen } from "./openTiming";
 
+export const MAX_REGISTERED_CUSTOM_THEME_NAMES = 128;
 const registeredCustomThemeNames = new Set<string>();
+
+export function registeredCustomThemeNamesCountForTest(): number {
+  return registeredCustomThemeNames.size;
+}
+
+export function resetRegisteredCustomThemeNamesForTest(): void {
+  registeredCustomThemeNames.clear();
+}
+
 /** Errors of a repository on another machine (a Cloud workspace's): `message` is the host's reason. */
 export const MACHINE_ERROR_PREFIX = "cmux.diff.machine_";
 
@@ -38,10 +48,18 @@ export const MACHINE_ERROR_PREFIX = "cmux.diff.machine_";
  */
 export function registerDiffViewerThemes(appearance: ResolvedDiffViewerAppearance): void {
   for (const theme of [appearance.themes.light, appearance.themes.dark]) {
-    if (theme.name && !registeredCustomThemeNames.has(theme.name)) {
-      registerCustomTheme(theme.name, () => Promise.resolve(shikiThemeFromGhostty(theme, appearance)));
+    if (!theme.name) continue;
+    if (registeredCustomThemeNames.has(theme.name)) {
+      registeredCustomThemeNames.delete(theme.name);
       registeredCustomThemeNames.add(theme.name);
+      continue;
     }
+    if (registeredCustomThemeNames.size >= MAX_REGISTERED_CUSTOM_THEME_NAMES) {
+      const oldest = registeredCustomThemeNames.keys().next().value;
+      if (oldest !== undefined) registeredCustomThemeNames.delete(oldest);
+    }
+    registerCustomTheme(theme.name, () => Promise.resolve(shikiThemeFromGhostty(theme, appearance)));
+    registeredCustomThemeNames.add(theme.name);
   }
 }
 /// Re-detects every file's language when the host installs new user languages or overrides.
@@ -231,6 +249,8 @@ export function useRenderDiff(
           return declaredSet;
         };
         const streamedItems: DiffItem[] = [];
+        // id -> first index into streamedItems (as findIndex), so a reconcile's rename is O(1), not a scan per rename.
+        const streamedIndex = new Map<string, number>();
         // A reconcile's renames, applied to the reader's file and the draft when its items commit.
         const renames: { oldId: string; newId: string }[] = [];
         let heldTree: Parameters<StreamPatchOptions["onTreeSource"]>[0] | null = null;
@@ -245,7 +265,10 @@ export function useRenderDiff(
           onBatch: (items) => {
             if (cancelled) return;
             if (items.length > 0) markDiffOpen("firstBatch");
-            streamedItems.push(...items);
+            for (const item of items) {
+              if (!streamedIndex.has(item.id)) streamedIndex.set(item.id, streamedItems.length);
+              streamedItems.push(item);
+            }
             if (!reconciling) dispatch({ type: "append-items", items });
           },
           onComplete: (metrics) => {
@@ -291,8 +314,12 @@ export function useRenderDiff(
               return;
             }
             renames.push({ oldId: rename.oldId, newId: rename.newId });
-            const index = streamedItems.findIndex((item) => item.id === rename.oldId);
-            if (index >= 0) streamedItems[index] = { ...streamedItems[index], id: rename.newId };
+            const index = streamedIndex.get(rename.oldId);
+            if (index != null && streamedItems[index]?.id === rename.oldId) {
+              streamedItems[index] = { ...streamedItems[index], id: rename.newId };
+              streamedIndex.delete(rename.oldId);
+              if (!streamedIndex.has(rename.newId)) streamedIndex.set(rename.newId, index);
+            }
           },
           onTreeSource: (source) => {
             if (cancelled) return;

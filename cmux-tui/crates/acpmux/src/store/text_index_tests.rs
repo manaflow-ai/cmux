@@ -67,7 +67,7 @@ fn entries(store: &dyn Store) -> Vec<Entry> {
 }
 
 fn entry(seq: u64, role: Role, text: &str) -> Entry {
-    Entry { seq, at: seq, role, text: text.into() }
+    Entry { seq, at: seq, role, steer: false, text: text.into() }
 }
 
 /// The first search writes the copy; the second reads it, not the segment: a segment whose bytes
@@ -142,7 +142,7 @@ fn a_copy_of_a_replaced_segment_is_made_again() {
     store.append("c", &prompt(1, "old words")).unwrap();
     store.flush().unwrap();
     assert_eq!(entries(&store), vec![entry(1, Role::User, "old words")]);
-    let (_, path) = store.segments("c").unwrap().pop().unwrap();
+    let (_, path) = store.segments("c").unwrap().last().unwrap().clone();
     let mut line = serde_json::to_vec(&prompt(1, "new words, longer than the old")).unwrap();
     line.push(b'\n');
     let next = path.with_extension("tmp");
@@ -356,5 +356,26 @@ fn rollover_rebuilds_old_or_damaged_copies() {
         assert_eq!(entries(&store), want);
         assert_eq!(entries(&store), want);
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn text_index_survives_shifted_st_dev_across_reboot() {
+    let root = root();
+    let store = LocalStore::new(root.clone(), 64 * 1024).unwrap();
+    std::fs::create_dir_all(store.dir("c")).unwrap();
+    let before = Stamp { id: (16_777_230, 900_001, 1_793_665_237_000_000_001), len: 256 };
+    let after = Stamp { id: (16_777_232, 900_001, 1_793_665_237_000_000_001), len: 256 };
+    let wrong_ino = Stamp { id: (16_777_232, 900_002, 1_793_665_237_000_000_001), len: 256 };
+    let mut projector = Projector::default();
+    projector.entries.push(entry(1, Role::User, "hello"));
+    store.write_text_index("c", 1, &before, 256, &projector, 42).unwrap();
+
+    let hit = store
+        .read_text_index("c", 1, &after, 42)
+        .expect("shifted st_dev must hit existing text index");
+    assert_eq!(hit.0, projector.entries);
+    assert_eq!(hit.1, 256);
+    assert!(store.read_text_index("c", 1, &wrong_ino, 42).is_none());
     let _ = std::fs::remove_dir_all(&root);
 }

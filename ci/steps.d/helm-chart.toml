@@ -1,0 +1,43 @@
+# The self-host Helm chart (deploy/helm/cmux-agent-host): helm lint --strict with each
+# ci/*-values.yaml, then the render tests (helm template only; no cluster).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/helm-chart.yml so
+# landing gates and base Linux runs execute it through the step table.
+[step.helm-chart]
+job = "linux"
+# reads_diff = false: pure-tree pinned-Helm lint and render tests over deploy/helm/**; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "Helm chart lint and render tests"
+about = "helm lint --strict on every deploy/helm/*/ci/*-values.yaml and deploy/helm/cmux-agent-host/tests/render_test.py"
+inputs = [
+  "ci/steps.d/helm-chart.toml",
+  "deploy/helm/**",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+HELM_VERSION="v3.16.3"
+HELM_SHA256="f5355c79190951eed23c5432a3b920e071f4c00a64f75e077de0dd4cb7b294ea"
+helm_root="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}}/helm/${HELM_VERSION}"
+helm_bin="$helm_root/linux-amd64/helm"
+if [ ! -x "$helm_bin" ]; then
+  mkdir -p "$helm_root"
+  tgz="$(mktemp "$helm_root/helm.XXXXXX.tgz")"
+  trap "rm -f \"$tgz\"" EXIT
+  curl -fsSL --retry 3 --max-time 120 -o "$tgz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+  echo "${HELM_SHA256}  $tgz" | sha256sum -c -
+  tar -xzf "$tgz" -C "$helm_root" linux-amd64/helm
+  rm -f "$tgz"
+fi
+export PATH="$helm_root/linux-amd64:$PATH"
+helm version
+for chart in deploy/helm/*/; do
+  for values in "$chart"ci/*-values.yaml; do
+    helm lint --strict "$chart" -f "$values"
+  done
+done
+python3 deploy/helm/cmux-agent-host/tests/render_test.py
+'''

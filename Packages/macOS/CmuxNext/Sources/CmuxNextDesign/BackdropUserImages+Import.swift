@@ -1,3 +1,4 @@
+import CmuxEgress
 public import Foundation
 import AVFoundation
 import ImageIO
@@ -36,7 +37,7 @@ nonisolated extension BackdropUserImages {
     }
 
     /// Whether `url` holds a picture that decodes or a movie with a picture macOS can play.
-    public nonisolated static func isUsable(_ url: URL) async -> Bool {
+    @concurrent public nonisolated static func isUsable(_ url: URL) async -> Bool {
         if AppleWallpapers.isVideo(url.path) {
             let asset = AVURLAsset(url: url)
             guard (try? await asset.load(.isPlayable)) == true else { return false }
@@ -52,7 +53,7 @@ nonisolated extension BackdropUserImages {
     /// (``adoptChecked(_:)``) and removes its folder. The download stops as soon as it passes the
     /// cap for what the server says it is (``maximumImageBytes`` for a picture, else
     /// ``maximumVideoBytes``), so a huge file never lands on disk whole.
-    public nonisolated static func download(_ link: URL, configuration: URLSessionConfiguration = .ephemeral) async throws -> URL {
+    @concurrent public nonisolated static func download(_ link: URL, configuration: URLSessionConfiguration = .ephemeral) async throws -> URL {
         guard isHTTPS(link) else { throw ImportError.notHTTPS }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-background-\(UUID().uuidString)", isDirectory: true)
         do {
@@ -157,7 +158,8 @@ private nonisolated final class LinkDownload: NSObject, URLSessionDataDelegate, 
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 600
         configuration.urlCache = nil
-        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        CmuxEgress.allowNamed(link)   // the link the person pasted
+        let session = CmuxEgress.session(site: "CmuxNextDesign.BackdropUserImages+Import", configuration: configuration, delegate: self, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

@@ -36,9 +36,11 @@ own examples. The pre-push gate and cmux-next.yml's "Buttons change only their f
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,9 +95,17 @@ class Finding:
         return f"{self.path}:{self.line}: {self.what}"
 
 
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+_CSS_NON_NL_RE = re.compile(r"[^\n]")
+_CSS_BRACE_RE = re.compile(r"[{}]")
+_CSS_DECL_RE = re.compile(r"([-\w]+)\s*:\s*([^;}]*)")
+
+
 def _strip_css_comments(text: str) -> str:
     # Keep newlines so line numbers stay right.
-    return re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    if "/*" not in text:
+        return text
+    return _CSS_COMMENT_RE.sub(lambda m: _CSS_NON_NL_RE.sub(" ", m.group(0)), text)
 
 
 def _split_top_level(text: str, sep: str) -> list[str]:
@@ -114,28 +124,34 @@ def _split_top_level(text: str, sep: str) -> list[str]:
     return out
 
 
+_CSS_NEEDLES = (":active", "data-press-active", "data-pressed", "aria-pressed")
+_CSS_NEEDLES_B = tuple(s.encode("ascii") for s in _CSS_NEEDLES)
+_SWIFT_NEEDLES = ("Pressed", "pressed", "isHighlighted", ".buttonStyle(", "ButtonStyle()")
+_SWIFT_NEEDLES_B = tuple(s.encode("ascii") for s in _SWIFT_NEEDLES)
+
+
 def check_css(path: str, raw: str) -> list[Finding]:
+    if not any(tok in raw for tok in _CSS_NEEDLES):
+        return []
     text = _strip_css_comments(raw)
     raw_lines = raw.splitlines()
     findings: list[Finding] = []
     # A stack of (selector, start index of the block body).
     stack: list[tuple[str, int]] = []
     seg_start = 0
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if ch == "{":
+    for m in _CSS_BRACE_RE.finditer(text):
+        i = m.start()
+        if m.group() == "{":
             head = text[seg_start:i]
             # The selector is what follows the last declaration end in this segment.
-            selector = re.split(r";", head)[-1].strip()
+            selector = head.rsplit(";", 1)[-1].strip()
             stack.append((selector, i + 1))
             seg_start = i + 1
-        elif ch == "}":
+        else:
             if stack:
                 selector, body_start = stack.pop()
                 _check_css_rule(path, text, raw_lines, selector, body_start, i, findings)
             seg_start = i + 1
-        i += 1
     return findings
 
 
@@ -163,6 +179,8 @@ def _strip_not(selector: str) -> str:
 def _check_css_rule(path, text, raw_lines, selector, body_start, body_end, findings):
     if selector.startswith("@"):
         return
+    if ":not(" not in selector and not any(tok in selector for tok in _CSS_NEEDLES):
+        return
     selectors = [_strip_not(s) for s in _split_top_level(selector, ",")]
     pressed = any(PRESSED_SELECTOR.search(s) for s in selectors)
     # An on toggle counts only when the rule styles the toggle itself: not a `::before` mark, not a child.
@@ -186,7 +204,7 @@ def _check_css_rule(path, text, raw_lines, selector, body_start, body_end, findi
             depth -= 1
     flat_body = "".join(flat)
     offset = body_start
-    for decl in re.finditer(r"([-\w]+)\s*:\s*([^;}]*)", flat_body):
+    for decl in _CSS_DECL_RE.finditer(flat_body):
         prop = decl.group(1).strip().lower()
         value = decl.group(2).strip().lower()
         value = value.replace("!important", "").strip()
@@ -213,6 +231,8 @@ TAILWIND_OK = re.compile(r"^!?(bg-|cursor-)")
 
 
 def check_tailwind(path: str, raw: str) -> list[Finding]:
+    if "active:" not in raw:
+        return []
     findings = []
     lines = raw.splitlines()
     for n, line in enumerate(lines, 1):
@@ -253,6 +273,8 @@ def _swift_line_problem(line: str, context: str = "") -> str | None:
 
 
 def check_swift(path: str, raw: str) -> list[Finding]:
+    if not any(tok in raw for tok in _SWIFT_NEEDLES):
+        return []
     findings = []
     lines = raw.splitlines()
     n = 0
@@ -281,6 +303,144 @@ def check_swift(path: str, raw: str) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------- Swift: the wash's shape
+
+# A press-fill style that draws the default rounded-square wash (8 pt on iOS, the button corner on the Mac).
+SWIFT_SQUARE_WASH_STYLE = re.compile(
+    r"\.buttonStyle\(\s*(?:\.cmuxPressFill(?:Tinted)?\s*\)|(?:CmuxMobilePressFillStyle|CmuxPressFillButtonStyle)\((?![^)]*\bshape:)[^)]*\)\s*\))"
+)
+# What makes a label's outer edge round or glass: a glass effect, or a background, clip or hit shape that is a
+# circle or capsule. A `Circle().fill(...)` dot inside a row is not the label's edge and does not count.
+SWIFT_ROUND_EDGE = re.compile(
+    r"\.glassEffect\(|\.(?:background|clipShape|contentShape|overlay)\([^\n]*?(?:\.circle|Circle\(\)|\.capsule|Capsule\(\))"
+)
+SWIFT_BUTTON_START = re.compile(r"^\s*(?:return\s+)?Button\b\s*[({]")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def check_swift_wash_shape(path: str, raw: str) -> list[Finding]:
+    """A press-fill wash drawn as a rounded square behind a circle, capsule or glass label (Leo 2026-11-21: "when
+    i click tje jump to bottom in ios it has a gray square outline"). The fix names the label's shape:
+    `.cmuxPressFillCircle`, `.cmuxPressFillCapsule`, or `.cmuxPressGlass` for interactive Liquid Glass."""
+    if ".buttonStyle(" not in raw or ("cmuxPressFill" not in raw and "PressFill" not in raw):
+        return []
+    findings = []
+    lines = raw.splitlines()
+    for n, line in enumerate(lines):
+        code = line.split("//", 1)[0]
+        if not SWIFT_SQUARE_WASH_STYLE.search(code):
+            continue
+        style_indent = _indent(line)
+        # The Button this modifier styles: the nearest `Button` above at or left of the modifier's indent.
+        start = None
+        for k in range(n - 1, max(-1, n - 80), -1):
+            if SWIFT_BUTTON_START.match(lines[k]) and _indent(lines[k]) <= style_indent:
+                start = k
+                break
+            if lines[k].strip() and _indent(lines[k]) < style_indent - 4:
+                break
+        if start is None:
+            continue
+        base = _indent(lines[start])
+        # The label's outer view sits one level in; its modifiers one level further (or at that level after a
+        # closing brace). The Button's own modifiers sit at the Button's indent, before and after the style.
+        edge_lines = []
+        for k in range(start + 1, n):
+            text = lines[k].split("//", 1)[0]
+            stripped = text.strip()
+            if not stripped.startswith("."):
+                continue
+            ind = _indent(lines[k])
+            if ind in (base, base + 4) or (ind == base + 8 and _outer_view_is_leaf(lines, start, k, base)):
+                edge_lines.append(k)
+        k = n + 1
+        while k < len(lines) and lines[k].strip().startswith(".") and _indent(lines[k]) == style_indent:
+            edge_lines.append(k)
+            k += 1
+        hit = next((k for k in edge_lines if SWIFT_ROUND_EDGE.search(lines[k].split("//", 1)[0])), None)
+        if hit is None or _allowed(lines, n + 1):
+            continue
+        findings.append(Finding(
+            path, n + 1,
+            f"the press wash is a rounded square, but the label's edge is `{lines[hit].strip()[:60]}` (line {hit + 1}); "
+            "use `.cmuxPressFillCircle`, `.cmuxPressFillCapsule` or `.cmuxPressGlass`",
+        ))
+    return findings
+
+
+# A wash style on iOS: anything but the no-wash looks (`.cmuxPressLine`, `.cmuxPressGlass`, a `shape: .line` or
+# `.glass` style). `.cmuxPressFillInLabel` washes only a fill the label draws, so a bare line under it draws none.
+SWIFT_WASHING_STYLE = re.compile(
+    r"\.buttonStyle\(\s*(?:\.cmuxPressFill(?:Tinted|Circle|Capsule)?\s*\)"
+    r"|CmuxMobilePressFillStyle\((?![^)]*\bshape:\s*\.(?:line|glass|label)\b)[^)]*\)\s*\))"
+)
+SWIFT_DISCLOSURE_ACTION = re.compile(r"\btoggleDisclosure\(")
+# A label that turns its chevron with the open state (`.rotationEffect(.degrees(open ? 90 : 0))`, or a header helper
+# handed `chevron: open`; `chevron: nil` never turns) in the agent chat opens in place too, whatever its action calls
+# (AgentIncomingCard's messages).
+SWIFT_TURNING_CHEVRON = re.compile(r"\.rotationEffect\(\s*\.degrees\([^)]*\?\s*90\s*:\s*0\s*\)|\bchevron:\s*(?!nil\b)[\w!]")
+
+
+def check_swift_disclosure_wash(path: str, raw: str) -> list[Finding]:
+    """A transcript disclosure (its Button calls `toggleDisclosure`) is a line of bare text on the page; a press wash
+    behind it draws a gray box out of nothing (Leo 2026-11-23, on tapping a thought on iOS: it had that square
+    placeholder backing, "THAT AINT RIGHT"; Aziz 2026-12-04, on every disclosure row in the chat: "the effect is
+    redundant"). A label that turns its chevron as it opens is one too. Its pressed look is `.cmuxPressLine`: no
+    wash, as its drawn rows; the opening is the feedback."""
+    if not path.startswith("cmux-next-ios/") and "/" in path:
+        return []
+    if ".buttonStyle(" not in raw or ("cmuxPressFill" not in raw and "CmuxMobilePressFillStyle" not in raw):
+        return []
+    findings = []
+    # The turning-chevron rule is the agent chat's (a transcript line); elsewhere a folding header may also be an
+    # action (the Workspaces list's offline Mac reads Connect or Retry) and keeps its wash.
+    in_chat = "/" not in path or "/CmuxMobileAgentChat/" in path
+    lines = raw.splitlines()
+    for n, line in enumerate(lines):
+        if not SWIFT_WASHING_STYLE.search(line.split("//", 1)[0]):
+            continue
+        style_indent = _indent(line)
+        start = None
+        for k in range(n - 1, max(-1, n - 80), -1):
+            if SWIFT_BUTTON_START.match(lines[k]) and _indent(lines[k]) <= style_indent:
+                start = k
+                break
+            if lines[k].strip() and _indent(lines[k]) < style_indent - 4:
+                break
+        if start is None:
+            continue
+        # The action: from the Button's line to its `} label:` (or the whole block for `Button(action:)`).
+        action = []
+        for k in range(start, n):
+            action.append(lines[k].split("//", 1)[0])
+            if "label:" in lines[k] and k > start:
+                break
+        whole = [lines[k].split("//", 1)[0] for k in range(start, n)]
+        opens_in_place = any(SWIFT_DISCLOSURE_ACTION.search(a) for a in action) or (
+            in_chat and any(SWIFT_TURNING_CHEVRON.search(w) for w in whole)
+        )
+        if not opens_in_place or _allowed(lines, n + 1):
+            continue
+        findings.append(Finding(
+            path, n + 1,
+            "a transcript disclosure line draws a press wash (a gray box behind bare text); use `.cmuxPressLine`",
+        ))
+    return findings
+
+
+def _outer_view_is_leaf(lines: list[str], start: int, k: int, base: int) -> bool:
+    """Line `k` (a modifier at base + 8) modifies the label's outer view only when that view, the last line at
+    base + 4 above it, opens no block (an `Image(...)`, not an `HStack {` whose children sit at base + 8)."""
+    for j in range(k - 1, start, -1):
+        if lines[j].strip() and _indent(lines[j]) == base + 4 and not lines[j].strip().startswith("."):
+            body = lines[j].split("//", 1)[0]
+            return body.count("{") <= body.count("}")
+    return False
+
+
 # ---------------------------------------------------------------- driver
 
 
@@ -300,26 +460,80 @@ def scanned(path: str) -> bool:
 
 def check_file(path: str, raw: str) -> list[Finding]:
     if path.endswith(".swift"):
-        return check_swift(path, raw)
+        return check_swift(path, raw) + check_swift_wash_shape(path, raw) + check_swift_disclosure_wash(path, raw)
     if path.endswith(".css"):
         return check_css(path, raw)
     return check_tailwind(path, raw)
 
 
+_WALK_SKIP_DIRS = frozenset({
+    "node_modules", ".build", "dist", "DerivedData",
+    "Tests", "tests", "test", "gallery", "prototypes", "prototype", "generated",
+})
+_PRESSED_ROOT = ""
+
+
 def source_files(root: Path) -> list[str]:
     """The scanned files under `root`, repo-relative: a checkout, or the gate's tree of a push's files."""
     out = []
+    root_str = str(root)
+    root_prefix = root_str.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
     for prefix in SCANNED_PREFIXES:
-        base = root / prefix
-        if not base.is_dir():
+        base = os.path.join(root_str, prefix)
+        if not os.path.isdir(base):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in ("node_modules", ".build", "dist", "DerivedData")]
-            for name in filenames:
-                rel = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
-                if scanned(rel):
-                    out.append(rel)
+        init_prefix = prefix.rstrip("/") + "/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in _WALK_SKIP_DIRS:
+                                    stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith((".swift", ".css", ".tsx", ".ts", ".jsx")):
+                            continue
+                        if name.endswith(SKIPPED_SUFFIXES):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if scanned(rel):
+                            out.append(rel)
+            except OSError:
+                pass
     return sorted(out)
+
+
+def _scan_pressed_chunk(paths: list[str]) -> list[Finding]:
+    root_str = _PRESSED_ROOT
+    findings: list[Finding] = []
+    for path in paths:
+        try:
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_bytes = handle.read()
+        except OSError:
+            continue
+        if path.endswith(".swift"):
+            if not any(tok in raw_bytes for tok in _SWIFT_NEEDLES_B):
+                continue
+        elif path.endswith(".css"):
+            if not any(tok in raw_bytes for tok in _CSS_NEEDLES_B):
+                continue
+        else:
+            if b"active:" not in raw_bytes:
+                continue
+        try:
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        findings.extend(check_file(path, raw))
+    return findings
 
 
 def self_test() -> int:
@@ -340,6 +554,40 @@ def self_test() -> int:
         "n.css": ".seg [data-pressed] { font-weight: var(--weight-emphasis) }",
         "o.css": '.chip[aria-pressed="true"] { font-weight: 600 }',
         "p.swift": ".buttonStyle(.plain)",
+        "q.swift": (
+            "Button {\n} label: {\n    Image(systemName: \"arrow.down\")\n        .frame(width: 36, height: 36)\n"
+            "        .glassEffect(.regular.interactive(), in: .circle)\n        .frame(width: 44, height: 44)\n}\n"
+            ".buttonStyle(.cmuxPressFill)"
+        ),
+        "r.swift": (
+            "Button(action: action) {\n    Image(systemName: x)\n        .frame(width: size, height: size)\n}\n"
+            ".buttonStyle(.cmuxPressFill)\n.glassEffect(.regular.interactive(), in: .circle)"
+        ),
+        "s.swift": (
+            "Button {\n} label: {\n    HStack {\n        Text(x)\n    }\n    .padding(8)\n    .background(.fill, in: Capsule())\n}\n"
+            ".buttonStyle(CmuxMobilePressFillStyle(tinted: true))"
+        ),
+        "t.swift": (
+            "Button(action: a) {\n    ZStack {\n        Circle().fill(x)\n    }\n    .frame(width: 40, height: 40)\n"
+            "    .contentShape(.circle)\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "u.swift": (
+            "Button {\n    toggleDisclosure(holdFold, key: k, in: d) { open.toggle() }\n} label: {\n"
+            "    HStack {\n        Text(\"Thought\")\n    }\n    .frame(minHeight: 44)\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "v.swift": (
+            "Button {\n    toggleDisclosure(hold) { x() }\n} label: {\n    Text(\"Worked\")\n}\n"
+            ".buttonStyle(CmuxMobilePressFillStyle(tinted: true))"
+        ),
+        "w.swift": (
+            "Button {\n    withAnimation { open.toggle() }\n} label: {\n    HStack {\n        Text(sender)\n"
+            "        Image(systemName: \"chevron.right\")\n            .rotationEffect(.degrees(isOpen ? 90 : 0))\n"
+            "    }\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "x.swift": (
+            "Button {\n    open = allOpen ? [] : all\n} label: {\n    headerLine(chevron: allOpen).contentShape(.rect)\n}\n"
+            ".buttonStyle(.cmuxPressFill)"
+        ),
     }
     good = {
         "a.css": ".b:active:not(:disabled) { background: var(--p); cursor: default }",
@@ -361,6 +609,33 @@ def self_test() -> int:
         "p.css": ".b:is(:hover, :active) { box-shadow: inset 0 0 0 1px red; color: x }",
         "q.css": '.b[aria-pressed="true"] { background: x; color: y }',
         "r.swift": ".buttonStyle(.cmuxPressFill)",
+        "s.swift": (
+            "Button {\n} label: {\n    Image(systemName: \"arrow.down\")\n"
+            "        .glassEffect(.regular.interactive(), in: .circle)\n}\n.buttonStyle(.cmuxPressGlass)"
+        ),
+        "t.swift": (
+            "Button {\n} label: {\n    HStack {\n        Circle().fill(.red).frame(width: 6)\n"
+            "        Text(x)\n            .background(.fill, in: Capsule())\n    }\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "u.swift": (
+            "Button {\n} label: {\n    Text(x).background(.fill, in: Capsule())\n}\n"
+            ".buttonStyle(CmuxMobilePressFillStyle(shape: .capsule))"
+        ),
+        "v.swift": (
+            "Button {\n    toggleDisclosure(holdFold, key: k, in: d) { open.toggle() }\n} label: {\n"
+            "    Text(\"Thought\")\n}\n.buttonStyle(.cmuxPressLine)"
+        ),
+        "w.swift": (
+            "Button {\n    open(file)\n} label: {\n    Text(\"Edited\")\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "x.swift": (
+            "Button {\n    selected = target\n} label: {\n    HStack {\n        Text(name)\n"
+            "        Image(systemName: \"chevron.right\").foregroundStyle(.tertiary)\n    }\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "y.swift": (
+            "Button {\n    withAnimation { open.toggle() }\n} label: {\n    Image(systemName: \"chevron.right\")\n"
+            "        .rotationEffect(.degrees(open ? 90 : 0))\n}\n.buttonStyle(.cmuxPressLine)"
+        ),
     }
     failures = []
     for name, src in bad.items():
@@ -377,18 +652,35 @@ def self_test() -> int:
 
 
 def main(argv: list[str]) -> int:
+    global _PRESSED_ROOT
     if "--self-test" in argv:
         return self_test()
     args = [a for a in argv if not a.startswith("--")]
     root = Path(args[0]).resolve() if args else REPO_ROOT
     paths = source_files(root)
     findings: list[Finding] = []
-    for path in paths:
-        try:
-            raw = (root / path).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        findings.extend(check_file(path, raw))
+    workers = min(os.cpu_count() or 1, 8)
+    _PRESSED_ROOT = str(root)
+    try:
+        if (
+            len(paths) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_pressed_chunk", None) is _scan_pressed_chunk
+        ):
+            chunk_size = max(64, (len(paths) + workers * 4 - 1) // (workers * 4))
+            chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    for part in pool.map(_scan_pressed_chunk, chunks):
+                        findings.extend(part)
+            except (OSError, ValueError):
+                findings = _scan_pressed_chunk(paths)
+        else:
+            findings = _scan_pressed_chunk(paths)
+    finally:
+        _PRESSED_ROOT = ""
     github = "--github" in argv or os.environ.get("GITHUB_ACTIONS") == "true"
     for f in findings:
         print(f"::error file={f.path},line={f.line}::{f.what}" if github else f.render())

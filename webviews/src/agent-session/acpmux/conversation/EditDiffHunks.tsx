@@ -1,12 +1,14 @@
 // An opened edit's lines on @pierre/diffs: the body of an EditDiff card. EditDiff.tsx loads it after
 // the page's first frame, so the page's first script parses without Pierre (bd cx-z9kz0).
 import { useEffect, useMemo, useState } from "react";
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { getFiletypeFromFileName, getSingularPatch, setLanguageOverride } from "@pierre/diffs";
 import { FileDiff, WorkerPoolContext } from "@pierre/diffs/react";
 import type { TurnFile } from "../diff";
 import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, diffUnsafeCSS, registerAgentDiffTheme } from "../diffTheme";
 import { isHighlighted } from "../shikiLanguages";
 import { useT } from "../i18n";
+import { codeCacheKey } from "./codeCacheKey";
 import { paneHighlightPool } from "./highlightPool";
 import { PIERRE_BLOCK_CSS } from "./sideways";
 
@@ -21,10 +23,11 @@ const cardUnsafeCSS = `${diffUnsafeCSS}
   --diffs-dark-bg: transparent;
   --diffs-light-bg: transparent;
   --diffs-font-size: var(--cv-codeblock-size, var(--cmux-diff-font-size, var(--text-detail)));
-  --diffs-line-height: var(--cv-codeblock-line-height, var(--cmux-diff-line-height, 18px));
+  --diffs-line-height: var(--cv-edit-diff-row);
   --diffs-font-family: var(--cv-mono);
   background: transparent;
 }
+[data-separator="line-info"] { height: var(--cv-edit-diff-separator); }
 ${PIERRE_BLOCK_CSS}`;
 
 /// Pierre's options for an edit placed in its file (numbered) and for a bare fragment; `wrap` wraps
@@ -54,11 +57,7 @@ export function EditDiffHunks({ file, patches, wrap }: { file: TurnFile; patches
   registerAgentDiffTheme();
   // The pane's theme can switch while the card is open; syntax colors follow it.
   const [themeType, setThemeType] = useState(paneThemeType);
-  useEffect(() => {
-    const theme = new MutationObserver(() => setThemeType(paneThemeType()));
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => theme.disconnect();
-  }, []);
+  useEffect(() => observeRootAttributes(document, ["data-theme"], () => setThemeType(paneThemeType())), []);
   const options = useMemo(
     () => ({ numbered: diffOptions(true, themeType, wrap), fragment: diffOptions(false, themeType, wrap) }),
     [themeType, wrap],
@@ -72,10 +71,12 @@ export function EditDiffHunks({ file, patches, wrap }: { file: TurnFile; patches
   const diffs = useMemo(
     () =>
       patchText.split("\0").map((patch) => {
-        const parsed = getSingularPatch(patch);
+        // Keyed by its patch text and language, so a card built again (scrolled back into view) draws its
+        // highlight from the pool's cache, not plain lines until the worker answers (codeCacheKey.ts).
+        const parsed = { ...getSingularPatch(patch), cacheKey: `diff:${codeCacheKey(patch, language)}` };
         return highlighted ? parsed : setLanguageOverride(parsed, "text");
       }),
-    [patchText, highlighted],
+    [patchText, highlighted, language],
   );
   return file.edits.map((edit, index) =>
     edit.hunks.length ? (

@@ -27,11 +27,11 @@ cmux tab list --json
 
 The terminal record lists the tabs that show it, and a tab record names its pane. Use those ids for every mutating command.
 
-`caller` names your own workspace, screen, pane, tab or terminal (`cmux pane caller split --right`, `cmux workspace caller rename …`), and fails rather than guess when there is no caller. Inside cmux, `current` means the caller's object too; it is the focused object (what the user is looking at) only without a caller, such as a shell outside cmux, or with `--socket`/`--session`. Prefer `caller` in agent scripts.
+`caller` names your own workspace, screen, pane, tab or terminal (`cmux pane caller split --right`, `cmux workspace caller rename …`), and fails rather than guess when there is no caller. Prefer it in agent scripts. `current` follows a known caller in its own session, including an explicit `--socket` or `--session` resolving to that same socket; otherwise it can select the daemon's active object. `focused` selects the person's focused place when the app resolves it. See the [core selector guidance](../cmux/SKILL.md#selectors) for the distinctions and exceptions.
 
 In the cmux MCP server (`cmux_exec`), `current` is the caller's own workspace, screen, pane or tab: the server asks the app where the chat is on every call, so the person can look at another workspace while the script runs. `focused` is the one the person looks at. A chat the app cannot place fails with `caller.unresolved` instead of acting on the focused workspace.
 
-An agent's new terminal or link that names no place opens beside its own chat, in its own workspace: `tab_create_terminal` (and `cmux tab create terminal`) with no workspace, screen or pane goes to the column right of the chat, or makes that column; `workspace_open_url` with no workspace opens through the app's beside-the-chat rule, never in Home. Name a pane only to put it somewhere else.
+An agent's new terminal or link that names no place opens beside its own chat, in its own workspace: `tab_create_terminal` (and `cmux tab create terminal`) with no workspace, screen or pane goes to the column right of the chat, or makes that column; `workspace_open_url` with no workspace opens through the app's beside-the-chat rule, never in Home. To show a page or a terminal in another agent's workspace, name only the workspace (`cmux tab create browser --workspace <ws_…> --url URL`, `cmux open --workspace <ws_…> URL`, `workspace_open_url {url, workspace}`, `cmux tab create terminal --workspace <ws_…>`): it opens in the column right of that workspace's chat, and makes that column when the chat is alone. Name a pane only to put it somewhere else, and never a chat's own pane: a tab there hides the chat behind a tab strip.
 
 ## Non-disruptive automation
 
@@ -163,7 +163,7 @@ Status entries are keyed (at most 64 per workspace); `set` replaces the entry wi
 
 ## Contributor reloads
 
-For cmux app/runtime changes in a cmux source checkout, use a tagged reload from the active worktree. Never build or launch untagged `cmux DEV`.
+For cmux app/runtime changes in a cmux source checkout, first try `cmux app try .`: a copy of the NIGHTLY with your web and daemon code swapped in, no build. A change it cannot take (Swift signatures, resources, FFI Rust) uses a tagged reload from the active worktree. Never build or launch untagged `cmux DEV`.
 
 ```bash
 ./scripts/reload.sh --tag <short-tag>
@@ -185,7 +185,7 @@ Lists act on that one session. `--all-sessions` runs a list on every local sessi
 - `pane split` and `workspace create` keep focus; pass `--focus` (MCP `focus: true`) only when the user asked to look at the new pane or workspace.
 - If a command rejects a valid id, report it. Do not work around by focusing.
 - Do not close, focus, move, or send input to another workspace unless the user names that target.
-- Old `workspace:N`, `pane:N` and `surface:N` refs are gone. Selectors are a public id, `caller`, `current`, or an exact name (`name:<value>` forces a name).
+- Old `workspace:N`, `pane:N` and `surface:N` refs are gone. Use a public id, `caller`, `current`, `focused`, or an exact name (`name:<value>` forces a name), subject to the selector rules above.
 
 ## References
 
