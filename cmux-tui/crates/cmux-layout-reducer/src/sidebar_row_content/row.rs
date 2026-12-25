@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::badges::State;
-use super::title::{SEPARATOR, folded, trimmed};
+use super::title::{SEPARATOR, eq_ignore_case, same, trimmed};
 
 /// A row's facts, as `SidebarWorkspace` holds them.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -96,10 +96,10 @@ pub fn description_line(description: Option<&str>) -> Option<String> {
 /// Drops the synthetic "local · <title>" label (`nonRedundantDetail`).
 pub fn non_redundant_detail(detail: Option<&str>, title: &str) -> Option<String> {
     let detail = non_empty(detail)?;
-    let parts: Vec<&str> = detail.split(SEPARATOR).map(trimmed).collect();
-    if let [first, second] = parts.as_slice()
-        && first.to_lowercase() == "local"
-        && second.to_lowercase() == trimmed(title).to_lowercase()
+    let mut parts = detail.split(SEPARATOR).map(trimmed);
+    if let (Some(first), Some(second), None) = (parts.next(), parts.next(), parts.next())
+        && first.eq_ignore_ascii_case("local")
+        && eq_ignore_case(second, trimmed(title))
     {
         return None;
     }
@@ -109,7 +109,7 @@ pub fn non_redundant_detail(detail: Option<&str>, title: &str) -> Option<String>
 /// Two titles name the same thing (`sameTitle`): equal trimmed, ignoring case and diacritics.
 pub fn same_title(a: &str, b: &str) -> bool {
     let a = trimmed(a);
-    !a.is_empty() && folded(a) == folded(trimmed(b))
+    !a.is_empty() && same(a, b)
 }
 
 /// The Priority chip a row may carry (`rowChip`): only what asks for the person.

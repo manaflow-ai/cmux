@@ -51,15 +51,31 @@ fn named(text: &str) -> Option<&str> {
     Some(trimmed(text)).filter(|t| !t.is_empty())
 }
 
+/// Case-insensitive string equality without heap allocation for ASCII inputs.
+pub(crate) fn eq_ignore_case(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a.to_lowercase() == b.to_lowercase()
+    }
+}
+
 /// Swift's case- and diacritic-insensitive comparison: both sides decomposed, their combining
 /// marks dropped, lowercased.
 pub(crate) fn folded(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
 /// `same(a, b)`: `a` equals `b` trimmed, ignoring case and diacritics.
-fn same(a: &str, b: &str) -> bool {
-    folded(a) == folded(trimmed(b))
+pub(crate) fn same(a: &str, b: &str) -> bool {
+    let b = trimmed(b);
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    folded(a) == folded(b)
 }
 
 /// The row's name (`rowTitle`).
