@@ -15,7 +15,7 @@ A cloud machine is a remote computer that cmux sets up for you. Start a chat the
 Copy this into any agent chat in cmux, opened on the folder you want to work on. It signs you in, starts a chat in that folder and moves it to a Cloud machine. New to cmux? The prompt on Getting started installs it first.
 
 ```text
-Get me working in cmux Cloud from this folder: run `cmux cloud diagnostics`; if it says I am signed out, run `cmux login` and tell me to finish it in the browser. Then run `cmux chat --on here --harness claude --prompt 'Say hello in one sentence.' --wait --json` in this folder and show me its reply. Tell me a Cloud machine costs money while it runs and wait for my OK, then run `cmux chat move SESSION_ID --on cloud --json` with the answer's session_id. Tell me the chat's session_id, and that `cmux chat move SESSION_ID --on local` brings it back to this Mac. If a step fails, show me its error and the command to retry; never guess.
+Get me working in cmux Cloud from this folder: run `cmux cloud diagnostics`; if it says I am signed out, run `cmux login` and tell me to finish it in the browser. Then run `cmux chat --on here --harness claude --prompt 'Say hello in one sentence.' --wait --json` in this folder and show me its reply. Tell me a Cloud machine costs money while it runs and wait for my OK, then run `cmux chat move SESSION_ID --on cloud --json` with the answer's session_id. Tell me the chat's session_id, and that `cmux chat move SESSION_ID --on local` brings it back to this Mac. If a step fails, show me its error and what it needs from me; never guess.
 ```
 
 ## Move a chat

@@ -28,7 +28,7 @@ Set me up with cmux Cloud: https://raw.githubusercontent.com/manaflow-ai/cmux/fe
 
 ## If you are an agent
 
-A person asked you to set up cmux and cmux Cloud for them. Do these steps in order, on their Mac, in the folder they started you in. They need a Mac: on Linux, or anywhere with no Mac, tell the person so and stop.
+A person asked you to set up cmux and cmux Cloud for them. Do these steps in order, on their Mac, in the folder they started you in. They need a Mac. On Linux, `curl -fsSL https://cmux.com/tui/install.sh | sh` installs the cmux CLI, but no command there starts a Cloud chat today: tell the person so and stop.
 
 1. Install. If ~/Applications/cmux NEXT DEV.app is missing, run `curl -fsSL -o /tmp/update-dev-daily.sh https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/scripts/cmux-next/update-dev-daily.sh` and then `bash /tmp/update-dev-daily.sh`. Run `open "$HOME/Applications/cmux NEXT DEV.app"`. Run every cmux command below with the CLI inside that app, "$HOME/Applications/cmux NEXT DEV.app/Contents/Resources/bin/cmux", not another cmux on PATH. Repeat `cmux whoami` every few seconds, for up to a minute, until it answers: then the app is up.
 2. Set up this Mac. Run `cmux setup local` and `cmux setup harness`. Each prints what it found. If one names a sign-in only the person can do, tell them which and go on.

@@ -271,39 +271,35 @@ const TASKS: &[Task] = &[
         id: "cloud_chat",
         summary: "Start a chat on cmux Cloud and send it a follow-up",
         setup: None,
-        check: &[
-            "cmux whoami",
-            "cmux cloud diagnostics",
-            "cmux vm ls",
-            "cmux cloud connections --json",
-        ],
+        check: &["cmux whoami", "cmux cloud diagnostics", "cmux cloud connections --json"],
         apply: &[
             "cmux login",
             "cmux cloud connect chatgpt",
             "cmux cloud connect api-key --provider anthropic|openai",
-            "cmux chat --on vm --prompt TEXT --wait --json",
+            "cmux chat --on here --prompt TEXT --wait --json",
+            "cmux chat move SESSION_ID --on cloud",
             "cmux chat send SESSION_ID TEXT --wait",
             "open cmux://settings/cloud/claude",
         ],
         person: Some(
             "signing in to cmux in the browser, picking a Cloud plan, and connecting a model in Settings > Cloud (Claude Code sign-in, ChatGPT or an API key; `cmux://settings/cloud/claude`) when the team shares none",
         ),
-        prompt: "Start me a chat on cmux Cloud and show me it works: run `cmux whoami`; if I am signed out, run `cmux login` and wait while I finish it in the browser. Then run `cmux chat --on vm --harness HARNESS --prompt 'Say hello in one sentence.' --wait --json` (HARNESS is claude or codex) and show me its reply, then `cmux chat send SESSION_ID 'Say it once more, shorter.' --wait` with the answer's session_id. If a start is refused for a model connection, run `cmux cloud connections`: when none of them serves Cloud, open `cmux://settings/cloud/claude` (Settings > Cloud; `/cloud/chatgpt` or `/cloud/api-key` for those), or use `cmux cloud connect chatgpt` (I open its link in a browser on this Mac); not `cmux accounts`, which is CodeRouter. Then start again. If it is refused for a Cloud plan or GitHub, tell me the one card or Settings page that fixes it and run it again once I have. Tell me how long each step took, and that `cmux vm pause NAME` or `cmux vm rm NAME --yes` stops the machine.",
+        prompt: "Start me a chat on cmux Cloud and show me it works: run `cmux whoami`; if I am signed out, run `cmux login` and wait while I finish it in the browser. Then run `cmux chat --on here --harness HARNESS --prompt 'Say hello in one sentence.' --wait --json` (HARNESS is claude or codex) and show me its reply. Tell me a Cloud machine costs money while it runs and wait for my OK, then run `cmux chat move SESSION_ID --on cloud --json` with the answer's session_id, then `cmux chat send SESSION_ID 'Say it once more, shorter.' --wait`. If a step is refused for a model connection, run `cmux cloud connections`: when none of them serves Cloud, open `cmux://settings/cloud/claude` (Settings > Cloud; `/cloud/chatgpt` or `/cloud/api-key` for those), or use `cmux cloud connect chatgpt` (I open its link in a browser on this Mac); not `cmux accounts`, which is CodeRouter. Then run that step again. If it is refused for a Cloud plan or GitHub, tell me the one card or Settings page that fixes it and run it again once I have. Tell me how long each step took, that the machine pauses by itself when it is idle, and that `cmux chat move SESSION_ID --on local` brings the chat back.",
     },
     Task {
         id: "cloud_session",
         summary: "Work in cmux Cloud: start an agent there, move a chat over and bring it back",
         setup: None,
-        check: &["cmux cloud diagnostics", "cmux cloud list-machines"],
+        check: &["cmux cloud diagnostics"],
         apply: &[
-            "cmux cloud start-session --target machine:ID --agent AGENT --from-folder FOLDER",
-            "cmux cloud move",
-            "cmux cloud bring-back",
+            "cmux chat --on here --harness AGENT --prompt TEXT --wait --json",
+            "cmux chat move SESSION_ID --on cloud",
+            "cmux chat move SESSION_ID --on local",
         ],
         person: Some(
             "signing in to cmux in the browser, and saying yes to a machine that costs money",
         ),
-        prompt: "Get me working in cmux Cloud from this folder: run `cmux cloud diagnostics`; if it says I am signed out, run `cmux login` and tell me to finish it in the browser. Run `cmux cloud list-machines`; if I have none, run `cmux setup cloud-machine` and tell me which card to click (it costs money every hour it runs). Then run `cmux cloud start-session --target machine:<id> --agent AGENT --from-folder .` with that machine's id from the list (or the one you just made), and give me the chat it opens. To move a chat I already have, run `cmux cloud move` in it; to bring it back to this Mac, `cmux cloud bring-back`. If a step fails, show me its error and what it needs from me; never guess.",
+        prompt: "Get me working in cmux Cloud from this folder: run `cmux cloud diagnostics`; if it says I am signed out, run `cmux login` and tell me to finish it in the browser. Then run `cmux chat --on here --harness claude --prompt 'Say hello in one sentence.' --wait --json` in this folder and show me its reply. Tell me a Cloud machine costs money while it runs and wait for my OK, then run `cmux chat move SESSION_ID --on cloud --json` with the answer's session_id. Tell me the chat's session_id, and that `cmux chat move SESSION_ID --on local` brings it back to this Mac. If a step fails, show me its error and what it needs from me; never guess.",
     },
     Task {
         id: "tailnet",
@@ -329,7 +325,7 @@ const TASKS: &[Task] = &[
         person: Some(
             "installing the cmux iPhone app, signing in there with the same cmux account, and allowing the phone on this Mac when it asks (or turning on Approve Phone Requests Automatically in Settings > Accounts > iPhone)",
         ),
-        prompt: "Set up the cmux iPhone app with this Mac and get me to a working agent on it: run `cmux settings get mobile.allowIPhoneConnections` and `cmux cloud open-mobile-pairing` (it opens Settings > Accounts > iPhone). iPhone connections are on by default; if they are off, tell me to turn them on there (only I can). Then tell me to install cmux on my iPhone and sign in there with the same cmux account: this Mac shows up on the phone by itself, and I allow the phone on this Mac when it asks. When I say the phone is paired, run `cmux chat --on vm --harness claude --prompt 'Say hello in one sentence.' --wait --json`, show me its reply, and tell me to open that chat on the phone and send it one message. Then read the chat and show me the agent's answer to what I sent.",
+        prompt: "Set up the cmux iPhone app with this Mac and get me to a working agent on it: run `cmux settings get mobile.allowIPhoneConnections` and `cmux cloud open-mobile-pairing` (it opens Settings > Accounts > iPhone). iPhone connections are on by default; if they are off, tell me to turn them on there (only I can). Then tell me to install cmux on my iPhone and sign in there with the same cmux account: this Mac shows up on the phone by itself, and I allow the phone on this Mac when it asks. When I say the phone is paired, run `cmux chat --on here --harness claude --prompt 'Say hello in one sentence.' --wait --json`, show me its reply, and tell me to open that chat on the phone and send it one message. Then read the chat and show me the agent's answer to what I sent.",
     },
     Task {
         id: "pairing_ticket",
