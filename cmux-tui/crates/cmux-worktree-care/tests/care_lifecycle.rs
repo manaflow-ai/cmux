@@ -537,7 +537,19 @@ fn care_an_archive_goes_after_its_keep_time() {
     .unwrap();
     let day = 24 * 60 * 60 * 1000;
     assert!(archive::expire(&store, manifest.created_ms + day, 14 * day).unwrap().is_empty());
+    // A person's archived chats and virtual machines have no keep time: Settings says they were
+    // moved here, not that they go later (settings.worktrees.cleanOldTranscripts.summary).
+    let persons = [
+        store.dir.join("transcripts/claude-transcripts/project/chat.jsonl.gz"),
+        store.dir.join("vms/tart-vms/machine.tar.gz"),
+    ];
+    for file in &persons {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write(file, "the person's own");
+    }
     let dropped = archive::expire(&store, manifest.created_ms + 15 * day, 14 * day).unwrap();
+    assert!(archive::expire(&store, u64::MAX, 0).unwrap().is_empty());
+    assert!(persons.iter().all(|file| file.exists()));
     assert_eq!(dropped, vec![manifest.id.clone()]);
     assert!(store.list().is_empty());
     assert!(!manifest.bundle.as_ref().unwrap().exists());
