@@ -1,3 +1,4 @@
+public import CmuxNextWakeups
 public import Foundation
 
 /// A browser engine. One instance per engine kind per process.

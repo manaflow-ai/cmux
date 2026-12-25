@@ -67,3 +67,75 @@ test("a same-identity boot-file rewrite redials a link from before the pause, no
     server.stop(true);
   }
 }, 30_000);
+
+/** The agent with a wall clock the test can set forward, as a host does after it woke the machine from disk. */
+const settable = () => {
+  const dir = mkdtempSync(join(tmpdir(), "clock-set-"));
+  const hellos: number[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+    websocket: {
+      message: (ws, m) => {
+        if (typeof m !== "string" || JSON.parse(m).op !== "hello") return;
+        hellos.push(performance.now());
+        ws.send(JSON.stringify({ op: "link.seq", seq: null }));
+      },
+    },
+  });
+  mkdirSync(join(dir, "boot"), { recursive: true });
+  const bootFile = join(dir, "boot", "boot.json");
+  const boot = () => {
+    writeFileSync(join(dir, "boot.next"), JSON.stringify({ machineId: "m_cs", token: "tok", controlUrl: `ws://127.0.0.1:${server.port}/v1/machine`, t0: 1 }));
+    renameSync(join(dir, "boot.next"), bootFile);
+  };
+  boot();
+  const ahead = join(dir, "ahead");
+  writeFileSync(ahead, "0");
+  const clock = join(dir, "clock.ts");
+  writeFileSync(clock, `import { readFileSync } from "node:fs"; const now = Date.now.bind(Date); Date.now = () => now() + Number(readFileSync(${JSON.stringify(ahead)}, "utf8") || 0);`);
+  const proc = Bun.spawn(["bun", "--preload", clock, MAIN], {
+    env: { ...process.env, BUN_OPTIONS: "", CLOUD_TS_LOCAL: "1", CLOUD_TS_BOOT_FILE: bootFile, CLOUD_TS_HOME: join(dir, "home"), CLOUD_TS_PAUSING_MARK: join(dir, "pausing"), CLOUD_TS_WARM: "", CLOUD_TS_INSTANCE_PROBE: "" },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const until = async (n: number, ms = 15_000) => {
+    const end = performance.now() + ms;
+    while (hellos.length < n && performance.now() < end) await Bun.sleep(10);
+    return hellos.length;
+  };
+  return { hellos, proc, boot, until, setAhead: (ms: number) => writeFileSync(ahead, String(ms)), stop: () => (proc.kill(9), server.stop(true)) };
+};
+
+test("the clock set forward just after a wake keeps the wake's link, also when the boot file is written then", async () => {
+  const a = settable();
+  try {
+    expect(await a.until(1)).toBe(1);
+    await Bun.sleep(300);
+    a.proc.kill("SIGUSR1"); // a pause is next: the link closes
+    await Bun.sleep(200);
+    a.proc.kill("SIGSTOP");
+    await Bun.sleep(900);
+    a.proc.kill("SIGCONT");
+    expect(await a.until(2)).toBe(2); // the wake's link
+    a.setAhead(12_700);
+    a.boot();
+    await Bun.sleep(1_500);
+    expect(a.hellos.length).toBe(2);
+  } finally {
+    a.stop();
+  }
+}, 30_000);
+
+test("a clock that jumps on a link no pause was announced for is still a wake: the machine dials again", async () => {
+  const a = settable();
+  try {
+    expect(await a.until(1)).toBe(1);
+    await Bun.sleep(600);
+    a.setAhead(12_700);
+    expect(await a.until(2, 5_000)).toBe(2);
+  } finally {
+    a.stop();
+  }
+}, 30_000);
