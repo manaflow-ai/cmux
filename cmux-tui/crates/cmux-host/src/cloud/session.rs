@@ -66,7 +66,7 @@ struct AcpActivity {
     last_person_prompt_at: Option<u64>,
     /// How each daemon's turns ended, as its last line said (`turn_ends`, a count since its
     /// start). Kept past its count's lapse: the turns ended all the same.
-    turn_ends: std::collections::BTreeMap<String, Value>,
+    turn_ends: BTreeMap<String, Value>,
 }
 
 /// The most daemons whose [`AcpActivity::turn_ends`] a report carries, and the longest block.
