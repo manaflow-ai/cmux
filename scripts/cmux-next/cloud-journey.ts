@@ -2675,8 +2675,19 @@ export async function runPreclaimBurst(args: {
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** A create the platform refused because the team holds its active-machine cap or its machine count (a refusal makes no machine). */
-export const ROOM_REFUSAL = /cloud\.quota\.(exceeded|vm_limit)\b/;
+/**
+ * A create the platform refused because the team holds its active-machine cap or its machine count, or has made its
+ * hourly count of creates (`cloud.rate_limited`, "too many machine creates for this team in the last hour"); a refusal
+ * makes no machine. The hourly count is shared too: run 46519407901 (11-30 21:41Z) had both matrix rows reply, then
+ * subscription-haiku's create was refused at "limit 20, used 20" with retry_after_ms 28051 and the row failed at once.
+ */
+export const ROOM_REFUSAL = /cloud\.quota\.(exceeded|vm_limit)\b|cloud\.rate_limited\b/;
+
+/** `details.retry_after_ms` of a refusal (cloud.rate_limited names when the next create is let through), or null. */
+export function refusalRetryAfterMs(refusal: string): number | null {
+  const m = /"retry_after_ms"\s*:\s*(\d+)/.exec(refusal);
+  return m ? Number(m[1]) : null;
+}
 /** How long a journey create that hits ROOM_REFUSAL waits for room before it fails: CLOUD_JOURNEY_ROOM_WAIT_MS, default 4 min. */
 export const ROOM_WAIT_MS = 240_000;
 const ROOM_POLL_MS = 15_000;
@@ -2703,8 +2714,13 @@ export async function createWithRoom<T>(create: (attempt: number) => Promise<T>,
       // A refusal no wait can lift (the total machine cap held by machines no journey deletes soon) ends at once.
       const stop = noRoomComing ? await noRoomComing(m).catch(() => null) : null;
       if (stop) throw new Error(`${m.slice(0, 600)} (no room coming: ${stop}; ${attempt + 1} refusals)`);
-      if (now() - t0 >= budgetMs) throw new Error(`${m.slice(0, 600)} (no room after ${Math.round((now() - t0) / 1000)} s, ${attempt + 1} refusals)`);
-      await pause(ROOM_POLL_MS);
+      const waited = now() - t0;
+      if (waited >= budgetMs) throw new Error(`${m.slice(0, 600)} (no room after ${Math.round(waited / 1000)} s, ${attempt + 1} refusals)`);
+      // A refusal that names its retry time is asked again just after it (a second past), never sooner than the poll.
+      const after = refusalRetryAfterMs(m);
+      const wait = after === null ? ROOM_POLL_MS : Math.max(ROOM_POLL_MS, after + 1_000);
+      if (waited + wait > budgetMs && after !== null) throw new Error(`${m.slice(0, 600)} (retry after ${Math.round(after / 1000)} s is past the ${Math.round(budgetMs / 1000)} s room wait; waited ${Math.round(waited / 1000)} s, ${attempt + 1} refusals)`);
+      await pause(wait);
     }
   }
 }
