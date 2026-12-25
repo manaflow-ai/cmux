@@ -32462,6 +32462,10 @@
       ],
       "section" : "general",
       "summary" : null,
+      "summary" : {
+        "key" : "settings.worktrees.cleanOldTranscripts.summary",
+        "text" : "Moved to ~/.cmux/worktree-archive after 90 days unused"
+      },
       "surfaces" : {
         "cli" : {
           "aliases" : [
@@ -32597,6 +32601,10 @@
       ],
       "section" : "general",
       "summary" : null,
+      "summary" : {
+        "key" : "settings.worktrees.cleanUnusedVMs.summary",
+        "text" : "Moved to ~/.cmux/worktree-archive after 30 days unused"
+      },
       "surfaces" : {
         "cli" : {
           "aliases" : [
