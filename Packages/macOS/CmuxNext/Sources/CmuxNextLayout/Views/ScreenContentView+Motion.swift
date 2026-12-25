@@ -65,19 +65,39 @@ extension ScreenContentView {
     /// ahead.
     private func drawAhead(_ dt: Double, policy: MotionPolicy) { // perf-hot: 1ms motion-frame
         guard holdsContentForKeyResize, !policy.reduceMotion, !isHiddenOrHasHiddenAncestor else { return }
-        let frameSpring = policy.spring(Self.frameSpring), appear = policy.spring(.appear), scale = self.scale
-        let strip = stripShift
-        for (pane, frame) in paneFrames where frame.rect != frame.targetRect {
-            guard let host = context.hosts[pane], host.superview === self else { continue }
+        let scale = self.scale, strip = stripShift
+        forEachDrawAheadRect(dt, policy: policy) { pane, before, next in
+            guard let host = context.hosts[pane], host.superview === self else { return }
             // Placed as `applyPresentation` places it, so the two sizes round to the pixel grid the same way.
             let offset = CGVector(dx: (geometry.scrolls(pane: pane) ? strip : 0) - areaOffset(of: pane), dy: -rowOffset(of: pane))
-            var next = frame
-            _ = next.advanceUnsettled(dt, parameters: frameSpring, alphaParameters: appear)
-            let nextRect = next.geometryNearRest ? next.targetRect : next.rect
-            let now = frame.rect.offsetBy(dx: offset.dx, dy: offset.dy).pixelEdges(scale)
-            let then = nextRect.offsetBy(dx: offset.dx, dy: offset.dy).pixelEdges(scale)
+            let now = before.offsetBy(dx: offset.dx, dy: offset.dy).pixelEdges(scale)
+            let then = next.offsetBy(dx: offset.dx, dy: offset.dy).pixelEdges(scale)
             let change = CGSize(width: then.width - now.width, height: then.height - now.height)
             if change != .zero { host.drawAhead(sizeChange: change, keyPress: true) }
+        }
+    }
+
+    /// Predict the geometry the next key-resize refresh will show. As in
+    /// `advancePaneAndDividerSprings`, every geometry participant lands together.
+    func forEachDrawAheadRect(_ dt: Double, policy: MotionPolicy, _ visit: (PaneID, CGRect, CGRect) -> Void) {
+        let frameSpring = policy.spring(currentFrameSpring), appear = policy.spring(.appear)
+        var predictions: [(pane: PaneID, before: CGRect, next: AnimatedFrame)] = []
+        for (pane, frame) in paneFrames where frame.rect != frame.targetRect {
+            var next = frame
+            _ = next.advanceUnsettled(dt, parameters: frameSpring, alphaParameters: appear)
+            predictions.append((pane, frame.rect, next))
+        }
+        guard !predictions.isEmpty else { return }
+        // An exact-target frame's geometry velocity is admitted to zero.
+        // Only predict dividers if all predicted panes could land on this tick.
+        let landsTogether = predictions.allSatisfy { $0.next.geometryNearRest } && dividerFrames.values.allSatisfy { frame in
+            if frame.rect == frame.targetRect { return true }
+            var next = frame
+            _ = next.advanceUnsettled(dt, parameters: frameSpring)
+            return next.geometryNearRest
+        }
+        for prediction in predictions {
+            visit(prediction.pane, prediction.before, landsTogether ? prediction.next.targetRect : prediction.next.rect)
         }
     }
 
