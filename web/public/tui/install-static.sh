@@ -259,13 +259,11 @@ clr_tools() {
 # URL OUT CAP: at most CAP bytes at URL into OUT. 0 on success; 3 when the
 # response runs past CAP (cut off at CAP + 1 bytes); else curl's exit. A
 # dropped connection is retried, 4 tries with waits of 2, 8 and 20 s; an
-# HTTP status (curl's 22) is an answer. One that does not connect in 20 s, or
-# brings nothing for 30 s, counts as dropped (curl's 28), so no download hangs.
+# HTTP status (curl's 22) is an answer.
 clr_curl() {
   for clr_wait in 2 8 20 ''; do
     rm -f "$2.rc"
-    { curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --connect-timeout 20 \
-      --speed-limit 1 --speed-time 30 --max-filesize "$3" "$1" ||
+    { curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize "$3" "$1" ||
       echo "$?" >"$2.rc"; } | head -c "$(($3 + 1))" >"$2"
     if [ "$(clr_size "$2")" -gt "$3" ]; then
       return 3
@@ -701,12 +699,10 @@ nightly_commit() {
   # The cmux server verbs ship in cmux NIGHTLY builds: the build the current
   # NIGHTLY app runs (the first cmux:sourceCommit of its update feed).
   feed_url="${CMUX_NIGHTLY_FEED_URL:-https://files-next.cmux.com/nightly-next/appcast-arm64.xml}"
-  feed="$(mktemp "${TMPDIR:-/tmp}/cmux-feed.XXXXXX")"
-  nightly=""
-  if clr_curl "$feed_url" "$feed" 4194304; then
-    nightly="$(sed -n 's/.*<cmux:sourceCommit[^>]*>\([0-9a-f]\{40\}\)<.*/\1/p' "$feed" | head -n 1)"
-  fi
-  rm -f "$feed" "$feed.rc"
+  nightly="$(
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize 4194304 "$feed_url" |
+      sed -n 's/.*<cmux:sourceCommit[^>]*>\([0-9a-f]\{40\}\)<.*/\1/p' | head -n 1
+  )" || nightly=""
   if [ "${#nightly}" -ne 40 ]; then
     echo "cmux: could not read the current cmux NIGHTLY build from $feed_url" >&2
     echo "next: pass --commit <sha>, or run this again later" >&2
@@ -799,7 +795,8 @@ stage_package_resources() {
     echo "next: install gnupg, then run this again; nothing was installed" >&2
     return 1
   fi
-  if ! clr_curl "$archive_keyring_url" "$package_keyring" 1048576; then
+  if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize 1048576 \
+      "$archive_keyring_url" -o "$package_keyring"; then
     echo "cmux: could not download the package archive keyring; nothing was installed" >&2
     echo "next: check this machine's outbound HTTPS to files.cmux.com, then run this again" >&2
     return 1
@@ -885,21 +882,20 @@ elif [ "$os" = Linux ]; then
   fi
 else
   # macOS: outside the Linux release file (no darwin target yet).
-  # URL OUT CAP, as clr_curl. curl names its own failures; a file over CAP is named here.
-  mac_download() {
-    clr_rc=0
-    clr_curl "$1" "$2" "$3" || clr_rc=$?
-    if [ "$clr_rc" = 3 ]; then
-      echo "cmux: $1 is larger than the $3 bytes allowed; it was cut off and nothing was installed" >&2
-      echo "next: run this again later; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues" >&2
-    fi
-    return "$clr_rc"
-  }
-  mac_download "$base_url/manifest.json" "$tmp_dir/manifest.json" 1048576 # unsigned: macOS only
-  # The first one: the manifest of an adopted build names a second commit, the one that built it (adoptedFrom).
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$base_url/manifest.json" \
+    -o "$tmp_dir/manifest.json" # unsigned: macOS only
+  checksum="$(
+    sed -n "s/.*\"$artifact\"[[:space:]]*:[[:space:]]*\"\\([0-9a-f][0-9a-f]*\\)\".*/\\1/p" \
+      "$tmp_dir/manifest.json"
+  )"
+  if [ "${#checksum}" -ne 64 ]; then
+    echo "cmux: $artifact is unavailable for this release" >&2
+    echo "next: pick another build with --commit <sha>" >&2
+    exit 1
+  fi
   commit="$(
     sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' \
-      "$tmp_dir/manifest.json" | head -n 1
+      "$tmp_dir/manifest.json"
   )"
   if [ "${#commit}" -ne 40 ]; then
     echo "cmux: manifest has no commit" >&2
@@ -910,26 +906,32 @@ else
   case "$artifact_base_url" in
     */latest) artifact_base_url="${artifact_base_url%/latest}/$commit" ;;
   esac
-  # ARTIFACT OUT: the build's ARTIFACT, checked against the manifest's sha256.
-  mac_binary() {
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$artifact_base_url/$artifact" \
+    -o "$tmp_dir/cmux" # unsigned: macOS only
+  if [ "$(clr_sha "$tmp_dir/cmux")" != "$checksum" ]; then
+    echo "cmux: checksum verification failed" >&2
+    echo "next: run this again; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues" >&2
+    exit 1
+  fi
+  if [ -n "$want_acpmux" ]; then
+    acpmux_artifact="cmux-tui-acpmux-${artifact#cmux-tui-}"
     checksum="$(
-      sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([0-9a-f][0-9a-f]*\\)\".*/\\1/p" \
+      sed -n "s/.*\"$acpmux_artifact\"[[:space:]]*:[[:space:]]*\"\\([0-9a-f][0-9a-f]*\\)\".*/\\1/p" \
         "$tmp_dir/manifest.json"
     )"
     if [ "${#checksum}" -ne 64 ]; then
-      echo "cmux: $1 is unavailable for this release" >&2
+      echo "cmux: $acpmux_artifact is unavailable for this release; nothing was installed" >&2
       echo "next: pick another build with --commit <sha>" >&2
-      return 1
+      exit 1
     fi
-    mac_download "$artifact_base_url/$1" "$2" 1073741824 || return 1 # unsigned: macOS only
-    if [ "$(clr_sha "$2")" != "$checksum" ]; then
-      echo "cmux: checksum verification failed" >&2
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$artifact_base_url/$acpmux_artifact" \
+      -o "$tmp_dir/acpmux" # unsigned: macOS only
+    if [ "$(clr_sha "$tmp_dir/acpmux")" != "$checksum" ]; then
+      echo "cmux: checksum verification failed for $acpmux_artifact; nothing was installed" >&2
       echo "next: run this again; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues" >&2
-      return 1
+      exit 1
     fi
-  }
-  mac_binary "$artifact" "$tmp_dir/cmux" || exit 1
-  [ -z "$want_acpmux" ] || mac_binary "cmux-tui-acpmux-${artifact#cmux-tui-}" "$tmp_dir/acpmux" || exit 1
+  fi
 fi
 umask "$old_umask"
 

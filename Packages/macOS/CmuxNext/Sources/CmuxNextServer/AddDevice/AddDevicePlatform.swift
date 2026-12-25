@@ -22,7 +22,7 @@ public nonisolated enum AddDevicePlatform: String, CaseIterable, Equatable, Send
     /// The sha256 of `web/public/tui/install-static.sh`, served unchanged forever at
     /// `https://cmux.com/tui/install-static/<sha256>.sh`. `cmux-tui/scripts/install-static-pin.py --write`
     /// sets it; its check (tests/test_tui_install_pin.py) fails when it differs from the script.
-    public static let installStaticSHA256 = "614d049adb9247b7acb81147bee6bf77cc6ee5d86891420864d228226ee50ec3"
+    public static let installStaticSHA256 = "6d5f725bf2d1f38df87996f4660bf7e4561aad2a21ad21e2752fa218e03a83a6"
 
     /// Installs cmux from the immutable script, run only after it matches ``installStaticSHA256``
     /// (cmuxterm-hq docs/design/linux-signed-packages.md, section 4): saved in a fresh `mktemp -d`

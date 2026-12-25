@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import stat
 import subprocess
 import tempfile
@@ -72,22 +71,21 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
-out="${out:-/dev/stdout}"
 printf '%s\\n' "$url" >>"$FIXTURES/downloads"
 case "$url" in
   *appcast*.xml)
     if [ -f "$FIXTURES/feed.xml" ]; then cat "$FIXTURES/feed.xml"; else exit 22; fi
     ;;
   */manifest.json)
-    cat "$FIXTURES/manifest.json" >"$out"
+    cp "$FIXTURES/manifest.json" "$out"
     ;;
   */cmux-tui-acpmux-aarch64-apple-darwin)
-    cat "$FIXTURES/acpmux" >"$out"
+    cp "$FIXTURES/acpmux" "$out"
     ;;
   */cmux-tui-aarch64-apple-darwin)
     case "$url" in
       */latest/*) printf 'stale cmux binary fixture\\n' >"$out" ;;
-      *) cat "$FIXTURES/binary" >"$out" ;;
+      *) cp "$FIXTURES/binary" "$out" ;;
     esac
     ;;
   *) exit 22 ;;
@@ -491,8 +489,8 @@ def test_unix_installer_downloads_stay_on_https_through_redirects() -> None:
     # `--proto =https` alone leaves the redirect protocols to curl's default;
     # every request also pins redirects to HTTPS.
     calls = [line for line in UNIX_INSTALLER.read_text().splitlines()
-             if re.search(r"(?:^|\| |\$\(|\{ )\s*curl --", line)]
-    # clr_curl, which every download goes through, and the install event.
-    assert len(calls) == 2, calls
+             if line.strip().startswith("curl ") or "| curl " in line or "$(curl " in line
+             or line.strip().startswith("curl --")]
+    assert len(calls) >= 4, calls
     for line in calls:
         assert "--proto '=https'" in line and "--proto-redir '=https'" in line, line
