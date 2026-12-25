@@ -27,7 +27,7 @@ final class AgentPaneSavePanel {
             response = panel.runModal()
         }
         guard response == .OK, let url = panel.url else { return false }
-        try Data(save.text.utf8).write(to: url, options: .atomic)
+        let data = Data(save.text.utf8); try await Task.detached { try data.write(to: url, options: .atomic) }.value
         return true
     }
 }

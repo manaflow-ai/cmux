@@ -146,10 +146,10 @@ enum DebugAgentPane {
             // The page as its engine draws it (`AgentPaneView.pageSnapshot`), PNG at `path`: a window
             // snapshot draws no web content, and a build host may have no screen recording.
             let path = params["path"]?.stringValue ?? NSTemporaryDirectory() + "agent-pane-\(pane).png"
-            guard let image = await view.pageSnapshot(),
-                  let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]),
-                  (try? png.write(to: URL(fileURLWithPath: path))) != nil else {
+            guard let image = await view.pageSnapshot(), let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else { return .object(["pane": .string(pane), "error": .string("snapshot failed")]) }
+            let wrote = await Task.detached { (try? png.write(to: URL(fileURLWithPath: path))) != nil }.value
+            guard wrote else {
                 return .object(["pane": .string(pane), "error": .string("snapshot failed")])
             }
             return .object(["pane": .string(pane), "path": .string(path), "width": .number(Double(rep.pixelsWide)), "height": .number(Double(rep.pixelsHigh))])

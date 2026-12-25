@@ -15,7 +15,7 @@ enum DebugPaletteEntries {
         guard let palette = services?.palette, let data = await palette.rankFixture(scope: scope) else {
             throw ControlError.invalidParams("unknown scope \(scope.rawValue)")
         }
-        try data.write(to: URL(fileURLWithPath: path))
+        try await Task.detached { try data.write(to: URL(fileURLWithPath: path)) }.value
         return .object(["path": .string(path), "bytes": .number(Double(data.count))])
     }
 }

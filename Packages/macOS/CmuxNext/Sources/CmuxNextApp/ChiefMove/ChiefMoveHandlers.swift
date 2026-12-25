@@ -136,12 +136,12 @@ enum ChiefMoveHandlers {
     /// The Cloud session token in a 0600 file inside a 0700 folder of its own.
     static func writeToken(_ cloud: CloudService) async throws -> (folder: URL, file: URL) {
         let token = try await cloud.auth.tokens().access
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-chief-move-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        let file = dir.appendingPathComponent("session-token")
-        guard FileManager.default.createFile(atPath: file.path, contents: Data(token.utf8), attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return (dir, file)
+        return try await Task.detached {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-chief-move-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let file = dir.appendingPathComponent("session-token")
+            guard FileManager.default.createFile(atPath: file.path, contents: Data(token.utf8), attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+            return (dir, file)
+        }.value
     }
 }

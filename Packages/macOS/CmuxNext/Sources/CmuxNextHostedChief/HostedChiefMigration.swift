@@ -226,7 +226,7 @@ public final class HostedChiefMigration {
                     ledger.mark(.memory, chief: chiefID)
                 } else if step == "export", let tool {
                     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hosted-chief-export-\(UUID().uuidString)", isDirectory: true)
-                    defer { try? FileManager.default.removeItem(at: folder) }
+                    defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) } }
                     try await tool.exportText(muxHome: muxHome, to: folder)
                     let lines = try await HostedChiefCopy.exportLines(folder)
                     try current()

@@ -67,7 +67,7 @@ public final class BackdropImagesPageProvider: PageProvider {
             } catch let refused as BackdropUserImages.ImportError {
                 throw Self.error(refused)
             }
-            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            defer { let dir = file.deletingLastPathComponent(); Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: dir) } }
             return ["id": .string(try await use(file))]
         case Self.prefix + "remove":
             let selection = try own(params)

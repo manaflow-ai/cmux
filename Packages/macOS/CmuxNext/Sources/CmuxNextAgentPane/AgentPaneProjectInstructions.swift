@@ -35,7 +35,7 @@ public nonisolated struct AgentPaneProjectInstructions: Equatable, Sendable {
         guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         let file = URL(fileURLWithPath: folder).appendingPathComponent(request.name)
         // Exclusive create: a file (or link) already there is kept as it is.
-        let created = (try? Data().write(to: file, options: .withoutOverwriting)) != nil
+        let created = await Task.detached { (try? Data().write(to: file, options: .withoutOverwriting)) != nil }.value
         // The file, made canonical, must still be a regular file under a root (a link out is refused)
         // named CLAUDE.md or AGENTS.md: a committed CLAUDE.md that links to a page (x.html) never opens it.
         // A refusal or a tab that can't open takes back the empty file it made, only while it is

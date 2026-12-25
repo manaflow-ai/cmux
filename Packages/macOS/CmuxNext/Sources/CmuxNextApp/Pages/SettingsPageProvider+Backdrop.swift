@@ -24,7 +24,7 @@ extension SettingsPageProvider {
         guard let file = await museumArt.download(key: key) else {
             throw PageError(code: "cmux.settings.art.download", message: "\(key) could not be downloaded")
         }
-        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        defer { let dir = file.deletingLastPathComponent(); Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: dir) } }
         return ["id": .string(try await useBackdropImage(file))]
     }
 
