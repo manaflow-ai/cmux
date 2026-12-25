@@ -101,6 +101,20 @@ import Testing
         }
     }
 
+    @Test func removingASeeThroughHostClearsTheGlobalSurfacePolicy() throws {
+        let (window, scope, host) = Self.host(over: Self.art)
+        defer { window.close() }
+        scope.pinBackdropTint(0.85)
+        host.paintGround()
+        try #require(host.window != nil, "the test host never entered its window")
+        try #require(GhosttyRuntime.seeThroughShown, "the see-through host did not register")
+
+        host.removeFromSuperview()
+
+        #expect(!GhosttyRuntime.seeThroughShown,
+                "detaching a host left Ghostty's process-wide see-through policy enabled")
+    }
+
     @Test func theUsersTerminalSurfaceBackgroundStillWins() throws {
         let ground = ThemeRGB(hex: 0x00FFFF)
         try Self.withGhosttyOpacity(1) {
