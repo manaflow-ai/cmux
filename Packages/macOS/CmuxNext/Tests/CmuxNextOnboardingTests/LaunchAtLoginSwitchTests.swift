@@ -49,4 +49,36 @@ import Testing
         #expect(!mac.askedOnMain, "the main thread must never wait for macOS's login item service")
         #expect(!mac.returned, "the click was done while macOS had not answered")
     }
+
+    @Test func withoutAnAnswerTheSwitchGoesBack() async throws {
+        let mac = Mac(stuck: true)
+        defer { mac.letItAnswer() }
+        let login = LaunchAtLoginSwitch(service: mac.service(), limit: .milliseconds(20))
+        login.toggle()
+        try await Self.until { login.isSettled }
+        #expect(!login.isOn, "macOS did not take the choice")
+        #expect(mac.calls == ["register"])
+    }
+
+    @Test func aChoiceMadeWhileTheStatusIsReadWins() async throws {
+        let mac = Mac()
+        let login = LaunchAtLoginSwitch(service: mac.service(enabled: false))
+        login.read()
+        login.toggle()
+        try await Self.until { login.isSettled }
+        #expect(login.isOn)
+        #expect(mac.calls == ["status", "register"])
+    }
+
+    @Test func theStatusShowsAndTurningItOffRemovesIt() async throws {
+        let mac = Mac()
+        let login = LaunchAtLoginSwitch(service: mac.service(enabled: true))
+        login.read()
+        try await Self.until { login.isSettled }
+        #expect(login.isOn)
+        login.toggle()
+        try await Self.until { login.isSettled }
+        #expect(!login.isOn)
+        #expect(mac.calls == ["status", "unregister"])
+    }
 }
