@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51782705631",
+  "recorded_at": "2026-12-25T12:21:46Z",
+  "reason": "cmux-tui fb6a1b4f1dfc changes the image's cmux-tui (pinned 8337203d8c49)",
+  "dry_run": false,
+  "cmux_tui": "fb6a1b4f1dfce5fe624e590e6301ca55f0848e0f",
+  "fixes": [
+    {
+      "sha": "fb6a1b4f1dfce5fe624e590e6301ca55f0848e0f",
+      "mergedAt": "2026-12-25T11:49:27Z",
+      "subject": "perf(acpmux): reuse zero-alloc page_bytes counters across 19 hot JSON sizing sites (#88926)"
+    },
+    {
+      "sha": "e16bfed6f31bbaf42b8dca31239250dfd1428b41",
+      "mergedAt": "2026-12-25T11:46:21Z",
+      "subject": "Cloud machine channel: take a build back from the machines that run it (#88873)"
+    },
+    {
+      "sha": "8c2462905df17dcb69d748cfb65f69e72fc7082d",
+      "mergedAt": "2026-12-25T11:25:53Z",
+      "subject": "perf(cmux-phone-core): reverse-scan zero-DOM log_tail, single-pass XML uiautomator, streaming simctl/devicectl & zero-alloc natural sort (#88920)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T12:21:46Z",
+    "snapshot_id": "sh-3ed810574c004a318b48db6b0df94cd0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51782705631): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "051d14328add5a3938b4eda8d0fee0f5222c02e3",
+    "image": "cloud-native-auto-fb6a1b4f-51782705631-1",
+    "revision": "ci-51782705631-1",
+    "at": "2026-12-25T12:21:46Z"
+  },
+  "rolled_back": false
+}
