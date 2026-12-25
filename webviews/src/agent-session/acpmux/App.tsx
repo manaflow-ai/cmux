@@ -2280,7 +2280,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           await rereadHarnesses(queryClient).catch(() => undefined);
           return health ?? undefined;
         },
+        // Ollama lists its local models signed out too: only its own check shows the sign-in took.
         listed: (id) =>
+          id !== "ollama" &&
           loginCatalog.current.harnesses.some((h) => (h.acpmuxHarness ?? h.id) === id && h.models.length > 0),
         signedIn: recheckAuth,
       }),

@@ -344,3 +344,48 @@ test("DeepSeek on a Node that meets dsh's range installs with that npm", () => {
   expect(result.code).toBe(0);
   expect(result.log).toEqual(["system npm install -g --engine-strict @deepseek-ai/dsh@latest"]);
 });
+
+// Ollama serves the models and OpenCode is the agent on them, so Install adds whichever is missing.
+// Ollama's own install.sh ends a running Ollama and deletes the app it finds, so a Mac never runs it.
+test("Ollama installs only what is missing, and never over an Ollama that is here", () => {
+  const install = (present: readonly string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "harness-install-ollama-"));
+    dirs.push(dir);
+    const log = join(dir, "log");
+    writeFileSync(log, "");
+    const bin = join(dir, "stubs");
+    mkdirSync(bin);
+    mkdirSync(join(dir, "bin"));
+    const stub = (path: string, body: string) => {
+      writeFileSync(path, `#!/bin/sh\n${body}\n`);
+      chmodSync(path, 0o755);
+    };
+    stub(join(bin, "uname"), "echo Darwin");
+    stub(join(bin, "npm"), `if [ "$1" = prefix ]; then echo "${dir}"; else echo "npm $*" >> "${log}"; fi`);
+    stub(join(dir, "bin/opencode"), "exit 0");
+    stub(join(bin, "curl"), `echo "curl $2" >> "${log}"`);
+    // The archive holds the app: unzip -q FILE -d DIR.
+    stub(
+      join(bin, "unzip"),
+      `mkdir -p "$4/Ollama.app/Contents/Resources" && echo cli > "$4/Ollama.app/Contents/Resources/ollama"`,
+    );
+    for (const name of present) stub(join(bin, name), "exit 0");
+    const app = join(dir, "Ollama.app");
+    const result = Bun.spawnSync(["/bin/sh", "-c", INSTALL_COMMANDS.ollama!], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: dir, OLLAMA_APP: app },
+    });
+    expect(result.exitCode).toBe(0);
+    return {
+      app,
+      link: join(dir, ".local/bin/ollama"),
+      log: readFileSync(log, "utf8").trim().split("\n").filter(Boolean),
+    };
+  };
+  const fresh = install([]);
+  expect(fresh.log).toEqual(["npm install -g opencode-ai", "curl https://ollama.com/download/Ollama-darwin.zip"]);
+  // The link reaches the app's own CLI, which opens the app when it is not running.
+  expect(readFileSync(fresh.link, "utf8")).toBe("cli\n");
+  expect(install(["opencode"]).log).toEqual(["curl https://ollama.com/download/Ollama-darwin.zip"]);
+  expect(install(["ollama"]).log).toEqual(["npm install -g opencode-ai"]);
+  expect(install(["opencode", "ollama"]).log).toEqual([]);
+});

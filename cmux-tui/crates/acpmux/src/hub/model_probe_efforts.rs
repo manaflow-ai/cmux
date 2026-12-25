@@ -75,6 +75,7 @@ pub(super) fn no_provider_refusal(
         "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
         "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
         "muse" | "muse-code" => "Muse Code is not signed in. Run `muse login`.",
+        "ollama" => "Ollama is not running, or has no model that can use tools. Sign in to Ollama.",
         _ => return None,
     };
     (!session_new_has_models(session_new)).then(|| format!("Authentication required: {refusal}"))

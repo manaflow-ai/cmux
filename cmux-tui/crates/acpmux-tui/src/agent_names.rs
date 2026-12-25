@@ -17,6 +17,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("aider", "Aider"),
     ("deepseek", "DeepSeek"),
     ("kiro", "Kiro"),
+    ("ollama", "Ollama"),
     ("chief", "Chief"),
 ];
 

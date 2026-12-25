@@ -30,6 +30,8 @@ const PROVIDER_NAMES: Record<string, string> = {
   groq: "Groq",
   mistral: "Mistral",
   moonshot: "Moonshot",
+  ollama: "Ollama",
+  "ollama-cloud": "Ollama Cloud",
   openai: "OpenAI",
   opencode: "OpenCode",
   "opencode-go": "OpenCode Go",

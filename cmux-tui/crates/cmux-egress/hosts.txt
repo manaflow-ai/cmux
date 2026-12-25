@@ -579,6 +579,11 @@ o4507547940749312.ingest.us.sentry.io
 # when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
 # off: no setting yet; the cmux-rd download never runs on a machine that is not joined
 objects.githubusercontent.com
+# Ollama: its public list of cloud models, when a chat uses an Ollama that is signed in; and the Ollama download, when Install runs
+# sends: a plain request for the public list or the download, no account data; Ollama itself sends a cloud model's prompts under your Ollama account
+# when: when you use Ollama signed in to ollama.com, or install Ollama from the agent picker
+# off: sign out with `ollama signout`, or don't use Ollama
+ollama.com
 # the Zhipu BigModel API (Z.ai in mainland China), when you add it in Settings > Models
 # sends: your prompts, the files and output the agent sends, and your Zhipu BigModel key; the key alone when Settings reads its model list
 # when: when you add Zhipu BigModel in Settings > Models, or an agent uses your Zhipu BigModel key

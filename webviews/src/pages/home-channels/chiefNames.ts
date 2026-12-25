@@ -38,6 +38,7 @@ const KNOWN_BACKEND_NAMES: Record<string, string> = {
   unii: "UniiChat",
   antigravity: "Antigravity",
   openrouter: "OpenRouter",
+  ollama: "Ollama",
   "github-copilot": "GitHub Copilot",
 };
 

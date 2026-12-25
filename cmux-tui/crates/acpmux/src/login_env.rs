@@ -1035,6 +1035,7 @@ pub fn allowed_with(
         // Antigravity (`agy`) reads Gemini's key and base URL (`acp_key_auth.rs`).
         Some("gemini" | "antigravity") => key.starts_with("GEMINI_") || key.starts_with("GOOGLE_"),
         Some("muse") => key.starts_with("MUSE_") || key.starts_with("META_"),
+        Some("ollama") => key.starts_with("OLLAMA_"),
         Some(f) if PROVIDER_FAMILIES.contains(&f) => PROVIDER_KEYS.contains(&key),
         _ => false,
     }

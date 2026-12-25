@@ -663,3 +663,37 @@ test("a profile's current default follows its menu and an explicit choice takes 
   const overridden = picker({ harnesses: { codex: { defaultModel: sol } } });
   expect(overridden.harnesses.find((h) => h.id === "codex")?.defaultModel).toBe(sol);
 });
+
+test("Ollama is in the picker before it is installed, and lists what the Mac's Ollama runs after", async () => {
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
+  const { harnessRows, INSTALL_COMMANDS } = await import("./harnesses/harnessRows");
+  const missing = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: [] });
+  expect(missing.harnesses.find(({ id }) => id === "ollama")).toMatchObject({
+    name: "Ollama",
+    brand: "ollama",
+    installed: false,
+  });
+  expect(harnessRows(missing, [], {}).find((row) => row.harness === "ollama")).toMatchObject({
+    status: "notInstalled",
+    install: INSTALL_COMMANDS.ollama,
+  });
+  const acpmux = [
+    {
+      id: "ollama",
+      name: "Ollama",
+      family: "ollama",
+      models: [
+        { id: "ollama/qwen3:0.6b", name: "Ollama/qwen3:0.6b" },
+        { id: "ollama/glm-5.4:cloud", name: "Ollama/glm-5.4:cloud" },
+      ],
+    },
+  ];
+  const installed = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux });
+  const ollama = installed.harnesses.find(({ id }) => id === "ollama")!;
+  expect(ollama).toMatchObject({ installed: true, acpmuxHarness: "ollama" });
+  expect(ollama.models.map(({ id }) => id)).toEqual(["ollama/qwen3:0.6b", "ollama/glm-5.4:cloud"]);
+  // Local models with no account: ready, not signed out.
+  const health = { ollama: { id: "ollama", verdict: "ready", auth: "unknown" } } as const;
+  expect(harnessRows(installed, acpmux, health).find((row) => row.harness === "ollama")?.status).toBe("ready");
+});

@@ -94,8 +94,14 @@ pub(super) fn asks_opencode(
 /// Whether `meta`'s agent, spawned from `profile` (as configured, before it is resolved), is
 /// OpenCode.
 pub(super) fn is_opencode(meta: &SessionMeta, profile: &HarnessProfile) -> bool {
-    crate::web_modes::family_of(meta) == "opencode"
-        || crate::config::derive_family(&meta.harness, profile) == "opencode"
+    runs_opencode(&crate::web_modes::family_of(meta))
+        || runs_opencode(&crate::config::derive_family(&meta.harness, profile))
+}
+
+/// Whether harnesses of `family` run OpenCode: its own, and the providers discovery routes through
+/// it (`config/discover.rs`). None has a mode that asks, so each asks through `opencode_ask.rs`.
+fn runs_opencode(family: &str) -> bool {
+    matches!(family, "opencode" | "github-copilot" | "openrouter" | "ollama")
 }
 
 /// The mode a chat with `policy` (narrower than approve-all) runs in on a harness of `family`
@@ -105,7 +111,7 @@ pub(crate) fn policy_mode(
     family: &str,
     available: &[String],
 ) -> Option<String> {
-    if family == "opencode" {
+    if runs_opencode(family) {
         return None;
     }
     // Codex names its read-only mode `read-only`, Muse Code (muse-acp) `readOnly`: either
@@ -232,7 +238,7 @@ impl Hub {
         if wanted.is_some() && wanted == current {
             return;
         }
-        let reason = if family == "opencode" {
+        let reason = if runs_opencode(&family) {
             crate::web_modes::OPENCODE_REFUSAL
         } else {
             crate::web_modes::NO_ASKING_MODE
@@ -262,7 +268,7 @@ impl Hub {
         let meta = session.meta();
         let Some(policy) = narrow_policy(&meta, default) else { return };
         let family = crate::web_modes::mode_family(&meta);
-        if family == "opencode" {
+        if runs_opencode(&family) {
             self.ask_opencode(session).await;
             self.note_unenforced_policy(session, &*self.config.read().await);
             return;
@@ -689,7 +695,7 @@ pub(super) fn require_enforced_as(
     let Some(policy) = narrow_policy(meta, cfg.permission_policy) else { return Ok(()) };
     if super::policy_gate::has_gate(meta)
         || asks_before_tools(meta, cfg)
-        || crate::web_modes::family_of(meta) == "opencode"
+        || runs_opencode(&crate::web_modes::family_of(meta))
     {
         return Ok(());
     }

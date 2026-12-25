@@ -333,6 +333,9 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
                 Err(why) => (Auth::SignedOut, Some(why)),
             })
         }
+        crate::ollama::PROFILE => {
+            crate::ollama::auth(&crate::login_env::effective_for(Some("ollama"), &s.env))
+        }
         // Gemini, OpenCode, Pi, Cursor, Copilot, Grok, Muse, Antigravity, DeepSeek, Prime
         // and Hermes: their login files and keys.
         family => logins::connection_auth(s).or_else(|| {

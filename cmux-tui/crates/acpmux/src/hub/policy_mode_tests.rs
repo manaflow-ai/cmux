@@ -272,3 +272,22 @@ fn a_refused_chat_says_its_fix_and_is_not_started_again_until_it_changes() {
     latch.clear();
     assert!(latch.held(&key).is_none(), "the person's prompt tries again");
 }
+
+/// Every provider harness that runs OpenCode asks as OpenCode does: a chat narrower than
+/// approve-all starts it with the config that asks, whatever family its profile declares.
+#[test]
+fn provider_harnesses_on_opencode_ask_when_the_policy_is_narrow() {
+    for family in ["opencode", "github-copilot", "openrouter", "ollama"] {
+        let profile: HarnessProfile =
+            serde_json::from_value(json!({"argv": ["opencode", "acp"], "family": family})).unwrap();
+        let mut meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s", "name": "s", "harness": family,
+            "family": family, "cwd": "/w", "status": "ready", "createdAt": 0, "updatedAt": 0,
+            "permissionPolicy": "review",
+        }))
+        .unwrap();
+        assert!(asks_opencode(&meta, &profile, PermissionPolicy::ApproveAll), "{family}");
+        meta.permission_policy = Some("approve-all".into());
+        assert!(!asks_opencode(&meta, &profile, PermissionPolicy::ApproveAll), "{family}");
+    }
+}

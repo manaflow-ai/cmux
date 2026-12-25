@@ -645,6 +645,9 @@ impl Hub {
                 resolved.env = updated;
             }
         }
+        if probed_family == crate::ollama::PROFILE {
+            resolved.env.insert(crate::ollama::PROBE_ENV.into(), "1".into());
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);

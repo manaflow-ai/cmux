@@ -10,6 +10,7 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
         .and_then(|home| std::fs::read_to_string(home.join(".acpx").join("config.json")).ok());
     let mut found = discover_harnesses_from(acpx.as_deref(), &which);
     add_uniichat(&mut found, self_argv());
+    add_ollama(&mut found, self_argv(), crate::ollama::available());
     add_chief(&mut found, self_exe(), &|path| path.is_file());
     // Cloud is cloud-ts: the bridge is offered whenever it is here. The `cloud.backend` setting and
     // the `CMUX_CLOUD_V2` switch that chose the Cloud before it are gone (2026-12-04).
@@ -190,7 +191,8 @@ pub fn discoverable(head: &str) -> bool {
             let found = discover_harnesses_from(None, &every);
             let families: Vec<String> =
                 found.iter().map(|(name, p)| super::derive_family(name, p)).collect();
-            families.into_iter().chain(found.into_keys()).collect()
+            let ollama = crate::ollama::PROFILE.to_owned();
+            families.into_iter().chain(found.into_keys()).chain([ollama]).collect()
         })
         .contains(head)
 }
@@ -235,6 +237,36 @@ pub fn add_uniichat(found: &mut BTreeMap<String, HarnessProfile>, self_argv: Opt
             model: None,
             effort: None,
             policy: None,
+        },
+    );
+}
+
+/// Adds `ollama` when OpenCode is here and `available` (Ollama is installed, or the person named a
+/// server or a key): OpenCode on Ollama's models, through this binary's `ollama-agent`
+/// (`ollama.rs`). The OpenCode command stays in the argv, so every rule that reads what a profile
+/// runs still sees OpenCode. A profile file named `ollama` wins.
+pub fn add_ollama(
+    found: &mut BTreeMap<String, HarnessProfile>,
+    self_argv: Option<Vec<String>>,
+    available: bool,
+) {
+    if !available || found.contains_key(crate::ollama::PROFILE) {
+        return;
+    }
+    let Some(opencode) = found.get("opencode").filter(|p| p.kind == HarnessKind::Acp).cloned()
+    else {
+        return;
+    };
+    let Some(mut argv) = self_argv else { return };
+    argv.extend(["ollama-agent".to_owned(), "--".to_owned()]);
+    argv.extend(opencode.argv.iter().cloned());
+    found.insert(
+        crate::ollama::PROFILE.to_owned(),
+        HarnessProfile {
+            argv,
+            description: Some("Ollama's local and cloud models, through OpenCode".into()),
+            family: Some(crate::ollama::PROFILE.into()),
+            ..opencode
         },
     );
 }
@@ -628,6 +660,10 @@ mod hermes_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_antigravity_tests.rs"]
 mod antigravity_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_ollama_tests.rs"]
+mod ollama_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_kiro_tests.rs"]

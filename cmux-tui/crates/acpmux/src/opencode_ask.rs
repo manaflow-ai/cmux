@@ -27,25 +27,29 @@ const ASK_ALL: &str = r#"{"*":"ask"}"#;
 
 /// `existing` (the config the agent would get otherwise: its profile's, else
 /// the inherited one) with its `permission` replaced by [`ASK_ALL`], every
-/// other key kept as written (its order and text: a nested `permission`, such
-/// as an agent's, is order-sensitive). `None` when `existing` is not a JSON
-/// object (OpenCode also reads JSONC): it is kept as it is.
+/// other key kept as written ([`with_entries`]).
 pub(crate) fn asking_config(existing: Option<&str>) -> Option<String> {
-    let entries = match existing.filter(|text| !text.trim().is_empty()) {
+    with_entries(existing, &[("permission", ASK_ALL.to_owned())])
+}
+
+/// `existing` with each of `entries` (a key and its JSON) in place of its own, every other key
+/// kept as written (its order and text: a `permission`, also an agent's nested one, is
+/// order-sensitive). `None` when `existing` is not a JSON object (OpenCode also reads JSONC): it
+/// is kept as it is.
+pub(crate) fn with_entries(existing: Option<&str>, entries: &[(&str, String)]) -> Option<String> {
+    let kept = match existing.filter(|text| !text.trim().is_empty()) {
         None => Vec::new(),
         Some(text) => serde_json::from_str::<Entries>(text).ok()?.0,
     };
-    let mut out = String::from("{");
-    for (key, value) in entries.iter().filter(|(key, _)| key != "permission") {
-        out.push_str(&serde_json::to_string(key).ok()?);
-        out.push(':');
-        out.push_str(value.get());
-        out.push(',');
+    let kept = kept
+        .iter()
+        .filter(|(key, _)| entries.iter().all(|(replaced, _)| key != replaced))
+        .map(|(key, value)| (key.as_str(), value.get()));
+    let mut out = Vec::new();
+    for (key, value) in kept.chain(entries.iter().map(|(key, value)| (*key, value.as_str()))) {
+        out.push(format!("{}:{value}", serde_json::to_string(key).ok()?));
     }
-    out.push_str(r#""permission":"#);
-    out.push_str(ASK_ALL);
-    out.push('}');
-    Some(out)
+    Some(format!("{{{}}}", out.join(",")))
 }
 
 /// A JSON object's entries in their order, each value as written.

@@ -878,6 +878,17 @@ pub enum Command {
         #[arg(long)]
         whole_prompt: bool,
     },
+    /// Be an ACP agent on the models Ollama serves: asks Ollama what it can run, then becomes the
+    /// OpenCode command after `--` on those models. `ollama-agent login` starts Ollama and signs
+    /// it in, for its cloud models.
+    OllamaAgent {
+        /// `login`: start Ollama when needed, then sign it in to ollama.com.
+        #[arg(value_parser = ["login"])]
+        action: Option<String>,
+        /// The OpenCode command and its arguments, after `--`.
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
     /// Print the dashboard URL and open it in the browser.
     Web {
         /// Open the shipped NEXT agent pane instead of the dashboard.

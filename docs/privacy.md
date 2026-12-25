@@ -285,6 +285,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `monitoring.googleapis.com` | connects | only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Google Cloud credential): reads the pool instances' CPU use; never run by the app | the CI pool's own requests with cmux CI's credential | only `cmux vm pool`, run by cmux's own CI | the app never runs it |
 | `o4507547940749312.ingest.us.sentry.io` | connects | crash and error reports, scrubbed (below), only when telemetry is on | crash and error reports, scrubbed | only after you turn telemetry on | `app.sendAnonymousTelemetry` off (the default) |
 | `objects.githubusercontent.com` | connects | the same release and log files, on GitHub's older download host; also the pinned cmux-rd release download on a joined Linux machine | a download request for the file asked for (no account data) | when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub | no setting yet; the cmux-rd download never runs on a machine that is not joined |
+| `ollama.com` | connects | Ollama: its public list of cloud models, when a chat uses an Ollama that is signed in; and the Ollama download, when Install runs | a plain request for the public list or the download, no account data; Ollama itself sends a cloud model's prompts under your Ollama account | when you use Ollama signed in to ollama.com, or install Ollama from the agent picker | sign out with `ollama signout`, or don't use Ollama |
 | `open.bigmodel.cn` | connects | the Zhipu BigModel API (Z.ai in mainland China), when you add it in Settings > Models | your prompts, the files and output the agent sends, and your Zhipu BigModel key; the key alone when Settings reads its model list | when you add Zhipu BigModel in Settings > Models, or an agent uses your Zhipu BigModel key | remove the Zhipu BigModel key in Settings > Models |
 | `openaccess-api.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `openaccess-cdn.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
@@ -422,7 +423,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `netflix.com` | opens | a site the address bar suggests before it is in your history |
 | `npmjs.com` | opens | a site the address bar suggests before it is in your history |
 | `nytimes.com` | opens | a site the address bar suggests before it is in your history |
-| `ollama.com` | opens | a provider's download page, opened from Settings |
 | `openai.com` | opens | a site the address bar suggests before it is in your history |
 | `developers.openai.com` | opens | setup docs for an agent, opened from onboarding |
 | `platform.openai.com` | opens | a page to get an API key, opened from Settings |

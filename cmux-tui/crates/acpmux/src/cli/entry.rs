@@ -756,6 +756,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 crate::cli::uniichat_agent::run(options).await
             }
         }
+        Some(Command::OllamaAgent { action, command }) => {
+            if action.as_deref() == Some("login") {
+                crate::ollama::login().await
+            } else {
+                crate::ollama::run(&command).await
+            }
+        }
         Some(Command::Stdio { model, preset, effort, policy }) => {
             let (harness, model) = match model {
                 Some(target) => {

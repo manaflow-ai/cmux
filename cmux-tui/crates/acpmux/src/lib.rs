@@ -464,6 +464,7 @@ pub mod native;
 pub mod no_panic;
 pub mod notice_read;
 pub mod offer_mcp;
+pub(crate) mod ollama;
 pub mod oom_rank;
 pub mod opaque_agent_id;
 pub(crate) mod opencode_ask;
