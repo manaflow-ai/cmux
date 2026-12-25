@@ -272,12 +272,15 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         self.assertEqual(shipped["release_profile_main"], "nightly")
         self.assertEqual(shipped["release_profile"], "nightly")
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
-        for name in ("build", "build-linux", "build-linux-retry", "build-darwin-fallback"):
+        # A dispatch with include_intel=true builds the Linux legs like a release cut (#85352), a retried leg as its first try.
+        intel = {name: " || inputs.include_intel == true" for name in ("build-linux", "build-linux-retry")}
+        for name in ("build", "build-intel", "build-linux", "build-linux-retry", "build-darwin-fallback",
+                     "build-darwin-fallback-intel"):
             with self.subTest(job=name):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
                                  [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && "), value)
+                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'" + intel.get(name, "") + "))) && "), value)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
 
