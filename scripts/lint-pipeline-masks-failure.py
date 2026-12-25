@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import os
 import re
 import subprocess
@@ -488,6 +489,8 @@ def is_shell(path: str, text: str) -> bool:
 
 
 def scan_text(path: str, text: str) -> list[Finding]:
+    if is_pinned_copy(path, text.encode()):
+        return []
     if is_workflow(path):
         return scan_workflow(text, path)
     if is_shell(path, text):
@@ -497,6 +500,16 @@ def scan_text(path: str, text: str) -> list[Finding]:
             return [] if pf else scan_shell(text, path, pipefail_from_start=False)
         return scan_shell(text, path, pipefail_from_start=False)
     return []
+
+
+# A served copy of the installer, named by its own sha256: one changed byte and no pinned install command runs it, so
+# a finding there has no fix. The script it is a copy of is judged where it is written.
+PINNED_COPY = re.compile(r"web/public/tui/install-static/([0-9a-f]{64})\.sh")
+
+
+def is_pinned_copy(path: str, data: bytes) -> bool:
+    named = PINNED_COPY.fullmatch(path.replace("\\", "/"))
+    return named is not None and hashlib.sha256(data).hexdigest() == named.group(1)
 
 
 def in_scope(path: str) -> bool:
