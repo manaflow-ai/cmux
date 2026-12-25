@@ -148,6 +148,8 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_TEAM_ACK,
     method::MUX_TEAM_CUSTOMIZATION,
     method::MUX_TEAM_CUSTOMIZE,
+    method::MUX_TEAM_DOC,
+    method::MUX_TEAM_DOCS,
     method::MUX_TEAM_HANDOFF,
     method::MUX_TEAM_INBOX,
     method::MUX_TEAM_LISTEN,

@@ -684,6 +684,10 @@ pub mod method {
     pub const MUX_TEAM_CUSTOMIZATION: &str = "_acpmux/team/customization";
     pub const MUX_TEAM_CUSTOMIZE: &str = "_acpmux/team/customize";
     pub const MUX_TEAM_HANDOFF: &str = "_acpmux/team/handoff";
+    /// RFD 0170 shared documents (`server/team_docs.rs`): the documents the calling principal can
+    /// read, and one document's create, actions and page (suggestions, room, access requests).
+    pub const MUX_TEAM_DOCS: &str = "_acpmux/team/docs";
+    pub const MUX_TEAM_DOC: &str = "_acpmux/team/doc";
     /// An image a session's prompt sent, by its id (`hub/prompt_images.rs`).
     pub const MUX_ATTACHMENT: &str = "_acpmux/attachment";
     /// A turn's before and after picture of the chat's page (`hub/turn_shots.rs`).

@@ -44,3 +44,11 @@ button.tdir-row-button:hover{background:var(--ds-surface-hover)}
 .tdir-tag{flex:none;padding:0 var(--ds-space-1);border-radius:var(--ds-radius-control);font-size:var(--text-caption);letter-spacing:var(--text-caption--letter-spacing);color:var(--agent-muted);background:var(--ds-surface-hover)}
 .tdir-tag[data-mode=wake]{color:var(--agent-status-warning,var(--agent-text))}
 .tdir-ask{margin:0;font-size:var(--text-detail);letter-spacing:var(--text-detail--letter-spacing)}
+/* Documents (SharedDocs.tsx): the list, and the open one's text, suggestions, who is here and access. */
+.tdoc-body{margin:0;max-height:14em;overflow:auto;padding:var(--ds-space-2);border-radius:var(--ds-radius-control);background:var(--ds-surface-hover);font-family:var(--font-mono,ui-monospace);font-size:var(--text-detail);letter-spacing:var(--text-detail--letter-spacing);white-space:pre-wrap;overflow-wrap:anywhere}
+.tdoc-suggestion{display:flex;flex-direction:column;gap:var(--ds-space-1);padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-control)}
+.tdoc-suggestion[data-stale]{opacity:.6}
+.tdoc-edit{margin:0;font-family:var(--font-mono,ui-monospace);font-size:var(--text-detail);letter-spacing:var(--text-detail--letter-spacing);overflow-wrap:anywhere}
+.tdoc-edit del{color:var(--agent-muted)}
+.tdoc-edit ins{text-decoration:none;background:color-mix(in srgb,var(--agent-status-success,var(--agent-text)) 16%,transparent)}
+.tdoc-list .tdir-row-button[aria-current]{background:var(--ds-surface-hover)}
