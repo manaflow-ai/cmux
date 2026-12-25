@@ -48,6 +48,8 @@ export interface ActiveFileState {
   text: string;
   savedText: string;
   hash: string;
+  /** Incremented only on file navigation (`readFile`), never on draft recovery or saves. */
+  navSeq: number;
   /** Incremented when the editor must reload text (disk loads or recovered drafts), never on typing or normal saves. */
   loadSeq: number;
   size: number;
@@ -134,6 +136,7 @@ export class FilesStore {
   private requests = new Map<string, number>();
   private lastRequest = 0;
   private readSeq = 0;
+  private editorReloadSeq = 0;
   private folders = new Map<string, FolderState>();
   private expanded = new Set<string>();
   private selected?: string;
@@ -708,10 +711,16 @@ export class FilesStore {
             this.activeFile?.path === targetPath &&
             !this.activeFile.loading &&
             !this.activeFile.readOnly &&
+            !this.activeFile.saving &&
             this.activeFile.hash === saved.hash &&
             !this.activeFile.dirty
           ) {
-            this.activeFile = { ...this.activeFile, text: stashed.text, loadSeq: ++this.readSeq, dirty: true };
+            this.activeFile = {
+              ...this.activeFile,
+              text: stashed.text,
+              loadSeq: ++this.editorReloadSeq,
+              dirty: true,
+            };
             this.emit();
           }
         }
@@ -850,6 +859,7 @@ export class FilesStore {
   private async readFile(path: string, name: string): Promise<void> {
     if (!this.client) return;
     const seq = ++this.readSeq;
+    const loadSeq = ++this.editorReloadSeq;
     this.pendingReadSaves = null;
     this.activeFile = {
       path,
@@ -857,7 +867,8 @@ export class FilesStore {
       text: "",
       savedText: "",
       hash: "",
-      loadSeq: seq,
+      navSeq: seq,
+      loadSeq,
       size: 0,
       binary: false,
       readOnly: true,
@@ -889,7 +900,8 @@ export class FilesStore {
         text: restored ?? effectiveText,
         savedText: effectiveText,
         hash: effectiveHash,
-        loadSeq: seq,
+        navSeq: seq,
+        loadSeq,
         size: result.size,
         binary: result.binary,
         readOnly: result.readOnly,
@@ -909,7 +921,8 @@ export class FilesStore {
         text: "",
         savedText: "",
         hash: "",
-        loadSeq: seq,
+        navSeq: seq,
+        loadSeq,
         size: 0,
         binary: false,
         readOnly: true,

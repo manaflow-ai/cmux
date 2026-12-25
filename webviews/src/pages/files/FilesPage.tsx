@@ -117,11 +117,11 @@ function useFilesSearch(
   store: FilesStore,
   folders: ReadonlyMap<string, unknown>,
   rootEpoch: number,
-  activeLoadSeq: number | undefined,
+  activeNavSeq: number | undefined,
   isRemote: boolean,
   onOpenSidebar: () => void,
 ) {
-  const [quickOpenScope, setQuickOpenScope] = useState<{ rootEpoch: number; loadSeq: number } | null>(null);
+  const [quickOpenScope, setQuickOpenScope] = useState<{ rootEpoch: number; navSeq: number } | null>(null);
   const [searchState, setSearchState] = useState<{ rootEpoch: number; query: string; index: number }>({
     rootEpoch,
     query: "",
@@ -130,10 +130,10 @@ function useFilesSearch(
   const homeSearchRef = useRef<HTMLInputElement | null>(null);
 
   const quickOpen =
-    activeLoadSeq !== undefined &&
+    activeNavSeq !== undefined &&
     quickOpenScope !== null &&
     quickOpenScope.rootEpoch === rootEpoch &&
-    quickOpenScope.loadSeq === activeLoadSeq;
+    quickOpenScope.navSeq === activeNavSeq;
   const searchQuery = searchState.rootEpoch === rootEpoch ? searchState.query : "";
   const searchIndex = searchState.rootEpoch === rootEpoch ? searchState.index : 0;
 
@@ -142,13 +142,13 @@ function useFilesSearch(
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
         event.preventDefault();
         store.prefetchForSearch();
-        if (activeLoadSeq === undefined) {
+        if (activeNavSeq === undefined) {
           focusRoute(homeSearchRef.current, "person", "Cmd+P focuses Files Home search");
         } else {
           setQuickOpenScope((prev) =>
-            prev && prev.rootEpoch === rootEpoch && prev.loadSeq === activeLoadSeq
+            prev && prev.rootEpoch === rootEpoch && prev.navSeq === activeNavSeq
               ? null
-              : { rootEpoch, loadSeq: activeLoadSeq },
+              : { rootEpoch, navSeq: activeNavSeq },
           );
           setSearchState((prev) => ({
             rootEpoch,
@@ -160,7 +160,7 @@ function useFilesSearch(
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeLoadSeq, rootEpoch, store]);
+  }, [activeNavSeq, rootEpoch, store]);
 
   const searchHits = useMemo<readonly SearchHit[]>(() => {
     void folders;
@@ -174,21 +174,19 @@ function useFilesSearch(
   );
   const handleToggleQuickOpen = useCallback(() => {
     store.prefetchForSearch();
-    if (activeLoadSeq === undefined) {
+    if (activeNavSeq === undefined) {
       setQuickOpenScope(null);
       return;
     }
     setQuickOpenScope((prev) =>
-      prev && prev.rootEpoch === rootEpoch && prev.loadSeq === activeLoadSeq
-        ? null
-        : { rootEpoch, loadSeq: activeLoadSeq },
+      prev && prev.rootEpoch === rootEpoch && prev.navSeq === activeNavSeq ? null : { rootEpoch, navSeq: activeNavSeq },
     );
     setSearchState((prev) => ({
       rootEpoch,
       query: prev.rootEpoch === rootEpoch ? prev.query : "",
       index: 0,
     }));
-  }, [activeLoadSeq, rootEpoch, store]);
+  }, [activeNavSeq, rootEpoch, store]);
 
   const handleSearchChange = useCallback(
     (value: string) => {
@@ -314,7 +312,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     handleSearchChange,
     handleSearchPick,
     handleSearchKeyDown,
-  } = useFilesSearch(store, folders, rootEpoch, activeFile?.loadSeq, isRemote, handleBrowseFiles);
+  } = useFilesSearch(store, folders, rootEpoch, activeFile?.navSeq, isRemote, handleBrowseFiles);
 
   const handleStartCreate = useCallback(
     (folder: string, kind: "file" | "folder") => {

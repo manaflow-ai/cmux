@@ -753,11 +753,19 @@ test("when a reopened file reads the new saved hash before the save reply lands,
   expect(beforeReply.text).toBe("# v2");
   expect(beforeReply.dirty).toBe(false);
 
-  // When the save reply arrives, it restores "# v3" AND increments loadSeq so mounted editors reload it.
+  // When the save reply arrives, it restores "# v3" AND increments loadSeq so mounted editors reload it,
+  // while keeping navSeq unchanged so Quick Open and later saves are unaffected.
   releaseSaveReply?.();
   await savePromise;
   const afterReply = store.getSnapshot().activeFile!;
   expect(afterReply.text).toBe("# v3");
   expect(afterReply.dirty).toBe(true);
   expect(afterReply.loadSeq).toBeGreaterThan(beforeReply.loadSeq);
+  expect(afterReply.navSeq).toBe(beforeReply.navSeq);
+
+  // Saving the recovered draft immediately afterwards succeeds cleanly and clears saving/dirty.
+  holdSaveReply = false;
+  await store.saveActive();
+  expect(store.getSnapshot().activeFile?.saving).toBe(false);
+  expect(store.getSnapshot().activeFile?.dirty).toBe(false);
 });
