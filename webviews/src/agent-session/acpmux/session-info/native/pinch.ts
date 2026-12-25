@@ -36,12 +36,11 @@ export function readPinch(view: Window): Pinch {
  * Returns the stop, which sends no pinch if the last report was one.
  */
 export function reportPinch(view: Window, post: (pinch: Pinch) => void): () => void {
-  let sent = JSON.stringify(NO_PINCH);
+  let sent: Pinch = NO_PINCH;
   let frame = 0;
   const send = (pinch: Pinch) => {
-    const text = JSON.stringify(pinch);
-    if (text === sent) return;
-    sent = text;
+    if (pinch.scale === sent.scale && pinch.left === sent.left && pinch.top === sent.top) return;
+    sent = pinch;
     post(pinch);
   };
   const measure = () => {
@@ -52,7 +51,7 @@ export function reportPinch(view: Window, post: (pinch: Pinch) => void): () => v
     if (!frame) frame = view.requestAnimationFrame(measure);
   };
   view.visualViewport?.addEventListener("resize", schedule);
-  view.visualViewport?.addEventListener("scroll", schedule);
+  view.visualViewport?.addEventListener("scroll", schedule, { passive: true });
   measure();
   return () => {
     view.visualViewport?.removeEventListener("resize", schedule);
