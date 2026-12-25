@@ -12,38 +12,60 @@
 //! any icon on a folder). A daemon refusal of these comes back as the
 //! command's error.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
 use crate::{
-    BOOKMARKS_BAR, Bookmark, BookmarkError, BookmarkImport, BookmarkImportNode, BookmarkInput,
-    BookmarkOp, BookmarkUpdate, MAX_BOOKMARK_DEPTH, MAX_BOOKMARKS_PER_PROFILE, OTHER_BOOKMARKS,
-    ensure_valid, is_root, stored_ms, validate_bookmark_id, validate_import_nodes, validate_key,
-    validate_kind_url, validate_profile_shape, validate_title, validate_url,
+    BOOKMARKS_BAR, Bookmark, BookmarkError, BookmarkInput, BookmarkOp, BookmarkUpdate,
+    MAX_BOOKMARK_DEPTH, MAX_BOOKMARKS_PER_PROFILE, OTHER_BOOKMARKS, ensure_valid, is_root,
+    stored_ms, validate_bookmark_id, validate_key, validate_kind_url, validate_profile_shape,
+    validate_title, validate_url,
 };
 
 /// Levels the daemon's recursive subtree query reaches (`level <= 66`, then
 /// one more).
-const SUBTREE_LEVELS: usize = 67;
+pub(crate) const SUBTREE_LEVELS: usize = 67;
 /// Longest parent chain walked before the chain counts as broken.
 const MAX_PARENT_CHAIN: usize = MAX_BOOKMARK_DEPTH + 1;
-/// Ids tried per minted id before an import is refused.
-const MINT_ATTEMPTS: usize = 64;
+
+/// Where a parent's ordered children live inside [`Tree`].
+#[derive(Clone, Copy)]
+pub(crate) enum ParentKey {
+    Bar,
+    Other,
+    Slot(usize),
+}
 
 /// One browser profile's nodes and each parent's ordered children. Every
 /// node's `index` is its position among its siblings.
 #[derive(Debug, Clone, Default)]
 pub struct Tree {
-    profile: String,
-    nodes: HashMap<String, Bookmark>,
-    children: HashMap<String, Vec<String>>,
+    pub(crate) profile: String,
+    /// Slot-indexed storage for live nodes (`None` means freed and listed in `free`).
+    pub(crate) slots: Vec<Option<Bookmark>>,
+    /// Ordered child slots for each live node slot (empty `Vec` for leaves).
+    pub(crate) slot_children: Vec<Vec<usize>>,
+    /// Recycled slot indices from deleted nodes.
+    pub(crate) free: Vec<usize>,
+    /// Number of live nodes (`slots` containing `Some`).
+    pub(crate) live_count: usize,
+    /// Bookmark id -> slot index.
+    pub(crate) by_id: HashMap<String, usize>,
+    /// Ordered child slots of [`BOOKMARKS_BAR`].
+    bar: Vec<usize>,
+    /// Ordered child slots of [`OTHER_BOOKMARKS`].
+    other: Vec<usize>,
+    /// Ordered child slots of orphan parents not present in `by_id` (only from `from_listing`).
+    pub(crate) orphan_children: HashMap<String, Vec<usize>>,
 }
 
 /// Two trees are equal when they list the same nodes in the same order.
 impl PartialEq for Tree {
     fn eq(&self, other: &Self) -> bool {
-        self.profile == other.profile && self.listing() == other.listing()
+        self.profile == other.profile
+            && self.live_count == other.live_count
+            && self.listing_refs() == other.listing_refs()
     }
 }
 
@@ -70,25 +92,60 @@ impl Tree {
         profile: impl Into<String>,
         listing: impl IntoIterator<Item = Bookmark>,
     ) -> Self {
-        let mut tree = Self::new(profile);
-        let mut groups = HashMap::<String, Vec<(usize, usize, String)>>::new();
-        for (order, mut node) in listing.into_iter().enumerate() {
-            if tree.nodes.contains_key(&node.id) {
+        let iter = listing.into_iter();
+        let hint = iter.size_hint().0;
+        let mut tree = Self {
+            profile: profile.into(),
+            slots: Vec::with_capacity(hint),
+            slot_children: Vec::new(),
+            free: Vec::new(),
+            live_count: 0,
+            by_id: HashMap::with_capacity(hint),
+            bar: Vec::new(),
+            other: Vec::new(),
+            orphan_children: HashMap::new(),
+        };
+        for mut node in iter {
+            if tree.by_id.contains_key(&node.id) {
                 continue;
             }
             node.browser_profile_id.clone_from(&tree.profile);
-            groups.entry(node.parent.clone()).or_default().push((
-                node.index,
-                order,
-                node.id.clone(),
-            ));
-            tree.nodes.insert(node.id.clone(), node);
+            let slot = tree.slots.len();
+            tree.by_id.insert(node.id.clone(), slot);
+            tree.slots.push(Some(node));
         }
-        for (parent, mut members) in groups {
-            members.sort_unstable();
-            tree.children
-                .insert(parent.clone(), members.into_iter().map(|(_, _, id)| id).collect());
-            tree.reindex(&parent);
+        tree.live_count = tree.slots.len();
+        tree.slot_children.resize_with(tree.slots.len(), Vec::new);
+
+        for (slot, entry) in tree.slots.iter().enumerate() {
+            let Some(node) = entry else { continue };
+            let parent = node.parent.as_str();
+            if parent == BOOKMARKS_BAR {
+                tree.bar.push(slot);
+            } else if parent == OTHER_BOOKMARKS {
+                tree.other.push(slot);
+            } else if let Some(&parent_slot) = tree.by_id.get(parent) {
+                if let Some(kids) = tree.slot_children.get_mut(parent_slot) {
+                    kids.push(slot);
+                }
+            } else if let Some(kids) = tree.orphan_children.get_mut(parent) {
+                kids.push(slot);
+            } else {
+                tree.orphan_children.insert(node.parent.clone(), vec![slot]);
+            }
+        }
+
+        normalize_group(&mut tree.slots, &mut tree.bar);
+        normalize_group(&mut tree.slots, &mut tree.other);
+        for kids in &mut tree.slot_children {
+            if !kids.is_empty() {
+                normalize_group(&mut tree.slots, kids);
+            }
+        }
+        for kids in tree.orphan_children.values_mut() {
+            if !kids.is_empty() {
+                normalize_group(&mut tree.slots, kids);
+            }
         }
         tree
     }
@@ -98,22 +155,27 @@ impl Tree {
     }
 
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.live_count
     }
 
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.live_count == 0
     }
 
     pub fn get(&self, id: &str) -> Option<&Bookmark> {
-        self.nodes.get(id)
+        let &slot = self.by_id.get(id)?;
+        self.slots.get(slot).and_then(Option::as_ref)
     }
 
     /// The children of a root or folder, in order.
     pub fn children(&self, parent: &str) -> Vec<&Bookmark> {
-        self.children
-            .get(parent)
-            .map(|ids| ids.iter().filter_map(|id| self.nodes.get(id)).collect())
+        self.children_slice(parent)
+            .map(|slots| {
+                slots
+                    .iter()
+                    .filter_map(|&slot| self.slots.get(slot).and_then(Option::as_ref))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -121,29 +183,96 @@ impl Tree {
     /// `bar` tree, then the `other` tree; nodes no root reaches follow,
     /// grouped by parent.
     pub fn listing(&self) -> Vec<Bookmark> {
-        let mut groups = self
-            .children
-            .iter()
-            .filter(|(_, ids)| !ids.is_empty())
-            .map(|(parent, ids)| (parent.as_str(), ids))
-            .collect::<BTreeMap<_, _>>();
-        let mut ordered = Vec::with_capacity(self.nodes.len());
-        let mut stack = Vec::<&str>::new();
-        for root in [OTHER_BOOKMARKS, BOOKMARKS_BAR] {
-            if let Some(ids) = groups.remove(root) {
-                stack.extend(ids.iter().rev().map(String::as_str));
+        self.listing_refs().into_iter().cloned().collect()
+    }
+
+    fn listing_refs(&self) -> Vec<&Bookmark> {
+        let mut ordered = Vec::with_capacity(self.live_count);
+        let mut visited = vec![false; self.slots.len()];
+        let mut stack = Vec::<usize>::new();
+        stack.extend(self.other.iter().rev().copied());
+        stack.extend(self.bar.iter().rev().copied());
+        while let Some(slot) = stack.pop() {
+            if let Some(seen) = visited.get_mut(slot)
+                && !*seen
+            {
+                *seen = true;
+                if let Some(kids) = self.slot_children.get(slot)
+                    && !kids.is_empty()
+                {
+                    stack.extend(kids.iter().rev().copied());
+                }
+            }
+            if let Some(Some(node)) = self.slots.get(slot) {
+                ordered.push(node);
             }
         }
-        while let Some(id) = stack.pop() {
-            if let Some(ids) = groups.remove(id) {
-                stack.extend(ids.iter().rev().map(String::as_str));
+        if ordered.len() < self.live_count {
+            let mut orphans = Vec::<(&str, &[usize])>::new();
+            for (parent, kids) in &self.orphan_children {
+                if !kids.is_empty() {
+                    orphans.push((parent.as_str(), kids.as_slice()));
+                }
             }
-            if let Some(node) = self.nodes.get(id) {
-                ordered.push(node.clone());
+            for (slot, kids) in self.slot_children.iter().enumerate() {
+                if !kids.is_empty()
+                    && !visited.get(slot).copied().unwrap_or(false)
+                    && let Some(Some(node)) = self.slots.get(slot)
+                {
+                    orphans.push((node.id.as_str(), kids.as_slice()));
+                }
+            }
+            orphans.sort_unstable_by_key(|(parent, _)| *parent);
+            for (_, kids) in orphans {
+                ordered.extend(
+                    kids.iter().filter_map(|&slot| self.slots.get(slot).and_then(Option::as_ref)),
+                );
             }
         }
-        for ids in groups.into_values() {
-            ordered.extend(ids.iter().filter_map(|id| self.nodes.get(id)).cloned());
+        ordered
+    }
+
+    /// Consumes the tree and returns its listing without cloning each [`Bookmark`].
+    pub(crate) fn into_listing(mut self) -> Vec<Bookmark> {
+        let mut ordered = Vec::with_capacity(self.live_count);
+        let mut stack = Vec::<usize>::new();
+        let other = std::mem::take(&mut self.other);
+        let bar = std::mem::take(&mut self.bar);
+        stack.extend(other.into_iter().rev());
+        stack.extend(bar.into_iter().rev());
+        while let Some(slot) = stack.pop() {
+            if let Some(kids) = self.slot_children.get_mut(slot)
+                && !kids.is_empty()
+            {
+                let taken = std::mem::take(kids);
+                stack.extend(taken.into_iter().rev());
+            }
+            if let Some(node) = self.slots.get_mut(slot).and_then(Option::take) {
+                ordered.push(node);
+            }
+        }
+        if ordered.len() < self.live_count {
+            let mut orphans = Vec::<(String, Vec<usize>)>::new();
+            for (parent, kids) in std::mem::take(&mut self.orphan_children) {
+                if !kids.is_empty() {
+                    orphans.push((parent, kids));
+                }
+            }
+            for (slot, kids) in self.slot_children.iter_mut().enumerate() {
+                if !kids.is_empty()
+                    && let Some(Some(node)) = self.slots.get(slot)
+                {
+                    orphans.push((node.id.clone(), std::mem::take(kids)));
+                }
+            }
+            orphans.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            for (_, kids) in orphans {
+                for slot in kids {
+                    if let Some(node) = self.slots.get_mut(slot).and_then(Option::take) {
+                        ordered.push(node);
+                    }
+                }
+            }
         }
         ordered
     }
@@ -194,7 +323,7 @@ impl Tree {
                 validate_bookmark_id(&id)?;
                 id
             }
-            None => self.mint_ids(1, mint)?.pop().unwrap_or_default(),
+            None => self.mint_one(mint)?,
         };
         validate_profile_shape(&input.browser_profile_id)?;
         validate_kind_url(&input.kind, input.url.as_deref())?;
@@ -212,22 +341,22 @@ impl Tree {
             }
             None => now_ms,
         };
-        if let Some(existing) = self.nodes.get(&id) {
+        if let Some(existing) = self.get(&id) {
             return Ok((existing.clone(), false));
         }
         self.ensure_profile(&input.browser_profile_id)?;
-        let parent_depth = self.resolve_parent(&input.parent)?;
+        let (parent_key, parent_depth) = self.resolve_parent(&input.parent)?;
         ensure_valid!(TooDeep;
             parent_depth < MAX_BOOKMARK_DEPTH,
             "bookmarks nest at most {MAX_BOOKMARK_DEPTH} deep"
         );
         self.ensure_capacity(0, 1)?;
-        let count = self.sibling_count(&input.parent);
+        let count = self.sibling_count_key(parent_key);
         let index = input.index.unwrap_or(count).min(count);
         let bookmark = Bookmark {
-            id: id.clone(),
+            id,
             browser_profile_id: self.profile.clone(),
-            parent: input.parent.clone(),
+            parent: input.parent,
             kind: input.kind,
             index,
             title: input.title,
@@ -238,9 +367,11 @@ impl Tree {
             last_used_ms: None,
             icon: None,
         };
-        self.insert_child(bookmark, index);
-        self.reindex(&input.parent);
-        Ok((self.existing(&id)?.clone(), true))
+        let created = bookmark.clone();
+        let slot = self.alloc_node(bookmark);
+        self.insert_slot_into_parent(parent_key, slot, index);
+        self.reindex_parent_range(parent_key, index.saturating_add(1), usize::MAX);
+        Ok((created, true))
     }
 
     fn update(
@@ -259,36 +390,45 @@ impl Tree {
         if let Some(Some(last_used_ms)) = update.last_used_ms {
             stored_ms("last_used_ms", last_used_ms)?;
         }
-        let before = self.existing(id)?.clone();
+        let slot = self.existing_slot(id)?;
+        let existing = self.slot_ref(slot, id)?;
         ensure_valid!(InvalidKind;
-            update.url.is_none() || before.kind == "url",
+            update.url.is_none() || existing.kind == "url",
             "a folder has no url"
         );
         ensure_valid!(InvalidKind;
-            update.icon.is_none() || before.kind == "folder",
+            update.icon.is_none() || existing.kind == "folder",
             "only a folder has an icon"
         );
-        let mut after = before.clone();
+        let changed = update.title.as_deref().is_some_and(|t| t != existing.title)
+            || update.url.as_deref().is_some_and(|u| existing.url.as_deref() != Some(u))
+            || update.favicon_key.as_ref().is_some_and(|f| *f != existing.favicon_key)
+            || update.last_used_ms.is_some_and(|m| m != existing.last_used_ms)
+            || update.icon.as_ref().is_some_and(|i| *i != existing.icon);
+        if !changed {
+            return Ok((existing.clone(), false));
+        }
+        let node = self
+            .slots
+            .get_mut(slot)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| BookmarkError::not_found(format!("unknown bookmark {id}")))?;
         if let Some(title) = update.title {
-            after.title = title;
+            node.title = title;
         }
         if let Some(url) = update.url {
-            after.url = Some(url);
+            node.url = Some(url);
         }
         if let Some(favicon_key) = update.favicon_key {
-            after.favicon_key = favicon_key;
+            node.favicon_key = favicon_key;
         }
         if let Some(last_used_ms) = update.last_used_ms {
-            after.last_used_ms = last_used_ms;
+            node.last_used_ms = last_used_ms;
         }
         if let Some(icon) = update.icon {
-            after.icon = icon;
+            node.icon = icon;
         }
-        let changed = after != before;
-        if changed {
-            self.nodes.insert(id.to_string(), after.clone());
-        }
-        Ok((after, changed))
+        Ok((node.clone(), true))
     }
 
     fn move_to(
@@ -298,147 +438,134 @@ impl Tree {
         index: usize,
     ) -> Result<(Bookmark, bool), BookmarkError> {
         validate_bookmark_id(id)?;
-        let node = self.existing(id)?.clone();
-        let parent_depth = self.resolve_parent(parent)?;
+        let slot = self.existing_slot(id)?;
+        let (same_parent, old_index, old_parent_key) = {
+            let existing = self.slot_ref(slot, id)?;
+            (existing.parent == parent, existing.index, self.parent_key_of(&existing.parent))
+        };
+        let (dest_key, parent_depth) = self.resolve_parent(parent)?;
         if !is_root(parent) {
             ensure_valid!(Cycle;
-                !self.ancestors(parent)?.contains(&id),
+                !self.has_ancestor(parent, id)?,
                 "a folder cannot move into itself or a descendant"
             );
         }
-        let changed = if node.parent == parent {
-            let order = self.children.entry(node.parent.clone()).or_default();
+        if same_parent {
+            let order = self.parent_vec_mut(dest_key);
             let last = order.len().saturating_sub(1);
-            let old = node.index.min(last);
+            let old = old_index.min(last);
             let new = index.min(last);
-            if new != old && old < order.len() {
-                let moved = order.remove(old);
-                order.insert(new.min(order.len()), moved);
+            let changed = if new != old && old < order.len() {
+                let moved_slot = order.remove(old);
+                let insert_at = new.min(order.len());
+                order.insert(insert_at, moved_slot);
+                true
+            } else {
+                false
+            };
+            if changed {
+                self.reindex_parent_range(dest_key, old.min(new), old.max(new).saturating_add(1));
             }
-            self.reindex(parent);
-            new != old
+            Ok((self.slot_ref(slot, id)?.clone(), changed))
         } else {
             ensure_valid!(TooDeep;
-                parent_depth.saturating_add(self.subtree_height(id)) <= MAX_BOOKMARK_DEPTH,
+                parent_depth.saturating_add(self.subtree_height(slot)) <= MAX_BOOKMARK_DEPTH,
                 "bookmarks nest at most {MAX_BOOKMARK_DEPTH} deep"
             );
-            self.detach(id, &node.parent);
-            let index = index.min(self.sibling_count(parent));
-            let mut moved = node;
-            moved.parent = parent.to_string();
-            self.insert_child(moved, index);
-            self.reindex(parent);
-            true
-        };
-        Ok((self.existing(id)?.clone(), changed))
+            self.detach_slot(slot, old_parent_key, old_index);
+            let dest_index = index.min(self.sibling_count_key(dest_key));
+            if let Some(Some(node)) = self.slots.get_mut(slot) {
+                node.parent.clear();
+                node.parent.push_str(parent);
+                node.index = dest_index;
+            }
+            self.insert_slot_into_parent(dest_key, slot, dest_index);
+            self.reindex_parent_range(dest_key, dest_index.saturating_add(1), usize::MAX);
+            Ok((self.slot_ref(slot, id)?.clone(), true))
+        }
     }
 
     fn delete(&mut self, id: &str) -> Result<Vec<String>, BookmarkError> {
         validate_bookmark_id(id)?;
-        let parent = self.existing(id)?.parent.clone();
-        let deleted = self.subtree_ids(id);
-        self.detach(id, &parent);
-        for value in &deleted {
-            self.nodes.remove(value);
-            self.children.remove(value);
+        let root_slot = self.existing_slot(id)?;
+        let (parent_key, hint_index) = {
+            let existing = self.slot_ref(root_slot, id)?;
+            (self.parent_key_of(&existing.parent), existing.index)
+        };
+        let deleted_slots = self.subtree_slots_ordered(root_slot);
+        let mut deleted = Vec::with_capacity(deleted_slots.len());
+        self.detach_slot(root_slot, parent_key, hint_index);
+        for slot in deleted_slots {
+            if let Some(kids) = self.slot_children.get_mut(slot) {
+                kids.clear();
+            }
+            if let Some(removed) = self.slots.get_mut(slot).and_then(Option::take) {
+                self.by_id.remove(&removed.id);
+                deleted.push(removed.id);
+                self.live_count = self.live_count.saturating_sub(1);
+                self.free.push(slot);
+            }
         }
         Ok(deleted)
     }
 
-    fn import(
-        &mut self,
-        import: BookmarkImport,
-        now_ms: u64,
-        mint: &mut dyn FnMut() -> String,
-    ) -> Result<(Vec<String>, usize), BookmarkError> {
-        let profile = import.browser_profile_id.as_str();
-        validate_profile_shape(profile)?;
-        validate_key("source_key", import.source_key.as_deref())?;
-        let (count, height) = validate_import_nodes(&import.nodes)?;
-        ensure_valid!(count > 0, "nodes cannot be empty");
-        if import.replace {
-            ensure_valid!(import.source_key.is_some(), "replace needs a source_key");
-            ensure_valid!(
-                import.nodes.first().is_some_and(|node| node.kind == "folder"),
-                "replace needs a folder as the first node"
-            );
-        }
-        self.ensure_profile(profile)?;
-        let parent_depth = self.resolve_parent(&import.parent)?;
-        let existing = if import.replace {
-            self.nodes
-                .values()
-                .filter(|node| node.kind == "folder" && node.source_key == import.source_key)
-                .min_by(|a, b| (a.created_ms, &a.id).cmp(&(b.created_ms, &b.id)))
-                .map(|node| node.id.clone())
-        } else {
-            None
-        };
-        if let Some(folder) = existing {
-            let stored = self.existing(&folder)?.clone();
-            let folder_depth = self.node_depth(&folder)?;
-            ensure_valid!(TooDeep;
-                folder_depth.saturating_sub(1).saturating_add(height) <= MAX_BOOKMARK_DEPTH,
-                "bookmarks nest at most {MAX_BOOKMARK_DEPTH} deep"
-            );
-            let old = self.subtree_ids(&folder);
-            self.ensure_capacity(old.len(), count)?;
-            let root_title =
-                import.nodes.first().map(|node| node.title.clone()).unwrap_or_default();
-            let root_children =
-                import.nodes.first().and_then(|node| node.children.as_deref()).unwrap_or_default();
-            let rest = import.nodes.get(1..).unwrap_or_default();
-            let mut ids = self.mint_ids(count.saturating_sub(1), mint)?.into_iter();
-            for value in old.iter().filter(|value| **value != folder) {
-                self.nodes.remove(value);
-                self.children.remove(value);
-            }
-            self.children.remove(&folder);
-            if let Some(node) = self.nodes.get_mut(&folder) {
-                node.title = root_title;
-            }
-            self.insert_import_nodes(&folder, 0, root_children, None, now_ms, &mut ids);
-            let mut root_ids = vec![folder];
-            if !rest.is_empty() {
-                let after = stored.index.saturating_add(1);
-                root_ids.extend(self.insert_import_nodes(
-                    &stored.parent,
-                    after,
-                    rest,
-                    None,
-                    now_ms,
-                    &mut ids,
-                ));
-            }
-            return Ok((root_ids, count));
-        }
-        ensure_valid!(TooDeep;
-            parent_depth.saturating_add(height) <= MAX_BOOKMARK_DEPTH,
-            "bookmarks nest at most {MAX_BOOKMARK_DEPTH} deep"
-        );
-        self.ensure_capacity(0, count)?;
-        let siblings = self.sibling_count(&import.parent);
-        let index = import.index.unwrap_or(siblings).min(siblings);
-        let mut ids = self.mint_ids(count, mint)?.into_iter();
-        let root_ids = self.insert_import_nodes(
-            &import.parent,
-            index,
-            &import.nodes,
-            import.source_key.as_deref(),
-            now_ms,
-            &mut ids,
-        );
-        Ok((root_ids, count))
-    }
-
     // MARK: Reads
 
-    fn existing(&self, id: &str) -> Result<&Bookmark, BookmarkError> {
-        self.nodes.get(id).ok_or_else(|| BookmarkError::not_found(format!("unknown bookmark {id}")))
+    fn existing_slot(&self, id: &str) -> Result<usize, BookmarkError> {
+        self.by_id
+            .get(id)
+            .copied()
+            .ok_or_else(|| BookmarkError::not_found(format!("unknown bookmark {id}")))
+    }
+
+    fn slot_ref(&self, slot: usize, id: &str) -> Result<&Bookmark, BookmarkError> {
+        self.slots
+            .get(slot)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| BookmarkError::not_found(format!("unknown bookmark {id}")))
+    }
+
+    fn slot_id(&self, slot: usize) -> &str {
+        self.slots.get(slot).and_then(Option::as_ref).map_or("", |node| node.id.as_str())
+    }
+
+    pub(crate) fn parent_key_of(&self, parent: &str) -> Option<ParentKey> {
+        if parent == BOOKMARKS_BAR {
+            Some(ParentKey::Bar)
+        } else if parent == OTHER_BOOKMARKS {
+            Some(ParentKey::Other)
+        } else {
+            self.by_id.get(parent).copied().map(ParentKey::Slot)
+        }
+    }
+
+    fn children_slice(&self, parent: &str) -> Option<&[usize]> {
+        if parent == BOOKMARKS_BAR {
+            Some(&self.bar)
+        } else if parent == OTHER_BOOKMARKS {
+            Some(&self.other)
+        } else if let Some(&slot) = self.by_id.get(parent) {
+            self.slot_children.get(slot).map(Vec::as_slice)
+        } else {
+            self.orphan_children.get(parent).map(Vec::as_slice)
+        }
+    }
+
+    pub(crate) fn parent_vec_mut(&mut self, key: ParentKey) -> &mut Vec<usize> {
+        match key {
+            ParentKey::Bar => &mut self.bar,
+            ParentKey::Other => &mut self.other,
+            ParentKey::Slot(slot) => {
+                if slot >= self.slot_children.len() {
+                    self.slot_children.resize_with(slot.saturating_add(1), Vec::new);
+                }
+                self.slot_children.get_mut(slot).unwrap_or(&mut self.bar)
+            }
+        }
     }
 
     /// The op's profile must be this tree's.
-    fn ensure_profile(&self, profile: &str) -> Result<(), BookmarkError> {
+    pub(crate) fn ensure_profile(&self, profile: &str) -> Result<(), BookmarkError> {
         validate_profile_shape(profile)?;
         if profile != self.profile {
             return Err(BookmarkError::not_found(format!("unknown browser profile {profile}")));
@@ -447,95 +574,136 @@ impl Tree {
     }
 
     /// Depth of a node: a child of a root is 1.
-    fn node_depth(&self, id: &str) -> Result<usize, BookmarkError> {
+    pub(crate) fn node_depth(&self, id: &str) -> Result<usize, BookmarkError> {
         let mut depth = 0usize;
         let mut current = id;
         while !is_root(current) {
             depth = depth.saturating_add(1);
             ensure_valid!(depth <= MAX_PARENT_CHAIN, "bookmark {id} has a broken parent chain");
-            current =
-                self.nodes.get(current).map(|node| node.parent.as_str()).ok_or_else(|| {
-                    BookmarkError::invalid(format!("bookmark {id} has a missing ancestor"))
-                })?;
+            current = self.get(current).map(|node| node.parent.as_str()).ok_or_else(|| {
+                BookmarkError::invalid(format!("bookmark {id} has a missing ancestor"))
+            })?;
         }
         Ok(depth)
     }
 
-    /// Every ancestor of a node, nearest first, the node included, roots
-    /// excluded.
-    fn ancestors<'a>(&'a self, id: &'a str) -> Result<Vec<&'a str>, BookmarkError> {
-        let mut chain = Vec::new();
+    /// Whether `target` is `id` or an ancestor of `id` (roots excluded),
+    /// still validating the full parent chain to a root.
+    fn has_ancestor(&self, id: &str, target: &str) -> Result<bool, BookmarkError> {
+        let mut len = 0usize;
         let mut current = id;
+        let mut found = false;
         while !is_root(current) {
-            ensure_valid!(
-                chain.len() <= MAX_PARENT_CHAIN,
-                "bookmark {id} has a broken parent chain"
-            );
-            chain.push(current);
-            current =
-                self.nodes.get(current).map(|node| node.parent.as_str()).ok_or_else(|| {
-                    BookmarkError::invalid(format!("bookmark {id} has a missing ancestor"))
-                })?;
+            ensure_valid!(len <= MAX_PARENT_CHAIN, "bookmark {id} has a broken parent chain");
+            if current == target {
+                found = true;
+            }
+            len = len.saturating_add(1);
+            current = self.get(current).map(|node| node.parent.as_str()).ok_or_else(|| {
+                BookmarkError::invalid(format!("bookmark {id} has a missing ancestor"))
+            })?;
         }
-        Ok(chain)
+        Ok(found)
     }
 
     /// A valid parent: a root, or a folder of this tree. Returns the
-    /// parent's depth (0 for a root).
-    fn resolve_parent(&self, parent: &str) -> Result<usize, BookmarkError> {
-        if is_root(parent) {
-            return Ok(0);
+    /// parent's storage key and depth (0 for a root).
+    pub(crate) fn resolve_parent(&self, parent: &str) -> Result<(ParentKey, usize), BookmarkError> {
+        if parent == BOOKMARKS_BAR {
+            return Ok((ParentKey::Bar, 0));
+        }
+        if parent == OTHER_BOOKMARKS {
+            return Ok((ParentKey::Other, 0));
         }
         ensure_valid!(InvalidParent;
             validate_bookmark_id(parent).is_ok(),
             "parent must be \"bar\", \"other\" or a folder id"
         );
         let profile = &self.profile;
+        let Some(&slot) = self.by_id.get(parent) else {
+            return Err(BookmarkError::invalid(format!(
+                "parent {parent} is not a folder of browser profile {profile}"
+            ))
+            .because(crate::Reason::InvalidParent));
+        };
         ensure_valid!(InvalidParent;
-            self.nodes.get(parent).is_some_and(|folder| folder.kind == "folder"),
+            self.slots.get(slot).and_then(Option::as_ref).is_some_and(|folder| folder.kind == "folder"),
             "parent {parent} is not a folder of browser profile {profile}"
         );
-        self.node_depth(parent)
+        Ok((ParentKey::Slot(slot), self.node_depth(parent)?))
     }
 
     /// A node and its descendants by level, each level sorted by id (the
     /// daemon's `ORDER BY level, id`).
-    fn subtree_levels(&self, id: &str) -> Vec<Vec<String>> {
-        let mut levels = vec![vec![id.to_string()]];
-        while levels.len() < SUBTREE_LEVELS {
-            let mut next = levels
-                .last()
-                .into_iter()
-                .flatten()
-                .filter_map(|value| self.children.get(value))
-                .flatten()
-                .cloned()
-                .collect::<Vec<_>>();
+    fn subtree_slots_ordered(&self, root: usize) -> Vec<usize> {
+        let mut frontier = vec![root];
+        let mut next = Vec::<usize>::new();
+        let mut ordered = vec![root];
+        let mut levels = 1usize;
+        while levels < SUBTREE_LEVELS {
+            next.clear();
+            for &slot in &frontier {
+                if let Some(kids) = self.slot_children.get(slot) {
+                    next.extend(kids.iter().copied());
+                }
+            }
             if next.is_empty() {
                 break;
             }
-            next.sort_unstable();
-            levels.push(next);
+            next.sort_unstable_by(|&a, &b| self.slot_id(a).cmp(self.slot_id(b)));
+            ordered.extend(next.iter().copied());
+            std::mem::swap(&mut frontier, &mut next);
+            levels = levels.saturating_add(1);
         }
-        levels
-    }
-
-    /// A node and its descendants, the node first.
-    fn subtree_ids(&self, id: &str) -> Vec<String> {
-        self.subtree_levels(id).into_iter().flatten().collect()
+        ordered
     }
 
     /// Levels of a subtree: 1 for a node without children.
-    fn subtree_height(&self, id: &str) -> usize {
-        self.subtree_levels(id).len()
+    fn subtree_height(&self, root: usize) -> usize {
+        let mut frontier = vec![root];
+        let mut next = Vec::<usize>::new();
+        let mut height = 1usize;
+        while height < SUBTREE_LEVELS {
+            next.clear();
+            let mut saw_any = false;
+            for &slot in &frontier {
+                if let Some(kids) = self.slot_children.get(slot)
+                    && !kids.is_empty()
+                {
+                    saw_any = true;
+                    for &kid in kids {
+                        if self.slot_children.get(kid).is_some_and(|c| !c.is_empty()) {
+                            next.push(kid);
+                        }
+                    }
+                }
+            }
+            if !saw_any {
+                break;
+            }
+            height = height.saturating_add(1);
+            if next.is_empty() {
+                break;
+            }
+            std::mem::swap(&mut frontier, &mut next);
+        }
+        height
     }
 
-    fn sibling_count(&self, parent: &str) -> usize {
-        self.children.get(parent).map_or(0, Vec::len)
+    pub(crate) fn sibling_count_key(&self, key: ParentKey) -> usize {
+        match key {
+            ParentKey::Bar => self.bar.len(),
+            ParentKey::Other => self.other.len(),
+            ParentKey::Slot(slot) => self.slot_children.get(slot).map_or(0, Vec::len),
+        }
     }
 
-    fn ensure_capacity(&self, removed: usize, added: usize) -> Result<(), BookmarkError> {
-        let total = self.nodes.len().saturating_sub(removed).saturating_add(added);
+    pub(crate) fn ensure_capacity(
+        &self,
+        removed: usize,
+        added: usize,
+    ) -> Result<(), BookmarkError> {
+        let total = self.live_count.saturating_sub(removed).saturating_add(added);
         ensure_valid!(TooLarge;
             total <= MAX_BOOKMARKS_PER_PROFILE,
             "a profile holds at most {MAX_BOOKMARKS_PER_PROFILE} bookmarks"
@@ -543,95 +711,131 @@ impl Tree {
         Ok(())
     }
 
-    /// `count` ids that are well formed, unused and distinct, minted before
-    /// anything changes.
-    fn mint_ids(
-        &self,
-        count: usize,
-        mint: &mut dyn FnMut() -> String,
-    ) -> Result<Vec<String>, BookmarkError> {
-        let mut ids = Vec::with_capacity(count);
-        let mut taken = HashSet::with_capacity(count);
-        while ids.len() < count {
-            let fresh = (0..MINT_ATTEMPTS).map(|_| mint()).find(|id| {
-                validate_bookmark_id(id).is_ok()
-                    && !self.nodes.contains_key(id)
-                    && !taken.contains(id)
-            });
-            let Some(id) = fresh else {
-                return Err(BookmarkError::invalid("no free bookmark id could be minted"));
-            };
-            taken.insert(id.clone());
-            ids.push(id);
-        }
-        Ok(ids)
-    }
-
     // MARK: Writes
 
-    /// Puts `node` at `index` among its parent's children (clamped). The
-    /// caller reindexes the parent.
-    fn insert_child(&mut self, node: Bookmark, index: usize) {
-        let siblings = self.children.entry(node.parent.clone()).or_default();
-        siblings.insert(index.min(siblings.len()), node.id.clone());
-        self.nodes.insert(node.id.clone(), node);
-    }
-
-    /// Takes `id` out of its parent's children; its later siblings close the gap.
-    fn detach(&mut self, id: &str, parent: &str) {
-        if let Some(siblings) = self.children.get_mut(parent) {
-            siblings.retain(|value| value != id);
-        }
-        self.reindex(parent);
-    }
-
-    /// Every child of `parent` gets its position as its `index`.
-    fn reindex(&mut self, parent: &str) {
-        let Some(ids) = self.children.get(parent) else { return };
-        for (position, id) in ids.iter().enumerate() {
-            if let Some(node) = self.nodes.get_mut(id) {
-                node.index = position;
+    pub(crate) fn alloc_node(&mut self, node: Bookmark) -> usize {
+        let id = node.id.clone();
+        let slot = if let Some(reused) = self.free.pop() {
+            if let Some(entry) = self.slots.get_mut(reused) {
+                *entry = Some(node);
             }
+            if let Some(kids) = self.slot_children.get_mut(reused) {
+                kids.clear();
+            }
+            reused
+        } else {
+            let next = self.slots.len();
+            self.slots.push(Some(node));
+            self.slot_children.push(Vec::new());
+            next
+        };
+        if !self.orphan_children.is_empty()
+            && let Some(orphans) = self.orphan_children.remove(&id)
+            && let Some(kids) = self.slot_children.get_mut(slot)
+        {
+            *kids = orphans;
         }
+        self.by_id.insert(id, slot);
+        self.live_count = self.live_count.saturating_add(1);
+        slot
     }
 
-    /// Inserts imported nodes under `parent` from `start`; `nodes[0]`
-    /// carries `source_key` when it is a folder. Returns the ids of `nodes`.
-    fn insert_import_nodes(
-        &mut self,
-        parent: &str,
-        start: usize,
-        nodes: &[BookmarkImportNode],
-        source_key: Option<&str>,
-        now_ms: u64,
-        ids: &mut std::vec::IntoIter<String>,
-    ) -> Vec<String> {
-        let mut created = Vec::with_capacity(nodes.len());
-        for (offset, node) in nodes.iter().enumerate() {
-            let Some(id) = ids.next() else { break };
-            let bookmark = Bookmark {
-                id: id.clone(),
-                browser_profile_id: self.profile.clone(),
-                parent: parent.to_string(),
-                kind: node.kind.clone(),
-                index: 0,
-                title: node.title.clone(),
-                url: node.url.clone(),
-                favicon_key: None,
-                source_key: source_key
-                    .filter(|_| offset == 0 && node.kind == "folder")
-                    .map(str::to_string),
-                created_ms: node.created_ms.unwrap_or(now_ms),
-                last_used_ms: None,
-                icon: None,
+    fn insert_slot_into_parent(&mut self, parent: ParentKey, slot: usize, index: usize) {
+        let siblings = self.parent_vec_mut(parent);
+        let at = index.min(siblings.len());
+        siblings.insert(at, slot);
+    }
+
+    /// Takes `slot` out of its parent's children; its later siblings close the gap.
+    fn detach_slot(&mut self, slot: usize, parent: Option<ParentKey>, hint_index: usize) {
+        if let Some(parent_key) = parent {
+            let siblings = self.parent_vec_mut(parent_key);
+            let pos = if siblings.get(hint_index).is_some_and(|&value| value == slot) {
+                Some(hint_index)
+            } else {
+                siblings.iter().position(|&value| value == slot)
             };
-            self.insert_child(bookmark, start.saturating_add(offset));
-            if let Some(children) = &node.children {
-                self.insert_import_nodes(&id, 0, children, None, now_ms, ids);
+            if let Some(pos) = pos {
+                siblings.remove(pos);
+                self.reindex_parent_range(parent_key, pos, usize::MAX);
             }
-            created.push(id);
+            return;
         }
-        self.reindex(parent);
-        created
+        let orphan_parent =
+            self.slots.get(slot).and_then(Option::as_ref).map(|node| node.parent.clone());
+        if let Some(parent_id) = orphan_parent
+            && let Some(siblings) = self.orphan_children.get_mut(&parent_id)
+        {
+            let pos = if siblings.get(hint_index).is_some_and(|&value| value == slot) {
+                Some(hint_index)
+            } else {
+                siblings.iter().position(|&value| value == slot)
+            };
+            if let Some(pos) = pos {
+                siblings.remove(pos);
+                for (offset, &child_slot) in siblings.iter().enumerate().skip(pos) {
+                    if let Some(Some(node)) = self.slots.get_mut(child_slot) {
+                        node.index = offset;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Updates `index` for children of `parent` in `start..end_exclusive`.
+    pub(crate) fn reindex_parent_range(
+        &mut self,
+        parent: ParentKey,
+        start: usize,
+        end_exclusive: usize,
+    ) {
+        let ids: &[usize] = match parent {
+            ParentKey::Bar => &self.bar,
+            ParentKey::Other => &self.other,
+            ParentKey::Slot(slot) => match self.slot_children.get(slot) {
+                Some(v) => v,
+                None => return,
+            },
+        };
+        let end = end_exclusive.min(ids.len());
+        let Some(slice) = ids.get(start..end) else { return };
+        for (offset, &child_slot) in slice.iter().enumerate() {
+            if let Some(Some(node)) = self.slots.get_mut(child_slot) {
+                node.index = start.saturating_add(offset);
+            }
+        }
+    }
+}
+
+/// Ensures one parent's child slots are sorted by `(index, listing_order)` and
+/// carry contiguous `0..len` indices; skips sorting and writes when already so.
+fn normalize_group(slots: &mut [Option<Bookmark>], group: &mut [usize]) {
+    let mut sorted = true;
+    let mut exact = true;
+    let mut prev_index = 0usize;
+    for (pos, &slot) in group.iter().enumerate() {
+        let idx = slots.get(slot).and_then(Option::as_ref).map_or(0, |node| node.index);
+        if pos > 0 && idx < prev_index {
+            sorted = false;
+        }
+        if idx != pos {
+            exact = false;
+        }
+        prev_index = idx;
+    }
+    if exact {
+        return;
+    }
+    if !sorted {
+        group.sort_unstable_by_key(|&slot| {
+            (slots.get(slot).and_then(Option::as_ref).map_or(0, |node| node.index), slot)
+        });
+    }
+    for (pos, &slot) in group.iter().enumerate() {
+        if let Some(Some(node)) = slots.get_mut(slot)
+            && node.index != pos
+        {
+            node.index = pos;
+        }
     }
 }
