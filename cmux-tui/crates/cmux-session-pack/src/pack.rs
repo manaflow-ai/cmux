@@ -446,15 +446,20 @@ pub(crate) mod kept_index {
         index: BlobIndex,
     }
 
-    static KEPT: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+    static KEPT: Mutex<std::collections::VecDeque<Entry>> =
+        Mutex::new(std::collections::VecDeque::new());
 
     /// The kept index of session `name` in the store at `root` and how many of `tables` (the
     /// kept segments', in order) it holds; an empty index and 0 when none fits.
     pub fn take(root: &Path, name: &str, tables: &[Table]) -> (BlobIndex, usize) {
         let entry = {
             let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-            match kept.iter().position(|e| e.name == name && e.root == root) {
-                Some(at) => kept.remove(at),
+            match kept
+                .iter()
+                .position(|e| e.name == name && e.root == root)
+                .and_then(|at| kept.remove(at))
+            {
+                Some(entry) => entry,
                 None => return (BlobIndex::default(), 0),
             }
         };
@@ -476,11 +481,11 @@ pub(crate) mod kept_index {
         }
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         kept.retain(|e| !(e.name == name && e.root == root));
-        kept.push(Entry { root: root.to_path_buf(), name: name.to_owned(), tables, index });
+        kept.push_back(Entry { root: root.to_path_buf(), name: name.to_owned(), tables, index });
         while kept.len() > MAX_SESSIONS
             || kept.iter().map(|e| e.index.len()).sum::<usize>() > MAX_BLOBS
         {
-            kept.remove(0);
+            kept.pop_front();
         }
     }
 }

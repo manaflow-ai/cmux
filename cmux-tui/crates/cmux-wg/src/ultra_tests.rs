@@ -709,6 +709,19 @@ fn the_congestion_controller_defaults_to_bbr_and_cubic_goes_back() {
     assert_eq!(congestion_from(Some("bogus")), CongestionControl::Bbr);
 }
 
+/// A pin that outlived its test, or reached another thread, would run the
+/// other tests of the binary on a controller nobody ships.
+#[test]
+fn a_congestion_pin_ends_with_its_guard_and_holds_on_its_own_thread() {
+    use smoltcp::socket::tcp::CongestionControl;
+    let before = congestion_from_env();
+    let pin = crate::testing::pin_loss_based_congestion();
+    assert_eq!(congestion_from_env(), CongestionControl::Cubic);
+    assert_eq!(std::thread::spawn(congestion_from_env).join().unwrap(), before);
+    drop(pin);
+    assert_eq!(congestion_from_env(), before);
+}
+
 /// An idle keepalive (an empty data message) leaves as one datagram in every
 /// mode and with Auto's floor: no copies, no parity. The session's first one
 /// (counter 0, which confirms a handshake) keeps its repair, and so does

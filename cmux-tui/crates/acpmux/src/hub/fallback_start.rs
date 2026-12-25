@@ -127,7 +127,7 @@ pub(super) struct ConversationMark {
     agent_session_id: Option<String>,
     agent_session_family: Option<String>,
     previous_agent_session_ids: Vec<String>,
-    retired_agent_session_ids: Vec<String>,
+    retired_agent_session_ids: std::collections::VecDeque<String>,
     claude_unstored: bool,
     claude_unstored_work: bool,
     claude_profile: Option<String>,

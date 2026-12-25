@@ -188,8 +188,24 @@ pub struct LineSplitter {
 impl LineSplitter {
     /// Adds `bytes` and returns every line they complete, in order.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
-        self.pending.extend_from_slice(bytes);
         let mut lines = Vec::new();
+        if self.pending.is_empty() {
+            let mut start = 0;
+            while let Some(offset) =
+                bytes.get(start..).and_then(|rest| rest.iter().position(|b| *b == b'\n'))
+            {
+                let end = start + offset;
+                lines.push(bytes.get(start..end).map(<[u8]>::to_vec).unwrap_or_default());
+                start = end + 1;
+            }
+            if let Some(tail) = bytes.get(start..)
+                && !tail.is_empty()
+            {
+                self.pending.extend_from_slice(tail);
+            }
+            return lines;
+        }
+        self.pending.extend_from_slice(bytes);
         let mut start = 0;
         while let Some(offset) =
             self.pending.get(start..).and_then(|rest| rest.iter().position(|b| *b == b'\n'))
@@ -198,7 +214,11 @@ impl LineSplitter {
             lines.push(self.pending.get(start..end).map(<[u8]>::to_vec).unwrap_or_default());
             start = end + 1;
         }
-        self.pending.drain(..start);
+        if start == self.pending.len() {
+            self.pending.clear();
+        } else if start > 0 {
+            self.pending.drain(..start);
+        }
         lines
     }
 
