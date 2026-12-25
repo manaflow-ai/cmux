@@ -185,10 +185,15 @@ async fn a_move_under_way_is_its_movers() {
     let dir = tempfile::tempdir().unwrap();
     let (hub, s) = chat().await;
     let mark = moving(&dir.path().join("moves.json"), true);
-    hub.pause_for_cloud(&s, Some(mark)).await.unwrap();
+    let answer = hub.pause_for_cloud(&s, Some(mark)).await.unwrap();
+    assert_eq!(answer["inCloud"], json!({}), "the answer names the mover: {answer}");
     assert!(s.move_under_way());
     let e = hub.prompt(&s, text("go on"), "test", false).await.unwrap_err();
-    assert_eq!(e.data.unwrap_or_default()["retryable"], true, "{}", e.message);
+    let data = e.data.unwrap_or_default();
+    assert_eq!(
+        (&data["reason"], &data["retryable"]),
+        (&json!("chat.moving_to_cloud"), &json!(true))
+    );
     assert!(hub.back_from_cloud(&s, SocketPeer::Unknown, false).is_err());
     hub.back_from_cloud(&s, SocketPeer::Pid(std::process::id()), false).unwrap();
     hub.prompt(&s, text("go on"), "test", false).await.unwrap();

@@ -47,7 +47,7 @@ impl Hub {
         self.refuse_second_move(session, cloud.as_ref())?;
         let marked = |mut answer: Value| -> Result<Value, RpcError> {
             if let Some(mark) = &cloud {
-                answer["inCloud"] = json!(mark);
+                answer["inCloud"] = json!(mark.told());
                 self.mark_in_cloud(session, Some(mark.clone()))?;
                 self.watch_mover(session);
             }

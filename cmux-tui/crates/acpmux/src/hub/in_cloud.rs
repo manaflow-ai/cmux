@@ -68,6 +68,11 @@ impl InCloud {
         self.thread_id.is_none()
     }
 
+    /// The mark as every answer has it: no mover's pid or path.
+    pub(super) fn told(&self) -> Self {
+        Self { mover: None, ..self.clone() }
+    }
+
     /// The mark a `_acpmux/pause` asks for; None when it asks for none, or its caller is not a
     /// process of this machine that can be watched.
     pub(crate) fn asked(params: &Value, local: bool, peer: SocketPeer) -> Option<Self> {
@@ -116,7 +121,7 @@ pub(super) fn refusal(session: &Session, mark: &InCloud) -> RpcError {
             .to_owned(),
     };
     RpcError::new(-32000, text).with_data(json!({
-        "reason": "chat.in_cloud",
+        "reason": if mark.moving() { "chat.moving_to_cloud" } else { "chat.in_cloud" },
         "sessionId": id,
         "chatId": mark.chat_id,
         "threadId": mark.thread_id,
@@ -153,9 +158,9 @@ impl Session {
 }
 
 impl Session {
-    /// The mark as it is told: no mover's pid or path.
+    /// The mark, for a client ([`InCloud::told`]).
     pub(crate) fn in_cloud_now(&self) -> Option<InCloud> {
-        self.in_cloud().map(|mark| InCloud { mover: None, ..mark })
+        self.in_cloud().map(|mark| mark.told())
     }
 }
 
