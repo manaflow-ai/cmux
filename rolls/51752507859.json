@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51752507859",
+  "recorded_at": "2026-12-25T08:23:16Z",
+  "reason": "cmux-tui 7943337c89ac changes the image's cmux-tui (pinned b67b4b3eb831)",
+  "dry_run": false,
+  "cmux_tui": "7943337c89ac3bce2fe05737b87defb6e357a824",
+  "fixes": [
+    {
+      "sha": "7943337c89ac3bce2fe05737b87defb6e357a824",
+      "mergedAt": "2026-12-25T07:46:13Z",
+      "subject": "perf(cmux-cookie-sync): zero-alloc SQLite host/candidate grouping, O(N) merge diff, SQL host filter, and streaming baseline JSON (#88791)"
+    },
+    {
+      "sha": "95f4712b1b0d5be845ad9a79c61fdc0f16677dea",
+      "mergedAt": "2026-12-25T07:40:11Z",
+      "subject": "SDK schema checker: compare request fields by their wire name, and know `have` (#88785)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T08:23:16Z",
+    "snapshot_id": "sh-81c40ed0caea4f53a6acff71a7fc5f2f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51752507859): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "77e19fde9f336847c85986391b22c364be5d71bd",
+    "image": "cloud-native-auto-7943337c-51752507859-1",
+    "revision": "ci-51752507859-1",
+    "at": "2026-12-25T08:23:16Z"
+  },
+  "rolled_back": false
+}
