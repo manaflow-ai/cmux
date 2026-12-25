@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51751032943",
+  "recorded_at": "2026-12-25T08:07:28Z",
+  "reason": "cmux-tui b67b4b3eb831 changes the image's cmux-tui (pinned 7e7f756a1287)",
+  "dry_run": false,
+  "cmux_tui": "b67b4b3eb83171c9ad64483b37235ae20c1790c0",
+  "fixes": [
+    {
+      "sha": "b67b4b3eb83171c9ad64483b37235ae20c1790c0",
+      "mergedAt": "2026-12-25T07:35:38Z",
+      "subject": "acpmux: checked JSON reads in the stop and stuck-turn paths (#88774)"
+    },
+    {
+      "sha": "a42b89d8aa4e405b4087b784a6aaf26a7c867a80",
+      "mergedAt": "2026-12-25T07:32:53Z",
+      "subject": "perf(cmux-upstream-error,acpmux,cmux-tui): zero-alloc error classification, priority matching, and device lookup (#88765)"
+    },
+    {
+      "sha": "4339d0b1a62598cb2a2aa7fce2596080469cc65d",
+      "mergedAt": "2026-12-25T06:56:11Z",
+      "subject": "perf(cmux-proxy,cmux-egress,cmux-config): bound global inspected/unlisted caches and zero-alloc theme validation/sort (#88760)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T08:07:28Z",
+    "snapshot_id": "sh-4b9de477044342d5bdfdb4a82f1744ce",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51751032943): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "99b7586e42ec4b7469d364efd7951d2dc436d0d2",
+    "image": "cloud-native-auto-b67b4b3e-51751032943-1",
+    "revision": "ci-51751032943-1",
+    "at": "2026-12-25T08:07:28Z"
+  },
+  "rolled_back": false
+}
