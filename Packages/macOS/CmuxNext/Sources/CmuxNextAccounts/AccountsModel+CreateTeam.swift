@@ -1,5 +1,4 @@
 public import CmuxNextActions
-import CmuxNextDaemonService
 import Foundation
 
 extension AccountsModel {
@@ -20,5 +19,5 @@ extension AccountsModel {
     }
 
     /// Why Create Team… is off: signed out (the palette greys it, the CLI answers this).
-    public static func createTeamUnavailable(signedIn: Bool) -> String? { signedIn ? nil : CloudStrings.signInFirst }
+    public static func createTeamUnavailable(signedIn: Bool, signInFirst: () -> String = { "Sign in to use Cloud machines." }) -> String? { signedIn ? nil : signInFirst() }
 }

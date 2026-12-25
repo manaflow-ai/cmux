@@ -78,7 +78,7 @@ final class KeyWindowObserver {
 
     /// Where the key goes is not known yet: the become of this change posts after the resign, in
     /// this pass, or no window of the app takes the key.
-    private func resign(_ window: NSWindow?) {
+    func resign(_ window: NSWindow?) {
         // A window in deallocation is no window here: a weak reference to it aborts the process
         // (a view that leaves a dying window can post its key notice).
         guard let window, !window.isBeingDeallocated else { return }
@@ -90,7 +90,7 @@ final class KeyWindowObserver {
         settleWhenThePassEnds()
     }
 
-    private func become(_ window: NSWindow?) {
+    func become(_ window: NSWindow?) {
         // A window in deallocation is no window here either, and the resign before it stays a
         // resign with no become: that window is recomputed when the pass ends.
         if let window, window.isBeingDeallocated { return }

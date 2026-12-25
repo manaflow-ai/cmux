@@ -171,34 +171,35 @@ pub fn is_openable(url: &str, enterprise_host: Option<&str>) -> bool {
         None => authority,
     };
     let Some(host) = percent_decoded(host) else { return false };
-    let host = host.to_lowercase();
     if host.is_empty() {
         return false;
     }
-    let enterprise = enterprise_host.is_some_and(|e| !e.is_empty() && host == e.to_lowercase());
-    if host != "github.com" && !enterprise {
+    let enterprise = enterprise_host.is_some_and(|e| {
+        !e.is_empty() && crate::sidebar_row_content::title::eq_ignore_case(&host, e)
+    });
+    if !host.eq_ignore_ascii_case("github.com") && !enterprise {
         return false;
     }
     let Some(path) = percent_decoded(path) else { return false };
-    let parts: Vec<&str> = path.split('/').collect();
+    let mut parts = path.split('/');
     let plain = |s: &str| {
-        !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        !s.is_empty()
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
     matches!(
-        parts.as_slice(),
-        ["", owner, repo, "pull", number]
-            if plain(owner)
-                && plain(repo)
-                && !number.is_empty()
-                && number.chars().all(|c| c.is_ascii_digit())
+        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(""), Some(owner), Some(repo), Some("pull"), Some(number), None)
+            if plain(owner) && plain(repo) && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
     )
 }
 
 /// `owner/repo` of a `https://<host>/owner/repo/pull/N` URL; empty for another.
 pub fn repository_of(url: &str) -> String {
-    let parts: Vec<&str> = url.split('/').filter(|part| !part.is_empty()).collect();
-    match parts.as_slice() {
-        ["https:", _, owner, repo, "pull", _, ..] => format!("{owner}/{repo}"),
+    let mut parts = url.split('/').filter(|part| !part.is_empty());
+    match (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("https:"), Some(_), Some(owner), Some(repo), Some("pull"), Some(_)) => {
+            format!("{owner}/{repo}")
+        }
         _ => String::new(),
     }
 }

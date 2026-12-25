@@ -206,6 +206,8 @@ type Turn = {
   resolve: (r: Json) => void;
   reject: (e: Error) => void;
   cancelled: boolean;
+  /** Cloud has the prompt: what its log says from here on is this turn's. */
+  sent?: boolean;
   failed?: string;
   timer?: ReturnType<typeof setTimeout>;
   /** The stop of the last machine turn that ended under this prompt. */
@@ -1200,6 +1202,7 @@ export class Bridge {
         this.logins.started(s.id, thread.id);
         void folder?.send();
         this.extras.started(thread, extra, s.repo);
+        turn.sent = true;
         s.threadId = thread.id;
         s.thread = thread;
         s.inferenceMode = routeMode(thread.inferenceMode) ?? s.inferenceMode;
@@ -1221,6 +1224,7 @@ export class Bridge {
         if (seen) this.subscribe(s, await seen);
         await delivered;
         await this.within(this.client.prompt(s.threadId, text, { inferenceMode: s.inferenceMode, ...(content.length ? { content } : {}) }), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        turn.sent = true;
       }
     } catch (e) {
       if (e instanceof CloudError && e.refusal?.code === MACHINE_DELETED) {
@@ -1456,10 +1460,16 @@ export class Bridge {
         }
         const loading = s.loading;
         s.loading = undefined;
+        // A turn that failed before this subscription began (a start refused as soon as its machine was up), or while
+        // the connection was down, is told only here: the thread already says `error`, so no `thread` message follows,
+        // and the chat looked at work for good. An error already shown is an earlier turn's: a chat that failed once can
+        // be asked again, and its thread says `error` until Cloud has the new prompt.
+        const failed = m.thread.status === "error" && (loading ? s.turn?.sent : m.events.some((e) => e.ev.t === "error" && e.seq > s.lastSeq));
         // A load replays the log as history; any other snapshot (the first subscribe of a new
         // thread, a reconnect) only carries events that may not have been sent on yet.
         for (const e of m.events) this.onEvent(s, e, loading ? (loading.replay ? "replay" : "skip") : "live");
         loading?.resolve();
+        if (failed && s.turn) this.endTurn(s, "error");
         return;
       }
       case "event": {

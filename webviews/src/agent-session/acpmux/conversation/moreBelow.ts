@@ -103,12 +103,28 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
     const box = ref.current;
     if (!box) return;
     const pool = getPool(box.ownerDocument);
-    const onScroll = () => setMoreBelow(box, moreBelow(box));
+    const view = box.ownerDocument.defaultView;
+    let scrollFrame = 0;
+    const onScroll = () => {
+      if (scrollFrame) return;
+      if (view?.requestAnimationFrame) {
+        scrollFrame = view.requestAnimationFrame(() => {
+          scrollFrame = 0;
+          if (box.isConnected) setMoreBelow(box, moreBelow(box));
+        });
+      } else {
+        setMoreBelow(box, moreBelow(box));
+      }
+    };
     box.addEventListener("scroll", onScroll, { passive: true });
     pool.targetToBox.set(box, box);
     pool.resize?.observe(box);
     syncObservedChild(pool, box);
     return () => {
+      if (scrollFrame) {
+        view?.cancelAnimationFrame?.(scrollFrame);
+        scrollFrame = 0;
+      }
       box.removeEventListener("scroll", onScroll);
       pool.pending.delete(box);
       if (pool.targetToBox.get(box) === box) pool.targetToBox.delete(box);

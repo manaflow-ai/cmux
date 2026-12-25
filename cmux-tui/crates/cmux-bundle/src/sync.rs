@@ -125,9 +125,10 @@ impl Sender {
         if root != self.root || bits.len() != self.manifest.chunks.len().div_ceil(8) {
             return Err(Error::Malformed("want"));
         }
-        let mut sent = std::collections::HashSet::new();
+        let mut sent = std::collections::HashSet::with_capacity(self.manifest.chunks.len());
         let mut out = Vec::new();
-        let mut cur = head(CHUNKS, &self.root, 0);
+        let initial_cap = batch_bytes.min(BATCH_BYTES);
+        let mut cur = head(CHUNKS, &self.root, initial_cap);
         for (i, c) in self.manifest.chunks.iter().enumerate() {
             let wanted = bits.get(i / 8).is_some_and(|b| b & (1 << (i % 8)) != 0);
             if !wanted || !sent.insert(c.id) {
@@ -135,7 +136,7 @@ impl Sender {
             }
             let sealed = store.get(&c.id)?.ok_or(Error::Missing(c.id))?;
             if cur.len() > HEAD && cur.len() + 36 + sealed.len() > batch_bytes {
-                out.push(std::mem::replace(&mut cur, head(CHUNKS, &self.root, 0)));
+                out.push(std::mem::replace(&mut cur, head(CHUNKS, &self.root, initial_cap)));
             }
             encode_records([(&c.id, sealed.as_slice())], &mut cur);
         }
@@ -152,6 +153,8 @@ pub struct Receiver {
     key: PairKey,
     manifest: Manifest,
     root: ChunkId,
+    index: std::collections::HashMap<ChunkId, u32>,
+    first_missing: std::cell::Cell<usize>,
 }
 
 impl Receiver {
@@ -160,10 +163,17 @@ impl Receiver {
     pub fn on_offer(key: &PairKey, offer: &[u8]) -> Result<Self> {
         let (root, body) = parse(offer, OFFER)?;
         let manifest = Manifest::decode(body)?;
-        if manifest.root(key) != root {
+        let mut h = key.id_hasher();
+        h.update(b"manifest");
+        h.update(body);
+        if *h.finalize().as_bytes() != root {
             return Err(Error::Seal);
         }
-        Ok(Self { key: key.clone(), manifest, root })
+        let mut index = std::collections::HashMap::with_capacity(manifest.chunks.len());
+        for c in &manifest.chunks {
+            index.entry(c.id).or_insert(c.len);
+        }
+        Ok(Self { key: key.clone(), manifest, root, index, first_missing: std::cell::Cell::new(0) })
     }
 
     /// The manifest.
@@ -193,13 +203,10 @@ impl Receiver {
     /// Checks one sealed chunk from any source and stores it. A chunk the manifest does not name, or
     /// that does not open to its id, is refused and not stored.
     pub fn accept(&self, id: &ChunkId, sealed: &[u8], store: &mut dyn Store) -> Result<()> {
-        let Some(c) = self.manifest.chunks.iter().find(|c| c.id == *id) else {
+        let Some(&expected_len) = self.index.get(id) else {
             return Err(Error::Malformed("chunk not in manifest"));
         };
-        let content = seal::open(&self.key, id, sealed)?;
-        if content.len() != c.len as usize {
-            return Err(Error::Seal);
-        }
+        seal::verify(&self.key, id, sealed, expected_len as usize)?;
         store.put(id, sealed)
     }
 
@@ -212,7 +219,31 @@ impl Receiver {
         for (id, sealed) in decode_records(body)? {
             self.accept(&id, sealed, store)?;
         }
-        Ok(self.missing(store).is_empty())
+        Ok(self.has_all_chunks(store))
+    }
+
+    fn has_all_chunks(&self, store: &dyn Store) -> bool {
+        let chunks = &self.manifest.chunks;
+        let start = self.first_missing.get().min(chunks.len());
+        if let Some(tail) = chunks.get(start..) {
+            for (offset, c) in tail.iter().enumerate() {
+                if !store.has(&c.id) {
+                    self.first_missing.set(start + offset);
+                    return false;
+                }
+            }
+        }
+        // Verify earlier chunks before reporting complete (sound even if a different store is passed).
+        if let Some(head) = chunks.get(..start) {
+            for (idx, c) in head.iter().enumerate() {
+                if !store.has(&c.id) {
+                    self.first_missing.set(idx);
+                    return false;
+                }
+            }
+        }
+        self.first_missing.set(chunks.len());
+        true
     }
 
     /// The bundle's bytes.

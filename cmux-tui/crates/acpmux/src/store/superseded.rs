@@ -125,7 +125,7 @@ pub(super) fn only_output(update: &Map<String, Value>, fields: &BTreeSet<String>
 /// Takes the update's content out and notes how many bytes it held.
 fn leave_out_content(update: &mut Map<String, Value>) {
     let Some(content) = update.remove("content") else { return };
-    let bytes = serde_json::to_string(&content).map_or(0, |s| s.len());
+    let bytes = crate::hub::page_bytes::json_bytes(&content);
     let meta = update.entry("_meta").or_insert_with(|| Value::Object(Map::new()));
     if let Some(meta) = meta.as_object_mut() {
         let acpmux = meta.entry("acpmux").or_insert_with(|| Value::Object(Map::new()));

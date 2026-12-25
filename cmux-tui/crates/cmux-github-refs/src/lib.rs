@@ -205,23 +205,20 @@ fn digits(n: u64) -> u32 {
 /// attaches the earlier repository onto unrelated list items `#1`, `#2`, `#3`.
 fn continues_ref_list(between: &[u16]) -> bool {
     let mut has_connector = false;
-    let mut at = 0;
-    while at < between.len() {
-        let Some(byte) = ascii(between[at]) else { return false };
+    let mut rest = between;
+    while let Some((&unit, after)) = rest.split_first() {
+        let Some(byte) = ascii(unit) else { return false };
         match byte {
-            b' ' | b'\t' => at += 1,
+            b' ' | b'\t' => rest = after,
             b',' | b'/' | b'&' | b'+' => {
                 has_connector = true;
-                at += 1;
+                rest = after;
             }
             b'A'..=b'Z' | b'a'..=b'z' => {
-                let start = at;
-                while at < between.len()
-                    && ascii(between[at]).is_some_and(|b| b.is_ascii_alphabetic())
-                {
-                    at += 1;
-                }
-                let word = &between[start..at];
+                let letter = |&u: &u16| ascii(u).is_some_and(|b| b.is_ascii_alphabetic());
+                let end = rest.iter().position(|u| !letter(u)).unwrap_or(rest.len());
+                let (word, after) = rest.split_at(end);
+                rest = after;
                 let eq = |target: &[u8]| {
                     word.len() == target.len()
                         && word

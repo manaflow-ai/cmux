@@ -1,102 +1,7 @@
 import CmuxNextCloud
 import CmuxNextCompat
-import CryptoKit
 public import Foundation
 import os
-
-/// Per-installation SSH link state: the cmux-tui client identity and
-/// known-daemon records (owner-only), the download cache, and short link
-/// socket paths. Namespaced by bundle id like Cloud's state.
-public struct SSHPaths: Sendable {
-    public let root: URL
-
-    public init(root: URL) { self.root = root }
-
-    /// `ssh-next` in the bundle's own folder under `cmux-next` (``NextSupport/bundleFolder(bundleID:)``);
-    /// builds before kept it in classic cmux's `cmux/<bundle id>`, and the app moves it at launch.
-    public static func standard(bundleID: String?) -> SSHPaths {
-        SSHPaths(root: NextSupport().bundleFolder(bundleID: bundleID).appendingPathComponent("ssh-next", isDirectory: true))
-    }
-
-    public var clientState: URL { root.appendingPathComponent("link-state", isDirectory: true) }
-    public var downloads: URL { root.appendingPathComponent("downloads", isDirectory: true) }
-
-    /// Builds of one artifact the download cache keeps: the one in use and the last two used.
-    public static let downloadsKept = 3
-
-    /// Marks `file` (a download-cache build, `<artifact>-<commit12>`) used now and removes the
-    /// same artifact's other builds past the `kept` most recently used, and their `.partial`
-    /// fetches older than a day. Each build is ~97 MB and every nightly or DEV build fetches its
-    /// own, so the never-pruned cache grew ~1.9 GB a day (11.9 GB, 198 builds on one Mac).
-    public func pruneDownloads(using file: URL, kept: Int = SSHPaths.downloadsKept, now: Date = Date()) {
-        let fm = FileManager.checked
-        try? fm.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
-        let name = file.lastPathComponent
-        guard let dash = name.lastIndex(of: "-"), Self.isCommitPrefix(name[name.index(after: dash)...]) else { return }
-        let artifact = name[...dash]
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let entries = try? fm.contentsOfDirectory(at: downloads, includingPropertiesForKeys: keys) else { return }
-        var builds: [(url: URL, used: Date)] = []
-        for entry in entries where entry.lastPathComponent != name && entry.lastPathComponent.hasPrefix(artifact) {
-            let rest = entry.lastPathComponent.dropFirst(artifact.count)
-            let used = (try? entry.blockingResourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-            if rest.hasSuffix(".partial"), Self.isCommitPrefix(rest.dropLast(".partial".count)) {
-                if now.timeIntervalSince(used) > 86_400 { try? fm.removeItem(at: entry) }
-            } else if Self.isCommitPrefix(rest) {
-                builds.append((entry, used))
-            }
-        }
-        for stale in builds.sorted(by: { $0.used > $1.used }).dropFirst(max(kept - 1, 0)) {
-            try? fm.removeItem(at: stale.url)
-        }
-    }
-
-    private static func isCommitPrefix(_ text: Substring) -> Bool {
-        text.count == 12 && text.allSatisfy(\.isHexDigit)
-    }
-
-    /// The link's local v12 socket, short enough for `sun_path`.
-    public func linkSocket(machineID: String) -> String {
-        // Hashed by its name from before the move to `cmux-next`, so a link an older launch started keeps its socket.
-        let hash = SHA256.hash(data: Data((NextSupport.pathIdentity(root.path) + machineID).utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
-        return (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-ssh-\(hash).sock")
-    }
-
-    public func prepare() throws {
-        for directory in [root, clientState, downloads] {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        }
-    }
-}
-
-/// Why ``SSHMachineLink/socketPath()`` did not return a socket.
-public enum SSHLinkError: Error, Sendable, CustomStringConvertible {
-    /// The machine waits for the user; see `status`.
-    case blocked(SSHConnectionMachine.Status)
-    case ssh(SSHFailure)
-    case needsInstall(InstallNeed)
-    case linkFailed(String)
-    case stopped
-
-    /// Retrying on a timer cannot help; the next try waits for an event.
-    public var waitsForUser: Bool {
-        switch self {
-        case .blocked, .needsInstall, .stopped: true
-        case .ssh(let failure): failure.kind == .authFailed || failure.kind == .hostKeyUntrusted || failure.kind == .sessionInUse
-        case .linkFailed: false
-        }
-    }
-
-    public var description: String {
-        switch self {
-        case .blocked(let status): "waiting: \(status)"
-        case .ssh(let failure): failure.message
-        case .needsInstall(let need): "cmux-tui needs an install: \(need)"
-        case .linkFailed(let text): text
-        case .stopped: "disconnected"
-        }
-    }
-}
 
 /// One SSH machine's link: runs the bundled `cmux-tui remote connect ssh://…`
 /// (SSHCommandLine) at once and returns its local v12 socket, which the app
@@ -143,6 +48,30 @@ public actor SSHMachineLink {
     /// Tests only: see ``SSHLinkAdmin``'s `exchanged`; applies to links started after it.
     func observeAdminExchanges(_ observer: (@Sendable (String, Bool) -> Void)?) {
         adminExchanged = observer
+    }
+
+    /// Updates a machine whose own cmux-tui fails to start the link; true when it took over the
+    /// machine's status (an install ran, or failed and said so). See ``repairFailedRemote(_:reason:)``.
+    private var repair: (@Sendable () async -> Bool)?
+    /// The repair ran for the attempt under way; a person's next open or Reconnect allows one more.
+    private var repaired = false
+    private var repairing = false
+    /// Why this side ended the running link: the machine's session is in use.
+    private var endedInUse: SSHFailure?
+
+    /// Sets what runs when ssh reaches the machine but its cmux-tui ends the link before it
+    /// connects: a build too old to link may need the update that otherwise runs on connect.
+    public func onRemoteFailure(_ repair: @escaping @Sendable () async -> Bool) {
+        self.repair = repair
+    }
+
+    /// Shows an install that is needed to connect. False, and nothing changes, once the link connected
+    /// (it redials while the install is planned) or the person disconnected: an install shown over a
+    /// working link would close its gate.
+    public func startInstallToConnect() -> Bool {
+        guard socket == nil, machine.mayAttempt else { return false }
+        handle(.installStarted)
+        return true
     }
 
     private struct PersonWait {
@@ -292,6 +221,7 @@ public actor SSHMachineLink {
     public func awaitReady(within deadline: Duration) async {
         let until = ContinuousClock.now + deadline
         guard socket == nil, machine.mayAttempt else { return }
+        if !repairing { repaired = false }
         personWait = PersonWait(until: max(personWait?.until ?? until, until), inFlight: personWait?.inFlight ?? false)
         guard let child, child.isRunning, admin != nil else { return }
         await forwardPersonWait(of: child)
@@ -423,6 +353,7 @@ public actor SSHMachineLink {
                                  environment: env)
         try child.start()
         self.child = child
+        endedInUse = nil
         admin = SSHLinkAdmin(localSocket: path, exchanged: adminExchanged)
         linkAnswers = false
         watchFirstDial(child)
@@ -468,6 +399,11 @@ public actor SSHMachineLink {
         let stderr = child.stderrText.split(whereSeparator: \.isNewline)
             .filter { !$0.hasSuffix("; redialing") && $0 != Self.socketReadyLine }.joined(separator: "\n")
         logger.error("ssh link for \(self.host.destination.description, privacy: .public) ended before it connected: \(stderr, privacy: .public)")
+        if let endedInUse {
+            // Its output may still name an earlier dial's failure, which would keep the gate open.
+            handle(.failed(endedInUse))
+            return .ssh(endedInUse)
+        }
         if let refusal = RemoteRefusal.parse(stderr) {
             // A typed refusal is an install or update state, not a failure (cx-z3zh).
             handle(.probed(.refused(refusal)))
@@ -525,10 +461,51 @@ public actor SSHMachineLink {
 
     /// A first dial that failed and goes on shows its reason as unreachable (the link redials it).
     private func reportFirstDial(_ state: SSHLinkState?, of reading: ChildProcess) {
-        guard child === reading, socket == nil, let reason = state?.redialReason else { return }
+        guard child === reading, socket == nil, machine.mayAttempt, let reason = state?.redialReason else { return }
+        if SSHFailure.remoteCommandFailed(reason) {
+            repairFailedRemote(reading, reason: reason)
+            return
+        }
         let text: String
         if case .unreachable(let line)? = SSHFailure.classifyLink(stderr: reason) { text = line } else { text = reason }
         handle(.failed(.unreachable(text)))
+    }
+
+    /// ssh works and the machine's own cmux-tui ended the link. An older build does so when another
+    /// daemon there holds the session, on every dial, and says why only in its own log. The update
+    /// that runs on connect never comes, so it runs here, once per attempt; until it answers the
+    /// machine reads as connecting. The link goes on redialing and reaches the new build itself.
+    private func repairFailedRemote(_ reading: ChildProcess, reason: String) {
+        guard !repairing else { return }
+        guard let repair, !repaired else {
+            reportRemoteFailure(reading, reason: reason)
+            return
+        }
+        repairing = true
+        repaired = true
+        // task-owner: one bounded install or check; its answer is dropped once the link connected or was replaced
+        Task { [weak self] in
+            let handled = await repair()
+            await self?.repairEnded(reading, reason: reason, handled: handled)
+        }
+    }
+
+    private func repairEnded(_ reading: ChildProcess, reason: String, handled: Bool) {
+        repairing = false
+        guard !handled, child === reading, socket == nil, machine.mayAttempt else { return }
+        reportRemoteFailure(reading, reason: reason)
+    }
+
+    /// Shows the machine's own error, never "cannot reach". A session in use cannot pass by
+    /// redialing: the link ends, and ``linkExitedBeforeReady(_:_:generation:)`` closes the gate.
+    private func reportRemoteFailure(_ reading: ChildProcess, reason: String) {
+        let failure = SSHFailure.classifyRemoteCommand(stderr: reading.stderrText, reason: reason)
+        if failure.kind == .sessionInUse {
+            endedInUse = failure
+            reading.terminateProcessOnly()
+            return
+        }
+        handle(.failed(failure))
     }
 
     /// A link that exits (it crashed, or its session is gone) reports it; the

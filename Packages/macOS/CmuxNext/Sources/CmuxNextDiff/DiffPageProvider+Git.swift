@@ -1,5 +1,4 @@
 public import CmuxNextAgentPane
-public import CmuxNextDaemonService
 import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
@@ -164,9 +163,9 @@ extension DiffPageProvider {
 
 /// The running app's diff git: the agent pane's local git link and its staging.
 public final class DiffAgentGit: DiffGitRunning {
-    let link: AgentPaneGitLink
+    let link: any DiffGitLink
 
-    public init(link: AgentPaneGitLink) {
+    public init(link: any DiffGitLink) {
         self.link = link
     }
 
@@ -186,9 +185,7 @@ public final class DiffAgentGit: DiffGitRunning {
     }
 
     public func fingerprint(_ repository: String, scope: AgentPaneGitScope) async throws(AgentPaneGitFailure) -> String {
-        let reply = try Self.parse(try await link.read(
-            "git.fingerprint", params: ["path": .string(repository), "scope": .string(scope.rawValue)],
-            requiring: AgentPaneGitLink.fingerprintCapability))
+        let reply = try Self.parse(try await link.readFingerprint(path: repository, scope: scope.rawValue))
         guard let fingerprint = reply["fingerprint"]?.stringValue else { throw AgentPaneGitFailure.failed }
         return fingerprint
     }

@@ -95,7 +95,7 @@ public actor DaemonUpdatePolicy {
         .appendingPathComponent("daemon-update", isDirectory: true)
 
     /// The bundled acpmux's build (the binary `acpmux host update` pushes); nil when the app has none.
-    nonisolated static func bundledAcpmuxBuild() async -> String? {
+    @concurrent nonisolated static func bundledAcpmuxBuild() async -> String? {
         let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
         guard let acpmux = AcpmuxEnvironment.resolve(build: nil, bundledBinDirectory: bin) else { return nil }
         return await bundledBuild(of: acpmux.executable)
@@ -104,7 +104,7 @@ public actor DaemonUpdatePolicy {
     /// The build `executable --version` names; nil when it does not answer within `bound` on
     /// `clock` (it is stopped then: SIGTERM, SIGKILL 2 s later) or names none. Bounded, since the
     /// queue waits on it before its first target. Tests pass a manual `clock`.
-    nonisolated static func bundledBuild(of executable: URL, within bound: Duration = .seconds(10),
+    @concurrent nonisolated static func bundledBuild(of executable: URL, within bound: Duration = .seconds(10),
                                          clock: any Clock<Duration> = ContinuousClock()) async -> String? {
         guard let outcome = try? await AsyncProcess(clock: clock).run(ProcessRequest(executable, ["--version"], timeout: bound)) else {
             return nil

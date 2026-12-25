@@ -1,4 +1,4 @@
-public import CmuxNextPages
+public import CmuxNextPages; public import CmuxNextSettings
 public import CmuxNextDesign
 public import CmuxNextPalette
 

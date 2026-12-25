@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextIcons
 public import CmuxNextPages
 import CmuxNextSettings

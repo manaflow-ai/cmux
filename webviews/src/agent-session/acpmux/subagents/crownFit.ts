@@ -1,3 +1,4 @@
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
 import { useLayoutEffect } from "react";
 
 // The composer hat's crown bar never draws one thing over another (Leo, 2026-12-08, on a narrow pane: "the composer
@@ -93,7 +94,7 @@ export function useCrownFit(element: HTMLElement | null): void {
       if (!frame) frame = requestAnimationFrame(fit);
     };
     fit();
-    const resize = new ResizeObserver(schedule);
+    const resize = createSharedResizeObserver(schedule);
     resize.observe(element);
     const watched = new Set<Element>();
     const watch = () => {

@@ -116,32 +116,85 @@ pub trait VideoDecoder {
     }
 }
 
-/// Annex-B NAL units of `au` (start codes 00 00 01 or 00 00 00 01).
-pub fn annexb_nals(au: &[u8]) -> impl Iterator<Item = &[u8]> {
-    // Payload starts: the byte after each 00 00 01 (start codes never overlap).
-    let mut starts = Vec::new();
-    let mut skip_to = 0;
-    for (i, w) in au.windows(3).enumerate() {
-        if i >= skip_to && w == [0, 0, 1] {
-            starts.push(i + 3);
-            skip_to = i + 3;
+#[inline(always)]
+fn has_zero_byte(w: u64) -> bool {
+    w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080 != 0
+}
+
+/// Offset of the first `00 00 01` start code in `data`, scanning 8 bytes per step via SWAR.
+#[inline]
+fn find_start_code(data: &[u8]) -> Option<usize> {
+    let mut zeros = 0u32;
+    let mut offset = 0usize;
+    let mut chunks = data.chunks_exact(8);
+    for chunk in chunks.by_ref() {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7] = chunk else { continue };
+        let w = u64::from_ne_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+        if (zeros < 2 || b0 != 1) && !has_zero_byte(w) {
+            zeros = 0;
+            offset += 8;
+            continue;
+        }
+        for (j, &b) in chunk.iter().enumerate() {
+            if zeros >= 2 && b == 1 {
+                return Some(offset + j - 2);
+            }
+            zeros = if b == 0 { zeros + 1 } else { 0 };
+        }
+        offset += 8;
+    }
+    for (j, &b) in chunks.remainder().iter().enumerate() {
+        if zeros >= 2 && b == 1 {
+            return Some(offset + j - 2);
+        }
+        zeros = if b == 0 { zeros + 1 } else { 0 };
+    }
+    None
+}
+
+struct AnnexBNals<'a> {
+    au: &'a [u8],
+    next_start: Option<usize>,
+}
+
+impl<'a> Iterator for AnnexBNals<'a> {
+    type Item = &'a [u8];
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let start = self.next_start?;
+        let rest = self.au.get(start..).unwrap_or_default();
+        match find_start_code(rest) {
+            Some(rel) => {
+                let sc = start + rel;
+                self.next_start = Some(sc + 3);
+                // The next start code begins 3 bytes before its payload, 4 with a leading zero.
+                let end = if sc > 0 && self.au.get(sc - 1) == Some(&0) { sc - 1 } else { sc };
+                self.au.get(start..end.max(start))
+            }
+            None => {
+                self.next_start = None;
+                self.au.get(start..)
+            }
         }
     }
-    let ends: Vec<usize> = starts
-        .iter()
-        .skip(1)
-        .map(|&s| {
-            // The next start code begins 3 bytes before its payload, 4 with a leading zero.
-            let e = s.saturating_sub(3);
-            if e > 0 && au.get(e - 1) == Some(&0) { e - 1 } else { e }
-        })
-        .chain(std::iter::once(au.len()))
-        .collect();
-    starts.into_iter().zip(ends).filter_map(move |(s, e)| au.get(s..e.max(s)))
+}
+
+/// Annex-B NAL units of `au` (start codes 00 00 01 or 00 00 00 01).
+pub fn annexb_nals(au: &[u8]) -> impl Iterator<Item = &[u8]> {
+    AnnexBNals { au, next_start: find_start_code(au).map(|i| i + 3) }
 }
 
 fn h264_is_idr(au: &[u8]) -> bool {
-    annexb_nals(au).any(|nal| nal.first().is_some_and(|b| b & 0x1f == 5))
+    let mut pos = 0usize;
+    while let Some(rel) = find_start_code(au.get(pos..).unwrap_or_default()) {
+        let start = pos + rel + 3;
+        if au.get(start).is_some_and(|&b| b & 0x1f == 5) {
+            return true;
+        }
+        pos = start;
+    }
+    false
 }
 
 fn vp9_is_keyframe(au: &[u8]) -> bool {

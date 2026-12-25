@@ -3,6 +3,7 @@ import CmuxNextBrowserCore
 import CmuxNextWakeups
 import CoreGraphics
 public import WebKit
+import CmuxNextCompat
 
 /// What no picture of a page that the app draws in its place shows: the agent chat's scroll rail.
 ///
@@ -70,7 +71,7 @@ nonisolated struct PageStillOmissions: Sendable {
         guard !answer.isEmpty,
               let request = try? JSONSerialization.data(withJSONObject: ["answer": answer, "width": image.width, "height": image.height] as [String: Any]),
               let reply = BrowserLinkRulesFFI.callData("browser_rules_page_still_rects", request),
-              let rects = try? JSONDecoder().decode([CGRect].self, from: reply), !rects.isEmpty else { return image }
+              let rects = try? JSONCoders.decode([CGRect].self, from: reply), !rects.isEmpty else { return image }
         // The picture's own color space when a bitmap with alpha can take it (an indexed or gray one cannot), else sRGB.
         let spaces = [image.colorSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap { $0 }
         guard let context = spaces.lazy.compactMap({ space in

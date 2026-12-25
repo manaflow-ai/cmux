@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // Long names in the changes tree and the diff tab's files tree: clipped at the right edge with a fade (no ellipsis, no middle
 // truncation that keeps the extension), the +N -M counts always whole, and on hover or keyboard
 // focus the name scrolls once to show its end (the tabs' and workspaces' marquee: ui/titleFade.ts).
@@ -196,8 +197,7 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     attributes: true,
     attributeFilter: ["data-item-path"],
   });
-  const resize = new ResizeObserver(schedule);
-  resize.observe(host);
+  const stopResize = observeElementResize(host, schedule);
   shadow.addEventListener("pointerover", onOver);
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);
@@ -205,7 +205,7 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   schedule();
   return () => {
     mutations.disconnect();
-    resize.disconnect();
+    stopResize();
     stopMotion();
     shadow.removeEventListener("pointerover", onOver);
     host.removeEventListener("pointerleave", onLeave);

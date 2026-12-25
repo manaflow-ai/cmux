@@ -129,8 +129,9 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
               !head.contains(where: \.isWhitespace),
               let encodedBase = base.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let encodedHead = head.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
-        return "\(baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/compare/\(encodedBase)...\(encodedHead)?expand=1"
+        return "\(baseURL.trimmingCharacters(in: Self.slashSet))/compare/\(encodedBase)...\(encodedHead)?expand=1"
     }
+    private nonisolated static let slashSet = CharacterSet(charactersIn: "/")
 
     /// The remote Rust's `git.push` selects, in the same order, for the compare URL.
     static func configuredPushRemote(branch: String,
