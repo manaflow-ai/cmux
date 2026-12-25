@@ -827,4 +827,131 @@ extension CMUXCLI {
         }
         return markers
     }
+
+    /// Resolves Antigravity's native conversation title from
+    /// `conversation_summaries.db` in a detached process and sends the plain
+    /// title to the app's raw panel-title tier (`surface.sync_native_title`).
+    func runAntigravityNativeTitleSyncHook(
+        commandArgs: [String],
+        environment: [String: String],
+        client: SocketClient,
+        telemetry: CLISocketSentryTelemetry
+    ) {
+        guard let sessionId = optionValue(commandArgs, name: "--session"),
+              let workspaceId = optionValue(commandArgs, name: "--workspace"),
+              let surfaceId = optionValue(commandArgs, name: "--surface"),
+              !sessionId.isEmpty, !workspaceId.isEmpty, !surfaceId.isEmpty else {
+            telemetry.breadcrumb("antigravity-hook.native-title-sync.invalid-target")
+            return
+        }
+        let shouldRetry = commandArgs.contains("--retry")
+        let appDataDir = normalizedHookValue(optionValue(commandArgs, name: "--app-data-dir"))
+            ?? AntigravityNativeTitleStore.appDataDir(fromEnvironment: environment)
+        let probe = try? client.sendV2(method: "surface.sync_native_title", params: [
+            "probe": true, "workspace_id": workspaceId, "panel_id": surfaceId
+        ])
+        let titleStore = AntigravityNativeTitleStore(appDataDir: appDataDir)
+        let sessionStore = ClaudeHookSessionStore(processEnv: environment)
+        let retryDelays: [TimeInterval] = shouldRetry ? [0.0, 1.5, 2.5, 4.0] : [0.0]
+
+        var lastSentTitle: String?
+        for (index, delay) in retryDelays.enumerated() {
+            if delay > 0 {
+                Thread.sleep(forTimeInterval: delay)
+            }
+            guard let title = titleStore.title(forSessionId: sessionId) else {
+                continue
+            }
+            if title == lastSentTitle {
+                if index >= 1 { return }
+                continue
+            }
+            guard (try? sessionStore.isCurrent(
+                sessionId: sessionId,
+                workspaceId: workspaceId,
+                surfaceId: surfaceId
+            )) ?? true else {
+                telemetry.breadcrumb("antigravity-hook.native-title-sync.stale")
+                return
+            }
+            do {
+                _ = try client.sendV2(method: "surface.sync_native_title", params: [
+                    "workspace_id": workspaceId,
+                    "panel_id": surfaceId,
+                    "title": title,
+                    "cloud_name_context": probe?["cloud_name_context"] ?? NSNull()
+                ])
+                lastSentTitle = title
+                telemetry.breadcrumb("antigravity-hook.native-title-sync.sent")
+            } catch {
+                telemetry.breadcrumb("antigravity-hook.native-title-sync.send-failed")
+                return
+            }
+            if !shouldRetry || index >= 1 {
+                return
+            }
+        }
+        if lastSentTitle == nil {
+            telemetry.breadcrumb("antigravity-hook.native-title-sync.no-title")
+        }
+    }
+
+    /// Starts Antigravity native title lookup in a detached process so short
+    /// synchronous hooks (`SessionStart`, `PreInvocation`, `Stop`) never block.
+    func spawnDetachedAntigravityNativeTitleSync(
+        def: AgentHookDef,
+        sessionId: String,
+        workspaceId: String,
+        surfaceId: String,
+        artifactDirectoryPath: String?,
+        retry: Bool,
+        environment: [String: String],
+        telemetry: CLISocketSentryTelemetry
+    ) {
+        guard !sessionId.isEmpty, !workspaceId.isEmpty, !surfaceId.isEmpty else { return }
+        let selfPath: String = {
+            if let first = ProcessInfo.processInfo.arguments.first,
+               first.hasPrefix("/"),
+               FileManager.default.isExecutableFile(atPath: first) {
+                return first
+            }
+            if let bundled = normalizedHookValue(environment["CMUX_BUNDLED_CLI_PATH"]),
+               FileManager.default.isExecutableFile(atPath: bundled) {
+                return bundled
+            }
+            return "cmux"
+        }()
+        let appDataDir = AntigravityNativeTitleStore.appDataDir(
+            fromEnvironment: environment,
+            artifactDirectoryPath: artifactDirectoryPath
+        ) ?? ""
+        let command = retry
+            ? "nohup \"$0\" hooks antigravity sync-native-title --session \"$1\" --workspace \"$2\" --surface \"$3\" --app-data-dir \"$4\" --retry </dev/null >/dev/null 2>&1 &"
+            : "nohup \"$0\" hooks antigravity sync-native-title --session \"$1\" --workspace \"$2\" --surface \"$3\" --app-data-dir \"$4\" </dev/null >/dev/null 2>&1 &"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c",
+            command,
+            selfPath,
+            sessionId,
+            workspaceId,
+            surfaceId,
+            appDataDir
+        ]
+        var spawnEnv = environment
+        spawnEnv["CMUX_CLAUDE_HOOK_STATE_PATH"] = agentHookStatePath(
+            sessionStoreSuffix: def.sessionStoreSuffix,
+            env: environment
+        )
+        process.environment = spawnEnv
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            telemetry.breadcrumb("antigravity-hook.native-title-sync.spawn-failed")
+        }
+    }
 }
