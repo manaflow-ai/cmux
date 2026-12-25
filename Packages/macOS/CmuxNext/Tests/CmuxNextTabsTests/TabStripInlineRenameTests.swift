@@ -41,7 +41,7 @@ import Testing
                 "clicks inside the inline rename field must hit the field or its editor, not the strip")
 
         let secondCell = try #require(strip.cells[TabID("s2")])
-        let onSecondTab = secondCell.convert(NSPoint(x: secondCell.bounds.midX, y: secondCell.bounds.midY), to: root)
+        let onSecondTab = strip.tabsClip.convert(NSPoint(x: secondCell.frame.midX, y: secondCell.frame.midY), to: root)
         #expect(strip.hitTest(onSecondTab) === strip, "clicks outside the rename field still hit the strip")
     }
 

@@ -6,8 +6,6 @@ import CmuxNextWakeups
 /// app deactivation (Cmd-Tab) or an orphaned release/stale press cancels the drag cleanly so
 /// `isDragging`, `keyMonitor`, `model.isGestureActive`, and `screen.resizeGestureReleased()` never leak.
 extension DividerHandleView {
-    var hasDragMonitor: Bool { keyMonitor != nil || deactivateToken != nil }
-
     func startKeyMonitor() {
         stopKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
@@ -45,7 +43,7 @@ extension DividerHandleView {
 
     /// A release went elsewhere and its dispatch is over: a drag still alive with the button up cancels cleanly.
     func cancelIfOrphanedRelease() {
-        guard isDragging, !leftButtonIsDown() else { return }
+        guard isDragging, (NSEvent.pressedMouseButtons & 1) == 0 else { return }
         cancelOperation(nil)
     }
 

@@ -224,10 +224,4 @@ public extension NSWindow {
     func removeAppDeactivateObserver(_ id: UUID) {
         WindowKeyFamily.existing(of: self)?.removeDeactivateObserver(id)
     }
-
-    /// Injects a test `NotificationCenter` for this window's key-family and app-deactivate observers.
-    @MainActor
-    func setAppDeactivateNotificationCenterForTesting(_ center: NotificationCenter) {
-        _ = WindowKeyFamily.of(self, environment: WindowKeyEnvironment(center: center))
-    }
 }

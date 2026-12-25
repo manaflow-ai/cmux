@@ -29,8 +29,6 @@ public final class SidebarFloat {
     /// The float started or its slide out landed: the window pins its content to the window edge
     /// while ``SidebarContainerView/isFloatOverlay`` holds, so nothing beside the card moves.
     public var onOverlayChange: (@MainActor () -> Void)?
-    /// Additional sidebar-owned child panels open over this window (e.g. tests or custom panels).
-    public var ownedPanels: @MainActor () -> [NSWindow] = { [] }
     private let container: SidebarContainerView
     private let edgeReveal: HoverReveal
     private let panelReveal: HoverReveal
@@ -128,7 +126,6 @@ public final class SidebarFloat {
         for child in container.window?.childWindows ?? [] where child is any FloatingSidebarChildPanel {
             if (child.isVisible && !child.ignoresMouseEvents) || child.isKeyWindow { panels.append(child) }
         }
-        panels.append(contentsOf: ownedPanels())
         return panels.filter { $0.isVisible || $0.isKeyWindow }
     }
 

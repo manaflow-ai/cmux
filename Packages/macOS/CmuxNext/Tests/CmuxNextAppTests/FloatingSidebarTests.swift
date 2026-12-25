@@ -449,9 +449,10 @@ import Testing
             let (window, root) = hiddenRoot(clock: clock)
             defer { window.close() }
             window.orderFrontRegardless()
-            let ws = SidebarWorkspace(id: WorkspaceID("w1"), title: "One")
-            let group = SidebarGroup(id: GroupID("g1"), name: "Team", workspaces: [ws])
-            root.sidebar.sidebarView.list.update(groups: [group], animated: false)
+            let (seeded, groupIDs) = try GroupPaletteDefaultTests.sidebar([.blue])
+            let groupID = try #require(groupIDs.first)
+            root.sidebar.model.sections = seeded.model.sections
+            root.sidebar.sidebarView.list.reload(animated: false)
             root.sidebar.model.isFloating = true
             root.sidebar.apply()
             root.layoutSubtreeIfNeeded()
@@ -466,8 +467,8 @@ import Testing
                 panel.close()
             }
 
-            root.sidebar.sidebarView.list.groupEditing.open(group.id)
-            #expect(root.sidebar.editingGroup == group.id, "group editor must open while the sidebar floats")
+            root.sidebar.sidebarView.list.groupEditing.open(groupID)
+            #expect(root.sidebar.editingGroup == groupID, "group editor must open while the sidebar floats")
             #expect(root.sidebarFloat.isHeld)
 
             let inEditor = try #require(NSEvent.mouseEvent(

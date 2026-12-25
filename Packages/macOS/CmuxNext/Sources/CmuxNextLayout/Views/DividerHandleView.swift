@@ -66,8 +66,6 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     var isDragging = false { didSet { applyColors() } }
     /// Hovered or dragged with a line shown.
     private var isActive: Bool { (isHovered || isDragging) && showsActiveLine }
-    /// Whether the left mouse button is held now (tests inject their own).
-    var leftButtonIsDown: () -> Bool = { (NSEvent.pressedMouseButtons & 1) != 0 }
     /// Escape, modifier keys, orphaned release, and stale press while a drag runs (``DividerHandleView+DragCleanup``).
     var keyMonitor: Any?
     var deactivateToken: (window: NSWindow, id: UUID)?

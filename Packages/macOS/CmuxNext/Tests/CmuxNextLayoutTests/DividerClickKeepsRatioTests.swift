@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextDesign
+@testable import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextTestSupport
 import Testing
@@ -102,7 +102,7 @@ struct DividerClickKeepsRatioTests {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         let center = NotificationCenter()
-        window.setAppDeactivateNotificationCenterForTesting(center)
+        _ = WindowKeyFamily.of(window, environment: WindowKeyEnvironment(center: center))
         defer { window.closeAfterTest() }
         window.contentView = root
         root.layoutSubtreeIfNeeded()
@@ -116,7 +116,7 @@ struct DividerClickKeepsRatioTests {
         handle.mouseDragged(with: NSEvent.mouseEvent(with: .leftMouseDragged, location: moved, modifierFlags: [], timestamp: 0,
                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
         #expect(handle.isDragging)
-        #expect(handle.hasDragMonitor)
+        #expect(handle.keyMonitor != nil && handle.deactivateToken != nil)
         #expect(model.isGestureActive)
         #expect(screen.activeDrag != nil)
         #expect(provider.follower.activeChanges == [true])
@@ -124,7 +124,7 @@ struct DividerClickKeepsRatioTests {
         center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
 
         #expect(!handle.isDragging, "Cmd-Tab / app deactivation must end divider drag")
-        #expect(!handle.hasDragMonitor, "drag event monitor and deactivation observer must be removed")
+        #expect(handle.keyMonitor == nil && handle.deactivateToken == nil, "drag event monitor and deactivation observer must be removed")
         #expect(!model.isGestureActive, "layout gesture mode must not stay stuck")
         #expect(screen.activeDrag == nil)
         #expect(provider.follower.releasedCount == 1, "resize gesture hold must be released on cancel")
@@ -139,14 +139,13 @@ struct DividerClickKeepsRatioTests {
         let moved = CGPoint(x: start.x - 100, y: start.y)
 
         // 1. Orphaned mouse-up (dispatched elsewhere, never reaching handle.mouseUp) with button up cancels after one turn.
-        handle.leftButtonIsDown = { false }
         handle.mouseDown(with: harness.event(.leftMouseDown, start))
         handle.mouseDragged(with: harness.event(.leftMouseDragged, moved))
         #expect(handle.isDragging && harness.model.isGestureActive)
         _ = handle.dragMonitorSaw(harness.event(.leftMouseUp, moved))
         try await Task.sleep(for: .milliseconds(20))
         #expect(!handle.isDragging, "orphaned mouse-up must cancel the drag")
-        #expect(!handle.hasDragMonitor)
+        #expect(handle.keyMonitor == nil && handle.deactivateToken == nil)
         #expect(!harness.model.isGestureActive)
         #expect(screen.activeDrag == nil)
 
@@ -156,7 +155,7 @@ struct DividerClickKeepsRatioTests {
         #expect(handle.isDragging && harness.model.isGestureActive)
         _ = handle.dragMonitorSaw(harness.event(.leftMouseDown, start))
         #expect(!handle.isDragging, "a new mouse-down while dragging must cancel the stale drag")
-        #expect(!handle.hasDragMonitor)
+        #expect(handle.keyMonitor == nil && handle.deactivateToken == nil)
         #expect(!harness.model.isGestureActive)
         #expect(screen.activeDrag == nil)
     }
