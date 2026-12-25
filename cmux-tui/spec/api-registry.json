@@ -27,10 +27,10 @@
       "compat": null,
       "counts": {
         "errors": 29,
-        "operations": 403
+        "operations": 404
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
-      "digest": "fnv1a64:8b7c944c28fdcbe1",
+      "digest": "fnv1a64:a9efb207ad7373a7",
       "id": "resource-api-v2",
       "lists": {
         "errors": "/errors",
