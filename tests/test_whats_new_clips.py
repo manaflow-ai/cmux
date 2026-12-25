@@ -1269,6 +1269,29 @@ The following build commands failed:
             # Its clip of the new state is still recorded.
             self.assertEqual(plan(exists=lambda url: False)[0], [("phone-better", ["after"]), ("phone-new", ["after"])])
 
+    def test_a_marker_is_written_only_for_a_full_sha_the_plan_names(self):
+        planned, foreign = "a" * 40, "b" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp, "results")
+            (results / "no-build").mkdir(parents=True)
+            for name in (foreign, "a" * 39, "a" * 41, "A" * 40, "g" * 40, "x.json"):
+                (results / "no-build" / name).write_text("x\n")
+            (results / "outside").write_text("x\n")
+            media = mock.Mock()
+            with mock.patch.object(clips, "pr_media_module", return_value=media), mock.patch("sys.stdout", io.StringIO()):
+                for before in (planned, "a" * 39, "a" * 41, "A" * 40, "g" * 40, "x.json", "../outside", "a" * 40 + "\n", "", None):
+                    clips.publish_auto([{"id": "phone", "roles": ["before"], "before": before, "app": "iphone"}],
+                                       results, Path(tmp), "c" * 40)
+                # A row that records no before marks nothing, whatever the record job left.
+                clips.publish_auto([{"id": "phone", "roles": ["after"], "before": foreign, "app": "iphone"}],
+                                   results, Path(tmp), "c" * 40)
+                media.put_files.assert_not_called()
+                (results / "no-build" / planned).write_text(planned + "\n")
+                clips.publish_auto([{"id": "phone", "roles": ["before"], "before": planned, "app": "iphone"}],
+                                   results, Path(tmp), "c" * 40)
+            self.assertEqual([list(call.args[2]) for call in media.put_files.call_args_list],
+                             [[f"whats-new/no-build/{planned}.json"]])
+
     def test_the_record_job_tells_the_publish_job_a_before_does_not_compile(self):
         doc = _safe_load_yaml((SCRIPT.parents[3] / ".github/workflows/cmux-next-iphone-clips.yml").read_text())
         run = next(s for s in doc["jobs"]["record"]["steps"] if s.get("id") == "record")["run"]

@@ -659,6 +659,13 @@ def no_build_url(commit: str) -> str:
     return URL_PREFIX + no_build_path(commit).removeprefix("whats-new/")
 
 
+def reported_no_build(results: Path, commit: str) -> bool:
+    """Whether the record job reported that a planned before's COMMIT does not compile. COMMIT comes from the plan's
+    row, never from a file name in RESULTS, and only a full lowercase SHA is ever a path here: a file in
+    RESULTS/no-build that no planned before names marks nothing."""
+    return re.fullmatch(r"[0-9a-f]{40}", commit) is not None and (results / "no-build" / commit).is_file()
+
+
 def does_not_compile(log: str, commit: str) -> bool:
     """Whether a simulator step's LOG says the before app at COMMIT failed to compile: cmux-next-ios-sim.sh prints the
     end of that build and then `- before: no app at COMMIT: ...`. Only a failed compile command counts. A lost host, a
@@ -1278,7 +1285,7 @@ def _publish_clips(outcomes: list[dict], results: Path, scratch: Path, tip: str,
             # ran out of time. Nothing says the spec fails, so no marker: markers put the befores of a
             # commit that does not compile behind every other row, past PLAN_LIMIT (2026-11-16).
             before = befores.get(clip_id) or ""
-            if role == "before" and re.fullmatch(r"[0-9a-f]{40}", before) and (results / "no-build" / before).is_file():
+            if role == "before" and reported_no_build(results, before):  # a full SHA in this plan, or no marker
                 broken.append(before)
                 clip.update(status="no_tour",
                             reason=f"its app at {before[:12]} does not compile; no later nightly builds it again")
