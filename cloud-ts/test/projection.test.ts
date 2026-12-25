@@ -557,6 +557,10 @@ test("a walk of everything is a few questions: what is below a dependency folder
   const [a, b, ...others] = listed[""]!.filter((e) => e.t === "d").map((e) => e.n) as [string, string, ...string[]];
   expect(others).toHaveLength(3);
   const last = others.at(-1)!;
+  // The same inside one: only what is listed after the asked directory comes with it.
+  const [heavy, heavier] = listed[b]!.map((e) => e.n).filter((n) => n !== "src") as [string, string];
+  expect([heavy, heavier].sort()).toEqual(["dist", "node_modules"]);
+  const below: Record<string, string> = { dist: "assets", node_modules: "pkg/node_modules/dep/build" };
   expect(top.filter((d) => /node_modules|dist/.test(d))).toEqual([]);
   expect(top).toContain("one/src");
   // Asked for one, everything below it comes in the one answer, also the `dist`, `build` and `node_modules` inside it.
@@ -564,8 +568,8 @@ test("a walk of everything is a few questions: what is below a dependency folder
   expect(nm).toEqual([`${a}/node_modules`, `${a}/node_modules/pkg`, `${a}/node_modules/pkg/dist`, `${a}/node_modules/pkg/node_modules`, `${a}/node_modules/pkg/node_modules/dep`, `${a}/node_modules/pkg/node_modules/dep/build`]);
   // The second and third such question: this is `find` or `du`. The rest of the folder comes without being asked for.
   await src.list(`${a}/dist`);
-  const rest = Object.keys((await src.list(`${b}/dist`)).dirs);
-  for (const d of [`${b}/dist/assets`, `${b}/node_modules/pkg/node_modules/dep/build`, `${last}/node_modules/pkg/dist`, `${last}/dist/assets`]) expect(rest).toContain(d);
+  const rest = Object.keys((await src.list(`${b}/${heavy}`)).dirs);
+  for (const d of [`${b}/${heavy}/${below[heavy]}`, `${b}/${heavier}/${below[heavier]}`, `${last}/node_modules/pkg/dist`, `${last}/dist/assets`]) expect(rest).toContain(d);
   expect(src.stats.lists).toBe(4);
 });
 

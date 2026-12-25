@@ -92,22 +92,32 @@ impl Ease {
     }
 }
 
-/// One coordinate of a cubic bezier from 0 to 1 with control values `a`, `b`.
-fn cubic(a: f32, b: f32, u: f32) -> f32 {
-    let v = 1.0 - u;
-    3.0 * v * v * u * a + 3.0 * v * u * u * b + u * u * u
-}
-
-/// y for x = `f` on the CSS cubic-bezier: Newton's method, bisection when it stalls.
+/// y for x = `f` on the CSS cubic-bezier: Horner-form Newton's method, bisection when it stalls.
+#[inline]
 fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, f: f32) -> f32 {
+    if f <= 0.0 {
+        return 0.0;
+    }
+    if f >= 1.0 {
+        return 1.0;
+    }
+    let cx = 3.0 * x1;
+    let bx = 3.0 * (x2 - x1) - cx;
+    let ax = 1.0 - cx - bx;
+    let cy = 3.0 * y1;
+    let by = 3.0 * (y2 - y1) - cy;
+    let ay = 1.0 - cy - by;
+
+    let sample_x = |u: f32| ((ax * u + bx) * u + cx) * u;
+    let sample_y = |u: f32| ((ay * u + by) * u + cy) * u;
+
     let mut u = f;
     for _ in 0..8 {
-        let x = cubic(x1, x2, u) - f;
-        let v = 1.0 - u;
-        let dx = 3.0 * v * v * x1 + 6.0 * v * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2);
+        let x = sample_x(u) - f;
         if x.abs() < 1e-5 {
-            return cubic(y1, y2, u);
+            return sample_y(u);
         }
+        let dx = (3.0 * ax * u + 2.0 * bx) * u + cx;
         if dx.abs() < 1e-6 {
             break;
         }
@@ -116,7 +126,7 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, f: f32) -> f32 {
     let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
     u = f;
     for _ in 0..24 {
-        let x = cubic(x1, x2, u);
+        let x = sample_x(u);
         if (x - f).abs() < 1e-5 {
             break;
         }
@@ -127,7 +137,7 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, f: f32) -> f32 {
         }
         u = 0.5 * (lo + hi);
     }
-    cubic(y1, y2, u)
+    sample_y(u)
 }
 
 /// The theme's colors, linear RGB (`FrameInput`'s ink, paper and accent).
@@ -217,13 +227,13 @@ impl ColorSpec {
         let s = v
             .as_str()
             .ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be a color string"))?;
-        let parts: Vec<&str> = s.split_whitespace().collect();
-        match parts.as_slice() {
-            [one] => {
+        let mut parts = s.split_whitespace();
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(one), None, _, _) => {
                 let p = Paint::parse(one, at)?;
                 Ok(Self { a: p, b: p, mix: 0.0 })
             }
-            [a, pct, b] => {
+            (Some(a), Some(pct), Some(b), None) => {
                 let n = pct
                     .strip_suffix('%')
                     .and_then(|n| n.parse::<f32>().ok())
@@ -347,27 +357,40 @@ impl<K: Clone> Track<K> {
 
     /// The keys around `t` (seconds into the loop) and the eased share of the
     /// way from the first to the second.
+    #[inline]
     pub fn sample(&self, t: f32) -> (&K, &K, f32) {
-        let mut prev: Option<&(f32, K, Ease)> = None;
-        for k in &self.keys {
-            if k.0 > t {
-                let Some(p) = prev else { return (&k.1, &k.1, 0.0) };
-                let span = k.0 - p.0;
-                let f = if span > 0.0 { (t - p.0) / span } else { 1.0 };
-                return (&p.1, &k.1, k.2.apply(f));
-            }
-            prev = Some(k);
+        let n = self.keys.len();
+        if n <= 1 {
+            let v = self.keys.first().map_or(&self.first, |k| &k.1);
+            return (v, v, 0.0);
         }
-        // At or past the last key.
-        let v = prev.map_or(&self.first, |p| &p.1);
-        (v, v, 0.0)
+        let idx = if n <= 8 {
+            self.keys.iter().position(|k| k.0 > t).unwrap_or(n)
+        } else {
+            self.keys.partition_point(|k| k.0 <= t)
+        };
+        if idx == 0 {
+            let v = self.keys.first().map_or(&self.first, |k| &k.1);
+            return (v, v, 0.0);
+        }
+        if idx >= n {
+            let v = self.keys.last().map_or(&self.first, |k| &k.1);
+            return (v, v, 0.0);
+        }
+        let (Some(p), Some(k)) = (self.keys.get(idx - 1), self.keys.get(idx)) else {
+            return (&self.first, &self.first, 0.0);
+        };
+        let span = k.0 - p.0;
+        let f = if span > 0.0 { (t - p.0) / span } else { 1.0 };
+        (&p.1, &k.1, k.2.apply(f))
     }
 }
 
 impl Track<f32> {
+    #[inline]
     pub fn at(&self, t: f32) -> f32 {
         let (a, b, f) = self.sample(t);
-        lerp(*a, *b, f)
+        if f <= 0.0 { *a } else { lerp(*a, *b, f) }
     }
 
     /// A number within `min..=max`, or keys of them.
@@ -377,9 +400,10 @@ impl Track<f32> {
 }
 
 impl Track<[f32; 2]> {
+    #[inline]
     pub fn at(&self, t: f32) -> [f32; 2] {
         let (a, b, f) = self.sample(t);
-        lerp2(*a, *b, f)
+        if f <= 0.0 { *a } else { lerp2(*a, *b, f) }
     }
 
     /// `[x, y]`, each within `min..=max`, or keys of them.
