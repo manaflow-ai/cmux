@@ -7,6 +7,8 @@ use crate::no_panic::{JsonExt, LockExt};
 
 mod agent_credentials;
 use agent_credentials::agent_credentials_update;
+mod attach_options;
+use attach_options::{attach_shows, hold_attach_filter};
 mod brief_start;
 mod briefs;
 pub(super) mod cancel_refused;
@@ -57,6 +59,8 @@ mod settled_attach_tests;
 #[path = "requests/sub_session_start_tests.rs"]
 mod sub_session_start_tests;
 mod successor;
+mod targets;
+use targets::{resolved_session, route_ask_below, route_bare_key};
 mod time_breakdown_gate;
 pub(super) use time_breakdown_gate::without as without_time_breakdown;
 mod turn_opener;
@@ -65,55 +69,6 @@ pub use workflow_dispatch::FEATURE as DURABLE_DISPATCH_FEATURE;
 mod disallowed_tools;
 #[path = "watches.rs"]
 mod watches;
-
-/// Validate the read-free `_acpmux/attach {hold:true}` shape and return its exact-kind filter.
-fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcError> {
-    if params.get("eventStream") != Some(&Value::Bool(true)) {
-        return Err(RpcError::invalid_params("hold attach requires eventStream: true"));
-    }
-    let kinds = params.get("kinds").and_then(Value::as_array).ok_or_else(|| {
-        RpcError::invalid_params("hold attach requires kinds to be an array of exact kinds")
-    })?;
-    if kinds.len() > 16
-        || kinds.iter().any(|kind| {
-            kind.as_str().is_none_or(|kind| {
-                kind.is_empty() || matches!(kind, "transcript" | "mux" | "wire" | "all")
-            })
-        })
-    {
-        return Err(RpcError::invalid_params(
-            "hold attach kinds must contain at most 16 non-empty exact kinds",
-        ));
-    }
-    for name in [
-        "limit",
-        "afterSeq",
-        "beforeSeq",
-        "maxBytes",
-        "toolOutputMaxBytes",
-        "joinChunks",
-        "settled",
-    ] {
-        if params.get(name).is_some() {
-            return Err(RpcError::invalid_params(format!("hold attach does not accept {name}")));
-        }
-    }
-    crate::hub::EventFilter::parse(Some(&Value::Array(kinds.clone())))
-}
-
-/// Whether an `_acpmux/attach` opens the chat on someone's screen, so a hibernated agent wakes
-/// for it (`hub/idle.rs` `wake_for`, cause `click`): it says `visible: true`, or it says nothing
-/// and is no acpmux CLI (the app's pages say; cmux-tui's and the phone's opens say nothing and
-/// were always opens). An acpmux CLI that says nothing is a read (`session tail`, `wait
-/// --match`, a send's reply stream), not an open: on cmux NIGHTLY (2026-11-15) the tools that
-/// tail lanes every few minutes woke 11 idle Chief sub-sessions and about 20 other chats each
-/// pass, a Claude process each for two minutes. `acpmux attach` says `visible: true`.
-fn attach_shows(conn: &Conn, params: &Value) -> bool {
-    match params.get("visible") {
-        Some(Value::Bool(visible)) => *visible,
-        _ => conn.declared().is_none(),
-    }
-}
 
 /// A create's admission ask (`hub/admission.rs`): `forceAdmit`, the Chief's tag
 /// (`chief_asked`), whether the person asks (proven, or this app's pane).
@@ -249,17 +204,6 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, id: &str) {
             s.meta().agent_session_id,
             hub.started_at,
         ));
-    }
-}
-
-fn resolved_session(
-    hub: &Hub,
-    resolved: Option<&Arc<crate::hub::Session>>,
-    params: &Value,
-) -> Result<Arc<crate::hub::Session>, RpcError> {
-    match resolved {
-        Some(session) => Ok(session.clone()),
-        None => hub.resolve(session_key(params)?),
     }
 }
 
@@ -841,67 +785,6 @@ fn caller_sends_no_files(
         Ok(caller) => hub.subsession_attach_check(&caller),
         Err(_) => Ok(()),
     }
-}
-
-/// Swap the bare session key of `m`'s params (`sessionId` or `session`; a send's
-/// `request.sessionId`) for the route [`Hub::key_route`] finds. A method that names no session
-/// or answers itself for a peer's session (`peer_forward.rs`) keeps its params as they are, and
-/// so does `keep`, whose `sessionId` is an exact id this connection owns (`ephemeral.rs`).
-/// A permission answer sent to a chat for an ask pending in an open sub-session below it (the
-/// parent's page draws its children's asks, `hub/asks_below.rs`) names that sub-session from here
-/// on, so every check below is the child's own, as if it had been sent there. Only on this
-/// machine's socket and the app's own pane (`Origin::LocalApp`): the answer still needs what an
-/// answer to the child needs (the person, or a proof); a key that does not resolve, or an ask
-/// pending in the named chat, stays as it was.
-fn route_ask_below(hub: &Arc<Hub>, m: &str, params: &mut Value) {
-    if m != method::MUX_PERMISSION_RESPOND {
-        return;
-    }
-    let Some(field) = ["sessionId", "session"].into_iter().find(|f| params[*f].is_string()) else {
-        return;
-    };
-    let (Some(key), Some(pid)) = (params[field].as_str(), params["permissionId"].as_str()) else {
-        return;
-    };
-    if let Ok(session) = hub.resolve(key)
-        && let Some(child) = hub.asking_below(&session, pid)
-    {
-        params[field] = Value::String(child);
-    }
-}
-
-fn route_bare_key(hub: &Arc<Hub>, m: &str, params: &mut Value) -> Result<(), RpcError> {
-    // A machine named in another case or by a prefix (`new --host`, `dispatch --host`) reads as
-    // the one peer it names, by the same rule (`Hub::host_route`).
-    let host = match m {
-        method::SESSION_NEW | method::MUX_HARNESSES | method::MUX_HARNESS_HEALTH => {
-            params.pointer_mut("/_meta/acpmux/peer")
-        }
-        method::MUX_DISPATCH => {
-            let field = ["host", "target"].into_iter().find(|f| params[*f].is_string());
-            field.and_then(|f| params.get_mut(f))
-        }
-        _ => None,
-    };
-    if let Some(slot) = host
-        && let Some(peer) = slot.as_str().map(|h| hub.host_route(h)).transpose()?.flatten()
-    {
-        *slot = Value::String(peer);
-    }
-    let slot = if m == method::MUX_SEND_QUEUE {
-        params.pointer_mut("/request/sessionId")
-    } else if m != method::MUX_KEEP && super::peer_forward::names_a_session(m) {
-        let field = ["sessionId", "session"].into_iter().find(|f| params[*f].is_string());
-        field.and_then(|f| params.get_mut(f))
-    } else {
-        None
-    };
-    let Some(slot) = slot else { return Ok(()) };
-    let Some(key) = slot.as_str() else { return Ok(()) };
-    if let Some(route) = hub.key_route(key)? {
-        *slot = Value::String(route);
-    }
-    Ok(())
 }
 
 /// Whether a `session/new` starts a sub-session: it names a parent, or omits one
