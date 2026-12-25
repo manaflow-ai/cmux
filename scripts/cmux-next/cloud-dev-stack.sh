@@ -17,7 +17,9 @@
 #   scripts/cmux-next/cloud-dev-stack.sh down --tag T         # stop, delete the stack, its credentials and branches
 #   scripts/cmux-next/cloud-dev-stack.sh gc                   # clean up after stacks the VM reaped
 #
-# up: syncs backend/, libs/, clients/ts/, workers/cmux-vm/sdk/, cmux-next-ios/backend/ and workers/device-hub/
+# up: syncs backend/, libs/, clients/ts/, workers/cmux-vm/sdk/, cmux-next-ios/backend/, cmux-next-ios/contract/
+# (the mobile Worker imports its telemetry schemas) and workers/device-hub/ (SYNC_PATHS; every file a Worker
+# imports must be in them: tests/test_cloud_dev_stack_sync_paths.py)
 # of this worktree (tracked and untracked, not ignored; uncommitted edits included) to the VM, installs each
 # project's dependencies there, starts one `wrangler dev` of the three Workers (the API's env development, the
 # mobile Worker's and the hub's env dev) on three free consecutive tailnet ports and prints their origins:
@@ -89,7 +91,7 @@ PS_ORG=cmux
 DEV_BRANCH=development
 CRED_TTL=192h  # outlives the 7 d retention; an up keeps a credential only while it does (vm_stack.py cred_fresh)
 TURN_ITEM="${CMUX_DEV_STACK_TURN_ITEM:-lqvg75d4awzbveq7ny5gyfeyd4}"  # 1Password "Cloudflare TURN Server API Key" (vault Shared)
-SYNC_PATHS=(backend libs clients/ts workers/cmux-vm/sdk cmux-next-ios/backend workers/device-hub)
+SYNC_PATHS=(backend libs clients/ts workers/cmux-vm/sdk cmux-next-ios/backend cmux-next-ios/contract workers/device-hub)
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 die() { echo "cloud-dev-stack: $*" >&2; exit 1; }
