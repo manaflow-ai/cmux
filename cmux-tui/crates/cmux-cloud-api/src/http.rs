@@ -195,6 +195,7 @@ pub struct Http {
     local_only: bool,
     cloud_backend: Option<&'static str>,
     diagnostics: std::sync::Mutex<Option<crate::CloudBackendDiagnostics>>,
+    may_have_arrived: std::sync::atomic::AtomicBool,
 }
 
 impl Http {
@@ -224,6 +225,7 @@ impl Http {
                 &request.call,
             ),
             diagnostics: std::sync::Mutex::new(None),
+            may_have_arrived: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -235,6 +237,12 @@ impl Http {
     pub(crate) fn resolved_backend(&self) -> Option<String> {
         let last = self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         last.as_ref().map(|d| d.resolved_backend.clone())
+    }
+
+    /// Whether a request of this call may have reached the server, whatever came back: false only
+    /// while none was sent and after a connection that was never made.
+    pub(crate) fn may_have_arrived(&self) -> bool {
+        self.may_have_arrived.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The call's own credential: the bearer, which `owner.account` also hands on in its account
@@ -392,7 +400,11 @@ impl Http {
         };
         // Sent again only when it did not connect: no byte of it reached the server.
         let send = cmux_cloud_client::connect_retry::send(&self.clients, builder);
-        let response = match tokio::time::timeout(timeout, send).await {
+        let sent = tokio::time::timeout(timeout, send).await;
+        if !matches!(&sent, Ok(Err(e)) if e.is_connect() || e.is_builder()) {
+            self.may_have_arrived.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let response = match sent {
             Err(_) => return Err(Failure::TimedOut(path.to_owned())),
             Ok(Err(e)) if e.is_timeout() => return Err(Failure::TimedOut(path.to_owned())),
             Ok(Err(e)) if self.local_only && e.is_connect() => return Err(Failure::NoBackend),

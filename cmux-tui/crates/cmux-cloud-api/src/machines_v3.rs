@@ -15,7 +15,7 @@
 //!   paused machine.
 //!
 //! Nothing here is sent twice. An answer that was lost can belong to a change that happened, so the
-//! caller looks at the machines before it asks again.
+//! caller looks at the machines before it asks again; the failure of such a change says so.
 //!
 //! The API decides per person which backend holds their machines and names it in every answer. Only
 //! an answer that names v3 is given on as one. A person whose machines are on the other backend gets
@@ -67,6 +67,33 @@ pub(crate) async fn read(http: &Http, args: &Map<String, Value>) -> Result<Value
 }
 
 pub(crate) async fn change(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
+    let answer = changed(http, args).await;
+    if !http.may_have_arrived() {
+        return answer;
+    }
+    answer.map_err(|failure| or_it_happened(failure, text(args, "action") == Ok("exec")))
+}
+
+/// A failure that does not say whether the change was made (the answer was lost, cannot be read,
+/// names another backend, or is a server error without the API's own code) says that it may have
+/// been. A refusal by the API stays as it is.
+fn or_it_happened(failure: Failure, command: bool) -> Failure {
+    let then = if command {
+        "The command may have run all the same: check the machine before you try again."
+    } else {
+        "The change may have happened all the same: look at the list of machines before you try again."
+    };
+    let said = format!("{failure}. {then}");
+    match failure {
+        Failure::Decoding(_) => Failure::Decoding(said),
+        // A timeout's own kind has no words, only the path.
+        Failure::TimedOut(_) | Failure::Transport(_) => Failure::Transport(said),
+        Failure::Http { status: 500.., code: None, .. } => Failure::Transport(said),
+        refusal => refusal,
+    }
+}
+
+async fn changed(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
     match text(args, "action")? {
         "create" => {
             let body: Map<String, Value> = ["name", "image", "vcpus", "memMib"]

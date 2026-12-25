@@ -170,6 +170,51 @@ fn a_machine_is_started_stopped_paused_and_resumed_by_its_id() {
     }
 }
 
+/// A new machine may exist though its answer was lost, cannot be read or names no v3: the failure
+/// says to look first, so that nobody makes a second one. A refusal, and a request that never
+/// arrived, say nothing of the kind.
+#[test]
+fn a_change_without_a_clear_answer_says_it_may_have_happened() {
+    let unclear = |origin: &str, args: Value| {
+        change(origin, args).unwrap_err().to_string().contains("may have")
+    };
+    let create = || json!({"action": "create", "name": "one"});
+    let vm = json!({"id": "m-1", "status": "running"});
+    for (status, backend, body) in [
+        (201, Some("v1"), vm.clone()),
+        (201, None, vm.clone()),
+        (201, Some("v3"), json!({"name": "one"})),
+        (502, None, json!("bad gateway")),
+    ] {
+        let (origin, _) = api(status, backend, &body);
+        let said = change(&origin, create()).unwrap_err().to_string();
+        assert!(said.contains("look at the list of machines before you try again"), "{said}");
+    }
+    let (origin, _) = api(200, None, &json!({}));
+    assert!(unclear(&origin, json!({"action": "delete", "id": "m-1"})));
+    let said = change(&origin, json!({"action": "exec", "id": "m-1", "command": "true"}));
+    assert!(said.unwrap_err().to_string().contains("The command may have run"));
+    let read = ask(&origin, Auth::Owner, Some("v3"), json!({"action": "list"})).unwrap_err();
+    assert!(!read.to_string().contains("may have"), "{read}");
+
+    // The connection is taken, read, and closed without an answer.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let lost = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0_u8; 4096]).unwrap();
+    });
+    assert!(unclear(&lost, create()));
+    server.join().unwrap();
+    // Nobody listens there any more: nothing arrived.
+    assert!(!unclear(&lost, create()));
+
+    let refusal = json!({"error": "no", "code": "cloud_v3.host_unreachable"});
+    let (origin, _) = api(503, Some("v3"), &refusal);
+    assert!(!unclear(&origin, create()));
+    assert!(!unclear(&origin, json!({"action": "delete", "id": ".."})));
+}
+
 /// v3 serves a stop as a pause. The answer says so, or the next list would contradict it.
 #[test]
 fn a_stop_that_paused_the_machine_says_so() {
