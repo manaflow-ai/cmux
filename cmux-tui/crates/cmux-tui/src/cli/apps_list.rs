@@ -306,6 +306,9 @@ fn answer(global: &GlobalArgs, op: &str, args: Value) -> Result<Value, String> {
             return Err("the daemon closed the connection".into());
         }
         let Ok(value) = serde_json::from_str::<Value>(&reply) else { continue };
+        if super::resolve::is_refusal(&value) {
+            return Err(super::resolve::REFUSED.to_owned());
+        }
         if value.get("id").and_then(Value::as_str) != Some("apps-list-1") {
             continue;
         }
