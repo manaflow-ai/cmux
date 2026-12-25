@@ -16,7 +16,9 @@ This test holds two things:
 
 from __future__ import annotations
 
+import atexit
 import contextlib
+from functools import lru_cache
 import hashlib
 import io
 import json
@@ -25,6 +27,7 @@ import multiprocessing
 import os
 import platform
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -42,7 +45,14 @@ import yaml
 _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
+@lru_cache(maxsize=256)
+def _safe_load_yaml_str(text: str):
+    return yaml.load(text, Loader=_YAML_SAFE_LOADER)
+
+
 def _safe_load_yaml(stream):
+    if isinstance(stream, str):
+        return _safe_load_yaml_str(stream)
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
@@ -53,23 +63,27 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
 import ci_steps  # noqa: E402
+import crate_results  # noqa: E402
 
-_ORIG_CI_STEPS_LOAD = ci_steps.load
-_DEFAULT_TABLE_CACHE: ci_steps.Table | None = None
+_REAL_CI_STEPS_LOAD = ci_steps.load
+_CACHED_DEFAULT_TABLE: ci_steps.Table | None = None
 
 
 def _cached_ci_steps_load(path: Path = ci_steps.TABLE) -> ci_steps.Table:
-    global _DEFAULT_TABLE_CACHE
+    global _CACHED_DEFAULT_TABLE
     if path == ci_steps.TABLE:
-        if _DEFAULT_TABLE_CACHE is None:
-            _DEFAULT_TABLE_CACHE = _ORIG_CI_STEPS_LOAD(path)
-        c = _DEFAULT_TABLE_CACHE
-        return ci_steps.Table(jobs=dict(c.jobs), steps=dict(c.steps), setup=dict(c.setup), tools=dict(c.tools))
-    return _ORIG_CI_STEPS_LOAD(path)
+        if _CACHED_DEFAULT_TABLE is None:
+            _CACHED_DEFAULT_TABLE = _REAL_CI_STEPS_LOAD(path)
+        return _CACHED_DEFAULT_TABLE
+    return _REAL_CI_STEPS_LOAD(path)
 
 
-ci_steps.load = _cached_ci_steps_load
-import crate_results  # noqa: E402
+def setUpModule() -> None:
+    ci_steps.load = _cached_ci_steps_load
+
+
+def tearDownModule() -> None:
+    ci_steps.load = _REAL_CI_STEPS_LOAD
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -592,7 +606,7 @@ class NightlyGateTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        if getattr(cls, "_setup_done", False):
+        if getattr(cls, "callees", None) is not None:
             return
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
         import head_tier
@@ -600,7 +614,6 @@ class NightlyGateTest(unittest.TestCase):
         cls.router = pr_router
         cls.callees = pr_router.load_manifest()
         cls.affected = ("cheap", head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
-        cls._setup_done = True
 
     @staticmethod
     def reading_parts(paths):
@@ -1517,15 +1530,30 @@ def dropping_listener():
 class StepResultsTest(unittest.TestCase):
     """Step results by input hash: a step whose inputs passed before is reused, not run again."""
 
+    _TEMPLATE: Path | None = None
+
+    @classmethod
+    def _ensure_template(cls) -> Path:
+        if cls._TEMPLATE is not None and cls._TEMPLATE.exists():
+            return cls._TEMPLATE
+        tmpl = Path(tempfile.mkdtemp(prefix="step-results-tmpl-"))
+        owner_pid = os.getpid()
+        atexit.register(lambda d=str(tmpl), p=owner_pid: shutil.rmtree(d, ignore_errors=True) if os.getpid() == p else None)
+        subprocess.run(["git", "init", "-q", str(tmpl)], check=True)
+        (tmpl / "a").mkdir()
+        (tmpl / "a" / "x.txt").write_text("one\n")
+        (tmpl / "b.txt").write_text("other\n")
+        git = ["git", "-C", str(tmpl), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], check=True)
+        cls._TEMPLATE = tmpl
+        return tmpl
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        (self.root / "a").mkdir()
-        (self.root / "a" / "x.txt").write_text("one\n")
-        (self.root / "b.txt").write_text("other\n")
-        self.commit()
-        self.marker = self.root.parent / f"{self.root.name}-ran"
+        self.root = Path(self.tmp.name) / "repo"
+        shutil.copytree(self._ensure_template(), self.root)
+        self.marker = Path(self.tmp.name) / f"{self.root.name}-ran"
         self.table = table(f'''
             [setup]
             linux = "echo setup >> {self.marker}"
@@ -4294,15 +4322,37 @@ class CrateResults(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def repo(self, changes: dict[str, str] | None = None) -> Path:
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
-        for path, text in {**self.TREE, **(changes or {})}.items():
+    _TEMPLATE: Path | None = None
+
+    @classmethod
+    def _ensure_template(cls) -> Path:
+        if cls._TEMPLATE is not None and cls._TEMPLATE.exists():
+            return cls._TEMPLATE
+        root = Path(tempfile.mkdtemp(prefix="crate-results-tmpl-"))
+        owner_pid = os.getpid()
+        atexit.register(lambda d=str(root), p=owner_pid: shutil.rmtree(d, ignore_errors=True) if os.getpid() == p else None)
+        for path, text in cls.TREE.items():
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text(text)
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                        "commit", "-qm", "t"], cwd=root, check=True)
+        cls._TEMPLATE = root
+        return root
+
+    def repo(self, changes: dict[str, str] | None = None) -> Path:
+        parent = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, parent, True)
+        root = parent / "repo"
+        shutil.copytree(self._ensure_template(), root)
+        if changes:
+            for path, text in changes.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                            "commit", "-qm", "c"], cwd=root, check=True)
         return root
 
     def keys(self, changes: dict[str, str] | None = None) -> dict[str, str]:
@@ -5207,138 +5257,177 @@ class IOSWorkflowPathOverroutingTest(unittest.TestCase):
         ):
             self.assertTrue(self._matches_paths([hit], e2e_paths), f"ios-e2e.yml missed {hit}")
 
+_ST_HEAVY_CLASSES = (
+    "SetupTest",
+    "PipelineTest",
+    "StepResultsTest",
+    "CrateResults",
+    "AgentBrandsAuthRefreshAndSchemaGateStepMigrationTest",
+    "NightlyGateTest",
+    "RunnerTest",
+    "SwiftTestCompileGateTest",
+    "WebBrowserStepsTest",
+    "RustToolCompileCacheTest",
+    "PrChecksAdvisoryJobTest",
+    "IosJobTest",
+    "NoOpFeatCmuxNextTriggerTest",
+    "NamedStepTest",
+)
 
-def _available_cpus_step_table():
+
+def _st_usable_cpus() -> int:
+    cpus = os.cpu_count() or 1
+    candidates = [Path("/sys/fs/cgroup/cpu.max")]
     try:
-        cpus = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cpus = os.cpu_count() or 1
-    try:
-        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
-        if len(raw) == 2 and raw[0] != "max":
-            quota, period = int(raw[0]), int(raw[1])
-            if quota > 0 and period > 0:
-                cpus = min(cpus, max(1, (quota + period - 1) // period))
-    except (OSError, ValueError):
+        for line in Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines():
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[2].startswith("/"):
+                rel = parts[2].lstrip("/")
+                if rel:
+                    candidates.insert(0, Path("/sys/fs/cgroup") / rel / "cpu.max")
+    except OSError:
+        pass
+    for cg in candidates:
         try:
-            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
-            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
-            if quota > 0 and period > 0:
-                cpus = min(cpus, max(1, (quota + period - 1) // period))
-        except (OSError, ValueError):
-            pass
+            raw = cg.read_text(encoding="utf-8").split()
+            if len(raw) == 2 and raw[0] != "max":
+                quota, period = int(raw[0]), int(raw[1])
+                if quota > 0 and period > 0:
+                    cpus = min(cpus, max(1, (quota + period - 1) // period))
+                    break
+        except OSError:
+            continue
     return max(1, cpus)
 
 
-@contextlib.contextmanager
-def _managed_fork_pool_step_table(workers):
-    pool = multiprocessing.get_context("fork").Pool(processes=workers)
-    try:
-        yield pool
-    except BaseException:
-        pool.terminate()
-        pool.join()  # bounded: pool workers terminated above
-        raise
-    else:
-        pool.close()
-        pool.join()  # bounded: pool closed after all tests finished
-
-
-def _run_one_step_table_test(item):
+def _run_st_item(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], int, list[str]]:
     cls_name, method_name = item
     cls = globals()[cls_name]
-    suite = unittest.TestSuite([cls(method_name)])
-    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    case = cls(method_name)
+    result = unittest.TestResult()
+    case.run(result)
     return (
+        cls_name,
+        method_name,
         result.testsRun,
-        [(str(t), err) for t, err in result.failures],
-        [(str(t), err) for t, err in result.errors],
-        len(result.skipped),
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), reason) for t, reason in result.skipped],
         len(result.expectedFailures),
-        len(result.unexpectedSuccesses),
+        [str(t) for t in result.unexpectedSuccesses],
     )
 
 
-def _run_parallel_step_table():
-    t0 = time.perf_counter()
+def _collect_st_items() -> list[tuple[str, str]]:
+    mod = sys.modules[__name__]
     loader = unittest.defaultTestLoader
-    work = []
-    for obj in list(globals().values()):
-        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
-            for method in loader.getTestCaseNames(obj):
-                work.append((obj.__name__, method))
-    work.sort()
-    if not work:
-        return 0
-    # Pre-warm immutable caches before fork() so workers share them copy-on-write.
+    priority = {name: i for i, name in enumerate(_ST_HEAVY_CLASSES)}
+    seen: set[type] = set()
+    classes: list[tuple[int, str, type]] = []
+    for name in sorted(dir(mod)):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and getattr(mod, obj.__name__, None) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            classes.append((priority.get(obj.__name__, len(priority)), obj.__name__, obj))
+    classes.sort(key=lambda row: (row[0], row[1]))
+    items: list[tuple[str, str]] = []
+    for _, cls_name, cls in classes:
+        for method_name in loader.getTestCaseNames(cls):
+            items.append((cls_name, method_name))
+    return items
+
+
+def _run_parallel_main() -> int:
+    verbose = any(arg in ("-v", "--verbose") for arg in sys.argv[1:])
+    items = _collect_st_items()
+    workers = min(8, _st_usable_cpus(), max(1, len(items)))
+    t0 = time.monotonic()
+    setUpModule()
+    # Pre-warm read-only caches and template repos once before fork() so all workers share them via COW.
     ci_steps.load()
+    for wf_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        _safe_load_yaml(wf_path.read_text(encoding="utf-8"))
     NightlyGateTest.setUpClass()
-
-    workers = min(len(work), min(_available_cpus_step_table(), 8))
+    StepResultsTest._ensure_template()
+    CrateResults._ensure_template()
     total_run = 0
-    all_failures = []
-    all_errors = []
-    total_skipped = 0
-    total_xfail = 0
-    total_xpass = 0
-    with _managed_fork_pool_step_table(workers) as pool:
-        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_step_table_test, work, chunksize=1):
-            total_run += ran
-            all_failures.extend(fails)
-            all_errors.extend(errs)
-            total_skipped += sk
-            total_xfail += xf
-            total_xpass += xp
-
-    elapsed = time.perf_counter() - t0
-    out = sys.stderr
-    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
-        out.write("=" * 70 + "\n")
-        out.write(f"ERROR: {desc}\n")
-        out.write("-" * 70 + "\n")
-        out.write(err)
-        if not err.endswith("\n"):
-            out.write("\n")
-    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
-        out.write("=" * 70 + "\n")
-        out.write(f"FAIL: {desc}\n")
-        out.write("-" * 70 + "\n")
-        out.write(err)
-        if not err.endswith("\n"):
-            out.write("\n")
-    out.write("-" * 70 + "\n")
-    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    failures: list[tuple[str, str]] = []
+    errors: list[tuple[str, str]] = []
+    skipped: list[tuple[str, str]] = []
+    expected_failures = 0
+    unexpected_successes: list[str] = []
+    try:
+        ctx = multiprocessing.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            try:
+                for cls_name, method_name, run_n, f_list, e_list, s_list, ef_n, us_list in pool.imap_unordered(
+                    _run_st_item, items, chunksize=2
+                ):
+                    total_run += run_n
+                    failures.extend(f_list)
+                    errors.extend(e_list)
+                    skipped.extend(s_list)
+                    expected_failures += ef_n
+                    unexpected_successes.extend(us_list)
+                    if verbose:
+                        status = "ERROR" if e_list else ("FAIL" if f_list else ("skipped" if s_list else "ok"))
+                        sys.stderr.write(f"{method_name} ({__name__}.{cls_name}) ... {status}\n")
+                    else:
+                        sys.stderr.write("E" if e_list else ("F" if f_list else ("s" if s_list else ".")))
+                    sys.stderr.flush()
+            finally:
+                pool.close()
+                pool.join()  # bounded: fork pool finishes all finite test methods
+    finally:
+        tearDownModule()
+        unittest.case.doModuleCleanups()
+    dt = time.monotonic() - t0
+    if not verbose:
+        sys.stderr.write("\n")
+    for label, entries in (("ERROR", errors), ("FAIL", failures)):
+        for test_str, tb in entries:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{label}: {test_str}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb)
+            if not tb.endswith("\n"):
+                sys.stderr.write("\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {dt:.3f}s\n\n")
+    ok = not failures and not errors and not unexpected_successes
     infos = []
-    ok = not all_failures and not all_errors and not total_xpass
-    if not ok:
-        out.write("FAILED")
-        if all_failures:
-            infos.append(f"failures={len(all_failures)}")
-        if all_errors:
-            infos.append(f"errors={len(all_errors)}")
-    else:
-        out.write("OK")
-    if total_skipped:
-        infos.append(f"skipped={total_skipped}")
-    if total_xfail:
-        infos.append(f"expected failures={total_xfail}")
-    if total_xpass:
-        infos.append(f"unexpected successes={total_xpass}")
-    if infos:
-        out.write(f" ({', '.join(infos)})")
-    out.write("\n")
-    out.flush()
+    if failures:
+        infos.append(f"failures={len(failures)}")
+    if errors:
+        infos.append(f"errors={len(errors)}")
+    if skipped:
+        infos.append(f"skipped={len(skipped)}")
+    if expected_failures:
+        infos.append(f"expected failures={expected_failures}")
+    if unexpected_successes:
+        infos.append(f"unexpected successes={len(unexpected_successes)}")
+    suffix = f" ({', '.join(infos)})" if infos else ""
+    sys.stderr.write(("OK" if ok else "FAILED") + suffix + "\n")
+    sys.stderr.flush()
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
     if (
-        len(sys.argv) == 1
+        unittest.main is unittest.TestProgram
         and os.environ.get("TEST_CI_STEP_TABLE_SERIAL") != "1"
-        and _available_cpus_step_table() > 1
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and _st_usable_cpus() > 1
         and threading.active_count() == 1
         and not multiprocessing.current_process().daemon
-        and hasattr(os, "fork")
+        and "fork" in multiprocessing.get_all_start_methods()
     ):
-        sys.exit(_run_parallel_step_table())
+        raise SystemExit(_run_parallel_main())
     unittest.main()
