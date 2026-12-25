@@ -102,11 +102,14 @@ public enum ListDragMath {
     public static func autoscrollVelocity(pointerY: CGFloat, visibleTop top: CGFloat, visibleBottom bottom: CGFloat,
                                           band: ListAutoscrollBand) -> CGFloat {
         let height = bottom - top
-        guard height > 0, band.edge > 0 else { return 0 }
-        let edge = min(band.edge, height / 3)
+        guard height > 0, band.edge > 0, band.bottomEdge > 0 else { return 0 }
         let ramp = { (depth: CGFloat) -> CGFloat in band.linear ? depth : depth * depth }
-        if pointerY < top + edge { return -band.maxSpeed * ramp(min(1.5, (top + edge - pointerY) / edge)) }
-        if pointerY > bottom - edge { return band.maxSpeed * ramp(min(1.5, (pointerY - (bottom - edge)) / edge)) }
+        let topEdge = min(band.edge, height / 3)
+        if pointerY < top + topEdge { return -band.maxSpeed * ramp(min(1.5, (top + topEdge - pointerY) / topEdge)) }
+        let bottomEdge = min(band.bottomEdge, height / 3)
+        if pointerY > bottom - bottomEdge {
+            return band.bottomMaxSpeed * ramp(min(1.5, (pointerY - (bottom - bottomEdge)) / bottomEdge))
+        }
         return 0
     }
 
@@ -131,15 +134,25 @@ public struct ListAutoscrollBand: Equatable, Sendable {
     public var edge: CGFloat
     public var maxSpeed: CGFloat
     public var linear: Bool
+    /// The bottom band's depth and its speed at the visible bottom (the top band's `edge` and `maxSpeed` unless set).
+    public var bottomEdge: CGFloat
+    public var bottomMaxSpeed: CGFloat
 
-    public init(edge: CGFloat, maxSpeed: CGFloat, linear: Bool) {
+    public init(edge: CGFloat, maxSpeed: CGFloat, linear: Bool, bottomEdge: CGFloat? = nil, bottomMaxSpeed: CGFloat? = nil) {
         self.edge = edge
         self.maxSpeed = maxSpeed
         self.linear = linear
+        self.bottomEdge = bottomEdge ?? edge
+        self.bottomMaxSpeed = bottomMaxSpeed ?? maxSpeed
     }
 
-    /// A UICollectionView's drag autoscroll, fitted from the phone's UIKit Workspaces list's frames (5965d27a, a
-    /// 400 pt/s drag toward the composer): it starts with the finger about 80 pt above the visible bottom and
-    /// reaches about 1000 pt/s 55 pt deeper, a linear ramp (60, 180, 480, 1020 pt/s at 0, 7, 26, 55 pt deep).
-    public static let collectionView = ListAutoscrollBand(edge: 80, maxSpeed: 1400, linear: true)
+    /// A UICollectionView's drag autoscroll, fitted from the phone's UIKit Workspaces list's frames (a 400 pt/s drag
+    /// toward the composer): a linear ramp of about 17.5 pt/s per point of depth (60, 180, 480, 1020 pt/s at 0, 7, 26,
+    /// 55 pt deep). Its bottom band starts with the finger at 661-667 pt, about 60 pt above the engine's visible bottom
+    /// (874 - 83.5 safe area - 68 compose room = 723 pt). The first fit measured 80 pt from the composer's text field
+    /// (741 pt), and the engine applied it from 723: the Metal list began 643 pt down and scrolled 158-164 pt where the
+    /// UIKit list scrolled 71-75 (WorkspacesMetalParityUITests' autoscroll clip at c1820c53, d6ef20ba, f6e38116). 50 pt
+    /// also takes in the Metal list's measured lead of about 10 pt. The top band was never measured and keeps 80 pt.
+    public static let collectionView = ListAutoscrollBand(edge: 80, maxSpeed: 1400, linear: true,
+                                                          bottomEdge: 50, bottomMaxSpeed: 875)
 }

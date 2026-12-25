@@ -186,17 +186,34 @@ import Testing
 
     @Test func aCollectionViewsBandsSitInsideTheInsetsAndRampLinearly() {
         let band = ListAutoscrollBand.collectionView
-        let at = { (y: CGFloat) in ListDragMath.autoscrollVelocity(pointerY: y, visibleTop: 100, visibleBottom: 741,
+        let bottom: CGFloat = 723
+        let at = { (y: CGFloat) in ListDragMath.autoscrollVelocity(pointerY: y, visibleTop: 100, visibleBottom: bottom,
                                                                     band: band) }
-        // The UIKit list started scrolling with the finger about 80 pt above the composer's top (741).
-        #expect(at(655) == 0)
-        #expect(at(665) > 0)
-        // Linear: twice as deep, twice as fast; the visible edge is maxSpeed.
-        #expect(abs(at(741 - 40) - 2 * at(741 - 60)) < 0.001)
-        #expect(at(741) == band.maxSpeed)
+        // Linear: twice as deep, twice as fast; the visible edge is the bottom band's speed.
+        #expect(abs(at(bottom - 20) - 2 * at(bottom - 35)) < 0.001)
+        #expect(at(bottom) == band.bottomMaxSpeed)
         // The top band sits under the top inset, scrolling up.
         #expect(at(150) < 0)
         #expect(at(190) == 0)
+    }
+
+    /// The phone's Workspaces layout: an 874 pt viewport whose bottom inset is the tab bar's safe area (83.5) and the
+    /// compose room (68), a visible bottom of 723 pt. The UIKit list began scrolling with the finger at 661-667 pt and
+    /// scrolled 71-75 pt before the drop left it over the composer (about 720 pt); the Metal list's band began at 643
+    /// (80 pt fitted against the composer's text field at 741, applied from 723) and scrolled 158-164.
+    @Test func aCollectionViewsBottomBandStartsWhereTheUIKitListsDidOnThePhone() {
+        let band = ListAutoscrollBand.collectionView
+        let bottom: CGFloat = 874 - (83.5 + 68)
+        let at = { (y: CGFloat) in ListDragMath.autoscrollVelocity(pointerY: y, visibleTop: 116, visibleBottom: bottom,
+                                                                    band: band) }
+        // Where the UIKit list had not moved yet, the Metal list scrolled at 350-440 pt/s.
+        #expect(at(663) == 0)
+        #expect(at(668) == 0)
+        #expect(at(680) > 0)
+        // The fitted ramp is kept: 17.5 pt/s per point of depth.
+        #expect(abs(at(bottom - 20) - 17.5 * 30) < 0.001)
+        // The top band is unchanged.
+        #expect(abs(at(116 + 40) - -700) < 0.001)
     }
 
     /// The finger over a view laid on the list (the composer): no place, no autoscroll, the lifted row following the
