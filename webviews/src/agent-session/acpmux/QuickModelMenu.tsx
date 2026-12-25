@@ -43,6 +43,7 @@ import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpda
 import { useOpenSide } from "../../ui/openSide";
 import { OnNewTab } from "./newTabComposer";
 import { useScrollEdges } from "../../ui/scrollEdges";
+import { SlidingIndicator } from "../../ui/motion/SlidingIndicator";
 import {
   Menu,
   MenuButton,
@@ -1263,9 +1264,14 @@ export function QuickModelMenu({
               {/* One harness strip at the chip-facing edge: its position stays put as rows change. */}
               <fieldset
                 ref={railRef}
-                className="acpmux-quick-rail ui-scroll-edge-fade"
+                className="acpmux-quick-rail ui-scroll-edge-fade ui-slide-host"
                 aria-label={t("picker.harness")}
               >
+                <SlidingIndicator
+                  selected={!query && shownTab ? shownTab.key : undefined}
+                  look={placement === "symbols" ? "underline" : "plate"}
+                  travel="spring"
+                />
                 {tabs.map((entry) => {
                   const family = entry === shownTab ? shown! : leadRoute(entry, families.current);
                   const name = entry.name;
@@ -1282,7 +1288,7 @@ export function QuickModelMenu({
                       // The rail tab draws only the harness's mark (symbol, else name initial), never a machine or session initial; its name and title give the harness and whether this chat ran it.
                       // tooltip-allow: the rail tab shows only the harness's mark.
                       title={[name, family.note, ownTab ? t("picker.usedHere") : undefined].filter(Boolean).join(" · ")}
-                      className={`acpmux-quick-rail-tab${family.note && family.logInLabel ? " opacity-50" : ""}`}
+                      className={`acpmux-quick-rail-tab ui-slide-item${family.note && family.logInLabel ? " opacity-50" : ""}`}
                       // ui-allow: the rail isn't a menu row; ArrowLeft/Right move along it so Up/Down stay in the list.
                       tabIndex={-1}
                       // Every harness tab moves along the rail; Starred stays first (railReorder.ts).

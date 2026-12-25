@@ -18,6 +18,7 @@ import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
+import { SlidingIndicator } from "../../ui/motion/SlidingIndicator";
 import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
@@ -2653,10 +2654,15 @@ function Columns({
                     ref={railList}
                     kind="tablist"
                     label={t("picker.harness")}
-                    className="acpmux-cols-list acpmux-cols-rail"
+                    className="acpmux-cols-list acpmux-cols-rail ui-slide-host"
                     onScroll={(event) => markFades(event.currentTarget)}
                     data-col-focus={col === 0 && railKeys ? "" : undefined}
                   >
+                    <SlidingIndicator
+                      selected={!query && shownTab && !shownTab.starred ? shownTab.key : undefined}
+                      look="plate"
+                      travel="spring"
+                    />
                     {tabs.map((entry, index) => {
                       if (index === 0 && entry.starred) return null;
                       const family = entry === shownTab && shown ? shown : leadRoute(entry, families.current);
@@ -2675,7 +2681,7 @@ function Columns({
                             .join(" · ")}
                           data-used={ownTab ? used : undefined}
                           data-tooltip-side="left"
-                          className="acpmux-cols-tab"
+                          className="acpmux-cols-tab ui-slide-item"
                           data-hl={selected ? "" : undefined}
                           data-off={
                             family.setUp ||

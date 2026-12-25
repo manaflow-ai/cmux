@@ -705,7 +705,8 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   cursor: default;
 }
 .acpmux-cols-tab:hover { background: var(--acpmux-menu-hover); }
-.acpmux-cols-tab[data-hl] { background: var(--ds-surface-inset); color: var(--agent-text); }
+.acpmux-cols-tab[data-hl] { color: var(--agent-text); }
+.acpmux-cols-rail.ui-slide-host > .ui-slide-item[aria-selected="true"] { background: transparent; }
 .acpmux-cols-tab[data-off] { opacity: 0.45; }
 .acpmux-cols-tab[aria-disabled="true"] { opacity: 0.35; }
 .acpmux-cols-rail[data-col-focus] .acpmux-cols-tab[data-hl] {
