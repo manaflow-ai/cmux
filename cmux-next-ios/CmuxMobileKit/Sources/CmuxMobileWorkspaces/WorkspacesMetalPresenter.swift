@@ -223,9 +223,10 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     func highlight(_ kind: ListHighlightKind, for row: ListRow, size: CGSize, context: ListLayoutContext) -> ListHighlight? {
         switch kind {
         case .dropTarget:
-            // Into a group: its header tinted, as the UIKit list's `showHighlight`.
-            return ListHighlight(frame: CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 2),
-                                 fill: palette(context.appearance).tint.withAlpha(0.14), radius: 10)
+            // Into a group: the header draws its own tint (`emphasize`, the UIKit list's `showHighlight` as the system's
+            // drag shows it), its only one. This undimmed tint at 0.14 drew over it too: the into-group clip at
+            // 1c217ff9 read 240,243,246 behind the lifted card where the UIKit list's header read 246,246,246.
+            return nil
         case .selection where !drawsOwnSelection:
             return ListHighlight(frame: CGRect(origin: .zero, size: size), fill: palette(context.appearance).fillSelected)
         default:

@@ -61,6 +61,27 @@ struct WorkspacesMetalPresenterTests {
         #expect(WorkspacesMetalController.motion.liftShadow.radius == 12)
     }
 
+    /// A group header the drop goes into has one tint, its own (the label at 0.14, the UIKit list's tint as the
+    /// system's drag dims it), and no second one from the engine's drop-target highlight: both drew in the into-group
+    /// clip at 1c217ff9 (240,243,246 behind the lifted card where the UIKit list's header read 246,246,246).
+    @Test func aHeaderTheDropGoesIntoHasOneTint() throws {
+        let group = MacWorkspaceGroup(id: "g", name: "Ship")
+        let header = WorkspaceGroupHeaderModel(group: group, macID: "mac-1", count: 2, canEdit: true)
+        let row = ListRow(id: "group.g", kind: WorkspacesMetalKind.group.rawValue,
+                          content: WorkspacesMetalSnapshotBuilder.content(.group(header), spacing: 0, now: Self.now,
+                                                                          hostedHeight: nil),
+                          acceptsInto: true)
+        let context = ListLayoutContext(width: 402, scale: 3,
+                                        appearance: ListAppearance(contentSizeCategory: UIContentSizeCategory.large.rawValue),
+                                        state: .dropTarget, fonts: ListFontRegistry())
+        let presenter = WorkspacesMetalPresenter()
+        #expect(presenter.highlight(.dropTarget, for: row, size: CGSize(width: 402, height: 44), context: context) == nil)
+        presenter.emphasize(["group.g"])
+        let display = ListLayoutEngine.layout(row, presenter: presenter, context: context)
+        let tints = display.items.filter { $0.kind == .rect && $0.radius == 10 }
+        #expect(tints.count == 1, "\(tints)")
+    }
+
     /// SwiftUI sizes a `Text` to whole pixels (17 pt body: 20.29 → 20.33 at 3x), so a row is a whole number of pixels.
     @Test(arguments: [CGFloat(2), 3])
     func aRowIsAWholeNumberOfPixels(scale: CGFloat) {
