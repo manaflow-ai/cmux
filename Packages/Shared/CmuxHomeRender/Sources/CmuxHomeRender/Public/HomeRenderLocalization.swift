@@ -8,7 +8,8 @@ private final class HomeRenderLocalizationKey {}
 /// CmuxHomeRender's string bundle: defaults to this package's own `Bundle.module`, and a host
 /// that switches `app.language` or downloads language packs on first use hands ``useStrings(_:)``
 /// its resolved `.lproj` bundle (`HomeRenderLocalization.packageStrings.inAppLanguage`).
-public enum HomeRenderLocalization {
+public struct HomeRenderLocalization {
+    public init() {}
     #if canImport(ObjectiveC)
     private static var associationKey: UnsafeRawPointer {
         unsafeBitCast(HomeRenderLocalizationKey.self as Any.Type, to: UnsafeRawPointer.self)
