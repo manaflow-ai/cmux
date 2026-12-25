@@ -70,14 +70,22 @@ pub fn block(input: &[u8], size: usize) -> Option<Vec<u8>> {
         if offset == 0 || offset > output.len() {
             return None;
         }
-        let mut from = output.len().checked_sub(offset)?;
-        for _ in 0..matched {
-            if output.len() >= size {
-                break;
-            }
+        let from = output.len().checked_sub(offset)?;
+        let copy_len = matched.min(size.saturating_sub(output.len()));
+        if offset >= copy_len {
+            output.extend_from_within(from..from.saturating_add(copy_len));
+        } else if offset == 1 {
             let byte = *output.get(from)?;
-            output.push(byte);
-            from = from.checked_add(1)?;
+            output.resize(output.len().saturating_add(copy_len), byte);
+        } else {
+            let mut remaining = copy_len;
+            let mut span = offset;
+            while remaining > 0 {
+                let step = remaining.min(span);
+                output.extend_from_within(from..from.saturating_add(step));
+                remaining = remaining.saturating_sub(step);
+                span = span.saturating_add(step);
+            }
         }
     }
     (output.len() == size).then_some(output)

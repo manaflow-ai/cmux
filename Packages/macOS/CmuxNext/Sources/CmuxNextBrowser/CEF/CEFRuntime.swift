@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextPages
+import CmuxNextBrowserCore
 import ImageIO
 import Foundation
 import os

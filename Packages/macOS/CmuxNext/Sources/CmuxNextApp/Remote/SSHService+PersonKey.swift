@@ -15,23 +15,11 @@ extension SSHService {
         let environment = await Self.environment()
         AcpmuxRemotePersonKeys.shared.drop(machine: machine)
         guard let key = AcpmuxSecretKey() else { return .noRandomness }
-        let commandLine = SSHCommandLine()
-        let binary = host.remoteBinary
         do {
             // A running daemon holds another key or none: hand its agents off and stop it first, as an
             // update restart (agents and pending retries carry over; their prompts get new nonces).
-            _ = try await SSHProcessRunner.run(commandLine.script(host), input: .data(Data(RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: binary).utf8)),
-                                               environment: environment, deadline: .seconds(60),
-                                               label: "acpmux shutdown \(host.destination)")
-            let started = try await SSHProcessRunner.run(
-                commandLine.command(host, "\(binary) acp --json daemon start --person-key-fd 0"),
-                input: .writer { descriptor in key.writeLine(to: descriptor) }, environment: environment,
-                deadline: .seconds(60), label: "acpmux keyed start \(host.destination)")
-            let status = (try? JSONSerialization.jsonObject(with: Data(started.stdout.utf8))) as? [String: Any]
-            guard started.status == 0, status?["personKey"] as? Bool == true,
-                  let instance = status?["personInstance"] as? String else {
-                return .daemonTookNoKey(started.lastStderrLine)
-            }
+            let started = try await host.restartAgentDaemonKeyed(environment: environment) { descriptor in key.writeLine(to: descriptor) }
+            guard let instance = started.instance else { return .daemonTookNoKey(started.error) }
             // The answer only a run that holds this key can give; whatever else answers on the
             // socket path cannot (a `person_prove` reply alone would prove nothing). A dropped ssh
             // call is asked once more, with a new nonce (cx-hd3rw): else the new run would hold a key
@@ -108,10 +96,28 @@ extension SSHService {
         return handed
     }
 
-    /// cx-3r9mt: whether an automatic update may run (``RemoteAgentDaemonStatus/mayUpdateAutomatically(ownInstance:)``).
-    func agentDaemonAllowsAutomaticUpdate(_ session: SSHMachineSession) async -> Bool {
-        let ours = AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID)
-        return await RemoteAgentDaemonStatus.read(session.host, environment: await Self.environment())?.mayUpdateAutomatically(ownInstance: ours) == true
+    /// cx-3r9mt: the update the machine may get by itself, with this app's own person key known.
+    func automaticUpdate(_ session: SSHMachineSession, binary: URL) async -> RemoteAutomaticUpdate {
+        await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
+    }
+
+    /// The same update for a machine whose older cmux-tui cannot start the link (it refuses a session
+    /// another daemon there holds; newer builds keep the link's own session beside it): without it
+    /// the machine never connects, so ``updateIfOlder(_:)`` never runs. It has no connection to keep,
+    /// so the install shows. False: nothing to update, or the update is left to the person.
+    func updateToConnect(_ session: SSHMachineSession) async -> Bool {
+        guard !policyDisabled, let binary, !installing.contains(session.machineID) else { return false }
+        // task-owner: one update check, turned away while this one planned: the link redials and may connect by itself
+        defer { if session.linkStatus == .connected { Task { await updateIfOlder(session) } } }
+        switch await automaticUpdate(session, binary: binary) {
+        case .none, .unreadable: return false
+        case .offer: session.updateOffered = true; return false
+        case .install(let identity):
+            // A failed install shows its own reason; one refused before it began shows none.
+            do { return try await install(session, automatic: identity, toConnect: true) } catch {
+                if case .installFailed = await session.link.status { return true } else { return false }
+            }
+        }
     }
 
     /// The fallback for a cmux-tui without `agent-session-start-keyed-reason-v1` (remove with

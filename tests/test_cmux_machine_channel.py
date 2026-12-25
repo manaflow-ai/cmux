@@ -1124,14 +1124,17 @@ class LinuxReleaseTree(unittest.TestCase):
         self.assert_ok(self.point(self.tree_payload()))
         tree = self.served(self.TREE)
         other = "f" * 40
-        with mock.patch.object(channel.time, "time", return_value=PUBLISHED_AT + 120):
+        # Signed now, not at PUBLISHED_AT: the point script checks the 30-day expiry in its own process, on the real clock.
+        at = int(time.time())
+        stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime(at))
+        with mock.patch.object(channel.time, "time", return_value=at):
             payload = self.alias(other, COMMITTED_AT + 60, min_sequence=20261122110501)
         value = json.loads(payload.read_bytes())
         source = self.verified(self.TREE, "feat-cmux-next", "cmux-linux-release", False)
         self.assertEqual((value["commit"], value["committed_at"], value["tree_key"]), (other, COMMITTED_AT + 60, TREE_KEY))
         self.assertEqual(value["targets"], source["targets"])
-        self.assertEqual(value["sequence"], 20261122110700)
-        self.assertEqual(value["version"], "1.0.0+20261122110700.ffffffffffff")
+        self.assertEqual(value["sequence"], int(stamp))
+        self.assertEqual(value["version"], f"1.0.0+{stamp}.ffffffffffff")
         self.assertEqual(value["expires_at"] - value["published_at"], 30 * 24 * 3600)
         self.assert_ok(self.point(payload, run_id="2"))
         self.assertEqual(self.served(self.TREE), tree)  # the tree file is kept: same tree, same targets

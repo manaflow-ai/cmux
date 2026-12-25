@@ -75,7 +75,7 @@ extension DaemonLauncher {
     }
 
     /// ``ensure()`` for the endpoint provider, recording how it ended in ``ensureOutcome``.
-    func ensureRecordingOutcome() async throws -> EnsureResult {
+    @concurrent func ensureRecordingOutcome() async throws -> EnsureResult {
         do {
             let ensured = try await ensure()
             ensureOutcome.note(nil, pid: ensured.pid)
@@ -92,7 +92,7 @@ extension DaemonLauncher {
 
     /// Feed the owner watch as before, and distinguish a reachable local owner
     /// from an unresponsive one when the app's existing socket is silent.
-    @discardableResult public func probeOwner() async -> Bool {
+    @concurrent @discardableResult public func probeOwner() async -> Bool {
         guard let result = try? await ensureRecordingOutcome() else { return false }
         return result.session == configuration.session
     }
