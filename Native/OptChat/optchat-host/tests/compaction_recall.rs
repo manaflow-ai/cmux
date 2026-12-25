@@ -7,7 +7,7 @@
 //! is built in, at 1k and 2k messages (`cargo test --test compaction_recall
 //! -- --nocapture`).
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

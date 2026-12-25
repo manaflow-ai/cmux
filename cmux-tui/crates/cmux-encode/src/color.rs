@@ -162,14 +162,19 @@ pub fn parse_sps(nal: &[u8]) -> Option<Vui> {
     Some(Vui { primaries, transfer, matrix, full_range })
 }
 
-/// Drops the emulation-prevention bytes (00 00 03 -> 00 00).
+/// Drops emulation-prevention bytes (`00 00 03 -> 00 00`). Borrows directly without allocating
+/// when the NAL contains no `00 00 03` sequence (the common case for SPS).
 fn unescape(data: &[u8]) -> Cow<'_, [u8]> {
-    if !data.windows(3).any(|w| w == [0, 0, 3]) {
+    let first_epb = data.windows(3).position(|w| w == [0, 0, 3]);
+    let Some(first) = first_epb else {
         return Cow::Borrowed(data);
+    };
+    let mut out = Vec::with_capacity(data.len().saturating_sub(1));
+    if let Some(prefix) = data.get(..first + 2) {
+        out.extend_from_slice(prefix);
     }
-    let mut out = Vec::with_capacity(data.len());
-    let mut zeros = 0;
-    for &b in data {
+    let mut zeros = 0u32;
+    for &b in data.get(first + 3..).unwrap_or(&[]) {
         if zeros >= 2 && b == 3 {
             zeros = 0;
             continue;
@@ -186,18 +191,26 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
-    fn u(&mut self, n: u32) -> Option<u32> {
+    #[inline]
+    fn u(&mut self, mut n: u32) -> Option<u32> {
         let mut v = 0u32;
-        for _ in 0..n {
-            let byte = *self.data.get(self.pos / 8)?;
-            v = (v << 1) | u32::from((byte >> (7 - self.pos % 8)) & 1);
-            self.pos += 1;
+        while n > 0 {
+            let byte = *self.data.get(self.pos >> 3)?;
+            let bit_off = (self.pos & 7) as u32;
+            let avail = 8 - bit_off;
+            let take = n.min(avail);
+            let shift = avail - take;
+            let mask = (1u32 << take) - 1;
+            v = (v << take) | ((u32::from(byte) >> shift) & mask);
+            self.pos += take as usize;
+            n -= take;
         }
         Some(v)
     }
 
+    #[inline]
     fn ue(&mut self) -> Option<u32> {
-        let mut zeros = 0;
+        let mut zeros = 0u32;
         while self.u(1)? == 0 {
             zeros += 1;
             if zeros > 31 {
@@ -207,197 +220,11 @@ impl Bits<'_> {
         Some((1u32 << zeros) - 1 + self.u(zeros)?)
     }
 
+    #[inline]
     fn se(&mut self) -> Option<i64> {
         let k = i64::from(self.ue()?);
         Some(if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) })
     }
-}
-
-/// 16-bit fixed point coefficients: luma scale, Cr to R, Cb to G, Cr to G, Cb to B.
-const fn coefficients(yuv: Yuv) -> (i32, i32, i32, i32, i32) {
-    match (yuv.matrix, yuv.full_range) {
-        (Matrix::Bt601, false) => (76309, 104597, 25675, 53279, 132201),
-        (Matrix::Bt601, true) => (65536, 91881, 22553, 46802, 116130),
-        (Matrix::Bt709, false) => (76309, 117489, 13975, 34925, 138438),
-        (Matrix::Bt709, true) => (65536, 103206, 12276, 30679, 121609),
-    }
-}
-
-/// A 16.16 fixed-point value as an 8-bit code, clamped.
-#[inline(always)]
-fn code(v: i32) -> u8 {
-    (v >> 16).clamp(0, 255) as u8
-}
-
-#[inline(always)]
-fn write_px(dst: &mut [u8], c: i32, b_uv: i32, g_uv: i32, r_uv: i32) {
-    if let [b, g, r, x] = dst {
-        *b = code(c + b_uv);
-        *g = code(c + g_uv);
-        *r = code(c + r_uv);
-        *x = 0;
-    }
-}
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn convert_row_fast(
-    yr: &[u8],
-    ur: &[u8],
-    vr: &[u8],
-    out_row: &mut [u8],
-    y0: i32,
-    ky: i32,
-    rv: i32,
-    gu: i32,
-    gv: i32,
-    bu: i32,
-) {
-    let mut y_pairs = yr.chunks_exact(2);
-    let mut o_pairs = out_row.chunks_exact_mut(8);
-    for (((yp, op), &cb), &cr) in y_pairs.by_ref().zip(o_pairs.by_ref()).zip(ur).zip(vr) {
-        let &[l0, l1] = yp else { continue };
-        let [b0, g0, r0, x0, b1, g1, r1, x1] = op else { continue };
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let b_uv = bu * d;
-        let g_uv = -gu * d - gv * e;
-        let r_uv = rv * e;
-        let c0 = (i32::from(l0) - y0) * ky + 32768;
-        let c1 = (i32::from(l1) - y0) * ky + 32768;
-        *b0 = code(c0 + b_uv);
-        *g0 = code(c0 + g_uv);
-        *r0 = code(c0 + r_uv);
-        *x0 = 0;
-        *b1 = code(c1 + b_uv);
-        *g1 = code(c1 + g_uv);
-        *r1 = code(c1 + r_uv);
-        *x1 = 0;
-    }
-    if let (Some(&l), Some(&cb), Some(&cr)) =
-        (y_pairs.remainder().first(), ur.get(yr.len() / 2), vr.get(yr.len() / 2))
-    {
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let c = (i32::from(l) - y0) * ky + 32768;
-        write_px(o_pairs.into_remainder(), c, bu * d, -gu * d - gv * e, rv * e);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn convert_band_fast(
-    y0r: &[u8],
-    y1r: &[u8],
-    ur: &[u8],
-    vr: &[u8],
-    o0: &mut [u8],
-    o1: &mut [u8],
-    y0: i32,
-    ky: i32,
-    rv: i32,
-    gu: i32,
-    gv: i32,
-    bu: i32,
-) {
-    let mut y0_pairs = y0r.chunks_exact(2);
-    let mut y1_pairs = y1r.chunks_exact(2);
-    let mut o0_pairs = o0.chunks_exact_mut(8);
-    let mut o1_pairs = o1.chunks_exact_mut(8);
-
-    // Compute chroma terms once per 2x2 block (4x fewer chroma loads and multiplies)
-    // with zero inner-loop bounds checks so LLVM vectorizes cleanly.
-    for ((((yp0, yp1), (op0, op1)), &cb), &cr) in y0_pairs
-        .by_ref()
-        .zip(y1_pairs.by_ref())
-        .zip(o0_pairs.by_ref().zip(o1_pairs.by_ref()))
-        .zip(ur)
-        .zip(vr)
-    {
-        let &[l00, l01] = yp0 else { continue };
-        let &[l10, l11] = yp1 else { continue };
-        let [b00, g00, r00, x00, b01, g01, r01, x01] = op0 else { continue };
-        let [b10, g10, r10, x10, b11, g11, r11, x11] = op1 else { continue };
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let b_uv = bu * d;
-        let g_uv = -gu * d - gv * e;
-        let r_uv = rv * e;
-
-        let c00 = (i32::from(l00) - y0) * ky + 32768;
-        let c01 = (i32::from(l01) - y0) * ky + 32768;
-        let c10 = (i32::from(l10) - y0) * ky + 32768;
-        let c11 = (i32::from(l11) - y0) * ky + 32768;
-
-        *b00 = code(c00 + b_uv);
-        *g00 = code(c00 + g_uv);
-        *r00 = code(c00 + r_uv);
-        *x00 = 0;
-
-        *b01 = code(c01 + b_uv);
-        *g01 = code(c01 + g_uv);
-        *r01 = code(c01 + r_uv);
-        *x01 = 0;
-
-        *b10 = code(c10 + b_uv);
-        *g10 = code(c10 + g_uv);
-        *r10 = code(c10 + r_uv);
-        *x10 = 0;
-
-        *b11 = code(c11 + b_uv);
-        *g11 = code(c11 + g_uv);
-        *r11 = code(c11 + r_uv);
-        *x11 = 0;
-    }
-
-    if let (Some(&l0), Some(&l1), Some(&cb), Some(&cr)) = (
-        y0_pairs.remainder().first(),
-        y1_pairs.remainder().first(),
-        ur.get(y0r.len() / 2),
-        vr.get(y0r.len() / 2),
-    ) {
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        let b_uv = bu * d;
-        let g_uv = -gu * d - gv * e;
-        let r_uv = rv * e;
-        write_px(o0_pairs.into_remainder(), (i32::from(l0) - y0) * ky + 32768, b_uv, g_uv, r_uv);
-        write_px(o1_pairs.into_remainder(), (i32::from(l1) - y0) * ky + 32768, b_uv, g_uv, r_uv);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn convert_row_checked(
-    y: &[u8],
-    u: &[u8],
-    v: &[u8],
-    strides: (usize, usize, usize),
-    w: usize,
-    row: usize,
-    o: &mut [u8],
-    y0: i32,
-    ky: i32,
-    rv: i32,
-    gu: i32,
-    gv: i32,
-    bu: i32,
-) -> bool {
-    let (Some(yr), Some(ur), Some(vr)) = (
-        y.get(row * strides.0..).and_then(|r| r.get(..w)),
-        u.get((row / 2) * strides.1..),
-        v.get((row / 2) * strides.2..),
-    ) else {
-        return false;
-    };
-    for (col, (px, &luma)) in o.chunks_exact_mut(4).zip(yr).enumerate() {
-        let (Some(&cb), Some(&cr)) = (ur.get(col / 2), vr.get(col / 2)) else {
-            return false;
-        };
-        let c = (i32::from(luma) - y0) * ky + 32768;
-        let d = i32::from(cb) - 128;
-        let e = i32::from(cr) - 128;
-        write_px(px, c, bu * d, -gu * d - gv * e, rv * e);
-    }
-    true
 }
 
 /// Planar 4:2:0 to BGRX with `yuv`'s matrix and range (integer math, rounded), `w` x `h`
@@ -416,53 +243,228 @@ pub fn i420_to_bgrx(
     if w == 0 || h == 0 {
         return;
     }
-    let (ky, rv, gu, gv, bu) = coefficients(yuv);
-    let y0 = if yuv.full_range { 0 } else { 16 };
-    let row_bytes = w * 4;
-    let chroma_w = w.div_ceil(2);
-    let bands = h / 2;
-    let mut band_iter = out.chunks_exact_mut(row_bytes * 2);
-
-    // Process 2 rows at a time sharing each chroma row; a truncated plane falls back to
-    // pixel-by-pixel checked conversion and stops at the exact same pixel.
-    for band in 0..bands {
-        let Some(band_out) = band_iter.next() else {
-            return;
-        };
-        let row0 = band * 2;
-        let row1 = row0 + 1;
-        let (o0, o1) = band_out.split_at_mut(row_bytes);
-        if let (Some(y0r), Some(y1r), Some(ur), Some(vr)) = (
-            y.get(row0 * strides.0..).and_then(|r| r.get(..w)),
-            y.get(row1 * strides.0..).and_then(|r| r.get(..w)),
-            u.get(band * strides.1..).and_then(|r| r.get(..chroma_w)),
-            v.get(band * strides.2..).and_then(|r| r.get(..chroma_w)),
-        ) {
-            convert_band_fast(y0r, y1r, ur, vr, o0, o1, y0, ky, rv, gu, gv, bu);
-        } else {
-            if !convert_row_checked(y, u, v, strides, w, row0, o0, y0, ky, rv, gu, gv, bu) {
-                return;
-            }
-            if !convert_row_checked(y, u, v, strides, w, row1, o1, y0, ky, rv, gu, gv, bu) {
-                return;
-            }
+    match (yuv.matrix, yuv.full_range) {
+        (Matrix::Bt601, false) => {
+            i420_to_bgrx_impl::<76309, 16, 104597, 25675, 53279, 132201>(
+                y, u, v, strides, w, h, out,
+            );
+        }
+        (Matrix::Bt601, true) => {
+            i420_to_bgrx_impl::<65536, 0, 91881, 22553, 46802, 116130>(y, u, v, strides, w, h, out);
+        }
+        (Matrix::Bt709, false) => {
+            i420_to_bgrx_impl::<76309, 16, 117489, 13975, 34925, 138438>(
+                y, u, v, strides, w, h, out,
+            );
+        }
+        (Matrix::Bt709, true) => {
+            i420_to_bgrx_impl::<65536, 0, 103206, 12276, 30679, 121609>(
+                y, u, v, strides, w, h, out,
+            );
         }
     }
+}
 
-    if h % 2 == 1 {
-        let row = h - 1;
-        let Some(o_last) = band_iter.into_remainder().get_mut(..row_bytes) else {
+/// Branchless 16.16 fixed-point to 8-bit saturating clamp: exact for every `x = v >> 16` in
+/// `[-32768, 32767]` (actual YUV range is `[-289, +568]`), zero `Ord::clamp` panic overhead
+/// even under `opt-level = "z"`.
+#[inline(always)]
+fn code(v: i32) -> u8 {
+    let x = v >> 16;
+    let x = x & !(x >> 31);
+    let over = (255 - x) >> 31;
+    (x | over) as u8
+}
+
+#[allow(clippy::too_many_arguments)]
+fn i420_to_bgrx_impl<
+    const KY: i32,
+    const Y0: i32,
+    const RV: i32,
+    const GU: i32,
+    const GV: i32,
+    const BU: i32,
+>(
+    y: &[u8],
+    u: &[u8],
+    v: &[u8],
+    strides: (usize, usize, usize),
+    w: usize,
+    h: usize,
+    out: &mut [u8],
+) {
+    let row_bytes = w * 4;
+    let cw = w.div_ceil(2);
+    let mut rows_out = out.chunks_exact_mut(row_bytes).take(h);
+    let mut row = 0usize;
+
+    while let Some(o0) = rows_out.next() {
+        let Some(ur) = u.get((row / 2).saturating_mul(strides.1)..) else {
             return;
         };
-        if let (Some(yr), Some(ur), Some(vr)) = (
-            y.get(row * strides.0..).and_then(|r| r.get(..w)),
-            u.get((row / 2) * strides.1..).and_then(|r| r.get(..chroma_w)),
-            v.get((row / 2) * strides.2..).and_then(|r| r.get(..chroma_w)),
-        ) {
-            convert_row_fast(yr, ur, vr, o_last, y0, ky, rv, gu, gv, bu);
-        } else {
-            let _ = convert_row_checked(y, u, v, strides, w, row, o_last, y0, ky, rv, gu, gv, bu);
+        let Some(vr) = v.get((row / 2).saturating_mul(strides.2)..) else {
+            return;
+        };
+        let Some(yr0) = y.get(row.saturating_mul(strides.0)..).and_then(|r| r.get(..w)) else {
+            return;
+        };
+
+        // Fast path: full row pair sharing one chroma row (`row` is even and `row + 1 < h`).
+        if let (Some(ur_c), Some(vr_c)) = (ur.get(..cw), vr.get(..cw)) {
+            if let Some(o1) = rows_out.next() {
+                if let Some(yr1) =
+                    y.get((row + 1).saturating_mul(strides.0)..).and_then(|r| r.get(..w))
+                {
+                    convert_row_pair::<KY, Y0, RV, GU, GV, BU>(yr0, yr1, ur_c, vr_c, o0, o1);
+                    row += 2;
+                    continue;
+                }
+                // Second row's Y plane was truncated: convert row 0 cleanly, then stop.
+                convert_row::<KY, Y0, RV, GU, GV, BU>(yr0, ur_c, vr_c, o0);
+                return;
+            }
+            // Last odd row of an odd-height frame.
+            convert_row::<KY, Y0, RV, GU, GV, BU>(yr0, ur_c, vr_c, o0);
+            return;
         }
+
+        // Truncated chroma plane fallback: match exact pixel-by-pixel early stop.
+        for (col, (px, &luma)) in o0.chunks_exact_mut(4).zip(yr0).enumerate() {
+            let (Some(&cb), Some(&cr)) = (ur.get(col / 2), vr.get(col / 2)) else {
+                return;
+            };
+            let c = (i32::from(luma) - Y0) * KY + 32768;
+            let d = i32::from(cb) - 128;
+            let e = i32::from(cr) - 128;
+            px.copy_from_slice(&[code(c + BU * d), code(c - GU * d - GV * e), code(c + RV * e), 0]);
+        }
+        row += 1;
+    }
+}
+
+/// Converts a pair of luma rows sharing one chroma row in a single register-only pass:
+/// chroma products are computed once per 2x2 pixel block (4x fewer chroma multiplies),
+/// with zero per-pixel bounds checks and branchless saturation.
+#[inline]
+fn convert_row_pair<
+    const KY: i32,
+    const Y0: i32,
+    const RV: i32,
+    const GU: i32,
+    const GV: i32,
+    const BU: i32,
+>(
+    y0: &[u8],
+    y1: &[u8],
+    ur: &[u8],
+    vr: &[u8],
+    o0: &mut [u8],
+    o1: &mut [u8],
+) {
+    let (y0_pairs, y0_odd) = y0.as_chunks::<2>();
+    let (y1_pairs, y1_odd) = y1.as_chunks::<2>();
+    let (o0_pairs, o0_odd) = o0.as_chunks_mut::<8>();
+    let (o1_pairs, o1_odd) = o1.as_chunks_mut::<8>();
+
+    for (((((&[y0a, y0b], &[y1a, y1b]), &cb), &cr), dst0), dst1) in
+        y0_pairs.iter().zip(y1_pairs).zip(ur).zip(vr).zip(o0_pairs).zip(o1_pairs)
+    {
+        let d = i32::from(cb) - 128;
+        let e = i32::from(cr) - 128;
+        let bc = BU * d;
+        let gc = -(GU * d + GV * e);
+        let rc = RV * e;
+
+        let c0a = i32::from(y0a) * KY + (32768 - Y0 * KY);
+        let c0b = i32::from(y0b) * KY + (32768 - Y0 * KY);
+        *dst0 = [
+            code(c0a + bc),
+            code(c0a + gc),
+            code(c0a + rc),
+            0,
+            code(c0b + bc),
+            code(c0b + gc),
+            code(c0b + rc),
+            0,
+        ];
+
+        let c1a = i32::from(y1a) * KY + (32768 - Y0 * KY);
+        let c1b = i32::from(y1b) * KY + (32768 - Y0 * KY);
+        *dst1 = [
+            code(c1a + bc),
+            code(c1a + gc),
+            code(c1a + rc),
+            0,
+            code(c1b + bc),
+            code(c1b + gc),
+            code(c1b + rc),
+            0,
+        ];
+    }
+
+    if let (Some(&y0a), Some(&y1a), Some(&cb), Some(&cr), Some(dst0), Some(dst1)) = (
+        y0_odd.first(),
+        y1_odd.first(),
+        ur.get(y0_pairs.len()),
+        vr.get(y0_pairs.len()),
+        o0_odd.get_mut(..4),
+        o1_odd.get_mut(..4),
+    ) {
+        let d = i32::from(cb) - 128;
+        let e = i32::from(cr) - 128;
+        let bc = BU * d;
+        let gc = -(GU * d + GV * e);
+        let rc = RV * e;
+        let c0 = (i32::from(y0a) - Y0) * KY + 32768;
+        let c1 = (i32::from(y1a) - Y0) * KY + 32768;
+        dst0.copy_from_slice(&[code(c0 + bc), code(c0 + gc), code(c0 + rc), 0]);
+        dst1.copy_from_slice(&[code(c1 + bc), code(c1 + gc), code(c1 + rc), 0]);
+    }
+}
+
+#[inline]
+fn convert_row<
+    const KY: i32,
+    const Y0: i32,
+    const RV: i32,
+    const GU: i32,
+    const GV: i32,
+    const BU: i32,
+>(
+    yr: &[u8],
+    ur: &[u8],
+    vr: &[u8],
+    out: &mut [u8],
+) {
+    let (y_pairs, y_odd) = yr.as_chunks::<2>();
+    let (o_pairs, o_odd) = out.as_chunks_mut::<8>();
+    for (((&[ya, yb], &cb), &cr), dst) in y_pairs.iter().zip(ur).zip(vr).zip(o_pairs) {
+        let d = i32::from(cb) - 128;
+        let e = i32::from(cr) - 128;
+        let bc = BU * d;
+        let gc = -(GU * d + GV * e);
+        let rc = RV * e;
+        let ca = (i32::from(ya) - Y0) * KY + 32768;
+        let cb_l = (i32::from(yb) - Y0) * KY + 32768;
+        *dst = [
+            code(ca + bc),
+            code(ca + gc),
+            code(ca + rc),
+            0,
+            code(cb_l + bc),
+            code(cb_l + gc),
+            code(cb_l + rc),
+            0,
+        ];
+    }
+
+    if let (Some(&ya), Some(&cb), Some(&cr), Some(dst)) =
+        (y_odd.first(), ur.get(y_pairs.len()), vr.get(y_pairs.len()), o_odd.get_mut(..4))
+    {
+        let d = i32::from(cb) - 128;
+        let e = i32::from(cr) - 128;
+        let c = (i32::from(ya) - Y0) * KY + 32768;
+        dst.copy_from_slice(&[code(c + BU * d), code(c - GU * d - GV * e), code(c + RV * e), 0]);
     }
 }
 
