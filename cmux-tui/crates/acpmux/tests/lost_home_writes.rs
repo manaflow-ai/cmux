@@ -121,7 +121,9 @@ fn a_text_save_that_checked_before_the_home_was_replaced_is_not_written_into_it(
         |home| {
             acpmux::chats::text::SAVE_CHECKED.set(held_save).unwrap();
             acpmux::config::hold_home();
-            let service = acpmux::chats::ChatService::start(sources(home));
+            let sources = sources(home);
+            write_a_chat(&sources.home);
+            let service = acpmux::chats::ChatService::start(sources);
             let ended = service.subscribe();
             // The hold point is reached in the state this test names: the check passed, before
             // the replacement. A save whose check already failed would prove nothing here.
@@ -141,6 +143,20 @@ fn a_text_save_that_checked_before_the_home_was_replaced_is_not_written_into_it(
             );
         },
     );
+}
+
+/// One Claude Code chat under `user`: with no chat the text thread has nothing to save.
+#[cfg(unix)]
+fn write_a_chat(user: &Path) {
+    let id = "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    let folder = user.join(".claude/projects/-work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let line = serde_json::json!({
+        "type": "user", "isSidechain": false, "cwd": "/work", "sessionId": id,
+        "timestamp": "2026-10-02T09:00:00.000Z",
+        "message": {"role": "user", "content": "Explain the parser"},
+    });
+    std::fs::write(folder.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
 }
 
 /// Records a launch root for the service.

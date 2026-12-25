@@ -171,21 +171,23 @@ export function codeSpanAt(
 }
 
 /// The inline code spans of `text`, in order. `breaks` (starts of paragraph-ending lines) defaults to `blockBreaks`; a caller reading containers passes its own (toolMentions.ts).
+const EMPTY_BREAKS: readonly number[] = [];
+
 export function codeSpans(text: string, breaks?: readonly number[]): CodeSpan[] {
   const spans: CodeSpan[] = [];
-  if (!text.includes("`")) return spans;
+  let at = text.indexOf("`");
+  if (at < 0) return spans;
   const unclosed = new Set<number>();
-  breaks ??= blockBreaks(text);
-  for (let at = 0; at < text.length;) {
-    if (text[at] !== "`") {
-      at++;
-      continue;
-    }
+  breaks ??= text.includes("\n") || text.includes("\r") ? blockBreaks(text) : EMPTY_BREAKS;
+  while (at >= 0 && at < text.length) {
     const span = codeSpanAt(text, at, unclosed, breaks);
     if (span) {
       spans.push(span);
-      at = span.end;
-    } else while (text[at] === "`") at++;
+      at = text.indexOf("`", span.end);
+    } else {
+      while (at < text.length && text.charCodeAt(at) === 96) at += 1;
+      at = text.indexOf("`", at);
+    }
   }
   return spans;
 }

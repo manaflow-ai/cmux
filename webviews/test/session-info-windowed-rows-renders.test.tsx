@@ -186,9 +186,22 @@ test("one item's change renders that row only; a parent render with unchanged da
   console.log(`WINDOWED-ROWS one-item change: ProbeRow renders=${rowRenders.count("ProbeRow")}`);
   expect(rowRenders.count("ProbeRow")).toBe(1);
   rowRenders.reset();
-  await list.bump();
-  console.log(`WINDOWED-ROWS parent render, same data: ProbeRow renders=${rowRenders.count("ProbeRow")}`);
+  let ariaReads = 0;
+  const origGetAttribute = dom.window.Element.prototype.getAttribute;
+  dom.window.Element.prototype.getAttribute = function (this: Element, name: string) {
+    if (name === "aria-setsize" || name === "aria-posinset") ariaReads += 1;
+    return origGetAttribute.call(this, name);
+  };
+  try {
+    await list.bump();
+  } finally {
+    dom.window.Element.prototype.getAttribute = origGetAttribute;
+  }
+  console.log(
+    `WINDOWED-ROWS parent render, same data: ProbeRow renders=${rowRenders.count("ProbeRow")} ariaReads=${ariaReads}`,
+  );
   expect(rowRenders.count("ProbeRow")).toBe(0);
+  expect(ariaReads).toBe(0);
   await list.unmount();
 });
 

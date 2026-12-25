@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextCompat
-public import CmuxNextDaemonService
 public import CmuxNextDiff
 public import CmuxNextTerminal
 import Foundation
@@ -42,11 +41,11 @@ public final class TerminalCommentThreads {
         /// The workspace chat's acpmux session.
         public let acpSession: String
         /// The chat's session host.
-        public let link: AgentPaneGitLink
+        public let link: any DiffGitLink
         /// The threads' key on the session host: the chat's folder, else the terminal's.
         public let root: String
 
-        public init(terminal: CommentedTerminal, acpSession: String, link: AgentPaneGitLink, root: String) {
+        public init(terminal: CommentedTerminal, acpSession: String, link: any DiffGitLink, root: String) {
             self.terminal = terminal
             self.acpSession = acpSession
             self.link = link
@@ -75,7 +74,7 @@ public final class TerminalCommentThreads {
         }
     }
 
-    private func model(for link: AgentPaneGitLink, root: String) -> CommentThreadsModel {
+    private func model(for link: any DiffGitLink, root: String) -> CommentThreadsModel {
         let key = "\(ObjectIdentifier(link).hashValue)|\(root)"
         if let model = models[key] { return model }
         let model = CommentThreadsModel(root: root, store: DiffAgentGit(link: link))

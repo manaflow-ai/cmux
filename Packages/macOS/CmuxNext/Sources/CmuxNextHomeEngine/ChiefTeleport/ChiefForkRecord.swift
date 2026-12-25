@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// A fork of this home's Chief in cmux Cloud, as `state/fork.json` says (optchat-chief
 /// migrate_fork.rs `Fork`): a new hosted Chief with a copy of this Chief's memory, while this
@@ -21,7 +22,7 @@ public nonisolated struct ChiefForkRecord: Equatable, Sendable {
     ///
     /// - Parameter json: The file's bytes.
     public init?(json: Data?) {
-        guard let json, let file = try? JSONDecoder().decode(File.self, from: json), !file.chief.isEmpty else { return nil }
+        guard let json, let file = try? JSONCoders.decode(File.self, from: json), !file.chief.isEmpty else { return nil }
         name = file.name
         chief = file.chief
         at = file.at.flatMap { Date(chiefRFC3339: $0) }

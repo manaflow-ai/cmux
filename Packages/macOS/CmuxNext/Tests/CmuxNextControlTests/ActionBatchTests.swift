@@ -34,7 +34,11 @@ private final class IndexRecordingExecutor: ControlActionExecutor {
                         deadline: Duration? = nil) -> ControlRouter {
         var configuration = ControlRouter.Configuration.loadTolerant
         configuration.batchOpLimit = batchOpLimit
-        if let deadline { configuration.requestDeadline = deadline }
+        if let deadline {
+            configuration.requestDeadline = deadline
+            // These tests hold the main thread past the deadline themselves, so that time counts.
+            configuration.uncountedMainThreadTime = .shared
+        }
         let router = ControlRouter(identity: testIdentity(), executor: executor, configuration: configuration)
         router.snapshots.publish { snapshot in
             snapshot.catalog = sampleCatalog()

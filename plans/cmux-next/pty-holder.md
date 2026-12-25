@@ -209,7 +209,10 @@ replica). Agent hosts move the same way: new agents start under
 Guard: `scripts/cmux-next/check-no-process-scan.py` (cmux-next checks job,
 test `scripts/cmux-next/tests/check-no-process-scan.test.sh`). It fails on any
 new enumeration call or foreign-process read in product code and ratchets the
-baseline (`scripts/cmux-next/process-scan-baseline.tsv`) down only.
+baseline (`scripts/cmux-next/process-scan-baseline.tsv`) down only. The one way
+up is a reviewed `keep` row with its reason, in a commit with the line
+`Process-scan-OK: <path> <lines> <reviewer or review id>`; the pre-push gate and
+CI refuse any other added or raised row.
 
 Audit (2026-10-14, 103 lines in 36 files):
 

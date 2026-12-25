@@ -102,6 +102,9 @@ pub struct ListConnection<R, W> {
     bytes_received: u64,
 }
 
+/// How long the upgrade's answer may take once a v1 notification came in its place.
+const ANSWER_AFTER_NOTIFICATION: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Sends the upgrade naming `list` on a fresh connection and reads its answer.
 pub async fn open<R, W>(reader: R, writer: W) -> io::Result<Opened<R, W>>
 where
@@ -150,8 +153,21 @@ where
     async fn upgrade(&mut self) -> io::Result<Option<Vec<u8>>> {
         self.client.connected();
         self.flush().await?;
+        let mut deadline = None;
         loop {
-            let n = self.reader.read(&mut self.read_buf).await?;
+            let read = self.reader.read(&mut self.read_buf);
+            let n = match deadline {
+                // timeout: a daemon that sends notifications and no answer is not upgrading.
+                Some(deadline) => {
+                    tokio::time::timeout_at(deadline, read).await.map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "the daemon sent notifications but did not answer the upgrade",
+                        )
+                    })??
+                }
+                None => read.await?,
+            };
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -161,6 +177,9 @@ where
             self.bytes_received = self.bytes_received.saturating_add(n as u64);
             let bytes = self.read_buf.get(..n).unwrap_or_default();
             let used = self.client.received(bytes);
+            if deadline.is_none() && self.client.notifications_before_upgrade() > 0 {
+                deadline = Some(tokio::time::Instant::now() + ANSWER_AFTER_NOTIFICATION);
+            }
             match self.client.next_change() {
                 Some(Change::Fallback(rest)) => return Ok(Some(rest)),
                 Some(Change::Error { code, .. }) => {

@@ -28,9 +28,11 @@ function box(width: number, content: number) {
     scrollWidth: { get: () => content },
     scrollLeft: { get: () => left, set: (value: number) => (left = Math.max(0, Math.min(content - width, value))) },
   });
-  const scroll = (to: number) => {
+  const nextFrame = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  const scroll = async (to: number) => {
     element.scrollLeft = to;
     element.dispatchEvent(new window.Event("scroll"));
+    await nextFrame();
   };
   return { element, scroll };
 }
@@ -40,15 +42,15 @@ const edges = (element: Element) => ({
   right: element.hasAttribute("data-more-right"),
 });
 
-test("a wide table marks its right edge at rest, both edges mid-scroll, and its left edge at the end", () => {
+test("a wide table marks its right edge at rest, both edges mid-scroll, and its left edge at the end", async () => {
   const { element, scroll } = box(300, 900);
   const stop = watchSideways(element);
   expect(edges(element)).toEqual({ left: false, right: true });
-  scroll(200);
+  await scroll(200);
   expect(edges(element)).toEqual({ left: true, right: true });
-  scroll(600);
+  await scroll(600);
   expect(edges(element)).toEqual({ left: true, right: false });
-  scroll(0);
+  await scroll(0);
   expect(edges(element)).toEqual({ left: false, right: true });
   stop();
 });
@@ -60,7 +62,7 @@ test("a table that fits marks neither edge", () => {
   stop();
 });
 
-test("watchSideways reads all boxes before writing any attribute and skips no-op scroll writes", () => {
+test("watchSideways reads all boxes before writing any attribute and skips no-op scroll writes", async () => {
   const host = window.document.createElement("div");
   window.document.body.append(host);
   const events: string[] = [];
@@ -115,11 +117,14 @@ test("watchSideways reads all boxes before writing any attribute and skips no-op
     }
 
     // Mid-scroll events that do not change edge states perform zero attribute writes.
+    const nextFrame = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     a.scrollLeft = 100;
     a.dispatchEvent(new window.Event("scroll"));
+    await nextFrame();
     events.length = 0;
     a.scrollLeft = 140;
     a.dispatchEvent(new window.Event("scroll"));
+    await nextFrame();
     expect(events.filter((entry) => entry.startsWith("write:"))).toEqual([]);
   } finally {
     stop();

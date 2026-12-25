@@ -126,6 +126,10 @@ push changes a Cargo.lock, every downloaded (crate, version) in each changed loc
 base, unless a pushed commit has a `Cargo-Lock-New-Versions: <why>` line (#42155 said it added no versions and added
 seven). Git objects only, no cargo.
 
+Also on every push and in CI: "Process-scan row review" (process_scan_unreviewed): a row the push adds or raises in
+process-scan-baseline.tsv is a `keep` row with a reason, in a commit whose `Process-scan-OK: <path> <lines> <reviewer or
+review id>` line names that path and that number. The hook reads such a row and no other raise.
+
 Also on every local run, the same way: "Port drift" (ffi_caller_ratchet.py): every function a cmux-tui crate exports
 in cmux-tui/crates/*/include/*.h has a caller in Packages/**/*.swift outside test targets, or is listed in
 scripts/cmux-next/ffi-caller-baseline.txt, which only shrinks. A push that adds an uncalled export, removes its last
@@ -223,6 +227,7 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -601,12 +606,19 @@ RESERVED_OK = re.compile(r"^Ghostty-defaults-OK:\s*\S", re.MULTILINE)
 CRASH_ALLOWLIST = SCRIPTS + "/crash-allowlist.json"
 CRASH_BASELINE = SCRIPTS + "/crash-safety-baseline.json"
 CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
+# A reviewed process-scan row, the same way and one row at a time: a commit that adds or raises a `keep` row (with its
+# reason) in process-scan-baseline.tsv carries `Process-scan-OK: <path> <lines> <reviewer or review id>`. The hook then
+# reads that row, when the pushed head still holds it as that commit wrote it; every other raise is judged against the
+# installed table. CI, which reads the pushed table, names each raised row without one (PROCESS_SCAN_ALLOW_CHECK).
+PROCESS_SCAN_TABLE = "process-scan-baseline.tsv"
+PROCESS_SCAN_OK = re.compile(r"^Process-scan-OK:[ \t]*(\S+)[ \t]+([0-9]+)[ \t]+(\S.*)$", re.MULTILINE)
 # Ratchet baselines a scanner here reads from the scripts folder: file -> (key columns, count column). The hook copies
 # its INSTALLED scripts over both trees, and that copy cannot know that a push removed sites and lowered or deleted
 # their row in the same commit: the check then reads "fewer than the baseline, lower its row" as a new finding and
 # refuses the fix (lead 2026-11-03: the merge service refused #33091, the process-scan base red's fix, this way). So
 # each tree reads its own commit's row wherever it is lower than the installed one (a deleted row counts as 0), and
-# the installed row everywhere else: a raise or a new row is still judged against the installed copy, as before.
+# the installed row everywhere else: a raise or a new row is still judged against the installed copy, as before
+# (but for a reviewed process-scan row, above).
 # A file the push renames (baseline_renames.py: git's renames, one map for this hook and CI's check-spawn-owner) is
 # the same code: the head tree first gives its new path the old path's installed row (and LINE_BASELINES line), capped
 # at the old row and at the push's own new row, and carry_crash_moves does the same for crash rows that moved crate
@@ -694,6 +706,7 @@ def fold_ratchet_entries(scripts_dir: Path) -> None:
 # keeps only the installed lines its own commit still lists: a removed line is taken, an added one never is.
 LINE_BASELINES = ("concentric-containers-baseline.txt",)
 CRASH_ALLOW_CHECK = "Crash allowlist review (Crash-allow-OK trailer)"
+PROCESS_SCAN_ALLOW_CHECK = "Process-scan row review (Process-scan-OK trailer)"
 # check-crash-safety.sh reads the CmuxNext app entry, a file only feat-cmux-next's tree has: a main-based push skips
 # that scanner and runs main's crash rule, the crash ratchet (crash_ratchet_findings).
 CRASH_SAFETY_CHECK = "Crash safety"
@@ -1545,6 +1558,10 @@ def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path
                 if taken:
                     notes.append("prepush-gate: Crash safety reads these reviewed raises of the pushed crash data:\n  "
                                  + "\n  ".join(taken))
+                rows = apply_reviewed_process_scan_rows(repo, base, head, moved, dest / SCRIPTS)
+                if rows:
+                    notes.append("prepush-gate: the process-scan check reads these reviewed rows of the push:\n  "
+                                 + "\n  ".join(rows))
                 carried = carry_crash_moves(repo, base, head, moved, dest / SCRIPTS, work / "crash-moves")
                 if carried:
                     notes.append("prepush-gate: Crash safety reads these hits as moved with their files, not new:\n  "
@@ -2449,6 +2466,100 @@ def crash_allow_unreviewed(repo: Path, base: str, head: str) -> list[str]:
             f"{f' and {len(allow) - 3} more' if len(allow) > 3 else ''} to {CRASH_ALLOWLIST} without a "
             "`Crash-allow-OK: <reviewer or review id>` trailer"
             for sha, subject, trailer, allow, _ in crash_raises(repo, base, head) if allow and trailer is None]
+
+
+class ProcessScanRaise(NamedTuple):
+    """A process-scan row HEAD holds with more lines than BASE's."""
+    path: str
+    count: int
+    row: str
+    review: str  # "<sha> (<reviewer>)" of the commit that says so, else ""
+    missing: str  # what the review lacks, else ""
+
+
+def process_scan_raises(repo: Path, base: str, head: str, moved: dict[str, str]) -> list[ProcessScanRaise]:
+    """Each process-scan row BASE..HEAD adds or raises. A row that moved with its file (MOVED) is no raise. It is
+    reviewed when it is one `keep` row with a reason, and a non-merge commit of BASE..HEAD raised it to exactly this row
+    under a Process-scan-OK trailer that names its path and its count."""
+    table, keys, count = f"{SCRIPTS}/{PROCESS_SCAN_TABLE}", *RATCHET_BASELINES[PROCESS_SCAN_TABLE]
+
+    def rows(text: str) -> dict[tuple[str, ...], int]:
+        return _ratchet_rows(text, keys, count, PROCESS_SCAN_TABLE)
+
+    def tables(*revs: str) -> list[str]:
+        try:
+            blobs = git_batch.cat_file(repo, [f"{rev}:{table}" for rev in revs])
+        except git_batch.GitError as error:
+            raise CannotDecide(f"prepush-gate: {error}")
+        return [(blobs.get(f"{rev}:{table}") or b"").decode(errors="replace") for rev in revs]
+
+    old, new = tables(base, head)
+    if old == new:
+        return []
+    now = rows(new)
+    carried = carry_renamed_rows(old.splitlines(keepends=True), moved, rows, {key[0] for key in now}, count)[0]
+    before = rows("".join(carried))
+    raised = {key[0]: n for key, n in now.items() if n > before.get(key, 0)}
+    if not raised:
+        return []
+    said: dict[str, list[tuple[int, str, str]]] = {}  # path -> (count named, the commit's own row or "", who)
+    log_out = git(repo, "log", "--reverse", "--no-merges", "--format=%x1e%H%x1f%B", f"{base}..{head}", "--",
+                  table).decode(errors="replace")
+    for record in log_out.split("\x1e")[1:]:
+        sha, _, message = record.partition("\x1f")
+        named = PROCESS_SCAN_OK.findall(message)
+        if not named:
+            continue
+        parent, own = tables(f"{sha.strip()}^", sha.strip())
+        was, has = rows(parent), rows(own)
+        for path, number, who in named:
+            row = next((line for line in own.splitlines() if line.startswith(path + "\t")), "")
+            rose = has.get((path,), 0) > was.get((path,), 0)
+            said.setdefault(path, []).append((parse_tool_int(number, "Process-scan-OK count"), row if rose else "",
+                                              f"{sha.strip()[:11]} ({who.strip()[:60]})"))
+    found = []
+    for path, n in sorted(raised.items()):
+        lines = [line for line in new.splitlines() if line.startswith(path + "\t")]
+        parts = lines[0].split("\t")
+        reviews = said.get(path, [])
+        who = next((by for number, row, by in reviews if number == n and row == lines[0]), "")
+        if len(lines) != 1:
+            missing = f"has {len(lines)} rows, not one"
+        elif len(parts) < 4 or parts[2] != "keep" or not parts[3].strip():
+            missing = "is not a `keep` row with a reason"
+        elif not reviews:
+            missing = "has no Process-scan-OK trailer on the commit that raises it"
+        elif not who:
+            missing = ("is not the row its Process-scan-OK trailer names ("
+                       + ", ".join(f"{by}: {number} line(s)" for number, _, by in reviews) + ")")
+        else:
+            missing = ""
+        found.append(ProcessScanRaise(path, n, lines[0], "" if missing else who, missing))
+    return found
+
+
+def apply_reviewed_process_scan_rows(repo: Path, base: str, head: str, moved: dict[str, str],
+                                     scripts_dir: Path) -> list[str]:
+    """Write each reviewed raise of process_scan_raises into SCRIPTS_DIR's process-scan table (the head tree's copy of
+    the installed one), in place of the path's installed row. Returns what was taken, one line each."""
+    path = scripts_dir / PROCESS_SCAN_TABLE
+    reviewed = [r for r in process_scan_raises(repo, base, head, moved) if r.review]
+    if not reviewed or not path.is_file():
+        return []
+    paths = tuple(r.path + "\t" for r in reviewed)
+    kept = [line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith(paths)]
+    path.write_text("\n".join([*kept, *(r.row for r in reviewed)]) + "\n", encoding="utf-8")
+    return [f"{r.review}: {r.path} {r.count} line(s)" for r in reviewed]
+
+
+def process_scan_unreviewed(repo: Path, base: str, head: str, trusted_scripts: Path | None) -> list[str]:
+    """Each row BASE..HEAD adds or raises in the process-scan table without its review."""
+    if f"{SCRIPTS}/{PROCESS_SCAN_TABLE}" not in diff_names(repo, base, head):
+        return []
+    moved = baseline_moves(repo, base, head, trusted_scripts)
+    return [f"{SCRIPTS}/{PROCESS_SCAN_TABLE}: {r.path} ({r.count} line(s)) {r.missing}. A reviewed exception is a "
+            f"`keep` row with its reason, in a commit with the line `Process-scan-OK: {r.path} {r.count} "
+            "<reviewer or review id>`" for r in process_scan_raises(repo, base, head, moved) if not r.review]
 
 
 PANIC_ALLOW_CHECK = "Panic ratchet allow reasons (rust_panic_ratchet.py: an allow of its lints says reason = \"...\")"
@@ -4577,6 +4688,10 @@ def _gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool
         unreviewed = crash_allow_unreviewed(repo, base, head)
         if unreviewed:
             reserved.append((CRASH_ALLOW_CHECK, unreviewed))
+    if (only is None or "process-scan-allow" in only) and want(PROCESS_SCAN_ALLOW_CHECK):
+        unreviewed = process_scan_unreviewed(repo, base, head, trusted_scripts)
+        if unreviewed:
+            reserved.append((PROCESS_SCAN_ALLOW_CHECK, unreviewed))
     # Local only, like SwiftFormat (the 2026-10-23 no-new-CI rule, since lifted): CI's release-notary test stays the backstop.
     if (highlights_layer if only is None else "highlights" in only) and want(HIGHLIGHTS_CHECK):
         t0 = time.monotonic()
@@ -5503,7 +5618,7 @@ def _main(argv: list[str] | None = None) -> int:
                                             "finding on a commit outside it (on the base) is a warning that names the "
                                             "commit and the owner file; one inside it is an error")
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
-                                       "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
+                                       "cargo-lock,sidebar,crash-allow,process-scan-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
                                        "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings,"
                                        "webviews-motion-literals")

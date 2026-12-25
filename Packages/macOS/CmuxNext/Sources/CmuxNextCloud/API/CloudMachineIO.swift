@@ -75,7 +75,7 @@ public struct CloudMachineIO: Sendable {
 
     /// `cmux cloud web-session` (cmux-tui `cli/cloud_web_session.rs`): a page of the sign-in web origin opened signed in.
     /// `input` is its request JSON (the tokens go on stdin, never in argv); its answer line back.
-    public func webSession(_ input: Data) async throws -> Data {
+    @concurrent public func webSession(_ input: Data) async throws -> Data {
         try await Self.run(binary, arguments: ["cloud", "web-session"], stdin: input, timeout: .seconds(15), work: work)
     }
 
@@ -306,11 +306,11 @@ extension CloudDaemon {
         _ = try await machine("write", id, request, timeout: .seconds(120), as: Ignored.self)
     }
 
-    public func makeDirectory(_ id: String, path: String) async throws {
+    @concurrent public func makeDirectory(_ id: String, path: String) async throws {
         _ = try await machine("mkdir", id, ["path": path], timeout: .seconds(20), as: Ignored.self)
     }
 
-    public func removeFile(_ id: String, path: String) async throws {
+    @concurrent public func removeFile(_ id: String, path: String) async throws {
         _ = try await machine("remove", id, ["path": path], timeout: .seconds(120), as: Ignored.self)
     }
 
@@ -320,7 +320,7 @@ extension CloudDaemon {
 
     /// Mints a short-lived private SCP route: the daemon's `vm.scp_endpoint` (cmux-platform's
     /// `POST /v1/cloud/machines/{id}/ssh-endpoint`). The public key is the only key material sent; the caller owns the secret.
-    public func prepareSCP(_ id: String, publicKey: String) async throws -> CloudSCPEndpoint {
+    @concurrent public func prepareSCP(_ id: String, publicKey: String) async throws -> CloudSCPEndpoint {
         // Rust answers only a safe route (port 22, user cmux, an ed25519 host key, not expired) and
         // cmux-cloud-machine reads it again; any other answer throws ``CloudAPIError/decoding(_:)``.
         try requireWorker()

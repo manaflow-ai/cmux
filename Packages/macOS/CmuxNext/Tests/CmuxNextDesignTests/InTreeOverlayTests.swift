@@ -58,10 +58,19 @@ import Testing
             let region = NSRect(x: 0, y: 0, width: size.width, height: size.height - 38)
             var options = OverlayOptions(kind: .dialog, anchor: region, isModal: true)
             let normal = WindowOverlayHost.origin(for: region.size, options: options, in: bounds)
-            #expect(normal.x > 0 && normal.y > 0)
+            #expect(normal == region.origin)
             options.pinsToAnchor = true
             #expect(WindowOverlayHost.origin(for: region.size, options: options, in: bounds) == region.origin)
         }
+    }
+
+    /// A dialog's view fills its window and centers the card in it. The 8 pt inset other overlays keep from the
+    /// window's edges pushed that view, and every dialog's card, 8 pt right of and above the center.
+    @Test func aWindowDialogIsCenteredInItsWindow() {
+        let window = NSRect(x: 0, y: 0, width: 1100, height: 720)
+        let options = OverlayOptions(kind: .dialog, anchor: window, isModal: true)
+        #expect(WindowOverlayHost.origin(for: window.size, options: options, in: window) == .zero)
+        #expect(WindowOverlayHost.origin(for: NSSize(width: 432, height: 125), options: options, in: window) == NSPoint(x: 334, y: 297.5))
     }
 
     @Test func aDialogShowsOnTheWindowItselfWithNoPanel() throws {

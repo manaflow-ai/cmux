@@ -38,6 +38,32 @@ NATIVE_CPU_OVERRUN_MS = 100
 ROWS_PER_TURN = 300
 STREAM_CHUNKS_PER_SECOND = 30
 NIGHTLY_URL = "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-{build}.dmg"
+_ORIG_CHECK_OUTPUT = subprocess.check_output
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+_FILE_DIGEST = getattr(hashlib, "file_digest", None)
+
+
+def _ps_is_system():
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _sha256_file(path):
+    with path.open("rb") as handle:
+        if _FILE_DIGEST is not None:
+            return _FILE_DIGEST(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+        return digest.hexdigest()
+
+
+def _proc_comm(pid):
+    if _USE_LINUX_PROC and subprocess.check_output is _ORIG_CHECK_OUTPUT and _ps_is_system():
+        try:
+            return os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            pass
+    return subprocess.check_output(["ps", "-ww", "-p", str(pid), "-o", "comm="], text=True, timeout=30).strip()
 
 
 def running_side_copy(side, expected_source=None):
@@ -47,7 +73,7 @@ def running_side_copy(side, expected_source=None):
     with (bundle / "Contents/Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
     executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
-    actual = subprocess.check_output(["ps", "-ww", "-p", str(pid), "-o", "comm="], text=True).strip()
+    actual = _proc_comm(pid)
     socket = Path(marker["socket"])
     family = ".side-" if expected_source else ".nightly.side-"
     embedded = info.get("CMUXCommit", "")
@@ -725,11 +751,7 @@ def measure_copy(args):
             if args.artifact:
                 archive = root / "managed.zip"
                 download_build(args.sha256, archive)
-            digest = hashlib.sha256()
-            with archive.open("rb") as handle:
-                for block in iter(lambda: handle.read(1024 * 1024), b""):
-                    digest.update(block)
-            if digest.hexdigest() != args.sha256:
+            if _sha256_file(archive) != args.sha256:
                 raise RuntimeError("the app zip does not match the requested SHA-256")
             unpacked = root / "artifact"
             subprocess.run(["ditto", "-x", "-k", archive, unpacked], check=True)

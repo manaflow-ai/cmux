@@ -1,9 +1,16 @@
 //! Token matching, match tiers, typo correction and match quality.
 
+mod scan;
+
 use crate::Entry;
 use crate::text::{
-    CharClass, FoldedText, Query, char_class, has_prefix, is_lu, js_trim, mask_of, title_is_query,
-    whole_key,
+    DELIMITER_FLAG, FoldedChars, FoldedText, LONGEST_INFLECTION, MINIMUM_STEM, Query, bonus_val,
+    has_prefix, is_lu, js_trim, mask_bit, substring_start_bytes, whole_key,
+};
+use scan::{
+    chars_to_ascii, has_substring, is_transposition_3, keyword_level, near_a_word_start,
+    push_matched_positions, stem_bytes, stem_chars, substring_start_chars, token_level,
+    token_score, token_score_bytes, within_one_edit_of_word,
 };
 use smallvec::SmallVec;
 
@@ -54,7 +61,8 @@ pub(crate) struct Field {
     pub whole: String,
 }
 
-/// Whether the row's whole title is the query ([`title_is_query`] over prepared text).
+/// Whether the row's whole title is the query, ignoring case, surrounding space and a trailing
+/// ellipsis.
 pub(crate) fn title_is(fields: &[Field], query: &Query) -> bool {
     !query.whole.is_empty() && fields.first().is_some_and(|title| title.whole == query.whole)
 }
@@ -65,12 +73,13 @@ pub(crate) fn fields_for(entry: &Entry) -> Vec<Field> {
         weight: TITLE_WEIGHT,
         whole: whole_key(&entry.title),
     }];
-    if !entry.keywords.is_empty() {
-        fields.push(Field {
-            text: FoldedText::new(&entry.keywords.join(" ")),
-            weight: KEYWORD_WEIGHT,
-            whole: String::new(),
-        });
+    if let Some(first) = entry.keywords.first() {
+        let text = if entry.keywords.len() == 1 {
+            FoldedText::new(first)
+        } else {
+            FoldedText::new(&entry.keywords.join(" "))
+        };
+        fields.push(Field { text, weight: KEYWORD_WEIGHT, whole: String::new() });
     }
     if let Some(subtitle) = entry.subtitle.as_deref().filter(|text| !text.is_empty()) {
         fields.push(Field {
@@ -89,434 +98,358 @@ pub(crate) fn fields_for(entry: &Entry) -> Vec<Field> {
     fields
 }
 
-struct TokenMatch {
-    score: i64,
-    start: usize,
-    end: usize,
-}
-
-fn substring_start(
-    needle: &[char],
-    folded: &[char],
-    bonuses: &[u8],
-    require_boundary: bool,
-) -> Option<usize> {
-    if needle.is_empty() || needle.len() > folded.len() {
-        return None;
-    }
-    (0..=folded.len() - needle.len()).find(|&start| {
-        (!require_boundary || bonuses[start] >= 7) && folded[start..start + needle.len()] == *needle
-    })
-}
-
-fn window_score(token: &[char], folded: &[char], bonuses: &[u8], start: usize, end: usize) -> i64 {
-    let mut score = 0;
-    let mut token_index = 0;
-    let mut previous_match: i64 = -2;
-    let mut run_bonus = 0;
-    let mut index = start;
-    while index <= end && token_index < token.len() {
-        if folded[index] == token[token_index] {
-            let mut bonus = i64::from(bonuses[index]);
-            if index as i64 == previous_match + 1 {
-                bonus = bonus.max(run_bonus);
-                score += 5;
-            } else {
-                run_bonus = bonus;
-            }
-            if token_index == 0 {
-                bonus *= 2;
-            }
-            score += 16 + bonus;
-            previous_match = index as i64;
-            token_index += 1;
-        } else {
-            score -= if index as i64 == previous_match + 1 { 3 } else { 1 };
-        }
-        index += 1;
-    }
-    score - start.min(12) as i64
-}
-
-fn forward_window_end(token: &[char], folded: &[char], start: usize) -> Option<usize> {
-    let mut token_index = 0;
-    for (index, &scalar) in folded.iter().enumerate().skip(start) {
-        if scalar == token[token_index] {
-            token_index += 1;
-            if token_index == token.len() {
-                return Some(index);
-            }
-        }
-    }
-    None
-}
-
-fn token_score(token: &[char], text: &FoldedText) -> Option<TokenMatch> {
-    if token.is_empty() {
-        return Some(TokenMatch { score: 0, start: 0, end: 0 });
-    }
-    if token.len() > text.folded.len() {
-        return None;
-    }
-    if let Some(start) = substring_start(token, &text.folded, &text.bonus, true) {
-        let end = start + token.len() - 1;
-        return Some(TokenMatch {
-            score: window_score(token, &text.folded, &text.bonus, start, end),
-            start,
-            end,
-        });
-    }
-    let end = forward_window_end(token, &text.folded, 0)?;
-    let mut token_index = token.len() - 1;
-    let mut start = end;
-    for index in (0..=end).rev() {
-        if text.folded[index] == token[token_index] {
-            if token_index == 0 {
-                start = index;
-                break;
-            }
-            token_index -= 1;
-        }
-    }
-    let mut end = end;
-    let mut best = window_score(token, &text.folded, &text.bonus, start, end);
-    if text.bonus[start] < 9 {
-        let first = token[0];
-        if let Some(index) = (0..text.folded.len())
-            .find(|&index| text.folded[index] == first && text.bonus[index] >= 7 && index != start)
-            && let Some(alternate_end) = forward_window_end(token, &text.folded, index)
-        {
-            let alternate = window_score(token, &text.folded, &text.bonus, index, alternate_end);
-            if alternate > best {
-                best = alternate;
-                start = index;
-                end = alternate_end;
-            }
-        }
-    }
-    Some(TokenMatch { score: best, start, end })
-}
-
 fn phrase_bonus(query: &Query, text: &FoldedText) -> i64 {
-    if query.phrase.is_empty() || query.phrase.len() > text.folded.len() {
+    if query.phrase.is_empty() || query.phrase.len() > text.len() {
         return 0;
     }
-    if has_prefix(&text.folded, &query.phrase) {
-        return if query.phrase.len() == text.folded.len() { 220 } else { 90 };
+    if text.has_phrase_prefix(query) {
+        return if query.phrase.len() == text.len() { 220 } else { 90 };
     }
-    if query.joined.len() >= 2 && has_prefix(&text.initials, &query.joined) {
+    if query.joined.len() >= 2 && text.initials_has_prefix(query) {
         return 70;
     }
     if query.phrase.len() >= 2
-        && substring_start(&query.phrase, &text.folded, &text.bonus, true).is_some()
+        && query.token_masks.first().is_some_and(|m| text.word_start_mask & m.first == m.first)
     {
-        return 30;
+        let hit = match (&text.folded, query.ascii.as_deref()) {
+            (FoldedChars::Ascii(bytes), Some(aq)) => {
+                substring_start_bytes(&aq.phrase, bytes, &text.bonus, true).is_some()
+            }
+            (FoldedChars::Ascii(_), None) => false,
+            (FoldedChars::Unicode(chars), _) => {
+                substring_start_chars(&query.phrase, chars, &text.bonus, true).is_some()
+            }
+        };
+        if hit {
+            return 30;
+        }
     }
     0
 }
 
-/// How well one token matches one field: 3 starts a word, 2 contiguous, 1 in order from a word
-/// start, 0 none.
-fn token_level(token: &[char], token_mask: u64, text: &FoldedText) -> u8 {
-    let Some(&first) = token.first() else {
-        return 3;
+/// The tier one token reaches through its best field, reusing the title's already-computed level;
+/// -1 when no field matches.
+fn token_tier(
+    token: &[char],
+    token_bytes: Option<&[u8]>,
+    token_mask: u64,
+    first_mask: u64,
+    fields: &[Field],
+    title_level: u8,
+) -> i64 {
+    let mut best = if title_level >= 2 {
+        return match_tier::SUBSTRING;
+    } else if title_level == 1 {
+        match_tier::FUZZY
+    } else {
+        -1
     };
-    if text.mask & token_mask != token_mask || token.len() > text.folded.len() {
-        return 0;
-    }
-    let last_start = text.folded.len() - token.len();
-    let mut contiguous = false;
-    for (start, (&ch, &bonus)) in
-        text.folded.iter().zip(&text.bonus).take(last_start + 1).enumerate()
-    {
-        if ch == first && text.folded.get(start..start + token.len()) == Some(token) {
-            if bonus >= 7 {
-                return 3;
+    for field in fields.get(1..).unwrap_or_default() {
+        if field.weight == KEYWORD_WEIGHT {
+            match keyword_level(token, token_bytes, token_mask, first_mask, &field.text) {
+                3 => return match_tier::SUBSTRING,
+                2 => best = best.max(match_tier::FUZZY),
+                _ => {}
             }
-            contiguous = true;
+        } else if best < match_tier::FUZZY
+            && has_substring(token, token_bytes, token_mask, &field.text)
+        {
+            best = match_tier::FUZZY;
         }
-    }
-    if contiguous {
-        return 2;
-    }
-    let from_word_start =
-        text.folded.iter().zip(&text.bonus).enumerate().any(|(index, (&ch, &bonus))| {
-            ch == first && bonus >= 7 && forward_window_end(token, &text.folded, index).is_some()
-        });
-    u8::from(from_word_start)
-}
-
-/// The tier one token reaches through its best field; -1 when no field matches.
-fn token_tier(token: &[char], token_mask: u64, fields: &[Field]) -> i64 {
-    let mut best = -1;
-    for field in fields {
-        let level = token_level(token, token_mask, &field.text);
-        if level == 0 {
-            continue;
-        }
-        let reached = if field.weight == TITLE_WEIGHT {
-            if level >= 2 { match_tier::SUBSTRING } else { match_tier::FUZZY }
-        } else if field.weight == KEYWORD_WEIGHT {
-            match level {
-                3 => match_tier::SUBSTRING,
-                2 => match_tier::FUZZY,
-                _ => -1,
-            }
-        } else if level >= 2 {
-            match_tier::FUZZY
-        } else {
-            -1
-        };
-        best = best.max(reached);
     }
     best
 }
 
-/// At most one insert, delete, substitute or adjacent swap turns `a` into `b`.
-fn within_one_edit(a: &[char], b: &[char]) -> bool {
-    if a.len().abs_diff(b.len()) > 1 {
-        return false;
+#[inline]
+fn cached_title_level(
+    idx: usize,
+    query: &Query,
+    title: &FoldedText,
+    title_levels: &mut [u8; 8],
+) -> u8 {
+    if let Some(&cached) = title_levels.get(idx)
+        && cached != u8::MAX
+    {
+        return cached;
     }
-    let mut i = 0;
-    while i < a.len() && i < b.len() && a[i] == b[i] {
-        i += 1;
-    }
-    if i == a.len() && i == b.len() {
-        return true;
-    }
-    let rest_equal = |x: usize, y: usize| {
-        if a.len() as i64 - x as i64 != b.len() as i64 - y as i64 {
-            return false;
-        }
-        a.get(x..).unwrap_or_default() == b.get(y..).unwrap_or_default()
+    let Some(token) = query.tokens.get(idx) else {
+        return 0;
     };
-    if a.len() == b.len() {
-        if rest_equal(i + 1, i + 1) {
-            return true;
-        }
-        return i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && rest_equal(i + 2, i + 2);
+    let token_bytes = query.ascii.as_deref().and_then(|aq| aq.token(idx));
+    let masks = query.token_masks.get(idx).copied().unwrap_or_default();
+    let level = token_level(token, token_bytes, masks.mask, masks.first, title);
+    if let Some(slot) = title_levels.get_mut(idx) {
+        *slot = level;
     }
-    if a.len() > b.len() { rest_equal(i + 1, i) } else { rest_equal(i, i + 1) }
-}
-
-/// One adjacent swap and nothing else.
-fn is_transposition(a: &[char], b: &[char]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    // At most three differing positions matter, so they stay inline: no heap Vec per candidate.
-    let diff: SmallVec<[usize; 3]> =
-        (0..a.len()).filter(|&i| a.get(i) != b.get(i)).take(3).collect();
-    let [x, y] = diff.as_slice() else { return false };
-    y.checked_sub(*x) == Some(1) && a.get(*x) == b.get(*y) && a.get(*y) == b.get(*x)
+    level
 }
 
 /// The query with each mistyped token replaced by the title word it is one edit from.
-fn typo_correction(query: &Query, title: &FoldedText) -> Option<Query> {
-    let words = title.words();
-    let mut typos = 0;
-    let mut corrected: Vec<String> = Vec::with_capacity(query.tokens.len());
-    for (token_index, token) in query.tokens.iter().enumerate() {
-        if token_level(token, query.token_masks[token_index], title) >= 2 {
-            corrected.push(token.iter().collect());
-            continue;
-        }
-        if token.len() < 3 {
+fn typo_correction(query: &Query, title: &FoldedText, title_levels: &mut [u8; 8]) -> Option<Query> {
+    for (token, masks) in query.tokens.iter().zip(&query.token_masks) {
+        let missing = (masks.mask & !title.mask).count_ones();
+        if token.len() <= 3 {
+            if missing > 0 {
+                return None;
+            }
+        } else if missing > 1 {
             return None;
         }
-        let close = words.iter().find(|word| {
-            if word.len() + 1 < token.len() {
-                return false;
-            }
-            let head = |n: usize| &word[..n.min(word.len())];
-            if token.len() == 3 {
-                return is_transposition(token, head(3));
-            }
-            within_one_edit(token, word)
-                || within_one_edit(token, head(token.len()))
-                || within_one_edit(token, head(token.len() + 1))
-        })?;
-        corrected.push(close.iter().collect());
-        typos += 1;
     }
-    (typos > 0).then(|| Query::new(&corrected.join(" ")))
-}
-
-/// The shortest stem a word is cut to.
-const MINIMUM_STEM: usize = 3;
-
-/// Whether `word` ends with the ASCII `suffix` and keeps at least [`MINIMUM_STEM`] letters before it.
-fn ends_with(word: &[char], suffix: &str) -> bool {
-    word.len().saturating_sub(suffix.len()) >= MINIMUM_STEM
-        && word.iter().rev().copied().take(suffix.len()).eq(suffix.chars().rev())
-}
-
-/// `word` without its last `count` letters.
-fn cut(word: &[char], count: usize) -> &[char] {
-    word.get(..word.len().saturating_sub(count)).unwrap_or(word)
-}
-
-/// A folded word without one English inflection: a plural `s` or `es`, then one of `ing`,
-/// `ion`, `ed`, `er` or a final `e` ("sharing", "shared", "shares" and "share" are all "shar").
-fn stem(word: &[char]) -> &[char] {
-    let mut word = word;
-    if ends_with(word, "es") && !ends_with(word, "ses") {
-        word = cut(word, 2);
-    } else if ends_with(word, "s") && !ends_with(word, "ss") {
-        word = cut(word, 1);
-    }
-    for suffix in ["ing", "ion", "ed", "er", "e"] {
-        if ends_with(word, suffix) {
-            return cut(word, suffix.len());
-        }
-    }
-    word
-}
-
-/// Whether `head` (not empty) starts a word of `text`.
-fn starts_a_word(head: &[char], text: &FoldedText) -> bool {
-    !head.is_empty()
-        && text
-            .folded
-            .windows(head.len())
-            .zip(&text.bonus)
-            .any(|(window, &bonus)| bonus >= 7 && window == head)
-}
-
-/// The title word that shares `token`'s stem, if any ([`FoldedText::words`] without allocating).
-fn stem_word<'t>(token: &[char], title: &'t FoldedText) -> Option<&'t [char]> {
-    let want = stem(token);
-    let mut start = None;
-    for index in 0..=title.original.len() {
-        let delimiter =
-            title.original.get(index).is_none_or(|&c| char_class(c) == CharClass::Delimiter);
-        match (start, delimiter) {
-            (None, false) => start = Some(index),
-            (Some(from), true) => {
-                if let Some(word) = title.folded.get(from..index)
-                    && stem(word) == want
-                {
-                    return Some(word);
+    match (&title.folded, query.ascii.as_deref()) {
+        (FoldedChars::Ascii(bytes), Some(aq)) => {
+            let mut typos = 0usize;
+            let mut corrected: SmallVec<[&[u8]; 8]> = SmallVec::new();
+            for token_index in 0..query.tokens.len() {
+                let token = aq.token(token_index)?;
+                if cached_title_level(token_index, query, title, title_levels) >= 2 {
+                    corrected.push(token);
+                    continue;
                 }
-                start = None;
+                if token.len() < 3 {
+                    return None;
+                }
+                let close = if token.len() == 3 {
+                    title.ascii_words(bytes).find(|w| w.len() >= 3 && is_transposition_3(token, w))
+                } else {
+                    title.ascii_words(bytes).find(|w| within_one_edit_of_word(token, w))
+                }?;
+                corrected.push(close);
+                typos += 1;
             }
-            _ => {}
+            (typos > 0).then(|| Query::from_folded_ascii(&corrected))
+        }
+        (FoldedChars::Ascii(bytes), None) => {
+            let mut typos = 0usize;
+            let mut corrected: SmallVec<[SmallVec<[char; 16]>; 8]> = SmallVec::new();
+            for (token_index, token) in query.tokens.iter().enumerate() {
+                if cached_title_level(token_index, query, title, title_levels) >= 2 {
+                    corrected.push(SmallVec::from_slice(token));
+                    continue;
+                }
+                if token.len() < 3 {
+                    return None;
+                }
+                let mut found: Option<SmallVec<[char; 16]>> = None;
+                for word in title.ascii_words(bytes) {
+                    let word_chars: SmallVec<[char; 32]> =
+                        word.iter().map(|&b| char::from(b)).collect();
+                    let ok = if token.len() == 3 {
+                        word_chars.len() >= 3 && is_transposition_3(token, &word_chars)
+                    } else {
+                        within_one_edit_of_word(token, &word_chars)
+                    };
+                    if ok {
+                        found = Some(SmallVec::from_slice(&word_chars));
+                        break;
+                    }
+                }
+                corrected.push(found?);
+                typos += 1;
+            }
+            if typos == 0 {
+                return None;
+            }
+            let refs: SmallVec<[&[char]; 8]> = corrected.iter().map(SmallVec::as_slice).collect();
+            Some(Query::from_folded_tokens(&refs))
+        }
+        (FoldedChars::Unicode(chars), _) => {
+            let mut typos = 0usize;
+            let mut corrected: SmallVec<[&[char]; 8]> = SmallVec::new();
+            for (token_index, token) in query.tokens.iter().enumerate() {
+                if cached_title_level(token_index, query, title, title_levels) >= 2 {
+                    corrected.push(token.as_slice());
+                    continue;
+                }
+                if token.len() < 3 {
+                    return None;
+                }
+                let close = if token.len() == 3 {
+                    title
+                        .unicode_words(chars)
+                        .find(|w| w.len() >= 3 && is_transposition_3(token, w))
+                } else {
+                    title.unicode_words(chars).find(|w| within_one_edit_of_word(token, w))
+                }?;
+                corrected.push(close);
+                typos += 1;
+            }
+            (typos > 0).then(|| Query::from_folded_tokens(&corrected))
         }
     }
-    None
 }
 
-/// Whether the token's first [`MINIMUM_STEM`] letters (all of a shorter token) start a title
-/// word. Either way a stem match needs it: a token that starts a word does, and a shared stem
-/// keeps at least MINIMUM_STEM letters. Most rows fail here, before any substring search.
-///
-/// A start of the token passes whenever the token does, which [`may_stem_match`] relies on.
-fn head_starts_a_word(token: &[char], title: &FoldedText) -> bool {
-    let head = token.get(..MINIMUM_STEM).unwrap_or(token);
-    let head_mask = mask_of(head);
-    title.mask & head_mask == head_mask
-        && token.first().is_some_and(|first| title.initials.contains(first))
-        && starts_a_word(head, title)
+#[inline]
+fn head_starts_a_word(
+    token: &[char],
+    token_bytes: Option<&[u8]>,
+    head_mask: u64,
+    first_mask: u64,
+    title: &FoldedText,
+) -> bool {
+    if title.mask & head_mask != head_mask || title.initials_mask & first_mask != first_mask {
+        return false;
+    }
+    match &title.folded {
+        FoldedChars::Ascii(bytes) => {
+            if let Some(tb) = token_bytes {
+                let head = tb.get(..MINIMUM_STEM).unwrap_or(tb);
+                return head.first().is_some_and(|&f| title.initials_contains_byte(f))
+                    && substring_start_bytes(head, bytes, &title.bonus, true).is_some();
+            }
+            let Some(buf) = chars_to_ascii(token.get(..MINIMUM_STEM).unwrap_or(token)) else {
+                return false;
+            };
+            buf.first().is_some_and(|&f| title.initials_contains_byte(f))
+                && substring_start_bytes(&buf, bytes, &title.bonus, true).is_some()
+        }
+        FoldedChars::Unicode(chars) => {
+            let head = token.get(..MINIMUM_STEM).unwrap_or(token);
+            head.first().is_some_and(|&f| title.initials_contains_char(f))
+                && substring_start_chars(head, chars, &title.bonus, true).is_some()
+        }
+    }
 }
 
-/// The most letters [`stem`] cuts from a word: a plural `es` and then `ing`.
-const LONGEST_INFLECTION: usize = 5;
-
-/// Whether a stem match of `query` is possible for this row: every token's head starts a title
-/// word ([`head_starts_a_word`], the first test [`stem_correction`] makes), and the token
-/// without its last [`LONGEST_INFLECTION`] letters is in the title. A token that starts a title
-/// word is in it whole, and a stemmed one shares its stem, at least all but those letters, with
-/// a title word. A start of a token passes both tests whenever the token does, so a query that
-/// extends this one (its tokens the same but the last, which may grow, and more after) can
-/// stem-match only rows that pass here.
+/// Whether a stem match of `query` is possible for this row.
 pub(crate) fn may_stem_match(query: &Query, fields: &[Field]) -> bool {
     let Some(title) = fields.first().map(|field| &field.text) else { return false };
-    query.tokens.iter().all(|token| {
-        let stem = token.get(..token.len().saturating_sub(LONGEST_INFLECTION)).unwrap_or_default();
-        let stem_mask = mask_of(stem);
-        head_starts_a_word(token, title)
-            && (stem.is_empty()
-                || (title.mask & stem_mask == stem_mask
-                    && substring_start(stem, &title.folded, &title.bonus, false).is_some()))
+    query.tokens.iter().enumerate().all(|(idx, token)| {
+        let masks = query.token_masks.get(idx).copied().unwrap_or_default();
+        let token_bytes = query.ascii.as_deref().and_then(|aq| aq.token(idx));
+        let stem_len = token.len().saturating_sub(LONGEST_INFLECTION);
+        let stem = token.get(..stem_len).unwrap_or_default();
+        let stem_bytes = token_bytes.and_then(|tb| tb.get(..stem_len));
+        head_starts_a_word(token, token_bytes, masks.head, masks.first, title)
+            && (stem.is_empty() || has_substring(stem, stem_bytes, masks.stem, title))
     })
 }
 
-/// Whether `token` is at most one edit ([`within_one_edit`]) from a start of `word` one letter
-/// shorter than the token, as long, or one longer. Every word [`typo_correction`] accepts for a
-/// mistyped token passes. A start of the token passes whenever the token does: cut both at the
-/// same point of their alignment and at most the one edit is left (a swap cut in half is one
-/// substitution).
-fn near_a_word_start(token: &[char], word: &[char]) -> bool {
-    (token.len().saturating_sub(1)..=token.len() + 1)
-        .any(|length| word.get(..length).is_some_and(|start| within_one_edit(token, start)))
-}
-
-/// Whether a typo match of `query` is possible for this row: every token is a title substring
-/// or [`near_a_word_start`] of a title word, the tokens [`typo_correction`] keeps or corrects.
-/// Both tests pass for a start of a token that passes, so a query that extends this one can
-/// typo-match only rows that pass here.
+/// Whether a typo match of `query` is possible for this row.
 pub(crate) fn may_typo_match(query: &Query, fields: &[Field]) -> bool {
     let Some(title) = fields.first().map(|field| &field.text) else { return false };
-    query.tokens.iter().zip(&query.token_masks).all(|(token, &mask)| {
-        token_level(token, mask, title) >= 2
-            || title.words().iter().any(|word| near_a_word_start(token, word))
+    query.tokens.iter().enumerate().all(|(idx, token)| {
+        let masks = query.token_masks.get(idx).copied().unwrap_or_default();
+        if (masks.mask & !title.mask).count_ones() > 1 {
+            return false;
+        }
+        let token_bytes = query.ascii.as_deref().and_then(|aq| aq.token(idx));
+        if has_substring(token, token_bytes, masks.mask, title) {
+            return true;
+        }
+        match (&title.folded, token_bytes) {
+            (FoldedChars::Ascii(bytes), Some(tb)) => {
+                title.ascii_words(bytes).any(|word| near_a_word_start(tb, word))
+            }
+            (FoldedChars::Ascii(bytes), None) => {
+                if let Some(buf) = chars_to_ascii(token) {
+                    title.ascii_words(bytes).any(|word| near_a_word_start(&buf, word))
+                } else {
+                    title.ascii_words(bytes).any(|word| {
+                        let word_chars: SmallVec<[char; 32]> =
+                            word.iter().map(|&b| char::from(b)).collect();
+                        near_a_word_start(token, &word_chars)
+                    })
+                }
+            }
+            (FoldedChars::Unicode(chars), _) => {
+                title.unicode_words(chars).any(|word| near_a_word_start(token, word))
+            }
+        }
     })
 }
 
 /// The query with each token that starts no title word replaced by the title word it shares a
-/// stem with ("screen share" reads "screen sharing" for the title "Screen Sharing"). None when a
-/// token matches neither way, or no token needed a stem.
-fn stem_correction(query: &Query, title: &FoldedText) -> Option<Query> {
-    let tokens = || query.tokens.iter().zip(&query.token_masks);
-    let mut stemmed = false;
-    for (token, &mask) in tokens() {
-        if !head_starts_a_word(token, title) {
-            return None;
-        }
-        if token_level(token, mask, title) == 3 {
-            continue;
-        }
-        if token.len() < MINIMUM_STEM || stem_word(token, title).is_none() {
-            return None;
-        }
-        stemmed = true;
-    }
-    if !stemmed {
+/// stem with ("screen share" reads "screen sharing" for the title "Screen Sharing").
+fn stem_correction(query: &Query, title: &FoldedText, title_levels: &mut [u8; 8]) -> Option<Query> {
+    if !query
+        .token_masks
+        .iter()
+        .all(|m| title.mask & m.head == m.head && title.initials_mask & m.first == m.first)
+    {
         return None;
     }
-    let corrected: Vec<String> = tokens()
-        .map(|(token, &mask)| {
-            let word = (token_level(token, mask, title) != 3)
-                .then(|| stem_word(token, title))
-                .flatten()
-                .unwrap_or(token);
-            word.iter().collect()
-        })
-        .collect();
-    Some(Query::new(&corrected.join(" ")))
+    match (&title.folded, query.ascii.as_deref()) {
+        (FoldedChars::Ascii(bytes), Some(aq)) => {
+            let mut stemmed = false;
+            let mut corrected: SmallVec<[&[u8]; 8]> = SmallVec::new();
+            for (idx, token) in query.tokens.iter().enumerate() {
+                let tb = aq.token(idx)?;
+                let masks = query.token_masks.get(idx).copied().unwrap_or_default();
+                if !head_starts_a_word(token, Some(tb), masks.head, masks.first, title) {
+                    return None;
+                }
+                if cached_title_level(idx, query, title, title_levels) == 3 {
+                    corrected.push(tb);
+                    continue;
+                }
+                if tb.len() < MINIMUM_STEM {
+                    return None;
+                }
+                let want = stem_bytes(tb);
+                let word = title.ascii_words(bytes).find(|w| stem_bytes(w) == want)?;
+                corrected.push(word);
+                stemmed = true;
+            }
+            stemmed.then(|| Query::from_folded_ascii(&corrected))
+        }
+        (FoldedChars::Ascii(_), None) => None,
+        (FoldedChars::Unicode(chars), _) => {
+            let mut stemmed = false;
+            let mut corrected: SmallVec<[&[char]; 8]> = SmallVec::new();
+            for (idx, token) in query.tokens.iter().enumerate() {
+                let masks = query.token_masks.get(idx).copied().unwrap_or_default();
+                if !head_starts_a_word(token, None, masks.head, masks.first, title) {
+                    return None;
+                }
+                if cached_title_level(idx, query, title, title_levels) == 3 {
+                    corrected.push(token.as_slice());
+                    continue;
+                }
+                if token.len() < MINIMUM_STEM {
+                    return None;
+                }
+                let want = stem_chars(token);
+                let word = title.unicode_words(chars).find(|w| stem_chars(w) == want)?;
+                corrected.push(word);
+                stemmed = true;
+            }
+            stemmed.then(|| Query::from_folded_tokens(&corrected))
+        }
+    }
 }
 
-/// The stem-corrected query when every corrected token starts a title word: such a row reaches
-/// [`match_tier::TITLE_WORDS`], never more, so a stem match never passes the typed words.
-fn stem_match(entry: &Entry, query: &Query, fields: &[Field]) -> Option<Query> {
-    let corrected = stem_correction(query, &fields.first()?.text)?;
+fn stem_match(
+    entry: &Entry,
+    query: &Query,
+    fields: &[Field],
+    title_levels: &mut [u8; 8],
+) -> Option<Query> {
+    let corrected = stem_correction(query, &fields.first()?.text, title_levels)?;
     let tier = text_tier(entry, &corrected, fields, false, false)?.tier;
     (tier >= match_tier::TITLE_WORDS).then_some(corrected)
 }
 
-fn is_whole_word(token: &[char], text: &FoldedText) -> bool {
-    text.words().iter().any(|word| word.as_slice() == token)
+fn is_whole_word(token: &[char], token_bytes: Option<&[u8]>, text: &FoldedText) -> bool {
+    match &text.folded {
+        FoldedChars::Ascii(bytes) => {
+            if let Some(tb) = token_bytes {
+                return text.ascii_words(bytes).any(|word| word == tb);
+            }
+            chars_to_ascii(token)
+                .is_some_and(|buf| text.ascii_words(bytes).any(|word| word == buf.as_slice()))
+        }
+        FoldedChars::Unicode(chars) => text.unicode_words(chars).any(|word| word == token),
+    }
 }
 
 fn starts_with_whole_words(query: &Query, text: &FoldedText) -> bool {
-    if !has_prefix(&text.folded, &query.phrase) {
+    if !text.has_phrase_prefix(query) {
         return false;
     }
-    match text.original.get(query.phrase.len()) {
+    match text.bonus.get(query.phrase.len()) {
         None => true,
-        Some(&next) => {
-            char_class(next) == CharClass::Delimiter || text.bonus[query.phrase.len()] >= 7
-        }
+        Some(&b) => (b & DELIMITER_FLAG != 0) || bonus_val(b) >= 7,
     }
 }
 
@@ -561,52 +494,54 @@ fn text_tier<'q>(
     allows_typo: bool,
     allows_stem: bool,
 ) -> Option<TierMatch<'q>> {
-    let title = &fields[0].text;
+    let title = &fields.first()?.text;
     let tiered = |tier: i64| Some(TierMatch { tier, query: QueryRef::Original(query) });
     let title_has_letters = title.mask & query.mask == query.mask;
     if title_has_letters && title_is(fields, query) {
         return tiered(match_tier::WHOLE_TITLE);
     }
     if entry.enters_scope == Some(true)
-        && entry.keywords.iter().any(|keyword| title_is_query(keyword, &query.raw))
+        && !query.whole.is_empty()
+        && entry.keywords.iter().any(|keyword| whole_key(keyword) == query.whole)
     {
         return tiered(match_tier::SCOPE_KEYWORD);
     }
+    let mut title_levels = [u8::MAX; 8];
     if title_has_letters {
         if starts_with_whole_words(query, title) {
             return tiered(match_tier::TITLE_PREFIX);
         }
-        if query.tokens.iter().all(|token| is_whole_word(token, title)) {
+        if query.tokens.iter().enumerate().all(|(idx, token)| {
+            let tb = query.ascii.as_deref().and_then(|aq| aq.token(idx));
+            is_whole_word(token, tb, title)
+        }) {
             return tiered(match_tier::WHOLE_WORDS);
         }
-        if has_prefix(&title.folded, &query.phrase) {
+        if title.has_phrase_prefix(query) {
             return tiered(match_tier::TITLE_PARTIAL_PREFIX);
         }
-        if query
-            .tokens
-            .iter()
-            .zip(&query.token_masks)
-            .all(|(token, &mask)| token_level(token, mask, title) == 3)
+        if (0..query.tokens.len())
+            .all(|idx| cached_title_level(idx, query, title, &mut title_levels) == 3)
         {
             return tiered(match_tier::TITLE_WORDS);
         }
     }
     // Every token starts a title word once inflections are cut ("share" for "Sharing").
-    if allows_stem && let Some(corrected) = stem_match(entry, query, fields) {
+    if allows_stem && let Some(corrected) = stem_match(entry, query, fields, &mut title_levels) {
         return Some(TierMatch {
             tier: match_tier::TITLE_WORDS,
             query: QueryRef::Corrected(corrected),
         });
     }
-    if query.tokens.len() == 1
-        && query.joined.len() >= 2
-        && has_prefix(&title.initials, &query.joined)
-    {
+    if query.tokens.len() == 1 && query.joined.len() >= 2 && title.initials_has_prefix(query) {
         return tiered(match_tier::ACRONYM);
     }
     let mut reached_tier = match_tier::SUBSTRING;
-    for (token, &mask) in query.tokens.iter().zip(&query.token_masks) {
-        let reached = token_tier(token, mask, fields);
+    for (idx, token) in query.tokens.iter().enumerate() {
+        let masks = query.token_masks.get(idx).copied().unwrap_or_default();
+        let token_bytes = query.ascii.as_deref().and_then(|aq| aq.token(idx));
+        let title_level = cached_title_level(idx, query, title, &mut title_levels);
+        let reached = token_tier(token, token_bytes, masks.mask, masks.first, fields, title_level);
         if reached < 0 {
             reached_tier = -1;
             break;
@@ -615,7 +550,7 @@ fn text_tier<'q>(
     }
     if allows_typo
         && reached_tier < match_tier::TYPO
-        && let Some(corrected) = typo_correction(query, title)
+        && let Some(corrected) = typo_correction(query, title, &mut title_levels)
     {
         return Some(TierMatch { tier: match_tier::TYPO, query: QueryRef::Corrected(corrected) });
     }
@@ -645,24 +580,67 @@ pub(crate) fn entry_tier<'q>(
 }
 
 pub(crate) fn highlights_for(query: &Query, title: &FoldedText) -> Vec<usize> {
-    if let Some(phrase_start) = substring_start(&query.phrase, &title.folded, &title.bonus, false) {
-        return (phrase_start..phrase_start + query.phrase.len())
-            .filter(|&index| title.folded[index] != ' ')
-            .collect();
-    }
-    // A title's highlighted positions are few: collect them inline, then sort and dedup once,
-    // instead of a BTreeSet that allocates tree nodes for every row on every keystroke.
     let mut positions: SmallVec<[usize; 32]> = SmallVec::new();
-    for token in &query.tokens {
-        let Some(found) = token_score(token, title) else { continue };
-        let mut matched = 0;
-        let mut index = found.start;
-        while index <= found.end && matched < token.len() {
-            if title.folded[index] == token[matched] {
-                positions.push(index);
-                matched += 1;
+    match (&title.folded, query.ascii.as_deref()) {
+        (FoldedChars::Ascii(bytes), Some(aq)) => {
+            if let Some(phrase_start) =
+                substring_start_bytes(&aq.phrase, bytes, &title.bonus, false)
+            {
+                return bytes
+                    .get(phrase_start..phrase_start + aq.phrase.len())
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .filter_map(|(offset, &b)| (b != b' ').then_some(phrase_start + offset))
+                    .collect();
             }
-            index += 1;
+            for (idx, token) in query.tokens.iter().enumerate() {
+                let Some(tb) = aq.token(idx) else { continue };
+                let first_mask = query
+                    .token_masks
+                    .get(idx)
+                    .map(|m| m.first)
+                    .unwrap_or_else(|| token.first().map_or(0, |&c| mask_bit(c)));
+                if let Some(found) = token_score_bytes(tb, first_mask, title, bytes) {
+                    push_matched_positions(bytes, tb, found, &mut positions);
+                }
+            }
+        }
+        (FoldedChars::Ascii(bytes), None) => {
+            for (idx, token) in query.tokens.iter().enumerate() {
+                let Some(tb) = chars_to_ascii(token) else { continue };
+                let first_mask = query
+                    .token_masks
+                    .get(idx)
+                    .map(|m| m.first)
+                    .unwrap_or_else(|| token.first().map_or(0, |&c| mask_bit(c)));
+                if let Some(found) = token_score_bytes(&tb, first_mask, title, bytes) {
+                    push_matched_positions(bytes, &tb, found, &mut positions);
+                }
+            }
+        }
+        (FoldedChars::Unicode(chars), _) => {
+            if let Some(phrase_start) =
+                substring_start_chars(&query.phrase, chars, &title.bonus, false)
+            {
+                return chars
+                    .get(phrase_start..phrase_start + query.phrase.len())
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .filter_map(|(offset, &ch)| (ch != ' ').then_some(phrase_start + offset))
+                    .collect();
+            }
+            for (idx, token) in query.tokens.iter().enumerate() {
+                let first_mask = query
+                    .token_masks
+                    .get(idx)
+                    .map(|m| m.first)
+                    .unwrap_or_else(|| token.first().map_or(0, |&c| mask_bit(c)));
+                if let Some(found) = token_score(token, None, first_mask, title) {
+                    push_matched_positions(chars, token, found, &mut positions);
+                }
+            }
         }
     }
     positions.sort_unstable();
@@ -673,13 +651,15 @@ pub(crate) fn highlights_for(query: &Query, title: &FoldedText) -> Vec<usize> {
 /// The match quality inside a tier.
 pub(crate) fn match_quality(query: &Query, fields: &[Field]) -> i64 {
     let mut total = 0;
-    for (token, &token_mask) in query.tokens.iter().zip(&query.token_masks) {
+    for (idx, token) in query.tokens.iter().enumerate() {
+        let masks = query.token_masks.get(idx).copied().unwrap_or_default();
+        let token_bytes = query.ascii.as_deref().and_then(|aq| aq.token(idx));
         let mut best = 0;
         for field in fields {
-            if field.text.mask & token_mask != token_mask {
+            if field.text.mask & masks.mask != masks.mask {
                 continue;
             }
-            if let Some(found) = token_score(token, &field.text) {
+            if let Some(found) = token_score(token, token_bytes, masks.first, &field.text) {
                 best = best.max(found.score * field.weight / 100);
             }
         }
@@ -691,15 +671,17 @@ pub(crate) fn match_quality(query: &Query, fields: &[Field]) -> i64 {
             bonus = bonus.max(phrase_bonus(query, &field.text) * field.weight / 100);
         }
     }
-    let title = &fields[0].text;
+    let Some(title) = fields.first().map(|field| &field.text) else {
+        return 0;
+    };
     let initials_bonus = if query.joined.len() >= 2
-        && title.initials.len() == query.joined.len()
-        && has_prefix(&title.initials, &query.joined)
+        && title.initials_len() == query.joined.len()
+        && title.initials_has_prefix(query)
     {
         40
     } else {
         0
     };
-    let quality = total + bonus + initials_bonus - (title.folded.len() / 6) as i64;
+    let quality = total + bonus + initials_bonus - (title.len() / 6) as i64;
     quality.clamp(0, MAXIMUM_QUALITY)
 }

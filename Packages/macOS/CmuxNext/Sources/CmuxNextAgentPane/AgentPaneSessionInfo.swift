@@ -1,5 +1,6 @@
 import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// Session Info drawn by the App (Leo, 2026-10-29: "plus we're gonna be doing that part natively in
 /// swift anyways?"). The page still reads the chat and works out what each section lists; it sends
@@ -132,7 +133,7 @@ public nonisolated struct AgentPaneSessionInfoModel: Codable, Equatable, Sendabl
     static func decode(_ value: Any?) -> AgentPaneSessionInfoModel? {
         guard let value, JSONSerialization.isValidJSONObject(value),
               let data = try? JSONSerialization.data(withJSONObject: value),
-              let info = try? JSONDecoder().decode(AgentPaneSessionInfoModel.self, from: data),
+              let info = try? JSONCoders.decode(AgentPaneSessionInfoModel.self, from: data),
               info.width.isFinite, (0...4000).contains(info.width),
               info.top.isFinite, (0...4000).contains(info.top),
               info.side.isFinite, (0...8000).contains(info.side),

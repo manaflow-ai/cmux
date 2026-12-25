@@ -1,5 +1,5 @@
 public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 public import Foundation
 
 /// What the native App Store asks of its owner: the Rust store's reads, and the person's changes through
