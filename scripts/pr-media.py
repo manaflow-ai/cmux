@@ -14,10 +14,11 @@ raw URL and will not render an mp4 from one: a reviewer scrolling a PR sees the
 gif move without clicking, and the mp4 stays linked next to it at full quality.
 `cmux record --gif` output needs no conversion and is uploaded as it is.
 
-The gif is smooth by default: 30 fps, or 50 when the clip itself runs that fast
-(a gif cannot play faster: its frame delays are hundredths of a second and
-browsers play a 1/100 s delay as 1/10 s, so a "60 fps" gif shows about 10).
-It never goes above the clip's own rate, so no frame is repeated. A gif or
+The gif plays at 50 fps, a 2/100 s delay on every frame (a gif cannot play
+faster: its frame delays are hundredths of a second and browsers play a 1/100 s
+delay as 1/10 s, so a "60 fps" gif shows about 10). Every rate it uses divides
+100, so its delays are even: 30 fps came out as 3 and 4 hundredths in turn. Only
+a clip slower than 25 fps keeps its own rate (rounded down to such a rate). A gif or
 screenshot has to stay under 5 MiB, the limit of the proxy GitHub renders an
 inline image through, so a gif past it is made again narrower and then at a
 lower frame rate until it fits (gif_attempts). Only a gif that still does not
@@ -63,7 +64,6 @@ import fcntl
 import hashlib
 import importlib.util
 import json
-import math
 import os
 import random
 import re
@@ -87,11 +87,15 @@ MEDIA_SUFFIXES = VIDEO_SUFFIXES + IMAGE_SUFFIXES + GIF_SUFFIXES
 
 # Leo, 2026-10-31, on 4 and then 10-15 fps previews: "WHY ... IS IT NOT 30/60/120". A gif's frame delays are
 # hundredths of a second, and browsers play a delay of 1/100 s or less as 1/10 s, so 50 fps (2/100 s) is the
-# fastest a gif really plays; a "60 fps" gif would show about 10. So a clip recorded at 50 fps or more makes a
-# 50 fps gif when it fits, anything else 30, and a gif over the inline limit steps down this ladder.
-DEFAULT_GIF_FPS = 30
+# fastest a gif really plays; a "60 fps" gif would show about 10. Leo, 2026-12-14: "id like to have 120hz
+# vids/gifs": every gif starts at 50 fps (20 ms a frame) and gets narrower before it gets slower. Its rates all
+# divide 100 (GIF_FPS_LADDER), so the delays are even: 30 fps played as 30 and 40 ms frames in turn. A clip under
+# SLOW_CLIP_FPS keeps its own rate, rounded down to one of those, so a slide show is not padded with repeats.
+DEFAULT_GIF_FPS = 50
 GIF_MAX_FPS = 50
-GIF_FPS_LADDER = (50, 30, 24, 20, 15, 12, 10)
+GIF_FPS_LADDER = (50, 25, 20, 10)
+WHOLE_DELAY_FPS = (50, 25, 20, 10, 5, 4, 2, 1)
+SLOW_CLIP_FPS = 25
 DEFAULT_GIF_WIDTH = 900
 # The longest stretch of a clip its gif shows (the mp4 is linked whole): bounds every ffmpeg run's time.
 GIF_MAX_SECONDS = 120
@@ -333,28 +337,21 @@ def gif_attempts(widths: tuple[int, ...], fps: int | None = None,
                  source_rate: float | None = None) -> list[tuple[int, int]]:
     """(fps, width) pairs to encode in order until one fits under the inline limit.
 
-    With no `fps`, a clip at 50 fps or more starts at GIF_MAX_FPS and anything else at DEFAULT_GIF_FPS. A rate
-    above the default is tried only at full width (a bonus when it fits); the first rate at or under it is tried
-    at every width, so the gif gets narrower before it gets choppier; lower rates use the narrowest width. No
-    rate goes above the clip's own (`source_rate`), so a slow clip's frames are never repeated.
+    The first rate (`fps`, else DEFAULT_GIF_FPS) is tried at every width, so the gif gets narrower before it gets
+    choppier; the lower rates of GIF_FPS_LADDER use the narrowest width. Every rate divides 100 (whole_delay_fps),
+    so each frame's delay is the same. A clip under SLOW_CLIP_FPS (`source_rate`) never goes above its own rate.
     """
-    if fps is None:
-        fps = GIF_MAX_FPS if source_rate and source_rate >= GIF_MAX_FPS else DEFAULT_GIF_FPS
-    fps = max(1, min(fps, GIF_MAX_FPS))
-    ceiling = max(1, math.ceil(source_rate)) if source_rate else None
-    attempts: list[tuple[int, int]] = []
-    widened = False
-    for rate in (fps, *(step for step in GIF_FPS_LADDER if step < fps)):
-        if ceiling:
-            rate = min(rate, ceiling)
-        if rate > DEFAULT_GIF_FPS:
-            these = widths[:1]
-        elif not widened:
-            these, widened = widths, True
-        else:
-            these = widths[-1:]
-        attempts.extend(pair for width in these if (pair := (rate, width)) not in attempts)
-    return attempts
+    first = whole_delay_fps(min(fps if fps is not None else DEFAULT_GIF_FPS, GIF_MAX_FPS))
+    if source_rate and source_rate < SLOW_CLIP_FPS:
+        first = min(first, whole_delay_fps(source_rate))
+    attempts = [(first, width) for width in widths]
+    attempts.extend((rate, widths[-1]) for rate in GIF_FPS_LADDER if rate < first)
+    return list(dict.fromkeys(attempts))
+
+
+def whole_delay_fps(rate: float) -> int:
+    """The fastest rate at or under RATE whose frame delay is a whole hundredth of a second (WHOLE_DELAY_FPS)."""
+    return next((r for r in WHOLE_DELAY_FPS if r <= rate), 1)
 
 
 def source_fps(path: Path, runner=None, env: dict[str, str] | None = None) -> float | None:
@@ -1190,8 +1187,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-gif", dest="gif", action="store_false",
                         help="upload an mp4 without also making a gif")
     parser.add_argument("--gif-fps", type=int, default=None,
-                        help=f"starting gif frame rate (default: {GIF_MAX_FPS} for a clip that fast, else "
-                             f"{DEFAULT_GIF_FPS}; at most {GIF_MAX_FPS}); a gif over the inline limit steps down")
+                        help=f"starting gif frame rate (default {DEFAULT_GIF_FPS}, at most {GIF_MAX_FPS}, rounded "
+                             f"down to a rate whose delay is whole hundredths); a gif over the inline limit steps down")
     parser.add_argument("--gif-width", type=int, default=DEFAULT_GIF_WIDTH,
                         help="starting gif width; a gif over the inline limit is made narrower first")
     parser.add_argument("--comment", action="store_true", help="post the Markdown to the PR as a comment")

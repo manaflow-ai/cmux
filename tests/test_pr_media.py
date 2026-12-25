@@ -446,8 +446,17 @@ class GifRateTests(unittest.TestCase):
     """Leo, 2026-10-31, on 4 and then 10-15 fps previews: "WHY ... IS IT NOT 30/60/120"."""
 
     def test_the_default_is_smooth(self):
-        self.assertGreaterEqual(MODULE.DEFAULT_GIF_FPS, 30)
-        self.assertEqual(MODULE.gif_attempts((900, 720, 558))[0], (30, 900))
+        # Leo, 2026-12-14: "id like to have 120hz vids/gifs": 50 fps, the fastest a gif plays.
+        self.assertEqual(MODULE.DEFAULT_GIF_FPS, 50)
+        self.assertEqual(MODULE.gif_attempts((900, 720, 558))[0], (50, 900))
+        self.assertEqual(MODULE.gif_attempts((900,), source_rate=30.0)[0], (50, 900))
+
+    def test_every_frame_delay_is_a_whole_hundredth(self):
+        # 30 fps played as 3 and 4 hundredths in turn (30 and 40 ms frames): every rate divides 100.
+        for source in (None, 2.0, 7.0, 23.976, 30.0, 60.0, 120.0):
+            for fps in (None, 12, 30, 120):
+                for rate, _ in MODULE.gif_attempts((900, 720, 558), fps, source):
+                    self.assertEqual(100 % rate, 0, (source, fps, rate))
 
     def test_a_60_fps_clip_starts_at_the_fastest_rate_a_gif_plays(self):
         # Delays are hundredths of a second and browsers play 1/100 s as 1/10 s: 50 fps is the real ceiling.
@@ -457,12 +466,12 @@ class GifRateTests(unittest.TestCase):
 
     def test_it_gets_narrower_before_it_gets_choppier(self):
         attempts = MODULE.gif_attempts((900, 720, 558), source_rate=60.0)
-        self.assertEqual(attempts[:4], [(50, 900), (30, 900), (30, 720), (30, 558)])
-        self.assertEqual(attempts[4:], [(24, 558), (20, 558), (15, 558), (12, 558), (10, 558)])
+        self.assertEqual(attempts[:3], [(50, 900), (50, 720), (50, 558)])
+        self.assertEqual(attempts[3:], [(25, 558), (20, 558), (10, 558)])
 
     def test_a_slow_clip_never_gets_repeated_frames(self):
         self.assertEqual(MODULE.gif_attempts((900,), source_rate=2.0), [(2, 900)])
-        self.assertTrue(all(rate <= 24 for rate, _ in MODULE.gif_attempts((900,), source_rate=23.976)))
+        self.assertTrue(all(rate <= 20 for rate, _ in MODULE.gif_attempts((900,), source_rate=23.976)))
 
     def test_a_width_or_rate_under_one_is_refused_up_front(self):
         for flags in (["--gif-width", "0"], ["--gif-width", "-5"], ["--gif-fps", "0"]):
@@ -584,7 +593,7 @@ class ConvertTests(unittest.TestCase):
 
             with self.ffmpeg(runner):
                 made = MODULE.convert(self.upload(source), into, None, 900, runner=runner, limit=1024)
-            self.assertEqual(calls, ["fps=50", "fps=30", "fps=30"])
+            self.assertEqual(calls, ["fps=50", "fps=50", "fps=50"])
             self.assertEqual(made.read_bytes(), GIF)
 
     def test_a_missing_ffmpeg_names_the_flag_that_skips_it(self):
