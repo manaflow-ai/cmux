@@ -264,7 +264,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     func startLink() {
         if link == nil, window != nil {
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            // Experiment (scratch branch): no frame rate asked for.
             link.add(to: .main, forMode: .common)
             self.link = link
         }
