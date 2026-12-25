@@ -24,7 +24,7 @@ pub struct PeerFeature {
 
 use crate::rpc::method as m;
 
-/// Every feature `initialize` can list (`server/requests.rs`), in its order; the last five are
+/// Every feature `initialize` can list (`server/requests.rs`), in its order; the last nine are
 /// listed only on some connections (`listStream`, `listPages`, `linkControls`, `listHubRows`) or
 /// added after (`queueGet`, `server/requests/queued.rs`).
 pub const PEER_FEATURES: &[PeerFeature] = &[
@@ -193,6 +193,21 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
     PeerFeature { id: crate::author::QUEUE_GET_FEATURE, gates: &[m::MUX_QUEUE_GET] },
     // A session move's wait handoff (`server/bg_rearm.rs`).
     PeerFeature { id: crate::server::bg_rearm::FEATURE, gates: &[m::MUX_BG_REARM] },
+    // Listed to a local client only (`server/requests/initialize.rs`). A daemon that does not list
+    // one ignores the condition and stops the turn, so a client sends the key only once it is listed
+    // (`hub/cancel_text.rs`).
+    PeerFeature {
+        id: crate::hub::cancel::TEXT_FEATURE,
+        gates: &["field:_meta.acpmux#ifTextAtRevision"],
+    },
+    PeerFeature {
+        id: crate::hub::cancel::PROMPT_FEATURE,
+        gates: &["field:_meta.acpmux#ifRunningPromptId"],
+    },
+    PeerFeature {
+        id: crate::hub::cancel::STEER_FEATURE,
+        gates: &["field:_meta.acpmux#ifRunningPromptId"],
+    },
 ];
 
 /// The features of [`PEER_FEATURES`] that gate request or notification `method` (a registry name,

@@ -140,7 +140,7 @@ export const Lines = memo(function Lines({
       key={chunk.offset}
       chunk={chunk}
       last={chunk.offset + chunk.lines.length === startLine + allLines.length}
-      first={chunk.offset - startLine}
+      first={lineWindow?.setsize ? chunk.offset - startLine : undefined}
       setsize={lineWindow?.setsize}
     />
   ));

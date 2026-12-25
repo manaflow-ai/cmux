@@ -39,6 +39,7 @@ use crate::no_panic::LockExt as _;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 /// The capability id `initialize` lists (`capabilities.rs`).
@@ -72,12 +73,24 @@ pub(crate) fn bound(raw_text: bool) -> usize {
 const KEPT_WHEN_LEFT_OUT: &str = crate::hub::views::CENSUS_LEAVES_OUT;
 
 /// A value as hashes: what a row was, without holding the row.
-#[derive(Debug)]
-enum Shape {
+///
+/// Object entries are stored as a sorted slice matching `serde_json::Map` (`BTreeMap`) iteration
+/// order, avoiding per-object `HashMap` tables and allowing single-pass O(N) merge-join diffs.
+/// Shared across watching connections via `Arc<Shape>` (`SharedRow::shape_for`).
+#[derive(Debug, Clone)]
+pub(crate) enum Shape {
     Leaf(u64),
-    Object(HashMap<String, Shape>),
+    Object(Box<[(Box<str>, Shape)]>),
     /// One hash per item.
-    Array(Vec<u64>),
+    Array(Box<[u64]>),
+}
+
+impl Shape {
+    /// Looks up a key in a sorted `Shape::Object` slice by binary search.
+    fn get(&self, key: &str) -> Option<&Shape> {
+        let Shape::Object(entries) = self else { return None };
+        entries.binary_search_by(|(k, _)| k.as_ref().cmp(key)).ok().map(|idx| &entries[idx].1)
+    }
 }
 
 fn hash_value(v: &Value, h: &mut impl Hasher) {
@@ -137,10 +150,13 @@ fn hashed() -> usize {
     HASHED.with(std::cell::Cell::get)
 }
 
-fn shape_of(v: &Value) -> Shape {
+pub(crate) fn shape_of(v: &Value) -> Shape {
     match v {
         Value::Object(o) => {
-            Shape::Object(o.iter().map(|(k, v)| (k.clone(), shape_of(v))).collect())
+            let entries: Box<[(Box<str>, Shape)]> =
+                o.iter().map(|(k, v)| (k.as_str().into(), shape_of(v))).collect();
+            debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
+            Shape::Object(entries)
         }
         Value::Array(a) => Shape::Array(a.iter().map(hash_of).collect()),
         other => Shape::Leaf(hash_of(other)),
@@ -152,11 +168,52 @@ fn shape_of(v: &Value) -> Shape {
 /// per change, not again here (each watcher hashed every row twice, about half of `send_row` with
 /// 25 chats streaming).
 fn diff(old: &Shape, shape: &Shape, new: &Value) -> Option<Value> {
+    diff_inner(old, shape, new, None, None)
+}
+
+/// Top-level and recursive merge-join diff.
+/// - `kept_override`: when a previous row omitted `KEPT_WHEN_LEFT_OUT`, supplies the preserved
+///   shape when `KEPT_WHEN_LEFT_OUT` reappears in `new`.
+/// - `omit_removal`: when `new` omits `KEPT_WHEN_LEFT_OUT`, suppresses emitting `null` for it.
+fn diff_inner(
+    old: &Shape,
+    shape: &Shape,
+    new: &Value,
+    kept_override: Option<(&str, &Shape)>,
+    omit_removal: Option<&str>,
+) -> Option<Value> {
     match (old, shape, new) {
         (Shape::Object(held), Shape::Object(shapes), Value::Object(now)) => {
             let mut patch = Map::new();
+            let null = null_hash();
+            let mut hi = 0usize;
+            let mut si = 0usize;
             for (k, v) in now {
-                match (held.get(k), shapes.get(k)) {
+                while hi < held.len() && held[hi].0.as_ref() < k.as_str() {
+                    let (hk, hv) = &held[hi];
+                    if omit_removal != Some(hk.as_ref())
+                        && !matches!(hv, Shape::Leaf(h) if *h == null)
+                    {
+                        patch.insert(hk.to_string(), Value::Null);
+                    }
+                    hi += 1;
+                }
+                while si < shapes.len() && shapes[si].0.as_ref() < k.as_str() {
+                    si += 1;
+                }
+                let is = shapes.get(si).filter(|(sk, _)| sk.as_ref() == k.as_str()).map(|(_, s)| s);
+                let was = if hi < held.len() && held[hi].0.as_ref() == k.as_str() {
+                    let entry = &held[hi].1;
+                    hi += 1;
+                    Some(entry)
+                } else if let Some((override_key, override_shape)) = kept_override
+                    && override_key == k.as_str()
+                {
+                    Some(override_shape)
+                } else {
+                    None
+                };
+                match (was, is) {
                     (Some(was), Some(is)) => {
                         if let Some(p) = diff(was, is, v) {
                             patch.insert(k.clone(), p);
@@ -172,12 +229,13 @@ fn diff(old: &Shape, shape: &Shape, new: &Value) -> Option<Value> {
                     }
                 }
             }
-            let null = null_hash();
-            for (k, was) in held {
-                let was_null = matches!(was, Shape::Leaf(h) if *h == null);
-                if !now.contains_key(k) && !was_null {
-                    patch.insert(k.clone(), Value::Null);
+            while hi < held.len() {
+                let (hk, hv) = &held[hi];
+                if omit_removal != Some(hk.as_ref()) && !matches!(hv, Shape::Leaf(h) if *h == null)
+                {
+                    patch.insert(hk.to_string(), Value::Null);
                 }
+                hi += 1;
             }
             (!patch.is_empty()).then_some(Value::Object(patch))
         }
@@ -212,7 +270,11 @@ struct Sent {
     /// With its tools (an attached chat's, or a watch with `tools`), or the list's row.
     full: bool,
     row_seq: u64,
-    shape: Shape,
+    /// Shared immutable shape of the last row sent.
+    shape: Arc<Shape>,
+    /// Preserved `KEPT_WHEN_LEFT_OUT` shape when the latest `shape` omitted it, so `shape` stays
+    /// immutable and shareable across watching connections.
+    kept_chart: Option<Shape>,
     /// The client asked for it whole (`resync`): the next change goes whole, numbered on.
     resend: bool,
     /// When it was last sent, in [`SentRows::stamps`]: the row sent longest ago goes first.
@@ -249,7 +311,18 @@ impl SentRows {
     /// The change of `session`'s row to `row` (`full`: the row with its tools), and what this
     /// connection holds of it from now on.
     pub(crate) fn change(&mut self, session: &str, full: bool, row: &Value) -> Change {
-        let shape = shape_of(row);
+        self.change_with_shape(session, full, row, Arc::new(shape_of(row)))
+    }
+
+    /// [`Self::change`] using a precomputed shared `shape` for `row`, so multiple watching
+    /// connections hash the row once and share the resulting `Arc<Shape>`.
+    pub(crate) fn change_with_shape(
+        &mut self,
+        session: &str,
+        full: bool,
+        row: &Value,
+        shape: Arc<Shape>,
+    ) -> Change {
         self.stamps += 1;
         let used = self.stamps;
         if let Some(sent) = self.rows.get_mut(session)
@@ -263,28 +336,30 @@ impl SentRows {
             // whole: up to 512 spans, about 47 KB, every turn of a running chat, 80% of what a
             // peer's link carried under load (transport pair matrix, duress, 2026-11-25). The
             // held chart stays held, so the next one splices onto it.
-            let mut shape = shape;
-            if let (Shape::Object(held), Shape::Object(now)) = (&mut sent.shape, &mut shape)
-                && !now.contains_key(KEPT_WHEN_LEFT_OUT)
-                && let Some(chart) = held.remove(KEPT_WHEN_LEFT_OUT)
-            {
-                let patch = diff(&sent.shape, &shape, row);
-                if let Shape::Object(now) = &mut shape {
-                    now.insert(KEPT_WHEN_LEFT_OUT.to_owned(), chart);
+            let now_has_chart = shape.get(KEPT_WHEN_LEFT_OUT).is_some();
+            let patch = if !now_has_chart {
+                let held_in_shape = sent.shape.get(KEPT_WHEN_LEFT_OUT);
+                if sent.kept_chart.is_none()
+                    && let Some(chart) = held_in_shape
+                {
+                    sent.kept_chart = Some(chart.clone());
                 }
-                sent.row_seq += 1;
-                sent.shape = shape;
-                sent.used = used;
-                return Change::Patch {
-                    patch: patch.unwrap_or_else(|| json!({})),
-                    row_seq: sent.row_seq,
-                };
-            }
-            let patch = diff(&sent.shape, &shape, row).unwrap_or_else(|| json!({}));
+                let omit = held_in_shape.is_some().then_some(KEPT_WHEN_LEFT_OUT);
+                diff_inner(&sent.shape, &shape, row, None, omit)
+            } else {
+                let kept_override =
+                    sent.kept_chart.as_ref().map(|chart| (KEPT_WHEN_LEFT_OUT, chart));
+                let patch = diff_inner(&sent.shape, &shape, row, kept_override, None);
+                sent.kept_chart = None;
+                patch
+            };
             sent.row_seq += 1;
             sent.shape = shape;
             sent.used = used;
-            return Change::Patch { patch, row_seq: sent.row_seq };
+            return Change::Patch {
+                patch: patch.unwrap_or_else(|| json!({})),
+                row_seq: sent.row_seq,
+            };
         }
         let row_seq = self.rows.get(session).map_or(1, |sent| sent.row_seq + 1);
         // The row sent longest ago goes, never any row: a HashMap's first key let go a row that
@@ -297,7 +372,10 @@ impl SentRows {
         {
             self.rows.remove(&gone);
         }
-        self.rows.insert(session.to_owned(), Sent { full, row_seq, shape, resend: false, used });
+        self.rows.insert(
+            session.to_owned(),
+            Sent { full, row_seq, shape, kept_chart: None, resend: false, used },
+        );
         Change::Whole { row_seq }
     }
 
@@ -327,6 +405,20 @@ pub(super) fn send_row(
     row: &Value,
     notice: Value,
 ) -> bool {
+    send_row_with_shape(conn, key, full, attached, row, || Arc::new(shape_of(row)), notice)
+}
+
+/// [`send_row`] that obtains `row`'s `Arc<Shape>` lazily via `shared_shape` when the row is sent
+/// unmasked, sharing one hash pass across every watching connection.
+pub(super) fn send_row_with_shape(
+    conn: &Conn,
+    key: &str,
+    full: bool,
+    attached: bool,
+    row: &Value,
+    shared_shape: impl FnOnce() -> Arc<Shape>,
+    notice: Value,
+) -> bool {
     if !conn.session_delta.load(Ordering::SeqCst) {
         return false;
     }
@@ -334,13 +426,16 @@ pub(super) fn send_row(
     // text the whole row would not (masking a patch alone would miss a field whose summary
     // keys it leaves out).
     let masked = (!conn.raw_text).then(|| super::peer_text::masked_row(row)).flatten();
-    let row = masked.as_ref().unwrap_or(row);
+    let (row, shape) = match masked.as_ref() {
+        Some(masked_row) => (masked_row, Arc::new(shape_of(masked_row))),
+        None => (row, shared_shape()),
+    };
     let Value::Object(mut params) = notice else { return false };
     // Held while it is queued: a resync (`resync`) and the fan-out send rows of one chat from
     // two tasks, and the client applies them in `rowSeq` order.
     let mut rows = conn.sent_rows.lock_or_recover();
     let kind = if attached { super::outbound::Row::Attached } else { super::outbound::Row::None };
-    match rows.change(key, full, row) {
+    match rows.change_with_shape(key, full, row, shape) {
         Change::Whole { row_seq } => {
             params.insert("session".into(), row.clone());
             params.insert("rowSeq".into(), json!(row_seq));
