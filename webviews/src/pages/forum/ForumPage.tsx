@@ -99,9 +99,10 @@ export function ForumPage({
   if (snapshot.status !== "ready") return <ForumGate snapshot={snapshot} strings={strings} intents={intents} />;
 
   const select = (thread: number) => {
-    setSelected((current) => (layout === "stream" && current === thread ? null : thread));
+    const closing = layout === "stream" && selected === thread;
+    setSelected(closing ? null : thread);
     setComposer(null);
-    intents.openThread?.(thread);
+    if (!closing) intents.openThread?.(thread);
   };
   const searchField = (
     <input
@@ -161,6 +162,7 @@ export function ForumPage({
           ? (thread) =>
               thread.number === open.number ? (
                 <ThreadView
+                  key={open.number}
                   thread={open}
                   comments={snapshot.comments[open.number] ?? []}
                   strings={strings}
@@ -186,6 +188,7 @@ export function ForumPage({
 
   const reader = open ? (
     <ThreadView
+      key={open.number}
       thread={open}
       comments={snapshot.comments[open.number] ?? []}
       strings={strings}

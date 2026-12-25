@@ -33,6 +33,8 @@ export class ForumStore {
   private state: ForumStoreState;
   private readonly listeners = new Set<() => void>();
   private generation = 0;
+  private sessionEpoch = 0;
+  private readonly threadGenerations = new Map<number, number>();
   private starting?: Promise<void>;
   private readonly newKey: () => string;
 
@@ -74,6 +76,10 @@ export class ForumStore {
     try {
       const read = await this.client.call<ForumSnapshot>(ForumOps.snapshot, {});
       if (generation !== this.generation) return;
+      if (read.status !== "ready") {
+        this.sessionEpoch += 1;
+        this.threadGenerations.clear();
+      }
       const comments = read.status === "ready" ? this.state.snapshot.comments : {};
       this.set({ snapshot: { ...read, comments: { ...comments, ...read.comments } }, error: undefined });
     } catch (error) {
@@ -83,40 +89,57 @@ export class ForumStore {
     }
   }
 
+  private bumpThread(number: number): number {
+    const next = (this.threadGenerations.get(number) ?? 0) + 1;
+    this.threadGenerations.set(number, next);
+    return next;
+  }
+
   /** Reads one thread and its comments into the snapshot. */
   async openThread(number: number): Promise<void> {
     if (!this.client) return;
+    const epoch = this.sessionEpoch;
+    const gen = this.bumpThread(number);
     try {
       const read = await this.client.call<{ thread: ForumThread; comments: ForumComment[] }>(ForumOps.thread, {
         number,
       });
+      if (epoch !== this.sessionEpoch || this.threadGenerations.get(number) !== gen) return;
       this.merge(read.thread, read.comments);
     } catch (error) {
+      if (epoch !== this.sessionEpoch || this.threadGenerations.get(number) !== gen) return;
       this.set({ error: userMessage(error) });
     }
   }
 
   async reply(number: number, body: string): Promise<void> {
     if (!this.client || !body.trim()) return;
+    const epoch = this.sessionEpoch;
+    this.bumpThread(number);
     try {
       await this.client.call(ForumOps.reply, { number, body, idempotency_key: this.newKey() });
+      if (epoch !== this.sessionEpoch) return;
       await this.openThread(number);
     } catch (error) {
+      if (epoch !== this.sessionEpoch) return;
       this.set({ error: userMessage(error) });
     }
   }
 
   async post(draft: { space: string; kind: ForumThreadKind; title: string; body: string }): Promise<number | null> {
     if (!this.client) return null;
+    const epoch = this.sessionEpoch;
     try {
       const reply = await this.client.call<{ thread: ForumThread }>(ForumOps.post, {
         ...draft,
         idempotency_key: this.newKey(),
       });
+      if (epoch !== this.sessionEpoch) return null;
       this.merge(reply.thread, []);
       await this.reload();
       return reply.thread.number;
     } catch (error) {
+      if (epoch !== this.sessionEpoch) return null;
       this.set({ error: userMessage(error) });
       return null;
     }
@@ -131,6 +154,7 @@ export class ForumStore {
         threads: [thread, ...others],
         comments: { ...snapshot.comments, [thread.number]: comments },
       },
+      error: undefined,
     });
   }
 }
