@@ -97,9 +97,9 @@ final class SidebarFooterBand {
         // Swift live mode's mark follows the avatar; the dots and the update button start after it.
         // The Live toggle comes first, right after the avatar; the badge follows it.
         let cloudMaxX = placeCloudV1(before: searchMinX)
-        let liveMaxX = placeLiveToggle(before: searchMinX, after: cloudMaxX)
-        let leadMaxX = placeLiveBadge(before: searchMinX, after: liveMaxX) ?? liveMaxX
-        let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? cloudMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
+        let buttonsMaxX = placeLiveToggle(before: searchMinX, after: cloudMaxX) ?? cloudMaxX
+        let leadMaxX = placeLiveBadge(before: searchMinX, after: buttonsMaxX) ?? buttonsMaxX
+        let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
         if host.spacesPosition == .top {
             if bar.superview !== host { host.addSubview(bar) }
             bar.place(frame: NSRect(x: 0, y: top, width: bounds.width, height: height),
