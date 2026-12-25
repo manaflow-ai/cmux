@@ -112,8 +112,13 @@ public final class MacScreenHubViewer {
 
     // MARK: Person
 
+    /// When the person last asked (Connect, Try Again): the start of the session's
+    /// click-to-first-frame time (`MacScreenConnectTimings`).
+    @ObservationIgnored private(set) var requestedAt: ContinuousClock.Instant?
+
     /// Asks the host for a session (Connect, Try Again, a scope on the home page).
     public func request(_ scope: SessionScope) {
+        requestedAt = .now
         let pending = phase.isPending || requestTask != nil
         Self.log.notice("request: tab \(self.logTab, privacy: .public) device \(self.deviceID, privacy: .public) scope \(scope.rawValue, privacy: .public) session \(self.phase.sessionID ?? "-", privacy: .public) pending \(pending, privacy: .public)")
         send(["event": "request", "scope": scope.rawValue], site: "pending request replaced")
