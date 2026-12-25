@@ -71,11 +71,17 @@ public enum SSHFailure: Error, Hashable, Sendable {
     /// while the machine still booted). `reason` when the machine said nothing.
     public static func classifyRemoteCommand(stderr: String, reason: String) -> SSHFailure {
         let lines = stderr.split(whereSeparator: \.isNewline).map(String.init)
-        // The link names a failed dial at most every few seconds, so the last one may not be named yet.
+        // The link names a failed dial at most every few seconds: the last may not be named yet, and others may lie between.
         let named = lines.indices.filter { lines[$0].hasSuffix("; redialing") }
         let last = lines[(named.dropLast().last.map { $0 + 1 } ?? 0)...]
         let said = last.filter { line in !line.hasPrefix("remote connect: ") && !sshOwnPrefixes.contains { line.hasPrefix($0) } }
-        return remoteFailure(said) ?? .remoteFailed(reason)
+        // The machine's cmux-tui says why it ends last: a session in use before that was an earlier dial's.
+        let current = said.lastIndex(where: namesSessionInUse).map { $0 == said.indices.last ? said[$0...] : said[($0 + 1)...] } ?? said[...]
+        return remoteFailure(Array(current)) ?? .remoteFailed(reason)
+    }
+
+    private static func namesSessionInUse(_ line: String) -> Bool {
+        sessionInUseNeedles.contains { line.localizedCaseInsensitiveContains($0) }
     }
 
     /// The machine's own error in `output`: a session in use, else its last distinct lines; nil when it is empty.
@@ -83,7 +89,7 @@ public enum SSHFailure: Error, Hashable, Sendable {
         var seen = Set<String>()
         let lines = output.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }
         guard !lines.isEmpty else { return nil }
-        if let inUse = lines.first(where: { line in sessionInUseNeedles.contains { line.localizedCaseInsensitiveContains($0) } }) {
+        if let inUse = lines.first(where: namesSessionInUse) {
             return .sessionInUse(inUse.hasPrefix("cmux-tui: ") ? String(inUse.dropFirst("cmux-tui: ".count)) : inUse)
         }
         return .remoteFailed(lines.suffix(linkCauseLines).joined(separator: "\n"))

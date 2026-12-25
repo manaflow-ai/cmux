@@ -49,6 +49,11 @@ import Testing
         let updated = SSHFailure.classifyRemoteCommand(stderr: [inUse, ended, "cmux-tui: no space left", ended].joined(separator: "\n"), reason: "ssh exit 1")
         #expect(updated == .remoteFailed("cmux-tui: no space left"))
         #expect(SSHFailure.classifyRemoteCommand(stderr: ended, reason: "ssh exit 1") == .remoteFailed("ssh exit 1"))
+        // The link names a failed dial at most every few seconds: two dials here end before the next line.
+        let passed = SSHFailure.classifyRemoteCommand(stderr: [inUse, "cmux-tui: no space left"].joined(separator: "\n"), reason: "ssh exit 1")
+        #expect(passed == .remoteFailed("cmux-tui: no space left"), "an earlier dial's session in use stops the redialing")
+        let again = SSHFailure.classifyRemoteCommand(stderr: [inUse, "cmux-tui: no space left", inUse].joined(separator: "\n"), reason: "ssh exit 1")
+        #expect(again.kind == .sessionInUse)
     }
 
     /// A cmux-tui with no `acp` command runs no agent daemon, so an update has none to lose; any
