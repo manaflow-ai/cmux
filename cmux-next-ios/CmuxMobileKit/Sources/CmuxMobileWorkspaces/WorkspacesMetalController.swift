@@ -199,8 +199,10 @@ final class WorkspacesMetalController: NSObject {
         motion.insertScale = 1
         motion.removeOffset = 0
         motion.primitive = .spring(ListSpring(response: 0.35, dampingFraction: 1))
+        // A folded group's count shows and goes at once, in the fold's first frame, as the UIKit list's header (its
+        // SwiftUI `.animation(smooth, value: isCollapsed)` turns the chevron alone); the batch apply faded it.
         motion.primitiveCurves = ["mark": .spring(ListSpring(response: 0.25, dampingFraction: 1)),
-                                  Self.pressFillTag: Self.pressFillFade]
+                                  Self.pressFillTag: Self.pressFillFade, "count": ListCurve.none]
         motion.instantAppears = [Self.pressFillTag]
         motion.appearScales = ["pin": 0.6]
         motion.crossfades = ["line", "line2"]
