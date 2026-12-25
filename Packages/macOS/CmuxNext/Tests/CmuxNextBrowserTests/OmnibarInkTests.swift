@@ -56,10 +56,16 @@ struct OmnibarInkTests {
         return window
     }
 
-    /// Lays out and draws the window, so `updateLayer` tints run as on screen.
+    /// Lays out the window and draws every view that asked for it, so `updateLayer` tints run as on screen. This window
+    /// is never shown, and on macOS 27 its own `displayIfNeeded` does not reach a layer-backed view.
     private func settle(_ window: NSWindow) {
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        var views = [window.contentView].compactMap(\.self)
+        while let view = views.popLast() {
+            view.displayIfNeeded()
+            views += view.subviews
+        }
     }
 
     private func rgb(_ color: NSColor?) throws -> ThemeRGB {
