@@ -699,8 +699,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         spring.finished = { [weak self] frames in
             guard let self else { return }
-            // The slide ends at the newest end: the list follows it from here.
-            self.followsNewest = true
+            // The slide ends at the newest end: the list follows it from here, when it holds the newest
+            // rows (a windowed list's newer-edge spinner is not followed).
+            self.followsNewest = self.newerEdge == .end
             self.heldArrivals = 0
             self.heldHeight = 0
             self.newest.arrived = 0
@@ -950,6 +951,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             || edgeChanged || newerEdgeChanged || !loaded else { return }
         let rowsChanged = newOrder != order || newShape != shape
         let distanceBefore = distanceToNewest
+        // The list follows its newest row only while it holds it. A windowed model whose window left
+        // the newest rows brings rows back from disk below the reader; followed, each layout pass
+        // pinned the new bottom with no anchor, and the row being read moved by all of them (fleet job
+        // 2332c5ab14934c142b4ab664, STRESS-up-fast-huge: `@n`, then `c+3982,c+942,c+326,c+148`,
+        // 5398 pt explained by nothing). Not following, the update keeps the reader's row.
+        if followsNewest, newerEdge != .end {
+            followsNewest = false
+            heldHeight = 0
+        }
 
         // Rows that arrived at the newest end: the rows now on the newest side of the old newest row.
         let oldNewest = newestID(in: order)
@@ -1065,6 +1075,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // `r+400`, then the lowest row moved 170 pt, the 74 and 96 pt rows above the kept one). The
         // restore keeps the row the measure follows.
         if direction == .up, followsNewest, used != nil { takePassReading() }
+        // A list following its newest row reports the row it reads too: the model's window stays
+        // around it. Unreported, the model kept the row read when following began, the rows arriving
+        // pushed it toward the window's older end, and the window recentred on it, off the newest rows.
+        if followsNewest, onReading != nil, let id = readingRowID() { report(id) }
         // The state this update leaves is what the next frame draws: measure it once, here.
         sampleShift(from: "update")
         if arrivals > 0 {
