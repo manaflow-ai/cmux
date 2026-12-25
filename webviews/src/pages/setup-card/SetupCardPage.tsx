@@ -1,14 +1,14 @@
 // The Set Up cmux page's one view: the React card in its shipped look, sized to by the host.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { cardStrings } from "./strings";
+import { cardStrings, type Strings } from "./strings";
 import { SetupCard } from "./SetupCard";
 import { SETUP_OPS } from "./ops";
 import type { SetupCardStore } from "./store";
 
-export function SetupCardPage({ store }: { store: SetupCardStore }) {
+export function SetupCardPage({ store, strings: stringsProp }: { store: SetupCardStore; strings?: Strings }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const strings = cardStrings();
+  const strings = stringsProp ?? cardStrings();
   const frame = useRef<HTMLDivElement>(null);
   // The host sizes its view to the card: measured after each render (a state change) and after each
   // layout change. A hidden page gets no ResizeObserver callbacks, so the render's own report is
