@@ -20,7 +20,7 @@ describe("factorSharedCss", () => {
           define: { "process.env.NODE_ENV": '"production"' },
           minify: true,
           legalComments: "none",
-          loader: { ".png": "dataurl", ".woff2": "dataurl" },
+          loader: { ".png": "dataurl", ".webp": "dataurl", ".woff2": "dataurl" },
           logLevel: "silent",
         });
         const css = result.outputFiles.find((file) => file.path.endsWith(".css"));
