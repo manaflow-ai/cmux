@@ -1324,8 +1324,8 @@ async fn a_machine_that_sleeps_stays_listed_as_offline_until_it_is_back() {
     assert_eq!(machines(&hub), [own("connected"), ssh]);
 }
 
-/// A machine asleep under its old name is not listed beside itself, whether it was renamed or
-/// installed again; and nobody's machines outlive their sign-in.
+/// A machine asleep under its old name is not listed beside itself, whether it was renamed or its
+/// name is up under another id; and nobody's machines outlive their sign-in.
 #[tokio::test]
 async fn an_offline_machine_is_never_a_second_row_nor_another_persons() {
     for (id, host) in [("d-b", "machine-new"), ("d-new", "machine-b")] {
@@ -1422,12 +1422,64 @@ async fn a_machine_in_neither_list_is_gone_at_once() {
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     let mut away = crate::hub::mesh_away::Away::default();
     let mut read = |listed: &[(&str, &str)]| {
-        let listed = listed.iter().map(|(id, host)| (id.to_string(), host.to_string())).collect();
-        away.read("person-1", listed, Some(&[]), |_| Some(7), |_| false, |_| false);
+        let daemons = listed.iter().map(|(id, host)| daemon(id, host, "person-1")).collect();
+        let book = AddressBook { daemons, sessions: Vec::new(), asleep: Some(Vec::new()) };
+        away.read(&book, "person-1", Some("d-a"), &|_| false);
         away.hosts().into_iter().collect::<Vec<_>>()
     };
     assert!(read(&[(KEY, "joined-mac"), ("inst_1", "signed-in-mac")]).is_empty());
     assert_eq!(read(&[]), ["signed-in-mac"]);
+}
+
+/// Two computers can have one name. The one that sleeps while its namesake is up is hidden from
+/// the machine list, which is keyed by name, and keeps its chats; it is back when it wakes, and
+/// `host rm` takes it out and leaves its namesake alone. On a hub that does not say who sleeps
+/// it is the same.
+#[tokio::test]
+async fn a_sleeping_machine_whose_namesake_is_up_keeps_its_chats() {
+    const NEW_ID: &str = "0198f2a4-0000-7000-8000-00000000000e";
+    let namesake = |mut b: AddressBook| {
+        b.daemons.push(daemon("d-new", "machine-b", "person-1"));
+        b.sessions.push(session(NEW_ID, "fix-login", "machine-b", "d-new", "ready"));
+        b
+    };
+    let named = |hub: &Hub| -> Vec<(String, u64)> {
+        let rows = hub.mesh_book_hosts();
+        let b = rows.iter().filter(|r| r["name"] == "machine-b");
+        b.map(|r| (r["state"].as_str().unwrap().into(), r["sessions"].as_u64().unwrap())).collect()
+    };
+    let stale = |hub: &Hub, id: &str| chat(hub, id).map(|c| c["stale"] == true);
+    for silent in [sleeping("d-b", true, false), without("d-b")] {
+        let hub = hub();
+        hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+        for _ in 0..3 {
+            hub.apply_mesh_book(namesake(silent.clone()), "person-1", Some("d-a"));
+            assert_eq!(named(&hub), [("connected".to_owned(), 1)], "one row, its own chats");
+            assert_eq!((stale(&hub, B_ID), stale(&hub, NEW_ID)), (Some(true), Some(false)));
+        }
+        assert_eq!(hub.mesh_book_resolve("fix-login").as_deref(), Some(NEW_ID), "the live one");
+        // Both asleep: still one row, and both keep their chats.
+        let mut both = silent.clone();
+        if let Some(asleep) = &mut both.asleep {
+            asleep.push(BookAsleep {
+                daemon_id: "d-new".into(),
+                host: "machine-b".into(),
+                user: "person-1".into(),
+                last_seen_at: 6,
+                cloud: false,
+            });
+        }
+        hub.apply_mesh_book(both, "person-1", Some("d-a"));
+        assert_eq!(named(&hub), [("offline".to_owned(), 2)]);
+        assert_eq!((stale(&hub, B_ID), stale(&hub, NEW_ID)), (Some(true), Some(true)));
+        // The first wakes, then sleeps beside its namesake again and is taken out.
+        hub.apply_mesh_book(namesake(book()), "person-1", Some("d-a"));
+        assert_eq!((stale(&hub, B_ID), stale(&hub, NEW_ID)), (Some(false), Some(false)));
+        hub.apply_mesh_book(namesake(silent), "person-1", Some("d-a"));
+        hub.remove_peer("machine-b").await.expect("the sleeping one");
+        assert_eq!((stale(&hub, B_ID), stale(&hub, NEW_ID)), (None, Some(false)));
+        assert_eq!(named(&hub), [("connected".to_owned(), 1)]);
+    }
 }
 
 /// A Cloud machine deleted here leaves at once: the hub's lists are read then, and twice more

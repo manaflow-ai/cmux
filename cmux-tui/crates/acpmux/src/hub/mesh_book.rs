@@ -12,7 +12,7 @@ use acpmux_book::index::OriginState;
 use std::collections::BTreeMap;
 
 /// The most hub rows kept: a person's machines list far fewer, and the list stays bounded.
-const MAX_BOOK_ROWS: usize = 2048;
+pub(super) const MAX_BOOK_ROWS: usize = 2048;
 
 /// How long a machine a read stopped listing counts as dropped a moment ago, not never listed:
 /// the hub's 30 s row TTL, plus a heartbeat backoff's 60 s cap, plus room for one more read.
@@ -90,7 +90,7 @@ pub(crate) struct MeshBook {
 }
 
 /// Whether `book` lists daemon `d` as one of this person's other machines (`mine`).
-fn is_mine(
+pub(super) fn is_mine(
     d: &crate::mesh::BookDaemon,
     own_user: &str,
     own_daemon: Option<&str>,
@@ -127,6 +127,7 @@ pub(crate) fn where_of(cloud: bool) -> &'static str {
 
 /// The machines of `book` [`mine`] lists, by hub `daemonId`, to their host. A machine with no
 /// `daemonId` is left out: nothing can dial it.
+#[cfg(feature = "hub-carrier")]
 pub(crate) fn mine_by_key(
     book: &AddressBook,
     own_user: &str,
@@ -200,6 +201,8 @@ impl<'a> Fields<'a> {
 /// rows that build took 2.65 ms a read, and the next allocation, whoever made it, paid another
 /// 100 us for its frees (`list_tee/gates.rs`, `hub_row_drain_steps`, 2026-11-14).
 struct Bare {
+    /// The hub `daemonId` of its machine: two machines can have one host name.
+    daemon: String,
     name: String,
     harness: String,
     state: String,
@@ -226,9 +229,10 @@ struct Bare {
 }
 
 impl Bare {
-    fn of(fields: &Fields<'_>, read: u64, stamped: u64) -> Self {
+    fn of(daemon: &str, fields: &Fields<'_>, read: u64, stamped: u64) -> Self {
         let own = |s: Option<&str>| s.map(str::to_owned);
         Self {
+            daemon: daemon.into(),
             name: fields.name.into(),
             harness: fields.harness.into(),
             state: fields.state.into(),
@@ -468,14 +472,9 @@ impl Hub {
         }
         let beats = beats(&book, own_user, own_daemon);
         let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
-        let listed = mine_by_key(&book, own_user, own_daemon, &skip);
         {
             let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
-            let MeshBook { away, hosts, cloud_hosts, .. } = &mut *held;
-            let (seen, was_cloud) =
-                (|h: &str| hosts.get(h).copied(), |h: &str| cloud_hosts.contains(h));
-            let asleep = book.asleep.as_deref();
-            away.read(own_user, listed, asleep, seen, was_cloud, skip);
+            held.away.read(&book, own_user, own_daemon, &skip);
             held.beats = beats;
             held.cloud_hosts = cloud;
         }
@@ -795,6 +794,9 @@ impl Hub {
                     && was.builds(&fields)
                 {
                     was.read = read;
+                    if was.daemon != s.daemon_id {
+                        was.daemon.clone_from(&s.daemon_id);
+                    }
                     continue;
                 }
                 // When it last changed on its machine, as its heartbeat says. A hub or daemon that
@@ -806,7 +808,7 @@ impl Hub {
                 let slept = slept.filter(|was| was.last_known && was.fields() == fields);
                 let stamped = back.map(|was| was.stamped).or(slept.map(|was| was.stamped));
                 let updated_at = fields.updated_at.or(stamped).unwrap_or(now);
-                let bare = Bare::of(&fields, read, updated_at);
+                let bare = Bare::of(&s.daemon_id, &fields, read, updated_at);
                 let mut fields = row_of(&s.session_id, &fields);
                 fields.set("updatedAt", json!(updated_at));
                 // Where it runs: another Cloud machine of this person, or one of their devices.
@@ -830,7 +832,7 @@ impl Hub {
             let MeshBook { rows, away, .. } = &mut *book;
             for (key, (bare, row)) in rows.iter_mut().filter(|(_, (bare, _))| bare.read != read) {
                 // Its machine sleeps: the chat stays, as last known.
-                let Some(seen) = away.seen(&row.peer) else {
+                let Some(seen) = away.seen(&bare.daemon) else {
                     went.push(key.clone());
                     continue;
                 };
@@ -976,15 +978,15 @@ impl Hub {
         let (mut rows, away): (Vec<Value>, Vec<Value>) = {
             let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             // One walk of the rows for every host, not one per host.
-            let mut counts: HashMap<&str, usize> = HashMap::new();
-            for (_, row) in book.rows.values() {
-                *counts.entry(row.peer.as_str()).or_default() += 1;
+            let mut counts: HashMap<(&str, bool), usize> = HashMap::new();
+            for (bare, row) in book.rows.values() {
+                *counts.entry((row.peer.as_str(), bare.last_known)).or_default() += 1;
             }
             let up = book
                 .hosts
                 .iter()
                 .map(|(host, seen)| {
-                    let count = counts.get(host.as_str()).copied().unwrap_or(0);
+                    let count = counts.get(&(host.as_str(), false)).copied().unwrap_or(0);
                     let mut row = json!({
                         "name": host,
                         "connected": true,
@@ -1009,8 +1011,8 @@ impl Hub {
                     row
                 })
                 .collect();
-            let sessions = |host: &str| counts.get(host).copied().unwrap_or(0);
-            (up, book.away.rows(sessions).collect())
+            let sessions = |host: &str| counts.get(&(host, true)).copied().unwrap_or(0);
+            (up, book.away.rows(sessions))
         };
         // Taken after the book's lock is let go: the two are never held together.
         let health = self.hub_health.lock().unwrap_or_else(|e| e.into_inner());
@@ -1026,45 +1028,33 @@ impl Hub {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).away.hosts()
     }
 
-    /// A Cloud machine was deleted from this computer: the hub's lists are read now, not at the
-    /// next heartbeat, so it leaves at once. Again a little later, as the platform takes the
-    /// machine off the hub just after it answers the delete.
-    pub(crate) fn cloud_machine_deleted(self: &Arc<Self>) {
-        let hub = self.clone();
-        self.scope.spawn_until_cancelled("cloud-machine-deleted", async move {
-            for wait_ms in [0, 1_000, 3_000] {
-                tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
-                if !hub.list_on_mesh_now(std::time::Duration::from_secs(2)).await {
-                    return;
-                }
-            }
-        });
-    }
-
     /// Takes sleeping machine `host` and its chats out of the lists, until the hub lists it again
-    /// (`host rm`): whether it was one.
+    /// (`host rm`): whether it was one. A namesake that is up stays, with its own chats.
     pub(super) fn forget_away_machine(&self, host: &str) -> bool {
-        let gone: Vec<Value> = {
+        let (gone, down) = {
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
-            if !book.away.forget(host) {
+            let ids = book.away.forget(host);
+            if ids.is_empty() {
                 return false;
             }
-            book.down.remove(host);
+            let down = book.down.remove(host);
             let mut gone = Vec::new();
-            book.rows.retain(|_, (_, row)| {
-                let keep = row.peer != host;
+            book.rows.retain(|_, (bare, row)| {
+                let keep = !ids.contains(&bare.daemon);
                 if !keep {
                     gone.push(row.summary.value());
                 }
                 keep
             });
-            gone
+            (gone, down)
         };
         self.remote_sessions.write().writes += 1;
         for summary in gone {
             self.announce_remote(host, summary, "purged");
         }
-        self.events.origin_tee(host, OriginState::Removed, now_ms());
+        if down {
+            self.events.origin_tee(host, OriginState::Removed, now_ms());
+        }
         true
     }
 
@@ -1102,14 +1092,22 @@ impl Hub {
     /// The session id of the one hub row `key` names: its bare id, `HOST/ID` or `HOST/name`.
     pub(crate) fn mesh_book_resolve(&self, key: &str) -> Option<String> {
         let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
-        let mut found = book.rows.iter().filter_map(|(qualified, (_, r))| {
-            let id = r.receipt.mux_session_id.as_str();
-            let name = r.summary.name();
-            (key == id || key == qualified || name == Some(key) || names_by_handle(r, key))
-                .then(|| id.to_owned())
-        });
-        let id = found.next()?;
-        found.next().is_none().then_some(id)
+        let one = |last_known: bool| {
+            let rows = book.rows.iter().filter(|(_, (bare, _))| bare.last_known == last_known);
+            let mut found = rows.filter_map(|(qualified, (_, r))| {
+                let id = r.receipt.mux_session_id.as_str();
+                let name = r.summary.name();
+                (key == id || key == qualified || name == Some(key) || names_by_handle(r, key))
+                    .then(|| id.to_owned())
+            });
+            (found.next(), found.next().is_none())
+        };
+        // A sleeping machine's chat never makes a live one's name ambiguous.
+        let (id, alone) = match one(false) {
+            (None, _) => one(true),
+            live => live,
+        };
+        id.filter(|_| alone)
     }
 
     /// The hub row `key` names by its handle, bare (`Mango`) or on its machine (`HOST/Mango`),
