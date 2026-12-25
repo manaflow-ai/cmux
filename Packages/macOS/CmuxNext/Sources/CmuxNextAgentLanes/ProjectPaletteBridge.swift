@@ -1,5 +1,6 @@
 import AppKit
-import CmuxNextPalette
+public import CmuxNextAgentPane
+public import CmuxNextPalette
 
 /// Presents the composer's source pages using the same controller as Cmd-Shift-P. A pane made over
 /// ``AgentPaneShared/projectPalette`` makes one (``AgentPaneView/init(model:source:renderRate:pageHost:shared:)``).
@@ -166,6 +167,18 @@ final class ProjectPaletteBridge {
         init(_ model: AgentProjectPalettePage) {
             self.model = model
             query = model.query
+        }
+    }
+}
+
+public extension AgentPaneShared {
+    /// Wires an ``AgentPaneView``'s project palette requests to the app's ``PaletteController``.
+    static func projectPaletteWiring(_ controller: @escaping @MainActor () -> PaletteController?) -> @MainActor (AgentPaneView) -> Void {
+        { view in
+            // The pane's own closures hold the bridge; it holds the pane weakly.
+            let bridge = ProjectPaletteBridge(view: view, controller: controller)
+            view.onProjectPaletteRequest = bridge.respond
+            view.onProjectPaletteLayout = { [weak bridge] in bridge?.paneMoved() }
         }
     }
 }

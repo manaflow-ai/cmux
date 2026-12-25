@@ -106,6 +106,79 @@ public final class MainThreadEngineStart: Sendable {
         }
     }
 
+    /// Thrown by ``race(deadline:countingFrom:timeout:_:)`` when the deadline passes first.
+    public struct DeadlineExceeded: Error, Sendable {
+        public init() {}
+    }
+
+    /// Races async work against `deadline` without waiting for the loser, crediting engine-start time.
+    public func race<T: Sendable>(
+        deadline: ContinuousClock.Instant,
+        countingFrom mark: Duration? = nil,
+        timeout: @autoclosure () -> any Error = DeadlineExceeded(),
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let timeoutError = timeout()
+        let mark = mark ?? total
+        let race = Race<T>()
+        return try await withCheckedThrowingContinuation { continuation in
+            race.begin(continuation)
+            let work = Task {
+                do {
+                    race.finish(.success(try await operation()))
+                } catch {
+                    race.finish(.failure(error))
+                }
+            }
+            let timer = Task {
+                // wakeup-allow: one-shot request deadline, cancelled when the body answers
+                do { try await self.waitPast(deadline, countingFrom: mark) } catch { return }
+                if race.finish(.failure(timeoutError)) { work.cancel() }
+            }
+            race.onFinish { timer.cancel() }
+        }
+    }
+
+    private final class Race<T: Sendable>: Sendable {
+        private struct State {
+            var continuation: CheckedContinuation<T, any Error>?
+            var done = false
+            var cleanup: (@Sendable () -> Void)?
+        }
+
+        private let state = Mutex(State())
+
+        func begin(_ continuation: CheckedContinuation<T, any Error>) {
+            state.withLock { $0.continuation = continuation }
+        }
+
+        func onFinish(_ cleanup: @escaping @Sendable () -> Void) {
+            let runNow = state.withLock { state -> Bool in
+                if state.done { return true }
+                state.cleanup = cleanup
+                return false
+            }
+            if runNow { cleanup() }
+        }
+
+        @discardableResult
+        func finish(_ result: Result<T, any Error>) -> Bool {
+            let (continuation, cleanup) = state.withLock { state -> (CheckedContinuation<T, any Error>?, (@Sendable () -> Void)?) in
+                guard !state.done else { return (nil, nil) }
+                state.done = true
+                defer {
+                    state.continuation = nil
+                    state.cleanup = nil
+                }
+                return (state.continuation, state.cleanup)
+            }
+            guard let continuation else { return false }
+            continuation.resume(with: result)
+            cleanup?()
+            return true
+        }
+    }
+
     private func end() {
         let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
             state.depth -= 1
