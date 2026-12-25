@@ -371,6 +371,32 @@ fn a_pinned_file_replaced_by_rename_is_found_and_named_by_kind_only() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+/// What refused a machine's first chats: Claude Code writes `~/.claude.json.tmp.<n>` and renames
+/// it to a `~/.claude.json` that is not there yet. Nothing is deleted, so the descriptor pinned
+/// for the temporary file has a path, only another one than bwrap was told to mount.
+#[test]
+fn a_pinned_file_renamed_to_a_new_name_is_found() {
+    let home = std::env::temp_dir().join(format!("acpmux-renamed-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let new = home.join(".claude.json.tmp.1");
+    std::fs::write(&new, "{}").unwrap();
+    let fds = vec![OwnedFd::from(std::fs::File::open(&new).unwrap())];
+    // Mounted at its own path and at a second view of the HOME, as the plan does.
+    let argv: Vec<String> = [&new, Path::new("/srv/view/.claude.json.tmp.1")]
+        .into_iter()
+        .flat_map(|at| {
+            let number = fds[0].as_raw_fd().to_string();
+            ["--ro-bind-fd".into(), number, at.to_string_lossy().into_owned()]
+        })
+        .collect();
+    let paths = paths_in(&home);
+    assert_eq!(replaced_source(&argv, &fds, &paths), None);
+    std::fs::rename(&new, home.join(".claude.json")).unwrap();
+    assert_eq!(replaced_source(&argv, &fds, &paths), Some("home_file"));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn a_replaced_source_is_named_by_a_fixed_word() {
     let paths = paths_in(Path::new("/home/person"));

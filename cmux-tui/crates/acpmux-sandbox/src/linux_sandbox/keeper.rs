@@ -741,22 +741,27 @@ const CHANGED: [&str; 6] = [
 /// source ([`source_kind`]): a fixed word, never a name.
 pub const REPLACED: &str = "pinned source replaced before start: kind=";
 
-/// The kind of the first of `fds` that has no path any more, by where `argv` mounts it. None:
-/// every one still has its path.
+/// The kind of the first of `fds` that has no path any more or another one, by where `argv`
+/// mounts it. None: every one still has its path.
 fn replaced_source(argv: &[String], fds: &[OwnedFd], paths: &Paths) -> Option<&'static str> {
+    let mounts: Vec<(&str, &Path)> = argv
+        .windows(3)
+        .filter_map(|w| match w {
+            [flag, n, at] if flag.ends_with("bind-fd") => Some((n.as_str(), Path::new(at))),
+            _ => None,
+        })
+        .collect();
     fds.iter().find_map(|fd| {
         let link = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).ok()?;
-        if !link.as_os_str().as_encoded_bytes().ends_with(b" (deleted)") {
+        let number = fd.as_raw_fd().to_string();
+        let at = mounts.iter().find(|(n, _)| *n == number).map(|(_, at)| at.to_path_buf());
+        let deleted = link.as_os_str().as_encoded_bytes().ends_with(b" (deleted)");
+        // A renamed file keeps its descriptor under the new name. Every source is mounted at its
+        // own path too (a second view of the HOME only adds places), so that name is no mount.
+        let renamed = at.is_some() && !mounts.iter().any(|(_, at)| *at == link);
+        if !deleted && !renamed {
             return None;
         }
-        let number = fd.as_raw_fd().to_string();
-        let at = argv
-            .windows(3)
-            .find_map(|w| match w {
-                [flag, n, at] if flag.ends_with("bind-fd") && *n == number => Some(at),
-                _ => None,
-            })
-            .map(PathBuf::from);
         let folder = file_metadata(fd.as_raw_fd()).is_ok_and(|m| m.is_dir());
         Some(at.map_or("other", |at| source_kind(&at, folder, paths)))
     })
