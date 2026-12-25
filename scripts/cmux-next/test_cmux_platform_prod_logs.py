@@ -1881,9 +1881,39 @@ class CountTests(unittest.TestCase):
         e = event({"msg": "cloud.machine.pausing_told", "machine": VM}, status=200)
         e["timestamp"] = self.T0
         e["$metadata"]["id"] = "same"
-        per, rows = logs.gap_rows({"cloud.machine.pausing_told": ([e, dict(e)], 1, 0)})
+        per, rows, _ = logs.gap_rows({"cloud.machine.pausing_told": ([e, dict(e)], 1, 0)})
         self.assertEqual(per["cloud.machine.pausing_told"]["events"], 1)
         self.assertEqual(rows[0]["e"], "0p")
+
+    def test_gaps_counts_the_loops_of_each_hour_and_who_heard_the_pauses(self):
+        ids = iter(range(10_000))
+
+        def ev(s, msg, machine, **extra):
+            e = event({"msg": msg, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + s * 1000
+            e["$metadata"]["id"] = f"e{next(ids)}"
+            return e
+
+        told, woke, put_back = ("cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger",
+                                "cloud.machine.person_pause_rewoken")
+        # Hour 0: VM loops on inbound packets, vm_person's own pause is put back, vm_calm pauses once.
+        pauses = [ev(60 * n, told, VM, by={"mac": 1, "strange": 2}) for n in range(12)]
+        pauses += [ev(60 * n, told, "vm_person", by={}) for n in range(10)]
+        # Hour 1: VM pauses nine times, one short of a loop, and a line without `by` says nothing about who heard it.
+        pauses += [ev(5, told, "vm_calm", by={"ios": 0})] + [ev(3600 + 60 * n, told, VM) for n in range(9)]
+        _, rows, hours = logs.gap_rows({
+            told: (pauses, 1, 0),
+            woke: ([ev(60 * n + 30, woke, VM, paused_for_ms=30_000) for n in range(12)]
+                   + [ev(3630 + 60 * n, woke, VM, paused_for_ms=30_000) for n in range(9)], 1, 0),
+            put_back: ([ev(60 * n + 30, put_back, "vm_person") for n in range(10)], 1, 0),
+            "cloud.machine.exec_wake": ([ev(3700, "cloud.machine.exec_wake", "vm_calm", ok=False)], 1, 0),
+        }, self.T0)
+        self.assertEqual(hours, [
+            {"hour": 0, "machines": 3, "pauses": 23, "inbound": 12, "rewoken": 10, "failed": 0,
+             "loop": 1, "loop_pauses": 12, "person_loop": 1, "person_loop_pauses": 10},
+            {"hour": 1, "machines": 2, "pauses": 9, "inbound": 9, "rewoken": 0, "failed": 1,
+             "loop": 0, "loop_pauses": 0, "person_loop": 0, "person_loop_pauses": 0}])
+        self.assertEqual([r.get("told") for r in rows], [{"mac": 12, "other": 12}, {"none": 10}, {"none": 1}])
 
     def test_gaps_requires_its_fixed_needle(self):
         for needles in ("", "cloud.machine.pausing_told", "gaps,other"):
