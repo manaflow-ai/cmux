@@ -270,7 +270,11 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             row(app, "ws-infra").tap()
             pause(1.5)
             let back = app.navigationBars.buttons.firstMatch
-            if back.waitForExistence(timeout: 5) { back.tap() }
+            if back.waitForExistence(timeout: 5) {
+                mark("select", list, "backtap")
+                back.tap()
+                mark("select", list, "backdone")
+            }
             pause(1.5)
             mark("select", list, "back")
         }
