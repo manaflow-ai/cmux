@@ -36,8 +36,16 @@ const lines: string[] = [];
 /** Everything the plane sent to a machine, with which of its links (in dial order) it went on. */
 const sent: { link: number; msg: ToMachine }[] = [];
 
-/** Records what goes out on every machine link made from now on. */
+/** The named messages a machine has said it has. */
+const heard = new Set<string>();
+
+/** Records what goes out on every machine link made from now on, and what the machine says it has. */
 function record(a: App) {
+  const take = a.control.onMachineMessage.bind(a.control);
+  a.control.onMachineMessage = (id, link, msg) => {
+    if (msg.op === "session.got") heard.add(msg.mid);
+    return take(id, link, msg);
+  };
   const open = a.control.onMachineOpen.bind(a.control);
   let n = 0;
   a.control.onMachineOpen = (id, send, ...rest) => {
@@ -311,6 +319,8 @@ test("what a person does in a chat on a quiet link (a cancel, an answer) wakes a
   app.control.cancel(t.id);
   expect(ops(fast).map((o) => o.split(":")[1])).toEqual(["session.cancel"]);
   const old = Number(ops(fast)[0]!.split(":")[0]);
+  // The machine has it before it is paused: one it had not heard would go again on the next link, beside the three below.
+  await until(() => sent.slice(fast).some((s) => s.msg.op === "session.cancel" && heard.has(s.msg.mid!)));
 
   await driver.pause(app.control.providerId(t.machineId!)!);
   await Bun.sleep(QUIET + 150);
