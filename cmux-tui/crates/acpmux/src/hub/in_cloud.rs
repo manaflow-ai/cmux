@@ -124,6 +124,19 @@ pub(super) fn refusal(session: &Session, mark: &InCloud) -> RpcError {
     }))
 }
 
+/// What a chat being moved answers: to Cloud, or to another daemon (`transfer_out.rs`).
+pub(super) fn moving_error(session: &Session) -> RpcError {
+    session.in_cloud().map_or_else(
+        || RpcError::new(-32000, "transfer.moving: this chat is being moved to another daemon"),
+        |mark| refusal(session, &mark),
+    )
+}
+
+/// Whether a `moving` mark only says the chat runs elsewhere: Auto's hold, or Cloud.
+pub(super) fn elsewhere(mark: &str) -> bool {
+    mark == super::AUTO_AWAY || mark == IN_CLOUD
+}
+
 impl Session {
     pub(super) fn in_cloud(&self) -> Option<InCloud> {
         self.read_meta(|m| m.in_cloud.clone())

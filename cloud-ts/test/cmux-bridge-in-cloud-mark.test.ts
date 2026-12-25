@@ -137,7 +137,7 @@ test("a chat held for a move that never named a thread comes back though no list
 });
 
 test("a chat whose machine is gone in Cloud says so, and --force goes on from the copy here", async () => {
-  const refused = (status: number, code: string) => new CloudError(status, "gone", { code } as never);
+  const refused = (status: number, code: string) => new CloudError(status, "gone", false, { code });
   const inCloud = { chat: { id: "mv_s1", place: "cloud", policy: "here", localCwd: process.cwd() } };
   for (const cloud of [
     () => Promise.reject(refused(404, "not_found")),

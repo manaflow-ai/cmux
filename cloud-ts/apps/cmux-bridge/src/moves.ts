@@ -272,10 +272,13 @@ async function heldEntry(d: MoveDeps, target: string, o: { force?: boolean }): P
   return d.registry.put({ chatId: at.chatId, agent: here.agent, agentSessionId: here.agentSessionId, cwd: here.cwd, local: target, threadId: at.threadId, policy: chat.policy, place: "cloud", held: true, updatedAt: 0 });
 }
 
+/** Cloud does not know the chat: not a server that lacks the route. */
+const unknownInCloud = (e: unknown): boolean => e instanceof CloudError && e.status === 404 && !e.noRoute;
+
 /** The way home of a chat Cloud no longer has (its machine was deleted): from the copy here, and only when asked with
  * `force`, as what it did in Cloud is lost. */
 async function homeWithoutCloud(d: MoveDeps, entry: MoveEntry, o: { force?: boolean }): Promise<MoveEntry> {
-  if (!o.force || !entry.local) throw new MoveError("gone_in_cloud", "Cloud no longer has this chat's machine. To go on from the copy on this computer, without what was done in Cloud, run the same command with --force");
+  if (!o.force || !entry.local) throw new CloudError(404, "Cloud no longer has this chat's machine. To go on from the copy on this computer, without what was done in Cloud, run the same command with --force", false, { code: "gone_in_cloud" });
   await d.local.resume(entry.local, o);
   return d.registry.put({ ...entry, place: "local", policy: "here", held: false });
 }
@@ -349,7 +352,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
       try {
         chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
       } catch (e) {
-        if (!(e instanceof CloudError && e.status === 404)) throw e;
+        if (!unknownInCloud(e)) throw e;
         return out("moved", await homeWithoutCloud(d, entry, o));
       }
       // The answer says where the chat is now. An Auto chat comes home by itself while this computer is awake
@@ -373,7 +376,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
       // first). Run 49257583997 failed "no such copy to finish" (no_transfer): AutoCloud's bring back began after
       // ours, so Cloud kept its copy and dropped ours, and our commit found none; that one may still be finishing.
       const code = e instanceof CloudError ? e.refusal?.code : undefined;
-      if (e instanceof CloudError && e.status === 404) return out("moved", await homeWithoutCloud(d, entry, o));
+      if (unknownInCloud(e)) return out("moved", await homeWithoutCloud(d, entry, o));
       if (code !== "not_in_cloud" && code !== "no_transfer") throw e;
       const until = Date.now() + (code === "no_transfer" ? HOME_RACE_WAIT_MS : 0);
       let now = (await getChat(d.client, entry.chatId)).chat;
