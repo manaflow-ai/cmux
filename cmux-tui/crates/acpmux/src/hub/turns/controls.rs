@@ -51,7 +51,8 @@ impl Hub {
         // A Cloud chat can first pick a cmux model after it starts. Check the very child
         // receiving this request, including when the session was pooled or reattached.
         if m == method::SESSION_SET_MODEL
-            || (m == method::SESSION_SET_CONFIG_OPTION && params["configId"] == "model")
+            || (m == method::SESSION_SET_CONFIG_OPTION
+                && params.get("configId").and_then(Value::as_str) == Some("model"))
         {
             session.read_meta(|meta| {
                 crate::hub::spawn::session_settings::send_cloud_mode(meta, &mut params);

@@ -203,19 +203,17 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
         if value.is_empty() {
             return Err(UsageError::new(format!("agents chat new: {flag} needs a value")));
         }
+        index = index.saturating_add(1);
         if flag == "--attach" {
             chat.attach.push(value.to_owned());
-            index += 1;
             continue;
         }
         if flag == "--role" {
             chat.roles.push(value.to_owned());
-            index += 1;
             continue;
         }
         if flag == "--inference-mode" {
             set_inference_mode(&mut chat.inference_mode, value)?;
-            index += 1;
             continue;
         }
         let slot = match flag {
@@ -238,7 +236,6 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
             }
         };
         *slot = Some(value.to_owned());
-        index += 1;
     }
     check_inference_mode(chat.inference_mode, chat.harness.as_deref())?;
     if chat.workspace.is_some() && chat.pane.is_some() {
