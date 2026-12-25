@@ -40,7 +40,7 @@ enum AppActions {
         WorkspaceVerbHandlers.bind(into: registry, context: context); laps.lap("WorkspaceVerbHandlers.bind")
         WorkspaceStructureHandlers.bind(into: registry, context: context); laps.lap("WorkspaceStructureHandlers.bind")
         WorkspaceMetadataHandlers.bind(into: registry, context: context); laps.lap("WorkspaceMetadataHandlers.bind")
-        WorkspaceActivityNameActions(host: services).bind(into: registry); laps.lap("WorkspaceActivityNameActions")
+        WorkspaceActivityNameActions(host: services, bridge: .live()).bind(into: registry); laps.lap("WorkspaceActivityNameActions")
         WorkspaceNotesHandlers.bind(into: registry, context: context); laps.lap("WorkspaceNotesHandlers.bind")
         WorkspaceChecklistHandlers.bind(into: registry, context: context); laps.lap("WorkspaceChecklistHandlers.bind")
         WorkspaceGroupHandlers.bind(into: registry, context: context); laps.lap("WorkspaceGroupHandlers.bind")

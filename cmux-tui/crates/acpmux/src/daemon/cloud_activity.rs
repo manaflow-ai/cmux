@@ -84,6 +84,10 @@
 //! older than this field sends no `turn_end`, and the agent then advertises no capability, so
 //! the Cloud keeps its usual window.
 //!
+//! Each line also carries `"turn_ends"`: how many of this daemon's turns ended, and how
+//! ([`crate::hub::Hub::turn_ends_block`]: counts and fixed words, no chat). It rides along and
+//! never makes a line of its own; a turn's end does.
+//!
 //! A machine without the agent's socket (every machine that is not a Cloud machine) sends nothing.
 
 use crate::hub::{Hub, SessionAtWork};
@@ -121,6 +125,8 @@ pub(super) struct Tracker {
     last_action: Option<u64>,
     /// When a person last prompted one of this daemon's chats (Unix ms).
     person_prompt: Option<u64>,
+    /// How this daemon's turns ended so far; it goes with every line.
+    turn_ends: Option<Value>,
     /// The person's prompt time the agent last got.
     sent_person_prompt: Option<u64>,
     /// Each session's open tool calls (`in_progress`, not yet `completed` or `failed`).
@@ -180,6 +186,11 @@ impl Tracker {
         if at_ms > 0 {
             self.person_prompt = Some(self.person_prompt.map_or(at_ms, |t| t.max(at_ms)));
         }
+    }
+
+    /// How this daemon's turns ended so far, for the next line.
+    pub(super) fn turn_ends(&mut self, block: Option<Value>) {
+        self.turn_ends = block;
     }
 
     /// Whether the record `dir`/`kind` is an agent action: a turn's start or end, a permission
@@ -360,6 +371,9 @@ impl Tracker {
         }
         if let Some(at) = self.person_prompt {
             activity.set("last_person_prompt_at", json!(at));
+        }
+        if let Some(ends) = &self.turn_ends {
+            activity.set("turn_ends", ends.clone());
         }
         if !self.daemon.is_empty() {
             activity.set("daemon", json!(self.daemon));
@@ -579,6 +593,7 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
         if let Some(at) = hub.last_person_prompt_at() {
             tracker.person_prompted(at);
         }
+        tracker.turn_ends(hub.turn_ends_block());
         let mut sent_line = false;
         if let Some(line) = tracker.line(at_work as u64, renew, now) {
             let mut stale = false;

@@ -43,17 +43,14 @@ impl AdbEntry {
 pub fn adb_devices(output: &str) -> Vec<AdbEntry> {
     lines(output)
         .filter_map(|line| {
-            let fields: Vec<&str> =
-                line.split([' ', '\t']).filter(|field| !field.is_empty()).collect();
-            let [serial, state, rest @ ..] = fields.as_slice() else {
-                return None;
-            };
             if line.starts_with("List of devices") || line.starts_with('*') {
                 return None;
             }
-            let model =
-                rest.iter().find_map(|field| field.strip_prefix("model:")).map(str::to_owned);
-            Some(AdbEntry { serial: (*serial).to_owned(), state: (*state).to_owned(), model })
+            let mut fields = line.split([' ', '\t']).filter(|field| !field.is_empty());
+            let serial = fields.next()?;
+            let state = fields.next()?;
+            let model = fields.find_map(|field| field.strip_prefix("model:")).map(str::to_owned);
+            Some(AdbEntry { serial: serial.to_owned(), state: state.to_owned(), model })
         })
         .collect()
 }
@@ -90,13 +87,12 @@ pub fn pixels_per_dp(output: &str) -> Option<f64> {
 /// "Override size" line follows when set; the last wins).
 pub fn wm_size(output: &str) -> Option<(f64, f64)> {
     let last = lines(output).next_back()?;
-    let dims: Vec<f64> = parts(parts(last, ':').next_back()?, 'x')
-        .filter_map(|part| trim_spaces(part).parse().ok())
-        .collect();
-    match dims.as_slice() {
-        [width, height] => Some((*width, *height)),
-        _ => None,
-    }
+    let mut dims = parts(parts(last, ':').next_back()?, 'x')
+        .filter_map(|part| trim_spaces(part).parse::<f64>().ok());
+    let (Some(width), Some(height), None) = (dims.next(), dims.next(), dims.next()) else {
+        return None;
+    };
+    Some((width, height))
 }
 
 /// The screen in dp in the current orientation: `wm size` is the natural
@@ -109,23 +105,51 @@ pub fn screen_points(size: (f64, f64), pixels_per_dp: f64, rotation: Option<&str
 
 /// `cmd uimode night` answers "Night mode: yes|no|auto"; auto reads as light.
 pub fn night_mode_is_dark(output: &str) -> bool {
-    output.to_lowercase().ends_with("yes")
+    let bytes = output.as_bytes();
+    bytes
+        .len()
+        .checked_sub(3)
+        .and_then(|start| bytes.get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(b"yes"))
 }
 
 /// One single-quoted word for the device's `sh`.
 pub fn quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
+    if !text.contains('\'') {
+        let mut out = String::with_capacity(text.len() + 2);
+        out.push('\'');
+        out.push_str(text);
+        out.push('\'');
+        return out;
+    }
+    let mut out = String::with_capacity(text.len() + 6);
+    out.push('\'');
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('\'') {
+        out.push_str(before);
+        out.push_str("'\\''");
+        rest = after;
+    }
+    out.push_str(rest);
+    out.push('\'');
+    out
 }
 
 /// The first free emulator console port (even, 5554 through 5682), given
 /// the adb serials already running. None past 64 emulators.
 pub fn free_emulator_port<'a>(serials: impl IntoIterator<Item = &'a str>) -> Option<u16> {
-    let taken: Vec<i64> = serials
-        .into_iter()
-        .filter_map(|serial| serial.strip_prefix("emulator-"))
-        .filter_map(|port| port.parse().ok())
-        .collect();
-    (5554..=5682).step_by(2).find(|port| !taken.contains(&i64::from(*port)))
+    let mut taken: u128 = 0;
+    for serial in serials {
+        if let Some(port) =
+            serial.strip_prefix("emulator-").and_then(|port| port.parse::<i64>().ok())
+            && (5554..=5682).contains(&port)
+            && (port - 5554) % 2 == 0
+        {
+            taken |= 1u128 << ((port - 5554) / 2);
+        }
+    }
+    let free = (!taken).trailing_zeros();
+    (free <= 64).then_some(5554 + (free as u16) * 2)
 }
 
 /// A phone's hardware button. Swift's `PhoneButton` raw values ("volume-up")

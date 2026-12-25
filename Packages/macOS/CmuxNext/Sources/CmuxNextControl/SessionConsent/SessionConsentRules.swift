@@ -1,4 +1,5 @@
 import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import CmuxNextSettings
 public import Foundation
 
@@ -75,7 +76,7 @@ struct SessionConsentRules: Sendable {
         guard let reply = Self.callFFI("cloud_handoff_mint_request",
                                                 Request(authWebOrigin: authWebOrigin, bundleId: ask.bundleID, tag: ask.tag),
                                                 as: Reply.self),
-              let url = URL(string: reply.url), let body = try? JSONEncoder().encode(reply.body) else { return nil }
+              let url = URL(string: reply.url), let body = try? JSONCoders.encode(reply.body) else { return nil }
         return SessionConsentMintCall(url: url, body: body)
     }
 
@@ -94,14 +95,14 @@ struct SessionConsentRules: Sendable {
     }
 
     private static func callFFI<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        guard let data = try? JSONCoders.encode(request) else { return nil }
         var capacity = 4096
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity); var outputLength = 0
             let code: Int32 = data.withUnsafeBytes { req in operation.withCString { op in output.withUnsafeMutableBytes { out in cmux_layout_reducer_json(req.bindMemory(to: UInt8.self).baseAddress, data.count, op, out.bindMemory(to: UInt8.self).baseAddress, out.count, &outputLength) } } }
             if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, outputLength > capacity { capacity = outputLength; continue }
             guard code == CMUX_LAYOUT_REDUCER_OK, outputLength >= 0, outputLength <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(outputLength)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(outputLength)))
         }
         return nil
     }

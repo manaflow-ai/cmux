@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextHome
 import CmuxNextHomeEngine
 
@@ -25,9 +26,7 @@ final class HomePageTab: InternalPageProvider {
     /// one width per key; one key per tab would grow without bound).
     static let widthKey = "home-tab"
 
-    init(services: AppServices) {
-        self.services = services
-    }
+    init(services: AppServices) { self.services = services }
 
     var page: InternalPageID { .homeTab }
     var title: String { HomeStrings.title }
@@ -51,13 +50,11 @@ final class HomePageTab: InternalPageProvider {
         order.compactMap { key in views[key].map { (key, $0) } }
     }
 
-    /// `home.tab`: one more Home tab in the active window, after the focused
-    /// pane's selected tab. A user run selects and focuses it (and leaves a
-    /// top page); automation opens it without changing the view. False when
-    /// the window has no pane to hold it.
-    @discardableResult
-    static func open(_ services: AppServices, focus: Bool) -> Bool {
-        if services.pages.provider(.homeTab) == nil { services.pages.register(HomePageTab(services: services)) }
-        return services.pages.openNew(.homeTab, in: services.windows.active, focus: focus) != nil
+    static func open(_ services: AppServices, invocation: ActionInvocation) {
+        let targeted = invocation.target?.kind == .pane
+        let pane = targeted ? AppActions.scope(services, invocation).pane : nil
+        guard !targeted || pane != nil else { return }
+        let window = pane?.state.flatMap { services.windows.controller(for: $0.id) } ?? services.windows.active
+        services.pages.openNew(.homeTab, in: window, focus: invocation.allowsViewChange, target: pane)
     }
 }

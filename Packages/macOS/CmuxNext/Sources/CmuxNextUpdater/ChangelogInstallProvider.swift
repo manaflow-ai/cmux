@@ -1,4 +1,3 @@
-public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 
@@ -45,7 +44,7 @@ public final class ChangelogInstallProvider: PageProvider {
         case "cmux.changelog.install":
             // It restarts the app into another build: the person's own click on What's New only, and
             // that click installs once.
-            guard context.page == PageDescriptor.changelog.id, context.userGesture, let event = context.gestureEvent,
+            guard context.page == "cmux.changelog", context.userGesture, let event = context.gestureEvent,
                   event != spentGesture else {
                 throw PageError(code: "cmux.changelog.user_only", message: "only you can install another version")
             }

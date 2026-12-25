@@ -33,6 +33,9 @@ impl Fixture {
         if let Some(home) = std::env::var_os("HOME") {
             bases.push(PathBuf::from(home).join(".cache"));
         }
+        // A runner that shows all of its own folders twice still has these once.
+        bases
+            .extend(["/var/tmp", "/dev/shm"].map(PathBuf::from).into_iter().filter(|p| p.is_dir()));
         let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap();
         let mut refusals = Vec::new();
         for base in bases {

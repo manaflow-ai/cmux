@@ -201,12 +201,12 @@ import Testing
     }
 }
 
-private final class FailingLoader: BrowserFaviconLoading {
+private final class FailingLoader: TabFaviconLoading {
     func favicon(at url: URL, profile: BrowserProfileID) async -> NSImage? { nil }
 }
 
 @MainActor
-private final class GatedLoader: BrowserFaviconLoading {
+private final class GatedLoader: TabFaviconLoading {
     private(set) var startedCount = 0
     private(set) var completedCount = 0
     private var continuation: CheckedContinuation<NSImage?, Never>?

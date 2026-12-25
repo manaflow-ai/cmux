@@ -126,7 +126,7 @@ public final class ProgramStatusSeenStore {
     public func persist(to defaults: UserDefaults) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.defaultsKey),
-           let keys = try? JSONDecoder().decode([ProgramStatusSeen.Key].self, from: data) {
+           let keys = try? JSONCoders.decode([ProgramStatusSeen.Key].self, from: data) {
             seen = ProgramStatusSeen(keys: keys)
             loads &+= 1
         }
@@ -175,7 +175,7 @@ public final class ProgramStatusSeenStore {
     }
 
     private func save() {
-        guard let defaults, let data = try? JSONEncoder().encode(seen.keys) else { return }
+        guard let defaults, let data = try? JSONCoders.encode(seen.keys) else { return }
         defaults.set(data, forKey: Self.defaultsKey)
     }
 }

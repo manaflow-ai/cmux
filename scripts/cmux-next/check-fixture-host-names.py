@@ -78,21 +78,33 @@ def fixture_files(root: str) -> list[str]:
     """Every fixture file under `root`, as sorted paths from it."""
     found = []
     root_norm = os.path.normpath(root)
-    root_prefix = root_norm.rstrip(os.sep) + os.sep
-    prefix_len = len(root_prefix)
+    skip_dirs = ("node_modules", ".build", "dist")
     for top in ("Packages", "webviews/src"):
+        base = os.path.join(root_norm, top)
+        if not os.path.isdir(base):
+            continue
         is_packages = top == "Packages"
-        for directory, dirs, names in os.walk(os.path.join(root_norm, top)):
-            dirs[:] = [d for d in dirs if d not in ("node_modules", ".build", "dist")]
-            for name in names:
-                if is_packages and not name.endswith(".swift"):
-                    continue
-                full = os.path.join(directory, name)
-                rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root)
-                if os.sep != "/":
-                    rel = rel.replace(os.sep, "/")
-                if is_fixture(rel):
-                    found.append(rel)
+        stack = [(base, f"{top}/")]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in skip_dirs:
+                                    stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if is_packages and not name.endswith(".swift"):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if is_fixture(rel):
+                            found.append(rel)
+            except OSError:
+                pass
     return sorted(found)
 
 

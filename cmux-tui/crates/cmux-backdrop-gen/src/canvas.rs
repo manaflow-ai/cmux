@@ -21,37 +21,45 @@ impl Rgb {
         Rgb::new(channel(16), channel(8), channel(0))
     }
 
+    #[inline]
     pub fn mix(self, other: Rgb, t: f32) -> Rgb {
         Rgb::new(lerp(self.r, other.r, t), lerp(self.g, other.g, t), lerp(self.b, other.b, t))
     }
 
+    #[inline]
     pub fn scale(self, k: f32) -> Rgb {
         Rgb::new(self.r * k, self.g * k, self.b * k)
     }
 
+    #[inline]
     pub fn plus(self, other: Rgb) -> Rgb {
         Rgb::new(self.r + other.r, self.g + other.g, self.b + other.b)
     }
 
+    #[inline]
     pub fn times(self, other: Rgb) -> Rgb {
         Rgb::new(self.r * other.r, self.g * other.g, self.b * other.b)
     }
 
     /// Screen blend of `light` at strength `t`: brightens without ever passing white.
+    #[inline]
     pub fn screen(self, light: Rgb, t: f32) -> Rgb {
         let s = |a: f32, b: f32| 1.0 - (1.0 - a.min(1.0)) * (1.0 - (b * t).min(1.0));
         Rgb::new(s(self.r, light.r), s(self.g, light.g), s(self.b, light.b))
     }
 
+    #[inline]
     pub fn luminance(self) -> f32 {
         0.2126 * self.r + 0.7152 * self.g + 0.0722 * self.b
     }
 }
 
+#[inline]
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+#[inline]
 pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -61,6 +69,7 @@ pub fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
+#[inline]
 pub fn linear_to_srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
@@ -112,16 +121,24 @@ impl Canvas {
     }
 
     /// Bilinear sample at pixel coordinates (centres at +0.5), clamped to the edges.
+    #[inline]
     pub fn sample(&self, x: f32, y: f32) -> Rgb {
-        let fx = (x - 0.5).clamp(0.0, (self.width - 1) as f32);
-        let fy = (y - 0.5).clamp(0.0, (self.height - 1) as f32);
-        let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
-        let (tx, ty) = (fx - fx.floor(), fy - fy.floor());
-        let top = self.at(x0, y0).mix(self.at(x0.saturating_add(1), y0), tx);
-        let bottom = self
-            .at(x0, y0.saturating_add(1))
-            .mix(self.at(x0.saturating_add(1), y0.saturating_add(1)), tx);
-        top.mix(bottom, ty)
+        let max_x = self.width.saturating_sub(1);
+        let max_y = self.height.saturating_sub(1);
+        let fx = (x - 0.5).clamp(0.0, max_x as f32);
+        let fy = (y - 0.5).clamp(0.0, max_y as f32);
+        let fxf = fx.floor();
+        let fyf = fy.floor();
+        let (x0, y0) = (fxf as usize, fyf as usize);
+        let (x1, y1) = ((x0 + 1).min(max_x), (y0 + 1).min(max_y));
+        let (tx, ty) = (fx - fxf, fy - fyf);
+        let row0 = y0.saturating_mul(self.width);
+        let row1 = y1.saturating_mul(self.width);
+        let p00 = self.pixels.get(row0.saturating_add(x0)).copied().unwrap_or_default();
+        let p10 = self.pixels.get(row0.saturating_add(x1)).copied().unwrap_or_default();
+        let p01 = self.pixels.get(row1.saturating_add(x0)).copied().unwrap_or_default();
+        let p11 = self.pixels.get(row1.saturating_add(x1)).copied().unwrap_or_default();
+        p00.mix(p10, tx).mix(p01.mix(p11, tx), ty)
     }
 
     /// Repaints every pixel: `f(x, y, current)` with x, y at the pixel's centre.
@@ -154,24 +171,114 @@ impl Canvas {
         }
     }
 
+    /// Parallel row-wise shader over columns `x0..x1`, rows `y0..y1`, invoking
+    /// `f(y_idx, x_start, row_slice)` for each row. Dispatches across available CPU
+    /// cores when the rectangle is large enough to amortize thread wake-up.
+    pub(crate) fn shade_rows_par<F>(&mut self, x0: usize, y0: usize, x1: usize, y1: usize, f: F)
+    where
+        F: Fn(usize, usize, &mut [Rgb]) + Sync,
+    {
+        let width = self.width;
+        let (x1, y1) = (x1.min(width), y1.min(self.height));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let rows = y1 - y0;
+        let area = rows.saturating_mul(x1 - x0);
+        let workers = if area >= 8_192 && rows >= 4 {
+            std::thread::available_parallelism().map_or(1, usize::from).min(rows)
+        } else {
+            1
+        };
+        let Some(slice) = self.pixels.get_mut(y0.saturating_mul(width)..y1.saturating_mul(width))
+        else {
+            return;
+        };
+        if workers <= 1 {
+            for (dy, row) in slice.chunks_exact_mut(width).enumerate() {
+                if let Some(span) = row.get_mut(x0..x1) {
+                    f(y0 + dy, x0, span);
+                }
+            }
+            return;
+        }
+        let band_rows = rows.div_ceil(workers);
+        let band_elems = band_rows.saturating_mul(width);
+        let f_ref = &f;
+        std::thread::scope(|scope| {
+            for (band_idx, band) in slice.chunks_mut(band_elems).enumerate() {
+                let start_y = y0 + band_idx * band_rows;
+                scope.spawn(move || {
+                    for (dy, row) in band.chunks_exact_mut(width).enumerate() {
+                        if let Some(span) = row.get_mut(x0..x1) {
+                            f_ref(start_y + dy, x0, span);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /// Direct mutable slice for row `y` (used by sparse cell-based passes such as `stars`).
+    #[inline]
+    pub(crate) fn row_mut(&mut self, y: usize) -> Option<&mut [Rgb]> {
+        let start = y.checked_mul(self.width)?;
+        self.pixels.get_mut(start..start.checked_add(self.width)?)
+    }
+
     /// The pixels as 8-bit sRGB, rows top to bottom, with a seeded half-step dither so the
     /// long soft gradients never band.
     pub fn to_srgb8(&self, seed: u64) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.pixels.len().saturating_mul(3));
-        for (y, row) in self.pixels.chunks_exact(self.width).enumerate() {
-            for (x, pixel) in row.iter().enumerate() {
-                let n = crate::noise::hash2(x as i32, y as i32, seed);
-                for (i, c) in [pixel.r, pixel.g, pixel.b].into_iter().enumerate() {
-                    let dither =
-                        crate::noise::hash2(x as i32 ^ (i as i32 * 7919), y as i32, seed ^ 0x9E37)
-                            + n
-                            - 1.0;
-                    out.push(
-                        (linear_to_srgb(c) * 255.0 + 0.5 + dither * 0.5).clamp(0.0, 255.0) as u8
-                    );
+        let width = self.width;
+        let height = self.height;
+        let mut out = vec![0u8; self.pixels.len().saturating_mul(3)];
+        let workers = if self.pixels.len() >= 8_192 && height >= 4 {
+            std::thread::available_parallelism().map_or(1, usize::from).min(height)
+        } else {
+            1
+        };
+        let encode_band = |start_y: usize, src_band: &[Rgb], dst_band: &mut [u8]| {
+            let dither_seed = seed ^ 0x9E37;
+            for (dy, (src_row, dst_row)) in src_band
+                .chunks_exact(width)
+                .zip(dst_band.chunks_exact_mut(width.saturating_mul(3)))
+                .enumerate()
+            {
+                let y = (start_y + dy) as i32;
+                for (x, (pixel, dst_px)) in
+                    src_row.iter().zip(dst_row.chunks_exact_mut(3)).enumerate()
+                {
+                    let xi = x as i32;
+                    let n = crate::noise::hash2(xi, y, seed);
+                    if let [r_out, g_out, b_out] = dst_px {
+                        let d0 = crate::noise::hash2(xi, y, dither_seed) + n - 1.0;
+                        let d1 = crate::noise::hash2(xi ^ 7919, y, dither_seed) + n - 1.0;
+                        let d2 = crate::noise::hash2(xi ^ (2 * 7919), y, dither_seed) + n - 1.0;
+                        *r_out = (linear_to_srgb(pixel.r) * 255.0 + 0.5 + d0 * 0.5)
+                            .clamp(0.0, 255.0) as u8;
+                        *g_out = (linear_to_srgb(pixel.g) * 255.0 + 0.5 + d1 * 0.5)
+                            .clamp(0.0, 255.0) as u8;
+                        *b_out = (linear_to_srgb(pixel.b) * 255.0 + 0.5 + d2 * 0.5)
+                            .clamp(0.0, 255.0) as u8;
+                    }
                 }
             }
+        };
+        if workers <= 1 {
+            encode_band(0, &self.pixels, &mut out);
+            return out;
         }
+        let band_rows = height.div_ceil(workers);
+        let src_elems = band_rows.saturating_mul(width);
+        let dst_elems = src_elems.saturating_mul(3);
+        std::thread::scope(|scope| {
+            for (band_idx, (src_band, dst_band)) in
+                self.pixels.chunks(src_elems).zip(out.chunks_mut(dst_elems)).enumerate()
+            {
+                let start_y = band_idx * band_rows;
+                scope.spawn(move || encode_band(start_y, src_band, dst_band));
+            }
+        });
         out
     }
 }

@@ -53,6 +53,7 @@ class UpdateArm(unittest.TestCase):
         self.smoke = FakeSmoke(self.tmp)
         self.launched = []
         self.log_premain_flags = []
+        self.settled = {"waited_s": 0.0, "load1": 1.0, "settled": True}
 
     def fake_launch(self, smoke, root, app, executable, home, seconds, label, sample=False, log_premain=False):
         self.launched.append((label, Path(app)))
@@ -67,6 +68,7 @@ class UpdateArm(unittest.TestCase):
                 mock.patch.object(M, "prewarm_until_main", return_value={"seconds": 0.4, "main_start_at": 0.3}), \
                 mock.patch.object(M, "run_text", return_value="ok"), \
                 mock.patch.object(M, "facts", return_value={}), \
+                mock.patch.object(M, "settle_load", return_value=self.settled), \
                 mock.patch.object(M.subprocess, "run", return_value=chromium):
             return M.round_once(self.smoke, Path("/Volumes/x/cmux NIGHTLY.app"), "com.cmuxterm.app.nightly", "cmux",
                                 0.0, 1, {}, more=more, base=arms != "update", log_premain=arms == "premain")
@@ -84,6 +86,7 @@ class UpdateArm(unittest.TestCase):
         # no link and the step still runs and reports, instead of FileNotFoundError ending the round.
         self.assertTrue(row["before"]["clone_link_gone"])
         self.assertEqual(row["before"]["last_exit"], 0)
+        self.assertEqual(row["before"]["settle"], self.settled)
         self.assertEqual(row["rendered_at"], 3.0)
         self.assertIsNone(row["exit"])
 
@@ -118,6 +121,29 @@ class UpdateArm(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 M.main(["--dmg", "x.dmg", "--out", str(self.tmp / "o"), "--arms", "update", "--rounds", "1"])
         self.assertEqual(raised.exception.code, 9)  # past argparse: an unknown choice exits 2 before load_smoke
+
+
+class SettleLoad(unittest.TestCase):
+    """The update arm waits for a quiet Mac before its timed launch. On a busy runner the three update tests each sat
+    out the real 90 s (tooling-tests-5 ended at its 300 s limit), so the wait runs here on a fake clock."""
+
+    def settle(self, loads):
+        self.now, left = 100.0, list(loads)
+
+        def sleep(seconds):
+            self.now += seconds
+
+        return M.settle_load(load1=lambda: left.pop(0) if len(left) > 1 else left[0],
+                             clock=lambda: self.now, sleep=sleep)
+
+    def test_a_quiet_mac_launches_at_once(self):
+        self.assertEqual(self.settle([1.0]), {"waited_s": 0.0, "load1": 1.0, "settled": True})
+
+    def test_it_waits_until_the_load_falls_under_the_limit(self):
+        self.assertEqual(self.settle([9.0, 6.0, 4.5]), {"waited_s": 4.0, "load1": 4.5, "settled": True})
+
+    def test_a_load_that_stays_high_ends_the_wait_at_its_bound(self):
+        self.assertEqual(self.settle([60.0]), {"waited_s": M.SETTLE_MAX_S, "load1": 60.0, "settled": False})
 
 
 class Rusage(unittest.TestCase):

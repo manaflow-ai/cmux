@@ -75,7 +75,7 @@ extension DaemonLauncher {
     }
 
     /// ``ensure()`` for the endpoint provider, recording how it ended in ``ensureOutcome``.
-    func ensureRecordingOutcome() async throws -> EnsureResult {
+    @concurrent func ensureRecordingOutcome() async throws -> EnsureResult {
         do {
             let ensured = try await ensure()
             ensureOutcome.note(nil, pid: ensured.pid)
@@ -92,7 +92,7 @@ extension DaemonLauncher {
 
     /// Feed the owner watch as before, and distinguish a reachable local owner
     /// from an unresponsive one when the app's existing socket is silent.
-    @discardableResult public func probeOwner() async -> Bool {
+    @concurrent @discardableResult public func probeOwner() async -> Bool {
         guard let result = try? await ensureRecordingOutcome() else { return false }
         return result.session == configuration.session
     }
@@ -102,7 +102,7 @@ extension DaemonLauncher {
         let line = String(decoding: result.stderr, as: UTF8.self)
             .split(whereSeparator: \.isNewline)
             .last { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
-        return line.flatMap { try? JSONDecoder().decode(EnsureFailure.self, from: Data($0.utf8)) }
+        return line.flatMap { try? JSONCoders.decode(EnsureFailure.self, from: Data($0.utf8)) }
     }
 
     /// True for a plain ensure failure a stuck owner causes: the restore bound

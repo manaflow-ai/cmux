@@ -207,6 +207,7 @@ public final class RemoteLayerHelper {
                 RemoteLayerFenceInbox(sender: $0) { fence in wire.send(.fenceReleased(.init(fence: fence))) }
             }
             channel.send(.ready(.init(version: 1, pid: getpid(), name: name, fenceInbox: legacy.fenceInbox?.name)))
+            legacy.hostPID = { [weak channel] in channel?.peerPID }
             legacy.bind { [weak channel] in channel?.send($0) }
         } else {
             channel.send(.ready(.init(version: 2, pid: getpid(), name: name)))
@@ -292,6 +293,7 @@ public final class RemoteLayerHelper {
             surface.linkHelper = self
             if let title, surface.title == nil { surface.setTitle(title) }
             if badge > 0, surface.badge == 0 { surface.setBadge(badge) }
+            surface.hostPID = { [weak channel] in channel?.peerPID }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
             surface.handle(.hello(.init(geometry: open.geometry, appearance: open.appearance,
                                         focused: open.focus.focused, active: isActive, canvas: true)))
