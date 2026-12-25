@@ -180,7 +180,17 @@ final class RemoteTmuxControlConnection {
     /// keyed by the token carried on their `.rawQuery` command. Flushed with
     /// `.unanswered` on any stream reset so an awaiting coordinator never hangs.
     var rawQueryCompletions: [UUID: (RemoteTmuxRawQueryOutcome) -> Void] = [:]
-    var rawQueryTimeoutTasks: [UUID: Task<Void, Never>] = [:]
+    /// The timeout of each raw query in ``rawQueryCompletions``, by the same token.
+    var rawQueryTimeouts: [UUID: RemoteTmuxRawQueryTimeout] = [:]
+    /// The one timer set for the earliest raw-query deadline (see ``scheduleRawQueryTimer()``),
+    /// and the deadline it is set for.
+    var rawQueryTimer: RemoteTmuxTimeoutTimer?
+    var rawQueryTimerDeadline: Duration?
+    /// When tmux last answered a command, on ``rawQueryTimeoutClock``. A raw query's timeout
+    /// counts from here or from its send, whichever is later
+    /// (``rawQueryDeadline(sentAt:lastReplyAt:timeout:)``).
+    var lastCommandReplyAt: Duration?
+    var rawQueryTimeoutClock = RemoteTmuxTimeoutClock.live()
     /// `true` when this connection is the multiplexer's shared per-host view stream
     /// (a hidden `cmux-view-*` session with other sessions' windows linked in), rather
     /// than a dedicated per-session connection. Enables the host-wide session-digest
@@ -1807,6 +1817,8 @@ final class RemoteTmuxControlConnection {
                 observers.notifyTopologyChanged()
             } else if name == Self.windowOrderSubscriptionName { handleWindowOrderDigest(value) }
         case let .commandResult(_, lines, isError):
+            // Every answer, the attach's included, is progress a queued raw query's timeout counts from.
+            lastCommandReplyAt = rawQueryTimeoutClock.now()
             // The first block on each control stream is the attach command's own —
             // consume it explicitly so it can never pop a queued command's slot off
             // the positional FIFO (see ``attachBlockDrained``).
