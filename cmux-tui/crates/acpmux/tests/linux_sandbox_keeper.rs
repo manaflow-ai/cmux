@@ -10,7 +10,7 @@ mod daemon_env;
 const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&["ACPMUX_REQUIRE_BWRAP"]);
 
 use acpmux::hub::Hub;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -18,9 +18,28 @@ use tokio::process::Command;
 
 struct Fixture(PathBuf);
 impl Fixture {
-    fn new() -> Self {
+    /// A fixture in the first folder this host shows at one path only. A CI runner that binds its
+    /// own folder over `/tmp` shows all of `/tmp` twice, and the keeper rightly refuses that ("is
+    /// also visible at"). Any other refusal, or no such folder at all, fails; neither skips.
+    async fn new() -> Self {
+        let mut refusals = Vec::new();
+        for base in ["/tmp", env!("CARGO_TARGET_TMPDIR")] {
+            let fixture = Self::new_in(Path::new(base));
+            let (status, out, err) = run(&fixture, "exit 0").await;
+            if status.success() {
+                return fixture;
+            }
+            assert!(
+                err.contains("is also visible at"),
+                "{base}: {status}: stdout={out:?}, stderr={err:?}"
+            );
+            refusals.push(format!("{base}: {err}"));
+        }
+        panic!("no folder this host shows at one path only: {}", refusals.join("; "));
+    }
+    fn new_in(base: &Path) -> Self {
         use std::os::unix::fs::DirBuilderExt;
-        let root = PathBuf::from(format!("/tmp/acpmux-supwire-{}", uuid::Uuid::now_v7()));
+        let root = base.join(format!("acpmux-supwire-{}", uuid::Uuid::now_v7()));
         // All roots and ancestors are private; the lock directory is outside
         // the policy's writable roots. This matches the supervisor preconditions.
         for dir in [
@@ -111,7 +130,7 @@ async fn keeper_enforces_persistence_through_real_bwrap() {
     if !available() {
         return;
     }
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (status, out, err) = run(
         &fixture,
         r#"
@@ -148,7 +167,7 @@ async fn keeper_and_supervisor_exit_with_the_agent() {
     if !available() {
         return;
     }
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (status, out, err) = run(&fixture, "printf ordinary > ok; sleep 120 & exit 7").await;
     assert_eq!(status.code(), Some(7), "stdout={out:?}, stderr={err:?}");
     assert_eq!(std::fs::read_to_string(fixture.0.join("cwd/ok")).unwrap(), "ordinary");
