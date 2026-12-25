@@ -315,7 +315,11 @@ impl Hub {
             let mut mark = session.moving.lock().unwrap_or_else(|e| e.into_inner());
             // Auto's hold (`auto_hold.rs`) on a chat being restored is not the log's to end: only
             // the holder loop frees it, when the store says the chat is this machine's.
-            let held = mark.as_deref() == Some(crate::hub::AUTO_AWAY);
+            // Nor is the mark of a chat in Cloud (`in_cloud.rs`): its bring back clears it.
+            let held = matches!(
+                mark.as_deref(),
+                Some(crate::hub::AUTO_AWAY | crate::hub::in_cloud::IN_CLOUD)
+            );
             *mark = if held && restored.is_none() { mark.take() } else { restored };
         }
         // Accepted direct prompts whose turn never started go back first (`unstarted_prompt.rs`).

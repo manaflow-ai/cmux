@@ -210,6 +210,7 @@ mod hunk_summary;
 mod hybrid_hold;
 pub(super) mod idle;
 mod idle_census;
+pub(crate) mod in_cloud;
 pub(super) mod residency;
 mod wait_handoff;
 pub use residency::IdlePolicyKind;

@@ -318,7 +318,8 @@ pub(super) fn restored_moving(scanned: bool, moving: Option<String>) -> Option<S
 /// Whether a `moving` mark names a move (its transfer id), not a mark that only freezes the
 /// chat (`MOVED_AWAY`, `LOG_UNREADABLE`, `IMPORTING`).
 pub(super) fn names_a_move(mark: &str) -> bool {
-    mark != MOVED_AWAY && mark != LOG_UNREADABLE && mark != IMPORTING && mark != super::AUTO_AWAY
+    ![MOVED_AWAY, LOG_UNREADABLE, IMPORTING, super::AUTO_AWAY, super::in_cloud::IN_CLOUD]
+        .contains(&mark)
 }
 
 /// The close of a chat's copy here once its move committed: reason `moved to HOST/NAME` (`to` is
@@ -638,6 +639,7 @@ impl Hub {
                 "ownership history is unreadable; refusing to begin a transfer",
             ));
         }
+        self.refuse_in_cloud(session)?;
         // A stopped chat moves (its bundle is its whole history); one that moved away never
         // does again.
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {

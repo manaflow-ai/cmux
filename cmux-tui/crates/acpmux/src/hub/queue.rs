@@ -264,6 +264,9 @@ pub(super) fn moving_error(session: &Session) -> RpcError {
     if session.moving().as_deref() == Some(super::AUTO_AWAY) {
         return RpcError::new(-32000, "auto_session: this chat is held on another machine");
     }
+    if let Some(mark) = session.in_cloud() {
+        return super::in_cloud::refusal(session, &mark);
+    }
     match session.read_meta(|m| m.moved_to.clone()) {
         Some(to) => super::transfer_out::moved_error(&to),
         None => {

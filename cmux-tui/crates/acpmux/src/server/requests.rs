@@ -3702,10 +3702,16 @@ async fn dispatch_method(
         // Hibernate an idle session now, or start a hibernated one's agent now (`hub/pause.rs`).
         method::MUX_PAUSE => {
             let s = hub.resolve(session_key(&params)?)?;
-            heap(|| hub.pause(&s)).await
+            let local = conn.origin == Origin::Local;
+            let cloud = crate::hub::in_cloud::InCloud::asked(&params, local, conn.socket_peer);
+            heap(|| hub.pause_for_cloud(&s, cloud)).await
         }
         method::MUX_WAKE => {
             let s = hub.resolve(session_key(&params)?)?;
+            let set = |k: &str| params.get(k).and_then(Value::as_bool) == Some(true);
+            if conn.origin == Origin::Local && set("fromCloud") {
+                hub.back_from_cloud(&s, conn.socket_peer, set("force"))?;
+            }
             heap(|| hub.wake(&s)).await
         }
         // Hold a chat, or release it; set or read the fleet hold (`hub/session_hold.rs`).
