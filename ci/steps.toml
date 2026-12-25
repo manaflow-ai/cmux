@@ -3839,7 +3839,9 @@ alone = true
 timeout = 3000
 title = "memory per hibernated item (acpmux + cmux-tui A/B)"
 about = "what a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item) grows by no more than 10 % (and 0.05 MB) over the base, beyond the base's own spread"
-needs = ["rust"]
+# Zig builds ghostty-vt-sys. Without it here the step had one only when another step of its leg asked for it: on 4 of
+# 11 base legs of 2026-12-25 the build failed on that and passed open.
+needs = ["rust", "zig"]
 inputs = [
   "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/acpmux-*/**",
@@ -3862,7 +3864,7 @@ run = '''
 python3 tests/test_memory_gate.py
 rc=0
 scripts/measure/memory-gate-linux.sh "base=$(git rev-parse HEAD^1)" || rc=$?
-[ "$rc" = 2 ] && { echo "memory-per-item: no data; passing open" >&2; rc=0; }
+[ "$rc" = 2 ] && { echo "::warning title=memory-per-item::no data; passing open"; rc=0; }
 exit "$rc"
 '''
 
