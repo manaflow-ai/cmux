@@ -132,7 +132,6 @@
       return null;
     return { name, transport: "stdio", command: first, args: rest };
   }
-  // first-party-apps/skills/strings/en.json
   var en_default = {
     "action.apply": "Apply",
     "action.cancel": "Cancel",
@@ -207,7 +206,6 @@
     "source.store": "From the store: {label}",
     title: "Skills and MCP Servers"
   };
-  // first-party-apps/skills/strings/ja.json
   var ja_default = {
     "action.apply": "適用",
     "action.cancel": "キャンセル",

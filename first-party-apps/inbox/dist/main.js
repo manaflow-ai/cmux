@@ -41,7 +41,6 @@
     answer: (item, answer, gesture) => cmux.call("feed.answer", { item, answer }, { gesture }),
     decline: (item, gesture) => cmux.call("feed.cancel", { item, reason: "declined" }, { gesture })
   };
-  // first-party-apps/inbox/strings/en.json
   var en_default = {
     "action.answer": "Answer",
     "action.decline": "Decline",
@@ -154,7 +153,6 @@
     "time.tomorrow": "Tomorrow {time}",
     "time.weekday": "{day} {time}"
   };
-  // first-party-apps/inbox/strings/ja.json
   var ja_default = {
     "action.answer": "回答",
     "action.decline": "辞退",

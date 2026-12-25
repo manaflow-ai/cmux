@@ -184,7 +184,6 @@ ${line.trim()}`;
       out.push(cur);
     return out;
   }
-  // first-party-apps/memory/strings/en.json
   var en_default = {
     "action.cancel": "Cancel",
     "action.deleteLine": "Delete Line…",
@@ -239,7 +238,6 @@ ${line.trim()}`;
     "section.more": "{n} more",
     title: "Agent Memory"
   };
-  // first-party-apps/memory/strings/ja.json
   var ja_default = {
     "action.cancel": "キャンセル",
     "action.deleteLine": "行を削除…",

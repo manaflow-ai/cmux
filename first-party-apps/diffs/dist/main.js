@@ -126,7 +126,6 @@
   async function cycleVariant2() {
     return cycleVariant();
   }
-  // first-party-apps/diffs/strings/ja.json
   var ja_default = {
     "action.accept": "承認",
     "action.acceptAll": "すべて承認",

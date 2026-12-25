@@ -311,7 +311,6 @@
         return busy(j) ? j : null;
     }
   }
-  // first-party-apps/agents/strings/en.json
   var en_default = {
     "account.expired": "Sign-in expired",
     "account.missing": "Signed out",
@@ -370,7 +369,6 @@
     "version.unknown": "Unknown version",
     "version.update": "{current} → {latest}"
   };
-  // first-party-apps/agents/strings/ja.json
   var ja_default = {
     "account.expired": "サインインの期限切れ",
     "account.missing": "サインアウト済み",

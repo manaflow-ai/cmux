@@ -27,7 +27,6 @@
     stop: () => stop,
     stopAll: () => stopAll2
   });
-  // first-party-apps/caffeinate/strings/en.json
   var en_default = {
     "action.dismiss": "Dismiss",
     "action.start": "Keep Awake",
@@ -127,7 +126,6 @@
     "words.minute": "1 minute",
     "words.minutes": "{m} minutes"
   };
-  // first-party-apps/caffeinate/strings/ja.json
   var ja_default = {
     "action.dismiss": "閉じる",
     "action.start": "スリープさせない",
