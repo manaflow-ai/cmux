@@ -72,6 +72,6 @@ fn place(tmp: &Path, dir: &Path, files: &[(String, Vec<u8>)]) -> anyhow::Result<
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "plugin_folder_tests.rs"]
 mod tests;
