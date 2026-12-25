@@ -31,15 +31,20 @@ public final class RemoteBrowserTab: BrowserTab {
     @ObservationIgnored private var sentKeys: [UInt32: NSEvent] = [:]
     @ObservationIgnored private var sentOrder: [UInt32] = []
     private static let sentKeyLimit = 64
+    @ObservationIgnored private let faviconFetcher: (@MainActor (URL, BrowserProfileID) async -> NSImage?)?
 
-    public init(id: BrowserTabID, profile: BrowserProfileID, url: URL?, pane: RemoteBrowserPane, channel: any RemoteBrowserPageChannel) {
+    public init(id: BrowserTabID, profile: BrowserProfileID, url: URL?, pane: RemoteBrowserPane, channel: any RemoteBrowserPageChannel,
+                fetchFavicon: (@MainActor (URL, BrowserProfileID) async -> NSImage?)? = nil) {
         self.id = id
         self.profileID = profile
         self.pane = pane
         self.channel = channel
+        self.faviconFetcher = fetchFavicon
         state = BrowserTabState(url: url)
         pane.view.eventTarget = self
     }
+
+    public func fetchFavicon(_ url: URL) async -> NSImage? { await faviconFetcher?(url, profileID) }
 
     public var contentView: NSView { pane.view }
 

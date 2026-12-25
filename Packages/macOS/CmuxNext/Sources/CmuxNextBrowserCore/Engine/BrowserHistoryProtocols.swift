@@ -1,12 +1,14 @@
 public import Foundation
 
 /// Pages that can return a saved history snapshot (`BrowserRestoreState`), including hibernated placeholders.
+@MainActor
 public protocol BrowserRestorableHistorySource: AnyObject {
     @MainActor func savedHistoryState() -> BrowserRestoreState?
 }
 
 /// Pages that can save their history for hibernation: the App closes the
 /// page and later recreates it from the state.
+@MainActor
 public protocol BrowserHibernationSource: BrowserRestorableHistorySource {
     /// The history to recreate this page with, or nil when this engine or
     /// build cannot restore it (then the page is not hibernated, because a

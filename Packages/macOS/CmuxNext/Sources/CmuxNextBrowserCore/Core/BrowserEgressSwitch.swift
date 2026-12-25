@@ -31,8 +31,8 @@ public nonisolated struct BrowserEgressSwitch: Equatable, Sendable {
 /// Per-tab chrome state hooks driven by `CmuxNextRemoteLocalhostService` (`BrowserChromeTabState` conforms in `CmuxNextBrowser`).
 @MainActor
 public protocol BrowserEgressChromeState: AnyObject {
-    var egressSwitch: (@MainActor (URL?) -> BrowserEgressSwitch?)? { get set }
-    var onEgressChoice: (@MainActor (BrowserEgressSwitch.Choice) -> Void)? { get set }
+    var egressSwitch: ((URL?) -> BrowserEgressSwitch?)? { get set }
+    var onEgressChoice: ((BrowserEgressSwitch.Choice) -> Void)? { get set }
     var onPageURLChange: ((URL?) -> Void)? { get }
     func refreshEgressSwitch()
     func holdAddress(whileWaking held: BrowserTabState)
