@@ -57,7 +57,7 @@ class MacLiveDelivery(unittest.TestCase):
                               "needs.verify-publish.result": published,
                               "needs.adopt-commit-manifest.result": "success" if adopted else "skipped",
                               "needs.adopt-commit-manifest.outputs.state": adopted,
-                              "inputs.rc_dry": ""}
+                              "inputs.rc_dry": "", "inputs.no_publish": False}
                     self.assertEqual(Context(values)(_Parser(condition).parse()), {True})
                     if "inputs.rc_dry" in condition:
                         # The Intel release-candidate dry run publishes nothing (RFD 0217, cmux#82147).

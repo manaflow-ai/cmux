@@ -153,7 +153,7 @@ class PublishesNothing(unittest.TestCase):
         for what, ref, event, inputs in self.RUNS:
             with self.subTest(run=what):
                 self.assertEqual(self.leaks(self.jobs, ref, event, inputs), {},
-                                 "these jobs can run in a dry run and publish; add `inputs.no_publish != true && "
+                                 "these jobs can run in a dry run and publish; add `!inputs.no_publish && "
                                  "!startsWith(github.ref, 'refs/heads/rc-dry/')` to their if")
 
     def test_a_publishing_job_added_without_the_condition_is_named(self) -> None:
