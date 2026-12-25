@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextCompat
 public import Foundation
 
 /// Shortcuts a person recorded in classic cmux's Settings. Classic kept them
@@ -77,27 +76,24 @@ extension SettingsController {
     public func importClassicShortcuts(marker: UserDefaults, bundleIdentifier: String? = Bundle.main.bundleIdentifier)
         async throws -> Bool {
         guard !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
-        // A DEV build never derives its settings from another build's preferences (BuildStatePaths): its own only.
-        let others = BuildIdentity(bundleID: bundleIdentifier, bundledTag: nil).isolatesSharedState ? []
-            : ClassicShortcutImport.domains.filter { $0 != bundleIdentifier }.compactMap { UserDefaults(suiteName: $0) }
-        return try await importClassicShortcuts(from: [marker] + others, marker: marker)
+        return try await importClassicShortcuts(from: [marker] + UserDefaults.otherClassicChannels(bundleIdentifier: bundleIdentifier), marker: marker)
     }
 
     /// Writes each shortcut recorded in classic's Settings (`sources`, one
     /// per `ClassicShortcutImport.domains`) to `shortcuts.bindings`
-    /// under next's ID, once (`marker` records it). A binding `cmux.json`
-    /// already has wins, and an action next doesn't have is skipped.
-    /// Returns whether it wrote.
+    /// under next's ID, once (`marker` records it, and ``ClassicImportRecord`` for
+    /// every channel). A binding `cmux.json` already has wins, and an action next
+    /// doesn't have is skipped. Returns whether it wrote.
     @discardableResult
     public func importClassicShortcuts(from sources: [UserDefaults], marker: UserDefaults) async throws -> Bool {
         guard !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
-        let registry = applier.registry
+        let ledger = ClassicImportLedger(self, marker: marker, channels: sources)
+        let done = try await ledger.record()?.keys[.shortcuts] ?? []
         var edits: [(path: [String], value: JSONValue)] = []
-        for (classicID, binding) in ClassicShortcutImport.recorded(in: sources).sorted(by: { $0.key < $1.key }) {
-            let id = registry.canonicalID(for: ActionID(rawValue: classicID)).rawValue
-            guard registry.descriptor(for: ActionID(rawValue: id)) != nil,
-                  let parsed = ShortcutBindingFormat.parse(binding),
-                  ClassicShortcutImport.usable(parsed, for: ActionID(rawValue: id), in: registry) else { continue }
+        let recorded = ledger.shortcuts(in: sources)
+        for (id, classicID, binding, keys) in recorded where done.isDisjoint(with: keys) {
+            guard let parsed = ShortcutBindingFormat.parse(binding),
+                  ClassicShortcutImport.usable(parsed, for: ActionID(rawValue: id), in: applier.registry) else { continue }
             var bound = false
             for key in Set([id, classicID]) {
                 if try await file.value(at: ["shortcuts", "bindings", key]) != nil { bound = true }
@@ -105,9 +101,9 @@ extension SettingsController {
             }
             if !bound { edits.append((["shortcuts", "bindings", id], binding)) }
         }
-        let applied = edits.isEmpty ? [] : try await file.setUnset(edits)
-        if !applied.isEmpty { await reloadAfterWrite() }
+        let wrote = try await ledger.write(edits, as: .shortcuts)
+        try await ledger.add([.shortcuts: Set(recorded.flatMap(\.keys))])
         marker.set(true, forKey: ClassicShortcutImport.importedKey)
-        return !applied.isEmpty
+        return wrote
     }
 }

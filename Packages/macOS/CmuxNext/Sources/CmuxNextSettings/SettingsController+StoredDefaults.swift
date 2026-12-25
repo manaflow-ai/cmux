@@ -40,7 +40,7 @@ extension SettingsSchema {
 extension SettingsController {
     /// The launch's settings migrations, in order, each once its own way; a failed one leaves the
     /// file as it was and the next still runs.
-    public func runLaunchMigrations(marker: UserDefaults) async {
+    public func runLaunchMigrations(marker: UserDefaults, channels: [UserDefaults] = []) async {
         // `app.quitBehavior: "end"` (first release) is now "end-keep-layout"; "ask" (the removed quit alert) goes.
         _ = try? await migrateLegacyQuitBehavior()
         _ = try? await migrateLegacyWorkspaceRowKeys() // `sidebar.showWorkspaceDirectory` / `showCounts` move to `sidebar.workspaceRow.*`
@@ -53,10 +53,13 @@ extension SettingsController {
         _ = try? await forgetStoredDefaults(marker: marker)
         _ = try? await restoreWronglyForgottenDefaults()
         _ = try? await dropStrayNulls(marker: marker)
+        // An import from before the record existed gets one now, while classic is closest to what it read.
+        _ = try? await ClassicImportLedger(self, marker: marker, channels: channels).record()
     }
 
     /// Import values that Classic kept outside its config file, after the person accepts the import.
     public func importClassicDefaults(marker: UserDefaults) async throws {
+        try await ClassicImportLedger(self, marker: marker, channels: UserDefaults.classicImportChannels(own: marker)).record()
         try await importClassicShortcuts(marker: marker)
         try await importClassicPreferences(marker: marker)
     }
@@ -234,20 +237,26 @@ extension SettingsController {
     /// Imports Classic's config after the person confirms. The marker makes this a durable
     /// one-time action while a nonempty NEXT file keeps its values and receives only missing
     /// Classic keys. The copied document then goes through the normal Classic key migration.
+    /// A key any channel already imported into this file (``ClassicImportRecord``) stays as it is now.
     public func importClassicConfig(
         marker: UserDefaults,
+        channels: [UserDefaults] = [],
         classicURL: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         preserveNextSidebarRowDefaults: Bool = false
     ) async throws {
         guard !marker.bool(forKey: Self.classicConfigImportedKey) else { return }
         let classic = classicURL ?? CmuxConfigFile.classicURL(environment: environment)
+        let ledger = ClassicImportLedger(self, marker: marker, channels: channels, classicURL: classic)
+        try await ledger.record()
+        let keys = try await file.classicSettingKeys(from: classic)
         let allEdits = try await file.missingClassicSettings(from: classic)
         let edits = preserveNextSidebarRowDefaults ? allEdits.flatMap(withoutRowDetailsTurnedOn) : allEdits
         if !edits.isEmpty {
-            _ = try await file.setUnset(edits)
-            await reloadAfterWrite()
+            try await ledger.write(edits, as: .config)
         }
+        // Before the key migration, which can fail: the values are in the file already.
+        try await ledger.add([.config: keys])
         _ = try await migrateClassicSettings()
         marker.set(true, forKey: Self.classicConfigImportedKey)
     }
