@@ -1875,6 +1875,8 @@ export class Control {
       if (!link.takesOnce) this.unheard.delete(mid);
       p.sends++;
       p.on = link;
+      // One from before a restart has none (`kept`): its env is not written down.
+      if (p.msg.op === "session.prompt" || p.msg.op === "session.config") p.msg.resume ??= this.resumeOf(this.threads.get(p.threadId)!);
       if (link.takesOnce) this.unheard.set(mid, p);
       link.send(p.msg);
       if (p.sends > 1) this.sentAgain({ op: p.msg.op, sends: p.sends });

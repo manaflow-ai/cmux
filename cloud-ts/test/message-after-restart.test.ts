@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { FromMachine, ToMachine } from "@cloud-ts/protocol";
 import type { Control } from "../server/control/src/control.ts";
 import type { MachineDriver } from "../server/control/src/drivers/types.ts";
+import type { Feature } from "../server/control/src/features/types.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -27,7 +28,7 @@ function agent() {
     const link = c.onMachineOpen(machineId, (m: ToMachine) => {
       if (deaf) return;
       if (m.op === "ping") return queueMicrotask(() => say({ op: "pong", at: m.at }));
-      if (m.op === "session.start") return queueMicrotask(() => say({ op: "session.ready", sessionId: m.sessionId, warmHit: false, ms: 1 }));
+      if (m.op === "session.start") return queueMicrotask(() => say({ op: "session.ready", sessionId: m.sessionId, warmHit: false, ms: 1, acpSessionId: "acp-1" }));
       if (!("mid" in m) || !m.mid) return;
       const { mid } = m;
       a.got.push(m);
@@ -62,8 +63,11 @@ function provider() {
   return p;
 }
 
+/** Gives every session a variable, as an environment does. */
+const withEnv: Feature = { name: "with-env", sessionEnv: () => ({ DATABASE_URL: "variable-value" }) };
+
 const life = (dataDir: string, p: ReturnType<typeof provider>) =>
-  start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, linkWaitMs: 1_000, wakeLimitMs: 2_000, development: false, features: [], driver: p.driver, env: { ...process.env, CLOUD_TS_LINK_PING_MS: "0", CLOUD_TS_API_TOKEN: undefined } });
+  start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, linkWaitMs: 1_000, wakeLimitMs: 2_000, development: false, features: [withEnv], driver: p.driver, env: { ...process.env, CLOUD_TS_LINK_PING_MS: "0", CLOUD_TS_API_TOKEN: undefined } });
 
 /** A chat whose session runs on its machine. */
 async function chat() {
@@ -170,5 +174,35 @@ test("a message stopped before the restart does not start after it; the Stop arr
     c.cancel(id);
   });
   expect(r.got.map((m) => m.op)).toEqual(["session.cancel"]);
+  expect([r.left, r.again]).toEqual([0, 0]);
+}, 120_000);
+
+const rows = (c: Control) => c.ctx.sql.all<{ json: string }>("SELECT json FROM unheard ORDER BY n").map((r) => r.json);
+
+test("a session's variables and what was typed into a form are not written down; the message still comes with its variables", async () => {
+  let written: string[] = [];
+  const r = await acrossRestart(async (c, id) => {
+    await c.prompt(id, "words of the message");
+    await c.configure(id, { effort: "high" });
+    c.answer(id, "ask-1", "accept", { password: "typed-value" });
+    c.answer(id, "ask-2", "decline");
+    written = rows(c);
+  });
+  // The message, the setting and the answer without a form.
+  expect(written.length).toBe(3);
+  expect(written.join("\n")).not.toMatch(/variable-value|typed-value|words of the message/);
+  expect(r.got.map((m) => m.op)).toEqual(["session.prompt", "session.config", "session.answer"]);
+  for (const m of r.got.slice(0, 2)) expect(m).toMatchObject({ resume: { acpSessionId: "acp-1", env: { DATABASE_URL: "variable-value" } } });
+  expect(r.got[2]).toMatchObject({ requestId: "ask-2", action: "decline" });
+}, 120_000);
+
+test("a Stop and a setting left lying from long ago do not go out; what is new does", async () => {
+  const r = await acrossRestart(async (c, id) => {
+    c.cancel(id);
+    await c.configure(id, { effort: "high" });
+    c.ctx.sql.run("UPDATE unheard SET json = json_set(json, '$.at', ?)", Date.now() - 11 * 60_000);
+    await c.configure(id, { effort: "low" });
+  });
+  expect(r.got).toMatchObject([{ op: "session.config", effort: "low" }]);
   expect([r.left, r.again]).toEqual([0, 0]);
 }, 120_000);
