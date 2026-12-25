@@ -363,7 +363,7 @@ async fn run_registration_once(
     let mut retiring: Option<RelaySocket> = None;
     let mut retire_until = Instant::now();
     let mut wake = relay_wake::ResumeWake::start();
-    let mut check_at = liveness.next_check_at(Instant::now());
+    let mut check_at = liveness.next_check_at();
     let check_sleep = tokio::time::sleep_until(check_at);
     tokio::pin!(check_sleep);
     let mut check_armed = true;
@@ -373,7 +373,7 @@ async fn run_registration_once(
     // The pausing Ping's nonce and who waits for its Pong.
     let mut pausing_ack: Option<(u64, PausingAck)> = None;
     loop {
-        let next_check = liveness.next_check_at(Instant::now());
+        let next_check = liveness.next_check_at();
         if !check_armed || next_check != check_at {
             check_at = next_check;
             check_sleep.as_mut().reset(check_at);
@@ -382,7 +382,7 @@ async fn run_registration_once(
         let message = tokio::select! {
             Some(ack) = pausing.recv() => {
                 nonce = nonce.wrapping_add(1);
-                liveness.hold(Instant::now(), PAUSE_HOLD);
+                liveness.hold(Instant::now(), wall_now(), PAUSE_HOLD);
                 standbys.pause();
                 pausing_ack = Some((nonce, ack));
                 match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: true }).await {
