@@ -211,7 +211,10 @@ class App:
             raise RuntimeError(f"the helper did not open: {reply}")
         if not wait(lambda: self.layer(tab).get("phase") == "running", 30):
             raise RuntimeError(f"the helper is not running: {self.layer(tab)}")
-        if self.condition.startswith("direct") and not wait(lambda: self.layer(tab).get("ax_own_elements"), 10):
+        self.own_elements = self.layer(tab).get("ax_own_elements")  # recorded: #88131's own-window helper is checked against it, not held to it
+        if "--eval-own-window" in self.args:
+            pass
+        elif self.condition.startswith("direct") and not wait(lambda: self.layer(tab).get("ax_own_elements"), 10):
             raise RuntimeError("the pane shows the copy, not the helper's own elements")
         if self.condition.startswith("copy") and self.layer(tab).get("ax_own_elements"):
             raise RuntimeError("the pane shows the helper's own elements, not the copy")
