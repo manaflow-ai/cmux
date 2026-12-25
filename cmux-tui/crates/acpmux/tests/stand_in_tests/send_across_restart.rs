@@ -520,11 +520,18 @@ fn cli_daemon_restart_preserves_bound_listener_with_saved_token() {
     let _daemon = start_custom_daemon(&dir, &[]);
     let _shutdown = Shutdown(&dir);
     let before: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout).unwrap();
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
+            .unwrap();
+    let (web, token) = before["webUrl"].as_str().unwrap().split_once("#token=").expect("a token");
     let restarted = cli(&dir, &["--json", "daemon", "restart"]);
     assert!(restarted.status.success(), "restart: {}", text(&restarted));
+    // The status in its answer names the listener and keeps the token to itself.
+    assert!(!text(&restarted).contains(token), "daemon restart printed the token");
+    let answer: serde_json::Value = serde_json::from_slice(&restarted.stdout).unwrap();
+    assert_eq!(answer["status"]["webUrl"], web);
     let after: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout).unwrap();
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
+            .unwrap();
     assert_ne!(after["pid"], before["pid"]);
     assert_eq!(after["listen"], before["listen"]);
     assert_eq!(after["webUrl"], before["webUrl"]);

@@ -22,14 +22,8 @@ pub(super) fn web_line(url: Option<&str>, show_token: bool) -> String {
 /// The `--json` of `daemon status` and `daemon start`: the daemon's answer, `webUrl` without its
 /// bearer token unless `show_token`. The URL stays a URL; agents and scripts read this JSON for
 /// the build, pid and pressure, and what they print lands in chats and logs.
-pub(super) fn status_json(mut v: Value, show_token: bool) -> Value {
-    if !show_token
-        && let Some(url) = v.get("webUrl").and_then(Value::as_str)
-        && let Some((bare, _)) = url.split_once("#token=").or_else(|| url.split_once("?token="))
-    {
-        v["webUrl"] = Value::String(bare.to_owned());
-    }
-    v
+pub(super) fn status_json(v: Value, show_token: bool) -> Value {
+    if show_token { v } else { crate::cli::shutdown::without_web_token(v) }
 }
 
 /// The `--json` of `daemon config`: config.json, or the defaults in force when none is written,
