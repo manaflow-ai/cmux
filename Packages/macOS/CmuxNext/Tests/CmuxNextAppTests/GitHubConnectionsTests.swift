@@ -27,7 +27,7 @@ import Testing
 
     @Test func aRefusedCompletionIsSaidWhereConnectIsAndClearedByTheNextConnect() async {
         let model = GitHubConnections(scope: { self.scope }, call: { _, op, _, _ in
-            op == "integration.connect" ? ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"] : self.listing
+            op == "integration.connect" ? ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"] : self.listing
         }, open: { _ in })
         await model.perform("githubRefresh")
         model.linkRefusal = "The link expired; connect again."
@@ -59,7 +59,7 @@ import Testing
                 #expect(params == ["provider": "github"])
                 #expect(mutation != nil)
                 connected = true
-                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             if connected { return ["connections": [["id": "sample", "provider": "github", "status": "pending"]], "providers": [["provider": "github", "configured": true]]] }
             return self.listing
@@ -82,7 +82,7 @@ import Testing
         let model = GitHubConnections(scope: { self.scope }, call: { _, op, params, _ in
             if op == "integration.connect" {
                 asked.append(params)
-                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             return self.listing
         }, open: { _ in })
@@ -101,7 +101,7 @@ import Testing
             if op == "integration.connect" {
                 asked.append((params, key))
                 if params["return_to"] != nil { throw GitHubConnections.GitHubFailure.refused }
-                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             return self.listing
         }, open: { opened.append($0) })
@@ -228,7 +228,7 @@ import Testing
             if op == "integration.connect" {
                 keys.append(key)
                 if keys.count == 1 { throw URLError(.networkConnectionLost) }
-                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             return self.listing
         }, open: { _ in })
@@ -249,7 +249,7 @@ import Testing
                 keys.append(key)
                 created = true
                 if keys.count == 1 { throw URLError(.networkConnectionLost) }
-                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             // The lost connect did create the server's pending row.
             let rows: [JSONValue] = created ? [["id": "sample", "provider": "github", "created_by": "user", "status": "pending"]] : []
@@ -270,7 +270,7 @@ import Testing
             if op == "integration.connect" {
                 keys.append(try #require(key))
                 if keys.count == 1 { throw GitHubConnections.GitHubFailure.refused }
-                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             return self.listing
         }, open: { _ in })
@@ -351,7 +351,7 @@ import Testing
         let model = GitHubConnections(scope: { self.scope }, call: { _, op, _, _ in
             if op == "integration.connect" {
                 connects += 1
-                return ["connection": ["id": "fresh"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "fresh"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             return ["connections": [["id": "stale", "provider": "github", "created_by": "user", "status": "pending"]], "providers": [["provider": "github", "configured": true]]]
         }, open: { _ in opened += 1 })
@@ -399,7 +399,7 @@ import Testing
         let model = GitHubConnections(scope: { self.scope }, call: { _, op, _, key in
             if op == "integration.connect" {
                 keys.append(key)
-                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                return ["connection": ["id": "sample"], "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             if keys.isEmpty { return self.listing }
             return ["connections": [["id": "sample", "provider": "github", "status": "pending"]], "providers": [["provider": "github", "configured": true]]]
@@ -425,7 +425,7 @@ import Testing
         #expect(action.waitsForResult)
     }
 
-    @Test(arguments: ["http://github.com/apps/cmux/installations/new", "https://example.test/apps/cmux/installations/new", "https://github.com@evil.test/apps/cmux/installations/new", "https://github.com/login", "https://github.com:443/apps/cmux/installations/new"])
+    @Test(arguments: ["http://github.com/apps/cmux-gh/installations/new", "https://example.test/apps/cmux-gh/installations/new", "https://github.com@evil.test/apps/cmux-gh/installations/new", "https://github.com/login", "https://github.com:443/apps/cmux-gh/installations/new"])
     func onlyGitHubAppInstallationURLsOpen(_ url: String) {
         #expect(GitHubConnections.installationURL(url) == nil)
     }
@@ -434,7 +434,7 @@ import Testing
     /// installation page, its page for one owner, and GitHub's OAuth authorize page for an
     /// installation that already covers the owner. Each opens; nothing else on or off github.com does.
     @Test(arguments: [
-        "https://github.com/apps/cmux/installations/new?state=s",
+        "https://github.com/apps/cmux-gh/installations/new?state=s",
         "https://github.com/apps/cmux-test/installations/new/permissions?target_id=4242&state=s",
         "https://github.com/login/oauth/authorize?client_id=Iv1.abc&state=s&redirect_uri=https%3A%2F%2Fcmux.com%2Fintegrations%2Fcallback",
     ])
@@ -444,8 +444,8 @@ import Testing
 
     @Test(arguments: [
         "http://github.com/login/oauth/authorize", "https://github.com.evil.test/login/oauth/authorize",
-        "https://user@github.com/login/oauth/authorize", "https://github.com:8443/apps/cmux/installations/new/permissions",
-        "https://github.com/apps/cmux/installations/new/permissions/more", "https://github.com/login/oauth/access_token",
+        "https://user@github.com/login/oauth/authorize", "https://github.com:8443/apps/cmux-gh/installations/new/permissions",
+        "https://github.com/apps/cmux-gh/installations/new/permissions/more", "https://github.com/login/oauth/access_token",
         "https://github.com/login/oauth/authorize/../../evil", "https://github.com/settings/installations/42", "javascript:alert(1)",
     ])
     func otherPagesNeverOpen(_ url: String) {
@@ -489,7 +489,7 @@ import Testing
             if op == "integration.connect" {
                 keys.append(key)
                 return ["connection": ["id": .string("p-\(params["repo"]?.stringValue ?? "")")],
-                        "authorize_url": "https://github.com/apps/cmux/installations/new/permissions?target_id=9001&state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
+                        "authorize_url": "https://github.com/apps/cmux-gh/installations/new/permissions?target_id=9001&state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
             return self.listing
         }, open: { opened.append($0) })

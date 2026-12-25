@@ -16,7 +16,7 @@ import Testing
     @Test func theFlowTabsCloseAfterAHandoffNeverAsksThePage() throws {
         let rig = try Rig()
         defer { rig.close() }
-        let tab = try rig.committedTab(at: "https://github.com/apps/cmux/installations/new")
+        let tab = try rig.committedTab(at: "https://github.com/apps/cmux-gh/installations/new")
         // As the app does (`CloseUndoToasts.livePageDecidesClose`): the tab's close asks whether its page decides.
         var decided: [Bool] = []
         rig.intents.onClose = { decided.append(tab.pageDecidesUserClose()) }
@@ -33,7 +33,7 @@ import Testing
     @Test func aPersonsCloseOfALiveTabStillLetsThePageDecide() throws {
         let rig = try Rig()
         defer { rig.close() }
-        let tab = try rig.committedTab(at: "https://github.com/apps/cmux/installations/new")
+        let tab = try rig.committedTab(at: "https://github.com/apps/cmux-gh/installations/new")
         #expect(tab.pageDecidesUserClose())
         #expect(ShimLog.tryCloses == 1)
     }

@@ -12,7 +12,7 @@ const app = (slugs: Array<unknown>) => {
     const next = slugs.shift()
     if (next instanceof Error) throw next
     if (typeof next === "number") return new Response("{}", { status: next })
-    return Response.json({ id: 1, slug: next, name: "cmux" })
+    return Response.json({ id: 1, slug: next, name: "cmux-gh" })
   }
   return { http, seen }
 }
@@ -20,23 +20,23 @@ afterEach(resetGithubAppSlugCache)
 
 describe("githubAppSlug", () => {
   it("answers GitHub's slug with the App JWT, cached, and a rename after the TTL", async () => {
-    const gh = app(["cmux", "cmux-agents"])
+    const gh = app(["cmux-gh", "cmux-agents"])
     const t = Date.now()
-    expect(await githubAppSlug(base, gh.http, t)).toBe("cmux")
-    expect(await githubAppSlug(base, gh.http, t + 1_000)).toBe("cmux")
+    expect(await githubAppSlug(base, gh.http, t)).toBe("cmux-gh")
+    expect(await githubAppSlug(base, gh.http, t + 1_000)).toBe("cmux-gh")
     expect(gh.seen).toEqual(["GET https://api.github.com/app jwt"])
     expect(await githubAppSlug(base, gh.http, t + GITHUB_APP_SLUG_TTL_MS + 1)).toBe("cmux-agents")
     expect(gh.seen).toHaveLength(2)
   })
 
   it("falls back to the GITHUB_APP_SLUG secret when GitHub fails, and retries after the miss TTL", async () => {
-    const gh = app([500, new Error("offline"), "cmux"])
+    const gh = app([500, new Error("offline"), "cmux-gh"])
     const t = Date.now()
     expect(await githubAppSlug(base, gh.http, t)).toBe(base.GITHUB_APP_SLUG)
     expect(await githubAppSlug(base, gh.http, t + 1_000)).toBe(base.GITHUB_APP_SLUG)
     expect(gh.seen).toHaveLength(1)
     expect(await githubAppSlug(base, gh.http, t + GITHUB_APP_SLUG_MISS_TTL_MS + 1)).toBe(base.GITHUB_APP_SLUG)
-    expect(await githubAppSlug(base, gh.http, t + 2 * GITHUB_APP_SLUG_MISS_TTL_MS + 2)).toBe("cmux")
+    expect(await githubAppSlug(base, gh.http, t + 2 * GITHUB_APP_SLUG_MISS_TTL_MS + 2)).toBe("cmux-gh")
   })
 
   it("refuses a slug that is not one, and answers null with no secret and no GitHub", async () => {
@@ -51,6 +51,6 @@ describe("githubAppSlug", () => {
   it("keeps the development App (cmux-cloud-dev) on its own key and slug", async () => {
     const dev = { ...base, GITHUB_APP_CLIENT_ID: "Iv1.dev", GITHUB_APP_SLUG: "cmux-cloud-dev" }
     expect(await githubAppSlug(dev, app(["cmux-cloud-dev"]).http)).toBe("cmux-cloud-dev")
-    expect(await githubAppSlug(base, app(["cmux"]).http)).toBe("cmux")
+    expect(await githubAppSlug(base, app(["cmux-gh"]).http)).toBe("cmux-gh")
   })
 })

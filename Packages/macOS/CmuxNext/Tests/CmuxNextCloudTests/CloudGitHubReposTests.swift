@@ -90,7 +90,7 @@ struct CloudGitHubReposTests {
         let settings = status("cmux", #"{"status":"active","configure_url":"https://github.com/settings/installations/42"}"#)
         #expect(CloudGitHubApp.reconfigureURL(status: 200, body: settings) == URL(string: "https://github.com/settings/installations/42"))
         let noPage = status("cmux", #"{"status":"active","configure_url":null}"#)
-        #expect(CloudGitHubApp.reconfigureURL(status: 200, body: noPage) == URL(string: "https://github.com/apps/cmux/installations/new"))
+        #expect(CloudGitHubApp.reconfigureURL(status: 200, body: noPage) == URL(string: "https://github.com/apps/cmux-gh/installations/new"))
         for (slug, connection) in [("cmux", #"{"status":"pending","configure_url":null}"#), ("cmux", "null"),
                                    ("a/installations/new?x=", #"{"status":"active"}"#), ("../x", #"{"status":"active"}"#)] {
             #expect(CloudGitHubApp.reconfigureURL(status: 200, body: status(slug, connection)) == nil, "\(slug) \(connection)")
@@ -136,7 +136,7 @@ struct CloudGitHubReposTests {
         #expect(CloudGitHubPicker.connectFromStatus(status: 200, body: linking) == nil, "nil: the picker asks integration.connect")
     }
 
-    static let page = "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b" // exp 2100-01-01
+    static let page = "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b" // exp 2100-01-01
 
     @Test func aConnectThatGaveNoPageIsRefusedOrNoAnswer() {
         #expect(CloudGitHubConnects.answer(.http(status: 403, code: "policy.denied", message: nil)) == .refused)
@@ -180,7 +180,7 @@ struct CloudGitHubReposTests {
         let authorize = "https://github.com/login/oauth/authorize?client_id=Iv1&state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"
         let installed = Self.body(#"{"connection":"conn_2","authorize_url":"\#(authorize)"}"#)
         #expect(CloudGitHubConnects.reply(installed) == .page(URL(string: authorize)!))
-        let forOwner = "https://github.com/apps/cmux/installations/new/permissions?target_id=7&state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"
+        let forOwner = "https://github.com/apps/cmux-gh/installations/new/permissions?target_id=7&state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"
         let install = Self.body(#"{"connection":"conn_3","authorize_url":"\#(forOwner)"}"#)
         #expect(CloudGitHubConnects.reply(install) == .page(URL(string: forOwner)!))
         let settings = Self.body(#"{"connection":"conn_4","authorize_url":"https://github.com/settings/installations/183460287"}"#)

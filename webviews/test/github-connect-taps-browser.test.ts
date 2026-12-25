@@ -110,7 +110,7 @@ await requireBrowserLane("github-connect-taps-browser.test.ts", async () => {
         await chat.locator('[data-github-connect="waiting"]').waitFor();
         const { asked, opened } = await walk(chat);
         expect(asked).toEqual(["acme/web"]);
-        expect(opened).toEqual(["https://github.com/apps/cmux/installations/new/permissions"]);
+        expect(opened).toEqual(["https://github.com/apps/cmux-gh/installations/new/permissions"]);
         // GitHub's own install page for the repository's owner (preselected by target_id): Install.
         const github = await browser.newPage({ viewport: { width, height } });
         screens.add("github-install");

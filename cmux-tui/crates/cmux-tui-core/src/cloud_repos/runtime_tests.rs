@@ -86,13 +86,13 @@ fn done() -> Value {
 fn cloud_repo_runtime_connector_auth_error_keeps_connect_and_automatic_retry() {
     for supplied_url in [true, false] {
         let fixture = Fixture::new();
-        let url = "https://github.com/apps/cmux/installations/new";
+        let url = "https://github.com/apps/cmux-gh/installations/new";
         store::sync(&fixture.mux, &json!({"repos":[],"install_url":url})).unwrap();
         let mut error = json!({"code":"repo.needs_github"});
         if supplied_url {
             error.set(
                 "install_url",
-                json!("https://github.com/apps/cmux/installations/new?state=connector"),
+                json!("https://github.com/apps/cmux-gh/installations/new?state=connector"),
             );
         }
         let unlinked = json!({"ok":false,"error":error});
@@ -301,7 +301,7 @@ fn cloud_repo_runtime_maps_every_seed_status_failure_and_clears_retryable_job() 
     ] {
         let fixture = Fixture::new();
         let agent = (code == "seed.needs_github").then(|| fixture.server("agent.sock", vec![json!({
-            "ok":true,"repos":[],"connect":{"install_url":"https://github.com/apps/cmux/installations/new"}
+            "ok":true,"repos":[],"connect":{"install_url":"https://github.com/apps/cmux-gh/installations/new"}
         })]));
         let server = fixture.server(
             "seed.sock",
@@ -309,7 +309,7 @@ fn cloud_repo_runtime_maps_every_seed_status_failure_and_clears_retryable_job() 
                 seed_reply(json!({"job":"failed-job"})),
                 seed_reply(json!({
                     "state":"failed", "error_code":code, "error":"raw internal detail",
-                    "install_url":"https://github.com/apps/cmux/installations/new"
+                    "install_url":"https://github.com/apps/cmux-gh/installations/new"
                 })),
             ],
         );
@@ -325,7 +325,7 @@ fn cloud_repo_runtime_maps_every_seed_status_failure_and_clears_retryable_job() 
         assert!(store::job(&fixture.mux, &fixture.session, "tool").unwrap().is_none());
         assert!(runtime.attached(&fixture.session).unwrap().is_empty());
         if code == "seed.needs_github" {
-            assert_eq!(failure["install_url"], "https://github.com/apps/cmux/installations/new");
+            assert_eq!(failure["install_url"], "https://github.com/apps/cmux-gh/installations/new");
             assert_eq!(failure["retry"]["args"], args);
         }
         assert_eq!(server.join().unwrap().len(), 2);
@@ -339,20 +339,20 @@ fn cloud_repo_runtime_maps_every_seed_status_failure_and_clears_retryable_job() 
 fn cloud_repo_runtime_keeps_install_link_from_seed_start_refusal_details() {
     let fixture = Fixture::new();
     let agent = fixture.server("agent.sock", vec![json!({
-        "ok":true,"repos":[],"connect":{"install_url":"https://github.com/apps/cmux/installations/new"}
+        "ok":true,"repos":[],"connect":{"install_url":"https://github.com/apps/cmux-gh/installations/new"}
     })]);
     let server = fixture.server(
         "seed.sock",
         vec![json!({
             "ok":false, "error_code":"seed.needs_github", "error":"connect first",
-            "error_details":{"install_url":"https://github.com/apps/cmux/installations/new"}
+            "error_details":{"install_url":"https://github.com/apps/cmux-gh/installations/new"}
         })],
     );
     let failure = add(&fixture.runtime(), &json!({"session":fixture.session,"repo":"owner/tool"}))
         .unwrap_err()
         .0;
     assert_eq!(failure["code"], "repo.needs_github");
-    assert_eq!(failure["install_url"], "https://github.com/apps/cmux/installations/new");
+    assert_eq!(failure["install_url"], "https://github.com/apps/cmux-gh/installations/new");
     assert_eq!(server.join().unwrap()[0]["cmd"], "git.seed.start");
     assert_eq!(agent.join().unwrap().len(), 1);
 }
@@ -360,7 +360,7 @@ fn cloud_repo_runtime_keeps_install_link_from_seed_start_refusal_details() {
 #[test]
 fn cloud_repo_runtime_seed_start_auth_refusal_uses_synced_link() {
     let fixture = Fixture::new();
-    let install_url = "https://github.com/apps/cmux/installations/new";
+    let install_url = "https://github.com/apps/cmux-gh/installations/new";
     store::sync(&fixture.mux, &json!({"repos":[],"install_url":install_url})).unwrap();
     let agent = fixture.server("agent.sock", vec![json!({"ok":true,"repos":[],"connect":{}})]);
     let seed =
@@ -377,7 +377,7 @@ fn cloud_repo_runtime_seed_start_auth_refusal_uses_synced_link() {
 #[test]
 fn cloud_repo_runtime_connected_installation_missing_repository_requests_org_access() {
     let fixture = Fixture::new();
-    let install_url = "https://github.com/apps/cmux/installations/new";
+    let install_url = "https://github.com/apps/cmux-gh/installations/new";
     store::sync(&fixture.mux, &json!({"repos":[],"install_url":install_url})).unwrap();
     let agent = fixture.server("agent.sock", vec![json!({"ok":true,"repos":[]})]);
     let seed =
@@ -498,7 +498,7 @@ fn cloud_repo_runtime_resumes_saved_seed_job_without_starting_a_duplicate() {
 #[test]
 fn cloud_repo_runtime_missing_github_recovers_and_retries_identical_add() {
     let fixture = Fixture::new();
-    let install_url = "https://github.com/apps/cmux/installations/new";
+    let install_url = "https://github.com/apps/cmux-gh/installations/new";
     store::sync(&fixture.mux, &json!({"repos":[], "complete":true, "install_url":install_url}))
         .unwrap();
     let connected = json!({"ok":true,"repos":[{"fullName":"owner/tool","private":true}]});
@@ -554,7 +554,7 @@ fn cloud_repo_runtime_connector_pages_and_rejects_repeated_cursor() {
 #[test]
 fn cloud_repo_runtime_add_keeps_prior_page_when_install_expires() {
     let fixture = Fixture::new();
-    let install_url = "https://github.com/apps/cmux/installations/new";
+    let install_url = "https://github.com/apps/cmux-gh/installations/new";
     store::sync(&fixture.mux, &json!({"repos":[],"install_url":install_url})).unwrap();
     let agent = fixture.server(
         "agent.sock",
@@ -579,8 +579,8 @@ fn cloud_repo_runtime_add_keeps_prior_page_when_install_expires() {
 
 #[test]
 fn cloud_repo_runtime_connector_links_prefer_mac_and_reject_unsafe_fallbacks() {
-    let trusted = "https://github.com/apps/cmux/installations/new?state=mac";
-    let response_url = "https://github.com/apps/cmux/installations/new?state=connector";
+    let trusted = "https://github.com/apps/cmux-gh/installations/new?state=mac";
+    let response_url = "https://github.com/apps/cmux-gh/installations/new?state=connector";
     for source in ["connect", "repo.needs_github", "repo.no_access"] {
         for cached in [false, true] {
             for url in [response_url, "https://github.com@evil.example/install"] {
@@ -682,9 +682,9 @@ fn cloud_repo_runtime_unsafe_connector_link_preserves_rows_and_disconnected_stat
 
 #[test]
 fn cloud_repo_runtime_seed_links_are_checked_without_losing_connect_recovery() {
-    let mac_url = "https://github.com/apps/cmux/installations/new?state=mac";
-    let seed_url = "https://github.com/apps/cmux/installations/new?state=seed";
-    let connector_url = "https://github.com/apps/cmux/installations/new?state=connector";
+    let mac_url = "https://github.com/apps/cmux-gh/installations/new?state=mac";
+    let seed_url = "https://github.com/apps/cmux-gh/installations/new?state=seed";
+    let connector_url = "https://github.com/apps/cmux-gh/installations/new?state=connector";
     for details in [false, true] {
         for cached in [false, true] {
             for code in
@@ -758,7 +758,7 @@ fn cloud_repo_runtime_stale_unsafe_cache_falls_back_to_validated_connector_link(
             .unwrap();
     fixture.mux.put_frontend_projection(&mutation, "cloud-repos", "session", "catalog", 1, Some(0),
         &json!({"local":[],"recent":[],"chats":{},"jobs":{},"install_url":"https://evil.example/install"})).unwrap();
-    let valid = "https://github.com/apps/cmux/installations/new?state=connector";
+    let valid = "https://github.com/apps/cmux-gh/installations/new?state=connector";
     let agent = fixture
         .server("agent.sock", vec![json!({"ok":true,"repos":[],"connect":{"install_url":valid}})]);
     assert_eq!(list(&fixture.runtime(), None).unwrap()["connect"]["install_url"], valid);
@@ -768,8 +768,8 @@ fn cloud_repo_runtime_stale_unsafe_cache_falls_back_to_validated_connector_link(
 
 #[test]
 fn cloud_repo_runtime_linked_seed_failure_uses_only_safe_org_install_link() {
-    let mac_url = "https://github.com/apps/cmux/installations/new?state=mac";
-    let seed_url = "https://github.com/apps/cmux/installations/new?state=seed";
+    let mac_url = "https://github.com/apps/cmux-gh/installations/new?state=mac";
+    let seed_url = "https://github.com/apps/cmux-gh/installations/new?state=seed";
     for cached in [false, true] {
         for url in [seed_url, "https://github.com.evil.example/install"] {
             let fixture = Fixture::new();
