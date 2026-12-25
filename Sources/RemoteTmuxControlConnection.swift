@@ -157,6 +157,11 @@ final class RemoteTmuxControlConnection {
     var windowTitleRowPlacements: [Int: RemoteTmuxPaneTitleRowPlacement] = [:]
     /// Layouts awaiting authoritative pane rectangles before publication.
     var pendingLayouts: [Int: RemoteTmuxPendingLayout] = [:]
+    /// Which announced layouts need a rects fetch and how the fetches go out: the
+    /// repeat check, the windows owed a query, and the rects queries in flight.
+    var rectsQueries = RemoteTmuxRectsQueryPlanner()
+    /// True while ``ingest(_:)`` is handling one read of the stream.
+    var isIngestingStream = false
     /// Window ids in the initial atomic topology publication batch.
     var initialBatchAwaiting: Set<Int>?
     /// Verified initial windows staged until the atomic batch is complete.
@@ -687,6 +692,7 @@ final class RemoteTmuxControlConnection {
         windowReorderBatchFailed = false
         windowReorderRecoveryGeneration = nil
         pendingLayouts.removeAll()
+        rectsQueries.reset()
         paneTitleMetadataSnapshotRevisions.removeAll()
         initialBatchAwaiting = nil
         initialBatchStaged.removeAll()
@@ -1285,9 +1291,14 @@ final class RemoteTmuxControlConnection {
     /// exercise it.
     func ingest(_ data: Data) {
         lastTransportOutputAt = .now
+        isIngestingStream = true
         for message in parser.feed(data) {
             handle(message)
         }
+        isIngestingStream = false
+        // Rects for every window this read staged go out together, as one session query
+        // when there are enough of them.
+        flushOwedPaneRects()
         // A prompt has no newline, so no line message ever carries it; check the unterminated
         // tail after every chunk while the transport is still talking.
         if connectionState == .connecting || connectionState == .reconnecting {
@@ -1702,6 +1713,7 @@ final class RemoteTmuxControlConnection {
             cmuxDebugLog("remote.window.close @\(id) order=\(windowOrder)")
             #endif
             pendingLayouts[id] = nil
+            rectsQueries.forgetWindow(id)
             initialBatchStaged[id] = nil
             finishInitialBatchMember(id)
             prunePaneState(keeping: paneIDsForStatePruning())
