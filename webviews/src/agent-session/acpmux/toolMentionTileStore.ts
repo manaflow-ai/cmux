@@ -1,5 +1,5 @@
-// Store + lazyChunk loader for the built-in tool mention PNG tiles (computerUseTile.png 58 kB,
-// browserUseTile.png 31 kB). Kept out of pane.js's eager startup bundle because most pane opens
+// Store + lazyChunk loader for the built-in tool mention WebP tiles (computerUseTile.webp,
+// browserUseTile.webp). Kept out of pane.js's eager startup bundle because most pane opens
 // never show a @computer-use/@browser-use badge, menu row, or Computer Use tool call.
 import { useSyncExternalStore } from "react";
 import { lazyChunk } from "../../lazyChunk";
