@@ -3,10 +3,8 @@ public import CmuxNextDesignTokens
 /// Where the "cmux Updated!" card shows the update's changes (Debug Settings
 /// `sidebar.updatedCard.preview`).
 ///
-/// Lawrence 2026-11-07, on the list that grew up out of the bottom card over the sidebar: "i dont
-/// like how it expands upwards, also it looks very bad". The shipped look keeps the card still and
-/// opens the changes beside the sidebar, in the app's one hover card window, as the staged update
-/// card's popover does. The other looks are kept to compare.
+/// The shipped look keeps the card still and opens its changes beside the sidebar. The in-card,
+/// scrollable list remains available through Debug Settings (`sidebar.updatedCard.preview`).
 public nonisolated enum UpdatedCardPreviewMode: String, Sendable, CaseIterable, Hashable, TunableChoice {
     /// Resting on the card opens its changes beside the sidebar, in the hover card window: the
     /// header (the full version, What's New), then each change's title and detail.
@@ -37,12 +35,12 @@ public nonisolated enum UpdatedCardPreviewMode: String, Sendable, CaseIterable, 
         case .besideTitles: "Beside the sidebar, titles only"
         case .version: "Full version on the card, popover beside"
         case .quiet: "No list: See What's New"
-        case .above: "List grows up over the sidebar (before)"
+        case .above: "List grows up over the sidebar (Debug)"
         }
     }
 
     public static let tunable = Tunable<UpdatedCardPreviewMode>.choice(
         "sidebar.updatedCard.preview", .sidebar, "Updated card changes",
-        help: "Where the \"cmux Updated!\" card shows the update's changes: in a popover beside the sidebar, with or without details, with the full version on the card, not at all, or in a list that grows up over the sidebar (the look before). Applies to the next card that shows.",
+        help: "Where the \"cmux Updated!\" card shows the update's changes: in a popover beside the sidebar, with or without details, with the full version on the card, not at all, or in a list that grows up over the sidebar. Applies to the next card that shows.",
         default: .shipped, code: "UpdatedCardPreviewMode.tunable")
 }

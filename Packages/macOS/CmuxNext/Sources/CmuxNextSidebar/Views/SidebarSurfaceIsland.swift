@@ -3,8 +3,8 @@ import CmuxNextDesign
 
 /// The update surfaces the What's New design draws in React (cx-urd.61.2): the staged
 /// update's highlights in the card's hover popover, the "cmux Updated!" card after an update,
-/// and that card's changes in the same kind of popover beside the sidebar
-/// (``UpdatedCardPreviewMode/beside``).
+/// and that card's changes in a scrollable in-card preview or a popover beside the sidebar
+/// (``UpdatedCardPreviewMode``).
 public enum SidebarUpdateSurfaceKind: String, Sendable {
     case ready, updated
     case updatedNotes = "updated-notes"

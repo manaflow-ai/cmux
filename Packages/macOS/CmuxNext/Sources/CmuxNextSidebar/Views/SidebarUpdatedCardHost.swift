@@ -26,8 +26,7 @@ import CmuxNextWakeups
 /// back that shouldnt be there").
 ///
 /// Resting on the card opens its changes beside the sidebar, in the app's one hover card window
-/// (``SidebarUpdatedNotesPopover``; Lawrence 2026-11-07, on the list that grew up over the
-/// sidebar: "i dont like how it expands upwards"). The look before, kept as a Debug choice
+/// (``SidebarUpdatedNotesPopover``). The in-card look, kept as a Debug choice
 /// (``UpdatedCardPreviewMode/above``), opens a hover preview in the card itself, a scrollable list
 /// of the update's changes in the same glass (Leo 2026-11-07: "a quick access scroll through of
 /// what's new. Right in that bottom left of the sidebar area"). The page decides
