@@ -298,8 +298,7 @@ export function ArtifactPanel({
                   // A host that failed to save is as good as none: copy the document instead.
                   .catch(() => "unavailable" as const)
                   .then((outcome) => {
-                    if (!mounted.current) return;
-                    setSaved(outcome === "saved");
+                    if (mounted.current) setSaved(outcome === "saved");
                     if (outcome === "unavailable")
                       void copyText(artifact.code).then(() => {
                         if (mounted.current) setCopied(true);

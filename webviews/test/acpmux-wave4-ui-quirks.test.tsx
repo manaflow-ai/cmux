@@ -241,3 +241,51 @@ test("ArtifactPanel ignores IME composing Escape, stops Escape propagation, and 
   expect(closed).toBe(1);
   expect(outerEscape).toBe(0);
 });
+
+test("ArtifactPanel still runs clipboard fallback if Save returns unavailable after the panel unmounts", async () => {
+  let written = "";
+  Object.defineProperty(dom.window.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text: string) => {
+        written = text;
+      },
+    },
+  });
+  let finishSave!: (outcome: "saved" | "cancelled" | "unavailable") => void;
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  await act(async () => {
+    root!.render(
+      <ArtifactPanel
+        artifact={{ kind: "markdown", lang: "markdown", code: "# Export me" }}
+        onClose={() => undefined}
+        onSave={() =>
+          new Promise((resolve) => {
+            finishSave = resolve;
+          })
+        }
+      />,
+    );
+  });
+
+  const saveBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Save"]')!;
+  await act(async () => {
+    saveBtn.click();
+  });
+  // Unmount panel while save is still in flight.
+  await act(async () => {
+    root!.unmount();
+    root = null;
+  });
+  // Save resolves as unavailable: clipboard fallback must still run without throwing.
+  await act(async () => {
+    finishSave("unavailable");
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(written).toBe("# Export me");
+});
