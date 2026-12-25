@@ -189,6 +189,27 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "hunter2", "token=abc"):
             self.assertNotIn(leak, text)
 
+    def test_window_counts_requests_by_route_and_status_with_no_id(self):
+        def req(status, route="/v1/cloud/machines/:/exec", ms=12, **more):
+            return event({"msg": "http.request", "method": "POST", "route": route, "status": status, "ms": ms, **more})
+
+        head, rows = logs.window_totals(
+            [req(404), req(404, ms=99), req(500, threw=True), req(200), req(204, route="/v1/me"), req(101),
+             req(403, route="/v1/cloud/machines/" + VM), req(401, route="/v1/a b"), req("x")], ["http.request"])
+        self.assertNotIn("logs_dropped_unlisted", head)
+        got = {json.dumps(r["log"], sort_keys=True): r["n"] for r in rows}
+        base = {"msg": "http.request", "refused": "yes", "method": "POST"}
+        want = [({**base, "http": "404", "route": "/v1/cloud/machines/:/exec"}, 2),
+                ({**base, "http": "500", "route": "/v1/cloud/machines/:/exec", "threw": True}, 1),
+                ({"msg": "http.request", "refused": "no"}, 3),
+                ({**base, "http": "403", "route": "other"}, 1),
+                ({**base, "http": "401", "route": "other"}, 1),
+                ({"msg": "http.request", "refused": "unknown"}, 1)]
+        self.assertEqual(got, {json.dumps(k, sort_keys=True): n for k, n in want})
+        self.assertNotIn(VM, json.dumps(rows))
+        # The one msg is asked of the query itself: every line of the Worker would fill the pages in three minutes.
+        self.assertEqual(logs.window_needle(["http.request"]), "http.request")
+
     def test_window_ranks_durable_object_cpu_by_rpc_method(self):
         # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
         # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.
