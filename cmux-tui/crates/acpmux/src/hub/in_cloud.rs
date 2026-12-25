@@ -236,7 +236,7 @@ impl Hub {
     /// Settles a move under way once its mover is gone, so the chat needs no prompt to be free.
     pub(super) fn watch_mover(self: &Arc<Self>, session: &Arc<Session>) {
         let (hub, session) = (Arc::downgrade(self), Arc::downgrade(session));
-        tokio::spawn(async move {
+        self.scope.spawn_until_cancelled("in-cloud-mover", async move {
             loop {
                 let (Some(hub), Some(session)) = (hub.upgrade(), session.upgrade()) else { return };
                 if !hub.settle_in_cloud(&session).is_some_and(|mark| mark.moving()) {

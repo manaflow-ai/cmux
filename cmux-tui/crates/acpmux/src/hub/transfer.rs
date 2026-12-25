@@ -333,8 +333,7 @@ impl Hub {
         }
         meta.status = SessionStatus::Idle;
         // It lives here now, whatever the daemon it came from had recorded.
-        meta.moved_to = None;
-        meta.in_cloud = None;
+        (meta.moved_to, meta.in_cloud) = (None, None);
         // The linked-worktree record (`worktree_care/revive.rs`) is read again from the folder
         // here. A chat moved from another machine's linked worktree into a fresh clone brought
         // that machine's root and git dir: they never match here, and `revive_folder` refused
