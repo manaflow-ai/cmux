@@ -8,7 +8,8 @@ name: cmux-next iPhone What's New clips
 # improvement, at the commit before its highlight, on one simulator; the controller's simulator class
 # keeps one simulator per Mac), and publishes them to whats-new/ID/clip-auto-ROLE.webp the way the media
 # workflow does (publish-auto, privacy-checked frame by frame). Best effort: a clip that fails is left out
-# and the next nightly plans it again.
+# and the next nightly plans it again, except a before whose commit does not compile: that commit is marked once
+# (whats-new/no-build/SHA.json) and not built again.
 #
 # Its own workflow, with no pull_request trigger, so it adds no job a pull request can start. The record
 # job is a thin cmux-ci client on the build-fleet gateway runner (vars.CI_EVAL_STEP_GATEWAY), as the eval
@@ -222,6 +223,7 @@ jobs:
           while read -r id roles before; do
             [[ "$id" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]] || continue
             ids+=("$id")
+            printf '%s\n' "$before" > "$RUNNER_TEMP/iphone-$id.before"
             record_one "$id" "$roles" "$before" &
           done < <(python3 scripts/cmux-next/media/whats-new-clips.py iphone-runs --plan "$RUNNER_TEMP/clips-plan.json")
           wait
@@ -229,6 +231,12 @@ jobs:
             log="$RUNNER_TEMP/iphone-$id.log"
             echo "::group::iPhone clip $id"; cat "$log"; echo "::endgroup::"
             step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
+            # A before whose commit does not compile: the publish job marks the commit, and no later nightly builds it.
+            before="$(cat "$RUNNER_TEMP/iphone-$id.before")"
+            if python3 scripts/cmux-next/media/whats-new-clips.py no-build --log "$log" --commit "$before"; then
+              echo "::warning title=What's New clip::$id: no before; its app at $before does not compile"
+              mkdir -p "$out/no-build" && echo "$before" > "$out/no-build/$before" && count=$((count + 1))
+            fi
             zip="$RUNNER_TEMP/iphone-$id.zip"
             # A step with one failed role still uploads the other's clip (--failed).
             if [ -z "$step" ] || ! { "$client" artifact "$step" "$zip" || "$client" artifact --failed "$step" "$zip"; }; then

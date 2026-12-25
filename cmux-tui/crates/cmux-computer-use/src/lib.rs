@@ -56,6 +56,9 @@ pub mod tools;
 pub mod wire;
 
 #[cfg(test)]
+#[path = "caret_gate_tests.rs"]
+mod caret_gate_tests;
+#[cfg(test)]
 #[path = "multi_agent_tests.rs"]
 mod multi_agent_tests;
 
