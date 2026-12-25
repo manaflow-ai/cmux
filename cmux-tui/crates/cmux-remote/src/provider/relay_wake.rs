@@ -131,7 +131,7 @@ mod mac_power_wake {
                 let spawned = std::thread::Builder::new()
                     .name("cmux-relay-power-wake".into())
                     .spawn(move || {
-                        let ptr = refcon.0;
+                        let SendPtr(ptr) = refcon;
                         let mut notify_port: IONotificationPortRef = std::ptr::null_mut();
                         let mut notifier: u32 = 0;
                         // SAFETY: valid out-pointers and static callback; `ptr` lives forever.
@@ -190,7 +190,9 @@ mod clock_jump {
             // SAFETY: `raw` is a fresh fd owned exclusively here.
             let fd = unsafe { OwnedFd::from_raw_fd(raw) };
             arm(&fd).ok()?;
-            let async_fd = AsyncFd::register_with_interest(fd, Interest::READABLE).ok()?;
+            // SAFETY: `fd` is an exclusively owned non-blocking timerfd kept alive by `AsyncFd`.
+            let async_fd =
+                unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }.ok()?;
             Some(Self(async_fd))
         }
 
