@@ -4,9 +4,10 @@ public import CmuxNextControl
 import CmuxNextDaemon
 import Foundation
 
-/// The read-only VM catalog actions. The platform answers one team per request, and a person looks for a machine, not
-/// for the team it is in: so both of the person's lists are read, the selected team's first and then the personal
-/// one, at the same time. Never publish a partial list, or one read across a change of account or team.
+/// The VM catalog actions: the list, one machine's status, and pause and resume. The platform answers one team
+/// per request, and a person looks for a machine, not for the team it is in: so both of the person's lists are read, the
+/// selected team's first and then the personal one, at the same time. Never publish a partial list, or one read across a
+/// change of account or team.
 @MainActor
 public struct CloudMachineDiscovery {
     public struct Scope: Equatable {
@@ -37,6 +38,8 @@ public struct CloudMachineDiscovery {
     }
 
     private let listWait: Duration
+    /// A change that takes longer than this answers `pending` and goes on.
+    private let changeWait: Duration
     private let restore: @MainActor () async -> Void
     private let scope: @MainActor () -> Scope
     private let appOp: CloudAppOp
@@ -44,10 +47,11 @@ public struct CloudMachineDiscovery {
     private let rules: CloudHandlerRules
     private let errorText: @MainActor (any Error) -> String
 
-    public init(listWait: Duration = .seconds(25), restore: @escaping @MainActor () async -> Void, scope: @escaping @MainActor () -> Scope,
+    public init(listWait: Duration = .seconds(25), changeWait: Duration = .seconds(30), restore: @escaping @MainActor () async -> Void, scope: @escaping @MainActor () -> Scope,
                 appOp: @escaping CloudAppOp, teamCall: @escaping @MainActor (_ team: String) -> CloudApprovalAnswer.Call,
                 rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
         self.listWait = listWait
+        self.changeWait = changeWait
         self.restore = restore
         self.scope = scope
         self.appOp = appOp
@@ -96,6 +100,8 @@ public struct CloudMachineDiscovery {
             }
             return track(answer, in: registry)
         }
+        bindChange("cloudPauseMachine", Change(op: "cloud.machine.pause", doing: "pausing", done: .paused), registry, unavailable)
+        bindChange("cloudResumeMachine", Change(op: "cloud.machine.start", doing: "starting", done: .running), registry, unavailable)
         registry.bindEffect("cloudDiagnostics", unavailable: { nil }) { [weak registry] invocation in
             let byPerson = invocation.origin == .user
             // task-owner: the registry tracks this action until its network read resolves.
@@ -115,6 +121,53 @@ public struct CloudMachineDiscovery {
         if let exact = machines.first(where: { $0.id == name }) { return exact }
         let titled = machines.filter { $0.title == name }
         return titled.count == 1 ? titled.first : nil
+    }
+
+    /// `vm pause` or `vm resume`.
+    private struct Change {
+        var op: String
+        /// The status while the server works on it, and when it is done.
+        var doing: String
+        var done: CloudMachine.Status
+    }
+
+    private func bindChange(_ id: ActionID, _ change: Change, _ registry: ActionRegistry, _ unavailable: @escaping @MainActor () -> String?) {
+        registry.bindEffect(id, unavailable: unavailable) { [weak registry] invocation in
+            guard let target = invocation.target, target.kind == .machine else { return .refused(CloudStrings.noMachine) }
+            // task-owner: the registry tracks this action until the server answers or `changeWait` passes.
+            let answer: ActionResultWork = Task {
+                let list = await read()
+                guard let machines = list.machines else {
+                    return .failure(ActionWorkFailure(refusal: .unavailable, reason: list.error ?? CloudStrings.signInFirst))
+                }
+                guard let machine = Self.machine(target.id, in: machines), let team = list.team(of: machine) else {
+                    return .failure(ActionWorkFailure(refusal: .notFound, reason: CloudStrings.noMachine))
+                }
+                let pending = rules.machineFields(machine.id, ["status": .string(change.doing), "pending": .bool(true)])
+                let done = rules.machineFields(machine.id, ["status": .string(change.done.rawValue)])
+                if machine.shownStatus == change.done { return .success(done) }
+                // task-owner: the change itself; it goes on after `pending` was answered, as the server does.
+                let work: ActionResultWork = Task {
+                    do { try await run(change.op, machine.id, in: team) } catch { return .failure(ActionWorkFailure(errorText(error))) }
+                    return .success(done)
+                }
+                return await work.firstAnswer(within: changeWait) ?? .success(pending)
+            }
+            return track(answer, in: registry)
+        }
+    }
+
+    /// Asks for one change in the team the machine is in. The platform answers when the provider has done it; an answer
+    /// it cannot give in time is asked for again under the same key, which joins the change already under way.
+    private func run(_ op: String, _ machine: String, in team: Team) async throws {
+        let key = UUID().uuidString, args = CmuxNextDaemon.JSONValue.object(["machine": .string(machine)]), attempts = 3
+        for attempt in 1...attempts {
+            do {
+                if let id = team.id { _ = try await asPerson("v1/ops", op, args, team: id, key: key) }
+                else { _ = try await appOp(op, args, key, .user) }
+                return
+            } catch let failure as CloudAppOpFailure where failure.code.hasSuffix(".indeterminate") && attempt < attempts {}
+        }
     }
 
     /// What the record says, in the words and fields of `cloud_handler_status`. The server has no live CPU or memory
@@ -169,12 +222,18 @@ public struct CloudMachineDiscovery {
     /// is asked for as the signed-in person; the platform checks that they are a member.
     private func page(_ args: CmuxNextDaemon.JSONValue, of team: Team) async throws -> CmuxNextDaemon.JSONValue {
         guard let id = team.id else { return try await appOp("cloud.machine.list", args, nil, .script) }
-        let body = CmuxNextDaemon.JSONValue.object(["op": .string("cloud.machine.list"), "params": args])
-        let data = try await teamCall(id)("v1/read", try JSONEncoder().encode(body))
-        guard let reply = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data) else { throw CloudAPIError.decoding("cloud.machine.list") }
-        if let page = reply["value"] { return page }
+        return try await asPerson("v1/read", "cloud.machine.list", args, team: id)
+    }
+
+    /// One op in `team` as the signed-in person: a `v1/read`, or a `v1/ops` change under `key`.
+    private func asPerson(_ path: String, _ op: String, _ args: CmuxNextDaemon.JSONValue, team: String, key: String? = nil) async throws -> CmuxNextDaemon.JSONValue {
+        var body: [String: CmuxNextDaemon.JSONValue] = ["op": .string(op), "params": args]
+        body["idempotency_key"] = key.map { .string($0) }
+        let data = try await teamCall(team)(path, try JSONEncoder().encode(CmuxNextDaemon.JSONValue.object(body)))
+        guard let reply = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data) else { throw CloudAPIError.decoding(op) }
+        if let value = reply["value"] { return value }
         let refusal = reply["error"] ?? reply
-        guard let code = refusal["code"]?.stringValue else { throw CloudAPIError.decoding("cloud.machine.list") }
+        guard let code = refusal["code"]?.stringValue else { throw CloudAPIError.decoding(op) }
         throw CloudAppOpFailure(code: code, message: refusal["message"]?.stringValue ?? code)
     }
 
@@ -215,6 +274,10 @@ public struct CloudMachineDiscovery {
         var error: String?
 
         var machines: [CloudMachine]? { lists.map { $0.flatMap { $0 } } }
+
+        func team(of machine: CloudMachine) -> Team? {
+            zip(scope.teams, lists ?? []).first { $1.contains { $0.id == machine.id } }?.0
+        }
 
         func fields(_ rules: CloudHandlerRules) -> [String: ActionResultValue] {
             guard let lists else { return fields(rules, nil, shared: scope.teams.first?.id != nil) }

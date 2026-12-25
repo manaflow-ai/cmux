@@ -521,3 +521,12 @@ fn status_says_why_a_vm_is_awake() {
     assert_eq!(line(json!({"title": "dev", "awake": null})), "Name   dev\nAwake  not known\n");
     assert_eq!(line(json!({"title": "dev"})), "Name  dev\n");
 }
+
+#[test]
+fn a_teammates_vm_is_not_paused_with_yours() {
+    let row = |id: &str, by: Option<&str>| json!({"machine_id": id, "title": id, "status": "running", "created_by": by});
+    let listed = json!({"account": {"user": "user_me"}, "machines": [
+        row("mine", Some("user_me")), row("theirs", Some("user_other")), row("unsaid", None)]});
+    let paused: Vec<String> = pausable(&listed).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(paused, ["mine", "unsaid"]);
+}

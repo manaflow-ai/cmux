@@ -737,12 +737,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
 }
 
-/// The VMs `vm pause --all` pauses: every listed VM that is running (a paused, failed or
-/// still-creating one is left as it is), as (id, name).
+/// The VMs `vm pause --all` pauses: every running VM the person made (a paused, failed or
+/// still-creating one is left as it is), as (id, name). The list has a shared team's VMs too, and
+/// a teammate's work never stops because someone else paused theirs.
 pub(super) fn pausable(listed: &Value) -> Vec<(String, String)> {
     let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     rows.iter()
         .filter(|row| row.get("status").and_then(Value::as_str) == Some("running"))
+        .filter(|row| made_by(row, listed) != Some(false))
         .filter_map(|row| {
             let id = row.get("machine_id").and_then(Value::as_str)?.to_owned();
             let name = row
@@ -752,6 +754,12 @@ pub(super) fn pausable(listed: &Value) -> Vec<(String, String)> {
             Some((id, name))
         })
         .collect()
+}
+
+/// Whether the signed-in person made the VM `row`; `None` when the answer does not say who did.
+fn made_by(row: &Value, listed: &Value) -> Option<bool> {
+    let maker = row.get("created_by").and_then(Value::as_str)?;
+    Some(maker == listed.pointer("/account/user").and_then(Value::as_str)?)
 }
 
 /// `cmux vm pause --all` (and `shutdown --all`): pause every running VM, one app `pause-machine`
