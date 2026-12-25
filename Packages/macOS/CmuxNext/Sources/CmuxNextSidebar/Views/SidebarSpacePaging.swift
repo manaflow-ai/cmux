@@ -12,10 +12,8 @@ import QuartzCore
 /// show side by side (Lucas 2026-12-04: no fade). A pull past the last space
 /// shows a glow and a "+" that fills (`SpaceCreateCue`); a release with it full
 /// makes a new space. A switch by dot, key, wheel, palette or CLI shows the new
-/// space's rows at once (Lawrence 2026-11-10: a press on a space "instantly
-/// switches"), and they push a picture of the old rows out the same way
-/// (`prepareSwitchSlide`): the switch is not delayed, the new rows take clicks
-/// at once, and the picture is one bitmap, not a second list. Pages move by
+/// space's rows at rest in the frame of the switch (Lawrence 2026-11-10: a press
+/// on a space "instantly switches"): only the fingers move pages. Pages move by
 /// layer translation only (no layout, no reload during the gesture). The pages
 /// follow the fingers once a display frame, lightly smoothed (`follow`), and
 /// every page move after the fingers glides on one soft critically damped
@@ -32,7 +30,7 @@ import QuartzCore
     /// (pool), so a page makes no new row views once warm (space-switch-fast: a new list per
     /// page built every row view, its buttons and their constraints, from scratch).
     var sparePage: SpacePageView?
-    /// The old space's rows as they were drawn, while a switch that did not come from the fingers slides; nil at rest.
+    /// The left space's rows as they were drawn, while a cancelled Create a Space slides back (`slidesNextSwitch`); nil at rest.
     var slideOut: SpacePageView?
     /// The "+" past the last space, while a pull shows it.
     var createCue: SpaceCreateCue?
@@ -55,7 +53,7 @@ import QuartzCore
 
     /// The release spring's response, in seconds.
     static let releaseResponse = 0.46
-    /// The response of a switch by dot, key, wheel, palette or CLI, in seconds.
+    /// The response of Create a Space's page and of the dots' chip, in seconds.
     static let switchResponse = 0.44
     /// The time constant the pages follow the fingers with, in seconds: trackpad events do not come on the display's
     /// beat, so a page moved per event moves by uneven steps; per frame and smoothed over about one frame it flows.
@@ -93,8 +91,9 @@ import QuartzCore
     var createVelocity: CGFloat = 0
     /// True while a pull-to-create release is holding the band for Create a Space to take over.
     var holdingCreate = false
-    /// Skips the list's own switch slide once when Create a Space is about to run its own slide-in transition.
-    var suppressNextSwitchSlide = false
+    /// The next switch slides the list in, once: Create a Space was cancelled, and its page slides away beside the
+    /// rows that come back (`SidebarView.closeSpaceComposer`). Every other switch shows its space at rest.
+    var slidesNextSwitch = false
     /// A sent space the model has not shown after this long no longer holds the pages.
     static let sentTimeout: TimeInterval = 1.5
     /// Why a gesture did or did not take the pages (`log stream --level debug --predicate 'category == "sidebar.spaceSwipe"'`).
@@ -333,7 +332,7 @@ import QuartzCore
         sentAt = nil
         createVelocity = 0
         holdingCreate = false
-        suppressNextSwitchSlide = false
+        slidesNextSwitch = false
         gliding = false
         turnOut?.removeFromSuperview()
         turnOut = nil
@@ -378,8 +377,7 @@ import QuartzCore
     /// (POLISH: no bouncy transforms).
     func page(by step: Int) {
         guard pagesSpaces, pager == nil, sentAt == nil, step != 0 else { return }
-        // A glide still running (a settle, or a turn's old rows leaving) stops at rest: the wheel's switch slides
-        // on its own (`prepareSwitchSlide`).
+        // A glide still running (a settle, or a turn's old rows leaving) stops at rest.
         if gliding || neighbor != nil || turnOut != nil { endPaging() }
         _ = host.model.stepProfile(by: step)
     }
