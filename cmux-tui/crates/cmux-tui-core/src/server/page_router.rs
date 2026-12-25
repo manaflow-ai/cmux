@@ -21,7 +21,7 @@ use super::feed_client_ops::Answer;
 use super::{MessageWriter, Mux};
 use crate::request_origin::page_router_table::{self, Routed};
 use crate::request_origin::{HelloRole, OriginClaim, RequestOrigin, forbidden};
-use crate::resource::{PROTOCOL, RequestId, ResourceError, ResponseEnvelope};
+use crate::resource::{RequestId, ResourceError, ResponseEnvelope};
 use std::sync::Arc;
 
 /// A routed request's envelope: the catalog envelope's members (no launch
@@ -103,7 +103,7 @@ fn run(
     route: Routed,
 ) -> Result<Answer, ResourceError> {
     let operation = envelope.operation.as_str();
-    if envelope.protocol != PROTOCOL {
+    if !crate::resource::protocol_accepted(&envelope.protocol) {
         return Err(ResourceError::validation_invalid(Some("protocol"), "unsupported protocol"));
     }
     if envelope.envelope_type != "request" {
