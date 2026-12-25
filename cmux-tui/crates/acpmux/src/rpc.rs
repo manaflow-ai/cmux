@@ -1289,6 +1289,11 @@ pub mod method {
     /// (`server/machine_routes.rs`): `{machine, count?}` -> `{machine, daemonId, openMs,
     /// roundTripsMs, p50Ms, p95Ms, p99Ms, paths}`. Local socket only.
     pub const MUX_MACHINE_ECHO: &str = "_acpmux/machine_echo";
+    /// Whether one of the person's other machines is paused, by its own word (`far_rest.rs`):
+    /// `{machine}` -> `{resting}`. Asks that machine nothing: any packet wakes it. A client whose
+    /// link runs through this daemon (`cmux remote connect --via-machine`) reads it before it
+    /// sends on its own. Local socket only.
+    pub const MUX_MACHINE_REST: &str = "_acpmux/machine_rest";
     /// Signing in enrolls this machine (`server/machine_enroll.rs`): `{accessToken, hub?, userId?,
     /// buildTag?}` -> `{outcome, relay?}`. Local socket only.
     pub const MUX_MACHINE_ENROLL: &str = "_acpmux/machine_enroll";
