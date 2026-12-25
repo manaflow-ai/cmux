@@ -4,7 +4,22 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT_DIR/scripts/ci/notarize-nightly-dmg.sh"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+BASE_TMP_DIR="$TMP_DIR"
+GROUP_PIDS=()
+GROUP_LOGS=()
+GROUP_NAMES=()
+cleanup_all() {
+  local pid
+  for pid in "${GROUP_PIDS[@]+"${GROUP_PIDS[@]}"}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in "${GROUP_PIDS[@]+"${GROUP_PIDS[@]}"}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+  rm -rf "$BASE_TMP_DIR"
+}
+trap cleanup_all EXIT
+trap 'cleanup_all; exit 143' TERM INT
 
 # Actions derives a keychain name from the runner and job. The fixture uses
 # build.keychain for both the recorded commands and the password file.
@@ -257,6 +272,67 @@ run_helper() {
   "$SCRIPT" "$app" "$dmg" "$immutable"
 }
 
+
+line_of() {
+  grep -nF "$1" "$LOG" | head -n 1 | cut -d: -f1
+}
+
+cat > "$FAKE_BIN/keychain" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'keychain %s cert=%s\n' "$*" "${APPLE_CERTIFICATE_BASE64:+set}" >> "$CMUX_TEST_CALL_LOG"
+EOF
+chmod +x "$FAKE_BIN/keychain"
+run_stapled() {
+  TEST_STAPLE_APP_IN_DMG=true \
+  CMUX_SIGNING_KEYCHAIN_TOOL="$FAKE_BIN/keychain" \
+  APPLE_CERTIFICATE_BASE64="$(printf 'fixture-p12' | base64)" \
+  APPLE_CERTIFICATE_PASSWORD=fixture-password \
+  run_helper "$@"
+}
+
+BASE_FAKE_BIN="$FAKE_BIN"
+BASE_APP="$APP"
+
+init_group_sandbox() {
+  local gname="$1"
+  TMP_DIR="$BASE_TMP_DIR/group-$gname"
+  APP="$TMP_DIR/input/cmux NIGHTLY.app"
+  DMG="$TMP_DIR/cmux-nightly-macos.dmg"
+  IMMUTABLE="$TMP_DIR/cmux-nightly-immutable.dmg"
+  FAKE_BIN="$TMP_DIR/bin"
+  LOG="$TMP_DIR/calls.log"
+  export CMUX_KEYCHAIN_DIR="$TMP_DIR/keychains"
+  export CMUX_SIGNING_KEYCHAIN_STATE_DIR="$TMP_DIR/keychain-state"
+  export CMUX_SIGNING_LEASE_DIR="$TMP_DIR/leases"
+  mkdir -p "$TMP_DIR/input" "$TMP_DIR/subtmp"
+  export TMPDIR="$TMP_DIR/subtmp"
+  cp -R "$BASE_APP" "$APP"
+  cp -R "$BASE_FAKE_BIN" "$FAKE_BIN"
+}
+
+run_group() {
+  local gname="$1" fn="$2"
+  local log_file="$BASE_TMP_DIR/group-${gname}.out"
+  if [ "${TEST_NOTARIZE_NIGHTLY_DMG_SERIAL:-0}" = 1 ]; then
+    (
+      set -euo pipefail
+      init_group_sandbox "$gname"
+      "$fn"
+    )
+    return 0
+  fi
+  (
+    set -euo pipefail
+    init_group_sandbox "$gname"
+    "$fn"
+  ) >"$log_file" 2>&1 &
+  GROUP_PIDS+=("$!")
+  GROUP_LOGS+=("$log_file")
+  GROUP_NAMES+=("$gname")
+}
+
+group_one_round() {
 # The mounted app must be readable even on a runner with a private umask.
 (
   umask 077
@@ -301,9 +377,6 @@ if ! grep -Fq "xcrun notarytool submit $DMG" "$LOG"; then
   exit 1
 fi
 
-line_of() {
-  grep -nF "$1" "$LOG" | head -n 1 | cut -d: -f1
-}
 submit_line="$(line_of "xcrun notarytool submit $DMG")"
 create_dmg_line="$(line_of "create-dmg --no-code-sign $APP")"
 convert_line="$(line_of "hdiutil convert ")"
@@ -483,25 +556,16 @@ if CMUX_TEST_SPCTL_SOURCE="Developer ID" run_helper >/dev/null 2>"$TMP_DIR/not-n
 fi
 echo "PASS: one-round mode checks the unstapled delivered app as notarized online"
 
+
+}
+
+group_two_round() {
 # The shipped DMG carries the stapled app (CMUX_STAPLE_APP_IN_DMG=true, the
 # default). After Apple accepts the first DMG, the app is stapled from that
 # ticket, a new DMG is built around it, signed with a fresh keychain that is
 # deleted before the second submission, notarized, stapled and only then put
 # at the release path. A second submission that fails or times out leaves the
 # first DMG and its accepted state for a later run.
-cat > "$FAKE_BIN/keychain" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-printf 'keychain %s cert=%s\n' "$*" "${APPLE_CERTIFICATE_BASE64:+set}" >> "$CMUX_TEST_CALL_LOG"
-EOF
-chmod +x "$FAKE_BIN/keychain"
-run_stapled() {
-  TEST_STAPLE_APP_IN_DMG=true \
-  CMUX_SIGNING_KEYCHAIN_TOOL="$FAKE_BIN/keychain" \
-  APPLE_CERTIFICATE_BASE64="$(printf 'fixture-p12' | base64)" \
-  APPLE_CERTIFICATE_PASSWORD=fixture-password \
-  run_helper "$@"
-}
 # Apple has accepted round one, but its ticket is temporarily unreadable.
 # Preserve the exact submitted DMG and accepted id even if every staple fails.
 : > "$LOG"
@@ -763,6 +827,10 @@ for missing in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD; do
 done
 echo "PASS: a stapled-app DMG that Apple has not accepted publishes nothing and keeps the first submission"
 
+
+}
+
+group_async_and_fallback() {
 # Published nightly-next submits without waiting on Apple's queue. The exact
 # state and output sidecars are the handoff; no ticket, staple, or immutable
 # publication artifact is allowed before a later Accepted result.
@@ -1185,6 +1253,10 @@ then
 fi
 echo "PASS: notarize step and job timeouts outlive the bounded notary wait"
 
+
+}
+
+group_channels_and_wrapper() {
 # The RC channel reuses the same packaging path and only switches the
 # entitlements default and the bundle-metadata channel argument.
 : > "$LOG"
@@ -1602,6 +1674,10 @@ if [ "$status" -ne 75 ] || [ "$(grep -c '^package ' "$LOG")" -ne 3 ] \
 fi
 echo "PASS: the stapled-app wrapper hands off its second submission and ships the first DMG only at the 6 h fallback"
 
+
+}
+
+group_outer_poll() {
 # stage-outer-notarization-recovery.py and poll-outer-notarizations.sh: an
 # exact hand-off artifact, and polling until Accepted or the 6 h deadline.
 P="$TMP_DIR/poll"
@@ -1688,38 +1764,115 @@ check_poll() { # check_poll <label> <expected exit> <expected outer_variants> [e
     exit 1
   fi
 }
-# Refused, 2 s before the deadline, 300 s interval: the poll sleeps to the
-# deadline and decides the fallback.
-make_state true "$(( $(date +%s) - 21600 + 2 ))"; stage s >/dev/null
-set +e; run_poll "1"; status=$?; set -e
-check_poll "$status" "a refused stapled-app DMG must reach its deadline" 0 '["arm64"]' fallback
+
+# Run the 6 independent outer-poll deadline/retry cases concurrently in isolated
+# directories (or serially when TEST_NOTARIZE_NIGHTLY_DMG_SERIAL=1). Each case
+# has its own run/meta/reports/count/output/poll.out paths and shares only the
+# read-only stub poll binary, source.json, and variants list.
+BASE_P="$P"
+poll_pids=()
+poll_logs=()
+poll_labels=()
+cleanup_poll() {
+  local pid
+  for pid in "${poll_pids[@]+"${poll_pids[@]}"}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in "${poll_pids[@]+"${poll_pids[@]}"}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup_poll EXIT
+trap 'cleanup_poll; exit 143' TERM INT
+
+run_poll_case() {
+  local cid="$1" label="$2" marked="$3" submitted_at="$4" codes="$5" expect_rc="$6" expect_variants="$7" expect_fallback="$8" extra_check="$9"
+  shift 9
+  local log_file="$BASE_P/poll-case-${cid}.log"
+  if [ "${TEST_NOTARIZE_NIGHTLY_DMG_SERIAL:-0}" = 1 ]; then
+    (
+      set -euo pipefail
+      P="$BASE_P/case-$cid"
+      mkdir -p "$P/run/stapled-app" "$P/run/cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app/Contents" "$P/bin"
+      cp "$BASE_P/source.json" "$P/source.json"
+      cp "$BASE_P/variants" "$P/variants"
+      cp "$BASE_P/bin/poll" "$P/bin/poll"
+      make_state "$marked" "$submitted_at"; stage s >/dev/null
+      set +e; run_poll "$codes" "${@+"$@"}"; status=$?; set -e
+      check_poll "$status" "$label" "$expect_rc" "$expect_variants" "$expect_fallback"
+      if [ "$extra_check" = failed_record ]; then
+        if ! grep -Fxq 'outer_variants=[]' "$P/output" || ! grep -q 'arm64: failed' "$P/poll.out"; then
+          echo "FAIL: poll-outer-notarizations.sh: a failed variant is recorded and the outputs are still written" >&2
+          cat "$P/poll.out" "$P/output" >&2
+          exit 1
+        fi
+      fi
+    )
+    return 0
+  fi
+  (
+    set -euo pipefail
+    P="$BASE_P/case-$cid"
+    mkdir -p "$P/run/stapled-app" "$P/run/cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app/Contents" "$P/bin"
+    cp "$BASE_P/source.json" "$P/source.json"
+    cp "$BASE_P/variants" "$P/variants"
+    cp "$BASE_P/bin/poll" "$P/bin/poll"
+    make_state "$marked" "$submitted_at"; stage s >/dev/null
+    set +e; run_poll "$codes" "${@+"$@"}"; status=$?; set -e
+    check_poll "$status" "$label" "$expect_rc" "$expect_variants" "$expect_fallback"
+    if [ "$extra_check" = failed_record ]; then
+      if ! grep -Fxq 'outer_variants=[]' "$P/output" || ! grep -q 'arm64: failed' "$P/poll.out"; then
+        echo "FAIL: poll-outer-notarizations.sh: a failed variant is recorded and the outputs are still written" >&2
+        cat "$P/poll.out" "$P/output" >&2
+        exit 1
+      fi
+    fi
+  ) >"$log_file" 2>&1 &
+  poll_pids+=("$!")
+  poll_logs+=("$log_file")
+  poll_labels+=("$label")
+}
+
+now_epoch="$(date +%s)"
+# Refused, 2 s before the deadline, 300 s interval: the poll sleeps to the deadline and decides the fallback.
+run_poll_case 1 "a refused stapled-app DMG must reach its deadline" \
+  true "$(( now_epoch - 21600 + 2 ))" "1" 0 '["arm64"]' fallback none
 # Accepted on the second poll after a failed query.
-make_state true "$(date +%s)"; stage s >/dev/null
-set +e; run_poll "3 0" CMUX_OUTER_POLL_INTERVAL_SECONDS=1; status=$?; set -e
-check_poll "$status" "a failed query is polled again and Accepted decides" 0 '["arm64"]'
-# Refused within minutes of its submission: the deadline lies 62 s after a
-# 2 s budget, inside the 300 s slack, so it is decided due for the fallback
-# (the continuation waits for the deadline itself).
-make_state true "$(( $(date +%s) - 21600 + 62 ))"; stage s >/dev/null
-set +e; run_poll "1" CMUX_OUTER_POLL_INTERVAL_SECONDS=1 CMUX_OUTER_POLL_BUDGET_SECONDS=2; status=$?; set -e
-check_poll "$status" "a quick refusal whose deadline is inside the slack after the budget is due for the fallback" 0 '["arm64"]' fallback
-make_state true "$(date +%s)"; stage s >/dev/null
+run_poll_case 2 "a failed query is polled again and Accepted decides" \
+  true "$now_epoch" "3 0" 0 '["arm64"]' "" none CMUX_OUTER_POLL_INTERVAL_SECONDS=1
+# Refused within minutes of its submission: deadline lies 62 s after a 2 s budget, inside 300 s slack.
+run_poll_case 3 "a quick refusal whose deadline is inside the slack after the budget is due for the fallback" \
+  true "$(( now_epoch - 21600 + 62 ))" "1" 0 '["arm64"]' fallback none CMUX_OUTER_POLL_INTERVAL_SECONDS=1 CMUX_OUTER_POLL_BUDGET_SECONDS=2
 # Pending with the deadline far away and a 2 s budget: not decided.
-set +e; run_poll "2" CMUX_OUTER_POLL_INTERVAL_SECONDS=1 CMUX_OUTER_POLL_BUDGET_SECONDS=2; status=$?; set -e
-check_poll "$status" "a budget that ends before the deadline decides nothing" 0 '[]'
+run_poll_case 4 "a budget that ends before the deadline decides nothing" \
+  true "$now_epoch" "2" 0 '[]' "" none CMUX_OUTER_POLL_INTERVAL_SECONDS=1 CMUX_OUTER_POLL_BUDGET_SECONDS=2
 # An outer DMG without the marker: a failed query is polled again, a refusal fails.
-make_state false 0; stage s >/dev/null
-set +e; run_poll "3 2 0" CMUX_OUTER_POLL_INTERVAL_SECONDS=1; status=$?; set -e
-check_poll "$status" "an outer DMG is accepted after a failed query and In Progress" 0 '["arm64"]'
-set +e; run_poll "1" CMUX_OUTER_POLL_INTERVAL_SECONDS=1; status=$?; set -e
-check_poll "$status" "a refused outer DMG without the marker must fail" 1 ""
-if ! grep -Fxq 'outer_variants=[]' "$P/output" || ! grep -q 'arm64: failed' "$P/poll.out"; then
-  echo "FAIL: poll-outer-notarizations.sh: a failed variant is recorded and the outputs are still written" >&2
-  cat "$P/poll.out" "$P/output" >&2
-  exit 1
-fi
+run_poll_case 5 "an outer DMG is accepted after a failed query and In Progress" \
+  false 0 "3 2 0" 0 '["arm64"]' "" none CMUX_OUTER_POLL_INTERVAL_SECONDS=1
+run_poll_case 6 "a refused outer DMG without the marker must fail" \
+  false 0 "1" 1 "" "" failed_record CMUX_OUTER_POLL_INTERVAL_SECONDS=1
+
+poll_fail=0
+poll_i=0
+while [ "$poll_i" -lt "${#poll_pids[@]}" ]; do
+  rc=0
+  wait "${poll_pids[$poll_i]}" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    poll_fail=1
+    echo "FAIL: poll case failed (${poll_labels[$poll_i]}, exit $rc):" >&2
+    [ -s "${poll_logs[$poll_i]}" ] && cat "${poll_logs[$poll_i]}" >&2
+  elif [ -s "${poll_logs[$poll_i]}" ]; then
+    cat "${poll_logs[$poll_i]}"
+  fi
+  poll_i=$((poll_i + 1))
+done
+poll_pids=()
+[ "$poll_fail" -eq 0 ] || exit 1
 echo "PASS: outer hand-offs are exact and the poll reaches each stapled-app deadline"
 
+}
+
+group_keychain_and_verify() {
 # The CI signing keychain must be gone before any launch smoke runs code from
 # the bundle. Give the helper a managed keychain (scripts/ci/signing-keychain.sh
 # state with a fake `security`), and record at each smoke whether it still
@@ -1928,3 +2081,29 @@ if ! grep -Eq '^hdiutil convert .* -format ULMO .*stapled-app\.dmg$' "$LOG"; the
   exit 1
 fi
 echo "PASS: two-round mode skips throwaway Round 1 ULMO conversion and keeps ULMO on Round 2 shipped DMG"
+
+}
+
+run_group one-round group_one_round
+run_group two-round group_two_round
+run_group async-fallback group_async_and_fallback
+run_group channels-wrapper group_channels_and_wrapper
+run_group outer-poll group_outer_poll
+run_group keychain-verify group_keychain_and_verify
+
+group_fail=0
+group_i=0
+while [ "$group_i" -lt "${#GROUP_PIDS[@]}" ]; do
+  rc=0
+  wait "${GROUP_PIDS[$group_i]}" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    group_fail=1
+    echo "FAIL: test_notarize_nightly_dmg group ${GROUP_NAMES[$group_i]} exited $rc" >&2
+    [ -s "${GROUP_LOGS[$group_i]}" ] && cat "${GROUP_LOGS[$group_i]}" >&2
+  elif [ -s "${GROUP_LOGS[$group_i]}" ]; then
+    cat "${GROUP_LOGS[$group_i]}"
+  fi
+  group_i=$((group_i + 1))
+done
+GROUP_PIDS=()
+[ "$group_fail" -eq 0 ] || exit 1

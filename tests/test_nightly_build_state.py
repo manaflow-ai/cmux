@@ -1189,5 +1189,138 @@ class EarlyOneJobRelease(unittest.TestCase):
         self.assertIn('release', pack)
 
 
-if __name__ == '__main__':
-    unittest.main()
+def _NBS_available_cpus():
+    import math as _math
+    import os as _os
+    try:
+        cpus = len(_os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = _os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max", encoding="utf-8") as fh:
+            parts = fh.read().strip().split()
+        if len(parts) == 2 and parts[0] != "max":
+            quota, period = int(parts[0]), int(parts[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, _math.ceil(quota / period)))
+    except (OSError, ValueError):
+        try:
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", encoding="utf-8") as fq:
+                quota = int(fq.read().strip())
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="utf-8") as fp:
+                period = int(fp.read().strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, _math.ceil(quota / period)))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _NBS_worker_run(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    unittest.TestSuite([cls(method_name)]).run(result)
+    return (
+        [(str(t), err) for t, err in result.errors],
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), reason) for t, reason in result.skipped],
+        [(str(t), err) for t, err in result.expectedFailures],
+        [str(t) for t in result.unexpectedSuccesses],
+    )
+
+
+def _NBS_run_parallel_main():
+    import multiprocessing as _mp
+    import os as _os
+    import threading as _threading
+    import time as _time
+    if (
+        sys.platform != "linux"
+        or not set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        or _os.environ.get("TEST_NIGHTLY_BUILD_STATE_SERIAL") == "1"
+        or sys.modules.get(__name__) is None
+        or "fork" not in _mp.get_all_start_methods()
+        or _mp.current_process().daemon
+        or _threading.active_count() != 1
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    parallel_work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                parallel_work.append((name, method_name))
+    workers = min(8, _NBS_available_cpus(), len(parallel_work))
+    if len(parallel_work) < 2 or workers < 2:
+        return False
+    t0 = _time.monotonic()
+    outcomes = []
+    ctx = _mp.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for outcome in pool.imap_unordered(_NBS_worker_run, parallel_work):
+            outcomes.append(outcome)
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: forked test workers terminate immediately on abort
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: every forked test worker already yielded its outcome
+    failures = []
+    errors = []
+    skipped = 0
+    expected_failures = 0
+    unexpected_successes = []
+    for w_errors, w_failures, w_skipped, w_xfail, w_xpass in outcomes:
+        errors.extend(w_errors)
+        failures.extend(w_failures)
+        skipped += len(w_skipped)
+        expected_failures += len(w_xfail)
+        unexpected_successes.extend(w_xpass)
+    total = len(outcomes)
+    elapsed_total = _time.monotonic() - t0
+    for case_id, detail in errors:
+        sys.stderr.write(f"\nERROR: {case_id}\n{detail}\n")
+    for case_id, detail in failures:
+        sys.stderr.write(f"\nFAIL: {case_id}\n{detail}\n")
+    for case_id in unexpected_successes:
+        sys.stderr.write(f"\nUNEXPECTED SUCCESS: {case_id}\n")
+    sys.stderr.write("\n----------------------------------------------------------------------\n")
+    sys.stderr.write(f"Ran {total} tests in {elapsed_total:.3f}s\n\n")
+    if errors or failures or unexpected_successes:
+        parts = []
+        if failures:
+            parts.append(f"failures={len(failures)}")
+        if errors:
+            parts.append(f"errors={len(errors)}")
+        if unexpected_successes:
+            parts.append(f"unexpected successes={len(unexpected_successes)}")
+        if skipped:
+            parts.append(f"skipped={skipped}")
+        if expected_failures:
+            parts.append(f"expected failures={expected_failures}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+    else:
+        infos = []
+        if skipped:
+            infos.append(f"skipped={skipped}")
+        if expected_failures:
+            infos.append(f"expected failures={expected_failures}")
+        suffix = f" ({', '.join(infos)})" if infos else ""
+        sys.stderr.write(f"OK{suffix}\n")
+    sys.stderr.flush()
+    if errors or failures or unexpected_successes:
+        sys.exit(1)
+    return True
+
+
+if __name__ == "__main__":
+    if not _NBS_run_parallel_main():
+        unittest.main()
