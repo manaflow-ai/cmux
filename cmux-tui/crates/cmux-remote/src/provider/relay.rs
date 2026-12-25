@@ -109,6 +109,8 @@ impl Drop for StderrTail {
 }
 #[path = "relay_dial_standby.rs"]
 mod dial_standby;
+#[path = "relay_pause_close.rs"]
+mod pause_close;
 #[path = "relay_registration_loop.rs"]
 mod registration_loop;
 #[path = "relay_registration_state.rs"]

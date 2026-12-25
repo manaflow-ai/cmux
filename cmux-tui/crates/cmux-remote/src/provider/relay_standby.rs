@@ -26,8 +26,8 @@ use tokio::time::Instant;
 
 use super::{
     RelayCircuitFraming, RelayCircuitLink, RelayCredential, RelayDaemonConfig, RelayLinkGroup,
-    RelaySocket, RelayTls, connect_relay_socket_once, read_control, relay_authentication_error,
-    sanitized_route, send_control,
+    RelaySocket, RelayTls, connect_relay_socket_once, pause_close, read_control,
+    relay_authentication_error, sanitized_route, send_control,
 };
 use crate::link::FrameLink;
 
@@ -47,10 +47,6 @@ const STANDBY_PONG_WAIT: Duration = Duration::from_secs(5);
 const STANDBY_MARGIN: Duration = Duration::from_secs(30);
 const STANDBY_RETRY: Duration = Duration::from_secs(5);
 const STANDBY_RETRY_MAX: Duration = Duration::from_secs(60);
-/// How long a Standby closed for a pause waits for the relay to close its end too. The platform
-/// asks for the pause 350 ms after its mark at the earliest and never waits for this; a relay that
-/// does not answer must not make the pause, or acpmux's hold before it, any longer than this.
-pub(super) const STANDBY_CLOSE_WAIT: Duration = Duration::from_millis(300);
 /// After a relay refused `Standby` (it predates it).
 const STANDBY_UNSUPPORTED_WAIT: Duration = Duration::from_secs(600);
 
@@ -119,7 +115,7 @@ pub(super) enum StandbyEnd {
     Lapsed,
     Failed,
     Unsupported,
-    /// Closed because the VM pauses; [`Standbys::resume`] opens the next ones.
+    /// Closed because the VM pauses ([`Standbys::close`]).
     Closed,
 }
 
@@ -141,8 +137,7 @@ pub(super) struct Standbys<'a> {
     tls: &'a RelayTls,
     pending: FuturesUnordered<StandbyFuture<'a>>,
     failures: u32,
-    paused: bool,
-    /// Tells the open Standbys that the VM pauses. A new one with each [`Standbys::resume`].
+    /// Tells the Standbys that the VM pauses.
     pausing: watch::Sender<bool>,
 }
 
@@ -159,7 +154,6 @@ impl<'a> Standbys<'a> {
             tls,
             pending: FuturesUnordered::new(),
             failures: 0,
-            paused: false,
             pausing: watch::Sender::new(false),
         };
         // Both relays pair Standbys: the Durable Object and `cmux-relay` (`relay_inline.rs`). A
@@ -190,38 +184,21 @@ impl<'a> Standbys<'a> {
         self.pending.next().await
     }
 
-    /// Close every open or pending Standby socket while the VM pauses so the relay cannot
-    /// idle-close them mid-freeze and wake the VM (cmux#77188). Each ends as
-    /// [`StandbyEnd::Closed`] once the relay has closed its end as well: a socket only dropped
-    /// here leaves the relay's answer to arrive at a frozen VM, and any packet wakes it.
-    pub(super) fn pause(&mut self) {
-        self.paused = true;
+    /// Close every Standby because the VM pauses, and wait until the relay has closed them too
+    /// (`relay_pause_close.rs`): the circuits the relay paired meanwhile.
+    pub(super) async fn close(&mut self) -> Vec<(CircuitId, Box<dyn FrameLink>)> {
         self.pausing.send_replace(true);
-    }
-
-    /// Re-open [`STANDBY_SOCKETS`] once the VM is awake again (or the pause hold expired).
-    pub(super) fn resume(&mut self, ticket: &StandbyTicket) {
-        if !self.paused {
-            return;
+        let mut paired = Vec::new();
+        while let Some(end) = self.pending.next().await {
+            if let StandbyEnd::Paired(circuit, link) = end {
+                paired.push((circuit, link));
+            }
         }
-        self.paused = false;
-        self.failures = 0;
-        // One still closing keeps the old word and is not told to stay open.
-        self.pausing = watch::Sender::new(false);
-        for _ in 0..STANDBY_SOCKETS {
-            self.open(ticket.clone(), Duration::ZERO);
-        }
-    }
-
-    pub(super) fn is_paused(&self) -> bool {
-        self.paused
+        paired
     }
 
     /// Open the Standby that replaces one that ended as `end` did, with `ticket`.
     pub(super) fn replace(&mut self, end: &StandbyEnd, ticket: StandbyTicket) {
-        if self.paused || matches!(end, StandbyEnd::Closed) {
-            return;
-        }
         let wait = match end {
             StandbyEnd::Paired(..) | StandbyEnd::Lapsed => {
                 self.failures = 0;
@@ -243,17 +220,6 @@ async fn told(pausing: &mut watch::Receiver<bool>) {
     if pausing.wait_for(|pausing| *pausing).await.is_err() {
         std::future::pending::<()>().await;
     }
-}
-
-/// Close `socket` and wait, at most [`STANDBY_CLOSE_WAIT`], until the relay has closed it too.
-async fn close_confirmed(mut socket: RelaySocket) {
-    let _ = tokio::time::timeout(STANDBY_CLOSE_WAIT, async {
-        if socket.close(None).await.is_ok() {
-            // Reads the relay's Close, then the end of the connection.
-            while let Some(Ok(_)) = socket.next().await {}
-        }
-    })
-    .await;
 }
 
 async fn hold_standby(
@@ -278,7 +244,7 @@ async fn hold_standby(
         biased;
         held = register_and_wait(config, &mut socket, &ticket, lapse) => held,
         () = told(&mut pausing) => {
-            close_confirmed(socket).await;
+            pause_close::close_confirmed(socket).await;
             return StandbyEnd::Closed;
         }
     };

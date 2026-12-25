@@ -1,0 +1,85 @@
+//! What a relay registration does when its VM is about to pause: it closes every connection it
+//! holds to the relay, waits until the relay's end is closed too, and stays unconnected until the
+//! VM runs again.
+//!
+//! Any inbound packet wakes a paused VM. A connection left open brings one about 45 s after its
+//! last traffic although the relay sends nothing: of the machines paused with one of ours open, 8
+//! of 8 woke for each connection tried, and 1 of 7 with none open. One only dropped has the relay's
+//! answer still to come.
+//!
+//! A client that connects meanwhile is held by the relay until the daemon registers again.
+
+use super::*;
+
+/// How long the closes wait for the relay's end, all at once. The platform asks for the pause 350 ms
+/// after its mark at the earliest and never waits for this; a relay that does not answer must not
+/// make the pause, or acpmux's hold before it, longer than this.
+pub(super) const PAUSE_CLOSE_WAIT: Duration = Duration::from_millis(300);
+/// The registration comes back after this when no pause followed (the platform refused it, or a
+/// start cancelled it).
+pub(super) const PARKED_HOLD: Duration = Duration::from_secs(10);
+
+/// Close `socket` and wait, at most [`PAUSE_CLOSE_WAIT`], until the relay has closed it too: the
+/// controls it still sent.
+pub(super) async fn close_confirmed(mut socket: RelaySocket) -> Vec<RelayControl> {
+    let mut heard = Vec::new();
+    let _ = tokio::time::timeout(PAUSE_CLOSE_WAIT, async {
+        if socket.close(None).await.is_ok() {
+            // Reads to the end of the connection, past the relay's own Close.
+            while let Some(Ok(message)) = socket.next().await {
+                if let Message::Text(text) = message
+                    && let Ok(control) = serde_json::from_str(&text)
+                {
+                    heard.push(control);
+                }
+            }
+        }
+    })
+    .await;
+    heard
+}
+
+/// How [`parked`] ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Parked {
+    /// The VM paused for longer than the circuits from before it live.
+    Outlived,
+    /// The VM ran again after a short pause, or none came within [`PARKED_HOLD`].
+    Again,
+    Shutdown,
+}
+
+/// Waits, with no connection open, until the VM ran again or no pause came. `liveness` is held
+/// ([`Liveness::hold`]) since the pause was announced.
+pub(super) async fn parked(
+    liveness: &mut Liveness,
+    wake: &mut relay_wake::ResumeWake,
+    pausing: &mut mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+    circuits: &mut IncomingCircuitTasks,
+    shutdown: &mut watch::Receiver<bool>,
+) -> Parked {
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep_until(liveness.next_check_at()) => {}
+            () = wake.woken() => {}
+            _ = circuits.join_next(), if !circuits.is_empty() => continue,
+            Some(ack) = pausing.recv() => {
+                // The next pause's mark, with nothing left to close.
+                liveness.hold(Instant::now(), wall_now(), PARKED_HOLD);
+                let _ = ack.send(());
+                continue;
+            }
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    return Parked::Shutdown;
+                }
+                continue;
+            }
+        }
+        match liveness.check(Instant::now(), wall_now()) {
+            Check::Idle => {}
+            Check::Resumed => return Parked::Outlived,
+            _ => return Parked::Again,
+        }
+    }
+}
