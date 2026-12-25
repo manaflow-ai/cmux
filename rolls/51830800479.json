@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51830800479",
+  "recorded_at": "2026-12-25T19:00:20Z",
+  "reason": "cmux-tui aea8e86e71a8 changes the image's cmux-tui (pinned 6951f9f02ae8)",
+  "dry_run": false,
+  "cmux_tui": "aea8e86e71a8a3b1d82c730fca8237b4fbcc5579",
+  "fixes": [
+    {
+      "sha": "aea8e86e71a8a3b1d82c730fca8237b4fbcc5579",
+      "mergedAt": "2026-12-25T18:20:54Z",
+      "subject": "acpmux: ending a chat's Codex agent ends that chat's turn and commands on a shared server (#89024)"
+    },
+    {
+      "sha": "294f865ec64f28df13ba8e86736435e31a11753d",
+      "mergedAt": "2026-12-25T18:17:19Z",
+      "subject": "cloud-api: the seeded-secrets test builds its client after the capture server (#89118)"
+    },
+    {
+      "sha": "d053830a8d156858e4f9b82e78c6bba79146c2df",
+      "mergedAt": "2026-12-25T18:17:03Z",
+      "subject": "cmux-app-surface: the message buffer offset is a usize, so the crate builds on macOS (#89083)"
+    },
+    {
+      "sha": "986ea4a578a13eb5eb6d1fb762d41a92a451d400",
+      "mergedAt": "2026-12-25T18:08:22Z",
+      "subject": "fix(remote): output after a late reconnect snapshot stays on screen (#89071)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T19:00:20Z",
+    "snapshot_id": "sh-9a427a9e5bde429697647a1d541c9bbf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51830800479): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8ea82417701f2b6ed7af7a0df76617cea23eb758",
+    "image": "cloud-native-auto-aea8e86e-51830800479-1",
+    "revision": "ci-51830800479-1",
+    "at": "2026-12-25T19:00:20Z"
+  },
+  "rolled_back": false
+}
