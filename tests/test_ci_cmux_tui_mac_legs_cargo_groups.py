@@ -315,6 +315,9 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
         self.assertEqual(log.count(" start"), expected_calls, log)
         self.check_own_acpmux_call(env_log, features)
         if concurrent:
+            # The two bins' rustc peak at 18.0 and 15.5 GiB (arm64), so below 64 GiB they never run at once.
+            self.assertEqual({ln.split(" heavy=")[1].rsplit(" wrapper=")[0] for ln in env_log.splitlines()},
+                             {"1 lock=1 giants=cmux_tui acpmux_standalone"}, env_log)
             # One after another this is CONCURRENT_CALLS * SLEEP (12 s); at once about SLEEP plus setup.
             self.assertLess(took, (CONCURRENT_CALLS - 1) * SLEEP,
                             f"{name} took {took:.1f} s for {CONCURRENT_CALLS} cargo calls of {SLEEP} s each with "
