@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 description = "UniFFI bindings of cmux-mobile-link for iOS and Android"
 
 [lints]
@@ -58,3 +59,12 @@ cmux-rd-engine.workspace = true
 sha2 = "0.10"
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Mutates process-wide `set_build_space` (`BUILD_SPACE`).
+[[test]]
+name = "build_space"
+path = "tests/build_space.rs"

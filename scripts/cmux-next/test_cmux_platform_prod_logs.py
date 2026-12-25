@@ -202,6 +202,21 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(kept(rule="Jane's", made=VM, window_s="1"), {"rule": "other", "made": "other"})
         self.assertEqual(kept(), {})
 
+    def test_a_refused_edge_signin_counts_its_machines_and_names_none(self):
+        msg = "cloud.edge_signin.refused"
+        def refused(machine, **row):
+            return event({"msg": msg, "machine": machine, **row})
+        events = [refused("vm_" + c * 20, why="expired", key_refused=True) for c in "aaab"]
+        events += [event({"msg": msg, "why": "no_token"}), event({"msg": msg, "why": "Jane's", "key_refused": "x"})]
+        head, rows = logs.window_totals(events, [msg])
+        self.assertEqual({json.dumps(r["log"], sort_keys=True): r["n"] for r in rows}, {
+            json.dumps({"key_refused": True, "msg": msg, "why": "expired"}, sort_keys=True): 4,
+            json.dumps({"msg": msg, "why": "no_token"}, sort_keys=True): 1,
+            json.dumps({"msg": msg, "why": "other"}, sort_keys=True): 1})
+        self.assertEqual(head["distinct_machines"],
+                         [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
+        self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
+
     def test_a_taken_key_and_a_refused_sweep_leave_as_fixed_words(self):
         def left(msg, **row):
             rows = logs.window_totals([event({"msg": msg, **row})], [msg])[1]

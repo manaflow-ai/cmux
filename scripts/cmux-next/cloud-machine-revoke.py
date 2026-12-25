@@ -19,6 +19,9 @@ The list holds each bad build's commit and the sha256 of its cmux-tui (the shipp
 copy), so a machine whose image brought the build, which records no commit, is found by its bytes. cmux-tui-hook is
 left out: it is often the same bytes in good builds.
 
+  ahead   a published build goes on the channel now, past the one still on its way to the customers, with the reason
+          in the file. Otherwise a later build waits (web-ota-pointer.py waits_for).
+
 Run by .github/workflows/cloud-machine-take-back.yml; docs/cloud-guest-upgrades.md.
 """
 import argparse
@@ -127,11 +130,11 @@ def builds_of(commit, args, known):
     return found, [f for f in (known.get(commit), release) if f]
 
 
-def write(args, value, *over):
-    """VALUE as the channel's next file: past the commit time of each of OVER, the one order the channel and the
-    machines keep."""
+def write(args, value, committed_at):
+    """VALUE as the channel's next file, at COMMITTED_AT: the one order the channel and the machines keep. A take-back
+    is past every file it takes back, a lift past the take-back, and a build put ahead at its own commit's time."""
     now = int(time.time())
-    value |= {"schema": 1, "purpose": PURPOSE, "channel": CHANNEL, "committed_at": max(int(o["committed_at"]) for o in over) + 1,
+    value |= {"schema": 1, "purpose": PURPOSE, "channel": CHANNEL, "committed_at": committed_at,
               "published_at": now, "expires_at": now + LIFETIME}
     with open(args.out, "wb") as out:
         out.write(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
@@ -165,23 +168,47 @@ def revoke(args):
     if len(listed) > MAX_REVOKED:
         fail(f"{len(listed)} entries on the list, over {MAX_REVOKED}")
     write(args, {"commit": args.to, "key": key, "targets": targets, "revoked": listed, "held": True,
-                 "rollout": {"pct": 0, "rings": {"internal": {"pct": 0}}}}, *over)
+                 "rollout": {"pct": 0, "rings": {"internal": {"pct": 0}}}}, max(int(o["committed_at"]) for o in over) + 1)
     print(f"the channel goes to {args.to[:12]} for machines on {', '.join(c[:12] for c in args.bad)} only; "
           f"{len(listed)} entries on the list; held until lift")
+
+
+def ahead(args):
+    """A published build put on the channel now, past the one that is still on its way to the customers
+    (web-ota-pointer.py waits_for). It starts at the first shares like any other build."""
+    if not COMMIT.fullmatch(args.to):
+        fail(f"{args.to!r} is not a full commit")
+    if not args.reason.strip():
+        fail("say why this build goes ahead (--reason)")
+    current = verified(args.current, args.keys)
+    if current.get("held") is True:
+        fail(f"the channel ({current['commit'][:12]}) is held by a take-back; lift that first")
+    os.makedirs(args.work, exist_ok=True)
+    release = release_of(args.to, args)
+    if release is None:
+        fail(f"{args.to[:12]} has no signed release file")
+    if release["committed_at"] <= current["committed_at"]:
+        fail(f"{args.to[:12]} is not newer than the channel's {current['commit'][:12]}; to go back, use revoke")
+    targets, key = good_build(args, {})
+    write(args, {"commit": args.to, "key": key, "targets": targets, "urgent": args.reason.strip(),
+                 "rollout": {"pct": args.first_pct, "rings": {"internal": {"pct": args.internal_pct}}}},
+          release["committed_at"])
+    print(f"{args.to[:12]} goes ahead of {current['commit'][:12]} at {args.first_pct}% of customers "
+          f"(internal {args.internal_pct}%): {args.reason.strip()}")
 
 
 def lift(args):
     current = verified(args.current, args.keys)
     if current.get("held") is not True:
         fail(f"the channel ({current['commit'][:12]}) is not held")
-    write(args, current | {"held": False}, current)
+    write(args, current | {"held": False}, int(current["committed_at"]) + 1)
     print(f"the channel ({current['commit'][:12]}) takes new builds again")
 
 
 def main(argv):
     p = argparse.ArgumentParser(prog=argv[0])
     sub = p.add_subparsers(dest="command", required=True)
-    for name, run in (("revoke", revoke), ("lift", lift)):
+    for name, run in (("revoke", revoke), ("lift", lift), ("ahead", ahead)):
         c = sub.add_parser(name)
         c.set_defaults(run=run)
         for flag in ("--current", "--keys", "--out"):
@@ -190,6 +217,12 @@ def main(argv):
             c.add_argument("--bad", action="append", required=True, help="a build to take back: its full commit")
             c.add_argument("--to", required=True, help="the build its machines go to: a full commit")
             c.add_argument("--proven", help="cloud-machine-proven.json")
+            c.add_argument("--work", required=True, help="a scratch directory for downloads")
+        if name == "ahead":
+            c.add_argument("--to", required=True, help="the build to put on the channel now: a full commit")
+            c.add_argument("--reason", required=True)
+            c.add_argument("--first-pct", type=int, default=0)
+            c.add_argument("--internal-pct", type=int, default=10)
             c.add_argument("--work", required=True, help="a scratch directory for downloads")
     args = p.parse_args(argv[1:])
     args.run(args)

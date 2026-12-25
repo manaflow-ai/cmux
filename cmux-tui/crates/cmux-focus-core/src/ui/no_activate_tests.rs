@@ -88,7 +88,7 @@ fn later_activation_replaces_the_resolved_target_without_lookup() {
     assert_eq!(answer.accepted, Some(true));
     host.send(&mut guardian, Event::Start);
     assert_eq!(host.handed_back_to, Some(Some(22)));
-    assert_eq!(guardian.give_backs.last().unwrap().restored_to, Some(22));
+    assert_eq!(guardian.give_backs.back().unwrap().restored_to, Some(22));
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn an_older_background_resolution_cannot_replace_the_newest_activation() {
     host.send(&mut guardian, Event::OtherAppActivated { pid: Some(22), sequence: second });
     host.send(&mut guardian, Event::Start);
     assert_eq!(host.handed_back_to, Some(Some(22)));
-    assert_eq!(guardian.give_backs.last().unwrap().restored_to, Some(22));
+    assert_eq!(guardian.give_backs.back().unwrap().restored_to, Some(22));
 }
 
 #[test]

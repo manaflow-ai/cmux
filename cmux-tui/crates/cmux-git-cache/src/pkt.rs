@@ -8,23 +8,80 @@ pub enum Pkt<'a> {
     End,
 }
 
-/// Every pkt-line of `buf`; `None` when it is not a whole pkt-line stream.
-pub fn parse(mut buf: &[u8]) -> Option<Vec<Pkt<'_>>> {
-    let mut out = Vec::new();
-    while !buf.is_empty() {
-        let head = buf.get(..4)?;
-        if !head.iter().all(u8::is_ascii_hexdigit) {
+#[inline]
+fn hex_nibble(b: u8) -> Option<usize> {
+    match b {
+        b'0'..=b'9' => Some(usize::from(b - b'0')),
+        b'a'..=b'f' => Some(usize::from(b - b'a' + 10)),
+        b'A'..=b'F' => Some(usize::from(b - b'A' + 10)),
+        _ => None,
+    }
+}
+
+#[inline]
+fn parse_hex4(head: &[u8; 4]) -> Option<usize> {
+    let &[h0, h1, h2, h3] = head;
+    Some(
+        (hex_nibble(h0)? << 12) | (hex_nibble(h1)? << 8) | (hex_nibble(h2)? << 4) | hex_nibble(h3)?,
+    )
+}
+
+struct PktIter<'a> {
+    buf: &'a [u8],
+}
+
+impl<'a> PktIter<'a> {
+    #[inline]
+    fn new(buf: &'a [u8]) -> Self {
+        Self { buf }
+    }
+
+    #[inline]
+    fn next_pkt(&mut self) -> Option<Result<Pkt<'a>, ()>> {
+        if self.buf.is_empty() {
             return None;
         }
-        let len = usize::from_str_radix(std::str::from_utf8(head).ok()?, 16).ok()?;
-        match len {
-            0 => out.push(Pkt::Flush),
-            1 => out.push(Pkt::Delim),
-            2 => out.push(Pkt::End),
-            3 => return None,
-            n => out.push(Pkt::Data(buf.get(4..n)?)),
+        let Some((head, _)) = self.buf.split_first_chunk::<4>() else {
+            self.buf = &[];
+            return Some(Err(()));
+        };
+        let Some(len) = parse_hex4(head) else {
+            self.buf = &[];
+            return Some(Err(()));
+        };
+        let pkt = match len {
+            0 => Pkt::Flush,
+            1 => Pkt::Delim,
+            2 => Pkt::End,
+            3 => {
+                self.buf = &[];
+                return Some(Err(()));
+            }
+            n => match self.buf.get(4..n) {
+                Some(data) => Pkt::Data(data),
+                None => {
+                    self.buf = &[];
+                    return Some(Err(()));
+                }
+            },
+        };
+        match self.buf.get(len.max(4)..) {
+            Some(rest) => self.buf = rest,
+            None => {
+                self.buf = &[];
+                return Some(Err(()));
+            }
         }
-        buf = buf.get(len.max(4)..)?;
+        Some(Ok(pkt))
+    }
+}
+
+/// Every pkt-line of `buf`; `None` when it is not a whole pkt-line stream.
+pub fn parse(buf: &[u8]) -> Option<Vec<Pkt<'_>>> {
+    let mut out = Vec::new();
+    let mut iter = PktIter::new(buf);
+    while let Some(res) = iter.next_pkt() {
+        out.push(res.ok()?);
     }
     Some(out)
 }
@@ -38,6 +95,7 @@ pub enum Request {
     Upstream,
 }
 
+#[inline]
 fn line(data: &[u8]) -> &[u8] {
     data.strip_suffix(b"\n").unwrap_or(data)
 }
@@ -45,22 +103,34 @@ fn line(data: &[u8]) -> &[u8] {
 fn oid(rest: &[u8]) -> Option<String> {
     let end = rest.iter().position(|b| *b == b' ' || *b == 0).unwrap_or(rest.len());
     let id = rest.get(..end)?;
-    ((id.len() == 40 || id.len() == 64) && id.iter().all(u8::is_ascii_hexdigit))
-        .then(|| String::from_utf8_lossy(id).to_ascii_lowercase())
+    if (id.len() != 40 && id.len() != 64) || !id.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let mut out = String::with_capacity(id.len());
+    for &b in id {
+        out.push(char::from(b.to_ascii_lowercase()));
+    }
+    Some(out)
 }
 
 /// Classifies a (decompressed) `git-upload-pack` request body.
 pub fn classify(body: &[u8], v2: bool) -> Request {
-    let Some(pkts) = parse(body) else { return Request::Upstream };
+    let mut iter = PktIter::new(body);
     let mut wants = Vec::new();
-    let mut data = pkts.iter().filter_map(|p| match p {
-        Pkt::Data(d) => Some(line(d)),
-        _ => None,
-    });
-    if v2 && data.next() != Some(b"command=fetch".as_slice()) {
-        return Request::Upstream;
-    }
-    for l in data {
+    let mut saw_first_data = false;
+    while let Some(res) = iter.next_pkt() {
+        let Ok(pkt) = res else { return Request::Upstream };
+        let Pkt::Data(d) = pkt else { continue };
+        let l = line(d);
+        if !saw_first_data {
+            saw_first_data = true;
+            if v2 {
+                if l != b"command=fetch" {
+                    return Request::Upstream;
+                }
+                continue;
+            }
+        }
         if l.starts_with(b"want-ref ") {
             return Request::Upstream;
         }
@@ -74,25 +144,31 @@ pub fn classify(body: &[u8], v2: bool) -> Request {
     if wants.is_empty() { Request::Upstream } else { Request::Fetch { wants } }
 }
 
+fn want_has_sideband(l: &[u8]) -> bool {
+    l.split(|b| *b == b' ' || *b == 0).any(|cap| cap == b"side-band" || cap == b"side-band-64k")
+}
+
 /// Whether upload-pack's answer to this fetch ends in a sideband-multiplexed pack: the request
 /// says `done` (so a pack follows, not a negotiation round), and it is protocol v2 (whose
 /// `packfile` section is always multiplexed) or a v0 request whose first want asks for
 /// `side-band` or `side-band-64k`. Only then may a progress line go before the final flush.
 pub fn sideband_pack(body: &[u8], v2: bool) -> bool {
-    let Some(pkts) = parse(body) else { return false };
-    let lines: Vec<&[u8]> = pkts
-        .iter()
-        .filter_map(|p| match p {
-            Pkt::Data(d) => Some(line(d)),
-            _ => None,
-        })
-        .collect();
-    let done = lines.contains(&b"done".as_slice());
-    let sideband = v2
-        || lines.iter().find(|l| l.starts_with(b"want ")).is_some_and(|l| {
-            l.split(|b| *b == b' ' || *b == 0)
-                .any(|cap| cap == b"side-band" || cap == b"side-band-64k")
-        });
+    let mut iter = PktIter::new(body);
+    let mut done = false;
+    let mut sideband = v2;
+    let mut saw_want = v2;
+    while let Some(res) = iter.next_pkt() {
+        let Ok(pkt) = res else { return false };
+        let Pkt::Data(d) = pkt else { continue };
+        let l = line(d);
+        if l == b"done" {
+            done = true;
+        }
+        if !saw_want && l.starts_with(b"want ") {
+            saw_want = true;
+            sideband = want_has_sideband(l);
+        }
+    }
     done && sideband
 }
 
@@ -101,25 +177,43 @@ pub fn sideband_pack(body: &[u8], v2: bool) -> bool {
 /// `have`, `shallow`, `deepen*` or `filter` line). Only such a pack, written into the mirror,
 /// leaves it holding everything a later clone of the same wants needs.
 pub fn whole_clone(body: &[u8], v2: bool) -> bool {
-    let Some(pkts) = parse(body) else { return false };
-    let partial = pkts.iter().any(|p| match p {
-        Pkt::Data(d) => {
-            let l = line(d);
-            l.starts_with(b"have ")
-                || l.starts_with(b"shallow ")
-                || l.starts_with(b"deepen")
-                || l.starts_with(b"filter")
+    let mut iter = PktIter::new(body);
+    let mut done = false;
+    let mut sideband = v2;
+    let mut saw_want = v2;
+    while let Some(res) = iter.next_pkt() {
+        let Ok(pkt) = res else { return false };
+        let Pkt::Data(d) = pkt else { continue };
+        let l = line(d);
+        if l.starts_with(b"have ")
+            || l.starts_with(b"shallow ")
+            || l.starts_with(b"deepen")
+            || l.starts_with(b"filter")
+        {
+            return false;
         }
-        _ => false,
-    });
-    !partial && sideband_pack(body, v2)
+        if l == b"done" {
+            done = true;
+        }
+        if !saw_want && l.starts_with(b"want ") {
+            saw_want = true;
+            sideband = want_has_sideband(l);
+        }
+    }
+    done && sideband
 }
 
 /// Whether this fetch asks a partial clone (`filter ...`, as `git clone --filter=blob:none` does).
 pub fn filtered(body: &[u8]) -> bool {
-    parse(body).is_some_and(|pkts| {
-        pkts.iter().any(|p| matches!(p, Pkt::Data(d) if line(d).starts_with(b"filter ")))
-    })
+    let mut iter = PktIter::new(body);
+    let mut found = false;
+    while let Some(res) = iter.next_pkt() {
+        let Ok(pkt) = res else { return false };
+        if !found && matches!(pkt, Pkt::Data(d) if line(d).starts_with(b"filter ")) {
+            found = true;
+        }
+    }
+    found
 }
 
 /// Pulls the pack out of an upload-pack answer as it streams by: the pkt-lines before the
@@ -140,18 +234,10 @@ impl PackDemux {
         Self { v2, ..Self::default() }
     }
 
-    /// The pack bytes in `chunk` (with what an earlier chunk left unfinished), or why this
-    /// answer is not a pack the mirror can keep.
-    pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<u8>, String> {
-        self.pending.extend_from_slice(chunk);
-        let mut out = Vec::new();
+    fn demux_slice(&mut self, buf: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
         let mut at = 0;
-        while let Some(head) = self.pending.get(at..at + 4) {
-            let len = std::str::from_utf8(head)
-                .ok()
-                .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
-                .and_then(|h| usize::from_str_radix(h, 16).ok())
-                .ok_or("not a pkt-line stream")?;
+        while let Some((head, _)) = buf.get(at..).and_then(|rest| rest.split_first_chunk::<4>()) {
+            let len = parse_hex4(head).ok_or("not a pkt-line stream")?;
             if len < 4 {
                 if len == 3 {
                     return Err("bad pkt-line length".to_owned());
@@ -162,7 +248,7 @@ impl PackDemux {
                 at += 4;
                 continue;
             }
-            let Some(data) = self.pending.get(at + 4..at + len) else { break };
+            let Some(data) = buf.get(at + 4..at + len) else { break };
             if !self.in_pack {
                 if self.v2 {
                     self.in_pack = line(data) == b"packfile";
@@ -175,6 +261,9 @@ impl PackDemux {
             if self.in_pack {
                 match data.split_first() {
                     Some((1, pack)) => {
+                        if out.is_empty() && buf.len() > at {
+                            out.reserve(buf.len() - at);
+                        }
                         self.pack_bytes += pack.len() as u64;
                         out.extend_from_slice(pack);
                     }
@@ -190,8 +279,41 @@ impl PackDemux {
             }
             at += len;
         }
-        self.pending.drain(..at);
-        Ok(out)
+        Ok(at)
+    }
+
+    /// The pack bytes in `chunk` (with what an earlier chunk left unfinished), or why this
+    /// answer is not a pack the mirror can keep.
+    pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<u8>, String> {
+        let cap = if self.in_pack { self.pending.len().saturating_add(chunk.len()) } else { 0 };
+        let mut out = Vec::with_capacity(cap);
+        if self.pending.is_empty() {
+            let at = self.demux_slice(chunk, &mut out)?;
+            if let Some(rem) = chunk.get(at..)
+                && !rem.is_empty()
+            {
+                self.pending.extend_from_slice(rem);
+            }
+            return Ok(out);
+        }
+        let mut buf = std::mem::take(&mut self.pending);
+        buf.extend_from_slice(chunk);
+        let res = self.demux_slice(&buf, &mut out);
+        match res {
+            Ok(at) => {
+                if at >= buf.len() {
+                    buf.clear();
+                } else {
+                    buf.drain(..at);
+                }
+                self.pending = buf;
+                Ok(out)
+            }
+            Err(err) => {
+                self.pending = buf;
+                Err(err)
+            }
+        }
     }
 
     /// Whether the pack ended with its closing flush and no bytes trail it.
@@ -206,7 +328,20 @@ impl PackDemux {
 
 /// A sideband progress pkt-line (band 2): git prints it as `remote: <msg>`.
 pub fn progress(msg: &str) -> Vec<u8> {
-    let mut out = format!("{:04x}", msg.len() + 5).into_bytes();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let len = msg.len() + 5;
+    if len <= 0xffff {
+        let mut out = Vec::with_capacity(len);
+        for shift in [12u32, 8, 4, 0] {
+            if let Some(&ch) = HEX.get((len >> shift) & 0xf) {
+                out.push(ch);
+            }
+        }
+        out.push(2);
+        out.extend_from_slice(msg.as_bytes());
+        return out;
+    }
+    let mut out = format!("{len:04x}").into_bytes();
     out.push(2);
     out.extend_from_slice(msg.as_bytes());
     out

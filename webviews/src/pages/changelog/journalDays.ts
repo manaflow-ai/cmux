@@ -1,5 +1,6 @@
 // The day list's logic for JournalPage and SheetPage: a sibling .ts so JournalPage.tsx exports only
 // components (Fast Refresh).
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   useCallback,
   useLayoutEffect,
@@ -90,9 +91,7 @@ export function useDayWindow(
     const place = () =>
       setTop(Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0)));
     place();
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
-    resize?.observe(element.closest("main") ?? element);
-    return () => resize?.disconnect();
+    return observeElementResize(element.closest("main") ?? element, place);
   }, [list, windowed]);
   const [focused, setFocused] = useState<number>();
   const onFocus = (event: FocusEvent<HTMLElement>) => {

@@ -9,6 +9,33 @@ use crate::rpc::RpcError;
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
+/// Where a proven peer's chat with no folder runs.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PeerFolder {
+    /// `~/chats/<name>`, which lasts across reboots.
+    Chats(String),
+    /// `<peer scratch root>/<name>` in the temporary folder.
+    Temp(String),
+}
+
+/// The folder for a chat `name`: a Cloud peer (`vm_boundary::asked`) keeps its own name below
+/// `~/chats`; any other peer of a Cloud machine (a paired device, held in the sandbox) gets a
+/// fresh name there (`scratch::device_chat_name`), never the one it asked for, so it can never
+/// name, and write in, the folder of a chat that runs with full access. On any other machine it
+/// stays in the temporary folder.
+pub(super) fn peer_folder(name: String, cloud_peer: bool, cloud_vm: bool) -> PeerFolder {
+    if cloud_peer {
+        // Daemon starts use numeric surface ids. Keep a peer's numeric session
+        // name in its own namespace so the two paths cannot share a chat.
+        let numeric = name.parse::<u64>().is_ok();
+        PeerFolder::Chats(if numeric { format!("peer-{name}") } else { name })
+    } else if cloud_vm {
+        PeerFolder::Chats(crate::hub::worktree_care::scratch::device_chat_name())
+    } else {
+        PeerFolder::Temp(name)
+    }
+}
+
 /// A proven peer's missing `cwd` that lies inside a root once its nearest existing folder is
 /// resolved: made (owner-only) when `make`, and returned canonical; `Ok(None)` when it would
 /// be made but `make` is off. `Err(None)`: it would lie outside every root, so nothing is
