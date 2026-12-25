@@ -1697,8 +1697,8 @@ export class Control {
       if (p.sends >= 4) continue;
       p.sends++;
       this.log(`machine ${machineId} linked again before session ${t.sessionId} was ready: its start is sent again`);
-      this.o.onSentAgain?.({ op: "session.start", sends: p.sends });
       link.send(p.msg);
+      this.sentAgain({ op: "session.start", sends: p.sends });
     }
   }
 
@@ -1725,9 +1725,18 @@ export class Control {
       if (p.sends > 0) this.log(`machine ${machineId} linked again before it had ${p.msg.op} ${mid}: sent again`);
       if (!link.takesOnce) this.unheard.delete(mid);
       p.sends++;
-      if (p.sends > 1) this.o.onSentAgain?.({ op: p.msg.op, sends: p.sends });
       p.on = link;
       link.send(p.msg);
+      if (p.sends > 1) this.sentAgain({ op: p.msg.op, sends: p.sends });
+    }
+  }
+
+  /** Tells the host, after the send: a counter that throws must not cost the message, nor the ones behind it. */
+  private sentAgain(what: SentAgain) {
+    try {
+      this.o.onSentAgain?.(what);
+    } catch (e) {
+      this.log(`onSentAgain threw: ${(e as Error)?.message ?? e}`);
     }
   }
 

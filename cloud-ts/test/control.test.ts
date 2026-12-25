@@ -65,7 +65,11 @@ test("only an agent that takes a message once gets one twice, and a word neither
   try {
     const c = app.control;
     const again: SentAgain[] = [];
-    (c as unknown as { o: ControlOpts }).o.onSentAgain = (what) => again.push(what);
+    // A counter that throws costs no message: everything below holds with it.
+    (c as unknown as { o: ControlOpts }).o.onSentAgain = (what) => {
+      again.push(what);
+      throw new Error("the host's counter failed");
+    };
     const t = c.createThread({ agent: "echo", prompt: "Reply with exactly: ok" });
     for (let i = 0; i < 300 && c.getThread(t.id)!.marks.turn_end === undefined; i++) await Bun.sleep(50);
     const machineId = c.getThread(t.id)!.machineId!;
@@ -86,11 +90,13 @@ test("only an agent that takes a message once gets one twice, and a word neither
     const a = linked(true);
     const id = await c.prompt(t.id, "second");
     expect(a.prompts().map((m) => m.mid)).toEqual([id]);
+    const third = await c.prompt(t.id, "third"); // behind it, and lost with it
     const b = linked(true);
-    expect(b.prompts().map((m) => m.mid)).toEqual([id]);
+    expect(b.prompts().map((m) => m.mid)).toEqual([id, third]);
+    c.onMachineMessage(machineId, b.link, { op: "session.got", mid: third });
     c.onMachineMessage(machineId, b.link, { op: "session.got", mid: id });
     expect(linked(true).prompts().length).toBe(0);
-    expect(again).toEqual([{ op: "session.prompt", sends: 2 }]); // told once, for the one that went twice
+    expect(again).toEqual([id, third].map(() => ({ op: "session.prompt", sends: 2 }))); // told once for each that went twice
     // This is what an older control plane does with `session.got`: a word it does not know changes nothing.
     const seen = app.store.events(t.id).length;
     c.onMachineMessage(machineId, b.link, { op: "no.such.word", mid: id } as never);
