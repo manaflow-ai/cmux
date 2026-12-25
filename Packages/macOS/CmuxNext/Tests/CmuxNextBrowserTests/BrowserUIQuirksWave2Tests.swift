@@ -309,6 +309,21 @@ struct BrowserUIQuirksWave2Tests {
         #expect(tab.findCalls.isEmpty, "stopFind() before queued find task starts must prevent tab.find from running")
     }
 
+    @Test func staleLiveResultBeforeQueuedFindStartsDoesNotDropNewSearchCount() async {
+        let tab = FindSpyTab()
+        let bar = FindBarView(frame: NSRect(x: 0, y: 0, width: 260, height: 32))
+        bar.tab = tab
+        tab.nextFindResult = BrowserFindResult(matchFound: true, matchCount: 5, currentIndex: 1)
+
+        // Queue a new search; before its Task begins, an older search delivers a stale count via onFindResult.
+        bar.pill.simulateTyping("new")
+        tab.onFindResult?(BrowserFindResult(matchFound: true, matchCount: 99, currentIndex: 1))
+        await Task.yield()
+        await Task.yield()
+        #expect(bar.pill.countText.contains("5") && !bar.pill.countText.contains("99"),
+                "Stale onFindResult before the queued search starts must not suppress or overwrite the new search count")
+    }
+
     // MARK: - Fix 4: VerificationSuggestionController key monitor scope
 
     @Test func verificationSuggestionOnlyOwnsKeysTargetedAtThisTabsPage() throws {
