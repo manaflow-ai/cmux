@@ -3546,81 +3546,6 @@ jobs:
             )
           }
 
-          build_machine_manifest() {
-            local directory="$1"
-            local dependency_directory="$2"
-            directory="$(cd "$directory" && pwd)"
-            dependency_directory="$(cd "$dependency_directory" && pwd)"
-            local version="0.0.0-r2.sha-${GITHUB_SHA}"
-            local release_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/chatmux-relay-r2-${GITHUB_SHA}"
-            local workflow_run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            python3 - "$directory" "$dependency_directory" "$GITHUB_SHA" "$version" \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$release_url" "$workflow_run_url" <<'PY'
-          import hashlib
-          import json
-          import os
-          import pathlib
-          import sys
-          from typing import Any
-
-          directory = pathlib.Path(sys.argv[1])
-          dependency_directory = pathlib.Path(sys.argv[2])
-          source_commit = sys.argv[3]
-          version = sys.argv[4]
-          server_url = sys.argv[5].rstrip("/")
-          repository = sys.argv[6]
-          run_id = sys.argv[7]
-          release_url = sys.argv[8]
-          workflow_run_url = sys.argv[9]
-          if not source_commit or not run_id:
-              raise SystemExit("source commit and workflow run are required")
-          source_repository = f"{server_url}/{repository}"
-          if not source_repository.startswith("https://github.com/"):
-              raise SystemExit("machine manifest requires a GitHub source repository")
-          targets = (
-              "aarch64-apple-darwin",
-              "x86_64-apple-darwin",
-              "x86_64-unknown-linux-musl",
-              "aarch64-unknown-linux-musl",
-          )
-          if not os.environ.get("CMUX_TUI_DARWIN_X86_64"):
-              targets = tuple(t for t in targets if t != "x86_64-apple-darwin")
-          if "CMUX_TUI_DARWIN_ONLY" in os.environ:
-              targets = tuple(t for t in targets if "-linux-" not in t)
-
-          def record(path: pathlib.Path, name: str, prefix: str) -> dict[str, Any]:
-              if path.name != name or not path.is_file():
-                  raise SystemExit(f"missing machine artifact: {path}")
-              return {
-                  "name": name,
-                  "url": f"https://files.cmux.com/{prefix}/{source_commit}/{name}",
-                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                  "size": path.stat().st_size,
-              }
-
-          artifacts: dict[str, dict[str, dict[str, Any]]] = {}
-          for target in targets:
-              relay_name = f"chatmux-relay-{target}"
-              tui_name = f"cmux-tui-{target}"
-              artifacts[target] = {
-                  "chatmux-relay": record(directory / relay_name, relay_name, "chatmux-relay"),
-                  "cmux-tui": record(directory / tui_name, tui_name, "chatmux-relay"),
-              }
-
-          manifest = {
-              "schemaVersion": 1,
-              "sourceRepository": source_repository,
-              "sourceCommit": source_commit,
-              "version": version,
-              "workflowRunUrl": workflow_run_url,
-              "releaseUrl": release_url,
-              "artifacts": artifacts,
-          }
-          (directory / (os.environ.get("MANIFEST_FILENAME") or "manifest.json")).write_text(json.dumps(manifest, indent=2) + "\n")
-          print(json.dumps(manifest, indent=2))
-          PY
-          }
-
           machine_targets=(
             aarch64-apple-darwin
             ${CMUX_TUI_DARWIN_X86_64:+x86_64-apple-darwin}
@@ -3641,7 +3566,7 @@ jobs:
             MANIFEST_FILENAME=manifest.json build_manifest assets/cmux-tui-windows cmux-tui- cmux-tui-windows-checksums.txt
           fi
           build_manifest assets/cmux-relay cmux-relay- "cmux-relay${checksums_suffix}"
-          build_machine_manifest assets/chatmux-relay assets/cmux-tui
+          python3 scripts/cmux-next/machine_manifest.py assets/chatmux-relay
 
       - name: Verify Unix manifests before upload
         env:
