@@ -217,6 +217,29 @@ class GuardTests(unittest.TestCase):
                          [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
         self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
 
+    def test_a_plan_read_with_no_account_counts_its_teams_and_names_none(self):
+        msg = "cloud.entitlement.no_stack_user"
+        self.assertTrue(logs.count_needle_ok(msg))
+        self.assertEqual(logs.window_needle([msg]), msg)
+        events = [event({"msg": msg, "team": "team_" + c * 20}) for c in "aaab"]
+        for i, e in enumerate(events):
+            e["$metadata"]["id"] = f"n{i}"
+        head, rows = logs.window_totals(events, [msg])
+        self.assertEqual([(r["log"], r["n"]) for r in rows], [({"msg": msg}, 4)])
+        self.assertEqual(head["distinct_teams"], [{"log": {"msg": msg}, "teams": 2}])
+        counted, days = logs.count_totals({msg: (events, 1, 0)}, 1)
+        self.assertEqual((counted["distinct_teams"], counted["per_needle"][msg]["events"]), ({msg: 2}, 4))
+        self.assertNotRegex(json.dumps([head, rows, counted, days]), r"team_|aaaa|\"team\"")
+
+    def test_idle_kept_says_an_update_time_and_the_chat_controllers_clock(self):
+        def kept(**row):
+            row = {"msg": "cloud.idle.kept", "team": TEAM, "machine": VM, "running_s": 90_000, **row}
+            return logs.window_totals([event(row)], ["cloud.idle.kept"])[1][0]["log"]
+
+        self.assertEqual(kept(why="recent", active_at="update", active_s=7_200)["active_at"], "update")
+        self.assertNotIn("active_at", kept(why="recent", active_at="Jane"))
+        self.assertEqual(kept(why="owner_clock")["why"], "owner_clock")
+
     def test_a_taken_key_and_a_refused_sweep_leave_as_fixed_words(self):
         def left(msg, **row):
             rows = logs.window_totals([event({"msg": msg, **row})], [msg])[1]
@@ -262,6 +285,22 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn(VM, json.dumps(rows))
         # The one msg is asked of the query itself: every line of the Worker would fill the pages in three minutes.
         self.assertEqual(logs.window_needle(["http.request"]), "http.request")
+
+    def test_count_of_one_route_names_the_calls_that_worked_too(self):
+        def req(method, status, route="/v1/homes", day=0, **more):
+            return event({"msg": "http.request", "method": method, "route": route, "status": status, "ms": 7 + day, **more})
+
+        self.assertTrue(logs.count_needle_ok("/v1/homes"))
+        self.assertFalse(logs.count_needle_ok("/v1/homes/" + VM))
+        self.assertFalse(logs.count_needle_ok("/v1/cloud/machines"))
+        calls = [req("POST", 201), req("POST", 201, day=1), req("POST", 401), req("GET", 200, team=TEAM), req("Jane", "x")]
+        others = [req("GET", 200, route="/v1/homes/:"), event({"msg": "x", "text": "/v1/homes " + VM})]
+        head, rows = logs.count_totals({"/v1/homes": (calls + others, 1, 0)}, 7)
+        self.assertEqual(head["per_needle"]["/v1/homes"], {"events": 5, "other_text": 2, "reads": 1, "chunks_cut": 0})
+        self.assertEqual(sorted((r["method"], r["http"], r["n"]) for r in rows),
+                         [("GET", "200", 1), ("OTHER", "unknown", 1), ("POST", "201", 2), ("POST", "401", 1)])
+        self.assertNotIn(VM, json.dumps(rows))
+        self.assertNotIn(TEAM, json.dumps(rows))
 
     def test_window_ranks_durable_object_cpu_by_rpc_method(self):
         # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
@@ -1460,6 +1499,21 @@ class QueryTests(unittest.TestCase):
                 logs.query("fixture-token", PROD, 1, 2)
         self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 403")
 
+    def test_a_rate_limited_query_waits_as_told_and_goes_on(self):
+        def limited(after=None):
+            return urllib.error.HTTPError("https://x", 429, "Too Many Requests", {"retry-after": after} if after else {}, io.BytesIO(b""))
+
+        answers = [limited("7"), limited(), limited("9999"), io.BytesIO(b'{"result": {}}')]
+        with patch.object(logs.urllib.request, "urlopen", side_effect=answers), patch.object(logs.time, "sleep") as sleep:
+            self.assertEqual(logs.query("fixture-token", PROD, 1, 2), {"result": {}})
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [7, 30, 300])
+        # Not forever.
+        with patch.object(logs.urllib.request, "urlopen", side_effect=[limited()] * 9), patch.object(logs.time, "sleep") as sleep:
+            with self.assertRaises(SystemExit) as raised:
+                logs.query("fixture-token", PROD, 1, 2)
+        self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 429")
+        self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 225)
+
 
 class IdNeedleTests(unittest.TestCase):
     """An id-scoped read asks the telemetry query for the id's own events (its `needle`). Production logs more events in
@@ -1661,6 +1715,52 @@ class CountTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
             self.assertNotIn(leak, text)
         self.assertEqual(set(json.loads(out)), {"row_count", "pointer"})
+
+    def test_a_chat_clocks_own_pauses_are_asked_for_by_name(self):
+        # Production 2026-12-25: two windows for cv2.idle.paused stopped at 20,000 events and kept nothing.
+        self.assertEqual(logs.window_needle(["cv2.idle.paused"]), "cv2.idle.paused")
+        self.assertTrue(logs.count_needle_ok("cv2.idle.paused"))
+        paused = [event({"event": "cv2.idle.paused", "machine": VM, "idle_s": s, "limit_s": 60, **more})
+                  for s, more in ((64, {}), (75, {}), (61, {"woken": True}))]
+        for i, e in enumerate(paused):
+            e["$metadata"]["id"] = f"e{i}"
+        head, rows = logs.count_totals({"cv2.idle.paused": (paused, 1, 0)}, 1)
+        self.assertEqual(head["per_needle"]["cv2.idle.paused"]["events"], 3)
+        self.assertEqual(sorted((r.get("woken", False), r["n"], r["sums"]["idle_s"]) for r in rows),
+                         [(False, 2, 139), (True, 1, 61)])
+        self.assertNotIn(VM, json.dumps(rows))
+
+    def test_a_wake_a_restart_cut_off_is_read_by_state_and_age(self):
+        self.assertEqual(logs.window_needle(["cv2.wake.left"]), "cv2.wake.left")
+        self.assertTrue(logs.count_needle_ok("cv2.wake.left"))
+        left = [event({"event": "cv2.wake.left", "state": state, "age_s": age})
+                for state, age in (("resuming", 4), ("resuming", 172_800), ("pausing", 7), ("Not A State", 1))]
+        for i, e in enumerate(left):
+            e["$metadata"]["id"] = f"e{i}"
+        _, rows = logs.count_totals({"cv2.wake.left": (left, 1, 0)}, 1)
+        self.assertEqual(sorted((r.get("state", ""), r["n"], r["sums"]["age_s"]) for r in rows),
+                         [("", 1, 1), ("pausing", 1, 7), ("resuming", 2, 172_804)])
+
+    def test_a_failed_agent_install_says_where_and_never_the_machines_words(self):
+        head = "cloud v2 bind: install exec exit"
+        def row(text):
+            got = logs.line({"timestamp": 1, "$metadata": {"message": text}, "source": {"message": text}})
+            return got.get("log")
+        self.assertEqual(logs.window_needle([head]), head)
+        self.assertTrue(logs.count_needle_ok(head))
+        self.assertEqual(
+            row(f"{head} 1, trying again: mv: cannot stat '/home/anna/x/boot.json.new': No such file or directory\n"
+                'cv2-install failed (exit 1) at line 6: mv -f "$d/boot.json.new" "$d/boot.json"'),
+            {"msg": head, "exit": 1, "at_line": 6, "step": "mv", "file": "boot.json", "why": "no_file"})
+        self.assertEqual(
+            row(f"{head} 1, trying again: Failed to connect to bus: Host is down\n"
+                "cv2-install failed (exit 1) at line 90: sudo -n systemctl start x"),
+            {"msg": head, "exit": 1, "at_line": 90, "step": "sudo", "why": "systemd_bus"})
+        self.assertEqual(row(f"{head} 255, trying again: no output"), {"msg": head, "exit": 255, "why": "no_output"})
+        # Words of the machine's own leave nothing but "other".
+        secret = row(f"{head} 7, trying again: anna@example.com token=abc\ncv2-install failed (exit 7) at line 3: hunter2 anna")
+        self.assertEqual(secret, {"msg": head, "exit": 7, "at_line": 3, "step": "other", "why": "other"})
+        self.assertIsNone(row(f"x {head} 1, trying again: no output"))
 
     def test_count_says_whose_plan_paid_included_calls_by_word_only(self):
         paid = "model route: included call paid by"

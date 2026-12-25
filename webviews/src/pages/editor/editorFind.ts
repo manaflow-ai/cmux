@@ -30,8 +30,8 @@ export interface FindTarget {
   caret(): { lineNumber: number; column: number };
   /** The selected text (one line), or empty. */
   selectedText(): string;
-  /** Selects `active` and reveals it; paints every match, or clears them all for an empty list. */
-  show(matches: readonly FindRange[], active: number): void;
+  /** Paints every match (or clears them for an empty list); when `reveal` is not false, selects and reveals `active`. */
+  show(matches: readonly FindRange[], active: number, reveal?: boolean): void;
   /** Gives the keyboard back to the editor. */
   focus(): void;
   /** The document cannot change (no replace row). Absent: editable. */
@@ -72,6 +72,7 @@ const before = (a: FindRange, line: number, column: number) =>
 export class EditorFind {
   private state: EditorFindState = CLOSED;
   private target: FindTarget | null = null;
+  private replacing = false;
   private readonly listeners = new Set<() => void>();
 
   subscribe = (listener: () => void) => {
@@ -113,7 +114,12 @@ export class EditorFind {
   replace = () => {
     const match = this.state.matches[this.state.active];
     if (!match || !this.canReplace() || !this.state.replaceOpen) return;
-    this.target?.replace?.([match], this.state.replacement);
+    this.replacing = true;
+    try {
+      this.target?.replace?.([match], this.state.replacement);
+    } finally {
+      this.replacing = false;
+    }
     // The next match is the first one after the text just written: a replacement that contains
     // the query would otherwise be found again in the same place, and Replace never moved on.
     const lines = this.state.replacement.split("\n");
@@ -129,7 +135,12 @@ export class EditorFind {
     if (!this.state.matches.length || !this.canReplace() || !this.state.replaceOpen) return;
     // The pill may hold only the first MATCH_LIMIT: the rest are found again for the replace.
     const every = this.target?.findMatches(this.state.query, this.state.matchCase, true) ?? this.state.matches;
-    this.target?.replace?.(every, this.state.replacement);
+    this.replacing = true;
+    try {
+      this.target?.replace?.(every, this.state.replacement);
+    } finally {
+      this.replacing = false;
+    }
     this.search({ ...this.state, active: 0 }, false);
   };
 
@@ -162,9 +173,9 @@ export class EditorFind {
     this.target?.focus();
   };
 
-  /** The document changed: search it again, keeping the active match's place. */
+  /** The document changed: update match decorations and counts without hijacking the editor cursor or scroll. */
   refresh(): void {
-    if (this.state.open) this.search(this.state, false);
+    if (this.state.open && !this.replacing) this.search(this.state, false, false);
   }
 
   private step(direction: 1 | -1): void {
@@ -178,7 +189,7 @@ export class EditorFind {
   }
 
   /** `from`: true starts at the caret; a position starts there; false keeps the active index. */
-  private search(next: EditorFindState, from: boolean | { lineNumber: number; column: number }): void {
+  private search(next: EditorFindState, from: boolean | { lineNumber: number; column: number }, reveal = true): void {
     const matches = next.open && next.query && this.target ? this.target.findMatches(next.query, next.matchCase) : [];
     let active = 0;
     if (matches.length) {
@@ -192,7 +203,7 @@ export class EditorFind {
       }
     }
     this.set({ ...next, matches, active });
-    if (next.open) this.target?.show(matches, active);
+    if (next.open) this.target?.show(matches, active, reveal);
   }
 
   private set(state: EditorFindState): void {
