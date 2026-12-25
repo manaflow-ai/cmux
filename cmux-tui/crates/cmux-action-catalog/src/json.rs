@@ -197,12 +197,35 @@ fn binding_list(values: &[Binding]) -> Value {
     values.iter().map(binding).collect()
 }
 
+/// Serialized JSON array for each 4-bit modifier mask (`CTRL=1, OPT=2, SHIFT=4, CMD=8`),
+/// matching `shortcut(s)["modifiers"].to_string()` for sorting without allocating.
+const MODIFIERS_SORT_KEY: [&str; 16] = [
+    "[]",
+    r#"["ctrl"]"#,
+    r#"["opt"]"#,
+    r#"["ctrl","opt"]"#,
+    r#"["shift"]"#,
+    r#"["ctrl","shift"]"#,
+    r#"["opt","shift"]"#,
+    r#"["ctrl","opt","shift"]"#,
+    r#"["cmd"]"#,
+    r#"["ctrl","cmd"]"#,
+    r#"["opt","cmd"]"#,
+    r#"["ctrl","opt","cmd"]"#,
+    r#"["shift","cmd"]"#,
+    r#"["ctrl","shift","cmd"]"#,
+    r#"["opt","shift","cmd"]"#,
+    r#"["ctrl","opt","shift","cmd"]"#,
+];
+
 /// The keys that type into a text field, by key and then modifiers (a set: the order is the
 /// dump's, so both sides compare).
 fn text_input_keys() -> Vec<Value> {
-    let mut keys: Vec<Value> = bindings::TEXT_INPUT_KEYS.iter().map(shortcut).collect();
-    keys.sort_by_key(|k| (k["key"].as_str().unwrap_or("").to_owned(), k["modifiers"].to_string()));
-    keys
+    let mut ordered: Vec<&Shortcut> = bindings::TEXT_INPUT_KEYS.iter().collect();
+    ordered.sort_by_key(|s| {
+        (s.key, MODIFIERS_SORT_KEY.get(usize::from(s.modifiers & 0x0f)).copied().unwrap_or("[]"))
+    });
+    ordered.into_iter().map(shortcut).collect()
 }
 
 /// The whole catalog in the language at `locale`, as a JSON value: every field of every
@@ -211,50 +234,197 @@ pub fn catalog_value(locale: usize) -> Value {
     catalog_with(locale, |a| action(a, locale))
 }
 
-/// `value` without the members that hold their default (null, false, an empty list or
-/// object), recursively inside objects except an argument's `kind` (`{"int": null}` is an int
-/// with no range): what the app decodes.
-fn compact(value: Value) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(k, v)| if k == "kind" { (k, v) } else { (k, compact(v)) })
-                .filter(|(_, v)| match v {
-                    Value::Null | Value::Bool(false) => false,
-                    Value::Array(a) => !a.is_empty(),
-                    Value::Object(o) => !o.is_empty(),
-                    _ => true,
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.into_iter().map(compact).collect()),
-        other => other,
+fn compact_shortcut(value: &Shortcut) -> Value {
+    let mut map = Map::new();
+    map.insert("key".to_owned(), Value::String(value.key.to_owned()));
+    if value.modifiers & (CTRL | OPT | SHIFT | CMD) != 0 {
+        let mut modifiers = Vec::with_capacity(4);
+        for (bit, name) in [(CTRL, "ctrl"), (OPT, "opt"), (SHIFT, "shift"), (CMD, "cmd")] {
+            if value.modifiers & bit != 0 {
+                modifiers.push(Value::String(name.to_owned()));
+            }
+        }
+        map.insert("modifiers".to_owned(), Value::Array(modifiers));
     }
+    Value::Object(map)
+}
+
+fn compact_placement(value: &Placement, locale: usize) -> Value {
+    let mut map = Map::new();
+    map.insert("context".to_owned(), Value::String(value.context.to_owned()));
+    map.insert("group".to_owned(), Value::String(value.group.to_owned()));
+    map.insert("rank".to_owned(), Value::from(value.rank));
+    map.insert("style".to_owned(), Value::String(value.style.to_owned()));
+    if let Some(parent) = value.parent {
+        map.insert("parent".to_owned(), Value::String(parent.to_owned()));
+    }
+    if let Some(folder) = value.folder {
+        map.insert("folder".to_owned(), Value::String(folder.to_owned()));
+    }
+    if let Some(label) = &value.label {
+        map.insert("label".to_owned(), text(label, locale));
+    }
+    Value::Object(map)
+}
+
+fn compact_argument(value: &Argument, locale: usize) -> Value {
+    let kind = match value.kind {
+        ArgKind::String => Value::String("string".to_owned()),
+        ArgKind::Bool => Value::String("bool".to_owned()),
+        ArgKind::Int(range) => {
+            json!({ "int": opt(range, |(min, max)| json!({ "min": min, "max": max })) })
+        }
+        ArgKind::Enumeration(values) => json!({ "enumeration": cases(values, locale) }),
+        ArgKind::Target(kind) => json!({ "target": kind }),
+    };
+    let mut map = Map::new();
+    map.insert("name".to_owned(), Value::String(value.name.to_owned()));
+    map.insert("title".to_owned(), text(&value.title, locale));
+    map.insert("kind".to_owned(), kind);
+    if value.required {
+        map.insert("isRequired".to_owned(), Value::Bool(true));
+    }
+    if let Some(s) = &value.suggestions {
+        let mut smap = Map::new();
+        smap.insert("source".to_owned(), Value::String(s.source.to_owned()));
+        if !s.pinned.is_empty() {
+            smap.insert("pinned".to_owned(), cases(s.pinned, locale));
+        }
+        if let Some(other_title) = &s.other_title {
+            smap.insert("otherTitle".to_owned(), text(other_title, locale));
+        }
+        if s.allows_multiple {
+            smap.insert("allowsMultiple".to_owned(), Value::Bool(true));
+        }
+        if let Some(list) = request::list_source(s.source) {
+            smap.insert("list".to_owned(), list_source(list));
+        }
+        map.insert("suggestions".to_owned(), Value::Object(smap));
+    }
+    if value.is_target_name {
+        map.insert("isTargetName".to_owned(), Value::Bool(true));
+    }
+    if value.is_target_description {
+        map.insert("isTargetDescription".to_owned(), Value::Bool(true));
+    }
+    if value.is_supplied_by_target {
+        map.insert("isSuppliedByTarget".to_owned(), Value::Bool(true));
+    }
+    if value.asked_in_palette {
+        map.insert("isAskedInPalette".to_owned(), Value::Bool(true));
+    }
+    Value::Object(map)
+}
+
+fn str_array(items: &[&str]) -> Value {
+    Value::Array(items.iter().map(|s| Value::String((*s).to_owned())).collect())
 }
 
 /// One action as the app decodes it: no `computed`, no default members; with its catalog
-/// `request` and each `op:` suggestion source's `list`, added after [`compact`] (a `false`
-/// constant is a value, not a default). The app keeps both beside its descriptors, so they are
+/// `request` and each `op:` suggestion source's `list`, built directly without allocating and
+/// stripping default fields or `computed`. The app keeps both beside its descriptors, so they are
 /// not in the full form the Swift dump compares (`catalog_value`).
 pub fn app_action(value: &Action, locale: usize) -> Value {
-    let mut row = action(value, locale);
-    if let Some(map) = row.as_object_mut() {
-        map.remove("computed");
+    let mut map = Map::new();
+    map.insert("id".to_owned(), Value::String(value.id.to_owned()));
+    map.insert("group".to_owned(), Value::String(value.group.to_owned()));
+    map.insert("title".to_owned(), text(&value.title, locale));
+    if let Some(hint) = &value.hint {
+        map.insert("hint".to_owned(), text(hint, locale));
     }
-    let mut row = compact(row);
-    if let Some(map) = row.as_object_mut() {
-        if let Some(request) = &value.request {
-            map.insert("request".to_owned(), catalog_request(request));
-        }
-        let arguments = map.get_mut("arguments").and_then(Value::as_array_mut);
-        for (argument, declared) in arguments.into_iter().flatten().zip(value.arguments) {
-            let list = declared.suggestions.and_then(|s| request::list_source(s.source));
-            if let (Some(list), Some(suggestions)) = (list, argument.get_mut("suggestions")) {
-                suggestions["list"] = list_source(list);
+    if let Some(description) = value.description {
+        map.insert("description".to_owned(), Value::String(description.to_owned()));
+    }
+    if !value.keywords.is_empty() {
+        map.insert("keywords".to_owned(), str_array(value.keywords));
+    }
+    if let Some(sc) = &value.default_shortcut {
+        map.insert("defaultShortcut".to_owned(), compact_shortcut(sc));
+    }
+    if let Some(label) = value.shortcut_label {
+        map.insert("shortcutLabel".to_owned(), Value::String(label.to_owned()));
+    }
+    if let Some(family) = value.shortcut_family {
+        map.insert("shortcutFamily".to_owned(), Value::String(family.to_owned()));
+    }
+    if let Some(chord) = &value.default_chord {
+        let mut cmap = Map::new();
+        cmap.insert("first".to_owned(), compact_shortcut(&chord.first));
+        cmap.insert("second".to_owned(), compact_shortcut(&chord.second));
+        map.insert("defaultChord".to_owned(), Value::Object(cmap));
+    }
+    map.insert("category".to_owned(), Value::String(value.category.to_owned()));
+    map.insert("symbol".to_owned(), Value::String(value.symbol.to_owned()));
+    if value.surfaces & (PALETTE | KEYBOARD | MENU | CONTEXT_MENU) != 0 {
+        let mut surfaces = Vec::with_capacity(4);
+        for (bit, name) in SURFACES {
+            if value.surfaces & bit != 0 {
+                surfaces.push(Value::String(name.to_owned()));
             }
         }
+        map.insert("surfaces".to_owned(), Value::Array(surfaces));
     }
-    row
+    let plan = &value.surface_plan;
+    let mut plan_map = Map::new();
+    plan_map.insert("palette".to_owned(), decision(plan.palette));
+    if let Some(cli) = plan.cli {
+        plan_map.insert("cli".to_owned(), decision(cli));
+    }
+    if !plan.context_menus.is_empty() {
+        plan_map.insert(
+            "contextMenus".to_owned(),
+            Value::Array(plan.context_menus.iter().map(|p| compact_placement(p, locale)).collect()),
+        );
+    }
+    if let Some(exemption) = plan.context_menu_exemption {
+        plan_map.insert("contextMenuExemption".to_owned(), Value::String(exemption.to_owned()));
+    }
+    if let Some(exemption) = plan.mcp_exemption {
+        plan_map.insert("mcpExemption".to_owned(), Value::String(exemption.to_owned()));
+    }
+    map.insert("surfacePlan".to_owned(), Value::Object(plan_map));
+    if !value.requires.is_empty() {
+        map.insert("requires".to_owned(), str_array(value.requires));
+    }
+    if !value.arguments.is_empty() {
+        map.insert(
+            "arguments".to_owned(),
+            Value::Array(value.arguments.iter().map(|a| compact_argument(a, locale)).collect()),
+        );
+    }
+    if !value.targets.is_empty() {
+        map.insert("targets".to_owned(), str_array(value.targets));
+    }
+    if let Some(pt) = value.palette_target {
+        map.insert("paletteTarget".to_owned(), Value::String(pt.to_owned()));
+    }
+    if let Some(pts) = value.palette_target_source {
+        map.insert("paletteTargetSource".to_owned(), Value::String(pts.to_owned()));
+    }
+    map.insert("cliName".to_owned(), Value::String(value.cli_name.to_owned()));
+    if let Some(mm) = value.main_menu {
+        map.insert("mainMenu".to_owned(), Value::String(mm.to_owned()));
+    }
+    for (flag, key) in [
+        (value.is_debug_only, "isDebugOnly"),
+        (value.is_destructive, "isDestructive"),
+        (value.starts_terminal, "startsTerminal"),
+        (value.waits_for_result, "waitsForResult"),
+        (value.focuses, "focuses"),
+        (value.is_person_only, "isPersonOnly"),
+        (value.is_global_hot_key, "isGlobalHotKey"),
+        (value.waits_for_person, "waitsForPerson"),
+        (value.waits_for_keyed_create, "waitsForKeyedCreate"),
+        (value.opens_workspace_content, "opensWorkspaceContent"),
+    ] {
+        if flag {
+            map.insert(key.to_owned(), Value::Bool(true));
+        }
+    }
+    if let Some(request) = &value.request {
+        map.insert("request".to_owned(), catalog_request(request));
+    }
+    Value::Object(map)
 }
 
 fn catalog_with(locale: usize, row: impl Fn(&Action) -> Value) -> Value {
@@ -318,8 +488,10 @@ fn catalog_with(locale: usize, row: impl Fn(&Action) -> Value) -> Value {
         "context_menu_trees": crate::context_menus::trees_json(),
         // Each action's default key routing tier other than navigation (crate::key_tiers).
         "key_tiers": crate::actions()
-            .filter(|a| crate::key_tiers::default_tier(a) != "navigation")
-            .map(|a| (a.id.to_owned(), json!(crate::key_tiers::default_tier(a))))
+            .filter_map(|a| {
+                let tier = crate::key_tiers::default_tier(a);
+                (tier != "navigation").then(|| (a.id.to_owned(), Value::String(tier.to_owned())))
+            })
             .collect::<Map<String, Value>>(),
         // The menus built by hand in their views (crate::hand_built_menus), in the export's order:
         // the export lists them as `context_menus_not_exported`.

@@ -16,16 +16,25 @@ include!(concat!(env!("OUT_DIR"), "/strings.rs"));
 /// The index of `locale` in [`LOCALES`]: an exact match (`pt-BR`, `zh-Hant`), else its
 /// language (`ja-JP` -> `ja`, `zh-Hans-CN` -> `zh-Hans`), else English.
 pub fn locale_index(locale: &str) -> usize {
-    let normalized = locale.replace('_', "-");
-    let mut parts: Vec<&str> = normalized.split('-').collect();
-    while !parts.is_empty() {
-        let prefix = parts.join("-");
-        if let Some(index) = LOCALES.iter().position(|known| known.eq_ignore_ascii_case(&prefix)) {
+    if locale.is_empty() {
+        return 0;
+    }
+    let normalized;
+    let mut prefix: &str = if locale.as_bytes().contains(&b'_') {
+        normalized = locale.replace('_', "-");
+        normalized.as_str()
+    } else {
+        locale
+    };
+    loop {
+        if let Some(index) = LOCALES.iter().position(|known| known.eq_ignore_ascii_case(prefix)) {
             return index;
         }
-        parts.pop();
+        match prefix.rfind('-') {
+            Some(pos) => prefix = prefix.get(..pos).unwrap_or(""),
+            None => return 0,
+        }
     }
-    0
 }
 
 /// The translation of `table`/`key` in the language at `index`, if the table has one.
@@ -49,7 +58,7 @@ pub fn resolve(text: &Text, index: usize) -> String {
     match text.strip {
         Some((table, key, en)) => {
             let prefix = if index == 0 { en } else { lookup(table, key, index).unwrap_or(en) };
-            value.replace(prefix, "")
+            if value.contains(prefix) { value.replace(prefix, "") } else { value }
         }
         None => value,
     }

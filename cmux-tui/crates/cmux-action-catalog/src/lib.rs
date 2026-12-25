@@ -33,7 +33,7 @@ pub mod tables;
 pub mod text;
 pub mod when_clause;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 pub use model::*;
@@ -64,14 +64,72 @@ pub fn find(id: &str) -> Option<&'static Action> {
         .or_else(|| legacy_alias(id).and_then(|canonical| index.get(canonical).copied()))
 }
 
+struct LookupTables {
+    legacy_aliases: HashMap<&'static str, &'static str>,
+    categories: HashMap<&'static str, &'static Category>,
+    family_by_member: HashMap<&'static str, &'static PaletteFamily>,
+    daily: HashSet<&'static str>,
+    niche: HashSet<&'static str>,
+    duplicates: HashMap<&'static str, &'static str>,
+    suggestion_rank: HashMap<&'static str, usize>,
+    default_aliases: HashMap<&'static str, Vec<&'static Binding>>,
+}
+
+fn lookups() -> &'static LookupTables {
+    static LOOKUPS: OnceLock<LookupTables> = OnceLock::new();
+    LOOKUPS.get_or_init(|| {
+        let mut legacy_aliases = HashMap::with_capacity(tables::LEGACY_ALIASES.len());
+        for &(old, new) in tables::LEGACY_ALIASES {
+            legacy_aliases.entry(old).or_insert(new);
+        }
+        let mut categories = HashMap::with_capacity(tables::CATEGORIES.len());
+        for category in tables::CATEGORIES {
+            categories.entry(category.id).or_insert(category);
+        }
+        let mut family_by_member = HashMap::new();
+        for family in palette::FAMILIES {
+            for &member in family.members {
+                family_by_member.entry(member).or_insert(family);
+            }
+        }
+        let daily: HashSet<&'static str> = palette::DAILY.iter().copied().collect();
+        let niche: HashSet<&'static str> = palette::NICHE.iter().copied().collect();
+        let mut duplicates = HashMap::with_capacity(palette::DUPLICATES.len());
+        for &(dup, canonical) in palette::DUPLICATES {
+            duplicates.entry(dup).or_insert(canonical);
+        }
+        let mut suggestion_rank = HashMap::with_capacity(palette::SUGGESTIONS.len());
+        for (rank, &id) in palette::SUGGESTIONS.iter().enumerate() {
+            suggestion_rank.entry(id).or_insert(rank);
+        }
+        let mut default_aliases: HashMap<&'static str, Vec<&'static Binding>> = HashMap::new();
+        for binding in bindings::alias_entries() {
+            let entry = default_aliases.entry(binding.command).or_default();
+            if !entry.iter().any(|existing| existing.keys == binding.keys) {
+                entry.push(binding);
+            }
+        }
+        LookupTables {
+            legacy_aliases,
+            categories,
+            family_by_member,
+            daily,
+            niche,
+            duplicates,
+            suggestion_rank,
+            default_aliases,
+        }
+    })
+}
+
 /// The catalog id an old id stands for, if `id` is one.
 pub fn legacy_alias(id: &str) -> Option<&'static str> {
-    tables::LEGACY_ALIASES.iter().find(|(old, _)| *old == id).map(|(_, new)| *new)
+    lookups().legacy_aliases.get(id).copied()
 }
 
 /// The category with `id` (`ActionCategory` raw value).
 pub fn category(id: &str) -> Option<&'static Category> {
-    tables::CATEGORIES.iter().find(|category| category.id == id)
+    lookups().categories.get(id).copied()
 }
 
 /// The palette's frequency tier of an action.
@@ -96,7 +154,7 @@ impl Action {
     /// The palette family whose row stands for this action on the empty query (the first
     /// family that lists it).
     pub fn palette_family(&self) -> Option<&'static PaletteFamily> {
-        palette::FAMILIES.iter().find(|family| family.members.contains(&self.id))
+        lookups().family_by_member.get(self.id).copied()
     }
 
     pub fn palette_tier(&self) -> PaletteTier {
@@ -104,39 +162,33 @@ impl Action {
         // catalog's order: last, sorted by name (the app's `withDebugActionsLast`).
         if self.is_debug_only {
             PaletteTier::Niche
-        } else if palette::DAILY.contains(&self.id) {
-            PaletteTier::Daily
-        } else if palette::NICHE.contains(&self.id) || self.palette_family().is_some() {
-            PaletteTier::Niche
         } else {
-            PaletteTier::Standard
+            let tables = lookups();
+            if tables.daily.contains(self.id) {
+                PaletteTier::Daily
+            } else if tables.niche.contains(self.id)
+                || tables.family_by_member.contains_key(self.id)
+            {
+                PaletteTier::Niche
+            } else {
+                PaletteTier::Standard
+            }
         }
     }
 
     /// The action whose name this one carries: itself unless the palette folds it into another.
     pub fn canonical_action_id(&self) -> &'static str {
-        palette::DUPLICATES
-            .iter()
-            .find(|(duplicate, _)| *duplicate == self.id)
-            .map_or(self.id, |(_, canonical)| *canonical)
+        lookups().duplicates.get(self.id).copied().unwrap_or(self.id)
     }
 
     /// The rank of the action among the palette's empty-query suggestions.
     pub fn palette_suggestion_rank(&self) -> Option<usize> {
-        palette::SUGGESTIONS.iter().position(|id| *id == self.id)
+        lookups().suggestion_rank.get(self.id).copied()
     }
 
     /// The default bindings for this action beyond its own shortcut, in table order, each key
     /// sequence once.
     pub fn default_aliases(&self) -> Vec<&'static Binding> {
-        let mut seen: Vec<&'static [Shortcut]> = Vec::new();
-        let mut aliases = Vec::new();
-        for binding in bindings::alias_entries() {
-            if binding.command == self.id && !seen.contains(&binding.keys) {
-                seen.push(binding.keys);
-                aliases.push(binding);
-            }
-        }
-        aliases
+        lookups().default_aliases.get(self.id).cloned().unwrap_or_default()
     }
 }

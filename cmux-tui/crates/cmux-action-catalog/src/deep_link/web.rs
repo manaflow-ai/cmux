@@ -35,7 +35,7 @@ pub fn app_link(url: &str, link_scheme: &str, has_chief: bool) -> Option<DeepLin
             read_components(&components, &other)
         })
         .map(|parsed| parsed.link)
-        .or_else(|| group_web(url))?;
+        .or_else(|| group_web_components(&components))?;
     match link.target {
         Target::ChiefSession { .. } => (link.machine.is_none() && has_chief).then_some(link),
         Target::LegacyWorkspace { .. }
@@ -60,8 +60,11 @@ pub fn is_build_scheme(scheme: &str) -> bool {
 
 /// The cloud group link an https URL names (`https://cloud-api.cmux.dev/g/grp_…[/w/ws_…]`).
 pub fn group_web(url: &str) -> Option<DeepLink> {
-    let c = Components::parse(url);
-    if c.lower_scheme().as_deref() != Some("https")
+    group_web_components(&Components::parse(url))
+}
+
+fn group_web_components(c: &Components) -> Option<DeepLink> {
+    if !c.scheme.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("https"))
         || c.user.is_some()
         || c.password.is_some()
         || c.has_port
@@ -70,8 +73,8 @@ pub fn group_web(url: &str) -> Option<DeepLink> {
     {
         return None;
     }
-    let host = c.lower_host()?;
-    if !GROUP_WEB_HOSTS.contains(&host.as_str()) {
+    let host = c.host.as_deref()?;
+    if !GROUP_WEB_HOSTS.iter().any(|allowed| host.eq_ignore_ascii_case(allowed)) {
         return None;
     }
     let segments = c.segments();
@@ -111,7 +114,7 @@ pub(super) fn is_locale(segment: &str) -> bool {
 
 /// The query of an https agent session link's page, nil for any other URL.
 fn agent_web_query(c: &Components) -> Option<Vec<QueryItem>> {
-    if c.lower_scheme().as_deref() != Some("https")
+    if !c.scheme.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("https"))
         || c.user.is_some()
         || c.password.is_some()
         || c.has_port
@@ -119,8 +122,8 @@ fn agent_web_query(c: &Components) -> Option<Vec<QueryItem>> {
     {
         return None;
     }
-    let host = c.lower_host()?;
-    if !AGENT_WEB_HOSTS.contains(&host.as_str()) {
+    let host = c.host.as_deref()?;
+    if !AGENT_WEB_HOSTS.iter().any(|allowed| host.eq_ignore_ascii_case(allowed)) {
         return None;
     }
     let segments = c.segments();
