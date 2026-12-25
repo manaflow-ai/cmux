@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
-import CmuxNextBrowserCore
+public import CmuxNextBrowserCore
 import Foundation
 import WebKit
 
@@ -8,7 +8,7 @@ import WebKit
 // protocol), so a host never reaches into ``PageWebView/webKitView`` for them: a script, a picture
 // of the page, the next drawn frame, and extra message handlers. A function's value is
 // ``PageWebView/callPageFunction(_:arguments:)``.
-extension PageWebView {
+extension PageWebView: ChromiumPasteAndMatchStyleHost {
     /// Whether a Chromium page shows the document now (``engineDecision`` may still say Chromium
     /// while the page starts).
     public var showsChromium: Bool { chromiumSession != nil }
