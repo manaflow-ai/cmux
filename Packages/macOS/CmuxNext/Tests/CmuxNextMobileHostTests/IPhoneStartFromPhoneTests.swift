@@ -50,7 +50,7 @@ import Testing
 
         func answer() { stuck?.signal() }
 
-        func agent(call: SystemServiceCall = SystemServiceCall(owner: "test.standbyAgentCall")) -> MobileStandbyAgent {
+        @MainActor func agent(call: SystemServiceCall = SystemServiceCall(owner: "test.standbyAgentCall")) -> MobileStandbyAgent {
             MobileStandbyAgent(isBundled: { true }, service: .init(
                 status: {
                     // Once let go, macOS answers every later call at once.
