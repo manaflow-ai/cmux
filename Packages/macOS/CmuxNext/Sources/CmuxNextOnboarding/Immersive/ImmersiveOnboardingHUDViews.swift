@@ -2,6 +2,18 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
+extension NSShadow {
+    /// A tour pill's shadow, given to the view (`NSView.shadow`): AppKit owns a backing layer's shadow and zeroes a
+    /// `shadowOpacity` written to the layer when the view enters its superview, so the pills drew without one.
+    fileprivate static func onboardingPill(radius: CGFloat, drop: CGFloat) -> NSShadow {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.55)
+        shadow.shadowBlurRadius = radius
+        shadow.shadowOffset = NSSize(width: 0, height: -drop)
+        return shadow
+    }
+}
+
 /// Screen Studio / Keycastr-style transient white keystroke HUD (pure AppKit).
 @MainActor
 final class KeystrokeHUDNSView: NSView {
@@ -22,10 +34,7 @@ final class KeystrokeHUDNSView: NSView {
         pill.layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.88).cgColor // colour-allow: approved immersive onboarding studio palette
         pill.layer?.borderWidth = 0.85
         pill.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        pill.layer?.shadowColor = NSColor.black.cgColor
-        pill.layer?.shadowOpacity = 0.55
-        pill.layer?.shadowRadius = 20
-        pill.layer?.shadowOffset = CGSize(width: 0, height: -8)
+        pill.shadow = .onboardingPill(radius: 20, drop: 8)
         pill.layer?.opacity = 0
         addSubview(pill)
 
@@ -155,10 +164,7 @@ final class SidebarClickPointerNSView: NSView {
 
         pillView.wantsLayer = true
         pillView.layer?.backgroundColor = NSColor(white: 0.11, alpha: 0.95).cgColor // colour-allow: approved immersive onboarding studio palette
-        pillView.layer?.shadowColor = NSColor.black.cgColor
-        pillView.layer?.shadowOpacity = 0.55
-        pillView.layer?.shadowRadius = 14
-        pillView.layer?.shadowOffset = CGSize(width: 0, height: -5)
+        pillView.shadow = .onboardingPill(radius: 14, drop: 5)
         addSubview(pillView)
 
         if let img = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)?
