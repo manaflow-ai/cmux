@@ -116,14 +116,8 @@ extension AgentTabStore {
     static func wired(to services: AppServices) -> AgentTabStore {
         let shared: AgentPaneShared = makePaneShared(services)
         let tabs = AgentTabStore(build: services.environment.build, registry: services.registry, environment: services.agentPaneEnvironment ?? ProcessInfo.processInfo.environment, showcase: services.environment.showcase, linkScheme: services.linkScheme, settings: services.settings, paneShared: shared, attentionTabs: services.attentionTabs, daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover, secondCopy: services.environment.secondCopy)
-        tabs.cloudRepositoryLocal = { [weak services] in
-            guard let services else { throw DaemonError.notConnected }
-            return try await services.daemon.cloudRepositoryLocal()
-        }
-        tabs.imessage = { [weak services] action, view in
-            guard let services else { return AgentPaneReply.failure(code: "unavailable", message: "unavailable") }
-            return await services.imessage.respond(action, view: view)
-        }
+        tabs.cloudRepositoryLocal = { [weak services] in guard let services else { throw DaemonError.notConnected }; return try await services.daemon.cloudRepositoryLocal() }
+        tabs.imessage = { [weak services] action, view in guard let services else { return AgentPaneReply.failure(code: "unavailable", message: "unavailable") }; return await services.imessage.respond(action, view: view) }
         tabs.launchImages = services.launchImages; services.launchImages.localMachine = { [weak services] in services?.daemon.machineID }; services.launchImages.pictures = AgentLaunchPictures { [weak services, weak tabs] in if let services, let tabs { await AgentQuitFiles.saveImages(tabs) { AgentQuitFiles.isIncognito($0, in: services) } } }
         tabs.agentAvatars = AgentAvatars(uploads: services.avatarUploads, openPanel: services.openPanel)
         tabs.chiefFace = { [weak services, weak tabs] chief in
@@ -183,7 +177,9 @@ extension AgentTabStore {
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
             return TerminalChatHandler.runsInTerminal(tab, services: services)
         }
-        // This Mac's stable install id (the Cloud device id): only this host attaches to its acpmux.
+        wireRouting(tabs, services: services); wireLookups(tabs, services: services); wireUnscoped(tabs, services: services); return tabs
+    }
+    private static func wireRouting(_ tabs: AgentTabStore, services: AppServices) {
         tabs.blankChatHandler = { [weak services, weak tabs] key in
             guard let services, let (tab, pane) = services.locateTab(key.key, onMachine: key.machine), let controller = services.paneController(for: pane) else { return nil }
             // A chat tab has no daemon folder: its own exact folder (a shell block's Open in Terminal, cx-zld).
@@ -260,6 +256,8 @@ extension AgentTabStore {
                 return target.newBrowserTab(placementOwner: placed != nil, then: placed)
             }
         }
+    }
+    private static func wireLookups(_ tabs: AgentTabStore, services: AppServices) {
         tabs.lookupScoped = { [weak services] key in
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession else { return nil }
             return (record: record, store: services.machines.daemon(forTab: tab).store)
@@ -403,6 +401,8 @@ extension AgentTabStore {
             }
             return host
         }
+    }
+    private static func wireUnscoped(_ tabs: AgentTabStore, services: AppServices) {
         tabs.listTabsScoped = { [weak services] in
             guard let services else { return [] }
             return services.machines.allWorkspaces.flatMap { workspace, _ in
@@ -532,7 +532,6 @@ extension AgentTabStore {
             return drawnByAnother || services.windows.controllers.contains { $0.showsSelected(key, besides: leaving) }
         }, { [weak services] in services?.cache.presenter(of: $0)?.surfaceWasDisplaced($0) })
         services.madeAgentTabs = tabs
-        return tabs
     }
 
     /// The agent avatars on `model`'s page, for every agent view (tabs, spares and standalone chats):
