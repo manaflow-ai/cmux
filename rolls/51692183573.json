@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51692183573",
+  "recorded_at": "2026-12-25T00:31:05Z",
+  "reason": "cmux-tui 103b1b06324d changes the image's cmux-tui (pinned f44d54b11337)",
+  "dry_run": false,
+  "cmux_tui": "103b1b06324d3dd4726c4a4b4a53ab5ae6fd3bd8",
+  "fixes": [
+    {
+      "sha": "103b1b06324d3dd4726c4a4b4a53ab5ae6fd3bd8",
+      "mergedAt": "2026-12-24T23:51:30Z",
+      "subject": "perf(cmux-app-manifest): streaming d_type digest, SWAR hidden-char prefilter, and single-open package validation (Wave 10) (#88587)"
+    },
+    {
+      "sha": "ff2d271d44c3d585c70ca3c994f3bf2686893a52",
+      "mergedAt": "2026-12-24T23:35:34Z",
+      "subject": "perf(acpmux): intern SessionMeta modes, models, agent_capabilities, and agent_info via SharedValue (#88570)"
+    },
+    {
+      "sha": "817cac48ad43168463d8dcc2d09f8f6c7988b991",
+      "mergedAt": "2026-12-24T23:33:48Z",
+      "subject": "Swap out cmux-tui/crates/cmux-rd-host of \"perf(cmux-rd-host,cmux-hub-host): replace 20Hz pause/consent polling with Linux inotify and demand-driven socket waits (#88432)\" (post-merge batch: rust-workspaces / cmux-tui/crates/cmux-rd-host red on feat-cmux-next) (#88576)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T00:31:05Z",
+    "snapshot_id": "sh-f1c6780dd9084b4da67d11e521afa1ee",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51692183573): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f83f15e9166137c4b0d630d08711b26c39697c43",
+    "image": "cloud-native-auto-103b1b06-51692183573-1",
+    "revision": "ci-51692183573-1",
+    "at": "2026-12-25T00:31:05Z"
+  },
+  "rolled_back": false
+}
