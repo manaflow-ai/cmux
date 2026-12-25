@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51820829139",
+  "recorded_at": "2026-12-25T17:34:32Z",
+  "reason": "cmux-tui ae108048c98d changes the image's cmux-tui (pinned 10afffa828a5)",
+  "dry_run": false,
+  "cmux_tui": "ae108048c98d0c1216bd47a612a4cb5a403ed891",
+  "fixes": [
+    {
+      "sha": "1cea90d5d782ae4df1590d542dfc344fbffbfb0a",
+      "mergedAt": "2026-12-25T17:00:24Z",
+      "subject": "perf(cmux-daemon-conn-core): 8-byte SWAR envelope::scan, zero-div inline Latency::record & zero-alloc Scope::derived_uuid (#89075)"
+    },
+    {
+      "sha": "73c7c0663b63b97831a6c663984b0acb2e052971",
+      "mergedAt": "2026-12-25T16:50:52Z",
+      "subject": "test(remote): a pause test pauses only its own relay registration (#89061)"
+    },
+    {
+      "sha": "7d232d5ff348c9a84b6efb647b91694bc9b65b10",
+      "mergedAt": "2026-12-25T16:42:54Z",
+      "subject": "design-core: the split and pane close springs are the app's (#81453, #85827) (#88902)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T17:34:32Z",
+    "snapshot_id": "sh-e7f5c3cdee4d429da024702933f48437",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51820829139): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8cb70be7b42db112c4dde148cf8988e44c3b76f7",
+    "image": "cloud-native-auto-ae108048-51820829139-1",
+    "revision": "ci-51820829139-1",
+    "at": "2026-12-25T17:34:32Z"
+  },
+  "rolled_back": false
+}
