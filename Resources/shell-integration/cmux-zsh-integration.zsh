@@ -2236,6 +2236,11 @@ _cmux_terminal_history_precmd() {
 # the git and PR watchers stop with the shell.
 _cmux_exit_if_terminal_gone() {
     [[ -n "${TTY:-}" && ! -t 0 ]] || return 0
+    # Startup frameworks point stdin at /dev/null while the terminal is still
+    # there: Powerlevel10k's instant prompt holds it until its own precmd hook,
+    # which runs after this one, so new panes exited 129 (#69892). A revoked tty
+    # leaves stdin on the dead terminal, not /dev/null. Both tests are stat(2).
+    [[ /dev/fd/0 -ef /dev/null && -c "$TTY" ]] && return 0
     builtin setopt no_check_jobs no_check_running_jobs 2>/dev/null
     builtin exit 129
 }
