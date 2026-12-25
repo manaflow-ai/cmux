@@ -469,7 +469,7 @@ jobs:
           code=$?
           verdict=red
           if [ "$code" = 0 ]; then verdict=pass
-          elif bun scripts/cmux-next/cloud-journey.ts --capacity-only "$out/journey.json"; then verdict=not-run; fi
+          elif bun scripts/cmux-next/cloud-journey.ts --model stub --capacity-only "$out/journey.json"; then verdict=not-run; fi
           platform=unknown vm=unknown
           if [ -n "$platform_before" ] && [ "$platform_before" = "$(served "$platform_url")" ]; then platform="$platform_before"; fi
           if [ -n "$vm_before" ] && [ "$vm_before" = "$(served "$vm_url")" ]; then vm="$vm_before"; fi
