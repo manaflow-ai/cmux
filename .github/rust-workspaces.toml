@@ -25,7 +25,9 @@
 #                          runs them for the packages it touches and their users, the
 #                          post-merge batch for every package), `known_red` (the file
 #                          that names its red tests: they do not fail a run, one that
-#                          passes again does, and the file only gets shorter).
+#                          passes again does, and the file only gets shorter),
+#                          `elsewhere` (the packages of a sharded entry whose tests
+#                          another workflow runs, and that workflow).
 #   covered_by = "FILE"    another workflow runs clippy --all-targets and the tests
 #                          on its own paths; FILE must name the root and start without
 #                          a person.
@@ -42,6 +44,8 @@ clippy = false
 shards = 8
 profile = "fast-test"
 known_red = "cmux-tui/known-red-tests.toml"
+# Its `acpmux tests` job: the libraries and nine of acpmux's test targets.
+elsewhere = { workflow = ".github/workflows/cmux-tui-spec.yml", packages = ["acpmux", "acpmux-book", "acpmux-build-id", "acpmux-client", "acpmux-core", "acpmux-list-types", "acpmux-sandbox"] }
 
 [[workspace]]
 root = "Native/DiffSidecar"

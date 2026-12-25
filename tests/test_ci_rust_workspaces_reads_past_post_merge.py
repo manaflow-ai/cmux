@@ -70,7 +70,8 @@ class ReadsPastPostMergeTier(unittest.TestCase):
         tree = module.Tree(ROOT)
         whole = []
         for entry in module.load_list(ROOT):
-            if entry.get("run") is not True:
+            # An entry with `shards` plans by its changed packages, and leaves out the ones that walk a tree.
+            if entry.get("run") is not True or entry.get("shards"):
                 continue
             own = tree.members(entry["root"]) | {entry["root"]}
             broad = {p for p in tree.read_paths(own) if p == "." or p in ("cmux-tui", "cmux-next-ios", "cmux-tui/crates")}
@@ -86,7 +87,8 @@ class ReadsPastPostMergeTier(unittest.TestCase):
         # `// affected-reads:` list. A reader that names it must be planned when it changes.
         readers: dict[str, set[str]] = {spec: set() for spec in specs}
         for entry in module.load_list(ROOT):
-            if entry.get("run") is not True:
+            # An entry with `shards` plans by its changed packages, and leaves out the ones that walk a tree.
+            if entry.get("run") is not True or entry.get("shards"):
                 continue
             own = tree.members(entry["root"]) | {entry["root"]}
             for source in tree.sources:

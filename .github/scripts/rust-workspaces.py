@@ -365,11 +365,28 @@ class Tree:
                if any(under(path, read) for path in paths for read in self.read_paths({d}, inner=members))}
         return self.with_users(members, hit) if hit else None
 
+    def whole_tree(self, root: str, read: str) -> bool:
+        """`read` names the repository, one of its top directories, the workspace at `root` or a directory of its
+        packages: a source scan (a test that walks every file), not a file the package is built or tested with."""
+        return "/" not in read or under(root, read) or any(d != read and under(d, read) for d in self.members(root))
+
+    def scanning(self, root: str, paths: list[str]) -> list[str]:
+        """The packages of the workspace at `root` whose own tests walk a whole tree that holds one of `paths`."""
+        members = self.members(root)
+        return sorted(name for d in members if (name := self.package_name(d))
+                      and any(self.whole_tree(root, read) and under(path, read)
+                              for read in self.read_paths({d}, inner=members) for path in paths))
+
+    def package_name(self, directory: str) -> str:
+        return self.manifests.get(directory, {}).get("package", {}).get("name", "")
+
     def touched(self, root: str, paths: list[str]) -> list[str] | None:
         """The packages of the workspace at `root` a change to `paths` can fail: each member that owns or reads a
         changed path, or uses a package outside the workspace that does, and every member that depends on one of
         those. [] when there is none; None (the whole workspace) also when its lock, manifest, toolchain or
-        test settings change."""
+        test settings change. A package that walks a whole tree is not one of them (`scanning`): five of cmux-tui's
+        247 do, and with them each of 119 merged pull requests tested the workspace, 58 of which changed no file in
+        it (2026-12-25)."""
         members = self.members(root)
         shared = [f"{root}/{name}" for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", ".config")]
         homes: dict[str, set[str]] = {}
@@ -385,8 +402,9 @@ class Tree:
             hit |= homes.get(home, set())
         for member in members - hit:
             outside = {d for d in self.reach_of(member) if d not in members}
+            reads = [read for read in self.read_paths({member}, inner=members) if not self.whole_tree(root, read)]
             if any(self.owns(d, path) for d in outside for path in paths) \
-                    or any(under(path, read) for path in paths for read in self.read_paths({member}, inner=members)):
+                    or any(under(path, read) for path in paths for read in reads):
                 hit.add(member)
         return self.with_users(members, hit) if hit else []
 
@@ -525,6 +543,8 @@ def check(repo: Path, base: str = "") -> list[str]:
                          for name in WORKFLOW_FILE.findall(entry["skip"]) if not runs_by_itself(repo, name)]
         if "known_red" in entry:
             problems += known_red_problems(repo, entry, base)
+        if "elsewhere" in entry:
+            problems += elsewhere_problems(repo, tree, entry)
     return problems
 
 
@@ -588,8 +608,11 @@ def plan_paths(
             packages = None
             if shards and paths is not None:
                 packages = tree.touched(root, paths)
-                if packages is not None and not (own_only or reads_only):
-                    packages = packages and None
+                if not (own_only or reads_only):
+                    # After the merge: every package when the change touches one, else the ones that scan it.
+                    packages = None if packages != [] else tree.scanning(root, paths)
+                if packages:
+                    packages = [name for name in packages if name not in elsewhere(entry)]
             if shards and packages != []:
                 jobs += shard_jobs(job(tree, entry, tree.reach(root), packages), entry["shards"])
             continue
@@ -629,6 +652,25 @@ def job(tree: Tree, entry: dict, reach: set[str], packages: list[str] | None = N
         "apt": " ".join(entry.get("apt", [])),
         "packages": " ".join(packages or []),
     }
+
+
+def elsewhere(entry: dict) -> list[str]:
+    """The packages of the entry whose tests another workflow runs."""
+    return entry.get("elsewhere", {}).get("packages", [])
+
+
+def elsewhere_problems(repo: Path, tree: Tree, entry: dict) -> list[str]:
+    """What is wrong with the entry's `elsewhere`: a workflow that does not start by itself, or does not test one."""
+    path = entry["elsewhere"].get("workflow", "")
+    workflow = repo / path
+    if not path or not workflow.is_file() or not runs_by_itself(repo, workflow.name):
+        return [f"{entry['root']}: elsewhere names {path or 'no workflow'}, which does not exist or runs only when a "
+                "person starts it"]
+    text = workflow.read_text(encoding="utf-8")
+    names = {tree.package_name(d) for d in tree.members(entry["root"])}
+    return [f"{entry['root']}: elsewhere names {name}, which " +
+            ("is no package of it" if name not in names else f"{path} does not test (no `-p {name}`)")
+            for name in elsewhere(entry) if name not in names or not re.search(rf"-p {re.escape(name)}(?![\w-])", text)]
 
 
 def shard_jobs(whole: dict, count: int) -> list[dict]:
@@ -897,6 +939,8 @@ def shard_commands(locked: list[str], entry: dict, packages: list[str], shard: s
     """The commands of one part (`K/N`) of a sharded entry: its share of the tests, without the known reds, and in
     the first part the doctests, which nextest does not run."""
     chosen = selection(packages)
+    if not packages:
+        chosen += [arg for name in elsewhere(entry) for arg in ("--exclude", name)]
     profile = ["--cargo-profile", entry["profile"]] if entry.get("profile") else []
     without = ["-E", "not (" + " | ".join(map(nextest_name, red)) + ")"] if red else []
     commands = [("test", ["cargo", "nextest", "run", *locked, *chosen, *profile, "--profile", "ci",
