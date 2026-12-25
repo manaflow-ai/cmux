@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "build": "5181803485601",
+  "notes": "notes/5181803485601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89061,
+      "title": "test(remote): a pause test pauses only its own relay registration",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89072,
+      "title": "perf(cmux-next): wave 3b zero-fork /proc, pruned scandir, and file_digest in vm_stack, oracle, and driver",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88902,
+      "title": "design-core: the split and pane close springs are the app's (#81453, #85827)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88902/hv-51a6819f803f-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88816,
+      "title": "MainThreadHitchWipeoutTests: the quit flush edits the file it read",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89048,
+      "title": "fix(acpmux): prevent stuck Stopping state and show live Antigravity turn tokens",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89048/hv-003838450bf4-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89030,
+      "title": "test(acpmux): the umask test runs the daemon test it names",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88995,
+      "title": "care: old Claude and Codex transcripts are removed only when turned on",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88978,
+      "title": "acpmux: a chat a device starts on a Cloud machine goes on after a reboot",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89046,
+      "title": "cmux-api-compat: the list of strict readers follows the files again",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88979,
+      "title": "acpmux: a sandboxed chat starts though a file in the home folder is replaced meanwhile",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89053,
+      "title": "test(remote): count the relay's wakeups inside the five minutes only",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89057,
+      "title": "perf(cmux-git-cache): zero-copy PackDemux & PktIter, zero-alloc AuthCache/switch/credential, direct statvfs room::space",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89038,
+      "title": "fix(tabs): compute post-hide index in beginDrag to prevent multi-tab drag crash",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89063,
+      "title": "measure(post-update-hitches): exclude canonical cmux-cloud-plugin from preflight isolation check",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89047,
+      "title": "perf(cmux-encode): 5.3x-5.6x branchless 2x2 I420->BGRX, 2.0x-2.1x SWAR BGRX->I420, and 7.5x-6,138x SWAR lazy Annex-B NAL scanner",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88841,
+      "title": "Read a long list to its end before saying nothing matched",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88997,
+      "title": "build(rust): consolidate cmux-next-ios/rust integration test binaries from 40 to 12 (wave 50)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89054,
+      "title": "process-scan table: the pane's socket scan moved to its own file",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89013,
+      "title": "perf(acpmux): compact bloated permission_auto tool payloads on byte-bounded pages",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89055,
+      "title": "perf(perf-bench): wave 3a zero-fork Mach-O/du/proc, scandir, and CDP keep-alive",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89044,
+      "title": "perf(webviews): wave 35 shared ResizeObserver consolidation and zero-stringify hot paths",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89044/hv-06925e004260-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89011,
+      "title": "care: an old worktree archive stays while it holds the only copy",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89001,
+      "title": "Fix Session Info showing the old Cloud machine after a chat returns to this Mac",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89001/hv-be5deac432d7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89035,
+      "title": "test(remote): the relay close test closes its link before it waits for the server",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88921,
+      "title": "test(wg): a congestion pin holds for its own test only",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
