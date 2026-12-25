@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "build": "5177266304501",
+  "notes": "notes/5177266304501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88877,
+      "title": "perf(webviews): eliminate forced layout and selector churn in offscreenMotion during chat fast scroll",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88877/hv-4fbc4771e912-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88861,
+      "title": "perf(webviews): wave 32 120Hz scroll gating, rAF coalescing, shared RO, passive move listeners",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88861/hv-a3955f50b2c4-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88863,
+      "title": "prod-logs: a kept machine line keeps its rule, window band and maker",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88870,
+      "title": "perf(cmux-feed-core): ASCII fold fast path, single-pass view/reduce, O(1) detail/pending, zero-clone ledger",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
