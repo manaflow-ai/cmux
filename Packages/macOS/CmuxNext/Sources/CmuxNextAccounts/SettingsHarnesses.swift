@@ -1,5 +1,4 @@
 public import CmuxNextAgentPane
-import CmuxNextAgentUpdates
 import CmuxNextCompat
 import CmuxNextDaemonService
 import CmuxNextDesign
@@ -198,7 +197,7 @@ public final class SettingsHarnesses {
     private func readHealth(_ environment: AcpmuxEnvironment, recheck: Bool, plans: Bool, generation mine: Int) async {
         let checked = try? await fetchHealth(environment, recheck)
         guard mine == generation else { return }
-        guard let checked, let read = AgentCLIUpdateActions.healthRows(checked) else {
+        guard let checked, let read = SettingsHarnessesHealth.rows(checked) else {
             if recheck { forgetHealth() }
             return
         }
@@ -274,7 +273,7 @@ public final class SettingsHarnesses {
             }
             guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }
             let answer = try await environment.harness(.health, params: ["autoUpdate": ["id": id, "on": on] as [String: any Sendable]])
-            if let read = AgentCLIUpdateActions.healthRows(answer) {
+            if let read = SettingsHarnessesHealth.rows(answer) {
                 health = read
                 healthAnswered = true
             }
