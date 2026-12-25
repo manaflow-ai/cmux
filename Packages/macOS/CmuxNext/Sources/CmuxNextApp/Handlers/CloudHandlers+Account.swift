@@ -41,11 +41,10 @@ extension CloudHandlers {
                     backend: cloud.configuration.apiBaseURL.absoluteString, backendKind: String(describing: cloud.configuration.backend),
                     signedIn: cloud.isSignedIn, email: cloud.auth.user?.primaryEmail, teamID: cloud.auth.teamID,
                     teamName: cloud.auth.teams.first { $0.id == cloud.auth.teamID }?.displayName, unavailable: reason())
-                return .init(account: account, userID: cloud.auth.user?.id, platformUserID: cloud.auth.platformUserID, released: context.design.releaseGate("cloudRelease"))
+                return .init(account: account, userID: cloud.auth.user?.id, platformUserID: cloud.auth.platformUserID, released: context.design.releaseGate("cloudRelease"),
+                             team: (try? cloud.auth.accessTokenTeam(requested: nil)) ?? nil, managed: cloud.auth.managedTeamID != nil)
             },
-            appOp: cloud.appOps, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
-        discovery.install(into: registry, unavailable: reason, words: CloudHandlerRules.text) { title, summary, details in
-            CloudPresenter.show(title, summary: summary, details: details, in: window(context))
-        }
+            appOp: cloud.appOps, teamCall: { cloud.sessionCall(team: $0) }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
+        discovery.install(into: registry, unavailable: reason, words: CloudHandlerRules.text) { CloudPresenter.show($0, summary: $1, details: $2, in: window(context)) }
     }
 }

@@ -454,3 +454,21 @@ fn ls_says_why_a_vm_failed() {
         table(&json!({"machines": [{"machine_id": "vm_c3", "title": "ok", "status": "running"}]}));
     assert_eq!(clean.lines().count(), 2, "{clean}");
 }
+
+#[test]
+fn the_table_names_the_team_only_when_the_vms_are_in_more_than_one() {
+    let ours = json!({"title": "api", "machine_id": "a1", "status": "running", "owner": "team",
+                      "team": "Acme\u{1b}[2J", "team_id": "team_1"});
+    let mine = json!({"title": "dev", "machine_id": "b2", "status": "paused", "owner": "personal"});
+    let table =
+        |rows: Vec<serde_json::Value>| super::table(&json!({"loaded": true, "machines": rows}));
+    for rows in [vec![mine.clone()], vec![ours.clone()], vec![ours.clone(), ours.clone()]] {
+        assert!(!table(rows).contains("TEAM"));
+    }
+    let both = table(vec![ours, mine]);
+    let words: Vec<Vec<&str>> =
+        both.lines().map(|line| line.split_whitespace().collect()).collect();
+    assert_eq!(words[0], ["NAME", "ID", "TEAM", "STATUS", "CREATED", "DISK"]);
+    assert!(words[1][2].starts_with("Acme") && !both.contains('\u{1b}'));
+    assert_eq!(words[2], ["dev", "vm:b2", "personal", "paused", "-", "-"]);
+}

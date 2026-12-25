@@ -4,8 +4,9 @@ public import CmuxNextControl
 import CmuxNextDaemon
 import Foundation
 
-/// The read-only VM catalog actions. The Cloud app server scopes each request to the
-/// signed-in team. Never publish a partial list or combine two teams across page turns.
+/// The read-only VM catalog actions. The platform answers one team per request, and a person looks for a machine, not
+/// for the team it is in: so both of the person's lists are read, the selected team's first and then the personal
+/// one, at the same time. Never publish a partial list, or one read across a change of account or team.
 @MainActor
 public struct CloudMachineDiscovery {
     public struct Scope: Equatable {
@@ -13,30 +14,44 @@ public struct CloudMachineDiscovery {
         var userID: String?
         var platformUserID: String?
         var released: Bool
+        var teams: [Team]
 
-        public init(account: CloudDiagnosticsReport.Account, userID: String?, platformUserID: String?, released: Bool) {
+        /// `team` is the selected team's id on the platform. A device kept to a managed team shows that team only.
+        public init(account: CloudDiagnosticsReport.Account, userID: String?, platformUserID: String?, released: Bool, team: String?, managed: Bool) {
+            // The app names the personal team by its platform id, every other team by its sign-in id.
+            let shared = account.teamID.map { !CloudAccessToken.isTeam($0) } ?? false
+            teams = (shared ? team.map { [Team(id: $0, name: account.teamName ?? $0)] } ?? [] : []) + (managed ? [] : [Team()])
             self.account = account
             self.userID = userID
             self.platformUserID = platformUserID
             self.released = released
         }
 
-        var allowed: Bool { released && account.unavailable == nil && account.signedIn && userID != nil && platformUserID != nil }
+        var allowed: Bool { released && account.unavailable == nil && account.signedIn && userID != nil && platformUserID != nil && !teams.isEmpty }
+    }
+
+    /// One list to read. No id means the personal one, where this app makes its machines.
+    struct Team: Equatable, Sendable {
+        var id: String?
+        var name: String?
     }
 
     private let listWait: Duration
     private let restore: @MainActor () async -> Void
     private let scope: @MainActor () -> Scope
     private let appOp: CloudAppOp
+    private let teamCall: @MainActor (_ team: String) -> CloudApprovalAnswer.Call
     private let rules: CloudHandlerRules
     private let errorText: @MainActor (any Error) -> String
 
     public init(listWait: Duration = .seconds(25), restore: @escaping @MainActor () async -> Void, scope: @escaping @MainActor () -> Scope,
-                appOp: @escaping CloudAppOp, rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
+                appOp: @escaping CloudAppOp, teamCall: @escaping @MainActor (_ team: String) -> CloudApprovalAnswer.Call,
+                rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
         self.listWait = listWait
         self.restore = restore
         self.scope = scope
         self.appOp = appOp
+        self.teamCall = teamCall
         self.rules = rules
         self.errorText = errorText
     }
@@ -131,9 +146,16 @@ public struct CloudMachineDiscovery {
         let initial = scope()
         guard initial.allowed else { return Inventory(scope: initial, error: initial.account.signedIn ? CloudStrings.failedTitle : nil) }
         do {
-            let machines = try await pages(for: initial)
+            let lists = try await withThrowingTaskGroup(of: (Int, [CloudMachine]).self) { group in
+                for (index, team) in initial.teams.enumerated() {
+                    group.addTask { @MainActor in (index, try await pages(of: team, for: initial)) }
+                }
+                var lists = initial.teams.map { _ in [CloudMachine]() }
+                for try await (index, machines) in group { lists[index] = machines }
+                return lists
+            }
             guard scope() == initial else { throw CancellationError() }
-            return Inventory(scope: initial, machines: machines)
+            return Inventory(scope: initial, lists: lists)
         } catch {
             let current = scope()
             guard current == initial else { return Inventory(scope: current, error: CloudStrings.failedTitle) }
@@ -141,13 +163,26 @@ public struct CloudMachineDiscovery {
         }
     }
 
-    private func pages(for initial: Scope) async throws -> [CloudMachine] {
+    /// One page of `team`'s list. This Mac's own Cloud credential acts in the personal team only, so another team's list
+    /// is asked for as the signed-in person; the platform checks that they are a member.
+    private func page(_ args: CmuxNextDaemon.JSONValue, of team: Team) async throws -> CmuxNextDaemon.JSONValue {
+        guard let id = team.id else { return try await appOp("cloud.machine.list", args, nil, .script) }
+        let body = CmuxNextDaemon.JSONValue.object(["op": .string("cloud.machine.list"), "params": args])
+        let data = try await teamCall(id)("v1/read", try JSONEncoder().encode(body))
+        guard let reply = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data) else { throw CloudAPIError.decoding("cloud.machine.list") }
+        if let page = reply["value"] { return page }
+        let refusal = reply["error"] ?? reply
+        guard let code = refusal["code"]?.stringValue else { throw CloudAPIError.decoding("cloud.machine.list") }
+        throw CloudAppOpFailure(code: code, message: refusal["message"]?.stringValue ?? code)
+    }
+
+    private func pages(of team: Team, for initial: Scope) async throws -> [CloudMachine] {
         var machines: [CloudMachine] = []
         var args: [String: CmuxNextDaemon.JSONValue] = ["limit": .number(100)]
         var cursors = Set<String>()
         for _ in 0..<100 {
             try Task.checkCancellation()
-            let page = try await appOp("cloud.machine.list", .object(args), nil, .script)
+            let page = try await page(.object(args), of: team)
             guard scope() == initial else { throw CancellationError() }
             guard case .array(let rows)? = page["machines"], rows.count <= 100 else { throw CloudAPIError.decoding("machines") }
             for row in rows {
@@ -168,11 +203,34 @@ public struct CloudMachineDiscovery {
 
     private struct Inventory {
         var scope: Scope
-        /// nil means no authoritative list. Only a complete, empty response means zero machines.
-        var machines: [CloudMachine]?
+        /// Each of the scope's teams' machines, in that order. nil means no authoritative list. Only a complete, empty
+        /// response means zero machines.
+        var lists: [[CloudMachine]]?
         var error: String?
 
+        var machines: [CloudMachine]? { lists.map { $0.flatMap { $0 } } }
+
         func fields(_ rules: CloudHandlerRules) -> [String: ActionResultValue] {
+            guard let lists else { return fields(rules, nil, shared: scope.teams.first?.id != nil) }
+            var all: [String: ActionResultValue] = [:]
+            var rows: [ActionResultValue] = []
+            for (team, machines) in zip(scope.teams, lists) {
+                let part = fields(rules, machines, shared: team.id != nil)
+                guard case .array(let listed)? = part["machines"] else { return [:] }
+                if all.isEmpty { all = part }
+                rows += listed.map { row in
+                    guard let id = team.id, case .object(var row) = row else { return row }
+                    row["team_id"] = .string(id)
+                    row["team"] = .string(team.name ?? id)
+                    return .object(row)
+                }
+            }
+            all["machines"] = .array(rows)
+            all["count"] = .int(rows.count)
+            return all
+        }
+
+        private func fields(_ rules: CloudHandlerRules, _ machines: [CloudMachine]?, shared: Bool) -> [String: ActionResultValue] {
             let account = scope.account
             let rows: [[String: Any]] = (machines ?? []).map { machine in
                 let facts: [String: Any] = [
@@ -185,7 +243,7 @@ public struct CloudMachineDiscovery {
                 ]
                 return facts.compacted
             }
-            var list: [String: Any] = ["loaded": machines != nil, "team": account.teamID != nil,
+            var list: [String: Any] = ["loaded": machines != nil, "team": shared,
                                        "signedIn": account.signedIn, "machines": rows]
             // AutoCloud compares the platform user with each creator. Sandbox account
             // scoping also needs the original sign-in user and team.

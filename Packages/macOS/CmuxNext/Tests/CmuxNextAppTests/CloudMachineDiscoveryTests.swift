@@ -15,9 +15,14 @@ struct CloudMachineDiscoveryTests {
         var signedIn = true
         var platformUserID: String? = "user_fixture"
         var team: String? = "team_fixture"
+        /// A managed device reads one list, the team's; the tests of both lists turn it off.
+        var managed = true
         var released = true
         var unavailable: String?
         var calls: [Value] = []
+        var teamCalls: [String] = []
+        /// The other team's answer, when a test tells the two lists apart.
+        var respondTeam: (() throws -> Value)?
         var restore: @MainActor () async -> Void = {}
         var respond: (Int) throws -> Value = { _ in .object(["machines": .array([]), "next_cursor": .null]) }
         let registry = ActionRegistry(catalog: [
@@ -32,17 +37,30 @@ struct CloudMachineDiscoveryTests {
                     backend: "https://fixture.invalid", backendKind: "fixture", signedIn: self.signedIn,
                     email: nil, teamID: self.team, teamName: "Fixture", unavailable: self.unavailable)
                 return .init(account: account, userID: self.signedIn ? "login_fixture" : nil,
-                             platformUserID: self.signedIn ? self.platformUserID : nil, released: self.released)
+                             platformUserID: self.signedIn ? self.platformUserID : nil, released: self.released,
+                             team: self.team.map { "platform_" + $0 }, managed: self.managed && self.team != nil)
             }, appOp: { [unowned self] op, args, key, origin in
                 #expect(op == "cloud.machine.list")
                 #expect(key == nil)
                 #expect(origin == .script)
                 return try await self.page(args)
+            }, teamCall: { [unowned self] team in
+                { path, body in
+                    #expect(path == "v1/read")
+                    return try await self.teamPage(team, JSONDecoder().decode(Value.self, from: body))
+                }
             }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
             reader.install(into: registry, unavailable: { [unowned self] in self.unavailable }, words: CloudHandlerRules.text) { _, _, _ in
                 Issue.record("A CLI read presented a window")
             }
             registry.addReleaseGates(cloudOpen: { [unowned self] in self.released }, pricingOpen: { false })
+        }
+
+        func teamPage(_ team: String, _ body: Value) throws -> Data {
+            teamCalls.append(team)
+            #expect(body["op"] == .string("cloud.machine.list"))
+            let args = try #require(body["params"])
+            return try JSONEncoder().encode(Value.object(["ok": .bool(true), "value": respondTeam.map { try $0() } ?? page(args)]))
         }
 
         func page(_ args: Value) throws -> Value {
@@ -128,6 +146,45 @@ struct CloudMachineDiscoveryTests {
             try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: "vm-1"))
         }
         #expect(fixture.calls.count == 4)
+    }
+
+    /// A person looks for a machine, not for the team it is in.
+    @Test func bothTeamsAreListedTheSelectedOneFirst() async throws {
+        let fixture = Fixture()
+        fixture.managed = false
+        func machines(_ named: [(String, String)]) -> Value {
+            .object(["machines": .array(named.map { .object(["id": .string($0.0), "name": .string($0.1), "status": .string("running")]) }), "next_cursor": .null])
+        }
+        fixture.respond = { _ in machines([("vm-mine", "mine"), ("vm-twin-a", "twin")]) }
+        fixture.respondTeam = { machines([("vm-ours", "ours"), ("vm-twin-b", "twin")]) }
+        fixture.bind()
+        let list = try await fixture.run()
+        #expect(list["count"] == .int(4))
+        guard case .array(let rows)? = list["machines"] else { Issue.record("missing rows"); return }
+        let read: [[ActionResultValue?]] = rows.map { row in
+            guard case .object(let fields) = row else { return [] }
+            return [fields["machine_id"], fields["owner"], fields["team"], fields["team_id"]]
+        }
+        #expect(read == [
+            [.string("vm-ours"), .string("team"), .string("Fixture"), .string("platform_team_fixture")],
+            [.string("vm-twin-b"), .string("team"), .string("Fixture"), .string("platform_team_fixture")],
+            [.string("vm-mine"), .string("personal"), nil, nil], [.string("vm-twin-a"), .string("personal"), nil, nil],
+        ])
+        for (name, id) in [("ours", "vm-ours"), ("mine", "vm-mine"), ("vm-twin-a", "vm-twin-a")] {
+            let status = try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: name))
+            #expect(status["machine_id"] == .string(id))
+        }
+        await #expect(throws: ActionWorkFailure.self) {
+            try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: "twin"))
+        }
+        // One list alone would hide the other team's machines, so neither is shown.
+        fixture.respondTeam = { throw CloudAPIError.notSignedIn }
+        #expect(try await fixture.run()["loaded"] == .bool(false))
+        // With the personal team selected (the app names it by its platform id) there is one list.
+        fixture.teamCalls = []
+        fixture.team = "team_0123456789abcdef0123"
+        #expect(try await fixture.run()["count"] == .int(2))
+        #expect(fixture.teamCalls.isEmpty)
     }
 
     @Test func signedOutAndRestoredEmptyAreDifferent() async throws {
