@@ -64,7 +64,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     /// The row drawn now, in a view its size, and its slot's centre in this view, both on the screen's pixels.
     func rowPreview(_ id: String) -> (view: UIView, center: CGPoint)? {
         guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
-              let image = surface.renderRow(id) else { return nil }
+              let image = rowImage(id) else { return nil }
         let frame = pixelRect(row.frame)
         let view = UIImageView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
         view.frame = CGRect(origin: .zero, size: frame.size)
@@ -135,9 +135,12 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         if engine.isDragging {
             engine.moveDrag(to: point)
         } else if engine.beginDrag(rowID: start.rowID, at: start.point, alreadyLifted: true) {
-            // The menu's preview lifted the row in place before the move began the session: it shows lifted at once.
+            // The menu's preview lifted the row in place before the move began the session: it shows lifted at once,
+            // its slot dimmed in this commit, as the system's card begins to move. Left to the next tick, the slot
+            // the menu's preview had cleared stood empty under the moving card (the parity run at 9a515e4d).
             engine.moveDrag(to: point)
             liftFeedback?()
+            if drawWithCommit() { return }
         }
         startLink()
     }

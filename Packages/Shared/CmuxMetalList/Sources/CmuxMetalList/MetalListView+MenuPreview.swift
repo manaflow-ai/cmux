@@ -1,6 +1,7 @@
 // The row under its context menu preview: hidden while the system shows the preview, as a UICollectionView hides
 // the cell its menu lifts.
 #if os(iOS)
+import CmuxMetalListCore
 import UIKit
 
 /// A context menu preview's view that says when the system shows it (puts it in a window) and when it is done with it
@@ -18,6 +19,18 @@ final class ListMenuPreviewView: UIImageView {
 }
 
 extension MetalListView {
+    /// Row `id` drawn alone, as an image, from the display it has now. The menu's preview draws it as the menu appears,
+    /// and the system drag's lift out of that menu takes the same image: drawn again at the lift, a render and a read
+    /// back on the main thread, the slot stood empty for 35 ms after the card began to move and the drag stalled 70 ms
+    /// (the parity run at 9a515e4d), where the UICollectionView's slot dims at once.
+    func rowImage(_ id: String) -> CGImage? {
+        guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return nil }
+        if let cached = rowImageCache, cached.id == id, cached.display === row.display { return cached.image }
+        guard let image = surface.renderRow(id) else { return nil }
+        rowImageCache = (id, row.display, image)
+        return image
+    }
+
     /// A preview of `id` shown or done with: the row draws at opacity 0 while any is shown (`previewedRows`).
     func menuPreview(of id: String, shown: Bool) {
         let count = max(0, (menuPreviewsShown[id] ?? 0) + (shown ? 1 : -1))

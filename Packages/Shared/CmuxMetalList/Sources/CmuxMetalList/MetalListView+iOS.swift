@@ -91,6 +91,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     var menusShown: Set<String> = []
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
     var droppingRow: String?
+    /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
+    var rowImageCache: (id: String, display: ListRowDisplay, image: CGImage)?
 
     /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default,
@@ -463,7 +465,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private func preview(for identifier: any NSCopying) -> UITargetedPreview? {
         guard let id = identifier as? String ?? (identifier as? NSString).map({ $0 as String }),
               let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
-              let image = surface.renderRow(id) else { return nil }
+              let image = rowImage(id) else { return nil }
         let view = ListMenuPreviewView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
         view.frame = CGRect(origin: .zero, size: row.frame.size)
         view.onShown = { [weak self] shown in self?.menuPreview(of: id, shown: shown) }

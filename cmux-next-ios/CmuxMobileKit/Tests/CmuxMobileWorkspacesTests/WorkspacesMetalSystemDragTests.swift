@@ -159,6 +159,68 @@ import UIKit
         list.finishSystemDragForTests()
     }
 
+    /// Out of the row menu the drag hands over in one commit, as the UICollectionView's: the slot the menu's preview
+    /// cleared shows the drag source dimmed in the frame drawn as the session begins, and the lift takes the image the
+    /// menu's preview drew rather than drawing the row again. At 9a515e4d the slot stood empty for 35 ms under the
+    /// moving card, and the drag stalled 70 ms, as the lift drew and read back the row on the main thread.
+    @Test func outOfTheMenuTheSlotDimsInTheCommitTheSessionBeginsIn() throws {
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let screen = UIViewController()
+        window.rootViewController = screen
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        var actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        actions.canDrag = { _, item in if case .row = item { true } else { false } }
+        controller.update(model: WorkspacesApplyPerFrameTests.model(6, version: 1), actions: actions, animated: false,
+                          membershipKey: 0)
+        view.layoutIfNeeded()
+        for _ in 0..<5 { turn() }
+        let list = try #require(controller.list)
+        let drag = try #require(list.scrollView.interactions.compactMap { $0 as? UIDragInteraction }.first)
+        let id = WorkspacesListModel.rowID("w1")
+        let row = try #require(list.engine.drawnRows.first { $0.id == id })
+        func drawn() -> ListVisibleRow? {
+            list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil && !$0.isLifted }
+        }
+        let session = FakeDragSession(at: list, point: CGPoint(x: row.frame.midX, y: row.frame.midY))
+        let item = try #require(list.dragInteraction(drag, itemsForBeginning: session).first)
+        let menu = UIContextMenuInteraction(delegate: list)
+        let configuration = UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil, actionProvider: nil)
+        let highlight = try #require(list.contextMenuInteraction(menu, configuration: configuration,
+                                                                 highlightPreviewForItemWithIdentifier: id as NSString))
+        let container = UIView(frame: window.bounds)
+        window.addSubview(container)
+        defer { container.removeFromSuperview() }
+        container.addSubview(highlight.view)
+        list.contextMenuInteraction(menu, willDisplayMenuFor: configuration, animator: nil)
+        _ = list.drawWithCommit()
+        #expect(drawn()?.opacity == 0, "clear under the menu's preview")
+
+        let lift = try #require(list.dragInteraction(drag, previewForLifting: item, session: session))
+        let menuImage = try #require((highlight.view as? UIImageView)?.image?.cgImage)
+        #expect((lift.view as? UIImageView)?.image?.cgImage === menuImage, "the lift takes the menu preview's image")
+        list.dragInteraction(drag, willAnimateLiftWith: FakeDragAnimator(), session: session)
+        list.dragInteraction(drag, sessionWillBegin: session)
+        #expect(list.engine.draggedRowID == id)
+        #expect(drawn()?.opacity == 0.5, "the frame drawn as the session begins shows the source dimmed, no empty slot")
+        list.engine.endDrag(drop: false)
+        list.finishSystemDragForTests()
+    }
+
     /// The system draws the lifted row: its preview is the row as drawn, at its slot, rounded 12 pt on the system
     /// background (the UIKit list's parameters); the engine draws no lifted row; after a drop the preview flies into
     /// the row's new slot and the row there is clear until it lands. Drawn by the engine on the main thread, the lifted
