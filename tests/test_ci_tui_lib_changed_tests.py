@@ -81,7 +81,8 @@ class Workflow(unittest.TestCase):
         step = clippy.index("- name: cmux-tui-lib tests of the changed modules")
         self.assertLess(frame, step)
         body = clippy[step:clippy.index("- name:", step + 1)]
-        self.assertIn("scripts/ci/cmux_tui_lib_changed_tests.py", body)
+        # On the one build of the job's three test steps; the module picking is this script's own.
+        self.assertIn("scripts/ci/cmux_tui_unit_checks.py --step changed-modules", body)
         self.assertIn('--base "$BASE_SHA"', body)
         self.assertNotIn("continue-on-error", body, "a red must stay red")
         self.assertNotIn("|| true", body)
