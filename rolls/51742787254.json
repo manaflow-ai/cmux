@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51742787254",
+  "recorded_at": "2026-12-25T07:09:50Z",
+  "reason": "cmux-tui 2977398fb75d changes the image's cmux-tui (pinned 14252d98cbc3)",
+  "dry_run": false,
+  "cmux_tui": "2977398fb75dec6d054d5cb44929c762ee3bd869",
+  "fixes": [
+    {
+      "sha": "ae7e160a764fb8590a34c17b1df1019f01d830ca",
+      "mergedAt": "2026-12-25T06:21:59Z",
+      "subject": "perf(cmux-bookmarks-ops): ASCII fast-path folding, lazy URL scoring, and single-alloc URL keys (#88747)"
+    },
+    {
+      "sha": "f0757f345eebc2c00ff78f425008de2ed336fb60",
+      "mergedAt": "2026-12-24T22:18:58-08:00",
+      "subject": "perf(cmux-layout-reducer): eliminate per-row String/Vec/NFD allocations on 120Hz sidebar hot paths (#88653)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T07:09:50Z",
+    "snapshot_id": "sh-d590c07b43414a62a8cb35debbcd948f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51742787254): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "715f3cdf637949de5668a15ad29c996bc47eb016",
+    "image": "cloud-native-auto-2977398f-51742787254-1",
+    "revision": "ci-51742787254-1",
+    "at": "2026-12-25T07:09:50Z"
+  },
+  "rolled_back": false
+}
