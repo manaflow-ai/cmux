@@ -619,6 +619,10 @@ path = "tests/test_cmux_tui_publish_retries.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_published_size.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_publisher_testing.py"
 lane = "linux-guard"
 
