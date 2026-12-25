@@ -63,12 +63,30 @@ function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElemen
           : { top, left, width: fitted, maxHeight },
       );
     };
+    let frame = 0;
+    const scheduleReposition = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        reposition();
+      });
+    };
+    const onScroll = (event: Event) => {
+      const anchor = anchorRef.current;
+      if (!anchor) return;
+      const target = event.target;
+      // Only a scroller containing the toolbar anchor moves it; scrolling inside the popover list
+      // or the diff pane cannot move the anchor.
+      if (target instanceof Node && !target.contains(anchor)) return;
+      scheduleReposition();
+    };
     reposition();
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", scheduleReposition, { passive: true });
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", scheduleReposition);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [anchorRef, open, width]);
   return style;
