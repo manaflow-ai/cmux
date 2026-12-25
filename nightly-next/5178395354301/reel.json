@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "build": "5178395354301",
+  "notes": "notes/5178395354301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88848,
+      "title": "Cloud agent: a first dial that hangs is not waited out for two minutes",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88908,
+      "title": "perf(webviews): wave 33 shared ResizeObserver hub and rAF-coalesced scroll fades",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88908/hv-bd83d4f824f2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88674,
+      "title": "fix(sidebar): VoiceOver names a failed computer once on an expanded row",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88674/hv-0f68dce507fa-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
