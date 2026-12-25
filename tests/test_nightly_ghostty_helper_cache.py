@@ -99,6 +99,60 @@ class CacheKeyTests(unittest.TestCase):
         self.assertEqual(cache_key_failures(), [])
 
 
+class HelperBuildRetryTests(unittest.TestCase):
+    def test_retries_only_a_missing_runtime_archive_with_isolated_zig_caches(self):
+        for failure, expected_calls, expected_status in (
+            ("runtime", 2, 0), ("compiler", 1, 9), ("package", 1, 9), ("retry", 2, 8),
+        ):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                scripts = root / "scripts"
+                scripts.mkdir()
+                helper = scripts / "build-ghostty-cli-helper.sh"
+                helper.write_text("""#!/usr/bin/env bash
+# prefetch_ghostty_packages "$zig_bin"
+echo "$ZIG_GLOBAL_CACHE_DIR" >> calls
+if [[ "$ZIG_GLOBAL_CACHE_DIR" == "$SHARED_CACHE" ]]; then
+  if [[ "$FAILURE" == compiler ]]; then echo 'error: expected expression'; exit 9; fi
+  echo 'error: failed to parse archive: FileNotFound'
+  if [[ "$FAILURE" == package ]]; then
+    echo "    note: while parsing $ZIG_GLOBAL_CACHE_DIR/p/package.tar.gz"
+  else
+    echo "    note: while parsing $ZIG_GLOBAL_CACHE_DIR/o/object/libcompiler_rt.a"
+  fi
+  exit 9
+fi
+[[ "$ZIG_LOCAL_CACHE_DIR" == "${ZIG_GLOBAL_CACHE_DIR%/*}/local" ]] || exit 7
+[[ "$FAILURE" != retry ]] || exit 8
+touch nightly-helper/ghostty
+""")
+                helper.chmod(0o755)
+                for name, contents in (("lipo", "#!/bin/sh\ntest -f \"$1\"\n"),
+                                       ("git", "#!/bin/sh\necho fixture-head\n")):
+                    command = root / name
+                    command.write_text(contents)
+                    command.chmod(0o755)
+                shared = root / "warm zig"
+                shared.mkdir()
+                (shared / "keep").touch()
+                step = ROOT / "scripts/ci/nightly-steps/helper-build.sh"
+                result = subprocess.run(
+                    ["bash", str(step)], cwd=root, capture_output=True, text=True,
+                    env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "RUNNER_TEMP": str(root),
+                         "GITHUB_STEP_SUMMARY": str(root / "summary"), "NIGHTLY_COMPILE_ARCHS": "arm64",
+                         "ZIG_GLOBAL_CACHE_DIR": str(shared), "SHARED_CACHE": str(shared), "FAILURE": failure},
+                )
+                self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                calls = (root / "calls").read_text().splitlines()
+                self.assertEqual(len(calls), expected_calls)
+                self.assertEqual(calls[0], str(shared))
+                if expected_calls == 2:
+                    self.assertNotEqual(calls[1], str(shared))
+                    self.assertFalse(Path(calls[1]).exists())
+                self.assertTrue((shared / "keep").exists())
+                self.assertEqual("ghostty-cli-helper-build=fixture-head" in result.stdout, expected_status == 0)
+
+
 REPO = "manaflow-ai/cmux"
 A, B = "a" * 40, "b" * 40
 
