@@ -88,58 +88,83 @@ pub fn orb(canvas: &mut Canvas, behind: &Canvas, orb: Orb) {
     let (x0, y0) = ((cx - reach).max(0.0) as usize, (cy - reach).max(0.0) as usize);
     let (x1, y1) = ((cx + reach).max(0.0) as usize + 1, (cy + reach).max(0.0) as usize + 1);
     let rim_tint = orb.tint.mix(Rgb::WHITE, 0.3);
-    canvas.shade_rect(x0, y0, x1, y1, |x, y, c| {
-        let (qx, qy) = ((x - cx) / r, (y - cy) / r);
-        let d = (qx * qx + qy * qy).sqrt();
-        let inside_px = (1.0 - d) * r;
-        // A faint halo of tinted light around the glass.
-        let halo = (-(d - 1.0).max(0.0) * 14.0).exp()
-            * 0.10
-            * (1.0 - orb.blur)
-            * smoothstep(1.24, 1.05, d);
-        let cover = smoothstep(-soft, soft, inside_px);
-        if cover <= 0.0 {
-            return c.screen(rim_tint, halo);
+    let body_tint = Rgb::WHITE.mix(orb.tint, 0.35 + 0.5 * orb.body);
+    let body_scale = 1.0 + 0.15 * orb.body;
+    let gather_tint = orb.tint.mix(Rgb::WHITE, 0.4);
+    let outline_tint = orb.tint.scale(0.45);
+    let outline_w = 0.9 + r * 0.012;
+    let outline_strength = 0.25 + 0.2 * orb.body;
+    let sheen_strength = 0.5 + 0.3 * orb.body;
+    let crescent_tint = orb.tint.mix(Rgb::WHITE, 0.55);
+    let cover_scale = 1.0 - orb.blur * 0.45;
+    let one_minus_blur = 1.0 - orb.blur;
+    canvas.shade_rows_par(x0, y0, x1, y1, |yi, row_x0, row| {
+        let y = yi as f32 + 0.5;
+        let qy = (y - cy) / r;
+        let qy2 = qy * qy;
+        let ey = (qy + 0.43) / 0.47;
+        let ey2 = ey * ey;
+        let ey_pow = smoothstep(0.75, -0.95, ey).powf(1.6);
+        let gather_s = smoothstep(-0.1, 0.9, qy);
+        let crescent_s = smoothstep(0.35, 0.95, qy);
+        let hot_y2 = (qy + 0.55).powi(2);
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let x = (row_x0 + dx_i) as f32 + 0.5;
+            let qx = (x - cx) / r;
+            let d2 = qx * qx + qy2;
+            let d = d2.sqrt();
+            let inside_px = (1.0 - d) * r;
+            let halo = if d >= 1.24 {
+                0.0
+            } else {
+                (-(d - 1.0).max(0.0) * 14.0).exp()
+                    * 0.10
+                    * one_minus_blur
+                    * smoothstep(1.24, 1.05, d)
+            };
+            let cover = smoothstep(-soft, soft, inside_px);
+            if cover <= 0.0 {
+                *pixel = pixel.screen(rim_tint, halo);
+                continue;
+            }
+            let z = (1.0 - d2.min(1.0)).sqrt();
+            let edge = 1.0 - z;
+            // A lens: toward the rim it shows what is nearer the centre, magnified, colours parting.
+            let lens = |k: f32| behind.sample(cx + qx * r * k, cy + qy * r * k);
+            let bend = 0.55 * edge.powf(1.4);
+            let refracted =
+                Rgb::new(lens(1.0 - bend).r, lens(1.0 - bend * 1.08).g, lens(1.0 - bend * 1.16).b);
+            let mut col = refracted.times(body_tint).scale(body_scale);
+            // Light gathers in the lower half, as in a marble held up to the sky.
+            let gather = gather_s * (1.0 - edge) * 0.35 * orb.body;
+            col = col.screen(gather_tint, gather);
+            // The fresnel rim: the glass turns to reflected light at grazing angles.
+            let film = if orb.body < 0.4 {
+                let a = qy.atan2(qx) * 2.0 + qy * 3.0;
+                Rgb::new(
+                    0.6 + 0.4 * a.sin(),
+                    0.75 + 0.25 * (a + 2.1).sin(),
+                    0.8 + 0.2 * (a + 4.2).sin(),
+                )
+                .mix(rim_tint, 0.4)
+            } else {
+                rim_tint
+            };
+            col = col.mix(film, edge.powf(3.0) * 0.8);
+            // A crisp, slightly darker line at the very edge gives the glass its outline.
+            let outline = (-((inside_px - 0.9) / outline_w).powi(2)).exp();
+            col = col.mix(outline_tint, outline * outline_strength);
+            // The gloss: a broad white sheen over the top, fading downward (the Aero highlight).
+            let ex = (qx + 0.02) / 0.74;
+            let e = ex * ex + ey2;
+            let sheen = smoothstep(1.0, 0.72, e) * 0.92 * ey_pow;
+            col = col.screen(Rgb::WHITE, sheen * sheen_strength);
+            // A hot spot and the light focused in a crescent opposite it.
+            let hot = (-((qx + 0.3).powi(2) + hot_y2) / 0.004).exp();
+            let crescent = (-((d - 0.91) / 0.055).powi(2)).exp() * crescent_s * 0.55;
+            col = col.screen(Rgb::WHITE, hot).screen(crescent_tint, crescent);
+            *pixel = pixel.mix(col, cover * cover_scale).screen(rim_tint, halo);
         }
-        let z = (1.0 - (d * d).min(1.0)).sqrt();
-        let edge = 1.0 - z;
-        // A lens: toward the rim it shows what is nearer the centre, magnified, colours parting.
-        let lens = |k: f32| behind.sample(cx + qx * r * k, cy + qy * r * k);
-        let bend = 0.55 * edge.powf(1.4);
-        let refracted =
-            Rgb::new(lens(1.0 - bend).r, lens(1.0 - bend * 1.08).g, lens(1.0 - bend * 1.16).b);
-        let mut col = refracted
-            .times(Rgb::WHITE.mix(orb.tint, 0.35 + 0.5 * orb.body))
-            .scale(1.0 + 0.15 * orb.body);
-        // Light gathers in the lower half, as in a marble held up to the sky.
-        let gather = smoothstep(-0.1, 0.9, qy) * (1.0 - edge) * 0.35 * orb.body;
-        col = col.screen(orb.tint.mix(Rgb::WHITE, 0.4), gather);
-        // The fresnel rim: the glass turns to reflected light at grazing angles.
-        let film = if orb.body < 0.4 {
-            let a = qy.atan2(qx) * 2.0 + qy * 3.0;
-            Rgb::new(
-                0.6 + 0.4 * a.sin(),
-                0.75 + 0.25 * (a + 2.1).sin(),
-                0.8 + 0.2 * (a + 4.2).sin(),
-            )
-            .mix(rim_tint, 0.4)
-        } else {
-            rim_tint
-        };
-        col = col.mix(film, edge.powf(3.0) * 0.8);
-        // A crisp, slightly darker line at the very edge gives the glass its outline.
-        let outline = (-((inside_px - 0.9) / (0.9 + r * 0.012)).powi(2)).exp();
-        col = col.mix(orb.tint.scale(0.45), outline * (0.25 + 0.2 * orb.body));
-        // The gloss: a broad white sheen over the top, fading downward (the Aero highlight).
-        let (ex, ey) = ((qx + 0.02) / 0.74, (qy + 0.43) / 0.47);
-        let e = ex * ex + ey * ey;
-        let sheen = smoothstep(1.0, 0.72, e) * 0.92 * smoothstep(0.75, -0.95, ey).powf(1.6);
-        col = col.screen(Rgb::WHITE, sheen * (0.5 + 0.3 * orb.body));
-        // A hot spot and the light focused in a crescent opposite it.
-        let hot = (-((qx + 0.3).powi(2) + (qy + 0.55).powi(2)) / 0.004).exp();
-        let crescent = (-((d - 0.91) / 0.055).powi(2)).exp() * smoothstep(0.35, 0.95, qy) * 0.55;
-        col = col.screen(Rgb::WHITE, hot).screen(orb.tint.mix(Rgb::WHITE, 0.55), crescent);
-        c.mix(col, cover * (1.0 - orb.blur * 0.45)).screen(rim_tint, halo)
     });
 }
 
@@ -209,42 +234,56 @@ pub fn sparkle(canvas: &mut Canvas, x: f32, y: f32, size: f32, strength: f32) {
 /// Bloom: the brightest light spills softly into its surroundings.
 pub fn bloom(canvas: &mut Canvas, threshold: f32, strength: f32) {
     let scale = 8;
-    let (w, h) = ((canvas.width / scale).max(1), (canvas.height / scale).max(1));
+    let (cw, ch) = (canvas.width, canvas.height);
+    let (w, h) = ((cw / scale).max(1), (ch / scale).max(1));
     let mut small = Canvas::new(w, h);
-    let source = canvas.clone();
-    let sx = canvas.width as f32 / w as f32;
-    let sy = canvas.height as f32 / h as f32;
-    small.shade(|x, y, _| {
-        let c = source.sample(x * sx, y * sy);
-        let over = (c.luminance() - threshold).max(0.0) / (1.0 - threshold).max(1e-3);
-        c.scale(over.min(1.5))
-    });
-    for _ in 0..3 {
-        let copy = small.clone();
+    let mut scratch = Canvas::new(w, h);
+    let sx = cw as f32 / w as f32;
+    let sy = ch as f32 / h as f32;
+    let denom = (1.0 - threshold).max(1e-3);
+    {
+        let source = &*canvas;
         small.shade(|x, y, _| {
+            let c = source.sample(x * sx, y * sy);
+            let over = (c.luminance() - threshold).max(0.0) / denom;
+            c.scale(over.min(1.5))
+        });
+    }
+    for _ in 0..3 {
+        scratch.shade(|x, y, _| {
             let mut sum = Rgb::default();
             for k in -3..=3 {
-                sum = sum.plus(copy.sample(x + k as f32 * 1.5, y));
+                sum = sum.plus(small.sample(x + k as f32 * 1.5, y));
             }
             sum.scale(1.0 / 7.0)
         });
-        let copy = small.clone();
         small.shade(|x, y, _| {
             let mut sum = Rgb::default();
             for k in -3..=3 {
-                sum = sum.plus(copy.sample(x, y + k as f32 * 1.5));
+                sum = sum.plus(scratch.sample(x, y + k as f32 * 1.5));
             }
             sum.scale(1.0 / 7.0)
         });
     }
-    canvas.shade(|x, y, c| c.screen(small.sample(x / sx, y / sy), strength));
+    canvas.shade_rows_par(0, 0, cw, ch, |yi, x0, row| {
+        let y_s = (yi as f32 + 0.5) / sy;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let x_s = ((x0 + dx_i) as f32 + 0.5) / sx;
+            *pixel = pixel.screen(small.sample(x_s, y_s), strength);
+        }
+    });
 }
 
 /// Darkens the corners a touch so the eye stays in the picture.
 pub fn vignette(canvas: &mut Canvas, amount: f32) {
-    let (w, h) = (canvas.width as f32, canvas.height as f32);
-    canvas.shade(|x, y, c| {
-        let (dx, dy) = (x / w - 0.5, y / h - 0.5);
-        c.scale(1.0 - amount * (dx * dx + dy * dy) * 2.0)
+    let (cw, ch) = (canvas.width, canvas.height);
+    let (w, h) = (cw as f32, ch as f32);
+    canvas.shade_rows_par(0, 0, cw, ch, |yi, x0, row| {
+        let dy = (yi as f32 + 0.5) / h - 0.5;
+        let dy2 = dy * dy;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let dx = ((x0 + dx_i) as f32 + 0.5) / w - 0.5;
+            *pixel = pixel.scale(1.0 - amount * (dx * dx + dy2) * 2.0);
+        }
     });
 }
