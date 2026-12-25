@@ -523,10 +523,18 @@ fn status_says_why_a_vm_is_awake() {
 }
 
 #[test]
-fn a_teammates_vm_is_not_paused_with_yours() {
-    let row = |id: &str, by: Option<&str>| json!({"machine_id": id, "title": id, "status": "running", "created_by": by});
+fn a_teammates_vm_is_not_paused_with_yours_and_a_delete_says_whose_it_is() {
+    let row = |id: &str, by: Option<&str>| {
+        json!({"machine_id": id, "title": id, "status": "running", "created_by": by,
+               "disk": {"segments": [{"kind": "system", "gb": 5.0}, {"kind": "project", "gb": 6.2}]}})
+    };
     let listed = json!({"account": {"user": "user_me"}, "machines": [
         row("mine", Some("user_me")), row("theirs", Some("user_other")), row("unsaid", None)]});
     let paused: Vec<String> = pausable(&listed).into_iter().map(|(id, _)| id).collect();
     assert_eq!(paused, ["mine", "unsaid"]);
+    let question = |at: usize| super::delete_question("dev", listed["machines"].get(at), &listed);
+    let mine = "Delete dev and everything on it (6.2 GB of project files)?";
+    assert_eq!(question(0), mine);
+    assert_eq!(question(1), format!("Someone else made this VM. {mine}"));
+    assert_eq!(question(9), "Delete dev and everything on it?");
 }

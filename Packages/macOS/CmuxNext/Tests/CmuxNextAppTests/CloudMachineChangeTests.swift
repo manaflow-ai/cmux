@@ -6,19 +6,20 @@ import CmuxNextDaemonService
 import Foundation
 import Testing
 
-/// `cmux vm pause` and `vm resume`.
+/// `cmux vm pause`, `vm resume` and `vm rm`.
 @MainActor @Suite
 struct CloudMachineChangeTests {
     typealias Value = CmuxNextDaemon.JSONValue
 
     @MainActor final class Fixture {
-        /// Every change the platform was asked for: who asked (`install` or the team), the op, the machine.
+        /// Every change the platform was asked for: who asked (`install`, `approved` or the team), the op, the machine.
         var asked: [String] = []
         var keys: Set<String> = []
         var answer: @MainActor (_ attempt: Int) async throws -> Void = { _ in }
         let registry = ActionRegistry(catalog: [
             ActionDescriptor(id: "cloudPauseMachine", title: "Pause", category: .cloud),
             ActionDescriptor(id: "cloudResumeMachine", title: "Resume", category: .cloud),
+            ActionDescriptor(id: "cloudKillMachine", title: "Kill", category: .cloud, destructive: true),
         ])
 
         func change(_ who: String, _ op: String, _ args: Value?, _ key: String?) async throws {
@@ -54,12 +55,16 @@ struct CloudMachineChangeTests {
                     }
                     return try JSONEncoder().encode(Value.object(["ok": .bool(true), "value": .object([:])]))
                 }
+            }, approved: { [unowned self] op, args, key in
+                try await self.change("approved", op, args, key)
+                return .object([:])
             }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
                 .install(into: registry, unavailable: { nil }, words: CloudHandlerRules.text) { _, _, _ in }
         }
 
-        func run(_ id: ActionID, _ machine: String) async throws -> [String: ActionResultValue] {
-            let invocation = ActionInvocation(target: .init(kind: .machine, id: machine), origin: .cli)
+        func run(_ id: ActionID, _ machine: String, confirmed: Bool = false) async throws -> [String: ActionResultValue] {
+            var invocation = ActionInvocation(target: .init(kind: .machine, id: machine), origin: .cli)
+            if confirmed { invocation = invocation.confirmed() }
             let captured = registry.capturingRun { _ = registry.perform(id, invocation: invocation) }
             return try await #require(captured.results.first).value.get()
         }
@@ -72,17 +77,24 @@ struct CloudMachineChangeTests {
         ])
         #expect(try await fixture.run("cloudPauseMachine", "vm-team")["status"] == .string("paused"))
         #expect(try await fixture.run("cloudResumeMachine", "vm-down")["status"] == .string("running"))
+        for machine in ["vm-up", "vm-team"] {
+            let gone = try await fixture.run("cloudKillMachine", machine, confirmed: true)
+            #expect(gone["status"] == .string("deleting"))
+            #expect(gone["pending"] == .bool(true))
+        }
         #expect(fixture.asked == [
             "install cloud.machine.pause vm-up", "platform_fixture cloud.machine.pause vm-team", "install cloud.machine.start vm-down",
+            "approved cloud.machine.delete vm-up", "platform_fixture cloud.machine.delete vm-team",
         ])
-        #expect(fixture.keys.count == 3 && !fixture.keys.contains("-"))
+        #expect(fixture.keys.count == 5 && !fixture.keys.contains("-"))
     }
 
-    @Test func nothingIsAskedForWhatIsAlreadySoNorForAnUnknownMachine() async throws {
+    @Test func nothingIsAskedForWhatIsAlreadySoNorForAnUnknownMachineNorWithoutAYes() async throws {
         let fixture = Fixture()
         #expect(try await fixture.run("cloudPauseMachine", "vm-down")["status"] == .string("paused"))
         #expect(try await fixture.run("cloudResumeMachine", "vm-up")["status"] == .string("running"))
-        await #expect(throws: ActionWorkFailure.self) { try await fixture.run("cloudPauseMachine", "vm-other") }
+        await #expect(throws: ActionWorkFailure.self) { try await fixture.run("cloudKillMachine", "vm-other", confirmed: true) }
+        await #expect(throws: (any Error).self) { try await fixture.run("cloudKillMachine", "vm-up") }
         #expect(fixture.asked.isEmpty)
     }
 
