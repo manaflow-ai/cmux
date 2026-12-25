@@ -15,12 +15,12 @@ workspace = true
 # Callers that only need the pure slot allocator and bubblewrap argv builder (`slots`,
 # `bwrap_argv`, `sanitize`) can opt out of `provider` to avoid compiling `tokio` and `async-trait`.
 default = ["provider"]
-provider = ["dep:async-trait", "dep:tokio", "cmux-tui-machine-protocol/operations"]
+provider = ["dep:async-trait", "dep:cmux-tui-machine-protocol", "dep:tokio", "cmux-tui-machine-protocol/operations"]
 
 [dependencies]
 async-trait = { workspace = true, optional = true }
 cmux-process.workspace = true
-cmux-tui-machine-protocol = { path = "../cmux-tui-machine-protocol", default-features = false }
+cmux-tui-machine-protocol = { path = "../cmux-tui-machine-protocol", default-features = false, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # Only `tokio::task::spawn_blocking` is needed in normal builds (not macros/net/fs/process/io).

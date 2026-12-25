@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// The one cmux dialog card, drawn by AppKit (dialogs are native chrome: plans/cmux-next/language-layers.md).
 /// The icon leads at the left (the spec's, else the app's for a cmux dialog; a web page's dialog, which names

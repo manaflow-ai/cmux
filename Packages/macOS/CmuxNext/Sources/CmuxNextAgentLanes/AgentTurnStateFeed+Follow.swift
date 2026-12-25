@@ -141,7 +141,8 @@ nonisolated extension AgentWatchPage {
     /// Sets this Mac's session `id` as a push or a follow's row has it: a nil fact is none.
     public mutating func setSession(_ id: String, state: AgentTurnState?, lastMessage: String?, muted isMuted: Bool, title: String?,
                                     generatedTitle: String?, sessionName: String?, identity: AgentSessionIdentity? = nil,
-                                    detail: AgentChatDetail?, lane: AgentActivityLane?, startedBy parent: String?) {
+                                    detail: AgentChatDetail?, lane: AgentActivityLane?, startedBy parent: String?,
+                                    census: AgentWatchSessionFacts? = nil) {
         states.set(id, state)
         lastMessages[id] = lastMessage
         if isMuted { muted.insert(id) } else { muted.remove(id) }
@@ -152,6 +153,7 @@ nonisolated extension AgentWatchPage {
         details[id] = detail
         lanes[id] = lane
         startedBy[id] = parent
+        censusRows[id] = census
     }
 
     /// Sets peer `peer`'s row of session `id` (nil: the peer's session went).
@@ -183,7 +185,8 @@ nonisolated extension AgentWatchPage {
             let id = row.session
             setSession(id, state: rows.states[id], lastMessage: rows.lastMessages[id], muted: rows.muted.contains(id),
                        title: rows.titles[id], generatedTitle: rows.generatedTitles[id], sessionName: rows.sessionNames[id],
-                       identity: rows.identities[id], detail: rows.details[id], lane: rows.lanes[id], startedBy: rows.startedBy[id])
+                       identity: rows.identities[id], detail: rows.details[id], lane: rows.lanes[id], startedBy: rows.startedBy[id],
+                       census: rows.censusRows[id])
         }
         for row in follow.gone {
             if let peer = row.peer {
@@ -191,7 +194,7 @@ nonisolated extension AgentWatchPage {
                 if lanes[row.session]?.peer == peer { lanes[row.session] = nil }
             } else {
                 setSession(row.session, state: nil, lastMessage: nil, muted: false, title: nil, generatedTitle: nil,
-                           sessionName: nil, detail: nil, lane: nil, startedBy: nil)
+                           sessionName: nil, detail: nil, lane: nil, startedBy: nil, census: nil)
             }
         }
     }

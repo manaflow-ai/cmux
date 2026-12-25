@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Where to reach a machine over SSH: what the user typed in "Connect to
 /// Machine…" or `cmux remote connect`, as `[user@]host[:port]`,

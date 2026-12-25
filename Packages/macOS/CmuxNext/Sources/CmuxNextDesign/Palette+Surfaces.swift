@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxTheme
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 extension Palette {
     /// The user's background for `kind` (`appearance.surfaces`, R55) in the

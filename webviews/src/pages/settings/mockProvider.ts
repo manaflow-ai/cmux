@@ -6,6 +6,7 @@
 //
 // `createMockClient` connects a page client to it over the protocol's in-memory transport
 // pair, so the page's calls cross the real envelope (call/ok/err/sub/ev).
+import { sameJson } from "../../sameJson";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { runMockAgentKeys } from "./mockAgentKeys";
 import { mockAutocloudState, runMockAutocloud } from "./mockAutocloud";
@@ -458,7 +459,7 @@ export type MockHistoryEntry = {
 
 function sameValues(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unknown>): boolean {
   if (a.size !== b.size) return false;
-  for (const [key, value] of a) if (!b.has(key) || JSON.stringify(b.get(key)) !== JSON.stringify(value)) return false;
+  for (const [key, value] of a) if (!b.has(key) || !sameJson(b.get(key), value)) return false;
   return true;
 }
 
@@ -1667,6 +1668,7 @@ export class MockSettingsProvider {
       ctx.signal.addEventListener("abort", () => this.agents.listeners.delete(listener));
     });
     provide("cmux.settings.harnesses.changed", (ctx) => this.track(this.harnessesChanged, ctx));
+    provide("cmux.settings.helpers.changed", (ctx) => this.track(this.helpersChanged, ctx));
     provide("cmux.settings.devices.changed", (ctx) => this.track(this.devicesChanged, ctx));
     provide("cmux.settings.models.changed", (ctx) => this.track(this.modelsChanged, ctx));
     provide("cmux.settings.keys.changed", (ctx) => this.track(this.keysChanged, ctx));
@@ -1884,6 +1886,13 @@ export class MockSettingsProvider {
   helperApps: HelperAppsState = mockHelperApps();
   /** Every helper action the page ran, in order (tests). */
   helperAppRuns: HelperAppsRun[] = [];
+
+  /** Sets the helpers' badges by path and tells the page, like the app's observation push. */
+  setHelperBadges(badges: Record<string, number>): void {
+    const helpers = (this.helperApps.helpers ?? []).map((row) => ({ ...row, badge: badges[row.path] ?? 0 }));
+    this.helperApps = { ...this.helperApps, helpers };
+    for (const ctx of this.helpersChanged) ctx.emit(badges);
+  }
 
   /** Open leaves the list as it is; Remove takes an added helper out of it. The sample is not removed. */
   private runHelperApp(run: HelperAppsRun): { error?: string; path?: string } {
@@ -2800,6 +2809,7 @@ export class MockSettingsProvider {
   /** Harnesses gestures the page sent. */
   readonly harnessRuns: HarnessesRun[] = [];
   private readonly harnessesChanged = new Set<EventSourceContext>();
+  private readonly helpersChanged = new Set<EventSourceContext>();
 
   /** Like the host's account gestures: a listed account only, and Add account for Codex and Claude (a
    * login folder under ~/.cmux/accounts, signed out until its sign-in runs, or an API key). */

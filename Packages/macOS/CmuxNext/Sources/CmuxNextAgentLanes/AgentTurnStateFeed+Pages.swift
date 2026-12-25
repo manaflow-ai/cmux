@@ -21,6 +21,8 @@ public nonisolated struct AgentWatchPage: Sendable {
     public var identities: [String: AgentSessionIdentity] = [:]
     /// Each peer's row of a session id (chats of other machines), by session id, then by peer.
     public var peers: [String: [String: AgentPeerRow]] = [:]
+    /// Active/draft local session facts for the live Update When Idle census.
+    public var censusRows: [String: AgentWatchSessionFacts] = [:]
     /// Where the rest of the list starts; nil on its last page.
     public var next: String?
     /// The list position the watch's first page is current to, and its daemon run
@@ -47,6 +49,7 @@ public nonisolated struct AgentWatchPage: Sendable {
                 let hasPeer = summary["peer"] != nil
                 if !hasPeer {
                     stateMap[id] = AgentTurnState.of(summary: summary)
+                    if let facts = AgentWatchSessionFacts.of(summary: summary) { censusRows[id] = facts }
                 } else if let row = AgentPeerRow.of(summary: summary) {
                     peers[id, default: [:]][row.name] = row
                 }
@@ -84,6 +87,7 @@ public nonisolated struct AgentWatchPage: Sendable {
         sessionNames.merge(later.sessionNames) { $1 }
         identities.merge(later.identities) { $1 }
         peers.merge(later.peers) { $0.merging($1) { $1 } }
+        censusRows.merge(later.censusRows) { $1 }
         next = later.next
     }
 }

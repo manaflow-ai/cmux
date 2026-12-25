@@ -75,7 +75,7 @@ public final class StaffFlagsService {
         } catch { if saveGen == sGen { errorMessage = Self.redact(error.localizedDescription, bearer: token) } }
     }
     nonisolated private static func redact(_ text: String, bearer: String) -> String { bearer.isEmpty ? text : text.replacingOccurrences(of: bearer, with: "[redacted]") }
-    nonisolated private static func perform(method: String, creds: Credentials, overrides: [String: StaffFlagValue?]?, transport: Transport) async throws -> WireOutcome {
+    @concurrent nonisolated private static func perform(method: String, creds: Credentials, overrides: [String: StaffFlagValue?]?, transport: Transport) async throws -> WireOutcome {
         let raw = creds.baseURL.absoluteString
         guard !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }), let p = URLComponents(url: creds.baseURL, resolvingAgainstBaseURL: false), let host = p.host?.lowercased(), !host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).isEmpty, p.user == nil, p.password == nil, p.query == nil, p.fragment == nil, (p.path.isEmpty || p.path == "/"), let sch = p.scheme?.lowercased(), (sch == "https" || (sch == "http" && ["127.0.0.1", "localhost", "::1"].contains(host))) else { throw URLError(.badURL) }
         var req = URLRequest(url: creds.baseURL.appending(path: "v1/me/flags")); req.httpMethod = method; req.setValue("Bearer \(creds.bearer)", forHTTPHeaderField: "Authorization"); req.setValue("application/json", forHTTPHeaderField: "Accept")

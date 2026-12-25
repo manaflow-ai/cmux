@@ -16,10 +16,10 @@ package protocol ChatMachineSignInHost: AnyObject {
 /// loopback callback to the chat's machine for the lifetime of the approval.
 @MainActor
 package final class ChatMachineSignInTab {
-    private let localhost: RemoteLocalhostService
-    private let chromiumAvailable: @MainActor () -> Bool
+    let localhost: RemoteLocalhostService
+    let chromiumAvailable: @MainActor () -> Bool
     private let approvalProfile: @MainActor () -> BrowserProfileID?
-    private let makePage: @MainActor (BrowserTabConfiguration) async throws -> any BrowserTab
+    let makePage: @MainActor (BrowserTabConfiguration) async throws -> any BrowserTab
     private let requestClose: @MainActor (any BrowserTab) -> Void
     private let closeTab: @MainActor (String) -> Void
 

@@ -1,5 +1,5 @@
 import CmuxNextActions
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `action.batch`: many app actions in one request (CLAUDE.md "Go past Chrome where cmux is

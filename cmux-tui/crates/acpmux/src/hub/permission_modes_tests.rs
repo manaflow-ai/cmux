@@ -67,7 +67,7 @@ fn of_session_augments_persisted_antigravity_modes_once() {
     assert_eq!(ids, vec!["default", "acceptEdits", "auto", "full-access"]);
 
     // Idempotent when already augmented.
-    meta.modes = Some(got);
+    meta.modes = Some(got.into());
     let again = of_session(&meta).expect("antigravity modes again");
     let ids_again: Vec<&str> = again["availableModes"]
         .as_array()
@@ -80,7 +80,7 @@ fn of_session_augments_persisted_antigravity_modes_once() {
     // Non-standin family with `auto` is untouched.
     meta.harness = "claude".into();
     meta.family = Some("claude".into());
-    meta.modes = Some(modes(&["default", "auto"]));
+    meta.modes = Some(modes(&["default", "auto"]).into());
     let claude = of_session(&meta).expect("claude modes");
     let claude_ids: Vec<&str> = claude["availableModes"]
         .as_array()

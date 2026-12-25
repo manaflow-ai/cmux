@@ -273,6 +273,33 @@ class CompilePreflightAndCompileTsSparseTests(unittest.TestCase):
                 )
 
 
+    def test_compile_preflight_same_tree_receipt_dedupes_validation_runs(self) -> None:
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-compile-preflight.yml").read_text(encoding="utf-8"))
+        steps = doc["jobs"]["web"]["steps"]
+        by_id = {step.get("id"): step for step in steps if step.get("id")}
+        by_name = {step.get("name"): step for step in steps if step.get("name")}
+        consumer_receipt = by_id["web-bundle-receipt"]
+        live_receipt = by_id["live-web-receipt"]
+        write_receipt = by_id["web-bundle-receipt-write"]
+        save_receipt = by_name["Save the web bundle build receipt"]
+        build_step = by_name["Build the web bundles (the build NIGHTLY runs)"]
+        # Consumer receipt only applies when inputs.publish is false and strict strings are built.
+        self.assertIs(consumer_receipt["with"]["lookup-only"], True)
+        self.assertIn("!inputs.publish", consumer_receipt["if"])
+        self.assertIn("!inputs.strings_best_effort", consumer_receipt["if"])
+        self.assertEqual(consumer_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        # Live-base receipt lookup is lookup-only under the same path and key prefix.
+        self.assertIs(live_receipt["with"]["lookup-only"], True)
+        self.assertEqual(live_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        self.assertIn("steps.live-web-receipt.outputs.cache-hit == 'true'", by_id["live-web"]["env"]["HIT"])
+        # Receipt save never runs on strings_best_effort builds and uses the exact same .same-tree path.
+        self.assertIn("!inputs.strings_best_effort", write_receipt["if"])
+        self.assertEqual(save_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        self.assertIn("steps.web-bundle-receipt.outputs.cache-hit != 'true'", build_step["if"])
+        for setup_name in ("Setup Bun", "Setup Node", "Fast fail - no webviews module binds a name twice"):
+            self.assertIn("steps.web-bundle-receipt.outputs.cache-hit != 'true'", by_name[setup_name]["if"])
+
+
 class DuplicateImportFastPathTests(unittest.TestCase):
     def test_fast_path_matches_expected_duplicates_and_ignores_fixtures(self) -> None:
         spec = importlib.util.spec_from_file_location(

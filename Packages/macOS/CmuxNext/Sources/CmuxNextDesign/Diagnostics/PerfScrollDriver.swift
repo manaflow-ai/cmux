@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import CmuxNextCompat
 import CmuxNextWakeups
 
@@ -139,7 +139,6 @@ public nonisolated struct ScrollDriveSteps: Sendable, Equatable {
     let seconds: Double
     private(set) var elapsed: Double = 0
     private(set) var sent: Int = 0
-    private var exact: Double = 0
 
     init(pxPerSecond: Double, seconds: Double) {
         self.pxPerSecond = pxPerSecond
@@ -148,12 +147,14 @@ public nonisolated struct ScrollDriveSteps: Sendable, Equatable {
 
     var isDone: Bool { elapsed >= seconds - 1e-9 }
 
-    /// The pixels for one frame of `dt` seconds (the last frame stops at `seconds`).
+    /// The pixels for one frame of `dt` seconds (the last frame stops at `seconds`). The pixels so far are the
+    /// speed times the time so far, and the frame that makes `isDone` lands on `seconds` exactly: 120 frames of
+    /// 1/120 s sum to just under 1 s, which left a run one pixel short and paid it on a frame after the end.
     mutating func advance(by dt: Double) -> Int32 {
-        let step = max(0, min(dt, seconds - elapsed))
-        elapsed += step
-        exact += pxPerSecond * step
-        let whole = Int(exact.rounded(.towardZero))
+        guard !isDone else { return 0 }
+        elapsed += max(0, min(dt, seconds - elapsed))
+        if isDone { elapsed = seconds }
+        let whole = Int((pxPerSecond * elapsed).rounded(.towardZero))
         let delta = whole - sent
         sent = whole
         return Int32(clamping: delta)

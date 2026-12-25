@@ -17,26 +17,21 @@ import Testing
 /// The rule: a letter that is lost here is a fault. A person who holds New Tab and types gets each
 /// letter in the tab of the New Tab key before it.
 ///
-/// 2 rows. A New Tab page gets its view at the next frame of the app, for the tab that the pane has selected then,
-/// and the pool of ready pages is empty here, so each page is made by that rule.
+/// 2 rows. The pool of ready pages is empty here, and a New Tab key shows its page in the key's own call all the same
+/// (#76900: the page's address row comes with its tab), so the first new tab has its page view at each letter key.
+/// The page's field is not ready there and not at the second New Tab key.
 ///
-/// - The letter key comes after the first frame of the first new tab: the page of that tab has its view, and its
-///   field is not ready at the letter key and not at the second New Tab key. At a key each 30 ms a frame comes
-///   between 2 keys, so this is the state of a held New Tab key.
-/// - The letter key comes before that frame: the first new tab has no page view at the letter key. The window's
-///   creation hold then keeps the letter and the second New Tab key for that page, and gives them on when the page
-///   has its view or at the hold's limit of 2 s. So the second New Tab key adds its tab later, not in its own call:
-///   the test waits for that tab frame by frame. When the hold ended at its limit with no page view, the page of the
-///   second new tab reports its field ready first; after that the pane selects the first new tab, its page gets its
-///   view at the next frame, and its field reports ready.
+/// - The letter key comes after the app's next frame. At a key each 30 ms a frame comes between 2 keys, so this is the
+///   state of a held New Tab key. The second New Tab key makes its page in its own call too.
+/// - The letter key comes before that frame. The app makes one new page view for each frame, so the page of the second
+///   new tab waits for the next frame.
 ///
 /// A key that a hold gives on runs through the key router again, as in the app. The app's own call for it
 /// (`NSApplication.sendEvent`) gives the key to the key window, and the window of a test is never the key window:
 /// the test passes its own call to the services (`heldKeyReplay`), with the same way through the key router.
 ///
 /// A frame is the app's own. The test waits for one by an event: a probe that stands in the presentation
-/// scheduler's queue behind the pane. That wait does not poll and reads no clock. The wait of the second row for the
-/// tab of a kept New Tab key is a count of frames with a sleep of 5 ms between 2 frames.
+/// scheduler's queue behind the pane. That wait does not poll and reads no clock.
 ///
 /// A whole window of the `large` session with no daemon. No creation is answered before the checks end. Each key is
 /// a key-down event through the app's key router (`KeyRouter.interceptKeyDown`), as the app gets a key: none comes
@@ -210,7 +205,7 @@ struct LetterBetweenTwoNewTabKeysTests {
         try await Self.aLetterBetweenTwoNewTabKeys(beforeTheFirstFrame: false)
     }
 
-    /// The letter key comes before the first frame of the first new tab: that tab has no page view at the key.
+    /// The letter key comes before the first frame of the first new tab.
     @Test func aLetterBeforeTheFirstFrameOfTheFirstNewTabIsTypedIntoThatTab() async throws {
         try await Self.aLetterBetweenTwoNewTabKeys(beforeTheFirstFrame: true)
     }
@@ -233,7 +228,7 @@ struct LetterBetweenTwoNewTabKeysTests {
                 await held.wait()
                 throw CancellationError()
             }
-            // No ready page in the pool: each New Tab page of the test gets its view by the frame rule.
+            // No ready page in the pool: each New Tab key of the test makes its own page.
             let pool = services.newTabSpares
             pool.dropAll()
             pool.makeSpare = { _ in nil }
@@ -259,18 +254,12 @@ struct LetterBetweenTwoNewTabKeysTests {
                 try #require(first.took, "setup: the key router passed the first New Tab key on")
                 let made = pane.orderedIDs.map(\.rawValue).filter { !start.contains($0) }
                 try #require(made.count == 1, "setup: the first New Tab key added \(made.count) tabs to the strip in its own call, want 1")
-                try #require(pane.existingContent(for: made[0])?.inputReadiness == nil,
-                             "setup: the first new tab has a page with a field in the key's own call, with no ready page in the pool")
                 let typed = Typed(), other = Typed()
-                var page: PageInputReadiness?
-                if !early {
-                    // One frame of the app: the page of the first new tab gets its view.
-                    await Self.frame(services)
-                    let shown = try #require(Self.page(of: made[0], in: pane, into: typed),
-                                             "setup: the first new tab has no page with a field after one frame of the app")
-                    try #require(!shown.isReady, "setup: the field of the first new tab's page is ready after one frame, with no report")
-                    page = shown
-                }
+                let page = try #require(Self.page(of: made[0], in: pane, into: typed),
+                                        "setup: the first new tab has no page with a field in the key's own call")
+                if !early { await Self.frame(services) }
+                try #require(pane.existingContent(for: made[0])?.inputReadiness === page, "setup: the first new tab changed its page")
+                try #require(!page.isReady, "setup: the field of the first new tab's page is ready with no report")
 
                 // The letter key: the window's key hold takes it.
                 let letter = try keys.press("x", code: 7, command: false)
@@ -281,7 +270,7 @@ struct LetterBetweenTwoNewTabKeysTests {
                 // The second New Tab key, in the same turn. The test reads the router at the trace line of the key's decision.
                 let strip = Set(pane.orderedIDs.map(\.rawValue))
                 let focusBefore = controller.focus.state.resolved
-                let couldQueue = focusBefore.mayQueueTyping && page != nil && pane.currentContent?.inputReadiness === page
+                let couldQueue = focusBefore.mayQueueTyping && pane.currentContent?.inputReadiness === page
                 seen.read = {
                     BeforeTheAction.Reading(queued: !router.typeAhead.text.isEmpty, focusMoved: controller.focus.state.resolved != focusBefore)
                 }
@@ -300,37 +289,11 @@ struct LetterBetweenTwoNewTabKeysTests {
                 }
                 let second = try keys.press("t", code: 17, command: true)
                 try #require(second.took, "setup: the key router passed the second New Tab key on")
-                var more = pane.orderedIDs.map(\.rawValue).filter { !strip.contains($0) }
-                var kept = ""
-                if more.isEmpty {
-                    let creation = router.creationInputCoordinator
-                    try #require(creation.isHolding(in: window),
-                                 """
-                                 setup: the second New Tab key added no tab to the strip in its own call, and the window's creation hold \
-                                 does not have the key (the window's key hold has keys: \(input.isHolding(in: window))). The key hold's \
-                                 log ends: \(input.log.suffix(8))
-                                 """)
-                    // The creation hold ends at the page's view or at its own limit of 2 s. One turn of this wait is one frame.
-                    var frames = 0
-                    while more.isEmpty, frames < 2000 {
-                        frames += 1
-                        await Self.frame(services)
-                        await LargeSessionWindowFixture.drainMain()
-                        more = pane.orderedIDs.map(\.rawValue).filter { !strip.contains($0) }
-                        if more.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
-                    }
-                    let end = creation.lastHoldEnd(in: window).map { String(describing: $0) } ?? "none"
-                    kept = " The window's creation hold kept the letter and the second New Tab key, and the key added "
-                        + "\(more.count) tabs after \(frames) frames (the hold still has keys: \(creation.isHolding(in: window)), "
-                        + "its last end: \(end))."
-                    if page == nil { page = Self.page(of: made[0], in: pane, into: typed) }
-                    if page != nil { kept += " The first new tab had a page view when the test looked after that." }
-                }
+                let more = pane.orderedIDs.map(\.rawValue).filter { !strip.contains($0) }
                 router.trace = traceBefore
                 seen.read = nil
                 givenOn.before = { _ in }
-                try #require(more.count == 1, "setup: the second New Tab key added \(more.count) tabs to the strip, want 1.\(kept)")
-                let when = kept.isEmpty ? "directly after the second New Tab key" : "after the hold gave the second New Tab key on"
+                try #require(more.count == 1, "setup: the second New Tab key added \(more.count) tabs to the strip in its own call, want 1")
                 let atKey = Self.queue(of: router, first: page)
                 let queuedAfterTheKey = !router.typeAhead.text.isEmpty
                 let decidedAfter = router.decided.contains(letter.event)
@@ -340,35 +303,21 @@ struct LetterBetweenTwoNewTabKeysTests {
                 await LargeSessionWindowFixture.drainMain()
                 let afterTurn = Self.queue(of: router, first: page)
                 let queuedAfterTheTurn = !router.typeAhead.text.isEmpty
-                var state = early ? " The first new tab had no page view at the letter key and in the second New Tab key's own call." : ""
-                state += kept
-                if page == nil {
-                    // One frame: the tab that the pane has selected (the second new tab) gets its page view, and its
-                    // field reports ready first.
-                    await Self.frame(services)
-                    if let late = Self.page(of: more[0], in: pane, into: other) {
-                        late.receive(true)
-                        await LargeSessionWindowFixture.drainMain()
-                        state += " The page of the second new tab reported its field ready before the first new tab had a page view."
-                    } else {
-                        state += " The second new tab had no page with a field after one frame."
-                    }
-                    // The pane selects the first new tab: its page gets its view at the next frame.
-                    let tab = try #require(pane.orderedIDs.first { $0.rawValue == made[0] }, "setup: the first new tab is not in the strip")
-                    pane.select(tab)
-                    await Self.frame(services)
-                    page = Self.page(of: made[0], in: pane, into: typed)
-                }
+                // One frame: the second new tab has its page too. It is another page than the first new tab's, which waits
+                // for its field with the letter.
+                await Self.frame(services)
+                let secondPage = try #require(Self.page(of: more[0], in: pane, into: other),
+                                              "setup: the second new tab has no page with a field one frame after its key")
+                try #require(secondPage !== page && pane.existingContent(for: made[0])?.inputReadiness === page,
+                             "the second new tab took the page of the first new tab, with the letter that waits for its field")
                 // The page of the first new tab reports its field ready.
-                let field = try #require(
-                    page, "setup: the first new tab has no page with a field after the pane selected it and one frame came")
-                field.receive(true)
-                try #require(field.isReady, "setup: the page of the first new tab is not ready after its report")
+                page.receive(true)
+                try #require(page.isReady, "setup: the page of the first new tab is not ready after its report")
                 await LargeSessionWindowFixture.drainMain()
                 let got = typed.edits, gotOther = other.edits
 
                 // The test still reads what the app types into the page.
-                let reads = await field.insert("seam")
+                let reads = await page.insert("seam")
                 try #require(reads && typed.edits.last == .insert("seam"), "setup: the test no longer reads what the app types into the page")
 
                 let way = Way(decidedAtHold: decidedAtHold, decidedAfter: decidedAfter, couldQueue: couldQueue, beforeTheAction: seen.first,
@@ -376,8 +325,8 @@ struct LetterBetweenTwoNewTabKeysTests {
                 #expect(old.keys == 0, "the view that had the keyboard before the first New Tab key got \(old.keys) keys, want 0")
                 #expect(got == [.insert("x")],
                         """
-                        the app typed \(got) into the page of the first new tab, want the letter one time.\(state) \(way.rule) The \
-                        letter was \(atKey) \(when), and \(afterTurn) after the app's next turn. The app \
+                        the app typed \(got) into the page of the first new tab, want the letter one time. \(way.rule) The \
+                        letter was \(atKey) directly after the second New Tab key, and \(afterTurn) after the app's next turn. The app \
                         typed \(gotOther) into the page of the second new tab. The hold's log ends: \(holdLog)
                         """)
                 #expect(gotOther.isEmpty,

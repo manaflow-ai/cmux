@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A daemon page listener's credential file, `<socket>.websocket.json` (cmux-tui
 /// spec/transports.md "App listener and page files"): the endpoint, the page bundle URL and the

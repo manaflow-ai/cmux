@@ -69,6 +69,8 @@ pub mod pid;
 #[cfg(target_vendor = "apple")]
 mod spawn_apple;
 mod stdio;
+#[cfg(unix)]
+mod wake;
 
 pub use child::{Child, DROP_GRACE};
 pub use command::{Command, OUTPUT_DRAIN};
@@ -77,3 +79,5 @@ pub use exec::exec_replace;
 pub use group::{ChildGroup, GRACE, GroupTether, OwnedChild};
 pub use std::process::{ExitStatus, Output};
 pub use stdio::Stdio;
+#[cfg(unix)]
+pub use wake::{WaitWakeRx, WaitWaker, wait_wake_pair};

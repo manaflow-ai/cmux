@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// A workspace switch draws its selection on two rows and reveals the new one. The reveal moved the list there on
@@ -16,7 +17,7 @@ import Testing
 ///
 /// These tests need a window on an awake screen: off one every reveal snaps and they prove nothing. The first six
 /// read the list in the turn of the change; the last three run the display's frames.
-@MainActor @Suite(.serialized) struct SidebarSwitchRowWorkTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarSwitchRowWorkTests {
     final class Harness {
         let model: SidebarModel
         let sidebar: SidebarView

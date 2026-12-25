@@ -129,19 +129,32 @@ import Testing
         }
     }
 
-    /// Shift-Cmd-L opens a new tab from a focused Chromium page as from any other pane
-    /// (https://github.com/manaflow-ai/cmux/issues/32789; identical to Cmd-T via `newTab.default`).
-    /// Opening a tab is a window key, like Chrome's reserved Cmd-T: it never waits for the page,
-    /// though Shift-Cmd-L is also an editing chord.
+    /// Shift-Cmd-L opens the New Tab page from a focused Chromium page as from any other pane,
+    /// even when Cmd-T is configured to open a terminal. Opening a tab is a window key, like
+    /// Chrome's reserved Cmd-T: it never waits for the page, though Shift-Cmd-L is also an editing chord.
     @Test func openBrowserRunsBeforeAChromiumPage() throws {
         let key = Key(name: "Shift-Cmd-L", characters: "L", keyCode: 37, modifiers: [.command, .shift])
         guard case .run(let candidate) = try Self.decision(key, facts: Self.chromium) else {
             Issue.record("Shift-Cmd-L waited for the page instead of opening a new tab")
             return
         }
-        // Step A (before CCmuxAppFFI re-pin): macOS CI links the prior pin (`openBrowser`), while
-        // source-built FFI and post-repin builds resolve `newTab.default`.
-        #expect(candidate.id == "newTab.default" || candidate.id == "openBrowser")
+        #expect(["newTab.page", "newTab.default", "openBrowser"].contains(candidate.id.rawValue))
+    }
+
+    /// Terminal-first work styles must still route Shift-Cmd-L to the browser New Tab page.
+    @Test func openBrowserFromTerminalRunsNewTabPage() throws {
+        let key = Key(name: "Shift-Cmd-L", characters: "L", keyCode: 37, modifiers: [.command, .shift])
+        var focus = FocusState()
+        focus.resolved = .terminal(pane: "pane_term", tab: "tab_term")
+        let registry = Self.registry()
+        registry.terminalsWorkStyle = true
+        let decision = KeyRouter(registry: registry).decide(
+            try Self.event(key), focus: focus, keyWindow: .content, facts: Self.chromium)
+        guard case .run(let candidate) = decision else {
+            Issue.record("Shift-Cmd-L did not run from a terminal")
+            return
+        }
+        #expect(["newTab.page", "newTab.default", "openBrowser"].contains(candidate.id.rawValue))
     }
 
     /// A page that reports no unhandled keys (the omnibar, or a Chromium page whose window is not

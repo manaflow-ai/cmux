@@ -8,7 +8,7 @@ extension DaemonStore {
         let found = self.tab(reported: tab, terminal: terminal, agentSession: agentSession)
         var workspace = found.flatMap(pane(holding:)).flatMap { self.workspace(containing: $0.handle) }
         if workspace == nil, let workspaceID {
-            workspace = self.workspace(id: workspaceID) ?? workspaces.first { $0.resourceID?.rawValue == workspaceID }
+            workspace = self.workspace(idOrResource: workspaceID)
         }
         guard found != nil || workspace != nil else { return nil }
         return (workspace?.displayName, found?.displayTitle, found?.agentSession?.harness)
@@ -24,16 +24,13 @@ extension DaemonStore {
 
     /// The chat tab that shows ACP session `session`, on `host` when one is given.
     public func tab(agentSession session: String, host: String? = nil) -> TabModel? {
-        // Lazily, stopping at the first: no array of every tab per call.
-        workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-            .first { $0.agentSession?.session == session && (host == nil || $0.agentSession?.host == host) }
+        tabs(agentSession: session).first { host == nil || $0.agentSession?.host == host }
     }
 
     /// Whether tab `id` is a chat of `host`'s acpmux bound to `session` (or to none yet): a tab of
     /// another machine or chat never stands for it (a Cloud chat's uploads, CloudUploads).
     public func holdsChat(tab id: String, host: String, session: String) -> Bool {
-        guard let record = workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first(where: { $0.id == id })?.agentSession,
-              record.host == host else { return false }
+        guard let record = tab(id: id)?.agentSession, record.host == host else { return false }
         return (record.session ?? session) == session
     }
 }

@@ -15,7 +15,7 @@ export function RowNotice({
   disabled: boolean;
 }) {
   const store = useStore();
-  const host = useSettingsSelector((state) => state.host);
+  const fileName = useSettingsSelector((state) => settingsFileName(state.host));
   return (
     <output className="notice" data-notice="">
       <Icon name="warning" />
@@ -27,7 +27,7 @@ export function RowNotice({
         className="link-button"
         onClick={() => store.openNative("cmuxJSON")}
       >
-        {t("settingsPage.openConfig", settingsFileName(host))}
+        {t("settingsPage.openConfig", fileName)}
       </Button>
       <Button
         type="button"

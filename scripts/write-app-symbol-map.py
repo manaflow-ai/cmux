@@ -3,8 +3,9 @@
 
     scripts/write-app-symbol-map.py [--reader BINARY] [--names-from DWARF] IMAGE OUT
 
---reader names the binary that reads OUT; OUT takes the first format unless it
-holds the CMXSYM2 magic (a client built before CMXSYM2 reads only CMXSYM1).
+--reader names the binary that reads OUT; OUT takes the highest format whose
+magic the binary holds (CMXSYM3 > CMXSYM2 > CMXSYM1), so a fallback client
+built before a newer format still gets a map it can read.
 
 --names-from names the image's dSYM binary (CmuxNextApp.framework.dSYM's
 Contents/Resources/DWARF/CmuxNextApp): a slice whose UUID it shares takes its
@@ -29,19 +30,19 @@ as dladdr names them (without the leading underscore), then one entry with
 an empty name at the end of __TEXT,__text: addresses past it (__stubs,
 __objc_stubs) name no function.
 
-Format, little-endian: b"CMXSYM2\\0", u32 slice count, then per slice the
-16-byte UUID, u32 payload size and the payload as raw DEFLATE (what
-Foundation's `.zlib` decompression reads): u32 symbol count, one unsigned
+Format, little-endian: b"CMXSYM3\\0", u32 slice count, then per slice the
+16-byte UUID, u32 payload size and the payload as XZ/LZMA (preset 6, what
+Foundation's `.lzma` and macOS libcompression COMPRESSION_LZMA read): u32
+symbol count, one unsigned
 LEB128 offset delta per symbol, one byte per symbol (how many leading bytes
 the name shares with the one before it, at most 255), then each name's
 remaining bytes, each ending in NUL. A Rust legacy name's trailing
 `17h<16 hex digits>E` hash (a `_ZN` name's last path component) is stored as
 the single byte 0x01 and read back as `17h0000000000000000E` (the demangler prints no hash; the hashes were 4 MB of
 bytes that do not compress). A name holding a 0x01 byte makes the whole file
-the first format. The first format, b"CMXSYM1\\0", stored the names
-whole, joined by NUL; the readers still take it. Shared prefixes and no
-hashes make the map 1.9 MB where the whole names took 5.7 (cmux-tui) and 4.2
-MB where they took 4.8 (the app), CMUX-570.
+the first format. CMXSYM2 (b"CMXSYM2\\0") holds the same shared-prefix body
+compressed with raw DEFLATE, and CMXSYM1 (b"CMXSYM1\\0") stores the names
+whole, joined by NUL with raw DEFLATE; the readers still take all three.
 
 A second strip pass over the stripped executable leaves OUT as it is: OUT
 already holds a map for every slice UUID (stripping keeps the UUID), and the
@@ -55,11 +56,13 @@ import os
 import re
 import struct
 import sys
+import lzma
 import tempfile
 import zlib
 
 MH_MAGIC_64 = 0xFEEDFACF
-V1, V2 = b"CMXSYM1\0", b"CMXSYM2\0"
+V1, V2, V3 = b"CMXSYM1\0", b"CMXSYM2\0", b"CMXSYM3\0"
+LZMA_PRESET = 6
 FAT_MAGICS = {0xCAFEBABE: 20, 0xCAFEBABF: 32}  # fat_arch, fat_arch_64 sizes
 LC_SEGMENT_64, LC_SYMTAB, LC_UUID = 0x19, 0x2, 0x1B
 N_STAB, N_TYPE, N_SECT = 0xE0, 0x0E, 0x0E
@@ -167,7 +170,7 @@ def mapped_uuids(path: str) -> set[bytes]:
             blob = f.read()
     except OSError:
         return set()
-    if blob[:8] not in (V1, V2) or len(blob) < 12:
+    if blob[:8] not in (V1, V2, V3) or len(blob) < 12:
         return set()
     (count,) = struct.unpack_from("<I", blob, 8)
     uuids, at = set(), 12
@@ -228,21 +231,28 @@ def v2_names(tables: list[tuple[bytes, list[tuple[int, str]]]]) -> bool:
     return not any("\x01" in name or "\0" in name for _, symbols in tables for _, name in symbols)
 
 
-def reads_v2(reader: str | None) -> bool:
-    """Whether the binary that reads the map knows CMXSYM2: its reader keeps the magic's bytes
-    in the binary (cmux-panic-log symbol_map.rs). The nightly can bundle a fallback cmux-tui
-    client built before CMXSYM2 (app-bundle-cmux-tui-client.sh, TREE_FALLBACK); its map is
-    written in the first format, which every reader takes."""
+def reader_version(reader: str | None) -> int:
+    """Highest map format version the reader binary understands (3, 2, or 1).
+
+    The reader keeps each supported magic's bytes in the binary (cmux-panic-log symbol_map.rs).
+    When --reader is omitted (cmux-symbols.bin, read by AppSymbolMap built from the same commit),
+    the newest format (CMXSYM3) is used. A nightly fallback cmux-tui client built before CMXSYM3
+    or CMXSYM2 gets the highest format it carries."""
     if reader is None:
-        return True
+        return 3
     try:
         with open(reader, "rb") as f:
-            return V2 in f.read()
+            raw = f.read()
     except OSError:
-        return False
+        return 1
+    if V3 in raw:
+        return 3
+    if V2 in raw:
+        return 2
+    return 1
 
 
-def payload(symbols: list[tuple[int, str]], v2: bool) -> bytes:
+def payload(symbols: list[tuple[int, str]], version: int) -> bytes:
     body = bytearray(struct.pack("<I", len(symbols)))
     previous = 0
     for offset, _ in symbols:
@@ -254,7 +264,9 @@ def payload(symbols: list[tuple[int, str]], v2: bool) -> bytes:
             if not delta:
                 break
     names = [name.encode() for _, name in symbols]
-    body += names_block(names) if v2 else b"\0".join(names)
+    body += names_block(names) if version >= 2 else b"\0".join(names)
+    if version == 3:
+        return lzma.compress(bytes(body), format=lzma.FORMAT_XZ, preset=LZMA_PRESET)
     compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
     return compressor.compress(bytes(body)) + compressor.flush()
 
@@ -296,11 +308,12 @@ def main() -> int:
     if not tables:
         print(f"app symbol map: no function names in {executable}; {out} unchanged")
         return 0
-    v2 = v2_names(tables) and reads_v2(reader)
-    blob = bytearray((V2 if v2 else V1) + struct.pack("<I", len(tables)))
+    version = reader_version(reader) if v2_names(tables) else 1
+    magic = {1: V1, 2: V2, 3: V3}[version]
+    blob = bytearray(magic + struct.pack("<I", len(tables)))
     count = 0
     for uuid, symbols in tables:
-        packed = payload(symbols, v2)
+        packed = payload(symbols, version)
         blob += uuid + struct.pack("<I", len(packed)) + packed
         count += len(symbols) - 1  # not the end-of-__text entry
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(out) or ".", prefix=".cmux-symbols-")

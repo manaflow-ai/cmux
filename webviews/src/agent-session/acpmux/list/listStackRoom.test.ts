@@ -295,23 +295,55 @@ describe("the room kept for a send's cleared composer card", () => {
     );
   const idle = (over: Partial<StackPass> = {}) => pass({ running: false, sends: 1, now: 150, ...over });
 
-  test("within the send's window the lines the card gives back stay under the rows", () => {
+  test("within the send's window the lines the card gives back stay under the rows, then drain via quiet-view blank once idle", () => {
     const base = sent();
     expect([base.sendUntil, base.cleared, base.over]).toEqual([100 + SEND_WINDOW_MS, 0, 0]);
     const held = stackRoomFor(base, cleared, idle());
-    // No wait ends it, and the still view's timer leaves it: the prompt's row or the reply fills it.
-    expect([held.cleared, held.over, held.blank, held.until]).toEqual([113, -113, 0, undefined]);
-    expect(stackBlankGiven(held, cleared)).toBe(held);
-    expect(stackRoomFor(held, cleared, idle({ now: 60_000 })).cleared).toBe(113);
+    // During the send window, blank is 0 and until schedules a wake at sendUntil; an early tray blank
+    // timer leaves cleared untouched while inside the send window or while running.
+    expect([held.cleared, held.over, held.blank, held.until]).toEqual([113, -113, 0, 100 + SEND_WINDOW_MS]);
+    expect(stackBlankGiven(held, cleared, { now: 150, running: false })).toBe(held);
+    expect(stackBlankGiven(held, cleared, { now: 60_000, running: true })).toBe(held);
+    // Once idle past sendUntil, leftover cleared room surfaces in blank so the quiet-view timer drains it.
+    const expired = stackRoomFor(held, cleared, idle({ now: 100 + SEND_WINDOW_MS }));
+    expect([expired.cleared, expired.blank, expired.until]).toEqual([113, 113, undefined]);
+    const drained = stackRoomFor(
+      stackBlankGiven(expired, cleared, { now: 100 + SEND_WINDOW_MS, running: false }),
+      cleared,
+      idle({ now: 100 + SEND_WINDOW_MS }),
+    );
+    expect([drained.cleared, drained.over, drained.blank]).toEqual([0, 0, 0]);
   });
 
-  test("rows that grow fill it, and a prompt's row that comes at the end gives all of it back", () => {
+  test("short reply or stopped turn drains leftover cleared room via quiet-view blank after sendUntil without dropping on promptCame", () => {
+    const held = stackRoomFor(sent(), cleared, idle());
+    // Prompt lands shorter than collapsed composer (60 < 113) and turn starts running: no drop on promptCame, no quiet drain while running.
+    const came = stackRoomFor(held, cleared, idle({ running: true, rowsGrew: 60, promptCame: true, now: 200 }));
+    expect([came.cleared, came.over, came.blank, came.until]).toEqual([53, -53, 0, undefined]);
+    // Short reply grows 25px while running, leaving 28px; still no blank drain while running.
+    const replied = stackRoomFor(came, cleared, idle({ running: true, rowsGrew: 25, now: 1500 }));
+    expect([replied.cleared, replied.over, replied.blank, replied.until]).toEqual([28, -28, 0, undefined]);
+    // Turn stops/finishes (running: false) past sendUntil: leftover 28px becomes quiet-view blank and drains cleanly.
+    const stopped = stackRoomFor(replied, cleared, idle({ running: false, rowsGrew: 0, now: 1600 }));
+    expect([stopped.cleared, stopped.over, stopped.blank, stopped.until]).toEqual([28, -28, 28, undefined]);
+    const given = stackRoomFor(
+      stackBlankGiven(stopped, cleared, { now: 1600 + 2500, running: false }),
+      cleared,
+      idle({ running: false, now: 1600 + 2500 }),
+    );
+    expect([given.cleared, given.over, given.blank]).toEqual([0, 0, 0]);
+  });
+
+  test("rows that grow fill it smoothly even when the landed prompt bubble is shorter than the collapsed composer", () => {
     const held = stackRoomFor(sent(), cleared, idle());
     const some = stackRoomFor(held, cleared, idle({ rowsGrew: 20 }));
     expect([some.cleared, some.over]).toEqual([93, -93]);
-    // A one-line prompt's row: shorter than the room, which goes with its rise all the same.
+    // A one-line prompt's row shorter than the collapsed composer absorbs only its own growth so
+    // the transcript never drops down after send; subsequent reply/row growth absorbs the rest.
     const came = stackRoomFor(held, cleared, idle({ rowsGrew: 60, promptCame: true }));
-    expect([came.cleared, came.over]).toEqual([0, 0]);
+    expect([came.cleared, came.over]).toEqual([53, -53]);
+    const settled = stackRoomFor(came, cleared, idle({ rowsGrew: 53 }));
+    expect([settled.cleared, settled.over]).toEqual([0, 0]);
   });
 
   test("the card cleared in the pass that brings the prompt's row: the row comes into the room", () => {

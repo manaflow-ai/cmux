@@ -942,16 +942,17 @@ case "$cmd" in
     if [[ "$original" =~ ^(.+)\.side-[a-z0-9-]+-[0-9a-f]{6}(-f[0-9a-f]{6})?$ ]]; then original="${BASH_REMATCH[1]}"; fi
     # The root's hash keeps two roots' NAMEs (a measurement's and yours) apart: their data roots
     # follow the bundle id.
-    bundle="$original.side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
+    root_hash="$(printf %s "$root" | shasum | cut -c1-6)"
+    bundle="$original.side-$name-$root_hash"
     helper_id=""
     if [[ -n "$fresh" ]]; then
       # A new id per make: macOS keys TCC grants and defaults by it, and the app its data roots, so nothing an
       # earlier make was granted or saved reaches this one.
       nonce="$(python3 -c 'import secrets; print(secrets.token_hex(3))')"
       bundle="$bundle-f$nonce"
-      helper_id="com.cmuxterm.app.side-$name-$(printf %s "$root" | shasum | cut -c1-6)-f$nonce.screen-sharing"
+      helper_id="com.cmuxterm.app.side-$name-$root_hash-f$nonce.screen-sharing"
     fi
-    scheme="cmux-side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
+    scheme="cmux-side-$name-$root_hash"
     plist_set "$plist" CFBundleIdentifier "$bundle"
     plist_set "$plist" CrProductDirName "$bundle/Chromium"
     plist_set "$plist" CFBundleName "$label"
@@ -981,11 +982,11 @@ case "$cmd" in
     # A Unix socket path is at most 104 bytes on macOS (LC_ALL=C: ${#} counts bytes). Past that, the user's own
     # temp folder (launchd's per-user TMPDIR, mode 0700), never shared /tmp where another user could plant it.
     sock="$dir/control.sock"
-    if (( $(LC_ALL=C; printf %s "$sock" | wc -c) > 100 )); then
+    _old_lc="${LC_ALL-}"; LC_ALL=C; _sock_bytes=${#sock}; if [[ -n "$_old_lc" ]]; then LC_ALL="$_old_lc"; else unset LC_ALL; fi; if (( _sock_bytes > 100 )); then
       private="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}"
       [[ -n "$private" && -d "$private" ]] || die "no per-user temp folder (TMPDIR) for $name's control socket"
       sock="${private%/}/cmux-side-$(printf %s "$dir" | shasum | cut -c1-12).sock"
-      (( $(printf %s "$sock" | wc -c) <= 103 )) || die "$name's control socket path is too long: $sock"
+      _old_lc="${LC_ALL-}"; LC_ALL=C; _sock_bytes=${#sock}; if [[ -n "$_old_lc" ]]; then LC_ALL="$_old_lc"; else unset LC_ALL; fi; (( _sock_bytes <= 103 )) || die "$name's control socket path is too long: $sock"
     fi
     plist_set "$plist" LSEnvironment:CMUX_NEXT_SOCKET_PATH "$sock"
     # Chromium's mock keychain (CEFSwitches): the copy has no Keychain group, so the real one only asks for the

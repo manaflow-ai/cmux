@@ -62,6 +62,7 @@ Usage: scripts/cmux-next/check-display-writes.py [repo-root] [--list] [--write-b
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import multiprocessing
 import os
@@ -252,14 +253,97 @@ def module_of(rel: str) -> str:
     return parts[parts.index("Sources") + 1] if "Sources" in parts[:-1] else ""
 
 
-def _load_swift_chunk(items: list[tuple[str, str]]) -> list[tuple[str, str, list[tuple[str, str, int, str | None]]]]:
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+def _has_trigger(text: str) -> bool:
+    return (
+        "updateLayer" in text
+        or "viewWillDraw" in text
+        or "func draw" in text
+        or "func display" in text
+        or "layoutSublayers" in text
+    )
+
+
+def _may_have_type_or_trigger_b(raw: bytes) -> bool:
+    return (
+        b"class" in raw
+        or b"extension" in raw
+        or b"struct" in raw
+        or b"enum" in raw
+        or b"actor" in raw
+        or b"protocol" in raw
+        or b"updateLayer" in raw
+        or b"viewWillDraw" in raw
+        or b"func draw" in raw
+        or b"func display" in raw
+        or b"layoutSublayers" in raw
+    )
+
+
+class _LazyTextMap(dict):
+    """Caches block-comment-stripped file text on demand for files without display hooks."""
+
+    def __init__(self, paths: dict[str, str]) -> None:
+        super().__init__()
+        self._paths = paths
+
+    def __missing__(self, rel: str) -> str:
+        path = self._paths[rel]
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = without_block_comments(handle.read())
+        self[rel] = text
+        return text
+
+
+_LOAD_WORK: list[tuple[str, str]] | None = None
+
+
+def _load_swift_slice(
+    bounds: tuple[int, int],
+) -> list[tuple[str, str, str | None, list[tuple[str, str, int, str | None]]]]:
+    work = _LOAD_WORK
+    assert work is not None
+    return _load_swift_chunk(work[bounds[0]:bounds[1]])
+
+
+def _load_swift_chunk(
+    items: list[tuple[str, str]],
+) -> list[tuple[str, str, str | None, list[tuple[str, str, int, str | None]]]]:
     out = []
     for path, rel in items:
         try:
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                text = without_block_comments(handle.read())
+            with open(path, "rb") as handle:
+                raw = handle.read()
         except OSError:
             continue
+        if not _may_have_type_or_trigger_b(raw):
+            out.append((rel, path, None, []))
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = without_block_comments(text)
         decls: list[tuple[str, str, int, str | None]] = []
         seen_starts: set[int] = set()
         for kw in _TYPE_KW.finditer(text):
@@ -272,7 +356,9 @@ def _load_swift_chunk(items: list[tuple[str, str]]) -> list[tuple[str, str, list
                 continue
             kind, name, inherits = match.group(1), match.group(2).rsplit(".", 1)[-1], match.group(3)
             decls.append((name, kind, match.end(), inherits))
-        out.append((rel, text, decls))
+        # Only ship source text over IPC for files containing a display hook trigger; helper/superclass
+        # files are read lazily on demand via _LazyTextMap.
+        out.append((rel, path, text if _has_trigger(text) else None, decls))
     return out
 
 
@@ -280,7 +366,9 @@ class Tree:
     """The Swift sources: each file's text, where each type is declared, and each class's superclass."""
 
     def __init__(self, root: str) -> None:
-        self.text: dict[str, str] = {}
+        self._paths: dict[str, str] = {}
+        self.text: dict[str, str] = _LazyTextMap(self._paths)
+        self._trigger_rels: list[str] = []
         self.file_decls: dict[str, list[tuple[str, str, int]]] = {}  # file -> (name, kind, end of the declaration)
         self.by_name: dict[str, dict[str, list[tuple[str, int, str]]]] = {}  # name -> module -> (file, end, kind)
         self.parent: dict[tuple[str, str], str] = {}
@@ -292,38 +380,75 @@ class Tree:
         self._nesting = 0
         base = os.path.join(root, SOURCES)
         root_prefix = root.rstrip(os.sep) + os.sep
+        prefix_len = len(root_prefix)
         work: list[tuple[str, str]] = []
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames.sort()
-            for name in sorted(filenames):
-                if not name.endswith(".swift"):
+        if os.path.isdir(base):
+            stack = [base]
+            while stack:
+                dirpath = stack.pop()
+                subdirs: list[tuple[str, str]] = []
+                swift_entries: list[tuple[str, str]] = []
+                try:
+                    with os.scandir(dirpath) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                is_dir = entry.is_dir(follow_symlinks=True)
+                            except OSError:
+                                continue
+                            if is_dir:
+                                if not entry.is_symlink():
+                                    subdirs.append((name, entry.path))
+                                continue
+                            if not name.endswith(".swift"):
+                                continue
+                            try:
+                                if not entry.is_file(follow_symlinks=True):
+                                    continue
+                            except OSError:
+                                continue
+                            swift_entries.append((name, entry.path))
+                except OSError:
                     continue
-                path = os.path.join(dirpath, name)
-                rel = path[len(root_prefix):].replace(os.sep, "/") if path.startswith(root_prefix) else os.path.relpath(path, root).replace(os.sep, "/")
-                work.append((path, rel))
-        loaded: list[tuple[str, str, list[tuple[str, str, int, str | None]]]] = []
+                subdirs.sort(reverse=True)
+                stack.extend(p for _, p in subdirs)
+                swift_entries.sort()
+                for _, path in swift_entries:
+                    rel = (
+                        path[prefix_len:].replace(os.sep, "/")
+                        if path.startswith(root_prefix)
+                        else os.path.relpath(path, root).replace(os.sep, "/")
+                    )
+                    work.append((path, rel))
+        loaded: list[tuple[str, str, str | None, list[tuple[str, str, int, str | None]]]] = []
+        workers = min(os.cpu_count() or 1, 8)
         if (
             len(work) >= 256
-            and sys.modules.get(__name__) is not None
-            and len(threading.enumerate()) == 1
+            and workers >= 2
+            and getattr(sys.modules.get(__name__), "_load_swift_slice", None) is _load_swift_slice
+            and threading.active_count() == 1
         ):
-            workers = min(os.cpu_count() or 1, 8)
-            if workers > 1:
-                try:
-                    ctx = multiprocessing.get_context("fork")
-                    batch = max(64, len(work) // (workers * 4))
-                    chunks = [work[i:i + batch] for i in range(0, len(work), batch)]
-                    with ctx.Pool(processes=workers) as pool:
-                        for part in pool.map(_load_swift_chunk, chunks):
+            global _LOAD_WORK
+            batch = max(64, len(work) // (workers * 4))
+            bounds = [(i, min(i + batch, len(work))) for i in range(0, len(work), batch)]
+            prev_work = _LOAD_WORK
+            _LOAD_WORK = work
+            try:
+                with _managed_fork_pool(workers) as pool:
+                    if pool is not None:
+                        for part in pool.map(_load_swift_slice, bounds):
                             loaded.extend(part)
-                except (OSError, ValueError):
-                    loaded = _load_swift_chunk(work)
-            else:
-                loaded = _load_swift_chunk(work)
+                    else:
+                        loaded = _load_swift_chunk(work)
+            finally:
+                _LOAD_WORK = prev_work
         else:
             loaded = _load_swift_chunk(work)
-        for rel, text, raw_decls in loaded:
-            self.text[rel] = text
+        for rel, path, text, raw_decls in loaded:
+            self._paths[rel] = path
+            if text is not None:
+                self.text[rel] = text
+                self._trigger_rels.append(rel)
             module = module_of(rel)
             decls: list[tuple[str, str, int]] = []
             for name, kind, end, inherits in raw_decls:
@@ -627,13 +752,15 @@ class Reach:
         return False
 
 
-def scan(root: str) -> dict[str, list[tuple[int, str, str]]]:
-    """{file: [(line, hook, text)]}, each line once, under the first hook that reaches it."""
-    tree = Tree(root)
-    hits: dict[str, dict[int, tuple[str, str]]] = {}
-    for rel, text in sorted(tree.text.items()):
-        if not any(word in text for word in TRIGGERS):
-            continue
+_SCAN_TREE: Tree | None = None
+
+
+def _scan_rels_chunk(rels: list[str]) -> list[tuple[str, int, str, str]]:
+    tree = _SCAN_TREE
+    assert tree is not None
+    out: list[tuple[str, int, str, str]] = []
+    for rel in rels:
+        text = tree.text[rel]
         for (kind, label, pattern), (guard_a, guard_b) in zip(HOOKS, _HOOK_GUARDS):
             if guard_a not in text or guard_b not in text:
                 continue
@@ -646,8 +773,44 @@ def scan(root: str) -> dict[str, list[tuple[int, str, str]]]:
                 if span is None or not name:
                     continue
                 key = (module_of(rel), name)
+                hook_name = f"{name}.{label}"
                 for file, line, raw in Reach(tree, key, kind).writes(rel, span[0], span[1], 1):
-                    hits.setdefault(file, {}).setdefault(line, (f"{name}.{label}", raw))
+                    out.append((file, line, hook_name, raw))
+    return out
+
+
+def scan(root: str) -> dict[str, list[tuple[int, str, str]]]:
+    """{file: [(line, hook, text)]}, each line once, under the first hook that reaches it."""
+    global _SCAN_TREE
+    tree = Tree(root)
+    trigger_rels = sorted(tree._trigger_rels)
+    hits: dict[str, dict[int, tuple[str, str]]] = {}
+    if not trigger_rels:
+        return {}
+    workers = min(os.cpu_count() or 1, 8)
+    prev_tree = _SCAN_TREE
+    _SCAN_TREE = tree
+    try:
+        if (
+            len(trigger_rels) >= 32
+            and workers >= 2
+            and getattr(sys.modules.get(__name__), "_scan_rels_chunk", None) is _scan_rels_chunk
+            and threading.active_count() == 1
+        ):
+            batch = max(8, (len(trigger_rels) + workers * 4 - 1) // (workers * 4))
+            chunks = [trigger_rels[i:i + batch] for i in range(0, len(trigger_rels), batch)]
+            with _managed_fork_pool(workers) as pool:
+                if pool is not None:
+                    parts = pool.map(_scan_rels_chunk, chunks)
+                else:
+                    parts = [_scan_rels_chunk(trigger_rels)]
+        else:
+            parts = [_scan_rels_chunk(trigger_rels)]
+    finally:
+        _SCAN_TREE = prev_tree
+    for part in parts:
+        for file, line, hook_name, raw in part:
+            hits.setdefault(file, {}).setdefault(line, (hook_name, raw))
     return {rel: [(line, *found[line]) for line in sorted(found)] for rel, found in sorted(hits.items())}
 
 

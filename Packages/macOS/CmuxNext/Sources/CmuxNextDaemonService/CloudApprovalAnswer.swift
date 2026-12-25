@@ -70,7 +70,7 @@ public nonisolated struct CloudApprovalAnswer: Sendable {
 
     /// Rust decides every call and the outcome (cmux-cloud-start-core `approval_answer`, op `cloud_approval_next`): the
     /// one-call `integration.approval.approve`, or the three calls on a backend without it. This only makes the calls.
-    private func checkedApprove(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
+    @concurrent private func checkedApprove(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
         if let answered, await answered(request, team) { throw Failure.answered(request: request) }
         let confirmed = try JSONSerialization.jsonObject(with: params)
         var steps: [Any] = []

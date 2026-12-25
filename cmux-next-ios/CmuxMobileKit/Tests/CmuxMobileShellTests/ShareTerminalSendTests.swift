@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 @testable import CmuxMobileShell
 import Testing
 
@@ -22,3 +23,4 @@ import Testing
         #expect(ShareMedia.terminalLine(paths: [], text: "  echo hi \n") == "echo hi")
     }
 }
+#endif

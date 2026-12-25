@@ -1,5 +1,5 @@
 internal import CCmuxLayoutReducerFFI
-package import Foundation
+import Foundation
 
 /// The workspace creation rules answered by the app's Rust library (cmux-tui/crates/
 /// cmux-app-workspace-creation, with its parity tests) over the app FFI's JSON channel

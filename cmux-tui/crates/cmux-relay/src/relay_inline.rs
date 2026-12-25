@@ -133,6 +133,7 @@ impl Relay {
             });
             state.attachments.insert(peer.id, Attachment::Standby { slot: slot.to_owned() });
         }
+        self.inner.cleanup_wake.notify_one();
 
         let lease_seconds =
             deadline.saturating_duration_since(instant_now).as_secs().min(u64::from(u32::MAX))

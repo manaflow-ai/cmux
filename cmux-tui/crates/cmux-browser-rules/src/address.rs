@@ -25,6 +25,23 @@ fn top_level_domains() -> &'static HashSet<String> {
 /// `label` (any case, ASCII or punycode) is a delegated top-level domain: a label not in the
 /// IANA root zone cannot resolve on the public internet.
 pub fn is_top_level_domain(label: &str) -> bool {
+    if label.is_ascii() {
+        if !label.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return top_level_domains().contains(label);
+        }
+        let bytes = label.as_bytes();
+        if bytes.len() <= 63 {
+            let mut buf = [0u8; 63];
+            if let Some(slot) = buf.get_mut(..bytes.len()) {
+                slot.copy_from_slice(bytes);
+                slot.make_ascii_lowercase();
+                if let Ok(lower) = std::str::from_utf8(slot) {
+                    return top_level_domains().contains(lower);
+                }
+            }
+        }
+        return top_level_domains().contains(&label.to_ascii_lowercase());
+    }
     top_level_domains().contains(&label.to_lowercase())
 }
 
@@ -73,8 +90,7 @@ pub fn fix_host_typo_with(text: &str, is_tld: impl Fn(&str) -> bool) -> Option<T
     }
     let (authority_start, rest) = match text.split_once("://") {
         Some((scheme, rest)) => {
-            let scheme = scheme.to_lowercase();
-            if scheme != "http" && scheme != "https" {
+            if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
                 return None;
             }
             (text.len().saturating_sub(rest.len()), rest)
@@ -95,13 +111,21 @@ pub fn fix_host_typo_with(text: &str, is_tld: impl Fn(&str) -> bool) -> Option<T
         None => authority,
     };
     let host_end = host.len();
-    let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2 || labels.iter().any(|label| label.is_empty()) {
+    let mut label_count = 0usize;
+    let mut last = "";
+    for label in host.split('.') {
+        if label.is_empty() {
+            return None;
+        }
+        label_count += 1;
+        last = label;
+    }
+    if label_count < 2 {
         return None;
     }
-    let last = *labels.last()?;
-    let typed_label = last.to_lowercase();
-    let intended = TYPOS.iter().find(|(typo, _)| *typo == typed_label).map(|(_, tld)| *tld)?;
+    let intended =
+        TYPOS.iter().find(|(typo, _)| last.eq_ignore_ascii_case(typo)).map(|(_, tld)| *tld)?;
+    let typed_label = if last.is_ascii() { last.to_ascii_lowercase() } else { last.to_lowercase() };
     if is_tld(&typed_label) {
         return None;
     }
@@ -110,7 +134,8 @@ pub fn fix_host_typo_with(text: &str, is_tld: impl Fn(&str) -> bool) -> Option<T
     fixed.push_str(text.get(..last_start)?);
     fixed.push_str(intended);
     fixed.push_str(text.get(last_start + last.len()..)?);
-    Some(TypoFix { text: fixed, typed_host: host.to_lowercase() })
+    let typed_host = if host.is_ascii() { host.to_ascii_lowercase() } else { host.to_lowercase() };
+    Some(TypoFix { text: fixed, typed_host })
 }
 
 /// `NSURLErrorDomain`.

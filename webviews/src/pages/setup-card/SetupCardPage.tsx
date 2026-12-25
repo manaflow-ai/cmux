@@ -1,4 +1,5 @@
 // The Set Up cmux page's one view: the React card in its shipped look, sized to by the host.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { cardStrings } from "./strings";
 import { SetupCard } from "./SetupCard";
@@ -24,10 +25,8 @@ export function SetupCardPage({ store }: { store: SetupCardStore }) {
   useLayoutEffect(report);
   useEffect(() => {
     const node = frame.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(report);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeElementResize(node, report);
   }, [report]);
   useEffect(() => {
     const onFocus = () => store.send(SETUP_OPS.focused, {});

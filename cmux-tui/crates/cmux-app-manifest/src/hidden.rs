@@ -56,9 +56,28 @@ pub fn is_hidden(character: char, context: Context) -> bool {
     }
 }
 
+/// True only when `bytes` contains a UTF-8 lead byte that can start a hidden code point:
+/// - `0xD8`: U+061C
+/// - `0xE2`: U+200B, U+200E, U+200F, U+202A..=U+202E, U+2060..=U+2064, U+2066..=U+2069
+/// - `0xEF`: U+FEFF (ManifestString only)
+/// - `0xF3`: U+E0000..=U+E007F, U+E0100..=U+E01EF
+///
+/// In valid UTF-8, continuation bytes are `0x80..=0xBF`, so these lead bytes cannot be missed.
+#[inline]
+fn may_contain_hidden(bytes: &[u8], context: Context) -> bool {
+    let check_bom = context == Context::ManifestString;
+    bytes.iter().any(|&b| matches!(b, 0xD8 | 0xE2 | 0xF3) || (check_bom && b == 0xEF))
+}
+
 /// The first hidden character in `text`, if any.
 pub fn first_hidden(text: &str, context: Context) -> Option<Hidden> {
+    if text.is_ascii() || !may_contain_hidden(text.as_bytes(), context) {
+        return None;
+    }
     for (index, line) in text.split('\n').enumerate() {
+        if line.is_ascii() || !may_contain_hidden(line.as_bytes(), context) {
+            continue;
+        }
         for (column, character) in line.chars().enumerate() {
             if is_hidden(character, context) {
                 return Some(Hidden {
@@ -80,50 +99,80 @@ fn describe(code_point: &str) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PathSeg<'a> {
+    Key(&'a str),
+    Index(usize),
+}
+
+fn format_pointer(path: &[PathSeg<'_>]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(path.len().saturating_mul(12));
+    for seg in path {
+        out.push('/');
+        match seg {
+            PathSeg::Key(key) => out.push_str(&escape(key)),
+            PathSeg::Index(index) => {
+                let _ = write!(out, "{index}");
+            }
+        }
+    }
+    out
+}
+
 /// Every manifest string (keys too) that carries a hidden character, one
 /// issue per string, addressed by its JSON pointer. The value is never
 /// quoted.
 pub(crate) fn manifest_issues(manifest: &Value) -> Vec<Issue> {
     let mut out = Vec::new();
-    walk(manifest, String::new(), &mut out);
+    let mut path = Vec::with_capacity(8);
+    walk(manifest, &mut path, &mut out);
     out
 }
 
-fn walk(value: &Value, at: String, out: &mut Vec<Issue>) {
+fn walk<'a>(value: &'a Value, path: &mut Vec<PathSeg<'a>>, out: &mut Vec<Issue>) {
     match value {
-        Value::String(text) => push(text, &at, out),
+        Value::String(text) => push(text, path, out),
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                walk(item, format!("{at}/{index}"), out);
+                path.push(PathSeg::Index(index));
+                walk(item, path, out);
+                path.pop();
             }
         }
         Value::Object(map) => {
             for (key, item) in map {
                 // A key is reported at its object: the pointer would carry
                 // the hidden character itself.
-                if first_hidden(key, Context::ManifestString).is_some() {
-                    push(key, &at, out);
+                if let Some(hidden) = first_hidden(key, Context::ManifestString) {
+                    push_hidden(hidden, path, out);
                     continue;
                 }
-                walk(item, format!("{at}/{}", escape(key)), out);
+                path.push(PathSeg::Key(key.as_str()));
+                walk(item, path, out);
+                path.pop();
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 
-fn push(text: &str, at: &str, out: &mut Vec<Issue>) {
+fn push(text: &str, path: &[PathSeg<'_>], out: &mut Vec<Issue>) {
     if let Some(hidden) = first_hidden(text, Context::ManifestString) {
-        out.push(Issue::error(
-            at,
-            "text.hidden",
-            format!(
-                "has {} ({}); what you read is not what it says",
-                hidden.describe(),
-                hidden.code_point
-            ),
-        ));
+        push_hidden(hidden, path, out);
     }
+}
+
+fn push_hidden(hidden: Hidden, path: &[PathSeg<'_>], out: &mut Vec<Issue>) {
+    out.push(Issue::error(
+        format_pointer(path),
+        "text.hidden",
+        format!(
+            "has {} ({}); what you read is not what it says",
+            hidden.describe(),
+            hidden.code_point
+        ),
+    ));
 }
 
 /// The issue for a script (`at` is the manifest pointer that names it,

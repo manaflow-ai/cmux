@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal, flushSync } from "react-dom";
@@ -109,11 +110,10 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
       last = next;
       flushSync(() => setHeight(next));
     };
-    const resize = new ResizeObserver(read);
+    let stopResize = () => {};
     const observe = () => {
-      resize.disconnect();
-      resize.observe(dock);
-      for (const child of dock.children) resize.observe(child);
+      stopResize();
+      stopResize = observeElementsResize([dock, ...Array.from(dock.children)], read);
     };
     observe();
     setHeight(last);
@@ -124,13 +124,14 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
     children.observe(dock, { childList: true });
     return () => {
       children.disconnect();
-      resize.disconnect();
+      stopResize();
     };
   }, [shell, on]);
   return height;
 }
 
 const UNMEASURED: PaneRoom = { width: 0, side: 0, height: 0 };
+const samePaneRoom = (a: PaneRoom, b: PaneRoom) => a.width === b.width && a.side === b.side && a.height === b.height;
 /// The chat's room, followed as the pane resizes and the side panel changes (`beside`); width 0 until
 /// measured. A resize draws in the frame with the new width (observer runs after layout, before paint;
 /// `flushSync`): plain state drew later, the panel floating over the narrowed transcript ("WHY DOES IT FLICKER").
@@ -138,19 +139,15 @@ function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, besid
   const [room, setRoom] = useState<PaneRoom>(UNMEASURED);
   useLayoutEffect(() => {
     if (!shell || !live) return;
-    const measure = () => {
-      const next = paneRoom(shell);
-      setRoom((current) =>
-        current.width === next.width && current.side === next.side && current.height === next.height ? current : next,
-      );
-    };
-    measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => flushSync(measure));
-    observer.observe(shell);
+    let last = paneRoom(shell);
+    setRoom((current) => (samePaneRoom(current, last) ? current : last));
     const side = shell.querySelector<HTMLElement>(SIDE_PANEL);
-    if (side) observer.observe(side);
-    return () => observer.disconnect();
+    return observeElementsResize([shell, side], () => {
+      const next = paneRoom(shell);
+      if (samePaneRoom(next, last)) return;
+      last = next;
+      flushSync(() => setRoom((current) => (samePaneRoom(current, next) ? current : next)));
+    });
   }, [shell, live, beside]);
   return room;
 }

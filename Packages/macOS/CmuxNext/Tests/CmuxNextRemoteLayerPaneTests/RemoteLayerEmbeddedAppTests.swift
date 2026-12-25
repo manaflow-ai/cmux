@@ -140,8 +140,7 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         nc.standardInput = Pipe()
         try nc.run()
         defer {
-            nc.terminate()
-            nc.waitUntilExit()
+            nc.endAndWait()
         }
         let fromOther = try Self.accept(listener)
         defer { Darwin.close(fromOther) }

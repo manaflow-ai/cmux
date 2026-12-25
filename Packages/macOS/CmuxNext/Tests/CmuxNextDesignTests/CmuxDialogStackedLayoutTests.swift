@@ -208,6 +208,7 @@ import Testing
 /// A floating dialog never stays up with no content (Lawrence 2026-11-17, a stuck empty glass card): a card with no
 /// title and no lines is not shown, and showing one hides the panel.
 @MainActor
+@Suite(.closesItsWindows)
 struct CmuxFloatingDialogNeverEmptyTests {
     @Test func anEmptyCardIsNeverShown() {
         let panel = CmuxFloatingDialogPanel(identifier: "test.empty")

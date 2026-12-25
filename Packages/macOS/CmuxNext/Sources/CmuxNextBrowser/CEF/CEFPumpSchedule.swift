@@ -83,6 +83,8 @@ nonisolated struct CEFPumpSchedule: Equatable, Sendable {
     private(set) var isWorking = false
     /// Work that must run on the next run loop pass.
     private var immediate = false
+    /// Whether immediate work (`delay <= 0`) is queued.
+    var isImmediatePending: Bool { immediate }
     private var requestedDeadline: TimeInterval?
     /// Leeway of `requestedDeadline` (``leeway(forDelay:)``).
     private var requestedTolerance: TimeInterval = 0

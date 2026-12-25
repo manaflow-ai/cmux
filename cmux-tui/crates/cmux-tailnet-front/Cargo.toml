@@ -26,11 +26,11 @@ cmux-tailnet = { workspace = true, optional = true }
 libc = { version = "0.2", optional = true }
 cmux-scope = { workspace = true, optional = true }
 serde.workspace = true
-tokio = { version = "1", default-features = false, features = ["net", "io-util", "sync", "rt", "macros", "time"], optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "net", "rt", "sync", "time"], optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 
 [[example]]
 name = "stable_node"

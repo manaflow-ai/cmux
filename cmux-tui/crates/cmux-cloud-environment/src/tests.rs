@@ -159,9 +159,12 @@ fn an_update_from_a_build_before_runtime_selection_stays_signed_in() {
 #[test]
 fn safe_untouched_defaults_preserve_historical_storage_only() {
     let home = Home::new();
-    for bundle in
-        ["com.cmuxterm.app", "com.cmuxterm.app.rc", "com.cmuxterm.app.rc.test", SHIPPED_NIGHTLY_BUNDLE]
-    {
+    for bundle in [
+        "com.cmuxterm.app",
+        "com.cmuxterm.app.rc",
+        "com.cmuxterm.app.rc.test",
+        SHIPPED_NIGHTLY_BUNDLE,
+    ] {
         let resolver = Resolver::new(bundle, &home.0).unwrap();
         let selected = resolver.resolve(None).unwrap();
         assert!(selected.legacy_storage, "{bundle}");
@@ -316,6 +319,9 @@ fn release_rc_and_nightly_ignore_the_tag_file_and_refuse_a_tailnet_backend() {
     // NIGHTLY's picker cannot persist one either.
     let home = Home::new();
     let nightly = Resolver::new(NIGHTLY_BUNDLE, &home.0).unwrap();
+    // The retired cmux NEXT id keeps its picker, but no launch moves it to a tag stack.
+    assert!(nightly.resolve(Some(TAILNET)).is_err());
+    assert!(nightly.resolve(Some(PUBLIC_STACK)).is_err());
     let tailnet = Environment::parse(TAILNET).unwrap();
     assert!(nightly.set(tailnet).is_err());
 }
