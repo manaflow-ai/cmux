@@ -26,7 +26,20 @@ bounded() {
 # The tests run side by side, MEASURE_TESTS_JOBS at a time (default: the runner's cores, at most 8), each into its own
 # log, and are reported in name order. Serially they took about 105 s of every tooling-tests run on 2026-11-24 (three
 # took 15-30 s each), on about 4,300 pull request runs a day; side by side the step takes about the slowest test.
-jobs="${MEASURE_TESTS_JOBS:-$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 4)}"
+available_cpus() {
+  if [[ -r /sys/fs/cgroup/cpu.max ]]; then
+    local quota period
+    read -r quota period < /sys/fs/cgroup/cpu.max || true
+    if [[ "${quota:-}" != "max" && "${quota:-0}" =~ ^[0-9]+$ && "${period:-0}" =~ ^[0-9]+$ && "${period:-0}" -gt 0 ]]; then
+      local c=$(( (quota + period - 1) / period ))
+      (( c < 1 )) && c=1
+      echo "$c"
+      return
+    fi
+  fi
+  (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 4
+}
+jobs="${MEASURE_TESTS_JOBS:-$(available_cpus)}"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || jobs=4
 (( jobs > 8 )) && jobs=8
 

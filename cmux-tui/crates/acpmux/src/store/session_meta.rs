@@ -126,8 +126,8 @@ pub struct SessionMeta {
     /// and bounded (`RETIRED_AGENT_SESSION_IDS`). Not transcript authority: a Codex chat's
     /// earlier native roots, which its older records still name, so a client folding them
     /// (and the tap's `SubagentTree`) never reads an earlier root as one of its subagents.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub retired_agent_session_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
+    pub retired_agent_session_ids: std::collections::VecDeque<String>,
     /// Proven family of the current native id. Older/imported metadata is unknown and cannot
     /// authorize historical Claude reads when that id is retired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -545,8 +545,8 @@ pub struct SessionMeta {
     /// by URL (`hub/pull_requests.rs`), whoever's session opened them: none
     /// waits on the person any more (`hub/review_queue.rs`). At most
     /// `pull_requests::MAX_PULL_REQUESTS`, the oldest dropped first. A fork starts with none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub closed_pull_requests: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
+    pub closed_pull_requests: std::collections::VecDeque<String>,
     /// The files this session's tool calls read and edited, by repository and path there
     /// (`touched_files.rs`, `hub/touched.rs`): at most `touched_files::MAX_FILES`, the least
     /// recently touched dropped first. A fork starts with none.
@@ -952,9 +952,9 @@ impl SessionMeta {
             return;
         }
         if self.retired_agent_session_ids.len() >= RETIRED_AGENT_SESSION_IDS {
-            self.retired_agent_session_ids.remove(0);
+            self.retired_agent_session_ids.pop_front();
         }
-        self.retired_agent_session_ids.push(previous);
+        self.retired_agent_session_ids.push_back(previous);
     }
 
     /// Claude ids recorded for this chat: current first, then history from newest to oldest.

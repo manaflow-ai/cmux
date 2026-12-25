@@ -191,6 +191,17 @@ Two things that look like a stop and are not:
 - `CLOUD_MACHINE_ROLLOUT_STEP_GHA_OFF` does nothing: the schedule runs the
   default branch's copy of the workflow, which does not read it.
 
+**Finish first.** A new build waits until the one before it is at every
+customer, or its share has stood still for 3 hours. The waiting run says so in
+its summary. Nothing comes back for that build: the next merge's build is
+offered in its place. A take-back, a lift and a rollback never wait. To put an
+urgent build ahead (it still starts with our own machines):
+
+```sh
+gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux \
+  --ref feat-cmux-next -f ahead=COMMIT -f reason="WHY"
+```
+
 **Take back.** One command. Name the bad build and the one its machines go to,
 both as full commits:
 
