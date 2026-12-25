@@ -344,15 +344,12 @@ extension AppOnboardingServices {
             }
             do {
                 let name = SidebarGroup.named(group.classic.name)
-                let id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color).id
+                let id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color, index: .max).id
                 try await client.record(.group(classic: group.classic.id, next: id))
                 made[group.classic.id] = WorkspaceGroupID(rawValue: id)
-                let icon = local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil
-                let pinned: Bool? = local.supports(DaemonCapability.workspaceGroupPin.rawValue) && group.classic.pinned ? true : nil
-                if group.classic.collapsed || icon != nil || pinned != nil {
-                    try await connection.state.updateWorkspaceGroup(id, collapsed: group.classic.collapsed ? true : nil,
-                                                                    icon: icon.map { .set($0) } ?? .unchanged, pinned: pinned)
-                }
+                try await connection.state.restoreGroupLook(id, collapsed: group.classic.collapsed,
+                                                            icon: local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil,
+                                                            pinned: local.supports(DaemonCapability.workspaceGroupPin.rawValue) && group.classic.pinned)
             } catch {
                 services.daemon.logger.error("classic group not made: \(String(describing: error), privacy: .public)")
             }

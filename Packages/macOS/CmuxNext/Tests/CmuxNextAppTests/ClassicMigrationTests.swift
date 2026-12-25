@@ -273,6 +273,39 @@ struct ClassicMigrationTests {
         #expect(FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
     }
 
+    /// The first update keeps classic's sidebar order, groups between ungrouped workspaces included.
+    @Test func theFirstUpdateKeepsClassicsOrder() async throws {
+        let expected = ["alpha", "in one", "beta", "in two", "gamma"]
+        let mac = try Mac { json in
+            guard var windows = json["windows"] as? [[String: Any]], var tabs = windows[0]["tabManager"] as? [String: Any],
+                  let saved = tabs["workspaces"] as? [[String: Any]], let plain = saved.first,
+                  let groups = tabs["workspaceGroups"] as? [[String: Any]], var second = groups.first else { return }
+            let one = groups[0]["id"], two = "33333333-3333-4333-8333-333333333333"
+            second["id"] = two
+            second["name"] = "Second"
+            let owner: [String: Any?] = ["in one": one, "in two": two]
+            tabs["workspaceGroups"] = [groups[0], second]
+            tabs["workspaces"] = expected.enumerated().map { index, name in
+                var workspace = plain
+                workspace["stableId"] = "BBBBBBBB-0000-4000-8000-00000000000\(index)"
+                workspace["workspaceId"] = "CCCCCCCC-0000-4000-8000-00000000000\(index)"
+                workspace["customTitle"] = name
+                workspace["groupId"] = owner[name] ?? nil
+                return workspace
+            }
+            tabs["selectedWorkspaceIndex"] = 0
+            windows[0]["tabManager"] = tabs
+            json["windows"] = [windows[0]]
+        }
+        _ = try await launch(mac) { services in
+            await services.placementsSettled()
+            let store = services.daemon.store
+            let window = try #require(services.windows.active?.state.id)
+            let names = services.sidebarRows(window: window).compactMap { store.workspace(id: $0)?.name }
+            #expect(names.filter(expected.contains) == expected, "\(names)")
+        }
+    }
+
     /// A person who already set NEXT up by hand (classic's workspaces never came over, so they made their own) still
     /// gets every classic workspace at the next launch, without being asked (Aziz, 2026-12-17: "we migrate their
     /// workspaces regardless"). Their own keep their place on top; classic's join the bottom of the sidebar, its pin
@@ -302,18 +335,7 @@ struct ClassicMigrationTests {
             let mine = window.flatMap { services.windows.states[$0] }
             shownAfter = mine?.workspaceID
             ids = Dictionary(services.daemon.store.workspaces.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
-            // The first window's sidebar rows in the order shown (groups in place, the Pinned band left out).
-            if let state = mine, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
-                let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: ProfileID.defaultProfile.rawValue)
-                order = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: members, profile: .defaultProfile, top: top)
-                    .flatMap(\.nodes).flatMap { node -> [String] in
-                        switch node {
-                        case .workspace(let workspace): [workspace.id.rawValue]
-                        case .group(let group): group.workspaces.map(\.id.rawValue)
-                        case .item: []
-                        }
-                    }
-            }
+            if let mine { order = services.sidebarRows(window: mine.id) }
         }
         for name in Self.classicNames + ["mine one", "mine two"] { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
         #expect(tree.pinned.contains("pinned one"), "\(tree.pinned)")
