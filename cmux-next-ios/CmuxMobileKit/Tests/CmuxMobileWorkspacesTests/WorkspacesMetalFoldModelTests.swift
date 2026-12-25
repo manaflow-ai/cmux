@@ -175,5 +175,49 @@ import UIKit
             #expect((counts["ws.model.fold"] ?? 0) >= folds, "folds the model did not fold: \(counts)")
         }
     }
+
+    /// A workspace the Mac adds first in its order and then closes, at n5000 (the list bench's insert-remove): the
+    /// Metal list's model makes the new row and the row whose Move Up it changes, no other, keeps every other row's
+    /// item, and is the model a whole build makes each time.
+    @Test func anInsertAndARemoveAtN5000ModelOnlyTheRowsTheyChange() throws {
+        try Self.withMetalList {
+            let now = Date()
+            let store = AppStore.mock(now: now)
+            let base = Self.rows(5_000, now: now)
+            store.workspaces = base
+            let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+            let host = Host(store: store, creator: creator)
+            let probe = ListApplyProbe.shared
+            probe.counting = true
+            defer {
+                host.close()
+                probe.counting = false
+                _ = probe.takeCounts()
+            }
+            _ = probe.takeCounts()
+            var added = Workspace(id: "w-new", macID: Self.macID, title: "new agent", directory: "~/src/new", tabs: [],
+                                  lastActivityAt: now)
+            added.sidebarIndex = -1
+            for rows in [[added] + base, base] {
+                let before = try #require(host.model)
+                store.replaceWorkspaces(macID: Self.macID, with: rows)
+                for _ in 0..<3 { Host.settle() }
+                let counts = probe.takeCounts()
+                let after = try #require(host.model)
+                // The new row, and the first loose row (`w10`): its Move Up comes or goes.
+                #expect((counts["ws.model.rowsMade"] ?? 0) <= 2, "rows modelled: \(counts)")
+                var kept = 0
+                for (key, item) in before.items where key.hasPrefix("ws.") && key != "ws.w10" && key != "ws.w-new" {
+                    #expect(after.items[key] == item)
+                    kept += 1
+                }
+                #expect(kept > 4_900)
+                #expect((after.items["ws.w-new"] != nil) == (rows.count > base.count))
+                let whole = try #require(Self.wholeModel(store, creator))
+                #expect(Self.sameList(after, whole), "the model differs from a whole build (\(rows.count) rows)")
+                _ = probe.takeCounts()
+            }
+        }
+    }
 }
 #endif
