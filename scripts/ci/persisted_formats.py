@@ -46,6 +46,7 @@ The base defaults to $GITHUB_BASE_SHA, else HEAD^1 (CI's merge commit). A base w
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -95,8 +96,78 @@ def show(root: Path, rev: str, path: str) -> str | None:
     return out.stdout if out.returncode == 0 else None
 
 
+def show_many(root: Path, rev: str, paths: list[str]) -> dict[str, str | None]:
+    """Reads many `<rev>:<path>` blobs in one `git cat-file --batch` call instead of spawning `git show` per path."""
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    batch_paths = [p for p in unique if "\n" not in p and "\r" not in p]
+    result: dict[str, str | None] = {}
+    if batch_paths:
+        payload = "".join(f"{rev}:{p}\n" for p in batch_paths).encode("utf-8")
+        proc = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"], input=payload, capture_output=True)
+        if proc.returncode != 0:
+            for p in batch_paths:
+                result[p] = show(root, rev, p)
+        else:
+            stdout = proc.stdout
+            pos = 0
+            n = len(stdout)
+            for p in batch_paths:
+                if pos >= n:
+                    result[p] = None
+                    continue
+                nl = stdout.find(b"\n", pos)
+                if nl < 0:
+                    result[p] = None
+                    pos = n
+                    continue
+                header = stdout[pos:nl]
+                pos = nl + 1
+                parts = header.split(b" ")
+                if len(parts) == 3 and parts[1] in (b"blob", b"tree", b"commit", b"tag") and parts[2].isdigit():
+                    size = int(parts[2])
+                    body = stdout[pos:pos + size]
+                    pos += size + 1
+                    if parts[1] == b"blob":
+                        result[p] = body.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+                    else:
+                        result[p] = None
+                else:
+                    result[p] = None
+    for p in unique:
+        if p not in result:
+            result[p] = show(root, rev, p)
+    return result
+
+
+def list_base_fixtures(root: Path, base: str, folders: list[str]) -> dict[str, list[str]]:
+    """Direct child file names in each fixture folder at `base`, in one `git ls-tree -r -z` call."""
+    unique = list(dict.fromkeys(f.rstrip("/") for f in folders if f))
+    if not unique:
+        return {}
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "-z", base, "--", *unique],
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return {f: [] for f in unique}
+    by_folder: dict[str, list[str]] = {f: [] for f in unique}
+    for raw in proc.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", errors="replace")
+        folder, sep, name = rel.rpartition("/")
+        if sep and folder in by_folder and name:
+            by_folder[folder].append(name)
+    return by_folder
+
+
 def read(path: Path) -> str | None:
-    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 def pattern_for(file: str) -> re.Pattern[str]:
@@ -133,14 +204,59 @@ def grep_files(root: Path, regex: str, globs: tuple[str, ...]) -> list[Path]:
     return sorted(root / line for line in out.stdout.splitlines() if line)
 
 
+def grep_lines(root: Path, regex: str, globs: tuple[str, ...]) -> dict[str, list[str]] | None:
+    """Maps repo-relative path -> matching lines via `git grep --untracked -z -I -E` (None if git grep unavailable)."""
+    out = git(root, "grep", "--untracked", "-z", "-I", "-E", regex, "--", *(f":(glob){g}" for g in globs))
+    if out.returncode not in (0, 1):
+        return None
+    by_file: dict[str, list[str]] = {}
+    for entry in out.stdout.splitlines():
+        rel, sep, line = entry.partition("\0")
+        if sep:
+            by_file.setdefault(rel, []).append(line)
+    return by_file
+
+
+def _extract_versions(root: Path, rel: str, lines: list[str], pattern: re.Pattern[str]) -> list[str]:
+    """Extracts version constant names from grep-matched lines, reading the file only if a declaration wraps lines."""
+    names: list[str] = []
+    needs_file = False
+    for line in lines:
+        matches = pattern.findall(line)
+        if matches:
+            names.extend(name for name, _ in matches)
+        else:
+            stripped = line.lstrip()
+            if not stripped.startswith(("//", "/*", "*", "#")):
+                needs_file = True
+                break
+    if needs_file:
+        return [name for name, _ in pattern.findall(read(root / rel) or "")]
+    return names
+
+
 def scan_tui(root: Path) -> set[tuple[str, str]]:
     """(file under cmux-tui, const) for every stored-data version constant in crate sources."""
+    globs = (f"{TUI}/crates/*/src/**/*.rs",)
+    prefix = f"{TUI}/"
     found = set()
-    for path in grep_files(root, r"const +[A-Z0-9_]*VERSION", (f"{TUI}/crates/*/src/**/*.rs",)):
-        rel = path.relative_to(root / TUI).as_posix()
+    by_file = grep_lines(root, r"const +[A-Z0-9_]*VERSION", globs)
+    if by_file is None:
+        for path in grep_files(root, r"const +[A-Z0-9_]*VERSION", globs):
+            rel = path.relative_to(root / TUI).as_posix()
+            if is_test_path(rel):
+                continue
+            for name, _ in CONST_RE.findall(read(path) or ""):
+                if STORED.search(name) and not NOT_STORED.search(name):
+                    found.add((rel, name))
+        return found
+    for repo_rel, lines in by_file.items():
+        if not repo_rel.startswith(prefix):
+            continue
+        rel = repo_rel[len(prefix):]
         if is_test_path(rel):
             continue
-        for name, _ in CONST_RE.findall(read(path) or ""):
+        for name in _extract_versions(root, repo_rel, lines, CONST_RE):
             if STORED.search(name) and not NOT_STORED.search(name):
                 found.add((rel, name))
     return found
@@ -158,19 +274,31 @@ def app_sources(root: Path, regex: str, globs: tuple[str, ...]) -> list[Path]:
             if not is_test_path(p.relative_to(root).as_posix()) and "node_modules" not in p.parts]
 
 
-def scan_app(root: Path) -> set[tuple[str, str]]:
-    """(repo-relative file, const) for every stored-data version constant in Swift and webviews sources."""
-    found = set()
-    paths = [*app_sources(root, r"static +let +[a-z][A-Za-z0-9]*Version", SWIFT_GLOBS),
-             *app_sources(root, r"const +[A-Z0-9_]*VERSION", WEB_GLOBS)]
-    for path in paths:
-        rel = path.relative_to(root).as_posix()
-        for name, _ in pattern_for(rel).findall(read(path) or ""):
+def _scan_app_globs(root: Path, regex: str, globs: tuple[str, ...]) -> set[tuple[str, str]]:
+    found: set[tuple[str, str]] = set()
+    by_file = grep_lines(root, regex, globs)
+    if by_file is None:
+        for path in app_sources(root, regex, globs):
+            rel = path.relative_to(root).as_posix()
+            for name, _ in pattern_for(rel).findall(read(path) or ""):
+                if stored_name(name) or (rel.startswith(WEBVIEWS) and not NOT_STORED.search(name)):
+                    found.add((rel, name))
+        return found
+    for rel, lines in by_file.items():
+        if is_test_path(rel) or "node_modules" in Path(rel).parts:
+            continue
+        for name in _extract_versions(root, rel, lines, pattern_for(rel)):
             # A webviews `*_VERSION` constant is stored unless it says otherwise: pages keep their state in
             # storage, and their wire versions say PROTOCOL.
             if stored_name(name) or (rel.startswith(WEBVIEWS) and not NOT_STORED.search(name)):
                 found.add((rel, name))
     return found
+
+
+def scan_app(root: Path) -> set[tuple[str, str]]:
+    """(repo-relative file, const) for every stored-data version constant in Swift and webviews sources."""
+    return (_scan_app_globs(root, r"static +let +[a-z][A-Za-z0-9]*Version", SWIFT_GLOBS)
+            | _scan_app_globs(root, r"const +[A-Z0-9_]*VERSION", WEB_GLOBS))
 
 
 def web_sources(root: Path) -> dict[str, str]:
@@ -188,9 +316,11 @@ def scan_storage_keys(sources: dict[str, str]) -> dict[str, str]:
     return found
 
 
-def named(key: str, sources: dict[str, str]) -> bool:
-    needle = re.compile(r"[\"'`]" + re.escape(key))
-    return any(needle.search(text) for text in sources.values())
+def named(key: str, sources: dict[str, str], haystack: str | None = None) -> bool:
+    q0, q1, q2 = f'"{key}', f"'{key}", f"`{key}"
+    if haystack is not None and "\0" not in key:
+        return q0 in haystack or q1 in haystack or q2 in haystack
+    return any(q0 in text or q1 in text or q2 in text for text in sources.values())
 
 
 @dataclass(frozen=True)
@@ -220,27 +350,152 @@ def base_fixtures(root: Path, base: str, folder: str) -> dict[str, str]:
     return {name: show(root, base, f"{folder}/{name}") or "" for name in out.stdout.split()}
 
 
+def _test_scope_spec(surface: Surface, file: str) -> tuple[str, tuple[str, ...]]:
+    """(human label, git-grep pathspecs) matching `test_files` for one migrate format."""
+    parts = Path(file).parts
+    if file.endswith(".rs"):
+        crate = f"{surface.prefix}{parts[0]}/{parts[1]}"
+        return crate, (f":(glob){crate}/**/*.rs",)
+    if file.endswith(".swift") and "Sources" in parts:
+        tests = f"{Path(*parts[:parts.index('Sources')]).as_posix()}/Tests"
+        return tests, (f":(glob){tests}/**/*.swift",)
+    return f"{WEBVIEWS} (*.test.ts)", (f":(glob){WEBVIEWS}/**/*.test.ts*", ":(exclude)**/node_modules/**")
+
+
+def _find_migrate_tests(root: Path, scope_tests: dict[tuple[str, tuple[str, ...]], list[str]]) -> dict[tuple[str, str], bool]:
+    """Checks all migrate test prefixes per scope via one `git grep --untracked -I -F -o -h` call each."""
+    results: dict[tuple[str, str], bool] = {}
+
+    def run_scope(item: tuple[tuple[str, tuple[str, ...]], list[str]]) -> list[tuple[tuple[str, str], bool]]:
+        (where, globs), prefixes = item
+        unique_prefixes = list(dict.fromkeys(prefixes))
+        args = ["grep", "--untracked", "-I", "-F", "-o", "-h"]
+        for p in unique_prefixes:
+            args.extend(["-e", p])
+        args.append("--")
+        args.extend(globs)
+        out = git(root, *args)
+        if out.returncode not in (0, 1):
+            return []
+        matched = set(out.stdout.splitlines())
+        return [((where, p), p in matched) for p in unique_prefixes]
+
+    if not scope_tests:
+        return results
+    with ThreadPoolExecutor(max_workers=min(4, len(scope_tests))) as pool:
+        for pairs in pool.map(run_scope, scope_tests.items()):
+            for k, v in pairs:
+                results[k] = v
+    return results
+
+
+def _preload_base(
+    root: Path,
+    base: str | None,
+    registries: dict[str, dict],
+) -> tuple[dict[str, str | None], dict[str, list[str]]]:
+    if not base:
+        return {}, {}
+    paths: list[str] = [PUBLISHED_KEYS, RETIRED_KEYS]
+    fixture_folders: list[str] = []
+    for surface in SURFACES:
+        paths.append(surface.registry)
+        for entry in registries.get(surface.registry, {}).get("format", []):
+            file = entry.get("file", "")
+            if file:
+                paths.append(f"{surface.prefix}{file}")
+            if entry.get("policy") == "migrate" and entry.get("fixtures"):
+                fixture_folders.append(f"{surface.fixtures}/{entry['fixtures']}")
+    fixture_names = list_base_fixtures(root, base, fixture_folders)
+    for folder, names in fixture_names.items():
+        for name in names:
+            paths.append(f"{folder}/{name}")
+    return show_many(root, base, paths), fixture_names
+
+
+def _cached_show(root: Path, base: str, rel: str, base_blobs: dict[str, str | None] | None) -> str | None:
+    if base_blobs is not None and rel in base_blobs:
+        return base_blobs[rel]
+    return show(root, base, rel)
+
+
 def check(root: Path, base: str | None) -> list[str]:
+    registries: dict[str, dict] = {}
+    for surface in SURFACES:
+        registry_path = root / surface.registry
+        if registry_path.is_file():
+            registries[surface.registry] = tomllib.loads(registry_path.read_text(encoding="utf-8"))
+
+    scope_tests: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+    for surface in SURFACES:
+        for entry in registries.get(surface.registry, {}).get("format", []):
+            if entry.get("policy") == "migrate" and entry.get("file") and entry.get("test"):
+                scope_tests.setdefault(_test_scope_spec(surface, entry["file"]), []).append(entry["test"])
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tui_fut = pool.submit(scan_tui, root)
+        swift_fut = pool.submit(_scan_app_globs, root, r"static +let +[a-z][A-Za-z0-9]*Version", SWIFT_GLOBS)
+        web_ver_fut = pool.submit(_scan_app_globs, root, r"const +[A-Z0-9_]*VERSION", WEB_GLOBS)
+        web_src_fut = pool.submit(web_sources, root)
+        base_fut = pool.submit(_preload_base, root, base, registries)
+        migrate_tests_fut = pool.submit(_find_migrate_tests, root, scope_tests)
+        tui_scanned = tui_fut.result()
+        app_scanned = swift_fut.result() | web_ver_fut.result()
+        sources = web_src_fut.result()
+        base_blobs, fixture_names = base_fut.result()
+        migrate_tests = migrate_tests_fut.result()
+
+    scanned_by_registry = {REGISTRY: tui_scanned, APP_REGISTRY: app_scanned}
+    test_file_cache: dict[str, tuple[str, list[Path]]] = {}
+    file_text_cache: dict[Path, str | None] = {}
     errors: list[str] = []
     for surface in SURFACES:
-        errors += check_surface(root, base, surface)
-    errors += check_storage_keys(root, base)
-    errors += check_settings(root, base)
+        errors += check_surface(
+            root, base, surface,
+            scanned=scanned_by_registry[surface.registry],
+            registry_data=registries.get(surface.registry),
+            base_blobs=base_blobs,
+            fixture_names=fixture_names,
+            migrate_tests=migrate_tests,
+            test_file_cache=test_file_cache,
+            file_text_cache=file_text_cache,
+        )
+    errors += check_storage_keys(
+        root, base,
+        sources=sources,
+        registry_data=registries.get(APP_REGISTRY),
+        base_blobs=base_blobs,
+    )
+    errors += check_settings(root, base, base_blobs=base_blobs)
     return errors
 
 
-def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
+def check_surface(
+    root: Path,
+    base: str | None,
+    surface: Surface,
+    *,
+    scanned: set[tuple[str, str]] | None = None,
+    registry_data: dict | None = None,
+    base_blobs: dict[str, str | None] | None = None,
+    fixture_names: dict[str, list[str]] | None = None,
+    migrate_tests: dict[tuple[str, str], bool] | None = None,
+    test_file_cache: dict[str, tuple[str, list[Path]]] | None = None,
+    file_text_cache: dict[Path, str | None] | None = None,
+) -> list[str]:
     errors: list[str] = []
     registry_path = root / surface.registry
-    scanned = surface.scan(root)
-    if not registry_path.is_file():
-        return [f"{surface.registry}: missing"] if scanned or surface.registry == REGISTRY else []
-    registry = tomllib.loads(registry_path.read_text(encoding="utf-8"))
-    formats = registry.get("format", [])
-    base_text = show(root, base, surface.registry) if base else None
+    if scanned is None:
+        scanned = surface.scan(root)
+    if registry_data is None:
+        if not registry_path.is_file():
+            return [f"{surface.registry}: missing"] if scanned or surface.registry == REGISTRY else []
+        registry_data = tomllib.loads(registry_path.read_text(encoding="utf-8"))
+    formats = registry_data.get("format", [])
+    base_text = _cached_show(root, base, surface.registry, base_blobs) if base else None
     base_registry = tomllib.loads(base_text) if base_text else None
     base_formats = {(f["file"], f["const"]): f for f in base_registry.get("format", [])} if base_registry else None
-    errors += check_unreviewed_ratchet(surface.registry, registry, base_registry)
+    errors += check_unreviewed_ratchet(surface.registry, registry_data, base_registry)
 
     seen: set[tuple[str, str]] = set()
     for entry in formats:
@@ -259,7 +514,7 @@ def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
             errors.append(f"{label}: no `const {key[1]}` version in {surface.prefix}{key[0]} (moved? update the entry)")
             continue
         old = base_formats.get(key) if base_formats is not None else None
-        before = const_value(show(root, base, f"{surface.prefix}{key[0]}"), key[1], pattern) if base else None
+        before = const_value(_cached_show(root, base, f"{surface.prefix}{key[0]}", base_blobs), key[1], pattern) if base else None
         if before is not None and current < before:
             errors.append(f"{label}: {key[1]} went down from {before} to {current}; an older build's data at "
                           f"{before} would read as {current}. Raise it past {before} instead")
@@ -277,7 +532,14 @@ def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
             if entry.get("downgrade") is not None:
                 errors += check_downgrade(entry, label, key[1], before, current, old, False)
         elif policy == "migrate":
-            errors += check_migrate(root, base, surface, entry, label, current, old)
+            errors += check_migrate(
+                root, base, surface, entry, label, current, old,
+                base_blobs=base_blobs,
+                fixture_names=fixture_names,
+                migrate_tests=migrate_tests,
+                test_file_cache=test_file_cache,
+                file_text_cache=file_text_cache,
+            )
             errors += check_downgrade(entry, label, key[1], before, current, old, base_formats is not None)
 
     if base_formats is not None:
@@ -385,8 +647,21 @@ def check_downgrade(entry: dict, label: str, const: str, before: int | None, cur
     return errors
 
 
-def check_migrate(root: Path, base: str | None, surface: Surface, entry: dict, label: str, current: int,
-                  old: dict | None) -> list[str]:
+def check_migrate(
+    root: Path,
+    base: str | None,
+    surface: Surface,
+    entry: dict,
+    label: str,
+    current: int,
+    old: dict | None,
+    *,
+    base_blobs: dict[str, str | None] | None = None,
+    fixture_names: dict[str, list[str]] | None = None,
+    migrate_tests: dict[tuple[str, str], bool] | None = None,
+    test_file_cache: dict[str, tuple[str, list[Path]]] | None = None,
+    file_text_cache: dict[Path, str | None] | None = None,
+) -> list[str]:
     errors = []
     folder, test, floor = entry.get("fixtures"), entry.get("test"), entry.get("floor")
     if not folder or not test or not isinstance(floor, int):
@@ -402,12 +677,39 @@ def check_migrate(root: Path, base: str | None, surface: Surface, entry: dict, l
                       f"a record exactly as this build writes it")
     if floor > current:
         errors.append(f"{label}: floor {floor} is above the current version {current}")
-    where, files = test_files(root, surface, entry["file"])
-    if not any(test in (read(p) or "") for p in files):
+    where, _ = _test_scope_spec(surface, entry["file"])
+    if migrate_tests is not None and (where, test) in migrate_tests:
+        found_test = migrate_tests[(where, test)]
+    else:
+        if test_file_cache is not None and where in test_file_cache:
+            where, files = test_file_cache[where]
+        else:
+            where, files = test_files(root, surface, entry["file"])
+            if test_file_cache is not None:
+                test_file_cache[where] = (where, files)
+        found_test = False
+        for p in files:
+            if file_text_cache is not None:
+                if p not in file_text_cache:
+                    file_text_cache[p] = read(p)
+                text = file_text_cache[p]
+            else:
+                text = read(p)
+            if test in (text or ""):
+                found_test = True
+                break
+    if not found_test:
         errors.append(f"{label}: no test `{test}*` in {where}")
     if base:
         old_floor = old.get("floor", floor) if old and old.get("policy") == "migrate" else floor
-        for name, text in base_fixtures(root, base, fixtures).items():
+        if fixture_names is not None and fixtures in fixture_names:
+            old_fixtures = {
+                name: (_cached_show(root, base, f"{fixtures}/{name}", base_blobs) or "")
+                for name in fixture_names[fixtures]
+            }
+        else:
+            old_fixtures = base_fixtures(root, base, fixtures)
+        for name, text in old_fixtures.items():
             version = fixture_version(name)
             dropped = version is not None and version[0] < floor and floor > old_floor
             path = directory / name
@@ -423,15 +725,26 @@ def check_migrate(root: Path, base: str | None, surface: Surface, entry: dict, l
     return errors
 
 
-def check_storage_keys(root: Path, base: str | None) -> list[str]:
-    sources = web_sources(root)
+def check_storage_keys(
+    root: Path,
+    base: str | None,
+    *,
+    sources: dict[str, str] | None = None,
+    registry_data: dict | None = None,
+    base_blobs: dict[str, str | None] | None = None,
+) -> list[str]:
+    if sources is None:
+        sources = web_sources(root)
     scanned = scan_storage_keys(sources)
     registry_path = root / APP_REGISTRY
-    if not registry_path.is_file():
-        return [f"{APP_REGISTRY}: missing (webviews storage keys)"] if scanned else []
-    entries = tomllib.loads(registry_path.read_text(encoding="utf-8")).get("storage_key", [])
-    base_text = show(root, base, APP_REGISTRY) if base else None
+    if registry_data is None:
+        if not registry_path.is_file():
+            return [f"{APP_REGISTRY}: missing (webviews storage keys)"] if scanned else []
+        registry_data = tomllib.loads(registry_path.read_text(encoding="utf-8"))
+    entries = registry_data.get("storage_key", [])
+    base_text = _cached_show(root, base, APP_REGISTRY, base_blobs) if base else None
     base_keys = {e["key"]: e for e in tomllib.loads(base_text).get("storage_key", [])} if base_text else {}
+    haystack = "\0".join(sources.values())
     errors: list[str] = []
     seen: set[str] = set()
     for entry in entries:
@@ -443,7 +756,7 @@ def check_storage_keys(root: Path, base: str | None) -> list[str]:
         retired = entry.get("retired")
         if retired is not None and not (isinstance(retired, str) and retired.strip()):
             errors.append(f"{label}: `retired` says why losing what the key held costs no work")
-        if named(key, sources):
+        if named(key, sources, haystack):
             if retired:
                 errors.append(f"{label}: retired, and {WEBVIEWS} names it again. Never reuse a retired key: an "
                               f"older build's data under it has another shape; pick a new key")
@@ -484,14 +797,21 @@ def live_settings(text: str | None) -> set[str] | None:
     return {row["key"] for row in data.get("rows", []) if isinstance(row, dict) and isinstance(row.get("key"), str)}
 
 
-def check_settings(root: Path, base: str | None) -> list[str]:
+def check_settings(
+    root: Path,
+    base: str | None,
+    *,
+    base_blobs: dict[str, str | None] | None = None,
+) -> list[str]:
     if not base:
         return []
     errors = []
-    for key in sorted(published_keys(show(root, base, PUBLISHED_KEYS)) - published_keys(read(root / PUBLISHED_KEYS))):
+    base_published = _cached_show(root, base, PUBLISHED_KEYS, base_blobs)
+    base_retired = _cached_show(root, base, RETIRED_KEYS, base_blobs)
+    for key in sorted(published_keys(base_published) - published_keys(read(root / PUBLISHED_KEYS))):
         errors.append(f"{PUBLISHED_KEYS}: {key} removed. The record only grows: a key that is no longer a row "
                       f"gets an entry in {RETIRED_KEYS} (replaced_by for a rename, the migration) and stays here")
-    for key in sorted(retired_settings(show(root, base, RETIRED_KEYS)) - retired_settings(read(root / RETIRED_KEYS))):
+    for key in sorted(retired_settings(base_retired) - retired_settings(read(root / RETIRED_KEYS))):
         errors.append(f"{RETIRED_KEYS}: {key} removed. An entry is never deleted: it is how an old cmux-next.json, "
                       f"setup or theme naming the key migrates")
     # The Rust cmux-config test catches this in the daemon suite, but that suite runs after
