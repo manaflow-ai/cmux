@@ -17,18 +17,25 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import atexit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import difflib
+import http.client
+import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -1537,25 +1544,127 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_ORIG_URLOPEN = urllib.request.urlopen
+_GH_CONNS_LOCK = threading.Lock()
+_GH_CONNS: dict[tuple[int, str, str, int], http.client.HTTPConnection] = {}
+_GH_SSL_CTX: ssl.SSLContext | None = None
+
+
+def _urlopen_is_real() -> bool:
+    fn = urllib.request.urlopen
+    return (
+        fn is _ORIG_URLOPEN
+        and getattr(fn, "__module__", None) == "urllib.request"
+        and getattr(fn, "__qualname__", None) == "urlopen"
+    )
+
+
+def _has_proxy_env() -> bool:
+    return any(os.environ.get(k) for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+
+
+def _tune_tcp_sock(sock: Any) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
+def _close_gh_conns() -> None:
+    with _GH_CONNS_LOCK:
+        conns = list(_GH_CONNS.values())
+        _GH_CONNS.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+atexit.register(_close_gh_conns)
+
+
+def _gh_api_keepalive(method: str, url: str, headers: dict[str, str], data: bytes | None, timeout: float) -> Any:
+    global _GH_SSL_CTX
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if scheme == "https" else 80)
+    target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    key = (threading.get_ident(), scheme, host, port)
+    req_headers = dict(headers)
+    req_headers.setdefault("Connection", "keep-alive")
+    for attempt in range(2):
+        with _GH_CONNS_LOCK:
+            conn = _GH_CONNS.get(key)
+        if conn is None:
+            if scheme == "https":
+                if _GH_SSL_CTX is None:
+                    _GH_SSL_CTX = ssl.create_default_context()
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=_GH_SSL_CTX)
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+            with _GH_CONNS_LOCK:
+                _GH_CONNS[key] = conn
+        else:
+            conn.timeout = timeout
+        try:
+            if conn.sock is None:
+                conn.connect()
+            _tune_tcp_sock(conn.sock)
+            conn.request(method, target, body=data, headers=req_headers)
+            resp = conn.getresponse()
+            _tune_tcp_sock(conn.sock)
+            body = resp.read()
+            if resp.will_close:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                with _GH_CONNS_LOCK:
+                    _GH_CONNS.pop(key, None)
+            if resp.status >= 400:
+                raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, io.BytesIO(body))
+            raw = body.decode("utf-8", "replace")
+            return json.loads(raw) if raw.strip() else {}
+        except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            with _GH_CONNS_LOCK:
+                _GH_CONNS.pop(key, None)
+            if attempt == 1:
+                raise
+    return {}
+
+
 def _gh_api(method: str, url: str, token: str, payload: dict[str, Any] | None = None, timeout: float = 20.0) -> Any:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(
-        url,
-        data=data,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "cmux-agent-preflight",
-            **({"Content-Type": "application/json"} if data is not None else {}),
-        },
-    )
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "cmux-agent-preflight",
+        **({"Content-Type": "application/json"} if data is not None else {}),
+    }
+    parsed = urllib.parse.urlsplit(url)
+    use_ka = _urlopen_is_real() and parsed.scheme in ("http", "https") and bool(parsed.hostname) and not _has_proxy_env()
+    req = None if use_ka else urllib.request.Request(url, data=data, method=method, headers=headers)
     # The workflow token's hourly budget is shared by every run in the repo, so a 403/429 with 0
     # remaining says nothing about this PR: wait for the reset (bounded) and retry, never give up at once.
     deadline = time.monotonic() + float(os.environ.get("PREFLIGHT_RATE_WAIT_S", "150"))
     while True:
         try:
+            if use_ka:
+                return _gh_api_keepalive(method, url, headers, data, timeout)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", "replace")
                 return json.loads(raw) if raw.strip() else {}

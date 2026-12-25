@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextAgentPane
-public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 
@@ -146,15 +145,15 @@ extension DiffPageProvider {
 extension DiffPageProvider {
     /// An empty diff tab opens a folder dropped from Finder (the page cannot read its path): a
     /// dropped file opens its folder. The page reloads to show the repository.
-    public func folderDrop(page: PageWebView) -> PageFileDrop {
-        PageFileDrop(accepts: { [weak self] url in url.isFileURL && self?.isPicking == true }, open: { [weak self, weak page] url in
+    public func folderDrop(reload: @escaping @MainActor () -> Void) -> PageFileDrop {
+        PageFileDrop(accepts: { [weak self] url in url.isFileURL && self?.isPicking == true }, open: { [weak self] url in
             let folder = url.hasDirectoryPath ? url : url.deletingLastPathComponent()
             // task-owner: one open of the dropped folder; ends when the tab shows it or refuses it
             Task {
                 guard let self, (try? await self.open(folder: folder, source: .default)) != nil else {
                     return NSSound.beep()
                 }
-                page?.reload()
+                reload()
             }
         })
     }

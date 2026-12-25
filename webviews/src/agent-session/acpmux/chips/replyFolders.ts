@@ -83,5 +83,5 @@ export function bareFileNames(text: string): { start: number; end: number; name:
 
 /// Whether a code span's text is one bare file name.
 export function isBareFileName(text: string): boolean {
-  return WHOLE_NAME.test(text);
+  return text.includes(".") && WHOLE_NAME.test(text);
 }

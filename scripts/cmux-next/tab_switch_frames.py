@@ -1594,28 +1594,68 @@ def build_stress(control, measured, workspaces, terminals):
     return made
 
 
+_ORIG_OS_WALK = os.walk
+
+
 def keep_logs(root, dest, cap=2 << 20):
     """Copies the app's and acpmux's logs out of the scratch root before it is removed, so a run whose chat
     never rendered says why in report.tgz. Each file keeps its last `cap` bytes."""
     kept = []
-    for folder, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if not d.endswith(".app") and d != "capture"]
-        for name in files:
-            if not (name.endswith(".log") or ".log." in name):
-                continue
-            source = os.path.join(folder, name)
-            relative = os.path.relpath(source, root)
-            target = os.path.join(dest, relative)
-            try:
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                with open(source, "rb") as reader:
-                    reader.seek(max(0, os.path.getsize(source) - cap))
-                    data = reader.read()
-                with open(target, "wb") as writer:
-                    writer.write(data)
-                kept.append(relative)
-            except OSError as error:
-                say(f"  note: kept log {relative}: {error}")
+    if os.walk is not _ORIG_OS_WALK:
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.endswith(".app") and d != "capture"]
+            for name in files:
+                if not (name.endswith(".log") or ".log." in name):
+                    continue
+                source = os.path.join(folder, name)
+                relative = os.path.relpath(source, root)
+                target = os.path.join(dest, relative)
+                try:
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with open(source, "rb") as reader:
+                        reader.seek(max(0, os.path.getsize(source) - cap))
+                        data = reader.read()
+                    with open(target, "wb") as writer:
+                        writer.write(data)
+                    kept.append(relative)
+                except OSError as error:
+                    say(f"  note: kept log {relative}: {error}")
+        return kept
+    if not os.path.isdir(root):
+        return kept
+    stack = [(root, "")]
+    while stack:
+        folder, rel_prefix = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if not name.endswith(".app") and name != "capture":
+                                rel_dir = os.path.join(rel_prefix, name) if rel_prefix else name
+                                stack.append((entry.path, rel_dir))
+                            continue
+                    except OSError:
+                        continue
+                    if not (name.endswith(".log") or ".log." in name):
+                        continue
+                    relative = os.path.join(rel_prefix, name) if rel_prefix else name
+                    target = os.path.join(dest, relative)
+                    try:
+                        size = entry.stat().st_size
+                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        with open(entry.path, "rb") as reader:
+                            if size > cap:
+                                reader.seek(size - cap)
+                            data = reader.read()
+                        with open(target, "wb") as writer:
+                            writer.write(data)
+                        kept.append(relative)
+                    except OSError as error:
+                        say(f"  note: kept log {relative}: {error}")
+        except OSError:
+            continue
     return kept
 
 

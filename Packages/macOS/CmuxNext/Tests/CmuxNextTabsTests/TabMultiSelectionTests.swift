@@ -195,4 +195,19 @@ import Testing
         // An order that does not name every tab is refused.
         #expect(!strip.apply(.reorderTabs(ids("t2"))) { TabItem(id: "new", title: "") })
     }
+
+    @Test func closeOthersKeepingSelectionSkipsUnclosableTabs() {
+        var home = TabItem(id: "home", title: "Home")
+        home.isClosable = false
+        let strip = TabStripModel(
+            tabs: [
+                home,
+                TabItem(id: "t1", title: "Tab 1"),
+                TabItem(id: "t2", title: "Tab 2"),
+                TabItem(id: "t3", title: "Tab 3"),
+            ],
+            selectedID: "t1"
+        )
+        #expect(strip.closedByCloseOthers(keepingAll: ids("t1", "t2")) == ids("t3"))
+    }
 }

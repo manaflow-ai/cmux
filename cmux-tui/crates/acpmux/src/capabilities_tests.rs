@@ -129,6 +129,7 @@ fn base_info_and_carrier_methods_have_wire_declarations_in_every_build() {
         &[method::MUX_MACHINE_ROUTES, method::MUX_MACHINE_ROUTE_PROBE]
     );
     assert_eq!(wire(REMOTE_PIPE), &[method::MUX_REMOTE_PIPE]);
+    assert_eq!(wire(REMOTE_CIRCUIT), &[crate::remote_circuit::METHOD]);
 }
 
 fn memory_hub() -> std::sync::Arc<crate::hub::Hub> {
@@ -167,6 +168,8 @@ async fn initialize_status_and_the_cli_name_the_same_capabilities() {
     assert_eq!(channel.daemon_lists(MACHINE_ROUTES), carrier);
     assert_eq!(client.daemon_lists(REMOTE_PIPE), carrier);
     assert!(!channel.daemon_lists(REMOTE_PIPE));
+    assert_eq!(client.daemon_lists(REMOTE_CIRCUIT), carrier);
+    assert!(!channel.daemon_lists(REMOTE_CIRCUIT));
 
     let expected = json!(ids());
     let status = client.request(method::MUX_STATUS, json!({})).await.unwrap();
