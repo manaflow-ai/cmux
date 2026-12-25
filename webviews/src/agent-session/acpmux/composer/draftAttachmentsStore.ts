@@ -228,6 +228,7 @@ export function draftAttachmentsStore(
         }
       });
     },
+    ...(options.actionsChanged ? { onReconnect: options.actionsChanged } : {}),
   };
 }
 

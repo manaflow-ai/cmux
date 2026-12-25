@@ -1,7 +1,7 @@
 //! The group info sheet (`HomeGroupInfo`, `HomeGroupInfoModel`) as a step: drafts, the people
 //! chosen to add, and which action runs. Swift runs the actions and words the outcomes.
 
-use super::model::{Contact, standard_contains};
+use super::model::{Contact, fold, standard_contains_folded};
 use serde::{Deserialize, Serialize};
 
 /// `HomeGroupInfo`'s defaults and its members header.
@@ -79,7 +79,12 @@ impl Sheet {
         if query.is_empty() {
             return self.addable.clone();
         }
-        self.addable.iter().filter(|c| standard_contains(&c.name, query)).cloned().collect()
+        let folded = fold(query);
+        self.addable
+            .iter()
+            .filter(|c| standard_contains_folded(&c.name, &folded))
+            .cloned()
+            .collect()
     }
 
     /// `canRename`.

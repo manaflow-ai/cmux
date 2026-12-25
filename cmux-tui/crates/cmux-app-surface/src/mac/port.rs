@@ -91,7 +91,7 @@ pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
     if complex {
         bits |= MACH_MSGH_BITS_COMPLEX;
     }
-    let mut at = 0;
+    let mut at = 0usize;
     let mut put = |buf: &mut [u8], v: u32| {
         if let Some(dst) = buf.get_mut(at..at.saturating_add(4)) {
             dst.copy_from_slice(&v.to_ne_bytes());

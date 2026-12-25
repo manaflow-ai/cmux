@@ -58,12 +58,16 @@ function isDisconnectRejection(error: unknown, pressed: StopView, now: StopView)
   if (reason?.startsWith("device.")) return false;
   const code = typeof fields?.code === "string" ? fields.code : undefined;
   if (code !== undefined) {
-    return (
+    if (
       code === "native.not_connected" ||
       code === "native.timed_out" ||
       code.startsWith("transport.") ||
       fields?.details?.reconnecting === true
-    );
+    )
+      return true;
+    // When the page client is absent while disconnected, `callNative("chat.cancel")` may fall
+    // through to the native host, which has no `chat.cancel` handler and replies `native.invalid_request`.
+    return code === "native.invalid_request" && (!reachable(pressed.connection) || !reachable(now.connection));
   }
   return !reachable(pressed.connection) || !reachable(now.connection) || fields?.details?.reconnecting === true;
 }

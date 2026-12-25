@@ -286,6 +286,22 @@ class GuardTests(unittest.TestCase):
         # The one msg is asked of the query itself: every line of the Worker would fill the pages in three minutes.
         self.assertEqual(logs.window_needle(["http.request"]), "http.request")
 
+    def test_count_of_one_route_names_the_calls_that_worked_too(self):
+        def req(method, status, route="/v1/homes", day=0, **more):
+            return event({"msg": "http.request", "method": method, "route": route, "status": status, "ms": 7 + day, **more})
+
+        self.assertTrue(logs.count_needle_ok("/v1/homes"))
+        self.assertFalse(logs.count_needle_ok("/v1/homes/" + VM))
+        self.assertFalse(logs.count_needle_ok("/v1/cloud/machines"))
+        calls = [req("POST", 201), req("POST", 201, day=1), req("POST", 401), req("GET", 200, team=TEAM), req("Jane", "x")]
+        others = [req("GET", 200, route="/v1/homes/:"), event({"msg": "x", "text": "/v1/homes " + VM})]
+        head, rows = logs.count_totals({"/v1/homes": (calls + others, 1, 0)}, 7)
+        self.assertEqual(head["per_needle"]["/v1/homes"], {"events": 5, "other_text": 2, "reads": 1, "chunks_cut": 0})
+        self.assertEqual(sorted((r["method"], r["http"], r["n"]) for r in rows),
+                         [("GET", "200", 1), ("OTHER", "unknown", 1), ("POST", "201", 2), ("POST", "401", 1)])
+        self.assertNotIn(VM, json.dumps(rows))
+        self.assertNotIn(TEAM, json.dumps(rows))
+
     def test_window_ranks_durable_object_cpu_by_rpc_method(self):
         # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
         # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.

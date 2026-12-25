@@ -9,7 +9,17 @@
 // the row at the top of the viewport keeps its place when rows above it change height or older
 // messages are prepended. A `focus` row (a message a link opened) is scrolled to the middle once,
 // after layout, and the reader stops following the bottom.
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
+import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../../ui/sharedResizeObserver";
 
 const NEAR_BOTTOM_PX = 48;
 const OVERSCAN_PX = 800;
@@ -27,7 +37,7 @@ interface Metrics {
 class TimelineMetrics {
   private snapshot: Metrics = { heights: new Map(), scrollTop: 0, viewport: 1200 };
   private readonly listeners = new Set<() => void>();
-  private observer?: ResizeObserver;
+  private observer?: SharedResizeObserverHandle;
 
   getSnapshot = (): Metrics => this.snapshot;
 
@@ -61,7 +71,7 @@ class TimelineMetrics {
   /** A row's ref: its height is measured now and whenever it changes. */
   observe = (element: HTMLElement | null): (() => void) | undefined => {
     if (!element) return undefined;
-    this.observer ??= new ResizeObserver((entries) => {
+    this.observer ??= createSharedResizeBatchObserver((entries) => {
       const heights = new Map(this.snapshot.heights);
       let changed = false;
       for (const entry of entries) {
@@ -78,6 +88,11 @@ class TimelineMetrics {
     const observer = this.observer;
     return () => observer.unobserve(element);
   };
+
+  dispose(): void {
+    this.observer?.disconnect();
+    this.observer = undefined;
+  }
 
   private publish(next: Metrics): void {
     this.snapshot = next;
@@ -129,11 +144,20 @@ export function useTimelineWindow(
   const { starts, total } = useMemo(() => layout(rows, snapshot.heights), [rows, snapshot.heights]);
   const from = snapshot.scrollTop - OVERSCAN_PX;
   const to = snapshot.scrollTop + snapshot.viewport + OVERSCAN_PX;
+  useEffect(() => () => metrics.dispose(), [metrics]);
+
   const items: WindowItem[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
+  // O(log N) binary search for the first row whose end reaches `from`.
+  let first = 0;
+  let hi = rows.length;
+  while (first < hi) {
+    const mid = (first + hi) >>> 1;
+    const end = mid + 1 < rows.length ? starts[mid + 1]! : total;
+    if (end < from) first = mid + 1;
+    else hi = mid;
+  }
+  for (let index = first; index < rows.length; index += 1) {
     const start = starts[index]!;
-    const end = index + 1 < rows.length ? starts[index + 1]! : total;
-    if (end < from) continue;
     if (start > to) break;
     items.push({ index, key: rows[index]!.key, start });
   }
