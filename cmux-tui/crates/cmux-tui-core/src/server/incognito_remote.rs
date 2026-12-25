@@ -919,6 +919,28 @@ impl EventFilter {
         self.hidden.prune_reply(value);
         false
     }
+
+    /// Whether the sidebar document's changed rows (`batch`, server/sidebar_doc_follow.rs) are
+    /// kept from `client`: only when each of them names a hidden object. Otherwise the hidden
+    /// rows are left out and the others go. One batch holds the rows of every workspace that
+    /// changed since the last, so it is judged row by row, and nothing is learned from it: a row
+    /// says its type in `resource`, which would hide each later row of that type.
+    pub(super) fn hides_rows(&mut self, mux: &Mux, client: u64, batch: &mut Value) -> bool {
+        if !is_remote_device(mux, client) {
+            return false;
+        }
+        self.hidden.absorb(hidden(mux));
+        if let Some(rows) = batch.get_mut("changes").and_then(Value::as_array_mut)
+            && !rows.is_empty()
+        {
+            rows.retain(|row| !self.hidden.hides_event(row) && !holds_an_ephemeral_id(row));
+            if rows.is_empty() {
+                return true;
+            }
+        }
+        self.hidden.prune_reply(batch);
+        false
+    }
 }
 
 /// Whether an event names, anywhere, the public id of a workspace that was
@@ -930,6 +952,23 @@ fn names_an_ephemeral_workspace(value: &Value) -> bool {
                 || names_an_ephemeral_workspace(value)
         }),
         Value::Array(values) => values.iter().any(names_an_ephemeral_workspace),
+        _ => false,
+    }
+}
+
+/// Whether a sidebar row holds, in any field, the public id of a workspace that was ever
+/// ephemeral or its item's id: one closed since the row was read is in no [`Hidden`] any more.
+fn holds_an_ephemeral_id(value: &Value) -> bool {
+    match value {
+        Value::String(text) => {
+            let workspace = text
+                .strip_prefix(ITEM_PREFIX)
+                .and_then(|rest| rest.rsplit_once("_ws_"))
+                .map(|(_, id)| format!("ws_{id}"));
+            crate::state::store::was_ephemeral(workspace.as_deref().unwrap_or(text))
+        }
+        Value::Array(values) => values.iter().any(holds_an_ephemeral_id),
+        Value::Object(object) => object.values().any(holds_an_ephemeral_id),
         _ => false,
     }
 }
