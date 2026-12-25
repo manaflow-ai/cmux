@@ -1977,6 +1977,22 @@ VM_CAUSE_CLASSES = frozenset({
     "retryable", "other", "unknown",
 })
 
+# cloud-ts server/control/src/features/model-route.ts payerOf: whose plan paid an answered model call on the included
+# models. A plain text line with one fixed word and nothing else; only that whole line is read, only the word leaves.
+INCLUDED_PAID = "model route: included call paid by"
+INCLUDED_PAID_LINE = re.compile(re.escape(INCLUDED_PAID) + r": (own|owner's|unknown)")
+
+
+def included_paid(e):
+    """The included-call payer line's fields, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = INCLUDED_PAID_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if m:
+            return {"msg": INCLUDED_PAID, "paid_by": m.group(1)}
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -2021,6 +2037,10 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
+    paid = included_paid(e) if j is None else None
+    if paid is not None:
+        rec["log"] = paid
+        return rec
     text = vm_text_line(e) if j is None else None
     if j is not None or text is not None:
         log, why = public_log(j) if j is not None else vm_log(text)
@@ -2212,7 +2232,7 @@ COUNT_SPLIT_MIN_MINUTES = 5
 def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
     return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS)
+            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS or needle == INCLUDED_PAID)
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
