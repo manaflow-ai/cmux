@@ -864,6 +864,10 @@ mod retired_root_tests;
 mod config_root_tests;
 
 #[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_kept_choices_tests.rs"]
+mod kept_choices_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_policy_tests.rs"]
 mod policy_tests;
 
