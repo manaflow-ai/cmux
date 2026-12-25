@@ -2259,9 +2259,25 @@ COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5
 
 
+# Routes a count may ask for by name. A window leaves out the route of every call that worked (their number would hide
+# the refusals), so "does anyone still call this route" had no answer. Fixed route shapes only, never a caller's text.
+COUNT_ROUTES = frozenset({"/v1/homes"})
+
+
+def route_call(e, route):
+    """One http.request line of exactly this route as its method and status, or None for any other line."""
+    j = base.console_line(e)
+    if not isinstance(j, dict) or j.get("msg") != "http.request" or j.get("route") != route:
+        return None
+    method, status = j.get("method"), j.get("status")
+    known = isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599
+    return {"msg": "http.request", "route": route, "method": method if method in base.METHODS else "OTHER",
+            "http": str(status) if known else "unknown"}
+
+
 def count_needle_ok(needle):
-    """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
-    return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
+    """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
+    return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS or needle == INCLUDED_PAID)
 
 
@@ -2313,8 +2329,8 @@ def count_totals(by_needle, days):
                     continue
                 seen.add(eid)
             rec = line(e)
-            log = rec.get("log") or {}
-            if needle not in (log.get("msg"), log.get("event")):
+            log = (route_call(e, needle) if needle in COUNT_ROUTES else rec.get("log")) or {}
+            if needle not in (log.get("msg"), log.get("event"), log.get("route")):
                 # The needle matched another line's text (a longer msg that contains it): not this msg's event.
                 other += 1
                 continue
