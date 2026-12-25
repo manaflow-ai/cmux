@@ -1,4 +1,5 @@
 internal import CCmuxHomeFFI
+import CmuxNextCompat
 import Foundation
 
 /// The Chief control rules in Rust (cmux-home-rules `chief_brain.control_error`, `engine_set_params`,
@@ -6,7 +7,7 @@ import Foundation
 /// a debug build and returns `fallback` in a release one.
 enum ChiefControlRules {
     static func call<In: Encodable, Out: Decodable>(_ op: String, _ input: In, fallback: @autoclosure () -> Out) -> Out {
-        guard let request = try? JSONEncoder().encode(input) else {
+        guard let request = try? JSONCoders.encode(input) else {
             assertionFailure("chief_brain.\(op): request does not encode")
             return fallback()
         }
@@ -18,7 +19,7 @@ enum ChiefControlRules {
         }
         defer { cmux_home_bytes_free(out) }
         guard status == CMUX_HOME_OK, let pointer = out.ptr,
-              let reply = try? JSONDecoder().decode(Out.self, from: Data(bytes: pointer, count: out.len)) else {
+              let reply = try? JSONCoders.decode(Out.self, from: Data(bytes: pointer, count: out.len)) else {
             assertionFailure("chief_brain.\(op): status \(status), no reply")
             return fallback()
         }

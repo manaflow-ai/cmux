@@ -190,6 +190,26 @@ fn only_posix_shells_run_the_resume() {
     }
 }
 
+/// fish reads the quoting too, but for a backslash inside quotes; the shells
+/// with their own syntax take plain words only.
+#[test]
+fn another_shell_runs_a_resume_it_reads_as_written() {
+    let plain = "claude --resume e1d5db88-aee2-4bd4-bd53-496152785a85";
+    let account = "CODEX_HOME='/it'\\''s one' codex resume abc";
+    let backslash = shell_quoted(&["claude".into(), "a\\'b".into()]).unwrap();
+    for shell in ["/bin/zsh", "-bash"] {
+        assert!([plain, account, backslash.as_str()].iter().all(|line| shell_reads(shell, line)));
+    }
+    let fish = "/opt/homebrew/bin/fish";
+    assert!(shell_reads(fish, plain) && shell_reads(fish, account));
+    assert!(!shell_reads(fish, &backslash));
+    for shell in ["/usr/local/bin/nu", "elvish", "/bin/tcsh", "-csh"] {
+        assert!(shell_reads(shell, plain), "{shell}");
+        assert!(!shell_reads(shell, account), "{shell}");
+    }
+    assert!(!shell_reads("ssh", plain) && !shell_reads("", plain));
+}
+
 #[test]
 fn argv_is_quoted_for_one_shell_line() {
     let argv = ["git", "commit", "-m", "it's done", ""].map(String::from);
@@ -323,7 +343,9 @@ fn classic_resume_runs_imported_sessions_when_global_resume_is_enabled() {
         imported.input(&mut screen(PROMPT), true).as_deref(),
         Some(format!("{text}\r")).as_deref()
     );
-    assert_eq!(classic_prefill(&agent, false).unwrap().input(&mut screen(PROMPT), true), None);
+    // The setting off: the command waits for the person's Return.
+    let waiting = classic_prefill(&agent, false).unwrap().input(&mut screen(PROMPT), true);
+    assert_eq!(waiting.as_deref(), Some(text));
     agent.session_id = "bad\ncommand".into();
     assert!(classic_prefill(&agent, true).is_none());
     agent.session_id = "--last".into();
@@ -463,4 +485,145 @@ fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(typed, Ok(()), "{text:?}");
     assert!(text.contains("resumed-42"), "the resume did not run: {text:?}");
+}
+
+/// A bash with no integration to mark its prompt, as macOS's own /bin/bash
+/// always is; its startup files run for a second first.
+#[cfg(unix)]
+fn unmarked_bash(name: &str, more: &str) -> (Arc<Mux>, Arc<Surface>, std::path::PathBuf) {
+    let home = std::env::temp_dir().join(format!("cmux-tui-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let startup = format!("echo 'Last login: test'\nsleep 1\nPS1='prompt> '\n{more}\n");
+    std::fs::write(home.join(".bashrc"), startup).unwrap();
+    let mux = Mux::new_for_test(name, SurfaceOptions::default());
+    let surface = Surface::spawn(
+        1,
+        SurfaceOptions {
+            command: Some(vec!["/bin/bash".into()]),
+            extra_env: vec![("HOME".into(), home.to_string_lossy().into_owned())],
+            cols: 80,
+            rows: 20,
+            ..SurfaceOptions::default()
+        },
+        Arc::downgrade(&mux),
+    )
+    .unwrap();
+    (mux, surface, home)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bash_that_marks_no_prompt_still_gets_its_resume() {
+    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-bash", "");
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "echo resumed-$((40+2))".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let text = loop {
+        let text = surface.try_with_terminal(|term| term.viewport_text()).unwrap().unwrap();
+        if text.contains("resumed-42") || Instant::now() >= deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(typed, Ok(()), "{text:?}");
+    assert!(text.contains("prompt> echo resumed"), "typed before the prompt: {text:?}");
+    assert!(text.contains("resumed-42"), "the resume did not run: {text:?}");
+}
+
+/// `read -e` asks in the prompt's own line editor: only its line tells it
+/// from the prompt. Its answer is the person's.
+#[cfg(unix)]
+#[test]
+fn a_question_of_a_startup_file_is_not_answered_with_the_resume() {
+    let question = "read -e -p 'Load the work profile? [y/n] ' answer; echo \"got:$answer\"";
+    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-question", question);
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    let text = surface.try_with_terminal(|term| term.viewport_text()).unwrap().unwrap();
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(typed, Err("no_marked_prompt"), "{text:?}");
+    assert!(text.contains("profile?") && !text.contains("got:"), "{text:?}");
+}
+
+/// What a person typed on an unmarked prompt cannot be read back, so any
+/// input of theirs keeps the resume away.
+#[cfg(unix)]
+#[test]
+fn an_unmarked_prompt_someone_typed_on_is_left_alone() {
+    let (_mux, surface, home) = unmarked_bash("prefill-unmarked-typed", "");
+    surface.note_terminal_input();
+    surface.write_bytes(b"git sta").unwrap();
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "echo resumed-$((40+2))".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(typed, Err("input_on_prompt"));
+}
+
+/// A key that starts after the resume looked at the prompt keeps it away, and
+/// one that starts during its write comes after it.
+#[cfg(unix)]
+#[test]
+fn a_resume_and_a_key_of_the_person_are_never_one_line() {
+    let (_mux, surface, home) = unmarked_bash("prefill-input-turn", "");
+    let seen = surface.input_starts();
+    surface.note_input_starts();
+    let armed = std::cell::Cell::new(false);
+    let refused = surface.write_before_input(seen, b"echo late\r", || armed.set(true));
+    assert!(refused.is_none(), "the resume went after the key");
+    assert!(!armed.get(), "a resume that is not typed is not watched");
+
+    let (started, starts) = std::sync::mpsc::channel();
+    let (counted, done) = std::sync::mpsc::channel();
+    let typist = Arc::clone(&surface);
+    let key = std::thread::spawn(move || {
+        starts.recv().unwrap();
+        typist.note_input_starts();
+        counted.send(()).unwrap();
+    });
+    let typed = surface.write_before_input(surface.input_starts(), b"true\r", || {
+        started.send(()).unwrap();
+        assert!(
+            done.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the key was written during the resume"
+        );
+    });
+    assert!(matches!(typed, Some(Ok(()))));
+    done.recv_timeout(Duration::from_secs(10)).unwrap();
+    key.join().unwrap();
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_session_not_resumed_is_named_with_the_command_that_continues_it() {
+    let agent = cmux_classic_import::model::Agent {
+        harness: "antigravity".into(),
+        session_id: "abc-123".into(),
+        account_directory: None,
+        working_directory: None,
+        auto_resume: true,
+    };
+    let note = classic_prefill(&agent, true).unwrap().note.unwrap();
+    let (title, body) = classic_not_resumed_notice(&note);
+    assert_eq!(title, "agy was not resumed");
+    assert!(body.ends_with(&note.command), "{body}");
 }

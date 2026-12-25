@@ -177,69 +177,52 @@ fn byte_eq_ascii_lower(hay: u8, needle_lower: u8) -> bool {
 /// lowercased). Uses first+last byte anchoring with KMP fallback so both common prose and
 /// repetitive adversarial inputs run in linear time.
 fn find_ascii_ci(haystack: &[u8], needle_lower: &[u8], kmp_next: &[usize]) -> Option<usize> {
-    let n = needle_lower.len();
-    if n == 0 {
-        return (!haystack.is_empty()).then_some(0);
-    }
-    if n > haystack.len() {
-        return None;
-    }
-    let first = needle_lower[0];
-    let first_is_alpha = first.is_ascii_lowercase();
-    if n == 1 {
-        return if first_is_alpha {
-            haystack.iter().position(|&b| (b | 0x20) == first)
-        } else {
-            haystack.iter().position(|&b| b == first)
-        };
-    }
-    let last = needle_lower[n - 1];
-    let last_is_alpha = last.is_ascii_lowercase();
-    let max_start = haystack.len() - n;
-    let mid = &needle_lower[1..n - 1];
+    let (first, mid, last) = match needle_lower {
+        [] => return (!haystack.is_empty()).then_some(0),
+        [only] => return haystack.iter().position(|&b| byte_eq_ascii_lower(b, *only)),
+        [first, mid @ .., last] => (*first, mid, *last),
+    };
     let mut partial_checks = 0usize;
-    let mut i = 0usize;
-    while i <= max_start {
-        let b0 = haystack[i];
-        let first_ok = if first_is_alpha { (b0 | 0x20) == first } else { b0 == first };
-        if !first_ok {
-            i += 1;
+    for (i, window) in haystack.windows(needle_lower.len()).enumerate() {
+        let [b0, body @ .., bl] = window else { break };
+        if !byte_eq_ascii_lower(*b0, first) || !byte_eq_ascii_lower(*bl, last) {
             continue;
         }
-        let bl = haystack[i + n - 1];
-        let last_ok = if last_is_alpha { (bl | 0x20) == last } else { bl == last };
-        if last_ok {
-            if mid.is_empty()
-                || haystack[i + 1..i + n - 1]
-                    .iter()
-                    .zip(mid.iter())
-                    .all(|(&h, &w)| byte_eq_ascii_lower(h, w))
-            {
-                return Some(i);
-            }
-            partial_checks += 1;
-            if partial_checks >= 32 && !kmp_next.is_empty() {
-                return find_ascii_ci_kmp(&haystack[i + 1..], needle_lower, kmp_next)
-                    .map(|off| i + 1 + off);
-            }
+        if body.iter().zip(mid).all(|(&h, &w)| byte_eq_ascii_lower(h, w)) {
+            return Some(i);
         }
-        i += 1;
+        partial_checks += 1;
+        if partial_checks >= 32 && !kmp_next.is_empty() {
+            let from = i + 1;
+            return find_ascii_ci_kmp(haystack.get(from..)?, needle_lower, kmp_next)
+                .map(|off| from + off);
+        }
     }
     None
+}
+
+/// The length of the needle's prefix matched after one more item, from `at` matched before it.
+/// `matches(k)` says whether the item is the needle's item `k`.
+#[inline]
+fn kmp_step(mut at: usize, kmp_next: &[usize], matches: impl Fn(usize) -> bool) -> usize {
+    loop {
+        if matches(at) {
+            return at + 1;
+        }
+        let Some(before) = at.checked_sub(1) else { return 0 };
+        at = kmp_next.get(before).copied().unwrap_or(0);
+    }
 }
 
 fn find_ascii_ci_kmp(haystack: &[u8], needle_lower: &[u8], kmp_next: &[usize]) -> Option<usize> {
     let n = needle_lower.len();
     let mut j = 0usize;
     for (i, &b) in haystack.iter().enumerate() {
-        while j > 0 && !byte_eq_ascii_lower(b, needle_lower[j]) {
-            j = kmp_next[j - 1];
-        }
-        if byte_eq_ascii_lower(b, needle_lower[j]) {
-            j += 1;
-            if j == n {
-                return Some(i + 1 - n);
-            }
+        j = kmp_step(j, kmp_next, |k| {
+            needle_lower.get(k).is_some_and(|&w| byte_eq_ascii_lower(b, w))
+        });
+        if j == n {
+            return Some(i + 1 - n);
         }
     }
     None
@@ -254,31 +237,22 @@ fn find_unicode_kmp(text: &str, needle: &[FoldedChar], kmp_next: &[usize]) -> Op
     }
     let mut j = 0usize;
     for (char_idx, ch) in text.chars().enumerate() {
-        while j > 0 && !needle[j].matches(ch) {
-            j = kmp_next[j - 1];
-        }
-        if needle[j].matches(ch) {
-            j += 1;
-            if j == n {
-                return Some(char_idx + 1 - n);
-            }
+        j = kmp_step(j, kmp_next, |k| needle.get(k).is_some_and(|want| want.matches(ch)));
+        if j == n {
+            return Some(char_idx + 1 - n);
         }
     }
     None
 }
 
 fn build_kmp_next<T: PartialEq>(needle: &[T]) -> Vec<usize> {
-    let n = needle.len();
-    let mut next = vec![0usize; n];
+    let mut next = Vec::with_capacity(needle.len());
     let mut j = 0usize;
-    for i in 1..n {
-        while j > 0 && needle[i] != needle[j] {
-            j = next[j - 1];
+    for (i, item) in needle.iter().enumerate() {
+        if i > 0 {
+            j = kmp_step(j, &next, |k| needle.get(k) == Some(item));
         }
-        if needle[i] == needle[j] {
-            j += 1;
-        }
-        next[i] = j;
+        next.push(j);
     }
     next
 }
@@ -313,7 +287,7 @@ impl CompiledQuery {
             folded_strings.iter().map(|s| FoldedChar::from_folded(s)).collect();
         let kmp_next = build_kmp_next(&folded);
         let ascii_lower = if folded_strings.iter().all(|s| s.len() == 1 && s.is_ascii()) {
-            Some(folded_strings.iter().map(|s| s.as_bytes()[0]).collect::<Vec<u8>>())
+            Some(folded_strings.iter().filter_map(|s| s.bytes().next()).collect::<Vec<u8>>())
         } else {
             None
         };
@@ -436,7 +410,7 @@ pub fn snippet_of(text: &str, at: usize, length: usize) -> String {
         if start > 0 {
             snippet.push('…');
         }
-        snippet.push_str(&text[start..end]);
+        snippet.push_str(text.get(start..end).unwrap_or_default());
         if end < char_len {
             snippet.push('…');
         }
@@ -464,7 +438,7 @@ pub fn snippet_of(text: &str, at: usize, length: usize) -> String {
     if start > 0 {
         snippet.push('…');
     }
-    snippet.push_str(&text[start_byte..end_byte]);
+    snippet.push_str(text.get(start_byte..end_byte).unwrap_or_default());
     if end < char_len {
         snippet.push('…');
     }

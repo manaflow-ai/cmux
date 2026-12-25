@@ -215,14 +215,31 @@ export function SessionInfoSectionList({
   // node, which would drop a pointer capture on it. The listeners go with the drag.
   useEffect(() => {
     if (!dragging) return;
+    let placeFrame = 0;
+    const cachedGap = list.current ? Number.parseFloat(getComputedStyle(list.current).rowGap) || 0 : 0;
+    const cancelPendingPlace = () => {
+      if (placeFrame) {
+        cancelAnimationFrame(placeFrame);
+        placeFrame = 0;
+      }
+    };
+    const sameOrder = (a: SessionInfoSectionId[] | undefined, b: SessionInfoSectionId[]) =>
+      a !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
     const end = (cancel: boolean) => {
+      let flushedOrder: SessionInfoSectionId[] | undefined;
+      if (!cancel && placeFrame) {
+        cancelPendingPlace();
+        flushedOrder = place();
+      } else {
+        cancelPendingPlace();
+      }
       const held = drag.current;
       if (!held) return;
       const node = slot(held.id);
       // Where it is drawn now: the settle starts there.
       settle.current = { id: held.id, top: node ? node.offsetTop + drawnShift(node) : held.grabTop };
       drag.current = undefined;
-      const final = cancel ? held.before : list.current ? shownNow() : held.before;
+      const final = cancel ? held.before : (flushedOrder ?? (list.current ? shownNow() : held.before));
       if (!cancel) setSectionOrder(final, latestOrder.current);
       setDraft(undefined);
       setDragging(undefined);
@@ -232,32 +249,44 @@ export function SessionInfoSectionList({
         (node) => node.dataset.slot as SessionInfoSectionId,
       );
     // Where the held section belongs now (heldPlace).
-    const place = () => {
+    const place = (): SessionInfoSectionId[] | undefined => {
+      placeFrame = 0;
       const held = drag.current;
       const root = list.current;
-      if (!held || !root) return;
+      if (!held || !root) return undefined;
       follow();
-      const node = slot(held.id);
-      if (!node) return;
+      const slotNodes = root.querySelectorAll<HTMLElement>(":scope > [data-slot]");
+      const order: SessionInfoSectionId[] = [];
+      const boxes: { top: number; height: number }[] = [];
+      let heldIndex = -1;
+      for (const other of slotNodes) {
+        const id = other.dataset.slot as SessionInfoSectionId;
+        if (id === held.id) heldIndex = order.length;
+        order.push(id);
+        boxes.push({ top: other.offsetTop, height: other.offsetHeight });
+      }
+      if (heldIndex < 0) return undefined;
       const scrolled = (held.scroller?.scrollTop ?? 0) - held.startScroll;
-      const order = shownNow();
-      const boxes = order.map((id) => {
-        const other = slot(id)!;
-        return { top: other.offsetTop, height: other.offsetHeight };
-      });
-      const gap = Number.parseFloat(getComputedStyle(root).rowGap) || 0;
-      const at = heldPlace(boxes, order.indexOf(held.id), held.grabTop + (held.y - held.startY) + scrolled, gap);
+      const at = heldPlace(boxes, heldIndex, held.grabTop + (held.y - held.startY) + scrolled, cachedGap);
       const next = moveTo(
         order.filter((id) => id !== held.id),
         held.id,
         at,
       );
-      setDraft((current) => (current && current.join(" ") === next.join(" ") ? current : next));
+      setDraft((current) => (sameOrder(current, next) ? current : next));
+      return next;
+    };
+    const schedulePlace = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        place();
+        return;
+      }
+      if (!placeFrame) placeFrame = requestAnimationFrame(place);
     };
     const move = (event: PointerEvent) => {
       if (!drag.current) return;
       drag.current.y = event.clientY;
-      place();
+      schedulePlace();
     };
     const up = () => end(false);
     const key = (event: KeyboardEvent) => {
@@ -267,7 +296,7 @@ export function SessionInfoSectionList({
       end(true);
     };
     // Scrolling under a still pointer carries the section past its neighbours too.
-    const scroll = () => place();
+    const scroll = () => schedulePlace();
     const scroller = drag.current?.scroller;
     // Every end of the press drops the section where it is drawn: its pointerup or pointercancel,
     // the window's blur, and a move with no button down (released where the page never heard it).
@@ -275,6 +304,7 @@ export function SessionInfoSectionList({
     window.addEventListener("keydown", key, true);
     scroller?.addEventListener("scroll", scroll, { passive: true });
     return () => {
+      cancelPendingPlace();
       stopPress();
       window.removeEventListener("keydown", key, true);
       scroller?.removeEventListener("scroll", scroll);

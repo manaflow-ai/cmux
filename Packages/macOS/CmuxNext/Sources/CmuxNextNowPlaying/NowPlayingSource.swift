@@ -1,7 +1,6 @@
 public import CmuxNextActions
-import CmuxNextCompat
 public import CmuxNextSettings
-public import CmuxNextSidebar
+public import CmuxNextCompat
 
 /// What the sidebar's Now Playing card (cx-ouoxo) shows and controls: the
 /// playing cmux browser tab today (`BrowserTabsNowPlaying`); system Now
@@ -20,15 +19,13 @@ extension NowPlayingSource {
     public func run(_ on: Bool) {}
 }
 
-extension NowPlayingSource {
-    /// Runs the card's control; any other intent is not the card's.
-    public func handle(_ intent: SidebarIntent) {
-        guard case .nowPlaying(let command) = intent else { return }
-        perform(command)
-    }
+/// Target model that displays the sidebar Now Playing card (`SidebarModel` conforms in `CmuxNextApp`).
+@MainActor
+public protocol NowPlayingCardTarget: AnyObject {
+    var nowPlaying: SidebarNowPlaying? { get set }
 }
 
-extension SidebarModel {
+extension NowPlayingCardTarget {
     /// Shows `source` on the Now Playing card while `sidebar.nowPlaying.enabled` is on (off by
     /// default) and `dismissal` does not hide it, and on the New Tab page while
     /// `tabs.newTabNowPlaying` is on (off by default), hidden card or not; the page's menu writes

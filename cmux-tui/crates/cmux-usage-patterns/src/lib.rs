@@ -108,13 +108,46 @@ impl Rollup {
             self.since = now_ms;
         }
         self.updated = self.updated.max(now_ms);
-        let keys = self.counts.entry(family.to_string()).or_default();
-        let key =
-            if keys.contains_key(key) || keys.len() < MAX_KEYS_PER_FAMILY { key } else { OTHER };
-        bump(keys.entry(key.to_string()).or_default(), n);
-        let day = utc_day(now_ms);
-        bump(self.days.entry(day).or_default().entry(family.to_string()).or_default(), n);
-        self.trim_days();
+        let keys = match self.counts.get_mut(family) {
+            Some(keys) => keys,
+            None => self.counts.entry(family.to_string()).or_default(),
+        };
+        if let Some(slot) = keys.get_mut(key) {
+            bump(slot, n);
+        } else {
+            let target = if keys.len() < MAX_KEYS_PER_FAMILY { key } else { OTHER };
+            if let Some(slot) = keys.get_mut(target) {
+                bump(slot, n);
+            } else {
+                keys.insert(target.to_string(), n);
+            }
+        }
+        if let Some(buf) = format_civil_day_fast(now_ms)
+            && let Ok(day_str) = std::str::from_utf8(&buf)
+        {
+            if let Some(day_families) = self.days.get_mut(day_str) {
+                if let Some(slot) = day_families.get_mut(family) {
+                    bump(slot, n);
+                } else {
+                    day_families.insert(family.to_string(), n);
+                }
+            } else {
+                let mut day_families = BTreeMap::new();
+                day_families.insert(family.to_string(), n);
+                self.days.insert(day_str.to_string(), day_families);
+            }
+        } else {
+            let day = utc_day_slow(now_ms);
+            let day_families = self.days.entry(day).or_default();
+            if let Some(slot) = day_families.get_mut(family) {
+                bump(slot, n);
+            } else {
+                day_families.insert(family.to_string(), n);
+            }
+        }
+        if self.days.len() > KEEP_DAYS {
+            self.trim_days();
+        }
         if self.hours.len() != 24 {
             self.hours.resize(24, 0);
         }
@@ -125,15 +158,32 @@ impl Rollup {
 
     /// Raises `name`'s peak to `value`.
     pub fn peak(&mut self, name: &str, value: u64, now_ms: u64) {
-        let slot = self.peaks.entry(name.to_string()).or_default();
-        if value > *slot {
-            *slot = value;
+        self.record_peak(name, value, now_ms);
+    }
+
+    fn record_peak(&mut self, name: &str, value: u64, now_ms: u64) -> bool {
+        let raised = match self.peaks.get_mut(name) {
+            Some(slot) => {
+                if value > *slot {
+                    *slot = value;
+                    true
+                } else {
+                    false
+                }
+            }
+            None => {
+                self.peaks.insert(name.to_string(), value);
+                value > 0
+            }
+        };
+        if raised {
             self.version = VERSION;
             if self.since == 0 {
                 self.since = now_ms;
             }
             self.updated = self.updated.max(now_ms);
         }
+        raised
     }
 
     /// Folds `other` in: counts add, peaks take the higher, the range widens.
@@ -144,32 +194,52 @@ impl Rollup {
         }
         self.updated = self.updated.max(other.updated);
         for (family, keys) in &other.counts {
-            let mine = self.counts.entry(family.clone()).or_default();
-            for (key, n) in keys {
-                let key = if mine.contains_key(key) || mine.len() < MAX_KEYS_PER_FAMILY {
-                    key.as_str()
+            let mine = match self.counts.get_mut(family.as_str()) {
+                Some(mine) => mine,
+                None => self.counts.entry(family.clone()).or_default(),
+            };
+            for (key, &n) in keys {
+                if let Some(slot) = mine.get_mut(key.as_str()) {
+                    bump(slot, n);
                 } else {
-                    OTHER
-                };
-                bump(mine.entry(key.to_string()).or_default(), *n);
+                    let target =
+                        if mine.len() < MAX_KEYS_PER_FAMILY { key.as_str() } else { OTHER };
+                    if let Some(slot) = mine.get_mut(target) {
+                        bump(slot, n);
+                    } else {
+                        mine.insert(target.to_string(), n);
+                    }
+                }
             }
         }
         for (day, families) in &other.days {
-            let mine = self.days.entry(day.clone()).or_default();
-            for (family, n) in families {
-                bump(mine.entry(family.clone()).or_default(), *n);
+            let mine = match self.days.get_mut(day.as_str()) {
+                Some(mine) => mine,
+                None => self.days.entry(day.clone()).or_default(),
+            };
+            for (family, &n) in families {
+                if let Some(slot) = mine.get_mut(family.as_str()) {
+                    bump(slot, n);
+                } else {
+                    mine.insert(family.clone(), n);
+                }
             }
         }
-        self.trim_days();
+        if self.days.len() > KEEP_DAYS {
+            self.trim_days();
+        }
         if self.hours.len() != 24 {
             self.hours.resize(24, 0);
         }
-        for (slot, n) in self.hours.iter_mut().zip(other.hours.iter()) {
-            bump(slot, *n);
+        for (slot, &n) in self.hours.iter_mut().zip(other.hours.iter()) {
+            bump(slot, n);
         }
-        for (name, value) in &other.peaks {
-            let slot = self.peaks.entry(name.clone()).or_default();
-            *slot = (*slot).max(*value);
+        for (name, &value) in &other.peaks {
+            if let Some(slot) = self.peaks.get_mut(name.as_str()) {
+                *slot = (*slot).max(value);
+            } else {
+                self.peaks.insert(name.clone(), value);
+            }
         }
     }
 
@@ -180,11 +250,9 @@ impl Rollup {
 
     fn trim_days(&mut self) {
         while self.days.len() > KEEP_DAYS {
-            let oldest = self.days.keys().next().cloned();
-            match oldest {
-                Some(day) => self.days.remove(&day),
-                None => break,
-            };
+            if self.days.pop_first().is_none() {
+                break;
+            }
         }
     }
 }
@@ -195,17 +263,28 @@ impl Rollup {
 /// address with a query, an email or a home path is never a key; a key holds
 /// at most one `/`, never first, and no `..`, `//` or `:/` (so no URL or path).
 pub fn clean_key(key: &str) -> &str {
-    let ok = !key.is_empty()
-        && key.len() <= MAX_KEY_BYTES
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'/'))
-        && !key.starts_with('/')
-        && !key.contains("..")
-        && !key.contains("//")
-        && !key.contains(":/")
-        && key.bytes().filter(|b| *b == b'/').count() <= 1;
-    if ok { key } else { OTHER }
+    let bytes = key.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_KEY_BYTES || bytes.first() == Some(&b'/') {
+        return OTHER;
+    }
+    let mut prev = 0u8;
+    let mut slashes = 0u8;
+    for &b in bytes {
+        if !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'/')) {
+            return OTHER;
+        }
+        if b == b'.' && prev == b'.' {
+            return OTHER;
+        }
+        if b == b'/' {
+            if prev == b'/' || prev == b':' || slashes >= 1 {
+                return OTHER;
+            }
+            slashes += 1;
+        }
+        prev = b;
+    }
+    key
 }
 
 /// A short opaque stand-in for an identifier that must be counted as distinct
@@ -214,9 +293,18 @@ pub fn clean_key(key: &str) -> &str {
 /// [`MAX_KEYS_PER_FAMILY`].
 pub fn opaque_id(id: &str) -> String {
     use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     // SHA-256, so the stand-in is the same across builds and toolchains.
-    let digest = Sha256::digest(format!("cmux-usage-patterns\0{id}").as_bytes());
-    digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect()
+    let mut hasher = Sha256::new();
+    hasher.update(b"cmux-usage-patterns\0");
+    hasher.update(id.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(12);
+    for &byte in digest.iter().take(6) {
+        out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+    }
+    out
 }
 
 /// What a readout shows: the merged rollup, each writer's own range, and
@@ -240,30 +328,75 @@ pub struct WriterSummary {
 
 /// Every writer's file in `dir`, merged (the [`MAX_WRITERS`] most recently
 /// written; an unreadable one is skipped).
+fn is_json_entry(entry: &std::fs::DirEntry) -> bool {
+    let name = entry.file_name();
+    let bytes = name.as_encoded_bytes();
+    bytes.len() > 5 && bytes.ends_with(b".json")
+}
+
+fn entry_modified(entry: &std::fs::DirEntry, path: &Path) -> SystemTime {
+    let meta = if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+        std::fs::metadata(path)
+    } else {
+        entry.metadata()
+    };
+    meta.and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH)
+}
+
+fn collect_json_files(dir: &Path) -> Option<Vec<(SystemTime, PathBuf)>> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    Some(
+        entries
+            .filter_map(Result::ok)
+            .filter(is_json_entry)
+            .map(|entry| {
+                let path = entry.path();
+                let modified = entry_modified(&entry, &path);
+                (modified, path)
+            })
+            .collect(),
+    )
+}
+
+fn newest_first(a: &(SystemTime, PathBuf), b: &(SystemTime, PathBuf)) -> std::cmp::Ordering {
+    b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
+}
+
 pub fn read_dir(dir: &Path) -> Readout {
     let mut readout = Readout { dir: dir.display().to_string(), ..Readout::default() };
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Some(mut files) = collect_json_files(dir) else {
         return readout;
     };
     // The newest MAX_WRITERS files: a machine with many short-lived sessions (tagged builds)
     // keeps one file each, and the readout stays bounded by reading the most recent.
-    let mut files: Vec<(SystemTime, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .map(|path| {
-            let modified =
-                std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
-            (modified, path)
-        })
-        .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    files.truncate(MAX_WRITERS);
+    if files.len() > MAX_WRITERS {
+        files.select_nth_unstable_by(MAX_WRITERS, newest_first);
+        files.truncate(MAX_WRITERS);
+    }
+    files.sort_unstable_by(newest_first);
+    let mut buf = Vec::with_capacity(16 * 1024);
+    let mut chunk = [0u8; 32 * 1024];
     for (_, path) in files {
-        let Some(rollup) = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Rollup>(&bytes).ok())
-        else {
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        buf.clear();
+        let mut read_ok = true;
+        loop {
+            match std::io::Read::read(&mut file, &mut chunk) {
+                Ok(0) => break,
+                Ok(n) => buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    read_ok = false;
+                    break;
+                }
+            }
+        }
+        if !read_ok {
+            continue;
+        }
+        let Ok(rollup) = serde_json::from_slice::<Rollup>(&buf) else {
             continue;
         };
         let name =
@@ -341,10 +474,21 @@ pub fn setting_enabled(config: &Path) -> bool {
 
 fn env_override() -> Option<bool> {
     let value = std::env::var(ENV_OVERRIDE).ok()?;
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "on" | "true" | "yes" => Some(true),
-        "0" | "off" | "false" | "no" => Some(false),
-        _ => None,
+    let trimmed = value.trim();
+    if trimmed == "1"
+        || trimmed.eq_ignore_ascii_case("on")
+        || trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("yes")
+    {
+        Some(true)
+    } else if trimmed == "0"
+        || trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+    {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -449,11 +593,10 @@ impl Recorder {
             return;
         }
         let now = now_ms();
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let name = clean_key(name);
-        let before = state.rollup.peaks.get(name).copied().unwrap_or(0);
-        state.rollup.peak(name, value, now);
-        if value > before && !std::mem::replace(&mut state.dirty, true) {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.rollup.record_peak(name, value, now) && !std::mem::replace(&mut state.dirty, true)
+        {
             drop(state);
             self.wake_writer();
         }
@@ -661,21 +804,21 @@ impl Recorder {
 /// Deletes the oldest writer files in `dir` past the newest `keep`, so a machine that ran many
 /// sessions (tagged builds, tests with counting on) keeps a bounded folder. Returns how many went.
 pub fn prune_writers(dir: &Path, keep: usize) -> usize {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Some(mut files) = collect_json_files(dir) else {
         return 0;
     };
-    let mut files: Vec<(SystemTime, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .map(|path| {
-            let modified =
-                std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
-            (modified, path)
-        })
-        .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    files.into_iter().skip(keep).filter(|(_, path)| std::fs::remove_file(path).is_ok()).count()
+    if files.len() <= keep {
+        return 0;
+    }
+    if keep > 0 {
+        files.select_nth_unstable_by(keep, newest_first);
+    }
+    files
+        .get(keep..)
+        .unwrap_or_default()
+        .iter()
+        .filter(|(_, path)| std::fs::remove_file(path).is_ok())
+        .count()
 }
 
 static GLOBAL: OnceLock<Arc<Recorder>> = OnceLock::new();
@@ -783,12 +926,57 @@ fn bump(slot: &mut u64, n: u64) {
     *slot = slot.saturating_add(n);
 }
 
-/// `YYYY-MM-DD` of the UTC day holding `ms`.
-pub fn utc_day(ms: u64) -> String {
+fn format_civil_day_fast(ms: u64) -> Option<[u8; 10]> {
+    // 9999-12-31T23:59:59.999Z is UTC day 2_932_896.
+    const MAX_FOUR_DIGIT_DAY: u64 = 2_932_896;
+    let days = ms / 86_400_000;
+    if days > MAX_FOUR_DIGIT_DAY {
+        return None;
+    }
+    let z = i64::try_from(days).ok()? + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    let y = u32::try_from(y).ok()?;
+    let m = u32::try_from(m).ok()?;
+    let d = u32::try_from(d).ok()?;
+    Some([
+        b'0' + ((y / 1000) % 10) as u8,
+        b'0' + ((y / 100) % 10) as u8,
+        b'0' + ((y / 10) % 10) as u8,
+        b'0' + (y % 10) as u8,
+        b'-',
+        b'0' + (m / 10) as u8,
+        b'0' + (m % 10) as u8,
+        b'-',
+        b'0' + (d / 10) as u8,
+        b'0' + (d % 10) as u8,
+    ])
+}
+
+fn utc_day_slow(ms: u64) -> String {
     i64::try_from(ms)
         .ok()
         .and_then(chrono::DateTime::from_timestamp_millis)
         .map_or_else(|| "1970-01-01".to_string(), |at| at.format("%Y-%m-%d").to_string())
+}
+
+/// `YYYY-MM-DD` of the UTC day holding `ms`.
+pub fn utc_day(ms: u64) -> String {
+    if let Some(buf) = format_civil_day_fast(ms)
+        && let Ok(day) = std::str::from_utf8(&buf)
+    {
+        return day.to_string();
+    }
+    utc_day_slow(ms)
 }
 
 #[cfg(test)]

@@ -93,12 +93,12 @@ public final class BrowserPopupWindow: NSWindow {
     ///   - activeLook: The app's ``ActiveLookScope``: the backdrop glass keeps
     ///     its key look while the popup is not key (nil follows the key state).
     public init(page: any BrowserTab, frame: CGRect, suggestionEngine: OmniboxSuggestionEngine = OmniboxSuggestionEngine(),
-                readOnlyAddress: Bool = false, navigation: Bool? = nil, activeLook: ActiveLookScope?) {
+                readOnlyAddress: Bool = false, navigation: Bool? = nil, activeLook: ActiveLookScope?, makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)? = nil) {
         self.page = page
         locationBar = OmnibarToolbarView(suggestionEngine: suggestionEngine, navigation: navigation ?? readOnlyAddress, paneRow: false)
         locationBar.addressBar.isReadOnly = readOnlyAddress
         locationBar.addressBar.setAccessibilityIdentifier(Self.omnibarIdentifier)
-        omnibar = OmnibarTabBinding(addressBar: locationBar.addressBar, tab: page)
+        omnibar = OmnibarTabBinding(addressBar: locationBar.addressBar, tab: page, makePageInfoWebContent: makePageInfoWebContent)
         super.init(contentRect: frame, styleMask: Self.styles, backing: .buffered, defer: false)
         setFrame(frame, display: false)
         isReleasedWhenClosed = false

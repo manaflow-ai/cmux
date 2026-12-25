@@ -48,9 +48,9 @@ public struct SessionJournalRead: Sendable {
                 "protocol": .string("cmux.protocol/2"), "type": .string("request"), "id": .string(String(id)),
                 "operation": .string("session.journal.subscribe"), "params": .object(request),
             ])
-            return try JSONEncoder().encode(envelope)
+            return try JSONCoders.encode(envelope)
         }
-        let opened = try? JSONDecoder().decode(OpenResponse.self, from: response.line)
+        let opened = try? JSONCoders.decode(OpenResponse.self, from: response.line)
         let timer = DemandTimer(owner: "SessionJournalRead.shared.deadline")
         timer.schedule(after: deadline) { endContinuation.finish() }
         for await _ in ended {}
@@ -88,7 +88,7 @@ public struct SessionJournalRead: Sendable {
 
         /// Takes one stream line; true once the stream is over.
         func accept(_ line: Data) -> Bool {
-            guard let parsed = try? JSONDecoder().decode(Line.self, from: line) else { return false }
+            guard let parsed = try? JSONCoders.decode(Line.self, from: line) else { return false }
             return state.withLock { state in
                 guard !state.done else { return true }
                 if let generation = parsed.cursor?.generation { state.generation = generation }
