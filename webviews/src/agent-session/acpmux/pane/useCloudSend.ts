@@ -393,6 +393,7 @@ export function beginCloudSendWith(
         ? {
             harness: start.harness,
             ...(start.model ? { model: start.model } : {}),
+            ...(start.mode ? { mode: start.mode } : {}),
             over: { harness: snapshot.summary?.harness, model: snapshot.summary?.model },
           }
         : undefined,
