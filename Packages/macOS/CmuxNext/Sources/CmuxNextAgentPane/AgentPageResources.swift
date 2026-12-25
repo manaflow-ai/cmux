@@ -90,7 +90,7 @@ final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSou
     func readAhead() async { _ = await ahead?.read.value }
 
     func resource(for request: PageResourceRequest) async -> PageResource? {
-        if request.prefix == AppsPanelsPageProvider.bundlePrefix { return await appBundles?.resource(for: request) }
+        if request.prefix == PagePanelsConstants.bundlePrefix { return await appBundles?.resource(for: request) }
         guard request.prefix == AgentPaneChatSnapshots.prefix, request.path == ["chat.js"] else { return nil }
         let chat = session()
         let read = aheadIsCurrent ? ahead.flatMap { $0.session == chat ? $0.read : nil } : nil
@@ -123,7 +123,7 @@ final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSou
                                                              "X-Content-Type-Options": "nosniff"],
                                       data: data)
         }
-        if request.prefix == AppsPanelsPageProvider.bundlePrefix {
+        if request.prefix == PagePanelsConstants.bundlePrefix {
             // An app section's image answers whole: images are small and never asked in ranges.
             guard let image = await appBundles?.resource(for: request) else { return nil }
             var headers = ["Content-Length": String(image.data.count), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"]

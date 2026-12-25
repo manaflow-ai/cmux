@@ -242,7 +242,6 @@
         "CmuxNextActions",
         "CmuxNextAgentList",
         "CmuxNextAgentPanePlacement",
-        "CmuxNextApps",
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextControl",
@@ -395,7 +394,6 @@
         "CmuxNextChromiumRuntime",
         "CmuxNextChromiumWarmup",
         "CmuxNextCloud",
-        "CmuxNextCloudCredentials",
         "CmuxNextCloudUI",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -786,7 +784,6 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextIcons",
-        "CmuxNextPages",
         "CmuxNextRemoteFetch",
         "CmuxNextRemoteLayer",
         "CmuxNextWakeups"
@@ -1034,17 +1031,6 @@
         "CMUXAuthCore",
         "CmuxAuthRuntime",
         "CmuxEgress"
-      ]
-    },
-    "CmuxNextCloudCredentials": {
-      "kind": "regular",
-      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials",
-      "targets": [
-        "CmuxNextCloud",
-        "CmuxNextDaemon"
-      ],
-      "packages": [
-        "CMUXAuthCore"
       ]
     },
     "CmuxNextCloudTests": {
@@ -2467,7 +2453,6 @@
         "CCmuxAppFFI",
         "CCmuxScreenshots",
         "CmuxNextCompat",
-        "CmuxNextDesign",
         "CmuxNextFileGrid",
         "CmuxNextFiles",
         "CmuxNextWakeups"

@@ -1,4 +1,3 @@
-public import CmuxNextApps
 public import CmuxNextDaemon
 public import CmuxNextPages
 public import CmuxNextSettings

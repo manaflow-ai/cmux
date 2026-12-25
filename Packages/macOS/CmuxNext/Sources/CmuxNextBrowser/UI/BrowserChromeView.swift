@@ -1,7 +1,7 @@
+public import CmuxNextBrowserCore
 public import AppKit
 public import CmuxNextDesign
 import CmuxNextIcons
-import CmuxNextPages
 
 /// A browser pane: toolbar, progress line, and tab content with find/prompt/error overlays.
 public final class BrowserChromeView: NSView {
@@ -13,6 +13,7 @@ public final class BrowserChromeView: NSView {
     public let addressBar: AddressBarView
     /// Page Info, made when it first opens (`pageInfo`), and its command route (the App's registry).
     var pageInfoIfMade: PageInfoController?
+    public var makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
     public var pageInfoCommandRouter: ((PageInfoCommand) -> Bool)? { didSet { pageInfoIfMade?.commandRouter = pageInfoCommandRouter } }
 
     /// Which part of the chrome holds a responder view.

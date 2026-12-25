@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextApps
 public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
@@ -31,7 +30,7 @@ import UniformTypeIdentifiers
 /// again) and `widgets.health` carries this page's `apps-widget-health {mount_id, stale, reason?,
 /// retry_ms?}`.
 @MainActor
-public final class AppsPanelsPageProvider: PageProvider, PageDynamicResourceSource {
+public final class AppsPanelsPageProvider: PagePanelsProvider {
     public static let namespace = "cmux.apps.panels."
     /// The dynamic prefix a page lists to show its mounts' bundle images (``resource(for:)``).
     public nonisolated static let bundlePrefix = "__appbundle"
