@@ -232,6 +232,7 @@ Several comparisons still need more than the linked tests cover.
 | `agent-chats-live-neighbours-no-defaults-loop` | WS-12 | `WorkspaceTabsPanesTest#neighbourChatsInOnePaneDoNotWriteLayoutDuringMeasurement` |
 | `agent-chats-status-line-header` | AC-01 | `AgentDirectoryDeviceTest#statusLineBelowSearchKeepsRoundedRows` |
 | `agent-empty-tab-picker` | AC-02 | `AgentDirectoryDeviceTest#emptyTabAppliesModelModeAndEffortBeforeSend AgentDirectoryTest#macReportedChoicesControlVisibilityEffortAndConfiguration` |
+| `agent-inference-mode` | AC-02 | `AgentDirectoryTest#inferenceModeDestinationsAreSkippedButCustomEndpointsRemainAvailable` |
 | `agent-harness-switch-and-fork` | AC-02 | `AgentDirectoryDeviceTest#switchHarnessAndForkFromStartedChat AgentDirectoryTest#macReportedChoicesControlVisibilityEffortAndConfiguration` |
 | `agent-start-reads-the-daemon` | AC-09 | `AgentStartTest#capabilityComesOnlyFromIdentifyAndDistinguishesOldDaemon AgentStartTest#paramsOmitEmptyHarnessAndUntrustedPaths AgentStartTest#replyMapsBoundTrustHomeOldOfflineWithoutRawBody` |
 | `agent-tab-starts-from-first-message` | AC-09 | `AgentStartTest#composerPicksWinAndFirstMessageGetsStableTurnIdentity` |
