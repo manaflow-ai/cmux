@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "build": "5182028858401",
+  "notes": "notes/5182028858401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88814,
+      "title": "Menu tests follow the menu redesign (#76346)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88814/hv-d44d5b1123b3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89014,
+      "title": "care: remove unused Tart and Lume machines only when turned on",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89086,
+      "title": "perf(cmux-next): wave 4b zero-fork /proc and pruned scandir in classic-upgrade, bench_launch, tab_switch_frames, and media/tour",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89075,
+      "title": "perf(cmux-daemon-conn-core): 8-byte SWAR envelope::scan, zero-div inline Latency::record & zero-alloc Scope::derived_uuid",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89080,
+      "title": "fix(acpmux): preserve Stop during reconnect when page-client actions are removed",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88828,
+      "title": "Changes view: a warning from git is no longer read as part of its answer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88828/hv-c7ab2da09f33-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
