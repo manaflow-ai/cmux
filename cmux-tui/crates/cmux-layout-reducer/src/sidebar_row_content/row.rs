@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::badges::State;
-use super::title::{is_redundant_local_detail, same, trimmed};
+use super::title::{SEPARATOR, is_redundant_local_detail, same, trimmed};
 
 /// A row's facts, as `SidebarWorkspace` holds them.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
