@@ -1962,6 +1962,17 @@ jobs:
           path: dist/cmux-tui-*${{ matrix.ext }}
           if-no-files-found: error
 
+      # After the upload, so a refused binary can still be looked at. The published trees are lto fat.
+      - name: Compare cmux-tui's size with the last published one
+        if: inputs.lto == 'fat' && matrix.ext == ''
+        env:
+          CMUX_TUI_SIZE_GROWTH_PCT: ${{ vars.CMUX_TUI_SIZE_GROWTH_PCT }}
+        shell: bash
+        run: |
+          # checkout_ref may name a commit from before the script.
+          [ -f scripts/cmux-next/tui_published_size.py ] || exit 0
+          python3 scripts/cmux-next/tui_published_size.py "${{ matrix.target }}" "dist/cmux-tui-${{ matrix.target }}"
+
       - name: Upload relay binary artifact
         # lto=thin builds no relays (Build cmux-tui (Linux cross)).
         if: inputs.lto != 'thin'
