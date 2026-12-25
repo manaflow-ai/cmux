@@ -4727,6 +4727,31 @@
             }
           }
         },
+        "ConversationTextRun": {
+          "type": "ConversationTextRun",
+          "conformances": [
+            "Codable",
+            "Sendable",
+            "Hashable"
+          ],
+          "order": [
+            "start",
+            "length",
+            "mention",
+            "link"
+          ],
+          "doc": [
+            "A styled text range; offsets are UTF-16 code units."
+          ],
+          "fields": {
+            "start": {
+              "type": "Int"
+            },
+            "length": {
+              "type": "Int"
+            }
+          }
+        },
         "ConversationImportedMessage": {
           "type": "ConversationImportMessage",
           "conformances": [

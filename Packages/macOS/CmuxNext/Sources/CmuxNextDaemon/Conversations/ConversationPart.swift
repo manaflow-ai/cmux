@@ -1,21 +1,5 @@
 import Foundation
 
-/// A styled range of a text part. Offsets are UTF-16 code units.
-public struct ConversationTextRun: Codable, Sendable, Hashable {
-    public var start: Int
-    public var length: Int
-    /// The participant this range mentions (`@mux`).
-    public var mention: String?
-    public var link: String?
-
-    public init(start: Int, length: Int, mention: String? = nil, link: String? = nil) {
-        self.start = start
-        self.length = length
-        self.mention = mention
-        self.link = link
-    }
-}
-
 /// One part of a message. Unknown part types from a newer owner decode as
 /// `.unknown` and render as a fallback row instead of failing the message.
 public enum ConversationPart: Codable, Sendable, Hashable {
