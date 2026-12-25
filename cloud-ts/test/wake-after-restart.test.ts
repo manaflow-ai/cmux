@@ -37,9 +37,12 @@ function fakeLink(c: Control, machineId: string) {
 function provider() {
   const p = {
     state: "running" as string | undefined,
+    error: undefined as { code: string; message: string } | undefined,
     wakes: 0,
+    destroys: 0,
     onWake: async (_started: () => void) => {},
     onPause: async () => {},
+    onState: async () => {},
     driver: (): MachineDriver => ({
       name: "outlives",
       capabilities: { pause: true, snapshot: false, resize: false, exec: false, pausesIdle: true },
@@ -49,9 +52,9 @@ function provider() {
         p.wakes++;
         await p.onWake(() => o?.started?.(1));
       },
-      state: async () => (p.state === undefined ? undefined : { state: p.state }),
+      state: async () => (await p.onState(), p.state === undefined ? undefined : { state: p.state, ...(p.error ? { error: p.error } : {}) }),
       snapshot: async () => ({ snapshotId: "" }),
-      destroy: async () => {},
+      destroy: async () => void p.destroys++,
     }),
   };
   return p;
@@ -154,6 +157,39 @@ test("a machine the provider no longer has is gone, and its chat is told so", as
   } finally {
     two.stop();
     r.done();
+  }
+}, 30_000);
+
+test("a machine the provider calls failed is kept: the reason is told, and a later message wakes it", async () => {
+  // Somebody waits for the wake the restart cut off; or it is old, and nobody does.
+  for (const before of [undefined, old]) {
+    const p = provider();
+    const r = await restarted(p, before);
+    p.state = "failed";
+    p.error = { code: "cloud.provider.unavailable", message: "no room for this machine now" };
+    let say = () => {};
+    if (!before) p.onState = () => new Promise<void>((res) => (say = res));
+    const two = await r.next();
+    const c = two.control;
+    try {
+      if (!before) {
+        const asked = c.prompt(r.t.id, "still there?");
+        setTimeout(() => say(), 50);
+        await expect(asked).rejects.toThrow("no room for this machine now");
+      }
+      await until(() => state(c, r.machineId) === "paused");
+      await Bun.sleep(50); // nothing more comes of it
+      expect(state(c, r.machineId)).toBe("paused");
+      expect([p.destroys, p.wakes]).toEqual([0, 0]);
+      let link: ReturnType<typeof fakeLink> | undefined;
+      p.onWake = async () => void setTimeout(() => (link = fakeLink(c, r.machineId)), 30);
+      await c.prompt(r.t.id, "hello");
+      expect(link!.prompts()).toEqual(["hello"]);
+      expect([p.destroys, p.wakes]).toEqual([0, 1]);
+    } finally {
+      two.stop();
+      r.done();
+    }
   }
 }, 30_000);
 

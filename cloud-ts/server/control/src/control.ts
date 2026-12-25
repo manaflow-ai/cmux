@@ -19,7 +19,7 @@ import { newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
-import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
+import type { MachineBoot, MachineDriver, MachineOwner, ProviderState } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
 import { type PoolClock, PoolRetry } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
@@ -580,10 +580,16 @@ export class Control {
       const seen = await this.providerState(m);
       const still = () => this.machines.get(m.id) === m && m.state === left;
       if (!still()) return; // its agent dialed in meanwhile, or it was deleted
-      if (seen === "gone" || seen === "failed") return void (await this.vmGone(m, { status: 404 }));
-      const asleep = seen === "paused" || seen === "stopped";
+      if (seen?.state === "gone") return void (await this.vmGone(m, { status: 404 }));
+      if (seen?.state === "failed") {
+        // Its start or its wake failed; that says nothing of its disk, so nothing is deleted. "paused" is what the next
+        // request wakes it from, and whoever waits now is told the provider's reason.
+        this.setMachine(m, { state: "paused" });
+        throw new Refused(seen.error?.code ?? "machine_failed", seen.error?.message ?? "The machine could not be started. Nothing on it was deleted.", undefined, 503);
+      }
+      const asleep = seen?.state === "paused" || seen?.state === "stopped";
       const wanted = (left === "resuming" && Date.now() - (m.wakeAt ?? 0) < WAKE_WANTED_MS) || !!this.linkWaiters.get(m.id)?.length;
-      this.log(`machine ${m.id} was left ${left} by a restart: the provider says ${seen ?? "nothing"}${wanted ? ", waking it" : ""}`);
+      this.log(`machine ${m.id} was left ${left} by a restart: the provider says ${seen?.state ?? "nothing"}${wanted ? ", waking it" : ""}`);
       // A wake is asked for again also when the machine runs: the provider takes it as "is it up", and its agent dials.
       if (wanted && !(this.links.has(m.id) && !asleep)) {
         try {
@@ -597,12 +603,12 @@ export class Control {
   }
 
   /** Where the provider has the machine, when its driver can say (`MachineDriver.state`) and says it in time. */
-  private async providerState(m: Machine): Promise<string | undefined> {
+  private async providerState(m: Machine): Promise<ProviderState | undefined> {
     if (!m.providerId || !this.o.driver.state) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), STATE_READ_MS)));
     try {
-      return (await Promise.race([this.o.driver.state(m.providerId), late]))?.state;
+      return await Promise.race([this.o.driver.state(m.providerId), late]);
     } catch {
       return undefined;
     } finally {
