@@ -238,6 +238,13 @@ let backoff = 50;
 /** When the current link last carried a message, and whether its control plane pings (then silence means a dead link). */
 let lastRx = 0;
 let pinged = false;
+// The control plane answers every hello at once (link.seq). A connection a new machine opens in its first moments can
+// also open and then carry nothing, with no close: the hello is lost and nobody says so. So a hello with no answer in
+// HELLO_WAIT_MS is a dead link, dialed again. The wait doubles per try, so a slow control plane is not hammered.
+const HELLO_WAIT_MS = Number(process.env.CLOUD_TS_HELLO_WAIT_MS ?? 5_000);
+const HELLO_WAIT_MAX_MS = 40_000;
+let helloAt: number | null = null; // when the current link said hello, until anything arrives on it
+let helloWait = HELLO_WAIT_MS;
 const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
@@ -285,6 +292,13 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
 // packet costs a full second before the kernel sends it again. So a dial that follows a wake
 // starts a few attempts a little apart and keeps the first that opens.
 const HEDGE_MS = process.env.CLOUD_TS_LOCAL ? [0] : [0, 25, 50, 100, 150, 200, 300, 400, 600, 800];
+// Connections a new machine opens in its first moments can hang: neither opened nor refused. A round ended only when
+// every attempt had closed, so such a machine linked after 124.5 and 126.6 s (production, 2026-12-23 and 12-24). So
+// while none has opened, one more attempt starts after LATE_MS, then at twice the gap, up to LATE_MAX_MS. The earlier
+// ones are kept (a slow path still wins), at most TRIES_MAX at a time.
+const LATE_MS = Number(process.env.CLOUD_TS_DIAL_LATE_MS ?? 2_000);
+const LATE_MAX_MS = 8_000;
+const TRIES_MAX = 16;
 
 function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), stagger: number[] = [0]) {
   const me = id;
@@ -294,7 +308,9 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
   const tries = new Set<WebSocket>();
   let waiting = stagger.length;
   const timers: Timer[] = [];
+  let late: Timer | undefined;
   const again = () => {
+    clearTimeout(late); // every attempt failed: the backoff below decides, not the hanging attempts' timer
     // A local-driver machine whose control plane died is an orphan: exit instead of redialing.
     if (process.env.CLOUD_TS_LOCAL && process.ppid === 1) process.exit(0);
     connecting = false; // waiting between tries: a "dial now" may cut the wait short
@@ -303,6 +319,9 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
   };
   const attempt = () => {
     waiting--;
+    open();
+  };
+  const open = () => {
     if (winner || g !== gen) return;
     const sock = new WebSocket(url);
     sock.binaryType = "arraybuffer";
@@ -311,6 +330,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       if (winner || g !== gen) return sock.close();
       winner = sock;
       for (const t of timers) clearTimeout(t);
+      clearTimeout(late);
       waiting = 0;
       for (const s of tries) if (s !== sock) s.close();
       dbg("socket open");
@@ -340,6 +360,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           bootMs: Math.round(Date.now() - bootT0),
         } satisfies FromMachine),
       );
+      helloAt = performance.now();
       connecting = false;
       linkTouched();
       dbg("hello sent");
@@ -360,7 +381,11 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       }
     };
     sock.onmessage = (e) => {
-      if (sock === ws) lastRx = Date.now();
+      if (sock === ws) {
+        lastRx = Date.now();
+        helloAt = null;
+        helloWait = HELLO_WAIT_MS;
+      }
       if (typeof e.data === "string") return void handle(parse<ToMachine>(e.data));
       const f = binParse(new Uint8Array(e.data as ArrayBuffer));
       if (f) exts.get(f.ns)?.handleBin?.(f.payload, api);
@@ -378,6 +403,15 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
     if (ms === 0) attempt();
     else timers.push(setTimeout(attempt, ms));
   }
+  const openLate = (gap: number) => {
+    late = setTimeout(() => {
+      if (winner || g !== gen) return;
+      if (tries.size >= TRIES_MAX) tries.values().next().value?.close();
+      open();
+      openLate(Math.min(gap * 2, LATE_MAX_MS));
+    }, gap);
+  };
+  openLate(LATE_MS);
 }
 
 /** Close the link on purpose (the host is about to pause this machine) and wait for a resume. */
@@ -714,6 +748,12 @@ setInterval(() => {
   if (parked && ++parkedTicks >= 30) dial();
   if (!parked && ws && pinged && Date.now() - lastRx > LINK_SILENT_MS) {
     dbg("link silent: redial");
+    dial();
+  }
+  if (!parked && ws && helloAt !== null && performance.now() - helloAt > helloWait) {
+    dbg("hello not answered: redial");
+    helloAt = null;
+    helloWait = Math.min(helloWait * 2, HELLO_WAIT_MAX_MS);
     dial();
   }
 }, 1000);

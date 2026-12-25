@@ -1,0 +1,117 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const MAIN = resolve(import.meta.dir, "../apps/machine/src/main.ts");
+
+/** A control plane that answers hellos after the first `lost`, and a machine agent dialing it. */
+const machine = (lost = 0) => {
+  const hellos: number[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+    websocket: {
+      message: (ws, m) => {
+        if (typeof m !== "string" || JSON.parse(m).op !== "hello") return;
+        hellos.push(performance.now());
+        if (hellos.length > lost) ws.send(JSON.stringify({ op: "link.seq", seq: null }));
+      },
+    },
+  });
+  const run = (through = server.port) => {
+    const dir = mkdtempSync(join(tmpdir(), "first-dial-"));
+    mkdirSync(join(dir, "boot"), { recursive: true });
+    const bootFile = join(dir, "boot", "boot.json");
+    writeFileSync(bootFile, JSON.stringify({ machineId: "m_fd", token: "tok", controlUrl: `ws://127.0.0.1:${through}/v1/machine`, t0: 1 }));
+    return Bun.spawn(["bun", MAIN], {
+      env: {
+        ...process.env,
+        BUN_OPTIONS: "",
+        CLOUD_TS_LOCAL: "1",
+        CLOUD_TS_BOOT_FILE: bootFile,
+        CLOUD_TS_HOME: join(dir, "home"),
+        CLOUD_TS_PAUSING_MARK: join(dir, "pausing"),
+        CLOUD_TS_WARM: "",
+        CLOUD_TS_DIAL_LATE_MS: "300",
+        CLOUD_TS_HELLO_WAIT_MS: "500",
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+  };
+  return { hellos, server, run };
+};
+const until = async (ok: () => boolean, ms: number) => {
+  const end = performance.now() + ms;
+  while (!ok() && performance.now() < end) await Bun.sleep(20);
+  return ok();
+};
+
+// A new machine's first connections can hang: taken, never answered, never closed. The agent waited for every one of
+// them to end (125 s in production) before it dialed again, though a new connection would have opened at once.
+test("a first dial that hangs is not waited out: a later attempt links the machine, once", async () => {
+  const m = machine();
+  const held: Socket[] = [];
+  const proxy = createServer((c) => {
+    c.on("error", () => {});
+    held.push(c);
+    if (held.length <= 2) return; // the first two are never answered
+    const up = connect(m.server.port!, "127.0.0.1");
+    up.on("error", () => {});
+    c.pipe(up).pipe(c);
+  });
+  await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+  const proc = m.run((proxy.address() as { port: number }).port);
+  try {
+    expect(await until(() => m.hellos.length === 1, 15_000)).toBe(true);
+    // Linked: no attempt follows, so no second hello and no fourth connection.
+    await Bun.sleep(1_500);
+    expect(m.hellos.length).toBe(1);
+    expect(held.length).toBe(3);
+  } finally {
+    proc.kill();
+    for (const c of held) c.destroy();
+    proxy.close();
+    m.server.stop(true);
+  }
+}, 30_000);
+
+// A control plane that refuses is dialed again on the backoff, as before.
+test("a refused dial still redials on its own backoff", async () => {
+  const asked: number[] = [];
+  const m = machine();
+  const proxy = createServer((c) => {
+    c.on("error", () => {});
+    asked.push(performance.now());
+    c.destroy();
+  });
+  await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+  const proc = m.run((proxy.address() as { port: number }).port);
+  try {
+    expect(await until(() => asked.length >= 5, 15_000)).toBe(true);
+    // 50, 100, 200, 400 ms: the fifth is well inside 3 s, and none is extra beside the backoff's own.
+    expect(asked[4]! - asked[0]!).toBeLessThan(3_000);
+    expect(asked[4]! - asked[0]!).toBeGreaterThan(600);
+  } finally {
+    proc.kill();
+    proxy.close();
+    m.server.stop(true);
+  }
+}, 30_000);
+
+// The other way such a connection dies: it opens, and then carries nothing. The hello is lost and no close comes.
+test("a hello that is never answered is a dead link: the machine dials again, and keeps the link that answers", async () => {
+  const m = machine(1);
+  const proc = m.run();
+  try {
+    expect(await until(() => m.hellos.length === 2, 15_000)).toBe(true);
+    await Bun.sleep(3_000);
+    expect(m.hellos.length).toBe(2);
+  } finally {
+    proc.kill();
+    m.server.stop(true);
+  }
+}, 30_000);
