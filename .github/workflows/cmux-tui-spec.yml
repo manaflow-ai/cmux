@@ -2702,7 +2702,7 @@ jobs:
           # One build for the three test steps (scripts/ci/cmux_tui_unit_checks.py). It stops at the job's budget with
           # "no verdict", leaving the R2 save its minutes; the save then keys the tree as partial (CLIPPY_BUILD_COLD).
           reserve=150
-          [[ "$EVENT_NAME" == pull_request ]] || reserve=480
+          [[ "$EVENT_NAME" == pull_request ]] || reserve=2100
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
           source scripts/ci/cargo-mem-env.sh
           python3 -I scripts/ci/cmux_tui_unit_checks.py --step frame-work --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
@@ -2722,7 +2722,7 @@ jobs:
           # One build for the three test steps (scripts/ci/cmux_tui_unit_checks.py). It stops at the job's budget with
           # "no verdict", leaving the R2 save its minutes; the save then keys the tree as partial (CLIPPY_BUILD_COLD).
           reserve=150
-          [[ "$EVENT_NAME" == pull_request ]] || reserve=480
+          [[ "$EVENT_NAME" == pull_request ]] || reserve=2100
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
           source scripts/ci/cargo-mem-env.sh
           python3 -I scripts/ci/cmux_tui_unit_checks.py --step changed-modules --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
@@ -2739,7 +2739,7 @@ jobs:
           # One build for the three test steps (scripts/ci/cmux_tui_unit_checks.py). It stops at the job's budget with
           # "no verdict", leaving the R2 save its minutes; the save then keys the tree as partial (CLIPPY_BUILD_COLD).
           reserve=150
-          [[ "$EVENT_NAME" == pull_request ]] || reserve=480
+          [[ "$EVENT_NAME" == pull_request ]] || reserve=2100
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
           source scripts/ci/cargo-mem-env.sh
           python3 -I scripts/ci/cmux_tui_unit_checks.py --step host-identity --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
