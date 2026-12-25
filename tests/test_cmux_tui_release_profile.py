@@ -302,10 +302,18 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
+        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-darwin-fallback-intel", "build-intel",
+                                         "build-linux", "build-linux-retry", "build-windows"])
         keyed = profiles()
+        # A full RC builds the profile's `macos` as two calls at once (#80405): exactly these two halves are literals.
+        self.assertEqual(keyed["shipped"]["target_set_main"], "macos")
+        rc_arm64_half = ("(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && "
+                         "needs.tree-preflight.outputs.rc_build_mode == 'full') && 'macos-arm64' || ")
+        self.assertEqual(calls["build-intel"]["target_set"], "macos-x86_64")
+        self.assertEqual(calls["build"]["target_set"].count(rc_arm64_half), 1)
         # A fallback or retry builds the targets its plan found missing, under the same profile.
         planned_targets = {"build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
+                           "build-darwin-fallback-intel": "${{ needs.darwin-fallback-plan-intel.outputs.target_set }}",
                            "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}"}
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
@@ -316,6 +324,10 @@ class BuildProfileSourceTest(unittest.TestCase):
                     if name in planned_targets and key == "target_set":
                         self.assertEqual(value, planned_targets[name])
                         continue
+                    if (name, key) == ("build-intel", "target_set"):
+                        continue  # the RC's Intel half, pinned above
+                    if (name, key) == ("build", "target_set"):
+                        value = value.replace(rc_arm64_half, "")
                     if key == "include_windows" and inputs[key] is False:
                         continue  # no Windows leg: those are build-windows' own call
                     refs = PROFILE_REF.findall(value)
