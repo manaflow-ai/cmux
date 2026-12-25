@@ -3,7 +3,7 @@
 //! once instead of letting automations, wakes, check-ins, subagent reports,
 //! or retry ledgers fire doomed turns into the same limit.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::channel;

@@ -69,59 +69,113 @@ def freeze(data, start, end):
     kept, pending = [], []
     previous = None
     in_window = False
-    counts = Counter()
-
-    def omit_pending():
-        counts["omitted_untimed"] += len(pending)
-        counts["omitted_untimed_compactions"] += sum(b'"compact_boundary"' in x for x in pending)
-        pending.clear()
+    input_records = 0
+    incomplete_records = 0
+    malformed_json = 0
+    non_object_records = 0
+    malformed_timestamps = 0
+    out_of_order_records = 0
+    excluded_future_records = 0
+    omitted_untimed = 0
+    omitted_untimed_compactions = 0
+    loads = json.loads
+    parse_ts = timestamp
 
     for line in data.splitlines(keepends=True):
-        counts["input_records"] += 1
+        input_records += 1
         if not line.endswith(b"\n"):
-            counts["incomplete_records"] += 1
+            incomplete_records += 1
             continue
         try:
-            entry = json.loads(line)
+            entry = loads(line)
         except (ValueError, UnicodeDecodeError):
-            counts["malformed_json"] += 1
+            malformed_json += 1
             continue
         if not isinstance(entry, dict):
-            counts["non_object_records"] += 1
+            non_object_records += 1
             continue
         if "timestamp" not in entry:
             pending.append(line)
             continue
         try:
-            at = timestamp(entry["timestamp"])
+            at = parse_ts(entry["timestamp"])
         except (ValueError, OverflowError):
-            counts["malformed_timestamps"] += 1
+            malformed_timestamps += 1
             continue
         if previous is not None and at < previous:
-            counts["out_of_order_records"] += 1
+            out_of_order_records += 1
         if at <= end:
             if previous is None or previous <= end:
-                kept.extend(pending)
+                if pending:
+                    kept.extend(pending)
+                    pending.clear()
+            elif pending:
+                omitted_untimed += len(pending)
+                omitted_untimed_compactions += sum(b'"compact_boundary"' in x for x in pending)
                 pending.clear()
-            else:
-                omit_pending()
             kept.append(line)
             in_window |= at >= start
         else:
-            omit_pending()
-            counts["excluded_future_records"] += 1
+            if pending:
+                omitted_untimed += len(pending)
+                omitted_untimed_compactions += sum(b'"compact_boundary"' in x for x in pending)
+                pending.clear()
+            excluded_future_records += 1
         previous = at
-    omit_pending()
-    return b"".join(kept), in_window, dict(counts)
+    if pending:
+        omitted_untimed += len(pending)
+        omitted_untimed_compactions += sum(b'"compact_boundary"' in x for x in pending)
+        pending.clear()
+    counts = {
+        "omitted_untimed": omitted_untimed,
+        "omitted_untimed_compactions": omitted_untimed_compactions,
+    }
+    if input_records:
+        counts["input_records"] = input_records
+    if incomplete_records:
+        counts["incomplete_records"] = incomplete_records
+    if malformed_json:
+        counts["malformed_json"] = malformed_json
+    if non_object_records:
+        counts["non_object_records"] = non_object_records
+    if malformed_timestamps:
+        counts["malformed_timestamps"] = malformed_timestamps
+    if out_of_order_records:
+        counts["out_of_order_records"] = out_of_order_records
+    if excluded_future_records:
+        counts["excluded_future_records"] = excluded_future_records
+    return b"".join(kept), in_window, counts
 
 
 def write_json(path, value):
     path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
+def _jsonl_paths(root: Path) -> list[Path]:
+    found: list[Path] = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.endswith(".jsonl"):
+                        found.append(Path(entry.path))
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort()
+    return found
+
+
 def capture(transcripts, output, start, end, valid_file_subset=False):
     manifest, totals = [], Counter()
-    paths = sorted(transcripts.rglob("*.jsonl"))
+    paths = _jsonl_paths(transcripts)
     for path in paths:
         # A stat-bound read ignores concurrent appends; shrink/replacement is an error.
         with path.open("rb") as stream:
