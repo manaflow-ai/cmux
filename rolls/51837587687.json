@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51837587687",
+  "recorded_at": "2026-12-25T19:51:04Z",
+  "reason": "cmux-tui 4c229d6d83bf changes the image's cmux-tui (pinned 41901ec1d799)",
+  "dry_run": false,
+  "cmux_tui": "4c229d6d83bfd7ef483c0d551824f9d6178d1371",
+  "fixes": [
+    {
+      "sha": "49a75287cb454597de13e8940398a4411cb23077",
+      "mergedAt": "2026-12-25T19:17:54Z",
+      "subject": "cmux-tui-core: the phone list's row digests are cut with checked access (#89121)"
+    },
+    {
+      "sha": "998d5755e8726956c2f69b77669e1ea377f7f833",
+      "mergedAt": "2026-12-25T19:14:14Z",
+      "subject": "cloud-api: the body-deadline test runs on a paused clock (#89129)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T19:51:04Z",
+    "snapshot_id": "sh-ff9f50cb90614ebabb4f0adaa5bdbc44",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51837587687): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3d1337952b14bb16c67cb137be9863911bb1611d",
+    "image": "cloud-native-auto-4c229d6d-51837587687-1",
+    "revision": "ci-51837587687-1",
+    "at": "2026-12-25T19:51:04Z"
+  },
+  "rolled_back": false
+}
