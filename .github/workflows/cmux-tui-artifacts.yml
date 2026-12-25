@@ -3604,7 +3604,7 @@ jobs:
               tui_name = f"cmux-tui-{target}"
               artifacts[target] = {
                   "chatmux-relay": record(directory / relay_name, relay_name, "chatmux-relay"),
-                  "cmux-tui": record(dependency_directory / tui_name, tui_name, "chatmux-relay"),
+                  "cmux-tui": record(directory / tui_name, tui_name, "chatmux-relay"),
               }
 
           manifest = {
@@ -3628,7 +3628,9 @@ jobs:
             ${CMUX_TUI_DARWIN_ONLY-aarch64-unknown-linux-musl}
           )
           for target in "${machine_targets[@]}"; do
-            cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"
+            # One already here came from this commit's published chatmux-relay/ (rc_tui_reuse.py): keep that build.
+            [[ -f "assets/chatmux-relay/cmux-tui-${target}" ]] ||
+              cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"
           done
           checksums_suffix="-checksums.txt"
           if [[ "${MANIFEST_FILENAME:-manifest.json}" == manifest-universal.json ]]; then
