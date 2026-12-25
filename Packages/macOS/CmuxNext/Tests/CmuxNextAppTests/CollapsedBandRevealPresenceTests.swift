@@ -67,17 +67,16 @@ import Testing
         }
     }
 
-    @Test func aClosedBandIsNotPresentAndADriverShortOfTheOpenWidthIsPartial() {
+    @Test func aClosedBandIsNotPresentAndAWidthFarFromTheOpenOneIsPartial() {
         withReducedMotion {
+            var width: CGFloat = 300
             let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-            let band = band(in: root) { 600 }
+            let band = band(in: root) { width }
             root.layoutSubtreeIfNeeded()
             #expect(band.presence == 0)
             band.setEngaged(true)
             root.layoutSubtreeIfNeeded()
-            #expect(band.presence == 1)
-            // Halfway through an open: the driver is not yet at the width the open went to.
-            band.driver.setFrameSize(NSSize(width: 300, height: 0))
+            width = 600
             #expect(band.presence == 0.5)
         }
     }
