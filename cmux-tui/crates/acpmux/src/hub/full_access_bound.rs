@@ -826,6 +826,7 @@ impl Hub {
             self.idle_unless_closed(session);
         }
         if let Some(child) = child {
+            self.end_shared_work(session, &child).await;
             // Bounded: a host whose link stopped reading never answers the terminate; it is then
             // ended by its nonce below (review 27 of #23322).
             let grace = super::shutdown::SHUTDOWN_GRACE;
