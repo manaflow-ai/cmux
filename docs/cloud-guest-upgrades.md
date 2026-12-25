@@ -201,9 +201,10 @@ gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux \
 
 - A machine on BAD goes to GOOD at its next check, whatever the shares and
   even when GOOD is older. If it still holds GOOD, it downloads nothing.
-- When that check comes: within about 20 s while a turn runs (it then moves
-  when the turn ends), on resume, and up to 30 minutes later on a machine that
-  is awake and runs no turn. Nothing tells a machine that the channel changed.
+- Allow 30 minutes and more. While a turn runs a machine looks about every
+  20 s and moves when the turn ends. Awake with no turn, it looks every 30
+  minutes. After a resume it takes no update for 30 minutes. Nothing tells a
+  machine that the channel changed.
 - No other machine moves: both shares are 0.
 - The channel is held at that file. A new build or the next share would drop
   the list within minutes, so neither is taken until the hold is lifted.
