@@ -105,16 +105,52 @@ test("an account token the router refuses: the host's word serves the chat", asy
   expect(calls.at(-1)).toBe("vouched");
 });
 
-for (const [name, sub, held] of [
-  ["nobody vouches for", "person-out", false],
-  ["the router refuses, with nobody to vouch,", "person-both", true],
+test("the owner of a machine never pays for another person whose sign-in was refused", async () => {
+  // Two people of one team: Ada's machine, and a chat Ben started on it.
+  const as = async (sub: string) => new CloudClient({ baseUrl: app.url, token: await jwt({ sub, email: `${sub}@example.com`, email_verified: true, team: "team-two" }) });
+  const [ada, ben] = [await as("ada"), await as("ben")];
+  const vouchedFor: string[] = [];
+  setIncludedVouch(async (machineId) => (vouchedFor.push(machineId), "vouched"));
+  const machine = await ada.createMachine("sm");
+  const chat = (c: CloudClient) => c.createThread({ agent: "claude", machineId: machine.id } as never);
+  const turnOf = async (c: CloudClient, id: string) => {
+    calls.length = 0;
+    const r = (await new Ops(c).chatSend({ thread: id, text: "model", wait: true, timeout_s: 15 })) as { state?: string; reply?: string };
+    return { state: r.state, reply: r.reply, calls: [...calls] };
+  };
+  refused = await jwt({ sub: "ben", old: true });
+  await ben.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: refused });
+  const his = await chat(ben);
+  // Twice: the refused token is still his answer on the next call, so nobody's word takes its place then either.
+  for (let i = 0; i < 2; i++) {
+    const t = await turnOf(ben, his.id);
+    expect(t.state).toBe("failed");
+    expect(t.calls).not.toContain("vouched");
+  }
+  expect(vouchedFor).toEqual([]);
+  const said = events(his.id).find((e) => e.t === "error") as { code?: string; details?: unknown } | undefined;
+  expect([said?.code, said?.details]).toEqual(["auth.required", { reason: "token_refused" }]);
+  // What Ben reads of the plan and the credits is not Ada's either.
+  await ben.call("GET", "/v1/model-route/included").catch(() => {});
+  expect(vouchedFor).toEqual([]);
+  // Ada's own chat on the same machine, her token refused too: her plan serves her.
+  refused = await jwt({ sub: "ada", old: true });
+  await ada.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: refused });
+  const hers = await turnOf(ada, (await chat(ada)).id);
+  expect(hers).toMatchObject({ state: "ended", reply: "ok" });
+  expect(hers.calls.at(-1)).toBe("vouched");
+});
+
+for (const [name, sub, held, reason] of [
+  ["nobody vouches for", "person-out", false, "no_vouch"],
+  ["the router refuses, with nobody to vouch,", "person-both", true, "token_refused"],
 ] as const)
   test(`a chat ${name} says to sign in, with the sign-in card's code`, async () => {
     setIncludedVouch(async () => undefined);
     refused = await jwt({ sub, old: true });
     const t = await movedTurn(sub, held ? refused : undefined);
     expect(t.state).toBe("failed");
-    const first = events(t.id).find((e) => e.t === "error") as { code?: string; message?: string } | undefined;
+    const first = events(t.id).find((e) => e.t === "error") as { code?: string; message?: string; details?: unknown } | undefined;
     expect(first?.message).toContain("sign in to continue");
-    expect(first?.code).toBe("auth.required");
+    expect([first?.code, first?.details]).toEqual(["auth.required", { reason }]);
   });

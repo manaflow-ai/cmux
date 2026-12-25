@@ -181,6 +181,8 @@ const REFUSED: Record<ModelFamily, string> = {
 /** A chat on the plan's included models whose person the router does not know (the bridge shows this code as Sign in). */
 const SIGNED_OUT = "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue.";
 const SIGNED_OUT_CODE = "auth.required";
+/** The router refused the account token held for the person, or none was held and no host vouched (or its word was refused). */
+type SignedOutReason = "token_refused" | "no_vouch" | "vouch_refused";
 const familyOf = (agent: AgentKind): ModelFamily | null => (agent === "claude" ? "anthropic" : agent === "codex" ? "openai" : null);
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -254,7 +256,19 @@ export function modelRoute(): ModelRouteFeature {
     const machineId = machineOf.get(personOf(userId));
     return machineId ? includedVouch(machineId) : undefined;
   };
-  /** The router refused this account token (signed out, revoked): it is not kept, so the host's word serves next. */
+  /**
+   * The host's word after the router refused `userId`'s own account token, only where the machine is that person's.
+   * The word names the machine's owner, whose plan pays: in a chat someone else started on that machine the owner
+   * would pay for a person whose sign-in was just refused. An owner that is not known is nobody's.
+   */
+  const ownVouch = async (userId: string | null | undefined, machineId: string | undefined): Promise<string | undefined> => {
+    const owner = machineId ? ctx.control.machineOwner(machineId)?.ownerId : undefined;
+    return machineId && owner && owner === userId ? includedVouch(machineId) : undefined;
+  };
+  /**
+   * The router refused this account token (signed out, revoked) and the host's word serves its person: it is not kept.
+   * Only then: with it gone, a later call would be sent on the word for whoever owns the machine.
+   */
   const dropAccountToken = (userId: string | null | undefined, token: string) => {
     if (accounts.get(personOf(userId))?.token === token) accounts.delete(personOf(userId));
   };
@@ -553,9 +567,11 @@ export function modelRoute(): ModelRouteFeature {
     try {
       let res = await send(token);
       if (res.status === 401) {
-        dropAccountToken(userId, token);
-        const other = await includedCredential(userId);
-        if (other && other !== token) res = await send(other);
+        const other = accountToken(userId) === token ? await ownVouch(userId, machineOf.get(personOf(userId))) : undefined;
+        if (other) {
+          dropAccountToken(userId, token);
+          res = await send(other);
+        }
       }
       const body = (await res.json().catch(() => null)) as unknown;
       if (res.status >= 500 || body === null) return { reason: "upstream" };
@@ -630,14 +646,16 @@ export function modelRoute(): ModelRouteFeature {
   /**
    * The router takes nobody's word for this chat's person (no account token or a refused one, and no vouch): said on
    * the thread in the sign-in card's code, at most once a minute, and the turn is ended. Without it the chat showed
-   * the agent's own "Authentication required", which names no way on.
+   * the agent's own "Authentication required", which names no way on. `reason` is one fixed word, for the log and the
+   * event's details: which of the two it was.
    */
-  const failSignedOut = (thread: ThreadInfo) => {
+  const failSignedOut = (thread: ThreadInfo, reason: SignedOutReason) => {
     const now = Date.now();
     const said = `${thread.id} ${SIGNED_OUT_CODE}`;
     if (now - (refusedAt.get(said) ?? 0) < 60_000) return;
     refusedAt.set(said, now);
-    ctx.control.append(thread.id, { t: "error", message: SIGNED_OUT, code: SIGNED_OUT_CODE });
+    console.error(`model route: included call refused: ${reason}`);
+    ctx.control.append(thread.id, { t: "error", message: SIGNED_OUT, code: SIGNED_OUT_CODE, details: { reason } });
     ctx.control.cancel(thread.id);
   };
 
@@ -747,7 +765,7 @@ export function modelRoute(): ModelRouteFeature {
         }
       }
       if ("error" in r) {
-        if (r.error === SIGNED_OUT && api.metered && thread) failSignedOut(thread);
+        if (r.error === SIGNED_OUT && api.metered && thread) failSignedOut(thread, "no_vouch");
         return routeError(family, 401, "authentication_error", r.error);
       }
       let { cred } = r;
@@ -757,7 +775,7 @@ export function modelRoute(): ModelRouteFeature {
         if (!cred.secret) {
           const vouched = await includedVouch(machine.id);
           if (!vouched) {
-            if (api.metered && thread) failSignedOut(thread);
+            if (api.metered && thread) failSignedOut(thread, "no_vouch");
             return routeError(family, 401, "authentication_error", SIGNED_OUT);
           }
           cred = { ...cred, secret: vouched };
@@ -792,12 +810,12 @@ export function modelRoute(): ModelRouteFeature {
       let up: Response;
       try {
         up = await send();
-        // The router refused the account token held for the person: the host's word for the machine's owner serves
-        // the call, as it does where no token is held. No model ran on the refused call, so it is sent again whole.
+        // The router refused the account token held for the person: on their own machine the host's word serves the
+        // call (ownVouch). No model ran on the refused call, so it is sent again whole.
         if (up.status === 401 && source === "included" && r.cred.secret) {
-          dropAccountToken(thread?.createdBy, r.cred.secret);
-          const vouched = await includedVouch(machine.id);
+          const vouched = await ownVouch(thread?.createdBy, machine.id);
           if (vouched) {
+            dropAccountToken(thread?.createdBy, r.cred.secret);
             void up.body?.cancel().catch(() => {});
             cred = { ...cred, secret: vouched };
             up = await send();
@@ -818,7 +836,7 @@ export function modelRoute(): ModelRouteFeature {
         // with the code a client shows its sign-in for, in place of the agent's own "authentication required".
         if (api.metered) failLogin(thread, family, "rejected", REFUSED[family]);
       }
-      if (up.status === 401 && source === "included" && api.metered && thread) failSignedOut(thread);
+      if (up.status === 401 && source === "included" && api.metered && thread) failSignedOut(thread, r.cred.secret ? "token_refused" : "vouch_refused");
       // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed, or no provider
       // able to take it now) is small JSON: read whole, said on the thread, and handed to the harness as it came.
       if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429 || up.status === 503)) {
