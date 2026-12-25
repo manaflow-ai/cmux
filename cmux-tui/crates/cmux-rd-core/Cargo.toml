@@ -29,3 +29,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+[[bench]]
+name = "dataplane"
+harness = false
