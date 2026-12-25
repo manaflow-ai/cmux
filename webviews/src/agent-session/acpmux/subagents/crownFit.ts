@@ -44,11 +44,9 @@ function holds(element: Element | null, slack: number): boolean {
   return element.scrollWidth <= element.clientWidth + 0.5 - slack;
 }
 
-/** Whether the bar at its current step draws everything it shows in its own room. */
-export function crownFits(bar: HTMLElement, slack = 0): boolean {
+function crownFitsWithHead(bar: HTMLElement, head: Element | null, slack: number): boolean {
   // The head button shrinks (its title gives way) but its badges and clock never do: they would spill out of it
   // over the spinner and the buttons. The bar's own items (the state slot, the tools, the chevron) never shrink.
-  const head = bar.querySelector(".acpmux-crown__head-btn");
   if (!holds(head, slack) || !holds(bar, slack)) return false;
   if (bar.dataset.fit) return true;
   const name = bar.querySelector<HTMLElement>(".acpmux-crown__name");
@@ -57,15 +55,48 @@ export function crownFits(bar: HTMLElement, slack = 0): boolean {
   return name.clientWidth >= NAME_MIN_EM * em + slack;
 }
 
+/** Whether the bar at its current step draws everything it shows in its own room. */
+export function crownFits(bar: HTMLElement, slack = 0): boolean {
+  return crownFitsWithHead(bar, bar.querySelector(".acpmux-crown__head-btn"), slack);
+}
+
 /** Puts the bar at the fewest steps whose controls fit; returns that step. */
 export function fitCrown(bar: HTMLElement): number {
-  const now = levelOf(bar);
-  for (let level = 0; level < CROWN_FIT_STEPS.length; level++) {
-    setLevel(bar, level);
-    if (crownFits(bar, level < now ? LABELS_BACK : 0)) return level;
+  const now = Math.min(levelOf(bar), CROWN_FIT_STEPS.length);
+  const head = bar.querySelector(".acpmux-crown__head-btn");
+  // Fast path: inspect the current level before mutating `data-fit`. Because each step only hides
+  // content (monotonically reducing required width), failing to fit at `now` rules out `0..now`,
+  // and fitting without `LABELS_BACK` slack rules out stepping back to any `level < now`.
+  if (now === 0) {
+    if (crownFitsWithHead(bar, head, 0)) {
+      setLevel(bar, 0);
+      return 0;
+    }
+    for (let level = 1; level < CROWN_FIT_STEPS.length; level += 1) {
+      setLevel(bar, level);
+      if (crownFitsWithHead(bar, head, 0)) return level;
+    }
+    setLevel(bar, CROWN_FIT_STEPS.length);
+    return CROWN_FIT_STEPS.length;
   }
-  setLevel(bar, CROWN_FIT_STEPS.length);
-  return CROWN_FIT_STEPS.length;
+  if (!crownFitsWithHead(bar, head, 0)) {
+    for (let level = now + 1; level < CROWN_FIT_STEPS.length; level += 1) {
+      setLevel(bar, level);
+      if (crownFitsWithHead(bar, head, 0)) return level;
+    }
+    setLevel(bar, CROWN_FIT_STEPS.length);
+    return CROWN_FIT_STEPS.length;
+  }
+  if (!crownFitsWithHead(bar, head, LABELS_BACK)) {
+    setLevel(bar, now);
+    return now;
+  }
+  for (let level = 0; level < now; level += 1) {
+    setLevel(bar, level);
+    if (crownFitsWithHead(bar, head, LABELS_BACK)) return level;
+  }
+  setLevel(bar, now);
+  return now;
 }
 
 /** What the fit watches: the bar (the pane's width) and the parts whose own width changes with their words (a new

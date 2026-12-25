@@ -1648,9 +1648,10 @@ def machine_event(j):
 # move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
 # and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
 CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
-                        "cv2.idle.error", "cv2.before_session"})
-CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s")
-CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature")
+                        "cv2.idle.error", "cv2.before_session", "cv2.wake.left"})
+# cv2.wake.left (wakeLeft.ts): a wake or a pause that a restart of the chat's controller cut off, its state and age.
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s", "age_s")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature", "state")
 CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
 CV2_WHY_MAX = 8
 
@@ -2030,6 +2031,50 @@ def included_paid(e):
     return None
 
 
+# cmux-platform workers/cmux-cloud-v2 platform.ts bind: putting the agent on a chat machine answered a non-zero exit and
+# is tried once more. A text line whose end is the machine's own stderr, so only fixed words leave: the exit code, the
+# line of our install script its ERR trap names, that line's command word and our own file it touches, and one class of
+# the system's error. Everything else of the text is dropped.
+BIND_EXIT = "cloud v2 bind: install exec exit"
+BIND_EXIT_LINE = re.compile(re.escape(BIND_EXIT) + r" (\d{1,3}), trying again: (.*)", re.S)
+BIND_EXIT_AT = re.compile(r"cv2-install failed \(exit \d{1,3}\) at line (\d{1,4}): (.*)", re.S)
+BIND_EXIT_COMMANDS = frozenset({"mkdir", "chmod", "mv", "rm", "sed", "tr", "printf", "curl", "sha256sum", "cut", "cmp",
+                                "cat", "sudo", "systemctl", "date", "bash", "umask", "hostname", "id"})
+BIND_EXIT_FILES = ("boot.json", "agent.js", "adapters.sh", "claude-acp", "codex-acp", "launch.sh", ".installed", "warm",
+                   "/etc/systemd/system")
+BIND_EXIT_WHY = (("No space left on device", "disk_full"), ("Read-only file system", "read_only"),
+                 ("Permission denied", "permission"), ("Operation not permitted", "permission"),
+                 ("a password is required", "sudo_password"), ("No such file or directory", "no_file"),
+                 ("command not found", "no_command"), ("Transport endpoint", "mount_gone"),
+                 ("Input/output error", "io_error"), ("Cannot allocate memory", "no_memory"),
+                 ("Could not resolve host", "dns"), ("Failed to connect", "connect"), ("timed out", "timeout"),
+                 ("requested URL returned error", "http_error"), ("Failed to connect to bus", "systemd_bus"))
+
+
+def bind_exit(e):
+    """The failed agent install's fields, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = BIND_EXIT_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if not m:
+            continue
+        out, words = {"msg": BIND_EXIT, "exit": int(m.group(1))}, m.group(2)
+        at = BIND_EXIT_AT.search(words)
+        if at:
+            command = at.group(2)
+            out["at_line"] = int(at.group(1))
+            first = re.match(r"[a-z0-9]+", command)
+            out["step"] = first.group(0) if first and first.group(0) in BIND_EXIT_COMMANDS else "other"
+            touched = next((name for name in BIND_EXIT_FILES if name in command), None)
+            if touched:
+                out["file"] = touched
+        # The last class that fits: "Failed to connect to bus" is systemd's, not the network's.
+        why = [word for text, word in BIND_EXIT_WHY if text in words]
+        out["why"] = why[-1] if why else "no_output" if words.strip() == "no output" else "other"
+        return out
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -2074,7 +2119,7 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = included_paid(e) if j is None else None
+    paid = (included_paid(e) or bind_exit(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2263,7 +2308,7 @@ def window_needle(needles):
         return None
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS):
+            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS or needle == BIND_EXIT):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2302,7 +2347,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle == INCLUDED_PAID)
+            or needle in (INCLUDED_PAID, BIND_EXIT))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
