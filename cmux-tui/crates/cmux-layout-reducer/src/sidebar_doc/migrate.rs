@@ -27,7 +27,7 @@
 //!   store: it is placed by its placement reference (`workspace_ref`,
 //!   `unresolved`) and resolved by the first `adopt` that names it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -153,19 +153,28 @@ pub fn layout_ref_of_body(body: &Body) -> Option<sidebar_layout::ItemRef> {
 
 struct Builder {
     sections: Vec<Section>,
+    section_ids: HashSet<SectionId>,
     items: Vec<Item>,
     ids: HashSet<String>,
-    placed: HashSet<(String, String)>,
+    placed: HashMap<String, HashSet<String>>,
     machines: Vec<String>,
 }
 
 impl Builder {
     fn is_placed(&self, reference: &WorkspaceRef) -> bool {
-        self.placed.contains(&(reference.session_id.clone(), reference.workspace_id.clone()))
+        self.placed
+            .get(&reference.session_id)
+            .is_some_and(|workspaces| workspaces.contains(&reference.workspace_id))
     }
 
     fn mark(&mut self, reference: &WorkspaceRef) {
-        self.placed.insert((reference.session_id.clone(), reference.workspace_id.clone()));
+        if let Some(workspaces) = self.placed.get_mut(&reference.session_id) {
+            workspaces.insert(reference.workspace_id.clone());
+        } else {
+            let mut set = HashSet::new();
+            set.insert(reference.workspace_id.clone());
+            self.placed.insert(reference.session_id.clone(), set);
+        }
     }
 
     /// Append `item` to its sibling list (keys are given at the end).
@@ -181,7 +190,7 @@ impl Builder {
 
     fn machine_section(&mut self, session: &str) -> SectionId {
         let id = machine_section_id(session);
-        if !self.sections.iter().any(|section| section.id == id) {
+        if self.section_ids.insert(id.clone()) {
             // A machine seen only in the personal rows: after the last
             // machine section (or in the middle region at its end).
             let mut section = Section::machine(session);
@@ -189,9 +198,9 @@ impl Builder {
                 .sections
                 .iter()
                 .filter(|s| s.region == Region::Middle)
-                .map(|s| s.order.clone())
+                .map(|s| s.order.as_str())
                 .max();
-            section.order = order_key::between(last.as_deref(), None);
+            section.order = order_key::between(last, None);
             self.sections.push(section);
             self.machines.push(session.into());
         }
@@ -203,7 +212,7 @@ impl Builder {
         workspace: &WorkspaceRef,
         section: &str,
         parent: Option<&str>,
-        label: Option<&String>,
+        label: Option<&str>,
     ) {
         if self.is_placed(workspace) {
             return;
@@ -212,7 +221,7 @@ impl Builder {
         let mut item = Item::workspace(workspace.clone(), section);
         item.parent = parent.map(str::to_string);
         if let Some(label) = label {
-            item.extra.insert("label".into(), label.clone().into());
+            item.extra.insert("label".into(), label.into());
         }
         self.push(item);
     }
@@ -224,7 +233,7 @@ impl Builder {
         group: &LegacyGroup,
         members: &[LegacyWorkspace],
         section: Option<&str>,
-        labels: &[(WorkspaceRef, String)],
+        labels: &HashMap<(&str, &str), &str>,
     ) {
         let refs: Vec<WorkspaceRef> = members
             .iter()
@@ -254,16 +263,15 @@ impl Builder {
                 profile: group.profile.clone(),
             },
         ));
-        let label = |reference: &WorkspaceRef| {
-            labels.iter().find(|(r, _)| r.same(reference)).map(|(_, label)| label)
-        };
         for reference in refs {
-            let label = label(&reference).cloned();
+            let label = labels
+                .get(&(reference.session_id.as_str(), reference.workspace_id.as_str()))
+                .copied();
             if reference.session_id == machine {
-                self.place_workspace(&reference, &section, Some(&id), label.as_ref());
+                self.place_workspace(&reference, &section, Some(&id), label);
             } else {
                 let own = self.machine_section(&reference.session_id);
-                self.place_workspace(&reference, &own, None, label.as_ref());
+                self.place_workspace(&reference, &own, None, label);
             }
         }
     }
@@ -307,9 +315,10 @@ pub fn kind_of_layout_items_section(section: &sidebar_layout::Section) -> Sectio
 pub fn migrate(input: &LegacyInput) -> Doc {
     let mut builder = Builder {
         sections: Vec::new(),
+        section_ids: HashSet::new(),
         items: Vec::new(),
         ids: HashSet::new(),
-        placed: HashSet::new(),
+        placed: HashMap::new(),
         machines: Vec::new(),
     };
     let mut machine_ids: Vec<String> = Vec::new();
@@ -377,6 +386,7 @@ pub fn migrate(input: &LegacyInput) -> Doc {
         section.order = key;
     }
     builder.machines = machine_ids.clone();
+    builder.section_ids = sections.iter().map(|s| s.id.clone()).collect();
     builder.sections = sections;
     // 1. Layout items (tiles and top rows), in section order.
     for (section, item) in layout_items {
@@ -399,19 +409,23 @@ pub fn migrate(input: &LegacyInput) -> Doc {
         }
         builder.push(new);
     }
-    let label = |reference: &WorkspaceRef| {
-        input.labels.iter().find(|(r, _)| r.same(reference)).map(|(_, label)| label.clone())
-    };
+    let mut label_map: HashMap<(&str, &str), &str> = HashMap::with_capacity(input.labels.len());
+    for (r, label) in &input.labels {
+        label_map.entry((r.session_id.as_str(), r.workspace_id.as_str())).or_insert(label.as_str());
+    }
     // 2. Pin flags.
     for reference in &input.pinned_flags {
-        builder.place_workspace(reference, PINNED_SECTION_ID, None, label(reference).as_ref());
+        let label = label_map
+            .get(&(reference.session_id.as_str(), reference.workspace_id.as_str()))
+            .copied();
+        builder.place_workspace(reference, PINNED_SECTION_ID, None, label);
     }
     // 3. Pinned groups.
     for entry in &input.entries {
         if let LegacyEntry::Group { group, members } = entry
             && group.pinned
         {
-            builder.place_group(group, members, Some(PINNED_SECTION_ID), &input.labels);
+            builder.place_group(group, members, Some(PINNED_SECTION_ID), &label_map);
         }
     }
     // 4. The personal order.
@@ -423,21 +437,35 @@ pub fn migrate(input: &LegacyInput) -> Doc {
                 builder.place_workspace(&reference, &section, None, None);
             }
             LegacyEntry::Group { group, members } if !group.pinned => {
-                builder.place_group(group, members, None, &input.labels);
+                builder.place_group(group, members, None, &label_map);
             }
             LegacyEntry::Group { .. } => {}
         }
     }
     let Builder { sections, mut items, .. } = builder;
     // Insertion order is the order: one spread of keys per sibling list.
-    let mut lists: std::collections::HashMap<(String, Option<String>), Vec<usize>> =
-        std::collections::HashMap::new();
-    for (index, item) in items.iter().enumerate() {
-        lists.entry((item.section.clone(), item.parent.clone())).or_default().push(index);
+    let mut lists: Vec<Vec<usize>> = Vec::new();
+    {
+        let mut bucket_of: HashMap<(&str, Option<&str>), usize> = HashMap::new();
+        for (index, item) in items.iter().enumerate() {
+            let key = (item.section.as_str(), item.parent.as_deref());
+            if let Some(&bucket) = bucket_of.get(&key) {
+                if let Some(list) = lists.get_mut(bucket) {
+                    list.push(index);
+                }
+            } else {
+                let bucket = lists.len();
+                bucket_of.insert(key, bucket);
+                lists.push(vec![index]);
+            }
+        }
     }
-    for indexes in lists.values() {
-        for (&index, key) in indexes.iter().zip(order_key::spread(indexes.len())) {
-            items[index].order = key;
+    for indexes in lists {
+        let keys = order_key::spread(indexes.len());
+        for (index, key) in indexes.into_iter().zip(keys) {
+            if let Some(item) = items.get_mut(index) {
+                item.order = key;
+            }
         }
     }
     let mut doc = Doc::from_parts(0, sections, items);

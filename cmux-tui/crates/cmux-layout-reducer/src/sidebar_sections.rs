@@ -9,7 +9,7 @@
 //! skeleton the rules answer.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A workspace, group or section id.
 pub type Id = String;
@@ -131,12 +131,12 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// The groups for which `holds` is true, with every group above one.
-fn holding<'a>(groups: &[&'a Group], holds: impl Fn(&Group) -> bool) -> BTreeSet<&'a str> {
-    let mut parents: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-    for group in groups {
-        parents.entry(group.id.as_str()).or_insert(group.parent.as_deref());
-    }
-    let mut result = BTreeSet::new();
+fn holding<'a>(
+    groups: &[&'a Group],
+    parents: &HashMap<&'a str, Option<&'a str>>,
+    holds: impl Fn(&Group) -> bool,
+) -> HashSet<&'a str> {
+    let mut result = HashSet::new();
     for group in groups.iter().filter(|group| holds(group)) {
         let mut id = Some(group.id.as_str());
         while let Some(current) = id {
@@ -161,21 +161,25 @@ pub fn filter(sections: Vec<Section>, members: &BTreeSet<Id>) -> Vec<Section> {
             _ => None,
         })
         .collect();
-    let anywhere: BTreeSet<Id> = holding(&groups, |group| !group.workspaces.is_empty())
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    let here: BTreeSet<Id> =
-        holding(&groups, |group| group.workspaces.iter().any(|ws| members.contains(&ws.id)))
-            .into_iter()
-            .map(Into::into)
-            .collect();
+    let drop_groups: HashSet<Id> = if groups.is_empty() {
+        HashSet::new()
+    } else {
+        let mut parents: HashMap<&str, Option<&str>> = HashMap::with_capacity(groups.len());
+        for group in &groups {
+            parents.entry(group.id.as_str()).or_insert(group.parent.as_deref());
+        }
+        let anywhere = holding(&groups, &parents, |group| !group.workspaces.is_empty());
+        let here = holding(&groups, &parents, |group| {
+            group.workspaces.iter().any(|ws| members.contains(&ws.id))
+        });
+        anywhere.into_iter().filter(|id| !here.contains(id)).map(str::to_owned).collect()
+    };
     sections
         .into_iter()
         .map(|mut section| {
             section.nodes.retain(|node| match node {
                 Node::Workspace(workspace) => members.contains(&workspace.id),
-                Node::Group(group) => here.contains(&group.id) || !anywhere.contains(&group.id),
+                Node::Group(group) => !drop_groups.contains(&group.id),
                 Node::Item { .. } => true,
             });
             section.keeping(|workspace| members.contains(&workspace.id))
@@ -224,7 +228,7 @@ pub fn without_placeholders(sections: Vec<Section>) -> Vec<Section> {
 
 /// The listed workspaces, top to bottom; a workspace listed twice counts once, at its first place.
 pub fn workspace_order(sections: &[Section]) -> Vec<Id> {
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     sections
         .iter()
         .flat_map(Section::workspaces)
@@ -236,7 +240,7 @@ pub fn workspace_order(sections: &[Section]) -> Vec<Id> {
 /// `members` with the ones `order` lists put in its order, each in a slot a listed member held; a
 /// member it does not list keeps its slot.
 pub fn ordering(order: &[Id], members: &[Id]) -> Vec<Id> {
-    let mut positions: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut positions: HashMap<&str, usize> = HashMap::with_capacity(order.len());
     for (at, id) in order.iter().enumerate() {
         positions.entry(id.as_str()).or_insert(at);
     }
