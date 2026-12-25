@@ -10,6 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Dialog } from "../../../ui/Dialog";
+import { Tooltip } from "../../../ui/Tooltip";
 import { watchPress } from "../../../ui/pressRelease";
 
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
@@ -255,33 +256,35 @@ export function ImageViewer({
           {count > 1 && (
             <span className="acpmux-image-viewer-count">{t("image.position", { index: clampedIndex + 1, count })}</span>
           )}
-          <button
-            type="button"
-            className="acpmux-image-viewer-action"
-            aria-label={copyLabel}
-            onClick={() => {
-              // The result belongs to the image copied; the viewer may have moved on by then.
-              const copiedSrc = image.src;
-              const show = (result: "copied" | "failed") => {
-                if (shownSrc.current !== copiedSrc) return;
-                clearTimeout(copyTimer.current);
-                copyTimer.current = undefined;
-                setCopied(result);
-                if (result === "copied") {
-                  copyTimer.current = setTimeout(() => {
-                    copyTimer.current = undefined;
-                    if (shownSrc.current === copiedSrc) setCopied(undefined);
-                  }, COPIED_MS);
-                }
-              };
-              void copyImage(copiedSrc).then(
-                () => show("copied"),
-                () => show("failed"),
-              );
-            }}
-          >
-            {copied === "copied" ? <Check /> : <Copy />}
-          </button>
+          <Tooltip label={copyLabel}>
+            <button
+              type="button"
+              className="acpmux-image-viewer-action"
+              aria-label={copyLabel}
+              onClick={() => {
+                // The result belongs to the image copied; the viewer may have moved on by then.
+                const copiedSrc = image.src;
+                const show = (result: "copied" | "failed") => {
+                  if (shownSrc.current !== copiedSrc) return;
+                  clearTimeout(copyTimer.current);
+                  copyTimer.current = undefined;
+                  setCopied(result);
+                  if (result === "copied") {
+                    copyTimer.current = setTimeout(() => {
+                      copyTimer.current = undefined;
+                      if (shownSrc.current === copiedSrc) setCopied(undefined);
+                    }, COPIED_MS);
+                  }
+                };
+                void copyImage(copiedSrc).then(
+                  () => show("copied"),
+                  () => show("failed"),
+                );
+              }}
+            >
+              {copied === "copied" ? <Check /> : <Copy />}
+            </button>
+          </Tooltip>
           <button
             type="button"
             className="acpmux-image-viewer-action"
