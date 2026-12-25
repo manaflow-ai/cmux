@@ -128,7 +128,7 @@ class Fetch(unittest.TestCase):
     def test_sha_mismatch_is_a_loud_failure(self):
         srv, url = serve({"ci-client.py": b"a"}, {"files": {"ci-client.py": "0" * 64}})
         try:
-            r = run("fetch", str(self.tmp / "c"), url)
+            r = run("fetch", str(self.tmp / "c"), url, "--sleep", "0")
         finally:
             srv.shutdown()
         self.assertEqual(r.returncode, 1)
@@ -201,6 +201,40 @@ class Fetch(unittest.TestCase):
                 mock.patch.object(f, "runner_on_tailnet", lambda _c: False):
             self.assertEqual(f.main(["fetch", str(self.tmp / "e"), "http://controller", "--quiet"]), f.NO_ROUTE)
         self.assertEqual(waits, [], "a runner with no route waits for nothing")
+
+    def test_a_deploy_between_the_manifest_and_a_file_is_asked_again(self):
+        sys.path.insert(0, str(HELPER.parent))
+        try:
+            import fleet_client_fetch as f
+        finally:
+            sys.path.pop(0)
+        old = {"ci-client.py": b"old", "fleet_client.py": b"old lib"}
+        new = {"ci-client.py": b"new", "fleet_client.py": b"new lib"}
+        served = {"now": old}
+        waits: list[float] = []
+
+        def manifest(files):
+            return json.dumps({"files": {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}).encode()
+
+        def get(url, _timeout):
+            name = url.rsplit("/", 1)[1]
+            if name == "manifest":
+                return manifest(served["now"])
+            if name == "fleet_client.py":
+                served["now"] = new  # the deploy lands after ci-client.py was read
+            return served["now"][name]
+
+        def wrong(url, _timeout):
+            return manifest(old) if url.endswith("/manifest") else b"never right"
+        clock = types.SimpleNamespace(sleep=waits.append)
+        with mock.patch.object(f, "_get", get), mock.patch.object(f, "time", clock):
+            self.assertEqual(f.main(["fetch", str(self.tmp / "c"), "http://controller"]), 0)
+        self.assertEqual({n: (self.tmp / "c" / n).read_bytes() for n in new}, new, "one release, not a mix of two")
+        self.assertEqual(waits, [5])
+        waits.clear()
+        with mock.patch.object(f, "_get", wrong), mock.patch.object(f, "time", clock):
+            self.assertEqual(f.main(["fetch", str(self.tmp / "d"), "http://controller", "--quiet"]), 1)
+        self.assertEqual(len(waits), f.MISMATCH_TRIES - 1, "a file that stays wrong still fails")
 
     def test_probe(self):
         srv, url = serve({"ci-client.py": b"a"})

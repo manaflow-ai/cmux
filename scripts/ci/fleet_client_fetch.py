@@ -48,10 +48,17 @@ CONTROLLER_DOWN = 8
 # typecheck submits asked once, waited 30 s for one file and went red (cmux#88767, #88769), and the next one passed. Nothing
 # is submitted by then, so asking again can start no second job. A runner with no route still stops at its first try.
 PATIENT_TRIES = 6
+# Tries of such a caller when a file is not the one the manifest names: a controller deploy between the two reads answers
+# the old manifest and the new file. Each try reads the manifest again; a file that stays wrong fails after 15 s of waits.
+MISMATCH_TRIES = 3
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 # The run's OIDC token for the public route (controller github_ci_public.go githubCIAudience).
 PUBLIC_AUDIENCE = "cmux-fleet-client"
 PUBLIC_MARK = "public-route"
+
+
+class Mismatch(ValueError):
+    """A client file whose sha256 is not the manifest's."""
 
 
 def _error(msg: str, quiet: bool = False) -> None:
@@ -102,7 +109,7 @@ def fetch_once(root: Path, controller: str, timeout: float, get=None) -> None:
             continue  # an earlier try's: on a slow link each try gets further
         data = get(f"/v1/client/files/{name}")
         if hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError(f"{name}: sha256 mismatch")
+            raise Mismatch(f"{name}: sha256 mismatch")
         (root / name).write_bytes(data)
     if "ci-client.py" not in files:
         raise ValueError("the manifest lists no ci-client.py")
@@ -132,7 +139,9 @@ def public_get(public: str, token: str, timeout: float):
     return get
 
 
-def _worth_asking_again(exc: BaseException, controller: str) -> bool:
+def _worth_asking_again(exc: BaseException, controller: str, mismatches: int = 0) -> bool:
+    if isinstance(exc, Mismatch):
+        return mismatches < MISMATCH_TRIES
     if isinstance(exc, urllib.error.HTTPError):
         return exc.code >= 500
     return _no_route(exc) and runner_on_tailnet(controller)
@@ -142,7 +151,7 @@ def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5, controlle
     """TRIES 0: PATIENT_TRIES, but only while asking again can help (_worth_asking_again)."""
     patient = tries == 0
     tries = tries or PATIENT_TRIES
-    no_route = 0
+    no_route = mismatches = 0
     last: BaseException | None = None
     for i in range(1, tries + 1):
         try:
@@ -151,7 +160,8 @@ def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5, controlle
         except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
             last = exc
             no_route += _no_route(exc)
-            if patient and not _worth_asking_again(exc, controller):
+            mismatches += isinstance(exc, Mismatch)
+            if patient and not _worth_asking_again(exc, controller, mismatches):
                 tries = i
                 break
             if i < tries:
