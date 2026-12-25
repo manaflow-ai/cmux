@@ -24,24 +24,23 @@ a CPU budget of 8 or more (CMUX_CI_CPU_BUDGET, else hw.ncpu), else one after ano
 directory, where the heavy builds share what they build alike.
 
 When running concurrently via scripts/ci/cargo-groups.sh (both scripts/ci/cmux-tui-mac-cargo-builds.sh
-and scripts/ci/macos-cross.sh cmd_all), acpmux-standalone is folded into group 1 alongside cmux-tui
-(mirroring the Linux musl legs, #67153) so the acpmux crate and its ~600 shared deps compile once
-instead of twice. The two giant LTO bin links (cmux_tui, acpmux_standalone) take cargo-groups.sh's
-giant lock below 64 GiB, and per-binary CAS hits omit acpmux-standalone from group 1 and restore it
-afterwards via scripts/cmux-next/tui_binary_cas.py.
+and scripts/ci/macos-cross.sh cmd_all), acpmux-standalone is a cargo call of its own. One cargo unifies
+features, and on macOS acpmux takes `tailnet`: built beside cmux-tui it put the embedded Tailscale (its Go
+runtime) into cmux-tui too, 24.8 MB on arm64 (measured 2026-12-25, same Rust sources). Per-binary CAS hits
+drop that group and restore the binary afterwards via scripts/cmux-next/tui_binary_cas.py.
 
 This runs each Mac build step's own script (and scripts/ci/macos-cross.sh all) with a fake cargo
 that takes SLEEP seconds per call and a fake sysctl that reports FAKE_MEMSIZE and FAKE_NCPU, and
 checks that:
-- with 48 GiB and 8 or more cores the step folds acpmux-standalone into group 1 (5 cargo groups)
-  and takes about one call's time, not the sum of five (the groups run at once);
+- with 48 GiB and 8 or more cores the step runs 6 cargo groups and takes about one call's time, not
+  the sum of six (the groups run at once);
+- no cargo call that builds cmux-tui builds acpmux-standalone or names its features;
 - with 16 GiB, under 8 cores (CMUX_CI_CPU_BUDGET first, else hw.ncpu), or when sysctl cannot
   say, no two cargo calls overlap (one after another, 6 calls) and all build in one target directory;
 - every binary and its .dSYM (CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed) ends in
   target/<triple>/release, where "Stage binary" and the dSYM upload read them;
 - acpmux is staged from acpmux-standalone, with the package-qualified shipping features for the target;
-- CAS hits omit acpmux-standalone from group 1 and restore the binary, acpmux alias, and .dSYM;
-- CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone" engages cargo-giant-lock.sh below 64 GiB.
+- CAS hits drop the acpmux-standalone group and restore the binary, acpmux alias, and .dSYM.
 
 lane = "manual" (no new CI tests, Lawrence 2026-10-23, lifted 2026-11-18).
 Run: python3 tests/test_ci_cmux_tui_mac_legs_cargo_groups.py
@@ -70,7 +69,7 @@ import workflow_jobs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 SLEEP = 2.0
-CONCURRENT_CALLS = 5  # (cmux-tui+acpmux-standalone), cmux-holder, cmux-app-host, cmux-relay, chatmux-relay
+CONCURRENT_CALLS = 6  # cmux-tui, cmux-holder, cmux-app-host, cmux-relay, chatmux-relay, acpmux-standalone
 SEQUENTIAL_CALLS = 6  # cmux-tui, cmux-holder, cmux-app-host, cmux-relay, chatmux-relay, acpmux-standalone
 BINARIES = ("cmux-tui", "cmux-tui-hook", "cmux-tui-host", "cmux-holder", "cmux-app-host",
             "cmux-relay", "chatmux-relay", "acpmux-standalone")
@@ -309,17 +308,14 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
         valid_budget = budget is not None and budget.isdigit() and int(budget) > 0
         cpus = int(budget) if valid_budget else (ncpu or 0)
         concurrent = memsize is not None and memsize >= 40 * GIB and cpus >= 8
-        took, release, log, features, _, _, _ = self.run_step(
+        took, release, log, features, env_log, _, _ = self.run_step(
             name, triple, memsize, SLEEP if concurrent else 0.2, ncpu, budget
         )
         expected_calls = CONCURRENT_CALLS if concurrent else SEQUENTIAL_CALLS
         self.assertEqual(log.count(" start"), expected_calls, log)
+        self.check_own_acpmux_call(env_log, features)
         if concurrent:
-            self.assertIn("cmux-tui,acpmux-standalone ", log,
-                          "concurrent Mac leg did not fold acpmux-standalone into group 1")
-            self.assertFalse(any(line.startswith("acpmux-standalone ") for line in log.splitlines()),
-                             f"acpmux-standalone ran in its own cargo group instead of group 1:\n{log}")
-            # One after another this is CONCURRENT_CALLS * SLEEP (10 s); at once about SLEEP plus setup.
+            # One after another this is CONCURRENT_CALLS * SLEEP (12 s); at once about SLEEP plus setup.
             self.assertLess(took, (CONCURRENT_CALLS - 1) * SLEEP,
                             f"{name} took {took:.1f} s for {CONCURRENT_CALLS} cargo calls of {SLEEP} s each with "
                             f"{memsize / GIB:.0f} GiB: they ran one after another, not at once (scripts/ci/cargo-groups.sh)")
@@ -347,6 +343,16 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
         self.assertIn(f"features={features}", acpmux)
         self.assertNotIn("commit=\n", acpmux, "CMUX_TUI_BUILD_COMMIT did not reach cargo")
 
+    def check_own_acpmux_call(self, env_log: str, features: str) -> None:
+        """acpmux-standalone is built with its features by a call of its own, and cmux-tui by one without them."""
+        self.assertNotIn("tui,acpmux-standalone", env_log)
+        acpmux = [ln for ln in env_log.splitlines() if ln.startswith("pkgs=acpmux-standalone ")]
+        self.assertEqual(len(acpmux), 1, env_log)
+        self.assertIn(f"features={features} ", acpmux[0])
+        tui = [ln for ln in env_log.splitlines() if ln.startswith("pkgs=cmux-tui ")]
+        self.assertEqual(len(tui), 1, env_log)
+        self.assertIn("features= ", tui[0])
+
     def test_preread_is_its_own_group_on_native_and_cross_macos_legs(self) -> None:
         for name, triple in (("Build cmux-tui (native)", "aarch64-apple-darwin"),
                              ("Build cmux-tui (macOS cross)", "x86_64-apple-darwin")):
@@ -358,45 +364,7 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
                     self.assertIn("cmux-launch-preread ", log)
                     self.assertTrue((release / "cmux-launch-preread").is_file())
 
-    def test_concurrent_mac_leg_folds_acpmux_into_group1_with_giant_lock(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="mac-giant-lock-") as td:
-            tmp = Path(td)
-            meminfo_48 = tmp / "meminfo_48"
-            meminfo_48.write_text(f"MemTotal: {48 * 1048576} kB\nMemAvailable: {48 * 1048576} kB\n")
-            meminfo_96 = tmp / "meminfo_96"
-            meminfo_96.write_text(f"MemTotal: {96 * 1048576} kB\nMemAvailable: {96 * 1048576} kB\n")
-
-            _, _, _, features, env_log_48, _, _ = self.run_step(
-                "Build cmux-tui (native)", "aarch64-apple-darwin", 48 * GIB, sleep=0,
-                install_flock=True,
-                extra_env={
-                    "CARGO_GROUPS_PROC_CGROUP": str(tmp / "no-cgroup"),
-                    "CARGO_GROUPS_MEMINFO": str(meminfo_48),
-                },
-            )
-            lead_lines = [ln for ln in env_log_48.splitlines() if ln.startswith("pkgs=cmux-tui,acpmux-standalone ")]
-            self.assertEqual(len(lead_lines), 1, env_log_48)
-            lead = lead_lines[0]
-            self.assertIn("bins=cmux-tui,cmux-tui-hook,cmux-tui-host,acpmux-standalone ", lead)
-            self.assertIn(f"features={features} ", lead)
-            self.assertIn("heavy=1 ", lead)
-            self.assertIn("lock=1 ", lead)
-            self.assertIn("giants=cmux_tui acpmux_standalone ", lead)
-            self.assertTrue(lead.endswith("cargo-giant-lock.sh"), lead)
-
-            _, _, _, _, env_log_96, _, _ = self.run_step(
-                "Build cmux-tui (native)", "aarch64-apple-darwin", 48 * GIB, sleep=0,
-                install_flock=True,
-                extra_env={
-                    "CARGO_GROUPS_PROC_CGROUP": str(tmp / "no-cgroup"),
-                    "CARGO_GROUPS_MEMINFO": str(meminfo_96),
-                },
-            )
-            lead_96 = [ln for ln in env_log_96.splitlines() if ln.startswith("pkgs=cmux-tui,acpmux-standalone ")][0]
-            self.assertIn("wrapper=", lead_96)
-            self.assertFalse(lead_96.endswith("cargo-giant-lock.sh"), lead_96)
-
-    def test_mac_leg_cas_hit_omits_acpmux_from_group1_and_restores_binary_and_dsym(self) -> None:
+    def test_mac_leg_cas_hit_drops_the_acpmux_group_and_restores_binary_and_dsym(self) -> None:
         triple = "aarch64-apple-darwin"
         for mem in (48 * GIB, 16 * GIB):
             for mode in ("state", "shim_dir"):
@@ -411,7 +379,7 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
                         "Build cmux-tui (native)", triple, mem, sleep=0, extra_env=extra_env
                     )
                     self.assertIn("[tui-binary-cas] HIT acpmux-standalone -> omitted", stdout)
-                    self.assertEqual(log.count(" start"), CONCURRENT_CALLS, log)
+                    self.assertEqual(log.count(" start"), CONCURRENT_CALLS - 1, log)
                     self.assertNotIn("acpmux-standalone", log)
                     self.assertIn("pkgs=cmux-tui bins=cmux-tui,cmux-tui-hook,cmux-tui-host ", env_log)
                     self.assertEqual((release / "acpmux-standalone").read_text(), "cas-restored acpmux-standalone\n")
@@ -421,14 +389,14 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
                         "cas-restored-dsym\n",
                     )
 
-    def test_stale_warm_group_acpmux_dsym_does_not_clobber_group1_fresh_dsym(self) -> None:
+    def test_stale_warm_group_acpmux_dsym_does_not_clobber_the_fresh_one(self) -> None:
         triple = "aarch64-apple-darwin"
 
         def seed_stale_warm_groups(root: Path, _tmp: Path) -> None:
             stale_dir = root / f"cmux-tui/target/groups/7/{triple}/release/acpmux-standalone.dSYM/Contents/Resources/DWARF"
             stale_dir.mkdir(parents=True)
             (stale_dir / "acpmux-standalone").write_text("STALE_WARM_DSYM\n", encoding="utf-8")
-            stale_link_dir = root / f"cmux-tui/target/groups/6/{triple}/release"
+            stale_link_dir = root / f"cmux-tui/target/groups/1/{triple}/release"
             stale_link_dir.mkdir(parents=True)
             (stale_link_dir / "acpmux-standalone.dSYM").symlink_to("deps/nonexistent-stale.dSYM")
 
@@ -437,10 +405,10 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
         )
         fresh_dwarf = release / "acpmux-standalone.dSYM/Contents/Resources/DWARF/acpmux-standalone"
         self.assertEqual(fresh_dwarf.read_text(), "acpmux-standalone\n",
-                         "stale target/groups/7 acpmux-standalone.dSYM clobbered group 1's fresh dSYM")
+                         "stale target/groups/7 acpmux-standalone.dSYM clobbered this run's fresh dSYM")
         target_root = release.parent.parent
         self.assertFalse((target_root / f"groups/7/{triple}/release/acpmux-standalone.dSYM").exists())
-        self.assertFalse((target_root / f"groups/6/{triple}/release/acpmux-standalone.dSYM").is_symlink())
+        self.assertFalse((target_root / f"groups/1/{triple}/release/acpmux-standalone.dSYM").is_symlink())
         # Active groups' dSYMs are still gathered normally.
         self.assertEqual((release / "cmux-holder.dSYM/Contents/Resources/DWARF/cmux-holder").read_text(),
                          "cmux-holder\n")
@@ -473,7 +441,7 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
             )
             self.assertIn("[tui-binary-cas] HIT acpmux-standalone -> omitted", stdout)
             self.assertIn("restore-into failed for acpmux-standalone; falling back to cargo build", stderr)
-            self.assertEqual(log.count(" start"), CONCURRENT_CALLS + 1, log)
+            self.assertEqual(log.count(" start"), CONCURRENT_CALLS, log)
             self.assertIn("pkgs=cmux-tui bins=cmux-tui,cmux-tui-hook,cmux-tui-host ", env_log)
             self.assertIn(f"pkgs=acpmux-standalone bins=acpmux-standalone features={features} ", env_log)
             acpmux_text = (release / "acpmux").read_text()
@@ -543,7 +511,7 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
                 cwd=root, env=env, capture_output=True, text=True,
             )
             self.assertEqual(done.returncode, 0, f"macos-cross.sh fallback failed:\n{done.stdout}\n{done.stderr}")
-            self.assertIn("[tui-binary-cas] HIT acpmux-standalone -> omitted from Darwin lead cargo group", done.stdout)
+            self.assertIn("[tui-binary-cas] HIT acpmux-standalone -> omitted from the Darwin cargo groups", done.stdout)
             self.assertIn("restore-into failed for acpmux-standalone; falling back to cargo build", done.stderr)
             features = expected_features(root, triple)
             self.assertEqual(log.read_text().count(" start"), 9, log.read_text())
@@ -553,10 +521,10 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
             self.assertIn(f"features={features}", staged_acpmux)
             self.assertIn("commit=deadbeef", staged_acpmux)
 
-    def test_macos_cross_all_folds_acpmux_into_group1_with_giant_lock_and_cas_hit(self) -> None:
+    def test_macos_cross_all_builds_acpmux_in_its_own_group_and_a_cas_hit_drops_it(self) -> None:
         triple = "aarch64-apple-darwin"
         bash_bin = find_bash4()
-        for scenario in ("miss_48g", "miss_96g", "cas_hit"):
+        for scenario in ("miss", "cas_hit"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(prefix="macos-cross-all-") as td:
                 tmp = Path(td)
                 root = tmp / "repo"
@@ -587,7 +555,7 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
                     text = text.replace('"${MIN_OS[$t]}"', '"$(min_os_of "$t")"')
                     mc_script.write_text(text, encoding="utf-8")
 
-                mem_gib = 96 if scenario == "miss_96g" else 48
+                mem_gib = 48
                 meminfo = tmp / "meminfo"
                 meminfo.write_text(f"MemTotal: {mem_gib * 1048576} kB\nMemAvailable: {mem_gib * 1048576} kB\n")
                 log = tmp / "cargo.log"
@@ -620,8 +588,8 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
 
                 log_text = log.read_text()
                 env_text = env_log.read_text()
-                # 8 groups: lead + holder + app-host + browser-host + cloud + detector + cmux-relay + chatmux-relay
-                self.assertEqual(log_text.count(" start"), 8, log_text)
+                # cmux-tui, holder, app-host, browser-host, cloud, detector, cmux-relay, chatmux-relay; acpmux on a miss
+                self.assertEqual(log_text.count(" start"), 8 if scenario == "cas_hit" else 9, log_text)
                 staged_dir = xc_root / "linux"
                 for staged in (
                     f"cmux-tui-{triple}",
@@ -640,23 +608,12 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
 
                 features = expected_features(root, triple)
                 if scenario == "cas_hit":
-                    self.assertIn("[tui-binary-cas] HIT acpmux-standalone -> omitted from Darwin lead cargo group", done.stdout)
+                    self.assertIn("[tui-binary-cas] HIT acpmux-standalone -> omitted from the Darwin cargo groups", done.stdout)
                     self.assertNotIn("acpmux-standalone", log_text)
                     self.assertEqual((staged_dir / f"cmux-tui-acpmux-{triple}").read_text(),
                                      "cas-restored acpmux-standalone\n")
                 else:
-                    lead_lines = [ln for ln in env_text.splitlines() if ln.startswith("pkgs=cmux-tui,acpmux-standalone ")]
-                    self.assertEqual(len(lead_lines), 1, env_text)
-                    lead = lead_lines[0]
-                    self.assertIn("bins=cmux-tui,cmux-tui-hook,cmux-tui-host,acpmux-standalone ", lead)
-                    self.assertIn(f"features={features} ", lead)
-                    self.assertIn("heavy=1 ", lead)
-                    self.assertIn("lock=1 ", lead)
-                    self.assertIn("giants=cmux_tui acpmux_standalone ", lead)
-                    if scenario == "miss_48g":
-                        self.assertTrue(lead.endswith("cargo-giant-lock.sh"), lead)
-                    else:
-                        self.assertFalse(lead.endswith("cargo-giant-lock.sh"), lead)
+                    self.check_own_acpmux_call(env_text, features)
                     acpmux_text = (staged_dir / f"cmux-tui-acpmux-{triple}").read_text()
                     self.assertTrue(acpmux_text.startswith("acpmux-standalone "), acpmux_text)
                     self.assertIn(f"features={features}", acpmux_text)
