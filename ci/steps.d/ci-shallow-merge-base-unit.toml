@@ -1,0 +1,19 @@
+# Shallow-clone merge-base deepening unit tests for monorepo merge helpers.
+[step.ci-shallow-merge-base-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = true
+timeout = 180
+title = "CI shallow merge-base unit tests"
+about = "unit tests for shallow-clone merge-base deepening in fresh-merge.py and gh-merge-green"
+needs = []
+inputs = [
+  "ci/steps.d/ci-shallow-merge-base-unit.toml",
+  "tests/test_ci_shallow_merge_base.py",
+  "scripts/cmux-next/fresh-merge.py",
+  "scripts/gh-merge-green",
+  "tests/git_fixture_env.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ci_shallow_merge_base.py"
