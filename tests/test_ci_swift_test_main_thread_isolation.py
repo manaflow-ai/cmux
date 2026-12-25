@@ -48,7 +48,7 @@ class HeavySuites(unittest.TestCase):
     def test_the_suites_that_stalled_the_shared_pass_are_found(self) -> None:
         found = {f"{t}.{n}" for t, n in heavy.heavy_suites(TESTS)}
         for suite in ("CmuxNextBrowserTests.RemoteVideoPageTests", "CmuxNextAppTests.SidebarHugeGroupTests",
-                      "CmuxNextAppTests.SidebarLagTests", "CmuxNextAppTests.LayoutDragBench"):
+                      "CmuxNextAppTests.SidebarLagTests", "CmuxNextLayoutTests.LayoutDragBench"):
             self.assertIn(suite, found)
         self.assertNotIn("CmuxNextAppTests.TestProcessExitTests", found)
 

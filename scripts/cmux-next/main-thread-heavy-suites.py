@@ -46,7 +46,7 @@ OWN_PROCESS |= {("CmuxNextAppTests", "IconPickerMotionTests"),  # the picker is 
                 # Its 50 ms synchronous-present budget must not include other suites' shared-process work.
                 ("CmuxNextAppTests", "HomeSheetOpensInstantlyTests"),
                 ("CmuxNextAppTests", "SidebarHoverCardDwellTests"),  # the card fades out in 0.51 s of 0.33 s
-                ("CmuxNextAppTests", "TabHoverCardTimingTests"),
+                ("CmuxNextTabsTests", "TabHoverCardTimingTests"),
                 ("CmuxNextAppTests", "SpaceSwitchCostTests")}  # p50 at 500 workspaces 133 ms of 124 ms
 # A suite that reads exact values of a process counter after it lets the main actor run: each test of
 # RestoredWindowSidebarRowsPassTests sets the sidebar's counters to zero and reads `rebuilds` at 0 or 1 after its

@@ -601,7 +601,8 @@ def heavy_plan(tests_root: Path, targets: str) -> tuple[list[dict], list[dict]]:
     """The main-thread-heavy suites as (side by side, alone), longest measured first: each with its watchdog limits."""
     heavy = heavy_module()
     suites = heavy.heavy_suites(tests_root, targets)
-    declared, timed, measured = heavy.suite_time_limits(tests_root, suites), heavy.alone(tests_root, suites), suite_seconds()
+    declared, timed = heavy.suite_time_limits(tests_root, suites), heavy.alone(tests_root, suites)
+    measured = json.loads(SUITE_SECONDS.read_text(encoding="utf-8"))
     rows = []
     for target, name in suites:
         hang, stuck = heavy.watchdog_limits(declared.get((target, name), 0))
