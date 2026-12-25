@@ -11,6 +11,7 @@ final class GlassMenuStepperButton: NSView {
     var onPress: (() -> Void)?
     var isEnabled = true {
         didSet {
+            guard oldValue != isEnabled else { return }
             glyph?.ink = isEnabled ? .primary : .tertiary
             titleLabel?.ink = isEnabled ? .primary : .tertiary
             needsDisplay = true

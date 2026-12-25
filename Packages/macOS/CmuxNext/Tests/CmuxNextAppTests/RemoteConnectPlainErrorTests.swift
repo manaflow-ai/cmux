@@ -2,7 +2,7 @@
 import Testing
 
 /// "Cannot Connect" says what happened in a sentence, never the daemon's raw text (lock paths,
-/// `try_lock`, `--session NAME`, log paths). Copy Error still copies the raw text (`sshError`).
+/// `try_lock`, `--session NAME`, log paths). Copy SSH Error still copies the raw text (`sshError`).
 /// User 2026-10-31 (Chief msg 19277): the sheet showed the remote daemon's whole error.
 @Suite struct RemoteConnectPlainErrorTests {
     static let sessionInUse = """
@@ -18,10 +18,16 @@ import Testing
         #expect(text == "Another cmux on cmux-lawrence holds this session. Update cmux on cmux-lawrence, then choose Retry.")
     }
 
+    /// An older cmux-tui says only `exit status: 1; inspect <log>`: a bare number is no cause.
+    @Test func anExitStatusAloneIsNotACause() {
+        let text = RemoteStrings.plainFailure("cmux-tui: remote mux owner exited exit status: 1; inspect /h/daemon.log", machine: "box")
+        #expect(text == "cmux on box stopped.")
+    }
+
     @Test func anUnknownFailureKeepsItsFirstClauseWithoutPaths() {
         let text = RemoteStrings.plainFailure("remote mux owner exited exit status: 1: disk full (/var/tmp/x.sock: errno 28); inspect /Users/a/daemon.log",
                                               machine: "box")
-        #expect(text == "cmux on box stopped: disk full. Choose Copy Error for the details.")
+        #expect(text == "cmux on box stopped: disk full.")
         for raw in ["/Users/", "try_lock", "--session", "daemon.log", "exit status"] {
             #expect(!RemoteStrings.plainFailure(Self.sessionInUse, machine: "m").contains(raw))
             #expect(!text.contains(raw))
