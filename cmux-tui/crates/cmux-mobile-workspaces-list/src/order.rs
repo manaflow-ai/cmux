@@ -26,7 +26,7 @@
 //! folds hide members here, so a group's member count is the same folded
 //! or not.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cmux_layout_reducer::sidebar_doc::project::{self, Node};
@@ -87,36 +87,60 @@ pub type Folds = HashMap<String, bool>;
 /// Finder-like order of two titles: case-insensitive, digit runs by value.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let (mut ai, mut bi) = (0usize, 0usize);
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        match (ab.get(ai).copied(), bb.get(bi).copied()) {
             (None, None) => return a.cmp(b),
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut left = String::new();
-                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
-                    left.push(c);
-                    x.next();
+            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
+                let mut a_end = ai + 1;
+                while ab.get(a_end).is_some_and(u8::is_ascii_digit) {
+                    a_end += 1;
                 }
-                let mut right = String::new();
-                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
-                    right.push(d);
-                    y.next();
+                let mut b_end = bi + 1;
+                while bb.get(b_end).is_some_and(u8::is_ascii_digit) {
+                    b_end += 1;
                 }
-                let (l, r) = (left.trim_start_matches('0'), right.trim_start_matches('0'));
-                let by_value = l.len().cmp(&r.len()).then_with(|| l.cmp(r));
+                let mut a_nz = ai;
+                while a_nz < a_end && ab.get(a_nz) == Some(&b'0') {
+                    a_nz += 1;
+                }
+                let mut b_nz = bi;
+                while b_nz < b_end && bb.get(b_nz) == Some(&b'0') {
+                    b_nz += 1;
+                }
+                let by_value = (a_end - a_nz)
+                    .cmp(&(b_end - b_nz))
+                    .then_with(|| ab.get(a_nz..a_end).cmp(&bb.get(b_nz..b_end)));
                 if by_value != Ordering::Equal {
                     return by_value;
                 }
+                ai = a_end;
+                bi = b_end;
             }
-            (Some(c), Some(d)) => {
+            (Some(ca), Some(cb)) if ca < 0x80 && cb < 0x80 => {
+                let by_char = ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                ai += 1;
+                bi += 1;
+            }
+            (Some(_), Some(_)) => {
+                let (Some(c), Some(d)) = (
+                    a.get(ai..).and_then(|s| s.chars().next()),
+                    b.get(bi..).and_then(|s| s.chars().next()),
+                ) else {
+                    return a.cmp(b);
+                };
                 let by_char = c.to_lowercase().cmp(d.to_lowercase());
                 if by_char != Ordering::Equal {
                     return by_char;
                 }
-                x.next();
-                y.next();
+                ai += c.len_utf8();
+                bi += d.len_utf8();
             }
         }
     }
@@ -238,17 +262,24 @@ const MAX_DEPTH: usize = 16;
 
 /// `members` in a group's `sort` (`sidebar_doc_listing::ordered`); equal titles share a name rank.
 fn sorted(sort: Sort, mut members: Vec<(&LiveRow, SortMember)>) -> Vec<(&LiveRow, SortMember)> {
+    if members.len() <= 1 {
+        return members;
+    }
     if sort == Sort::Name {
-        let mut by_name: Vec<&mut (&LiveRow, SortMember)> = members.iter_mut().collect();
-        by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
+        let mut by_name: Vec<(&str, usize)> =
+            members.iter().enumerate().map(|(i, (live, _))| (live.title.as_ref(), i)).collect();
+        by_name.sort_by(|a, b| natural_cmp(a.0, b.0));
         let mut rank = 0i64;
         let mut previous: Option<&str> = None;
-        for member in by_name {
-            let title = member.0.title.as_ref();
-            if previous.is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal) {
+        for (title, idx) in by_name {
+            if previous
+                .is_some_and(|p| p != title && natural_cmp(p, title) != std::cmp::Ordering::Equal)
+            {
                 rank += 1;
             }
-            member.1.name_rank = rank;
+            if let Some(member) = members.get_mut(idx) {
+                member.1.name_rank = rank;
+            }
             previous = Some(title);
         }
     }
@@ -276,8 +307,12 @@ pub fn mac_order<'a>(
             .collect();
         return MacOrder { pinned: Vec::new(), rows, sorts_by_value: false };
     };
-    let by_resource: HashMap<&'a str, &'a LiveRow> =
-        live.iter().filter_map(|row| row.resource.as_deref().map(|r| (r, row))).collect();
+    let mut by_resource: HashMap<&'a str, &'a LiveRow> = HashMap::with_capacity(live.len());
+    for row in live {
+        if let Some(r) = row.resource.as_deref() {
+            by_resource.insert(r, row);
+        }
+    }
     let request = ViewRequest {
         live: live
             .iter()
@@ -297,8 +332,12 @@ pub fn mac_order<'a>(
     let rows = view::view(doc, &request);
     let projection = project::project(doc, &rows);
     let machine = machine_section_id(session);
-    let mut listed: HashSet<&'a str> = HashSet::new();
-    let mut out = MacOrder::default();
+    let mut listed: HashSet<&'a str> = HashSet::with_capacity(live.len());
+    let mut out = MacOrder {
+        pinned: Vec::new(),
+        rows: Vec::with_capacity(live.len()),
+        sorts_by_value: false,
+    };
 
     // Pinned: this Mac's live pinned workspaces, in display order.
     for row in rows.iter().filter(|row| !row.dimmed) {
@@ -313,21 +352,20 @@ pub fn mac_order<'a>(
         }
     }
 
-    let archived: HashSet<&str> = projection.archived.iter().map(String::as_str).collect();
-    let pinned_in_group: HashSet<&str> =
-        projection.pinned_in_group.iter().map(String::as_str).collect();
-    let sorts: BTreeMap<&str, Sort> = projection
-        .group_sorts
-        .iter()
-        .filter_map(|(group, sort)| {
-            let sort = match sort.as_str() {
-                "name" => Sort::Name,
-                "recent" => Sort::Recent,
-                _ => return None,
-            };
-            Some((group.as_str(), sort))
-        })
-        .collect();
+    let mut archived: HashSet<&str> = HashSet::with_capacity(projection.archived.len());
+    archived.extend(projection.archived.iter().map(String::as_str));
+    let mut pinned_in_group: HashSet<&str> =
+        HashSet::with_capacity(projection.pinned_in_group.len());
+    pinned_in_group.extend(projection.pinned_in_group.iter().map(String::as_str));
+    let mut sorts: HashMap<&str, Sort> = HashMap::with_capacity(projection.group_sorts.len());
+    for (group, sort) in &projection.group_sorts {
+        let sort = match sort.as_str() {
+            "name" => Sort::Name,
+            "recent" => Sort::Recent,
+            _ => continue,
+        };
+        sorts.insert(group.as_str(), sort);
+    }
     out.sorts_by_value = !sorts.is_empty();
     let unplaced: Vec<&'a LiveRow> = projection
         .unplaced

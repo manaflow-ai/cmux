@@ -195,8 +195,8 @@ impl Frames {
             let Some(&at) = target.index.get(&key) else { continue };
             // A row the batch inserts (out of a deleted section, or into an
             // inserted one with its section) gets a fresh cell already.
-            if structure.inserted_sections.contains(&at.section)
-                || structure.inserted_items.contains(&at)
+            if structure.inserted_sections.binary_search(&at.section).is_ok()
+                || structure.inserted_items.binary_search(&at).is_ok()
             {
                 continue;
             }
@@ -221,8 +221,17 @@ impl Frames {
 /// count, a row's depth): they redraw in place.
 fn changed_rows(shown: &Indexed, latest: &Indexed) -> Vec<RowKey> {
     let mut out = Vec::new();
-    for section in &latest.plan.sections {
-        for row in &section.rows {
+    for (s, section) in latest.plan.sections.iter().enumerate() {
+        let old_rows = shown.plan.sections.get(s).map(|sec| sec.rows.as_slice());
+        for (i, row) in section.rows.iter().enumerate() {
+            if let Some(old) = old_rows.and_then(|rows| rows.get(i))
+                && old.key == row.key
+            {
+                if old != row {
+                    out.push(row.key);
+                }
+                continue;
+            }
             if let Some(&at) = shown.index.get(&row.key)
                 && shown.plan.row(at).is_some_and(|old| old != row)
             {

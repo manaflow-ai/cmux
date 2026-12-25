@@ -66,37 +66,34 @@ impl Record {
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        let mut body = Vec::new();
+        out.reserve(usize::try_from(self.size()).unwrap_or(0));
+        let head = out.len();
+        out.extend_from_slice(&[0u8; 12]);
         match self {
             Record::Put { key, version, bytes } => {
-                body.push(1);
-                put_bytes(&mut body, key.as_bytes());
-                body.extend_from_slice(&version.to_le_bytes());
-                put_bytes(&mut body, bytes);
+                out.push(1);
+                put_bytes(out, key.as_bytes());
+                out.extend_from_slice(&version.to_le_bytes());
+                put_bytes(out, bytes);
             }
             Record::Delete { key, version } => {
-                body.push(2);
-                put_bytes(&mut body, key.as_bytes());
-                body.extend_from_slice(&version.to_le_bytes());
+                out.push(2);
+                put_bytes(out, key.as_bytes());
+                out.extend_from_slice(&version.to_le_bytes());
             }
         }
-        out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_le_bytes());
-        out.extend_from_slice(&fnv1a(&body).to_le_bytes());
-        out.extend_from_slice(&body);
-    }
-
-    fn decode(body: &[u8]) -> Option<Record> {
-        let (&tag, rest) = body.split_first()?;
-        let (key, rest) = take_bytes(rest)?;
-        let key = String::from_utf8(key.to_vec()).ok()?;
-        let (version, rest) = take_u64(rest)?;
-        match tag {
-            1 => {
-                let (bytes, rest) = take_bytes(rest)?;
-                rest.is_empty().then(|| Record::Put { key, version, bytes: bytes.to_vec() })
+        let body_start = head + 12;
+        let (body_len, hash) = match out.get(body_start..) {
+            Some(body) => (u32::try_from(body.len()).unwrap_or(u32::MAX), fnv1a(body)),
+            None => (0, fnv1a(&[])),
+        };
+        if let Some(slot) = out.get_mut(head..body_start) {
+            if let Some(len_slot) = slot.get_mut(..4) {
+                len_slot.copy_from_slice(&body_len.to_le_bytes());
             }
-            2 => rest.is_empty().then_some(Record::Delete { key, version }),
-            _ => None,
+            if let Some(hash_slot) = slot.get_mut(4..12) {
+                hash_slot.copy_from_slice(&hash.to_le_bytes());
+            }
         }
     }
 
@@ -144,14 +141,79 @@ pub struct Contents {
     pub records: HashMap<String, Record>,
 }
 
+enum RecordRef<'a> {
+    Put { key: &'a str, version: u64, bytes: &'a [u8] },
+    Delete { key: &'a str, version: u64 },
+}
+
+fn decode_ref(body: &[u8]) -> Option<RecordRef<'_>> {
+    let (&tag, rest) = body.split_first()?;
+    let (key, rest) = take_bytes(rest)?;
+    let key = std::str::from_utf8(key).ok()?;
+    let (version, rest) = take_u64(rest)?;
+    match tag {
+        1 => {
+            let (bytes, rest) = take_bytes(rest)?;
+            rest.is_empty().then_some(RecordRef::Put { key, version, bytes })
+        }
+        2 => rest.is_empty().then_some(RecordRef::Delete { key, version }),
+        _ => None,
+    }
+}
+
 impl Contents {
     fn apply(&mut self, record: Record) {
-        match self.records.get(record.key()) {
-            Some(held) if held.version() > record.version() => {}
-            _ => {
-                self.records.insert(record.key().to_owned(), record);
+        if let Some(held) = self.records.get_mut(record.key()) {
+            if held.version() <= record.version() {
+                *held = record;
             }
+        } else {
+            self.records.insert(record.key().to_owned(), record);
         }
+    }
+
+    fn apply_ref(&mut self, record: RecordRef<'_>) {
+        let (key, version) = match record {
+            RecordRef::Put { key, version, .. } | RecordRef::Delete { key, version } => {
+                (key, version)
+            }
+        };
+        if let Some(held) = self.records.get_mut(key) {
+            if held.version() > version {
+                return;
+            }
+            match (held, record) {
+                (
+                    Record::Put { version: hv, bytes: hb, .. },
+                    RecordRef::Put { version, bytes, .. },
+                ) => {
+                    *hv = version;
+                    hb.clear();
+                    hb.extend_from_slice(bytes);
+                }
+                (held, RecordRef::Put { version, bytes, .. }) => {
+                    let owned_key = match held {
+                        Record::Put { key, .. } | Record::Delete { key, .. } => std::mem::take(key),
+                    };
+                    *held = Record::Put { key: owned_key, version, bytes: bytes.to_vec() };
+                }
+                (held, RecordRef::Delete { version, .. }) => {
+                    let owned_key = match held {
+                        Record::Put { key, .. } | Record::Delete { key, .. } => std::mem::take(key),
+                    };
+                    *held = Record::Delete { key: owned_key, version };
+                }
+            }
+            return;
+        }
+        let owned_key = key.to_owned();
+        let owned = match record {
+            RecordRef::Put { version, bytes, .. } => {
+                Record::Put { key: owned_key.clone(), version, bytes: bytes.to_vec() }
+            }
+            RecordRef::Delete { version, .. } => Record::Delete { key: owned_key.clone(), version },
+        };
+        self.records.insert(owned_key, owned);
     }
 
     /// The live values: key -> (version, bytes).
@@ -174,21 +236,11 @@ impl Contents {
     }
 }
 
-/// Reads the log in `dir`: every whole record, and the length of the whole
-/// part (a torn tail after it is not counted).
-fn read_log(path: &Path) -> io::Result<(Contents, u64)> {
-    let mut bytes = Vec::new();
-    match File::open(path) {
-        Ok(mut file) => {
-            file.read_to_end(&mut bytes)?;
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Contents::default(), 0)),
-        Err(e) => return Err(e),
-    }
+fn parse_log_bytes(bytes: &[u8]) -> (Contents, u64) {
     let mut contents = Contents::default();
     let Some(mut rest) = bytes.strip_prefix(MAGIC) else {
         // Another format or a torn header: start over.
-        return Ok((contents, 0));
+        return (contents, 0);
     };
     let mut good = MAGIC.len() as u64;
     while let Some((len, after)) = rest.split_first_chunk::<4>() {
@@ -201,12 +253,31 @@ fn read_log(path: &Path) -> io::Result<(Contents, u64)> {
         if fnv1a(body) != hash {
             break;
         }
-        let Some(record) = Record::decode(body) else { break };
-        contents.apply(record);
+        let Some(record) = decode_ref(body) else { break };
+        contents.apply_ref(record);
         good += 12 + u64::from(len);
         rest = after;
     }
-    Ok((contents, good))
+    (contents, good)
+}
+
+fn read_file_all(file: &mut File) -> io::Result<Vec<u8>> {
+    let hint = file.metadata().ok().and_then(|m| usize::try_from(m.len()).ok()).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(hint.min(64 << 20));
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Reads the log in `dir`: every whole record, and the length of the whole
+/// part (a torn tail after it is not counted).
+fn read_log(path: &Path) -> io::Result<(Contents, u64)> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Contents::default(), 0)),
+        Err(e) => return Err(e),
+    };
+    let bytes = read_file_all(&mut file)?;
+    Ok(parse_log_bytes(&bytes))
 }
 
 /// Opens the log in `dir` for appending: its contents, and the file cut to
@@ -218,9 +289,10 @@ pub fn open(dir: &Path) -> io::Result<(Contents, File, u64)> {
     // it would have replaced is still whole.
     let tmp = dir.join(COMPACT_TMP);
     let _ = fs::remove_file(&tmp);
-    let (contents, good) = read_log(&path)?;
     let mut file = OpenOptions::new().create(true).read(true).append(true).open(&path)?;
-    let len = file.metadata()?.len();
+    let bytes = read_file_all(&mut file)?;
+    let len = bytes.len() as u64;
+    let (contents, good) = parse_log_bytes(&bytes);
     if good == 0 {
         file.set_len(0)?;
         file.write_all(MAGIC)?;
@@ -265,38 +337,31 @@ struct Writer {
 
 impl Writer {
     fn write(&mut self, records: Vec<Record>) -> io::Result<()> {
-        // The newest record per key: a burst of changes to one row is one record.
-        let mut newest: HashMap<String, Record> = HashMap::new();
-        for record in records {
-            match newest.get(record.key()) {
-                Some(held) if held.version() > record.version() => {}
-                _ => {
+        let mut out = Vec::new();
+        if records.len() <= 1 {
+            for record in records {
+                self.stage_record(record, &mut out);
+            }
+        } else {
+            // The newest record per key: a burst of changes to one row is one record.
+            let mut newest: HashMap<String, Record> = HashMap::with_capacity(records.len());
+            for record in records {
+                if let Some(held) = newest.get_mut(record.key()) {
+                    if held.version() <= record.version() {
+                        *held = record;
+                    }
+                } else {
                     newest.insert(record.key().to_owned(), record);
                 }
             }
-        }
-        let mut out = Vec::new();
-        for record in newest.into_values() {
-            // Older than what the log holds: nothing to write.
-            if self
-                .contents
-                .records
-                .get(record.key())
-                .is_some_and(|held| held.version() > record.version())
-            {
-                continue;
-            }
-            // The reader takes a body over MAX_BODY for a corrupt length and
-            // ends the log there: write a removal instead.
-            let record = if record.size().saturating_sub(RECORD_HEAD) > u64::from(MAX_BODY) {
-                Record::Delete { key: record.key().to_owned(), version: record.version() }
-            } else {
-                record
-            };
             if !self.rewrite {
-                record.encode(&mut out);
+                let cap: usize =
+                    newest.values().map(|r| usize::try_from(r.size()).unwrap_or(0)).sum();
+                out.reserve(cap.min(16 << 20));
             }
-            self.contents.apply(record);
+            for record in newest.into_values() {
+                self.stage_record(record, &mut out);
+            }
         }
         if self.rewrite {
             return self.compact();
@@ -318,6 +383,29 @@ impl Writer {
         Ok(())
     }
 
+    fn stage_record(&mut self, record: Record, out: &mut Vec<u8>) {
+        // Older than what the log holds: nothing to write.
+        if self
+            .contents
+            .records
+            .get(record.key())
+            .is_some_and(|held| held.version() > record.version())
+        {
+            return;
+        }
+        // The reader takes a body over MAX_BODY for a corrupt length and
+        // ends the log there: write a removal instead.
+        let record = if record.size().saturating_sub(RECORD_HEAD) > u64::from(MAX_BODY) {
+            Record::Delete { key: record.key().to_owned(), version: record.version() }
+        } else {
+            record
+        };
+        if !self.rewrite {
+            record.encode(out);
+        }
+        self.contents.apply(record);
+    }
+
     /// Rewrites the log with the live records only (tombstones go: nothing
     /// older can be read back once the old log is replaced).
     fn compact(&mut self) -> io::Result<()> {
@@ -326,7 +414,7 @@ impl Writer {
         self.rewrite = true;
         self.contents.records.retain(|_, record| matches!(record, Record::Put { .. }));
         let tmp = self.dir.join(COMPACT_TMP);
-        let mut out = BufWriter::new(File::create(&tmp)?);
+        let mut out = BufWriter::with_capacity(64 * 1024, File::create(&tmp)?);
         out.write_all(MAGIC)?;
         let mut len = MAGIC.len() as u64;
         let mut buf = Vec::new();
