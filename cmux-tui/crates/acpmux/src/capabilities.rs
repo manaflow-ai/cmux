@@ -59,6 +59,9 @@ pub const MACHINE_ROUTES: &str = "machine-routes-v1";
 pub const MACHINE_ECHO: &str = "machine-echo-v1";
 /// A fresh local stream accepts a remote pipe request on its first line.
 pub const REMOTE_PIPE: &str = "remote-pipe-v1";
+/// A fresh local stream accepts a remote circuit request on its first line (`remote_circuit.rs`).
+/// Daemons from #85974 up to this id serve it and list only [`REMOTE_PIPE`].
+pub const REMOTE_CIRCUIT: &str = "remote-circuit-v1";
 
 /// A client that sends `initialize` with `_meta.acpmux.peerRowBatches: true` hears a burst of one
 /// peer's rows (more than 32, a peer's list) as one `_acpmux/peer_rows_changed`, and follows the
@@ -334,6 +337,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability { id: MACHINE_ECHO, wire: &[method::MUX_MACHINE_ECHO] },
     Capability { id: REMOTE_PIPE, wire: &[method::MUX_REMOTE_PIPE] },
+    Capability { id: REMOTE_CIRCUIT, wire: &[crate::remote_circuit::METHOD] },
     Capability { id: "machine.join.stdin.v1", wire: &[] },
     // `acpmux daemon service install` run from a cmux app's bundle points the LaunchAgent at that
     // bundle's acpmux (`cli/daemon_service.rs` `launchd_program`), which `cmux device setup`
@@ -797,7 +801,7 @@ pub(crate) fn ids_for_connection(local_stream: bool) -> Vec<&'static str> {
         .filter(|capability| !hidden.contains(&capability.id))
         .filter(|capability| match capability.id {
             MACHINE_ROUTES | MACHINE_ECHO => cfg!(feature = "hub-carrier"),
-            REMOTE_PIPE => local_stream && cfg!(feature = "hub-carrier"),
+            REMOTE_PIPE | REMOTE_CIRCUIT => local_stream && cfg!(feature = "hub-carrier"),
             "agent-session-turn-rewind-v1" => {
                 ["CMUX_PLATFORM_ORIGIN", "CMUX_PLATFORM_WORKSPACE_ID", "CMUX_PLATFORM_MACHINE_ID"]
                     .iter()

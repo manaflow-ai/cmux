@@ -13,16 +13,20 @@ import type {
   StoredEvent,
   ThreadInfo,
   ToMachine,
+  TypedAt,
+  TypedFrom,
+  TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
-import { newId } from "@cloud-ts/protocol";
+import { TYPED_MS, newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
-import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
+import type { MachineBoot, MachineDriver, MachineOwner, ProviderState } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
 import { type PoolClock, PoolRetry } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
+import { type NamedMessage, Unheard } from "./unheard.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
@@ -34,6 +38,10 @@ type Link = {
   harnesses?: HarnessInfo[];
   /** When the machine last sent anything on this link. */
   lastRx?: number;
+  /** Its agent takes a named message once and says when it has it (`Named`): what was sent here may be sent again. */
+  takesOnce?: boolean;
+  /** Its agent types what a viewer numbered once (`TypedFrom`): what was sent here may be sent again. */
+  typesOnce?: boolean;
   /** Close the socket (a link gone silent). */
   close?(): void;
 };
@@ -52,18 +60,46 @@ type TermOwner = {
   open?: ToMachine;
   reopen?: ToMachine;
   on?: Link;
-  queue?: ToMachine[];
+  /** How far this side has what its shell printed. */
+  out?: TermSeq;
+  queue?: Waiting[];
   queued?: number;
   dropped?: number;
   closed?: boolean;
 };
 
+/** What of `data` (base64), which begins at `seq`, its client does not have yet: output sent again after a lost link overlaps. */
+function unheardOf(o: TermOwner, data: string, [shell, at]: TermSeq): string {
+  const end = at + Buffer.byteLength(data, "base64");
+  const have = o.out?.[0] === shell ? o.out[1] : at;
+  if (end <= have) return "";
+  o.out = [shell, end];
+  return have > at ? Buffer.from(data, "base64").subarray(have - at).toString("base64") : data;
+}
+
+/** `typed`: when a person typed it, by this side's clock; only for input its viewer numbered. */
+type Waiting = { msg: ToMachine; typed?: number };
+
+/** What waits for one sleeping machine's next link, at most (`sendAwake`). */
+const AWAKE_MAX = 64;
+
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 
-/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). Never sent to clients. */
-export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null };
+/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
+ * chat a spare is kept for until then (`machineForChat`). `wakeAt`: when the wake under way was asked for, only while
+ * the state is "resuming". Never sent to clients. */
+export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null; held?: { by: string; until: number }; wakeAt?: number };
+/** How long a spare is held for a chat that asked about it: a move's upload, and no longer if none follows. */
+const SPARE_HOLD_MS = 3 * 60_000;
+/** How long a wake may go without its agent's link or its provider's answer. Five times the
+ * slowest wake seen in use, and as long as the link was waited for before. */
+const WAKE_LIMIT_MS = 60_000;
+/** A wake an earlier life of the plane left this long ago is started again without being asked: someone was waiting for it. */
+const WAKE_WANTED_MS = 2 * 60_000;
+/** How long the provider may take to say where a machine is (`takeUp`). */
+const STATE_READ_MS = 5_000;
 
 export type ControlOpts = {
   store: Store;
@@ -74,6 +110,10 @@ export type ControlOpts = {
   idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
   /** How long a request for a thread waits for its machine to dial in before it is refused (default 60 s). */
   linkWaitMs?: number;
+  /** How long a wake may go without an answer before the machine can be asked again (default 60 s). */
+  wakeLimitMs?: number;
+  /** How long a spare is held for a chat about to start (`machineForChat`). */
+  spareHoldMs?: number;
   features?: Feature[];
   env?: Record<string, string | undefined>;
   /** Timers and keep-alive of the host runtime. Default: a long-lived process. */
@@ -94,6 +134,8 @@ export type ControlOpts = {
   termQueueBytes?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
+  /** Something for a chat went out again on its machine's next link: what it was, and how often it has been sent now. */
+  onSentAgain?: (what: SentAgain) => void;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
   routeTag?: () => string;
   /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
@@ -137,6 +179,9 @@ export type ResumeMarks = Partial<Record<"vm_started" | "provider_resumed" | "li
 /** What asked for the wake: a prompt, a person typing in a chat, another chat action, or the machine itself (exec, terminal, files, API). */
 export type ResumeVia = "prompt" | "typing" | "thread" | "machine";
 export type ResumeSample = { at: number; machineId: string; threadId: string | null; via: ResumeVia; ready_ms: number; marks: ResumeMarks };
+/** How long after it was sent a prompt no agent took is still sent again on the machine's next link. */
+const PROMPT_AGAIN_MS = 120_000;
+export type SentAgain = { op: NamedMessage["op"] | "session.start"; sends: number };
 type Wake = { at: number; t0: number; via: ResumeVia; threadId: string | null; promptId?: string; marks: ResumeMarks };
 /** A wake not done in this long is not a resume time (the prompt failed, the machine never came back): dropped. */
 const WAKE_SAMPLE_MAX_MS = 10 * 60_000;
@@ -180,7 +225,12 @@ export class Control {
    * is not lost.
    */
   private pendingStart = new Map<string, { machineId: string; msg: Extract<ToMachine, { op: "session.start" }>; sends: number }>();
+  /** What a person did in a chat that its machine's agent has not said it has. Kept past a restart (see there). */
+  private unheard: Unheard<Link>;
+  /** Messages that wait for their machine's link; Stop reaches them here, before they are sent. */
+  private unsent = new Set<{ threadId: string; stopped: boolean }>();
   private startSweep: (() => void) | null = null;
+  private wakeSweep: (() => void) | null = null;
   private threads = new Map<string, ThreadInfo>();
   private bySession = new Map<string, string>(); // sessionId -> threadId
   private subs = new Map<string, Set<Subscriber>>(); // threadId -> subscribers
@@ -214,6 +264,7 @@ export class Control {
       this.threads.set(t.id, t);
       this.bySession.set(t.sessionId, t.id);
     }
+    this.unheard = new Unheard(o.store.sql);
     o.store.sql.exec("CREATE TABLE IF NOT EXISTS link_seq (machine_id TEXT PRIMARY KEY, epoch TEXT NOT NULL, n INTEGER NOT NULL) WITHOUT ROWID");
     o.store.sql.exec(
       "CREATE TABLE IF NOT EXISTS resume_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, machine_id TEXT NOT NULL, thread_id TEXT, via TEXT NOT NULL, ready_ms REAL NOT NULL, marks TEXT NOT NULL)",
@@ -275,6 +326,10 @@ export class Control {
   /** Runs every feature's init. Call once after construction, before serving. */
   async init() {
     for (const f of this.features) await f.init?.(this.ctx);
+    this.takeUpLeft();
+    // Needed while a machine wakes or pauses, so an edge object that is restarted in the middle comes back for it.
+    const between = () => [...this.machines.values()].some((m) => m.state === "resuming" || m.state === "pausing");
+    this.wakeSweep = this.rt.timers.every(60_000, () => this.takeUpLeft(), { when: between });
   }
 
   // ---------- machines ----------
@@ -294,6 +349,7 @@ export class Control {
 
   private setMachine(m: Machine, patch: Partial<Machine>) {
     Object.assign(m, patch);
+    if (m.state !== "resuming") delete m.wakeAt;
     this.o.store.putMachine(m);
     for (const s of this.globalSubs) if (visibleTo(s.principal, m.teamId)) s.send({ op: "machine", machine: this.machineInfo(m) });
   }
@@ -487,7 +543,7 @@ export class Control {
   }
 
   machineInfo(m: Machine): MachineInfo {
-    const { providerId: _p, token: _t, ownerId: _o, ...info } = m;
+    const { providerId: _p, token: _t, ownerId: _o, held: _h, wakeAt: _w, ...info } = m;
     return info;
   }
 
@@ -501,31 +557,128 @@ export class Control {
     const m = this.machines.get(id);
     if (!m || m.state === "paused") return;
     this.setMachine(m, { state: "pausing" });
-    await this.o.driver.pause(m.providerId, this.ownerOf(m));
+    this.pausing.add(id);
+    try {
+      await this.o.driver.pause(m.providerId, this.ownerOf(m));
+    } catch (e) {
+      // Not paused: it runs on. Left as "pausing" nothing paused it again, and no request woke it.
+      if ((m.state as MachineInfo["state"]) === "pausing") this.setMachine(m, { state: "ready" });
+      throw e;
+    } finally {
+      this.pausing.delete(id);
+    }
     this.setMachine(m, { state: "paused" });
+  }
+
+  /** The pauses and the wakes this life of the plane has under way. */
+  private pausing = new Set<string>();
+  private resumes = new Map<string, Promise<void>>();
+
+  /** `work` as the machine's wake under way: whoever asks for the machine meanwhile waits for it (`resumeMachine`). */
+  private oneResume(m: Machine, work: () => Promise<void>): Promise<void> {
+    const p = work().finally(() => {
+      if (this.resumes.get(m.id) === p) this.resumes.delete(m.id);
+    });
+    this.resumes.set(m.id, p);
+    return p;
+  }
+
+  /**
+   * A machine stored as "resuming" or "pausing" that nothing here is waking or pausing: the plane was restarted in the
+   * middle. Each is looked at once. Before, it stayed so for good: every wake asked for did nothing ("paused" is what a
+   * wake starts from), a chat on it was told "did not answer" each time, and no idle clock ran for a machine that did run.
+   */
+  private takeUpLeft() {
+    for (const m of [...this.machines.values()]) {
+      if ((m.state !== "resuming" && m.state !== "pausing") || this.resumes.has(m.id) || this.pausing.has(m.id)) continue;
+      this.rt.waitUntil(this.takeUp(m).catch((e) => this.log(`machine ${m.id}: left by a restart, not woken: ${(e as Error).message}`)));
+    }
+  }
+
+  private takeUp(m: Machine): Promise<void> {
+    return this.oneResume(m, async () => {
+      const left = m.state;
+      const seen = await this.providerState(m);
+      const still = () => this.machines.get(m.id) === m && m.state === left;
+      if (!still()) return; // its agent dialed in meanwhile, or it was deleted
+      if (seen?.state === "gone") return void (await this.vmGone(m, { status: 404 }));
+      if (seen?.state === "failed") {
+        // Its start or its wake failed; that says nothing of its disk, so nothing is deleted. "paused" is what the next
+        // request wakes it from, and whoever waits now is told the provider's reason.
+        this.setMachine(m, { state: "paused" });
+        throw new Refused(seen.error?.code ?? "machine_failed", seen.error?.message ?? "The machine could not be started. Nothing on it was deleted.", undefined, 503);
+      }
+      const asleep = seen?.state === "paused" || seen?.state === "stopped";
+      const wanted = (left === "resuming" && Date.now() - (m.wakeAt ?? 0) < WAKE_WANTED_MS) || !!this.linkWaiters.get(m.id)?.length;
+      this.log(`machine ${m.id} was left ${left} by a restart: the provider says ${seen?.state ?? "nothing"}${wanted ? ", waking it" : ""}`);
+      // A wake is asked for again also when the machine runs: the provider takes it as "is it up", and its agent dials.
+      if (wanted && !(this.links.has(m.id) && !asleep)) {
+        try {
+          return await this.wake(m, {});
+        } finally {
+          if (still()) this.setMachine(m, { state: this.unanswered(!asleep) });
+        }
+      }
+      this.setMachine(m, { state: this.links.has(m.id) && !asleep ? "ready" : this.unanswered(!asleep) });
+    });
+  }
+
+  /** Where the provider has the machine, when its driver can say (`MachineDriver.state`) and says it in time. */
+  private async providerState(m: Machine): Promise<ProviderState | undefined> {
+    if (!m.providerId || !this.o.driver.state) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), STATE_READ_MS)));
+    try {
+      return await Promise.race([this.o.driver.state(m.providerId), late]);
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * The state of a machine whose agent has not linked, from which the next request wakes it. `runs`: it runs, or may.
+   * With a provider that pauses by itself that is "ready": a request asks the provider when there is no link
+   * (`wokenLink`), and the idle clock runs from now on. Else "paused", the one state a wake starts from.
+   */
+  private unanswered(runs: boolean): "ready" | "paused" {
+    return runs && this.o.driver.capabilities.pausesIdle ? "ready" : "paused";
   }
 
   /** `timed: false`: the wake of a new thread's start, timed as that start (`marks.path` "resume"), not as a resume sample. */
   async resumeMachine(id: string, o: { timed?: boolean } = {}) {
     const m = this.machines.get(id);
     if (!m) throw new Error("no such machine");
-    if (m.state !== "paused") return;
+    // One wake for each machine: whoever asks during it waits for that one, and is told the same when it fails.
+    const under = this.resumes.get(id);
+    if (under) await under;
+    else if (m.state === "resuming") await this.takeUp(m);
+    if (this.machines.get(id) !== m) throw machineDeleted();
+    // Another who waited may have begun the next one first.
+    if (m.state !== "paused") return this.resumes.get(id);
+    return this.resumes.get(id) ?? this.oneResume(m, () => this.wake(m, o));
+  }
+
+  private async wake(m: Machine, o: { timed?: boolean }) {
+    const from = m.state;
     const w = o.timed === false ? undefined : this.wakeBegin(m.id);
     const admitted = this.admit({ action: "resume", size: m.size, teamId: m.teamId ?? null, pooled: m.pooled, machine: this.machineInfo(m) });
     if (admitted) await admitted;
-    if (m.state !== "paused") {
+    if (m.state !== from) {
       if (w) this.wakeLost(m.id, w);
       return;
     }
-    this.setMachine(m, { state: "resuming" });
+    this.setMachine(m, { state: "resuming", wakeAt: Date.now() });
     // The agent dials as soon as its VM runs, so its link is waited for from the provider's answer to the wake on,
     // beside the rest of the resume (the boot write), not after it. Each part is timed apart for the log.
     const asked = performance.now();
+    const limitMs = this.o.wakeLimitMs ?? WAKE_LIMIT_MS;
     let startMs: number | null = null;
     let onStarted!: () => void;
     const started = new Promise<void>((r) => (onStarted = r));
     const linked = started.then(() =>
-      this.links.has(m.id) ? undefined : Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]),
+      this.links.has(m.id) ? undefined : Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, limitMs))]),
     );
     linked.catch(() => {});
     const resuming = (async () => {
@@ -538,8 +691,18 @@ export class Control {
       });
       if (w) this.wakeLateMark(m.id, w, "provider_resumed");
     })();
+    resuming.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tooLate = false;
+    const late = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => {
+        tooLate = true;
+        rej(unreachable());
+      }, limitMs);
+    });
+    late.catch(() => {});
     try {
-      if ((await this.helloOrResume(m.id, resuming)) === "linked") {
+      if ((await Promise.race([this.helloOrResume(m.id, resuming), late])) === "linked") {
         // The agent dialed in while the provider's call was still out (its tail: the provider's bookkeeping, the
         // boot write): the machine can be used now, and its hello set it ready. The rest finishes behind.
         this.log(`machine ${m.id} linked before the provider answered: linked ${Math.round(performance.now() - asked)} ms`);
@@ -557,8 +720,12 @@ export class Control {
       if (await this.vmGone(m, e)) throw machineDeleted();
       // Not woken (the provider refused, or did not say in time): it is still paused, and the next request that
       // needs it asks again. Left as "resuming" it was never asked again, and every request waited for a link.
-      if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "paused" });
+      // One that did start (its provider said so, or never answered) has its idle clock from now on.
+      if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: this.unanswered(startMs !== null || tooLate) });
+      if (tooLate) this.log(`machine ${m.id}: its wake was not answered in ${limitMs} ms`);
       throw e;
+    } finally {
+      clearTimeout(timer);
     }
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
@@ -571,7 +738,8 @@ export class Control {
       `machine ${m.id} resumed: start ${startMs === null ? "?" : ms(startMs)} ms, ` +
         `boot write ${startMs === null ? "?" : ms(resumedMs - startMs)} ms, linked ${ms(performance.now() - asked)} ms`,
     );
-    if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
+    // No link in time: it runs with an agent that does not dial. The next request asks again.
+    if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: this.links.has(m.id) ? "ready" : this.unanswered(true) });
     // An agent that kept its socket through the pause says no hello: the link it has is the one. (A prompt's wake
     // ends at its turn_start, which a held socket that is dead never sends.)
     if (w && !w.promptId && this.links.has(m.id)) this.wakeLinked(m.id);
@@ -739,9 +907,11 @@ export class Control {
     this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
+    this.whenLinked.delete(id);
     this.lastHarnesses.delete(id);
     this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
+    for (const [mid, p] of this.unheard) if (p.machineId === id) this.unheard.delete(mid);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
     // Its chats ended with it: each says so, where the person reads it when they open the chat again.
@@ -793,7 +963,18 @@ export class Control {
   /** Machines whose provider create is in flight in this life of the plane (`createMachine`). */
   private making = new Set<string>();
 
-  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null): Machine | null {
+  /** `by`: the chat that starts, if it may hold a spare. */
+  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null, by?: string): Machine | null {
+    const m = this.freeSpare(size, by);
+    if (!m) return null;
+    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
+    this.setMachine(m, { pooled: false, held: undefined, name: this.nextMachineName(), teamId, ownerId });
+    this.poolChanged();
+    return m;
+  }
+
+  /** The spare a start gets now, none held for another chat; for `by`, the one it holds already comes first. */
+  private freeSpare(size: MachineSize, by?: string): Machine | null {
     // Prefer one whose link is up and whose agents are warm; else any booting one.
     // One with no link is taken only while it can still be booting: a spare that has not dialed in for a minute
     // (its VM gone, or one this plane found in its store after a restart) would hold the chat on "machine" forever.
@@ -806,14 +987,63 @@ export class Control {
     // A spare that was paused is nobody's to take: its old link answers nothing, and what is sent on it would wake
     // it unasked. Whoever paused it wakes it, and it is taken once it has dialed in again.
     const asleep = (m: Machine) => m.state === "paused" || m.state === "pausing";
-    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && !asleep(m) && (this.links.has(m.id) || booting(m)));
-    cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
-    const m = cands[0];
-    if (!m) return null;
-    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
-    this.setMachine(m, { pooled: false, name: this.nextMachineName(), teamId, ownerId });
-    this.poolChanged();
-    return m;
+    /** Held for `by` (true), for another chat (false), or for nobody. */
+    const mine = (m: Machine) => (m.held && m.held.by === by ? true : m.held && m.held.until > now ? false : undefined);
+    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && !asleep(m) && mine(m) !== false && (this.links.has(m.id) || booting(m)));
+    cands.sort((a, b) => Number(mine(b) ?? false) - Number(mine(a) ?? false) || Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
+    return cands[0] ?? null;
+  }
+
+  /**
+   * The machine a chat that is about to start will run on, for who must ask that machine something first (a move asks
+   * whether its harness answers, before the chat stops here). It is the one `place` would take: a waiting spare, else a
+   * new one. A move that made its own waited for a whole machine while a spare stood by (production 2026-12-25: 30 and
+   * 33 s of a 45 s move, where a start on a waiting spare takes 4 s).
+   *
+   * The spare is held for `by`, not taken: it stays the pool's (nobody's plan, its own expiry), no other start gets it
+   * for `spareHoldMs`, and the chat's own start (`createThread` with `by`) takes it where any start takes its spare, after
+   * every check of a start. A chat that never starts, or whose start is refused, leaves nothing to give back.
+   */
+  async machineForChat(
+    o: { by: string; size?: MachineSize; agent: AgentKind; teamId: string | null; ownerId: string | null },
+    principal: Principal | null,
+  ): Promise<{ machine: Machine; spare: boolean }> {
+    const size = o.size ?? "sm";
+    for (const f of this.features) {
+      try {
+        const r = await f.placeThread?.({ agent: o.agent, size }, principal && { ...principal, teamId: o.teamId ?? principal.teamId }, this.ctx);
+        const m = r && this.machines.get(r.machineId);
+        if (m) return { machine: m, spare: false };
+      } catch (e) {
+        // "No model login": the chat brings the person's with its start, which asks again. Any other no is the answer.
+        if (!(e instanceof Refused && e.code === "cloud_setup_required")) throw e;
+      }
+    }
+    const spare = this.freeSpare(size, o.by);
+    if (spare) {
+      this.setMachine(spare, { held: { by: o.by, until: Date.now() + (this.o.spareHoldMs ?? SPARE_HOLD_MS) } });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("the machine did not connect")), this.o.linkWaitMs ?? 60_000);
+      });
+      try {
+        await Promise.race([this.startLink(spare.id), late]);
+        return { machine: spare, spare: true };
+      } catch (e) {
+        this.releaseSpare(spare.id, o.by);
+        // Held while it was still being made, and its making failed: the chat gets its own, as in `place`.
+        if (!(e instanceof NotMade)) throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { machine: await this.createMachine({ size, teamId: o.teamId, ownerId: o.ownerId }), spare: false };
+  }
+
+  /** `by` will not start on the spare it holds: any start may take it now. */
+  releaseSpare(id: string, by: string) {
+    const m = this.machines.get(id);
+    if (m?.pooled && m.held?.by === by) this.setMachine(m, { held: undefined });
   }
 
   /** Machines whose quiet link is being asked now, and who waits for each one's `pong`. */
@@ -1045,11 +1275,19 @@ export class Control {
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
+        link.takesOnce = msg.takesOnce === true;
+        link.typesOnce = msg.typesOnce === true;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
         this.wakeLinked(machineId);
-        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
+        const terms: Record<string, TermSeq> = {};
+        for (const [termId, o] of this.termOwners) {
+          // Asked for and nothing heard: all of it, whichever shell it is.
+          const has = o.out ?? (o.open ? (["", 0] satisfies TermSeq) : undefined);
+          if (o.machineId === machineId && has) terms[termId] = has;
+        }
+        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null, terms });
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
         this.linkWaiters.delete(machineId);
@@ -1059,9 +1297,16 @@ export class Control {
             link.send(o.open);
             o.on = link;
           }
+        // Sizes that changed while it slept, for which nobody woke it.
+        for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
+        this.whenLinked.delete(machineId);
         this.resendStarts(machineId, link);
+        this.resendUnheard(machineId, link);
         return;
       }
+      case "session.got":
+        this.unheard.delete(msg.mid);
+        return;
       case "warm":
         link.warm = msg.warm;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
@@ -1090,6 +1335,7 @@ export class Control {
         if (msg.ev.t === "text" && t.marks.first_text === undefined) this.mark(tid, "first_text");
         if (msg.ev.t === "turn_end" && t.marks.turn_end === undefined) this.mark(tid, "turn_end");
         if (msg.ev.t === "turn_start") this.wakeTurn(machineId, tid, msg.ev.id);
+        if (msg.ev.t === "turn_start" && msg.ev.id) this.unheard.delete(msg.ev.id); // begun: it has it, whatever became of its word
         // The prompt that waited on the wake failed on the machine: that wake has no ready time.
         if (msg.ev.t === "error" && this.wakes.get(machineId)?.threadId === tid && this.wakes.get(machineId)?.promptId) this.wakeLost(machineId);
         if (msg.ev.t === "status") this.setThread(t, { status: msg.ev.status });
@@ -1105,9 +1351,25 @@ export class Control {
       case "term.data":
       case "term.exit": {
         const owner = this.termOwners.get(msg.termId);
+        const nothingHeard = !!owner?.open;
         if (owner?.open) owner.open = undefined;
+        if (msg.op === "term.data" && msg.seq && owner) {
+          // Which of it its client has is not known here any more: better a gap than all of it twice.
+          if (msg.again && !owner.out && !nothingHeard) return;
+          const data = unheardOf(owner, msg.data, msg.seq);
+          if (data) owner.sub.send({ op: "term.data", termId: msg.termId, data });
+          return;
+        }
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
+        return;
+      }
+      case "term.typed": {
+        const owner = this.termOwners.get(msg.termId);
+        if (!owner) return;
+        // The machine has met this viewer now. One that has not, when the terminal is asked for again, has a new shell.
+        if (owner.reopen?.op === "term.open" && owner.reopen.typed?.w === msg.w && msg.at !== null) owner.reopen.typed.known = true;
+        owner.sub.send(msg);
         return;
       }
       case "term.have":
@@ -1193,20 +1455,22 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"]) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false) {
     link.warm = warm;
+    link.takesOnce = takesOnce;
+    link.typesOnce = typesOnce;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
   }
 
   /** A client socket's subscriptions, without sending a snapshot again. */
-  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string }[] }) {
+  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string; out?: TermSeq }[] }) {
     if (a.all) this.globalSubs.add(sub);
     for (const id of a.threads ?? []) {
       let set = this.subs.get(id);
       if (!set) this.subs.set(id, (set = new Set()));
       set.add(sub);
     }
-    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub });
+    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub, out: t.out });
   }
 
   /** Threads whose first turn was cancelled before their session start went out. */
@@ -1262,6 +1526,7 @@ export class Control {
    * nothing dials in, and there is no link to ask on. The driver is asked to wake it, at most once in ten seconds.
    */
   private async wokenLink(m: Machine): Promise<Link> {
+    if (m.state === "resuming" || this.resumes.has(m.id)) await this.resumeMachine(m.id);
     if (!this.links.has(m.id) && this.o.driver.capabilities.pausesIdle && (m.state === "ready" || m.state === "busy")) {
       // A quiet link that did not answer is being woken already (`probe`): that is the ask, counted from now.
       const asking = this.probing.get(m.id);
@@ -1311,15 +1576,16 @@ export class Control {
    * pauses machines unasked, a link that has been quiet (a turn that waited long for its answer) is asked first
    * and the machine woken: sent on the link as it was, the answer was lost and the turn waited for ever.
    */
-  private threadSend(t: ThreadInfo, msg: ToMachine) {
+  private threadSend(t: ThreadInfo, msg: NamedMessage) {
     if (!t.machineId) return;
     const m = this.machines.get(t.machineId);
     const l = this.links.get(t.machineId);
     // A machine this plane paused has no turn that waits; a driver that does not pause unasked is as before.
-    if (!m || m.state === "paused" || !this.o.driver.capabilities.pausesIdle || (l && !this.linkQuiet(m.id, l))) return void l?.send(msg);
+    if (!m || m.state === "paused") return void l?.send(msg);
+    if (!this.o.driver.capabilities.pausesIdle || (l && !this.linkQuiet(m.id, l))) return this.sendNamed(t, l, msg);
     this.rt.waitUntil(
       this.threadLink(t).then(
-        (link) => link.send(msg),
+        (link) => this.sendNamed(t, link, msg),
         (e) => this.log(`thread ${t.id}: ${msg.op} not delivered: ${(e as Error).message}`),
       ),
     );
@@ -1392,6 +1658,7 @@ export class Control {
     this.t0.delete(id);
     this.pendingStart.delete(id);
     this.cancelledStart.delete(id);
+    for (const [mid, p] of this.unheard) if (p.threadId === id) this.unheard.delete(mid);
     this.subs.delete(id);
     this.o.store.deleteThread(id);
     return "deleted";
@@ -1401,8 +1668,9 @@ export class Control {
    * The start path. Answers as soon as the thread exists (the page can render and subscribe),
    * then places the machine and starts the agent with the first prompt pipelined into the
    * same message, so no round trip separates "agent ready" from "prompt sent".
+   * `by`: who held a spare for this start (`machineForChat`); it gets that one first.
    */
-  createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
+  createThread(req: CreateThreadRequest, principal: Principal | null = null, by?: string): ThreadInfo {
     // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
     // retried a request whose answer it lost) answers the thread the first one made, and makes no second
     // machine. One that failed does not count: starting the chat again is how a person retries it.
@@ -1444,7 +1712,7 @@ export class Control {
     for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
     this.rt.waitUntil(
-      this.place(t, req, principal, promptId).catch((e) => {
+      this.place(t, req, principal, promptId, by).catch((e) => {
         // A start something already ended (a host's own limit on a start, say) has said why.
         if (t.status === "error") return;
         this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
@@ -1454,7 +1722,7 @@ export class Control {
     return t;
   }
 
-  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string) {
+  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string, by?: string) {
     const size = req.size ?? "sm";
     let m: Machine | null = null;
     let path: StartMarks["path"];
@@ -1476,7 +1744,7 @@ export class Control {
       if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
       path = m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id, { timed: false });
-    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null))) {
+    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null, by))) {
       path = "pool";
     } else {
       m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });
@@ -1605,6 +1873,48 @@ export class Control {
       p.sends++;
       this.log(`machine ${machineId} linked again before session ${t.sessionId} was ready: its start is sent again`);
       link.send(p.msg);
+      this.sentAgain({ op: "session.start", sends: p.sends });
+    }
+  }
+
+  /** Sends what a person did in a chat, and keeps it until the agent says it has it. No link now: the next one gets it. */
+  private sendNamed(t: ThreadInfo, link: Link | undefined, what: NamedMessage, mid = newId("m")) {
+    if (!t.machineId) return;
+    const msg = { ...what, mid };
+    if (!link || link.takesOnce) this.unheard.set(mid, { threadId: t.id, machineId: t.machineId, on: link ?? null, at: Date.now(), msg, sends: link ? 1 : 0 });
+    link?.send(msg);
+  }
+
+  /** A machine linked (again): what its agent has not said it has goes again, in order. */
+  private resendUnheard(machineId: string, link: Link) {
+    for (const [mid, p] of this.unheard) {
+      if (p.machineId !== machineId || p.on === link) continue;
+      // Too old, for a message: the person has long seen no answer, and a turn that starts by itself now would surprise them.
+      const late = p.msg.op === "session.prompt" && Date.now() - p.at > PROMPT_AGAIN_MS;
+      const gone = this.threads.get(p.threadId)?.machineId !== machineId;
+      // An agent that does not take a message once gets only what was never sent.
+      if (late || gone || p.sends >= 4 || (p.sends > 0 && !link.takesOnce)) {
+        this.unheard.delete(mid);
+        continue;
+      }
+      if (p.sends > 0) this.log(`machine ${machineId} linked again before it had ${p.msg.op} ${mid}: sent again`);
+      if (!link.takesOnce) this.unheard.delete(mid);
+      p.sends++;
+      p.on = link;
+      // One from before a restart has none (`kept`): its env is not written down.
+      if (p.msg.op === "session.prompt" || p.msg.op === "session.config") p.msg.resume ??= this.resumeOf(this.threads.get(p.threadId)!);
+      if (link.takesOnce) this.unheard.set(mid, p);
+      link.send(p.msg);
+      if (p.sends > 1) this.sentAgain({ op: p.msg.op, sends: p.sends });
+    }
+  }
+
+  /** Tells the host, after the send: a counter that throws must not cost the message, nor the ones behind it. */
+  private sentAgain(what: SentAgain) {
+    try {
+      this.o.onSentAgain?.(what);
+    } catch (e) {
+      this.log(`onSentAgain threw: ${(e as Error)?.message ?? e}`);
     }
   }
 
@@ -1715,10 +2025,23 @@ export class Control {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`no thread ${threadId}`);
     const promptId = newId("p");
-    const link = await this.threadLink(t, "prompt", promptId);
+    const waiting = { threadId, stopped: false };
+    this.unsent.add(waiting);
+    let link: Link;
+    try {
+      link = await this.threadLink(t, "prompt", promptId);
+    } finally {
+      this.unsent.delete(waiting);
+    }
     const content = extra.content?.length ? extra.content : undefined;
     this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) });
-    link.send({ op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) });
+    if (waiting.stopped) {
+      // Stopped while the machine was still being reached: the message stays in the chat and starts nothing.
+      const w = t.machineId ? this.wakes.get(t.machineId) : undefined;
+      if (w?.promptId === promptId) this.wakeLost(t.machineId!, w);
+      return promptId;
+    }
+    this.sendNamed(t, link, { op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) }, promptId);
     return promptId;
   }
 
@@ -1761,7 +2084,7 @@ export class Control {
     if (patch.mode !== undefined) next.mode = patch.mode;
     if (patch.config) next.config = { ...t.config, ...patch.config };
     this.setThread(t, next);
-    link.send({ op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume });
+    this.sendNamed(t, link, { op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume });
   }
 
   /** Answers an ask-user question (`question` event). */
@@ -1772,6 +2095,7 @@ export class Control {
 
   /** Drops a prompt that is still queued behind the running turn. */
   unqueue(threadId: string, promptId: string) {
+    this.unheard.delete(promptId);
     const t = this.threads.get(threadId);
     if (t) this.threadSend(t, { op: "session.unqueue", sessionId: t.sessionId, promptId });
   }
@@ -1823,9 +2147,13 @@ export class Control {
   cancel(threadId: string) {
     const t = this.threads.get(threadId);
     if (!t) return;
+    // A message on its way does not start after Stop: neither one that waits for the machine, nor one sent and not heard of.
+    for (const w of this.unsent) if (w.threadId === threadId) w.stopped = true;
+    const drop = [...this.unheard].filter(([, p]) => p.threadId === threadId && p.msg.op === "session.prompt").map(([mid]) => mid);
+    for (const mid of drop) this.unheard.delete(mid);
     // Before the session start has gone out there is nothing on a machine to cancel yet: remember it.
     if (t.status === "starting" && t.marks.session_sent === undefined) return void this.cancelledStart.add(threadId);
-    this.threadSend(t, { op: "session.cancel", sessionId: t.sessionId });
+    this.threadSend(t, { op: "session.cancel", sessionId: t.sessionId, ...(drop.length ? { drop } : {}) });
   }
 
   permission(threadId: string, requestId: string, optionId: string) {
@@ -1867,6 +2195,10 @@ export class Control {
 
   // ---------- terminals ----------
 
+  /** How far this side has a terminal's output, for a runtime that keeps it over a loss of memory. */
+  termOut(termId: string): TermSeq | undefined {
+    return this.termOwners.get(termId)?.out;
+  }
   /** The client socket that opened a terminal; only it may drive the terminal. */
   termOwner(termId: string): Subscriber | undefined {
     return this.termOwners.get(termId)?.sub;
@@ -1875,9 +2207,9 @@ export class Control {
    * Opens a terminal on a machine. With `threadId`, a chat on that machine, it opens where the chat's agent works:
    * the folder brought for it, its clone, or its own folder. Without, or for a chat of another machine, at home.
    */
-  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string) {
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom) {
     // Known from now on: what is typed before the machine is there (it may be waking) waits for the open.
-    const o: TermOwner = { machineId, sub, queue: [], queued: 0 };
+    const o: TermOwner = { machineId, sub, queue: [], queued: 0, out: this.termOwners.get(termId)?.out };
     this.termOwners.set(termId, o);
     this.termTouch(machineId);
     const opening = (async () => {
@@ -1892,7 +2224,7 @@ export class Control {
       if (this.termOwners.get(termId) !== o) return;
       const t = threadId ? this.threads.get(threadId) : undefined;
       const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
+      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place, ...(typed ? { typed: { ...typed } } : {}) };
       this.termDrain(termId, o, link);
     })();
     // The answer comes on the machine's socket (it may be waking): stay in memory for it (a no-op on a long-lived process).
@@ -1904,11 +2236,39 @@ export class Control {
    * answers nothing: keys sent on it were lost, and the terminal looked frozen for good. So a quiet link is asked
    * first and the machine woken (`waitLink`), and the keys of one terminal go out in the order they came.
    */
-  termInput(termId: string, data: string) {
-    this.termSend(termId, { op: "term.input", termId, data }, data.length);
+  termInput(termId: string, data: string, typed?: TypedAt) {
+    if (!typed) return this.termSend(termId, { op: "term.input", termId, data }, data.length);
+    this.termSend(termId, { op: "term.input", termId, data, typed }, data.length, Date.now() - typed.age);
   }
-  termResize(termId: string, cols: number, rows: number) {
-    this.termSend(termId, { op: "term.resize", termId, cols, rows }, 0);
+  termResize(termId: string, cols: number, rows: number, wake = true) {
+    const o = this.termOwners.get(termId);
+    const msg: ToMachine = { op: "term.resize", termId, cols, rows };
+    if (wake || !o || o.queue) return this.termSend(termId, msg, 0);
+    this.sendAwake(o.machineId, `resize ${termId}`, (link) => this.termOwners.get(termId) === o && this.termDeliver(o, link, [msg]));
+  }
+
+  private whenLinked = new Map<string, Map<string, (link: Link) => void>>();
+  /**
+   * For what is not worth waking a machine: `send` runs now where there is a link. A link that may be a paused machine's
+   * gets it too, and as it may never arrive there, the machine's next link gets it again: the last one of each `key`, and
+   * the newest AWAKE_MAX of them, as a client names them.
+   */
+  sendAwake(machineId: string, key: string, send: (link: Link) => void) {
+    const l = this.links.get(machineId);
+    const later = this.whenLinked.get(machineId) ?? new Map<string, (link: Link) => void>();
+    later.delete(key);
+    if (l) send(l);
+    if (!l || this.machines.get(machineId)?.state === "paused" || this.linkQuiet(machineId, l)) later.set(key, send);
+    if (later.size > AWAKE_MAX) later.delete(later.keys().next().value!);
+    if (later.size) this.whenLinked.set(machineId, later);
+    else this.whenLinked.delete(machineId);
+  }
+  /** Somebody types into a stream terminal and the machine has not confirmed it: one asleep, or with no link, wakes. */
+  wakeForTyping(machineId: string): Promise<unknown> {
+    this.termTouch(machineId);
+    const woken = this.termLink(machineId);
+    this.rt.waitUntil(woken.catch(() => {}));
+    return woken;
   }
   termClose(termId: string) {
     const o = this.termOwners.get(termId);
@@ -1937,7 +2297,7 @@ export class Control {
    * socket open and answers nothing, so keystrokes sent on it were lost with no echo and no error. Until the link
    * answers (or the machine is woken and dials in again), what is typed is kept in order, up to `termQueueBytes`.
    */
-  private termSend(termId: string, msg: ToMachine, bytes: number) {
+  private termSend(termId: string, msg: ToMachine, bytes: number, typed?: number) {
     const o = this.termOwners.get(termId);
     if (!o) return;
     this.termTouch(o.machineId);
@@ -1966,13 +2326,13 @@ export class Control {
       o.dropped = (o.dropped ?? 0) + 1;
       return;
     }
-    o.queue.push(msg);
+    o.queue.push({ msg, ...(typed === undefined ? {} : { typed }) });
     o.queued = (o.queued ?? 0) + size;
   }
 
   /** The link answered: what waited goes on it, in the order it was typed. */
   private termDrain(termId: string, o: TermOwner, link: Link) {
-    const q = o.queue ?? [];
+    let q = o.queue ?? [];
     o.queue = undefined;
     o.queued = 0;
     if (o.dropped) this.log(`terminal ${termId}: ${o.dropped} typed message(s) dropped while machine ${o.machineId} woke`);
@@ -1981,20 +2341,32 @@ export class Control {
       if (o.closed) link.send({ op: "term.close", termId });
       return;
     }
-    this.termDeliver(o, link, q);
+    // By this side's clock: the machine's is wrong right after a wake. Nothing numbered after it goes either: the end of a
+    // command without its start could be another command. Its viewer says so to the person (it keeps what is unconfirmed).
+    if (q.some((w) => w.typed !== undefined && Date.now() - w.typed > TYPED_MS)) {
+      const typed = q.filter((w) => w.typed !== undefined).length;
+      this.log(`terminal ${termId}: machine ${o.machineId} took over a minute: ${typed} typed message(s) not sent`);
+      q = q.filter((w) => w.typed === undefined);
+    }
+    this.termDeliver(o, link, q.map((w) => w.msg));
   }
 
   /** Sends on a link, the terminal's open first when it was never asked for on this one (the machine dialed in again). */
   private termDeliver(o: TermOwner, link: Link, msgs: ToMachine[]) {
     if (o.on !== link && o.reopen) link.send(o.reopen);
     o.on = link;
-    for (const m of msgs) link.send(m);
+    for (const m of msgs) {
+      // Sent before, and this agent would type it a second time.
+      if (m.op === "term.input" && m.typed?.again && !link.typesOnce) continue;
+      link.send(m);
+    }
   }
 
   shutdown() {
     this.idleTimer?.();
     this.pingTimer?.();
     this.startSweep?.();
+    this.wakeSweep?.();
     this.poolRetry.stop();
     for (const f of this.features) f.shutdown?.(this.ctx);
     this.o.store.flush();

@@ -503,16 +503,19 @@ fn signal_pidfd(fd: RawFd, number: libc::c_int) -> io::Result<()> {
 }
 /// Stops on the child-exit cancellation token, closed signal stream, or
 /// forwarding error. The owned pidfd only ever addresses the original child.
+/// Hands the streams back with whether it forwarded a signal, so a second try
+/// ([`run`]) misses none and never follows a request to stop.
 async fn forward_signals(
     pidfd: OwnedFd,
     signals: [Signal; 3],
     stop: CancellationToken,
-) -> Result<i32> {
+) -> Result<([Signal; 3], bool)> {
     let [mut term, mut int, mut hup] = signals;
+    let mut forwarded = false;
     loop {
         let (received, number) = tokio::select! {
             biased;
-            _ = stop.cancelled() => return Ok(0),
+            _ = stop.cancelled() => return Ok(([term, int, hup], forwarded)),
             v = term.recv() => (v, libc::SIGTERM),
             v = int.recv() => (v, libc::SIGINT),
             v = hup.recv() => (v, libc::SIGHUP),
@@ -520,6 +523,7 @@ async fn forward_signals(
         if received.is_none() {
             return Err("signal stream closed".into());
         }
+        forwarded = true;
         if let Err(error) = signal_pidfd(pidfd.as_raw_fd(), number)
             && error.raw_os_error() != Some(libc::ESRCH)
         {
@@ -546,12 +550,16 @@ async fn start_service(
 }
 /// Handoff ends within 20 s or on child exit. Services stop on child exit,
 /// accept failure, cancellation or future drop; JoinSet drop aborts all tunnels.
+///
+/// `pinned` (the plan's descriptors) is dropped right before the ack: while it is still there the
+/// sandboxed program cannot have run, so the caller may try again.
 async fn session(
     child: &mut Child,
     socket: UnixStream,
     options: &Options,
     policy: rules::WritePolicy,
     relay_stop: CancellationToken,
+    pinned: &mut Option<Vec<OwnedFd>>,
 ) -> Result<i32> {
     socket.set_nonblocking(true).map_err(|e| e.to_string())?;
     let socket = AsyncFd::new(socket).map_err(|e| e.to_string())?;
@@ -594,6 +602,7 @@ async fn session(
     }
     let fd = socket.as_raw_fd();
     let flags = libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT;
+    *pinned = None;
     // SAFETY: live socket and one readable byte; never block or raise SIGPIPE.
     if unsafe { libc::send(fd, b"1".as_ptr().cast(), 1, flags) } != 1 {
         return Err(format!("handoff ack: {}", io::Error::last_os_error()));
@@ -683,10 +692,110 @@ pub fn remote_alias_probe(paths: &Paths) -> Result<bwrap::AliasProbe> {
 
 /// Setup collections are finite. Signal relay ends with session; on failure,
 /// SIGKILL/reaping has a five-second deadline and kill_on_drop is a final backstop.
+///
+/// The plan pins every file and folder of the HOME by descriptor, and bwrap mounts them a moment
+/// later. A program that replaces one in between (Claude Code rewrites `~/.claude.json` by rename)
+/// leaves a descriptor with no path, and bwrap stops with "Can't find source path
+/// /proc/self/fd/N". Nothing ran yet then ([`session`] `pinned`), so the keeper plans again from
+/// the HOME as it is now, up to [`TRIES`] times. Any other failure, one after the program could
+/// start, and one after a signal to stop are final, as before.
 async fn run(options: Options) -> Result<i32> {
-    let term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
-    let int = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
-    let hup = signal(SignalKind::hangup()).map_err(|e| e.to_string())?;
+    let signals = [
+        signal(SignalKind::terminate()).map_err(|e| e.to_string())?,
+        signal(SignalKind::interrupt()).map_err(|e| e.to_string())?,
+        signal(SignalKind::hangup()).map_err(|e| e.to_string())?,
+    ];
+    tries(signals, async |signals| attempt(&options, signals).await).await
+}
+
+/// Runs `attempt` until it ends for good or [`TRIES`] times; it hands back what the next one
+/// needs only when another try can help.
+async fn tries<S>(
+    mut state: S,
+    mut attempt: impl AsyncFnMut(S) -> (Result<i32>, Option<(&'static str, S)>),
+) -> Result<i32> {
+    let mut n = 1;
+    loop {
+        let (result, again) = attempt(state).await;
+        let Some((kind, back)) = again.filter(|_| result.is_err() && n < TRIES) else {
+            return result;
+        };
+        eprintln!("remote sandbox keeper: {REPLACED}{kind} try={n}");
+        state = back;
+        n += 1;
+    }
+}
+
+/// How often [`run`] plans the sandbox before it gives up.
+const TRIES: u32 = 5;
+/// How a plan's error starts when a file of the HOME came, went or was replaced while it was read.
+const CHANGED: [&str; 6] = [
+    "HOME child changed",
+    "cannot stat HOME child",
+    "cannot snapshot",
+    "bind source changed",
+    "cannot canonicalize bind source",
+    "cannot open bind source",
+];
+/// The line [`run`] writes to stderr before another try, followed by the kind of the replaced
+/// source ([`source_kind`]): a fixed word, never a name.
+pub const REPLACED: &str = "pinned source replaced before start: kind=";
+
+/// The kind of the first of `fds` that has no path any more, by where `argv` mounts it. None:
+/// every one still has its path.
+fn replaced_source(argv: &[String], fds: &[OwnedFd], paths: &Paths) -> Option<&'static str> {
+    fds.iter().find_map(|fd| {
+        let link = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).ok()?;
+        if !link.as_os_str().as_encoded_bytes().ends_with(b" (deleted)") {
+            return None;
+        }
+        let number = fd.as_raw_fd().to_string();
+        let at = argv
+            .windows(3)
+            .find_map(|w| match w {
+                [flag, n, at] if flag.ends_with("bind-fd") && *n == number => Some(at),
+                _ => None,
+            })
+            .map(PathBuf::from);
+        let folder = file_metadata(fd.as_raw_fd()).is_ok_and(|m| m.is_dir());
+        Some(at.map_or("other", |at| source_kind(&at, folder, paths)))
+    })
+}
+
+/// Which kind of place `at` is: a fixed word for the log.
+fn source_kind(at: &Path, folder: bool, paths: &Paths) -> &'static str {
+    let claude = paths.home.join(".claude");
+    if at == paths.cwd {
+        "chat_folder"
+    } else if at == paths.tmp || at == paths.claude_tmp_project {
+        "temp_folder"
+    } else if at.starts_with(&paths.claude_project) {
+        "claude_project"
+    } else if at.starts_with(&claude) {
+        if folder { "claude_folder" } else { "claude_file" }
+    } else if at.starts_with(&paths.home) {
+        if folder { "home_folder" } else { "home_file" }
+    } else {
+        "other"
+    }
+}
+
+/// One try of [`run`], and what to try again with when a pinned source was replaced before the
+/// program could start.
+async fn attempt(
+    options: &Options,
+    signals: [Signal; 3],
+) -> (Result<i32>, Option<(&'static str, [Signal; 3])>) {
+    let mut retry = None;
+    let result = attempt_inner(options, signals, &mut retry).await;
+    (result, retry)
+}
+
+async fn attempt_inner(
+    options: &Options,
+    signals: [Signal; 3],
+    retry: &mut Option<(&'static str, [Signal; 3])>,
+) -> Result<i32> {
     let paths = &options.paths;
     let (policy, denies) = remote_policy(paths)?;
     let writable = [
@@ -728,7 +837,15 @@ async fn run(options: Options) -> Result<i32> {
         return Err("mountinfo exceeds 4 MiB".into());
     }
     let mountinfo = String::from_utf8(mountinfo).map_err(|_| "mountinfo is not UTF-8")?;
-    let (mut argv, bind_fds) = bwrap::plan(paths, &denies, &mountinfo, &prefix)?;
+    let (mut argv, bind_fds) = match bwrap::plan(paths, &denies, &mountinfo, &prefix) {
+        Ok(plan) => plan,
+        Err(error) => {
+            if CHANGED.iter().any(|says| error.starts_with(says)) {
+                *retry = Some(("while_planning", signals));
+            }
+            return Err(error);
+        }
+    };
     let separator =
         argv.iter().position(|arg| arg == "--").ok_or("bwrap plan has no command separator")?;
     argv.splice(
@@ -737,6 +854,7 @@ async fn run(options: Options) -> Result<i32> {
     );
     argv.push(options.program.clone());
     argv.extend(options.args.iter().cloned());
+    let pinned_argv = argv.clone();
     let child_fd = child_end.as_raw_fd();
     let keeper_pid = std::process::id() as libc::pid_t;
     let bwrap_raw = bwrap_fd.as_raw_fd();
@@ -785,15 +903,21 @@ async fn run(options: Options) -> Result<i32> {
     let pidfd =
         open_pidfd(child.id().ok_or("bwrap has no PID")?).map_err(|e| format!("pin bwrap: {e}"))?;
     drop(child_end);
-    drop(bind_fds);
     drop(exe_fd);
     drop(bwrap_fd);
     let relay_stop = CancellationToken::new();
-    let relay = tokio::spawn(forward_signals(pidfd, [term, int, hup], relay_stop.clone()));
-    let result = session(&mut child, parent, &options, policy, relay_stop.clone()).await;
+    let relay = tokio::spawn(forward_signals(pidfd, signals, relay_stop.clone()));
+    let mut pinned = Some(bind_fds);
+    let result =
+        session(&mut child, parent, options, policy, relay_stop.clone(), &mut pinned).await;
+    let replaced = pinned.and_then(|fds| replaced_source(&pinned_argv, &fds, paths));
     relay_stop.cancel();
     let relay_result = relay.await.map_err(|e| format!("signal relay: {e}"))?;
     let result = match (result, relay_result) {
+        (Err(error), Ok((signals, false))) => {
+            *retry = replaced.map(|kind| (kind, signals));
+            Err(error)
+        }
         (Err(error), _) => Err(error),
         (Ok(code), Ok(_)) => Ok(code),
         (Ok(_), Err(error)) => Err(error),

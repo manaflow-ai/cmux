@@ -209,6 +209,58 @@ fn subagent_change_fields(
     (out, has_workflow_agents, workflow_agents_full)
 }
 
+/// Heavy tool-call payload keys on a `permission_auto` record that duplicate the accompanying
+/// `tool_call` record and are unread by transcript permission receipts (`PermissionRecordRow`)
+/// unless the ask carries a plan approval.
+const PERMISSION_AUTO_HEAVY_KEYS: &[&str] = &["args", "rawInput", "content", "rawOutput"];
+
+fn tool_call_carries_plan(tool: &Map<String, Value>) -> bool {
+    if tool
+        .get("_meta")
+        .and_then(|m| m.pointer("/acpmux/plan/markdown"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return true;
+    }
+    if tool.get("_meta").and_then(|m| m.pointer("/claude/tool")).and_then(Value::as_str)
+        == Some("ExitPlanMode")
+    {
+        return true;
+    }
+    tool.get("kind").and_then(Value::as_str) == Some("switch_mode")
+}
+
+/// Strips redundant heavy tool-call payloads (`args`, `rawInput`, `content`, `rawOutput`) from
+/// non-plan `permission_auto` records during byte-bounded page reads (`omit_superseded`).
+/// Full-access harnesses (notably Antigravity) can log 20-70 KB per auto-approved tool call
+/// (duplicating the tool input across `args`, `rawInput`, and `content`), crowding out actual
+/// conversation rows from the 256 KB `settled-view.json` and initial transcript page.
+fn compact_permission_auto(rec: &mut EventRecord) {
+    let Some(req) = rec.msg.get_mut("request").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let strip_if_non_plan = |tool: &mut Map<String, Value>| {
+        if tool_call_carries_plan(tool) {
+            return;
+        }
+        for key in PERMISSION_AUTO_HEAVY_KEYS {
+            tool.remove(*key);
+        }
+    };
+    if let Some(tool) = req.get_mut("toolCall").and_then(Value::as_object_mut) {
+        strip_if_non_plan(tool);
+    }
+    if let Some(tool) = req
+        .get_mut("subject")
+        .and_then(Value::as_object_mut)
+        .and_then(|s| s.get_mut("toolCall"))
+        .and_then(Value::as_object_mut)
+    {
+        strip_if_non_plan(tool);
+    }
+}
+
 /// Removes `params.update.parentMessages` when `_meta.acpmux.subagents` already holds
 /// `parentMessages`, eliminating the legacy 2x duplication on disk reads.
 fn strip_duplicate_update_parent_messages(rec: &mut EventRecord) {
@@ -286,6 +338,10 @@ impl Superseded {
             )
         {
             return self.read_subagent(rec, delivered);
+        }
+        if rec.dir == "mux" && rec.kind == "permission_auto" {
+            compact_permission_auto(rec);
+            return SupersededVerdict::Keep;
         }
         if rec.kind != "tool_call" && rec.kind != "tool_call_update" {
             return SupersededVerdict::Keep;
