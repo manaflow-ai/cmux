@@ -105,15 +105,7 @@ async fn production_spawn(tag: &str, vm_host: bool) {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let mut ready = String::new();
-    tokio::time::timeout(
-        Duration::from_secs(45),
-        BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut ready),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    let ready: Value = serde_json::from_str(&ready).unwrap();
+    let ready = ready(&mut daemon).await;
     // The listener takes its token only from a header, never the URL (`server/ws_auth.rs`).
     let (base, token) = ready["webUrl"].as_str().unwrap().split_once("#token=").unwrap();
     let mut url = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
@@ -298,12 +290,17 @@ async fn machine_daemon(d: &Path) -> tokio::process::Child {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    // Its log shares this stdout: the ready line is the first JSON one.
+    ready(&mut daemon).await;
+    daemon
+}
+
+/// The daemon's ready line, within 45 seconds: the first JSON line, as its log shares this stdout.
+async fn ready(daemon: &mut tokio::process::Child) -> Value {
     let mut out = BufReader::new(daemon.stdout.take().unwrap()).lines();
-    tokio::time::timeout(Duration::from_secs(45), async {
+    let ready = tokio::time::timeout(Duration::from_secs(45), async {
         while let Some(line) = out.next_line().await.unwrap() {
             if line.starts_with('{') {
-                return;
+                return serde_json::from_str(&line).unwrap();
             }
         }
         panic!("the daemon ended before it was ready");
@@ -312,7 +309,7 @@ async fn machine_daemon(d: &Path) -> tokio::process::Child {
     .expect("daemon ready");
     // Read on, so a later log line never meets a closed pipe. Ends with the daemon.
     tokio::spawn(async move { while let Ok(Some(_)) = out.next_line().await {} });
-    daemon
+    ready
 }
 
 /// A connection as the machine's session host opens one for its owner.
