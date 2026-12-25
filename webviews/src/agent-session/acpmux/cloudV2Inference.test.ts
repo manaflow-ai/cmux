@@ -33,6 +33,7 @@ import {
   cloudV2TurnRefusal,
 } from "./cloudV2StartRefused";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
+import { CLOUD_TEAM_CHANGE_EVENT } from "./cloudMachines";
 
 const retention = (over: Partial<NonNullable<InferenceTiers["retention"]>> = {}) => ({
   available: true,
@@ -276,6 +277,14 @@ function fakeBridge(reply: (value: string) => unknown) {
     },
   };
   return { bridge, asked, tickets };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 test("the consent ask reads the status first and shows the sheet only when there is something to agree to", async () => {
@@ -930,6 +939,64 @@ test("a slow status read cannot overwrite consent and an inactive response canno
   expect(store.get()?.retention?.active).toBe(true);
   store.connect(fakeBridge(() => answer(tiers("retained"))).bridge);
   await expect(store.port().set("cloud_inference", "agree", { ticket: "click" })).rejects.toThrow();
+});
+
+test("an account or team change clears paid drafts, consent and stale reads before fetching new offers", async () => {
+  const target = new EventTarget();
+  const store = new CloudInferenceStore();
+  const oldStatus = deferred<unknown>();
+  const old = fakeBridge((value) => (value === "status" ? oldStatus.promise : answer(tiers("retained"))));
+  store.connect(old.bridge);
+  const oldOffer = { ...includedOffer(tiers("retained"))!, inferenceMode: "zdr" as const };
+  store.hear(answer(tiers("retained")));
+  store.pin(oldOffer, "cloud");
+  const consent = store.askConsent();
+  expect(store.consent()).toBeDefined();
+  const staleTicket = await store.port().ticket("cloud_inference", "agree");
+  expect(staleTicket).toBe("t:agree");
+
+  const stop = store.followAccountChange(target);
+  try {
+    target.dispatchEvent(new Event(CLOUD_TEAM_CHANGE_EVENT));
+    expect(store.get()).toBeUndefined();
+    expect(store.consent()).toBeUndefined();
+    expect(store.modeFor("cloud", `${oldOffer.agent}/${oldOffer.model}`)).toBeUndefined();
+    await expect(store.port().set("cloud_inference", "agree", { ticket: staleTicket! })).rejects.toThrow("stale account");
+
+    // The new account's offer explicitly names the route. This proves the fresh status read wins
+    // without relying on the old account's pinned inference mode.
+    const fresh = tiers("zdr", {
+      offer: tiers("zdr").offer?.map((entry) => ({ ...entry, inference_mode: "zdr" as const })),
+    });
+    const next = fakeBridge(() => answer(fresh));
+    store.connect(next.bridge);
+    await store.refresh(true);
+    oldStatus.resolve(answer(tiers("retained")));
+    await consent;
+    expect(store.get()?.tier).toBe("zdr");
+    expect(store.modeFor("cloud", `${oldOffer.agent}/${oldOffer.model}`)).toBe("zdr");
+    expect(store.consent()).toBeUndefined();
+  } finally {
+    stop();
+  }
+});
+
+test("a pending consent read from the old account cannot open its sheet after a team change", async () => {
+  const target = new EventTarget();
+  const store = new CloudInferenceStore();
+  const oldStatus = deferred<unknown>();
+  store.connect(fakeBridge(() => oldStatus.promise).bridge);
+  const asking = store.askConsent();
+  const stop = store.followAccountChange(target);
+  try {
+    target.dispatchEvent(new Event(CLOUD_TEAM_CHANGE_EVENT));
+    oldStatus.resolve(answer(tiers("retained")));
+    await expect(asking).resolves.toBe("unknown");
+    expect(store.consent()).toBeUndefined();
+    expect(store.get()).toBeUndefined();
+  } finally {
+    stop();
+  }
 });
 
 test("a protected thread never changes to a shared route or starts spending when its trial ends", () => {

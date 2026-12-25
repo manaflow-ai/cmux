@@ -21,6 +21,7 @@ import { providerMarkId } from "../shared/harnessIcons";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { subscribeExperimentSwitches } from "../../experiments/switches";
 import { sameJson } from "../../sameJson";
+import { CLOUD_TEAM_CHANGE_EVENT } from "./cloudMachines";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -624,7 +625,40 @@ export class CloudInferenceStore {
   private bridge: InferenceBridge | undefined;
   private reading: Promise<InferenceTiers | undefined> | undefined;
   private failures = 0;
+  /** Changes only when the host changes account or team. `revision` also changes for every fresh answer. */
+  private accountGeneration = 0;
+  private tickets = new Map<string, number>();
+  private invalidatedTickets = new Set<string>();
   private readonly listeners = new Set<() => void>();
+
+  /**
+   * A Cloud account or team can change without replacing this pooled page. Draft inference choices,
+   * consent and status are account-owned, so invalidate them before asking the new account for its offers.
+   * In-flight bridge reads cannot be cancelled, but `revision` makes their answers stale and prevents them
+   * from restoring the previous account's paid route.
+   */
+  followAccountChange(target: EventTarget, reread = false): () => void {
+    const changed = () => {
+      this.accountGeneration += 1;
+      this.revision += 1;
+      this.reading = undefined;
+      this.asking = undefined;
+      this.picks = {};
+      for (const ticket of this.tickets.keys()) this.invalidatedTickets.add(ticket);
+      this.tickets.clear();
+      this.tiers = undefined;
+      this.heardAt = undefined;
+      this.failures = 0;
+      this.asked = undefined;
+      if (this.kept) keepLast(undefined);
+      this.changed();
+      // cloudMachines also handles this event and may hear the replacement offer. Queue our own
+      // read after every listener has invalidated its state, so an old answer can never win the race.
+      if (reread) queueMicrotask(() => void this.refresh(true));
+    };
+    target.addEventListener(CLOUD_TEAM_CHANGE_EVENT, changed);
+    return () => target.removeEventListener(CLOUD_TEAM_CHANGE_EVENT, changed);
+  }
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -709,7 +743,9 @@ export class CloudInferenceStore {
     const bridge = this.bridge;
     if (!bridge || (!force && this.failures >= 2)) return Promise.resolve(this.tiers);
     const revision = this.revision;
-    this.reading ??= bridge
+    if (this.reading) return this.reading;
+    let reading: Promise<InferenceTiers | undefined>;
+    reading = bridge
       .ask("status")
       .then(
         (answer) => {
@@ -721,19 +757,41 @@ export class CloudInferenceStore {
         },
       )
       .then(() => {
-        this.reading = undefined;
+        if (this.reading === reading) this.reading = undefined;
         return this.tiers;
       });
-    return this.reading;
+    this.reading = reading;
+    return reading;
   }
   /// The consent sheet's port: tickets at the press, the option set on a session nobody sees, the new status kept.
   port(): ConsentPort {
     return {
-      ticket: (_configId, value) => this.bridge?.ticket(value) ?? Promise.resolve(undefined),
+      ticket: async (_configId, value) => {
+        const bridge = this.bridge;
+        const generation = this.accountGeneration;
+        if (!bridge) return undefined;
+        const ticket = await bridge.ticket(value);
+        if (
+          typeof ticket !== "string" ||
+          generation !== this.accountGeneration ||
+          bridge !== this.bridge
+        )
+          return undefined;
+        this.invalidatedTickets.delete(ticket);
+        this.tickets.set(ticket, generation);
+        return ticket;
+      },
       set: async (_configId, value, to) => {
         // l10n-allow: never shown (the sheet says its own words).
-        if (!this.bridge) throw new Error("no bridge");
-        const answer = await this.bridge.ask(value, to.ticket);
+        const bridge = this.bridge;
+        const generation = this.accountGeneration;
+        if (!bridge) throw new Error("no bridge");
+        if (this.invalidatedTickets.has(to.ticket)) throw new Error("stale account");
+        const ticketGeneration = this.tickets.get(to.ticket);
+        if (ticketGeneration !== undefined && ticketGeneration !== generation) throw new Error("stale account");
+        const answer = await bridge.ask(value, to.ticket);
+        if (generation !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+        this.tickets.delete(to.ticket);
         const inference = cloudInferenceOf(answer);
         if (!inference?.retention?.active) throw new Error(""); // l10n-allow: the dialog shows its own error.
         this.hear(answer);
@@ -768,8 +826,12 @@ export class CloudInferenceStore {
       void this.refresh(true).then((fresh) => this.settleAsked(shown, fresh));
       return Promise.resolve("shown");
     }
-    this.asking ??= this.refresh(true)
+    if (this.asking) return this.asking;
+    const accountGeneration = this.accountGeneration;
+    let asking: Promise<"shown" | "agreed" | "unavailable" | "unknown">;
+    asking = this.refresh(true)
       .then((fresh) => {
+        if (accountGeneration !== this.accountGeneration) return "unknown" as const;
         const tiers = fresh ?? this.tiers;
         if (!tiers) return "unknown" as const;
         const view = consentView(tiers);
@@ -784,9 +846,10 @@ export class CloudInferenceStore {
         return "shown" as const;
       })
       .finally(() => {
-        this.asking = undefined;
+        if (this.asking === asking) this.asking = undefined;
       });
-    return this.asking;
+    this.asking = asking;
+    return asking;
   }
   /// One read for every press made while nothing was known.
   private asking: Promise<"shown" | "agreed" | "unavailable" | "unknown"> | undefined;
@@ -828,20 +891,28 @@ export class CloudInferenceStore {
   /// Turns shared-data mode off at once, on the person's press (the ticket is taken before anything is awaited).
   async revoke(): Promise<InferenceTiers | undefined> {
     const bridge = this.bridge;
+    const accountGeneration = this.accountGeneration;
     // l10n-allow: never shown.
     if (!bridge) throw new Error("no bridge");
     const ticket = await bridge.ticket("revoke");
-    this.hear(await bridge.ask("revoke", ticket));
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    const answer = await bridge.ask("revoke", ticket);
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    this.hear(answer);
     return this.tiers;
   }
   /// A team admin's switch: the mode on or off for the whole team.
   async team(on: boolean): Promise<InferenceTiers | undefined> {
     const bridge = this.bridge;
+    const accountGeneration = this.accountGeneration;
     // l10n-allow: never shown.
     if (!bridge) throw new Error("no bridge");
     const value = on ? "team:on" : "team:off";
     const ticket = await bridge.ticket(value);
-    this.hear(await bridge.ask(value, ticket));
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    const answer = await bridge.ask(value, ticket);
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
+    this.hear(answer);
     return this.tiers;
   }
   /// Ask for the selected pack type explicitly. If the bridge cannot sell it, the card opens Billing.
@@ -851,9 +922,11 @@ export class CloudInferenceStore {
     const bridge = this.bridge;
     // l10n-allow: never shown (the card says its own words).
     if (!bridge) throw new Error("no bridge");
+    const accountGeneration = this.accountGeneration;
     // Older bridges interpret every selector except an explicit pack ID as a model purchase.
     const pack = kind === "machine_minutes" ? "pack_minutes_10" : "pack_10";
     const answer = record(await bridge.ask(`checkout:${pack}`));
+    if (accountGeneration !== this.accountGeneration || bridge !== this.bridge) throw new Error("stale account");
     const cloud = record((record(answer?._meta) ?? answer)?.["cmux.cloud"]);
     const url = record(cloud?.checkout)?.url;
     // Only a web page over TLS is ever handed to the host to open.
@@ -862,6 +935,8 @@ export class CloudInferenceStore {
     return url;
   }
   resetForTests() {
+    this.accountGeneration += 1;
+    this.revision += 1;
     this.follow(false);
     this.tiers = undefined;
     this.picks = {};
@@ -871,6 +946,8 @@ export class CloudInferenceStore {
     this.reading = undefined;
     this.asking = undefined;
     this.failures = 0;
+    this.tickets.clear();
+    this.invalidatedTickets.clear();
     this.startHandlers = undefined;
     if (this.kept) keepLast(undefined);
     this.changed();
@@ -888,6 +965,7 @@ const keepLast = keepCloudIncluded;
 
 /// The page's one store.
 export const cloudInference = new CloudInferenceStore().keepAcrossPages();
+if (typeof window !== "undefined") cloudInference.followAccountChange(window, true);
 export { CLOUD_INFERENCE_OPTION };
 
 /// Whether the page's answer is the backend's own while it was open (`CloudInferenceStore.known`).
