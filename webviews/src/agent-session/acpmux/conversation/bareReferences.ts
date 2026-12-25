@@ -243,15 +243,16 @@ export function referenceScopes(
     cache.scopes.clear();
     if (chat !== undefined) {
       const prevObserved = cache.observed ?? [];
-      if (pageObserved!.length > 0 || prevObserved.length > 0) {
-        const merged = pageObserved!.length > 0 ? [...pageObserved!, ...prevObserved] : prevObserved;
-        cache.observed = merged;
-        forgetChat(chat);
-        cache.generation += 1;
-        for (let i = 0; i < merged.length; i++) {
-          const entry = merged[i]!;
-          texts!.push([entry[0] - newOrigin, entry[1]]);
-        }
+      const merged = pageObserved!.length > 0 ? [...pageObserved!, ...prevObserved] : prevObserved;
+      cache.observed = merged;
+      // Always reset the chat's store entries on prepend, even when both prefix observation lists
+      // are empty: volatile-tail rows observed on the previous snapshot sit at old unshifted
+      // indices in githubRefsStore and will be re-observed at their shifted indices below.
+      forgetChat(chat);
+      cache.generation += 1;
+      for (let i = 0; i < merged.length; i++) {
+        const entry = merged[i]!;
+        texts!.push([entry[0] - newOrigin, entry[1]]);
       }
     }
   } else {

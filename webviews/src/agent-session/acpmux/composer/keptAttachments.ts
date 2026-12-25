@@ -81,8 +81,11 @@ export function useKeptAttachments(
   const sequence = useRef(0);
   const carry = useRef(carrying);
   carry.current = carrying;
-  /// A chat was read on this page before: the page's first chat keeps what it was opened with.
-  const readOne = useRef(false);
+  /// The chat whose chips are currently shown (undefined when sessionless / New Chat), and whether
+  /// any session has been opened on this page yet (the page's first session promotes chips staged
+  /// before its sessionId arrived; later transitions clear prior chips unless carried over).
+  const ownerSession = useRef<string | undefined>(undefined);
+  const seenSession = useRef(false);
   /// Writes sent and not answered yet.
   const inFlight = useRef(0);
   /// Each chat's newest write, and the chats whose newest write the host refused (with what it held).
@@ -142,35 +145,47 @@ export function useKeptAttachments(
   sendNow.current = send;
 
   useEffect(() => {
-    if (!sessionId || !store) return;
-    // The last chat's chips reach the host before this chat's are read.
+    const nextSession = sessionId || undefined;
+    // The last chat's chips reach the host before this chat's are read or left.
     flush();
     const keepHeld = carry.current();
+    const switchingAway =
+      ownerSession.current !== nextSession && (ownerSession.current !== undefined || seenSession.current);
+    if (switchingAway && !keepHeld) {
+      // Clear the prior chat's chips synchronously so they never render or send in the next chat
+      // (while its async read is in flight) or in New Chat (`nextSession === undefined`).
+      setAttachments((held) => (held.length ? [] : held));
+      ownerSession.current = nextSession;
+    } else if (nextSession !== undefined) {
+      ownerSession.current = nextSession;
+    }
+    if (nextSession !== undefined) seenSession.current = true;
     // Not read until this read answers: a chat shown again reads its chips again.
     setReadFor(undefined);
+    if (!nextSession || !store) return;
     let current = true;
     void store
-      .read(sessionId)
+      .read(nextSession)
       .catch(() => [])
       .then((kept) => {
         if (!current) return;
         const read = Array.isArray(kept) ? kept : [];
-        written.current = { sessionId, chips: read, stored: new Set(read.map((chip) => chip.id)) };
+        written.current = { sessionId: nextSession, chips: read, stored: new Set(read.map((chip) => chip.id)) };
         // This chat's last write was refused: what the page showed then comes back with it, and goes
         // again (the swap's hold resends a refused write) until the host keeps it.
-        const unkept = refused.current.get(sessionId);
+        const unkept = refused.current.get(nextSession);
         const back = unkept ? [...read, ...unkept.filter((chip) => !read.some((k) => k.id === chip.id))] : read;
         if (unkept) {
           written.current.chips = undefined;
           written.current.refused = true;
         }
-        const keep = keepHeld || !readOne.current;
-        readOne.current = true;
+        // Any chips still held belong to this chat: either carried intentionally, promoted from
+        // `undefined -> firstSession`, or pasted/dropped into this chat while `store.read` was in flight.
         setAttachments((held) => {
-          const others = keep ? held.filter((chip) => !back.some((k) => k.id === chip.id)) : [];
+          const others = held.filter((chip) => !back.some((k) => k.id === chip.id));
           return back.length || others.length !== held.length ? [...back, ...others] : held;
         });
-        setReadFor(sessionId);
+        setReadFor(nextSession);
       });
     return () => {
       current = false;
