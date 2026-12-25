@@ -280,8 +280,8 @@ fn a_first_run_token_is_new_and_never_rotated_again() {
 
 /// `daemon status` and `daemon start` print the Web UI link without its bearer token: a
 /// terminal, a screen share or a pasted log is no place for it (ergo-walk2, 2026-10-25).
-/// `--show-token` prints it, and `--json` keeps `webUrl` whole for the app and the scripts
-/// that read it.
+/// `--show-token` prints it. `--json` follows the same rule: agents read it for the build and
+/// the pid, and its output lands in chats and logs. The app reads `_acpmux/status` itself.
 #[test]
 fn daemon_status_prints_the_web_link_without_its_token_unless_asked() {
     let home = std::env::temp_dir().join(format!("ats-{}", std::process::id()));
@@ -312,8 +312,16 @@ fn daemon_status_prints_the_web_link_without_its_token_unless_asked() {
         let shown = cli(args);
         assert!(shown.contains(&format!("/#token={token}")), "{args:?}: {shown}");
     }
-    let json: Value = serde_json::from_str(&cli(&["--json", "daemon", "status"])).unwrap();
-    assert_eq!(url_token(&json), token, "--json keeps webUrl whole");
+    for verb in ["status", "start"] {
+        let plain = cli(&["--json", "daemon", verb]);
+        assert!(!plain.contains(&token), "--json daemon {verb} printed the token: {plain}");
+        let json: Value = serde_json::from_str(&plain).unwrap();
+        let url = json["webUrl"].as_str().unwrap();
+        assert!(url.starts_with("http://127.0.0.1:") && url.ends_with('/'), "{url}");
+        let shown = cli(&["--json", "daemon", verb, "--show-token"]);
+        let json: Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(url_token(&json), token, "--json --show-token keeps webUrl whole");
+    }
     stop(child);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -402,7 +410,7 @@ fn web_no_open_prints_the_link_without_its_token_unless_asked() {
 /// `daemon config` prints config.json without its bearer tokens: the listener's
 /// `websocket.token` and a peer's `token` and `peerToken` (ergo-walk4, 2026-10-26: "`acpmux
 /// daemon config` human output prints websocket.token in full"). `--show-token` prints the
-/// file as it is, and `--json` keeps it whole for the scripts that read it.
+/// file as it is. `--json` follows the same rule.
 #[test]
 fn daemon_config_prints_the_file_without_its_tokens_unless_asked() {
     let home = std::env::temp_dir().join(format!("atc-{}", std::process::id()));
@@ -446,7 +454,14 @@ fn daemon_config_prints_the_file_without_its_tokens_unless_asked() {
     assert!(plain.contains("\"tokenRotated\": 1"), "{plain}");
     let shown = cli(&["daemon", "config", "--show-token"]);
     assert!(shown.contains(&file), "--show-token prints the file as it is: {shown}");
-    let json: Value = serde_json::from_str(&cli(&["--json", "daemon", "config"])).unwrap();
+    let plain = cli(&["--json", "daemon", "config"]);
+    for secret in [TOKEN, PEER_TOKEN, WS_PEER_TOKEN, URL_USER_TOKEN, URL_QUERY_TOKEN] {
+        assert!(!plain.contains(secret), "--json daemon config printed {secret}: {plain}");
+    }
+    let json: Value = serde_json::from_str(&plain).unwrap();
+    assert_eq!(json["config"]["websocket"]["listen"], "127.0.0.1:0", "{json}");
+    let shown = cli(&["--json", "daemon", "config", "--show-token"]);
+    let json: Value = serde_json::from_str(&shown).unwrap();
     assert_eq!(json["config"]["websocket"]["token"], TOKEN, "{json}");
     assert_eq!(json["config"]["peers"]["box"]["peerToken"], PEER_TOKEN, "{json}");
     // A token spelled with escapes serde_json does not write is hidden too.

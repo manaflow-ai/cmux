@@ -126,7 +126,8 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 let terms = 0;
 
 /** A terminal open on a machine, its shell answering: what it printed, and what the plane sent the machine for it. */
-async function terminal(machineId: string, a: App = app) {
+/** `viewer`: the name its opener numbers under. */
+async function terminal(machineId: string, a: App = app, viewer?: string) {
   const termId = `tw-${++terms}`;
   const t = {
     termId,
@@ -148,7 +149,7 @@ async function terminal(machineId: string, a: App = app) {
       else if (m.op === "error") t.errors.push(m.message);
       else if (m.op === "term.typed") t.typed.push({ w: m.w, at: m.at });
     },
-  });
+  }, undefined, viewer ? { w: viewer, from: 0 } : undefined);
   t.type("echo ready-$((1+1))\n");
   await until(() => t.out.includes("ready-2"));
   return t;
@@ -536,7 +537,7 @@ async function asleep(id: string) {
 for (const numbered of [true, false])
   test(`typed while the machine sleeps ten minutes: ${numbered ? "numbered input is not typed after the wake" : "a client that numbers nothing gets it typed, as before"}`, async () => {
     const m = await machine();
-    const t = await terminal(m.id);
+    const t = await terminal(m.id, app, numbered ? "v" : undefined);
     const wake = await asleep(m.id);
     const from = sent.length;
     const resumes = driver.resumes;
@@ -565,7 +566,7 @@ test("input its viewer kept for 50 seconds already is too old after 20 more; wha
   // A machine each: one is not woken twice within ten seconds.
   for (const [age, arrives] of [[50_000, false], [0, true]] as const) {
     const m = await machine();
-    const t = await terminal(m.id);
+    const t = await terminal(m.id, app, "v1");
     const wake = await asleep(m.id);
     const from = sent.length;
     const resumes = driver.resumes;
@@ -643,5 +644,25 @@ test("a stream terminal's machine with no link any more: a size with `wake: fals
   expect(app.control.isLinked(m.id)).toBe(true);
   s.write("stty size\n");
   await until(() => out.includes("41 101"));
+  client.close();
+});
+
+test("sizes a client names for a sleeping machine: the newest 64 are kept for its next link, and only of what can be a terminal", async () => {
+  const m = await machine();
+  const client = new StreamClient({ baseUrl: app.url });
+  const link = await app.control.waitLink(m.id);
+  await driver.pause(app.control.providerId(m.id)!);
+  link.close!();
+  await until(() => !app.control.isLinked(m.id));
+  const size = (termId: string, cols: number) => client.ext("term", "resize", { machineId: m.id, termId, cols, rows: 24, wake: false });
+  for (let i = 0; i < 70; i++) await size(`made-up-${i}`, 80);
+  await size("made-up-10", 81); // named again: the newest now
+  await expect(size("x".repeat(129), 80)).rejects.toThrow("no such terminal");
+  await expect(size("t", "80".repeat(1000) as unknown as number)).rejects.toThrow("no such terminal");
+  const from = sent.length;
+  await client.ext("term", "wake", { machineId: m.id });
+  const got = sent.slice(from).flatMap((s) => (s.msg.op === "ext" && s.msg.type === "resize" ? [(s.msg.body as { termId: string }).termId] : []));
+  const kept = Array.from({ length: 64 }, (_, i) => `made-up-${i + 6}`).filter((t) => t !== "made-up-10");
+  expect(got).toEqual([...kept, "made-up-10"]);
   client.close();
 });
