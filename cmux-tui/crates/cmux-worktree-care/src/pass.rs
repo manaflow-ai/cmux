@@ -99,7 +99,7 @@ pub struct Report {
     pub reclaimable: u64,
     /// Repositories that could not be read, with why.
     pub errors: Vec<String>,
-    /// Archives dropped for their age.
+    /// Archives dropped for their age (git has everything they held).
     pub expired: Vec<String>,
 }
 
@@ -309,13 +309,14 @@ pub fn act_on_guarded(
 }
 
 /// Ends a scan: remembers what it learned and, for a pass over every
-/// worktree that acted, drops the archives past their age.
+/// worktree that acted, drops the archives past their age that git has
+/// everything of ([`archive::expire`]).
 pub fn finish(scan: Scan, options: &Options, store: &Store) -> Result<Report, String> {
     let Scan { mut report, finished, now, .. } = scan;
     finished.flush();
     if options.apply && options.only.is_empty() {
         let keep = options.settings.keep_archive_days * 24 * 60 * 60 * 1000;
-        match archive::expire(store, now, keep) {
+        match archive::expire(store, now, keep, &*options.guarded) {
             Ok(ids) => report.expired = ids,
             Err(error) => report.errors.push(format!("archive expiry: {error}")),
         }

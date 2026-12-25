@@ -10,6 +10,7 @@ use cmux_worktree_care::pass::{self, Options};
 use cmux_worktree_care::policy::{Action, Pressure, Settings};
 use cmux_worktree_care::procs::{Open, Uses};
 use cmux_worktree_care::restore::restore;
+use cmux_worktree_care::store::Manifest;
 use cmux_worktree_care::{Store, archive};
 
 /// Nothing registered as working anywhere.
@@ -514,31 +515,155 @@ fn care_a_file_marked_assume_unchanged_keeps_its_worktree() {
     assert!(facts.unarchivable.is_some(), "{facts:?}");
 }
 
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Archives a new worktree of `main` after `change`, its manifest dated 15 days back.
+fn archived_15_days_ago(
+    store: &Store,
+    main: &Path,
+    branch: Option<&str>,
+    name: &str,
+    change: impl FnOnce(&Path),
+) -> Manifest {
+    let wt = main.parent().unwrap().join(name);
+    match branch {
+        Some(branch) => git(main, &["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap()]),
+        None => git(main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]),
+    };
+    change(&wt);
+    let repo = scan(main);
+    let (worktree, facts) = facts_of(&repo, &wt);
+    let action = if facts.is_clean_and_pushed() { Action::Reclaim } else { Action::Archive };
+    let mut manifest =
+        archive::reclaim(&repo, worktree, facts, action, "test", store, &*nothing(), &*closed())
+            .unwrap();
+    assert!(!wt.exists());
+    manifest.created_ms -= 15 * DAY_MS;
+    store.save(&manifest).unwrap();
+    manifest
+}
+
+/// A whole acting pass over `base`.
+fn whole_pass(base: &Path, store: &Store, guarded: Arc<Guarded>) -> pass::Report {
+    let options = Options {
+        roots: vec![base.to_path_buf()],
+        sessions: Vec::new(),
+        settings: Settings::default(),
+        uses: nothing(),
+        open: closed(),
+        guarded,
+        made: None,
+        apply: true,
+        pressure: Some(Pressure::Critical),
+        only: Vec::new(),
+        measure: false,
+    };
+    pass::run(&options, store).unwrap()
+}
+
 #[test]
-fn care_an_archive_goes_after_its_keep_time() {
+fn care_an_old_archive_with_the_only_copy_of_something_stays() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("only-copy");
+    let store = Store::open(base.join("store")).unwrap();
+    let old = |branch, name: &str, change: &dyn Fn(&Path)| {
+        archived_15_days_ago(&store, &main, branch, name, change)
+    };
+    let commit = |wt: &Path| {
+        write(&wt.join("src/lib.txt"), &format!("{}\n", wt.display()));
+        git(wt, &["commit", "-qam", "local only"]);
+    };
+    let changed = old(Some("feat/changed"), "wt-changed", &|wt| write(&wt.join("README"), "x\n"));
+    // Staged, then undone in the folder: only the index has it.
+    let staged = old(Some("feat/staged"), "wt-staged", &|wt| {
+        write(&wt.join("README"), "staged\n");
+        git(wt, &["add", "README"]);
+        write(&wt.join("README"), "readme\n");
+    });
+    let untracked = old(Some("feat/new"), "wt-new", &|wt| write(&wt.join("notes.md"), "mine\n"));
+    let ignored = old(Some("feat/env"), "wt-env", &|wt| write(&wt.join(".env"), "SECRET=1\n"));
+    let detached = old(None, "wt-detached", &commit);
+    let unbranched = old(Some("feat/deleted"), "wt-deleted", &commit);
+    git(&main, &["branch", "-q", "-D", "feat/deleted"]);
+    // A manifest that cannot be read: its bundle and ref are all there is.
+    let unreadable = old(Some("feat/broken"), "wt-broken", &|wt| write(&wt.join("a.md"), "a\n"));
+    std::fs::write(store.manifest_path(&unreadable.id), "{\"id\": 1").unwrap();
+    // One from before a field was recorded: its ref says there is more.
+    let mut partial = old(Some("feat/partial"), "wt-partial", &|wt| write(&wt.join("b.md"), "b\n"));
+    (partial.archive_commit, partial.archive_ref) = (None, None);
+    let bundle = partial.bundle.take().unwrap();
+    std::fs::remove_file(bundle).unwrap();
+    store.save(&partial).unwrap();
+    // All in git without the archive.
+    let branched = old(Some("feat/branched"), "wt-branched", &commit);
+    assert!(branched.archive_ref.is_some());
+    let pushed = old(Some("feat/pushed"), "wt-pushed", &|_| {});
+    assert!(pushed.archive_ref.is_none());
+
+    let mut expired = whole_pass(&base, &store, unguarded()).expired;
+    expired.sort();
+    let mut gone = vec![branched.id.clone(), pushed.id.clone()];
+    gone.sort();
+    assert_eq!(expired, gone);
+    assert!(!branched.bundle.as_ref().unwrap().exists());
+    assert!(git(&main, &["log", "-1", "--format=%s", "feat/branched"]).contains("local only"));
+    assert!(whole_pass(&base, &store, unguarded()).expired.is_empty(), "nothing more goes later");
+
+    let refs = git(&main, &["for-each-ref", "--format=%(refname)", "refs/cmux/archive"]);
+    for kept in [&changed, &staged, &untracked, &ignored, &detached, &unbranched, &unreadable] {
+        assert!(kept.bundle.as_ref().unwrap().exists(), "{}", kept.path.display());
+        assert!(refs.contains(kept.archive_ref.as_deref().unwrap()), "{}", kept.path.display());
+    }
+    assert!(refs.contains(&partial.id) && store.manifest_path(&partial.id).exists());
+    for kept in [&changed, &staged, &untracked, &ignored, &detached, &unbranched] {
+        restore(&store, &store.load(&kept.id).unwrap(), None).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(changed.path.join("README")).unwrap(), "x\n");
+    assert_eq!(git(&staged.path, &["show", ":README"]), "staged");
+    assert_eq!(std::fs::read_to_string(untracked.path.join("notes.md")).unwrap(), "mine\n");
+    assert_eq!(std::fs::read_to_string(ignored.path.join(".env")).unwrap(), "SECRET=1\n");
+    assert_eq!(git(&detached.path, &["log", "-1", "--format=%s"]), "local only");
+    assert_eq!(git(&unbranched.path, &["log", "-1", "--format=%s"]), "local only");
+}
+
+#[test]
+fn care_an_old_archive_stays_while_its_repository_cannot_be_asked() {
+    let _slot = merge_tree_slot();
+    let (base, main) = repository("unasked");
+    let store = Store::open(base.join("store")).unwrap();
+    let archived = archived_15_days_ago(&store, &main, Some("feat/m"), "wt-m", |wt| {
+        write(&wt.join("src/lib.txt"), "m\n");
+        git(wt, &["commit", "-qam", "m"]);
+    });
+    let bundle = archived.bundle.clone().unwrap();
+    // The repository is away (an unmounted volume, a moved folder).
+    let away = base.join("away");
+    std::fs::rename(&main, &away).unwrap();
+    assert!(whole_pass(&base, &store, unguarded()).expired.is_empty());
+    assert!(bundle.exists() && store.load(&archived.id).is_ok());
+    std::fs::rename(&away, &main).unwrap();
+    // A privacy-protected one is not asked at all.
+    assert!(whole_pass(&base, &store, guarded_under(&main)).expired.is_empty());
+    assert!(bundle.exists());
+    // Asked at last: the branch has the commit.
+    assert_eq!(whole_pass(&base, &store, unguarded()).expired, vec![archived.id.clone()]);
+    assert!(!bundle.exists());
+}
+
+#[test]
+fn care_an_archive_git_has_everything_of_goes_after_its_keep_time() {
     let _slot = merge_tree_slot();
     let (base, main) = repository("expire");
-    let wt = base.join("wt-j");
-    git(&main, &["worktree", "add", "-q", "-b", "feat/j", wt.to_str().unwrap()]);
-    write(&wt.join("wip.txt"), "wip\n");
-    let repo = scan(&main);
-    let (worktree, facts) = facts_of(&repo, &wt);
     let store = Store::open(base.join("store")).unwrap();
-    let manifest = archive::reclaim(
-        &repo,
-        worktree,
-        facts,
-        Action::Archive,
-        "test",
-        &store,
-        &*nothing(),
-        &*closed(),
-    )
-    .unwrap();
-    let day = 24 * 60 * 60 * 1000;
-    assert!(archive::expire(&store, manifest.created_ms + day, 14 * day).unwrap().is_empty());
-    let dropped = archive::expire(&store, manifest.created_ms + 15 * day, 14 * day).unwrap();
-    assert_eq!(dropped, vec![manifest.id.clone()]);
+    let manifest = archived_15_days_ago(&store, &main, Some("feat/j"), "wt-j", |wt| {
+        write(&wt.join("src/lib.txt"), "j\n");
+        git(wt, &["commit", "-qam", "j"]);
+    });
+    let expire = |days: u64| {
+        archive::expire(&store, manifest.created_ms + days * DAY_MS, 14 * DAY_MS, &|_| false)
+    };
+    assert!(expire(1).unwrap().is_empty());
+    assert_eq!(expire(15).unwrap(), vec![manifest.id.clone()]);
     assert!(store.list().is_empty());
     assert!(!manifest.bundle.as_ref().unwrap().exists());
     assert!(git(&main, &["for-each-ref", "refs/cmux/archive"]).is_empty());
