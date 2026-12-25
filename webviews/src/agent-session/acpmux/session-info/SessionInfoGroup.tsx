@@ -226,9 +226,10 @@ export function SessionInfoSectionList({
     const sameOrder = (a: SessionInfoSectionId[] | undefined, b: SessionInfoSectionId[]) =>
       a !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
     const end = (cancel: boolean) => {
+      let flushedOrder: SessionInfoSectionId[] | undefined;
       if (!cancel && placeFrame) {
         cancelPendingPlace();
-        place();
+        flushedOrder = place();
       } else {
         cancelPendingPlace();
       }
@@ -238,7 +239,7 @@ export function SessionInfoSectionList({
       // Where it is drawn now: the settle starts there.
       settle.current = { id: held.id, top: node ? node.offsetTop + drawnShift(node) : held.grabTop };
       drag.current = undefined;
-      const final = cancel ? held.before : list.current ? shownNow() : held.before;
+      const final = cancel ? held.before : (flushedOrder ?? (list.current ? shownNow() : held.before));
       if (!cancel) setSectionOrder(final, latestOrder.current);
       setDraft(undefined);
       setDragging(undefined);
@@ -248,11 +249,11 @@ export function SessionInfoSectionList({
         (node) => node.dataset.slot as SessionInfoSectionId,
       );
     // Where the held section belongs now (heldPlace).
-    const place = () => {
+    const place = (): SessionInfoSectionId[] | undefined => {
       placeFrame = 0;
       const held = drag.current;
       const root = list.current;
-      if (!held || !root) return;
+      if (!held || !root) return undefined;
       follow();
       const slotNodes = root.querySelectorAll<HTMLElement>(":scope > [data-slot]");
       const order: SessionInfoSectionId[] = [];
@@ -264,7 +265,7 @@ export function SessionInfoSectionList({
         order.push(id);
         boxes.push({ top: other.offsetTop, height: other.offsetHeight });
       }
-      if (heldIndex < 0) return;
+      if (heldIndex < 0) return undefined;
       const scrolled = (held.scroller?.scrollTop ?? 0) - held.startScroll;
       const at = heldPlace(boxes, heldIndex, held.grabTop + (held.y - held.startY) + scrolled, cachedGap);
       const next = moveTo(
@@ -273,6 +274,7 @@ export function SessionInfoSectionList({
         at,
       );
       setDraft((current) => (sameOrder(current, next) ? current : next));
+      return next;
     };
     const schedulePlace = () => {
       if (typeof requestAnimationFrame !== "function") {
