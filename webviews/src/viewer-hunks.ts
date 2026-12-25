@@ -48,6 +48,7 @@ export function nextHunkIndex(
   currentIndex: number,
   activeItemId: string,
   direction: 1 | -1,
+  itemOrder?: readonly string[],
 ): number {
   if (anchors.length === 0) {
     return -1;
@@ -57,6 +58,22 @@ export function nextHunkIndex(
     const seeded = anchors.findIndex((anchor) => anchor.itemId === activeItemId);
     if (seeded >= 0) {
       return direction === 1 ? seeded : Math.max(0, seeded - 1);
+    }
+    if (activeItemId !== "" && itemOrder && itemOrder.length > 0) {
+      const activePos = itemOrder.indexOf(activeItemId);
+      if (activePos >= 0) {
+        const posById = new Map<string, number>();
+        for (let i = 0; i < itemOrder.length; i += 1) posById.set(itemOrder[i]!, i);
+        if (direction === 1) {
+          const after = anchors.findIndex((anchor) => (posById.get(anchor.itemId) ?? -1) > activePos);
+          return after >= 0 ? after : anchors.length - 1;
+        }
+        for (let i = anchors.length - 1; i >= 0; i -= 1) {
+          const pos = posById.get(anchors[i]!.itemId);
+          if (pos !== undefined && pos < activePos) return i;
+        }
+        return 0;
+      }
     }
     return direction === 1 ? 0 : anchors.length - 1;
   }

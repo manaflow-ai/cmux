@@ -51,4 +51,25 @@ describe("viewer-hunks", () => {
     const i3 = nextHunkIndex(anchors, i2, "file-b", 1);
     expect(anchors[i3]?.itemId).toBe("file-c");
   });
+
+  test("nextHunkIndex keeps relative file position when the active file is collapsed", () => {
+    const items = [
+      { id: "file-a", collapsed: false, fileDiff: { hunks: [hunk(10), hunk(20)] } as never },
+      { id: "file-b", collapsed: true, fileDiff: { hunks: [hunk(30)] } as never },
+      { id: "file-c", collapsed: false, fileDiff: { hunks: [hunk(40)] } as never },
+    ];
+    const anchors = buildHunkAnchors(items);
+    const order = items.map((item) => item.id);
+    // Active file B is collapsed: Ctrl-N moves forward to C (not back to A), Ctrl-P moves back to A's last hunk.
+    expect(anchors[nextHunkIndex(anchors, -1, "file-b", 1, order)]).toEqual({
+      itemId: "file-c",
+      lineNumber: 40,
+      side: "additions",
+    });
+    expect(anchors[nextHunkIndex(anchors, -1, "file-b", -1, order)]).toEqual({
+      itemId: "file-a",
+      lineNumber: 20,
+      side: "additions",
+    });
+  });
 });

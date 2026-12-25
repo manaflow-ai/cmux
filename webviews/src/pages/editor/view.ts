@@ -619,15 +619,14 @@ export class MonacoView implements CodeView {
     const indentation = modelOptions(this.languageSettings());
 
     if (sameFile && previous) {
-      // Clean disk reload of the same file: update the existing model in place and restore view
-      // state so scroll position, cursor, folds, undo stack, and syntax highlighting stay intact.
+      // Clean disk reload of the same file: update the existing model in place with setValue
+      // (resetting undo cleanly so mixed line endings cannot be normalized by undo/redo) and
+      // restore view state so scroll position, cursor, folds, and syntax highlighting stay intact.
       const viewState = this.editor.saveViewState();
       this.applyingLoad = true;
       try {
         if (previous.getEndOfLineSequence() !== targetEol) previous.setEOL(targetEol);
-        if (previous.getValue() !== shape.body) {
-          previous.pushEditOperations([], [{ range: previous.getFullModelRange(), text: shape.body }], () => null);
-        }
+        if (previous.getValue() !== shape.body) previous.setValue(shape.body);
       } finally {
         this.applyingLoad = false;
       }

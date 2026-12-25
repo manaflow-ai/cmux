@@ -696,7 +696,8 @@ export function App({ config, initialStatus }: ConfigProps) {
     (direction: -1 | 1) => {
       const current = latestState.current;
       const anchors = buildHunkAnchors(visibleItemsRef.current);
-      const index = nextHunkIndex(anchors, hunkNavIndex.current, current.activeItemId, direction);
+      const itemOrder = visibleItemsRef.current.map((item) => item.id);
+      const index = nextHunkIndex(anchors, hunkNavIndex.current, current.activeItemId, direction, itemOrder);
       if (index < 0) {
         return;
       }
