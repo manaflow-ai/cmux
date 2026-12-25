@@ -167,13 +167,17 @@ public struct CloudMachineDiscovery {
     private func page(_ args: CmuxNextDaemon.JSONValue, of team: Team) async throws -> CmuxNextDaemon.JSONValue {
         guard let id = team.id else { return try await appOp("cloud.machine.list", args, nil, .script) }
         let body = CmuxNextDaemon.JSONValue.object(["op": .string("cloud.machine.list"), "params": args])
-        let data = try await teamCall(id)("v1/read", try JSONEncoder().encode(body))
-        guard let reply = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data) else { throw CloudAPIError.decoding("cloud.machine.list") }
+        let data = try await teamCall(id)("v1/read", try await Self.json(of: body))
+        guard let reply = await Self.value(in: data) else { throw CloudAPIError.decoding("cloud.machine.list") }
         if let page = reply["value"] { return page }
         let refusal = reply["error"] ?? reply
         guard let code = refusal["code"]?.stringValue else { throw CloudAPIError.decoding("cloud.machine.list") }
         throw CloudAppOpFailure(code: code, message: refusal["message"]?.stringValue ?? code)
     }
+
+    /// A request's JSON and an answer's, off the main actor: a page has up to 100 machines.
+    @concurrent private nonisolated static func json(of value: CmuxNextDaemon.JSONValue) async throws -> Data { try JSONEncoder().encode(value) }
+    @concurrent private nonisolated static func value(in data: Data) async -> CmuxNextDaemon.JSONValue? { try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: data) }
 
     private func pages(of team: Team, for initial: Scope) async throws -> [CloudMachine] {
         var machines: [CloudMachine] = []
