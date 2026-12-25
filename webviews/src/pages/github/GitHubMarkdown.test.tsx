@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
-import { lexer } from "marked";
+import { lexer, type Token, type Tokens } from "marked";
+import { Fragment, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { TaskCheckMark } from "../../ui/TaskCheckbox";
 import { tryFastMarkdown } from "./fastMarkdown";
-import { GitHubMarkdown, renderMarkedTokens } from "./GitHubMarkdown";
+import { GitHubMarkdown } from "./GitHubMarkdown";
+import { Link, type Open } from "./githubLink";
 
 const open = () => {};
 
@@ -16,9 +19,165 @@ function renderFastOrFull(source: string): string {
   return normalizeIds(renderToStaticMarkup(<GitHubMarkdown source={source} open={open} />));
 }
 
+const HTML_COMMENT = /^\s*<!--[\s\S]*?-->\s*$/;
+
+function refInline(tokens: readonly Token[] | undefined, onOpen: Open): ReactNode {
+  const out: ReactNode[] = [];
+  if (!tokens) return out;
+  for (let i = 0; i < tokens.length; i += 1) {
+    out.push(<Fragment key={i}>{refInlineToken(tokens[i]!, onOpen)}</Fragment>);
+  }
+  return out;
+}
+
+function refInlineToken(token: Token, onOpen: Open): ReactNode {
+  switch (token.type) {
+    case "strong":
+      return <strong>{refInline((token as Tokens.Strong).tokens, onOpen)}</strong>;
+    case "em":
+      return <em>{refInline((token as Tokens.Em).tokens, onOpen)}</em>;
+    case "del":
+      return <del>{refInline((token as Tokens.Del).tokens, onOpen)}</del>;
+    case "codespan":
+      return <code>{(token as Tokens.Codespan).text}</code>;
+    case "br":
+      return <br />;
+    case "link": {
+      const link = token as Tokens.Link;
+      return (
+        <Link href={link.href} open={onOpen}>
+          {refInline(link.tokens, onOpen)}
+        </Link>
+      );
+    }
+    case "image": {
+      const image = token as Tokens.Image;
+      return (
+        <Link href={image.href} open={onOpen}>
+          {image.text || image.href}
+        </Link>
+      );
+    }
+    case "text": {
+      const text = token as Tokens.Text;
+      return text.tokens ? refInline(text.tokens, onOpen) : text.text;
+    }
+    case "escape":
+      return (token as Tokens.Escape).text;
+    case "html": {
+      const html = (token as Tokens.HTML).text;
+      return HTML_COMMENT.test(html) ? null : html;
+    }
+    default:
+      return "raw" in token ? String(token.raw) : null;
+  }
+}
+
+function refBlock(token: Token, index: number, onOpen: Open): ReactNode {
+  switch (token.type) {
+    case "space":
+      return null;
+    case "heading": {
+      const heading = token as Tokens.Heading;
+      const Tag = `h${Math.min(6, Math.max(3, heading.depth + 2))}` as "h3";
+      return <Tag key={index}>{refInline(heading.tokens, onOpen)}</Tag>;
+    }
+    case "paragraph":
+      return <p key={index}>{refInline((token as Tokens.Paragraph).tokens, onOpen)}</p>;
+    case "text": {
+      const text = token as Tokens.Text;
+      return <p key={index}>{text.tokens ? refInline(text.tokens, onOpen) : text.text}</p>;
+    }
+    case "blockquote":
+      return <blockquote key={index}>{refBlocks((token as Tokens.Blockquote).tokens, onOpen)}</blockquote>;
+    case "code":
+      return (
+        <pre key={index}>
+          <code>{(token as Tokens.Code).text}</code>
+        </pre>
+      );
+    case "hr":
+      return <hr key={index} />;
+    case "list": {
+      const list = token as Tokens.List;
+      const rendered: ReactNode[] = [];
+      for (let at = 0; at < list.items.length; at += 1) {
+        const item = list.items[at]!;
+        const body: Token[] = [];
+        for (let i = 0; i < item.tokens.length; i += 1) {
+          if (item.tokens[i]!.type !== "checkbox") body.push(item.tokens[i]!);
+        }
+        rendered.push(
+          <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
+            {item.task ? <TaskCheckMark checked={Boolean(item.checked)} className="gh-md-task" /> : null}
+            {refBlocks(body, onOpen)}
+          </li>,
+        );
+      }
+      return list.ordered ? (
+        <ol key={index} start={typeof list.start === "number" ? list.start : undefined}>
+          {rendered}
+        </ol>
+      ) : (
+        <ul key={index}>{rendered}</ul>
+      );
+    }
+    case "table": {
+      const table = token as Tokens.Table;
+      const ths: ReactNode[] = [];
+      for (let at = 0; at < table.header.length; at += 1) {
+        ths.push(
+          <th key={at} style={{ textAlign: table.align[at] ?? undefined }}>
+            {refInline(table.header[at]!.tokens, onOpen)}
+          </th>,
+        );
+      }
+      const trs: ReactNode[] = [];
+      for (let rowAt = 0; rowAt < table.rows.length; rowAt += 1) {
+        const row = table.rows[rowAt]!;
+        const tds: ReactNode[] = [];
+        for (let at = 0; at < row.length; at += 1) {
+          tds.push(
+            <td key={at} style={{ textAlign: table.align[at] ?? undefined }}>
+              {refInline(row[at]!.tokens, onOpen)}
+            </td>,
+          );
+        }
+        trs.push(<tr key={rowAt}>{tds}</tr>);
+      }
+      return (
+        <div key={index} className="gh-md-table">
+          <table>
+            <thead>
+              <tr>{ths}</tr>
+            </thead>
+            <tbody>{trs}</tbody>
+          </table>
+        </div>
+      );
+    }
+    case "html": {
+      const html = (token as Tokens.HTML).text;
+      return HTML_COMMENT.test(html) ? null : (
+        <p key={index} className="gh-md-html">
+          {html}
+        </p>
+      );
+    }
+    default:
+      return "raw" in token ? <p key={index}>{String(token.raw)}</p> : null;
+  }
+}
+
+function refBlocks(tokens: readonly Token[], onOpen: Open): ReactNode {
+  const out: ReactNode[] = [];
+  for (let i = 0; i < tokens.length; i += 1) out.push(refBlock(tokens[i]!, i, onOpen));
+  return out;
+}
+
 function renderReference(source: string): string {
   const tokens = lexer(source, { gfm: true });
-  return normalizeIds(renderToStaticMarkup(<div className="gh-md">{renderMarkedTokens(tokens, open)}</div>));
+  return normalizeIds(renderToStaticMarkup(<div className="gh-md">{refBlocks(tokens, open)}</div>));
 }
 
 function benchBody(seed: number): string {

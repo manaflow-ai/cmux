@@ -172,11 +172,6 @@ function block(token: Token, index: number, open: Open): ReactNode {
   }
 }
 
-/** Fallback renderer over marked's GFM token tree (exported for differential tests). */
-export function renderMarkedTokens(tokens: readonly Token[], open: Open): ReactNode {
-  return blocks(tokens, open);
-}
-
 function blocks(tokens: readonly Token[], open: Open): ReactNode {
   const out: ReactNode[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
