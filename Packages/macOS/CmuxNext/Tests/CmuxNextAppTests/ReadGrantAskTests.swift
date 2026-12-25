@@ -94,6 +94,17 @@ import Testing
         #expect(model.ask?.id == "b")
     }
 
+    /// Leo 2026-12-13: "i also want it to be screenshot/screen-recordable": the card keeps the default sharing
+    /// type, so a screenshot or a recording shows it; Allow still takes only the person's click.
+    @Test func cardShowsInScreenshotsAndRecordings() async {
+        let fake = Fake()
+        fake.asks = [Self.read("a", at: 10)]
+        let model = fake.model()
+        await model.refresh()
+        let panel = ReadGrantAskPanel(model: model)
+        #expect(panel.sharingType != .none)
+    }
+
     @Test func allowPressedByAnythingButThePersonsClickSendsNothing() async {
         let fake = Fake()
         fake.asks = [Self.read("a", at: 10)]

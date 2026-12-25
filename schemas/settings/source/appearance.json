@@ -1206,6 +1206,35 @@
           ]
         },
         {
+          "key": "appearance.matchSystemGlass",
+          "note": "On (the default): floating glass that would take the theme's tint (prompts over every app, transient menus, popovers, toasts, sheets) draws the system's own material untinted, so it follows the macOS Liquid Glass look and Reduce Transparency. Off: the theme's tint. Leo 2026-12-13: inherit the system glass by default, switchable if desired.",
+          "title": {
+            "key": "settings.appearance.matchSystemGlass",
+            "text": "Match System Glass"
+          },
+          "help": {
+            "key": "settings.appearance.matchSystemGlass.help",
+            "text": "Prompts, menus and popovers use the same glass as macOS, following your Liquid Glass and Reduce Transparency settings. Off, they take the theme's tint."
+          },
+          "kind": "toggle",
+          "swift_owner": {
+            "type": "LiquidGlassSetting",
+            "prefixed": true
+          },
+          "default": true,
+          "keywords": [
+            "glass",
+            "liquid glass",
+            "system",
+            "translucent",
+            "transparency",
+            "tint",
+            "material",
+            "prompt",
+            "blur"
+          ]
+        },
+        {
           "key": "ui.reducedBackgrounds",
           "title": {
             "key": "settings.ui.reducedBackgrounds",

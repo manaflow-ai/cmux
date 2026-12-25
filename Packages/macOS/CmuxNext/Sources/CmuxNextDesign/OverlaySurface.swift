@@ -350,6 +350,16 @@ public final class OverlaySurfaceView: NSView {
     /// A card's rim: one point, a clear line on every display.
     private static let cardRimWidth: CGFloat = 1
 
+    /// Whether the surface draws the system's own material with no tint of ours: a style whose veil takes the
+    /// theme's tint, while `appearance.matchSystemGlass` is on (the default; ``DesignSettings/matchSystemGlass``).
+    /// Liquid Glass with no `tintColor` and no theme edge on macOS 26, so the system's Clear or Tinted look applies;
+    /// the plain popover blur before it; the opaque surface under Reduce Transparency, as ever. Leo 2026-12-13: "it's
+    /// also at a different glass intensity level than my apple settings. it hsould be able to jsut inherit those by
+    /// default, switchable if desired".
+    var followsSystemMaterial: Bool {
+        tone.style?.veilTakesThemeTint == true && DesignSettings.shared.matchSystemGlass
+    }
+
     /// Theme colors: the glass tint, or the fallback's Ghostty-derived fill
     /// and hairline. Never an accent color.
     public func applyTheme() {
@@ -367,17 +377,18 @@ public final class OverlaySurfaceView: NSView {
             case .liquidGlass:
                 if let edgeView {
                     // Clear glass (a dragged row) shows only the lens, no drawn edge.
-                    edgeView.isHidden = isClear
+                    edgeView.isHidden = isClear || followsSystemMaterial
                     edgeView.color = Self.themeEdge(cardMaterial)
                 }
-                let untinted = tone.style.map { floatingVariant?.tintsGlass($0) == false } ?? false
+                let untinted = followsSystemMaterial || tone.style.map { floatingVariant?.tintsGlass($0) == false } ?? false
                 (materialView as? GlassPanelView)?.tintColor = isClear || untinted ? nil : veil ?? overlayTint
                 if let card {
                     tintView?.layer?.backgroundColor = card.tint.nsColor.cgColor
                     tintView?.layer?.borderColor = Borders.color(card.rim.nsColor).cgColor
                 }
             case .vibrancy:
-                tintView?.layer?.backgroundColor = (card?.tint.nsColor ?? veil ?? overlayTint).cgColor
+                tintView?.layer?.backgroundColor = followsSystemMaterial && card == nil
+                    ? nil : (card?.tint.nsColor ?? veil ?? overlayTint).cgColor
                 // The neutral glass's rim replaces the hairline.
                 materialView?.layer?.borderColor = look == nil
                     ? Borders.color(card?.rim.nsColor ?? Palette.separator).cgColor : NSColor.clear.cgColor
@@ -408,28 +419,5 @@ public final class OverlaySurfaceView: NSView {
     private var overlayTint: NSColor {
         guard tintLevel == .popover else { return tintLevel.tint(Palette.glassTint) }
         return GlassLevel.scaled(Palette.glassTint, by: ChromeTunables.glassOverlayTintStrength.value)
-    }
-}
-
-extension NSView {
-    /// Paints this view, a system popover's content, with the solid popup
-    /// surface of `scope`'s theme, so no text under the popover's vibrancy
-    /// shows through. Call it each time the popover opens (it follows the
-    /// theme then).
-    public func fillWithPopupSurface(themeOf scope: NSView) {
-        wantsLayer = true
-        layer?.backgroundColor = scope.performWithTheme { Palette.popupSurface }.cgColor
-    }
-
-    /// The material of the overlay surface this view sits in, or nil
-    /// outside one. Content that only glass needs (a legibility veil)
-    /// checks it in its color hook, which reruns when the material changes.
-    public var enclosingOverlayMaterial: OverlayMaterial? {
-        var current = superview
-        while let view = current {
-            if let surface = view as? OverlaySurfaceView { return surface.material }
-            current = view.superview
-        }
-        return nil
     }
 }

@@ -90,9 +90,7 @@ public final class SettingsApplier {
         if design.inactiveWindowDim != snapshot.inactiveWindowDim { design.inactiveWindowDim = snapshot.inactiveWindowDim }
         if design.wallpaperTint != snapshot.wallpaperTint { design.wallpaperTint = snapshot.wallpaperTint }
         if design.wallpaperLighting != snapshot.wallpaperLighting { design.wallpaperLighting = snapshot.wallpaperLighting }
-        if design.liveWallpaperFrameRate != snapshot.liveWallpaperFrameRate {
-            design.liveWallpaperFrameRate = snapshot.liveWallpaperFrameRate
-        }
+        if design.liveWallpaperFrameRate != snapshot.liveWallpaperFrameRate { design.liveWallpaperFrameRate = snapshot.liveWallpaperFrameRate }
         if design.agentSignature != snapshot.agentSignature { design.agentSignature = snapshot.agentSignature }
         if design.backgroundPlacements != snapshot.backgroundPlacements { design.backgroundPlacements = snapshot.backgroundPlacements }
         if design.agentGlowEnabled != snapshot.agentGlow { design.agentGlowEnabled = snapshot.agentGlow }
@@ -113,9 +111,7 @@ public final class SettingsApplier {
         if design.fadeInactivePanes != snapshot.fadeInactivePanes { design.fadeInactivePanes = snapshot.fadeInactivePanes }
         if design.layoutScrollAreas != snapshot.layoutScrollAreas { design.layoutScrollAreas = snapshot.layoutScrollAreas }
         if design.layoutScrollModifier != snapshot.layoutScrollModifier { design.layoutScrollModifier = snapshot.layoutScrollModifier }
-        if design.pagesHandleCommandScroll != snapshot.pagesHandleCommandScroll {
-            design.pagesHandleCommandScroll = snapshot.pagesHandleCommandScroll
-        }
+        if design.pagesHandleCommandScroll != snapshot.pagesHandleCommandScroll { design.pagesHandleCommandScroll = snapshot.pagesHandleCommandScroll }
         if design.minimumPaneContentSize != snapshot.minimumPaneContentSize { design.minimumPaneContentSize = snapshot.minimumPaneContentSize }
         if design.closeFocus != snapshot.closeFocus { design.closeFocus = snapshot.closeFocus }
         if design.defaultColumnWidth != snapshot.defaultColumnWidth { design.defaultColumnWidth = snapshot.defaultColumnWidth }
@@ -138,6 +134,8 @@ public final class SettingsApplier {
         if design.sidebarDrawnMenus != drawnMenus { design.sidebarDrawnMenus = drawnMenus }
         let liquidGlass = LiquidGlassSetting.effective(in: snapshot)
         if design.liquidGlass != liquidGlass { design.liquidGlass = liquidGlass }
+        let matchSystemGlass = snapshot.root.value(at: LiquidGlassSetting.matchSystemGlassPath)?.boolValue ?? LiquidGlassSetting.matchSystemGlassDefault
+        if design.matchSystemGlass != matchSystemGlass { design.matchSystemGlass = matchSystemGlass }
         if design.fontSmoothing != snapshot.fontSmoothing { design.fontSmoothing = snapshot.fontSmoothing }
         let appFont = AppFontSetting().value(in: snapshot.root)
         if design.appFont != appFont { design.appFont = appFont }
