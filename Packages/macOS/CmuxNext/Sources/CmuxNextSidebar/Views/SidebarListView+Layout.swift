@@ -27,7 +27,7 @@ extension SidebarListViewComponents {
         pendingHeights = nil // this reload shows every row's height as the model has it
         // A space shown again with the rows it was left with: its kept layout and row caches (`SidebarSpacePage`).
         let page = spliced == nil && removed == nil && edited == nil ? takeSpacePage() : nil
-        if spliced == nil, removed == nil, edited == nil, page == nil { rebuildRowCaches() }
+        if spliced == nil, removed == nil, edited == nil, page == nil { spaceProbeTimed("row caches") { rebuildRowCaches() } }
         refreshHoverTab()
         if let drag, !drag.isValid(in: model) { cancelDrag() }
         // The rows changed under a held drag (a batch, an adopt, a close): its hit geometry is rebuilt at the next move.
@@ -47,7 +47,7 @@ extension SidebarListViewComponents {
             ? spliced?.options ?? removed?.options ?? edited?.options ?? page?.options ?? options(includeGap: true) : nil
         drawnBlockHeights = plain?.blockHeights // what an in-place block patch must keep (`patchBlocks`)
         let layout = spliced?.layout ?? removed?.layout ?? edited?.layout ?? page?.layout
-            ?? plain.map { SidebarLayout.make(sections: listSections, metrics: metrics, options: $0) } ?? displayLayout()
+            ?? plain.map { full in spaceProbeTimed("full layout") { SidebarLayout.make(sections: listSections, metrics: metrics, options: full) } } ?? displayLayout()
         // A full layout reads every listed row; a splice or a kept page reads none here.
         if spliced == nil, removed == nil, page == nil { listWork.walked(layout.rows.count) }
         // Focus belongs to a displayed disclosure, so a structural reload clears it before
