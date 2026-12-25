@@ -1,5 +1,5 @@
 // A chat moved to Cloud with no model login of its own, and what it runs on.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,6 +63,11 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+const turnOf = async (c: CloudClient, id: string) => {
+  calls.length = 0;
+  const r = (await new Ops(c).chatSend({ thread: id, text: "model", wait: true, timeout_s: 15 })) as { state?: string; reply?: string };
+  return { state: r.state, reply: r.reply, calls: [...calls] };
+};
 const events = (id: string) => app.store.events(id).map((e) => e.ev);
 async function moved(client: CloudClient, name: string) {
   const cwd = join(tmp, name);
@@ -113,11 +118,6 @@ test("the owner of a machine never pays for another person whose sign-in was ref
   setIncludedVouch(async (machineId) => (vouchedFor.push(machineId), "vouched"));
   const machine = await ada.createMachine("sm");
   const chat = (c: CloudClient) => c.createThread({ agent: "claude", machineId: machine.id } as never);
-  const turnOf = async (c: CloudClient, id: string) => {
-    calls.length = 0;
-    const r = (await new Ops(c).chatSend({ thread: id, text: "model", wait: true, timeout_s: 15 })) as { state?: string; reply?: string };
-    return { state: r.state, reply: r.reply, calls: [...calls] };
-  };
   refused = await jwt({ sub: "ben", old: true });
   await ben.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: refused });
   const his = await chat(ben);
@@ -157,6 +157,29 @@ test("the owner of a machine never pays for another person whose sign-in was ref
   // A new token clears the mark: it serves her there.
   await ada.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: await jwt({ sub: "ada", fresh: true }) });
   expect(await turnOf(ada, guest.id)).toMatchObject({ state: "ended", reply: "ok" });
+});
+
+test("the log says in one fixed word whose plan paid an included call", async () => {
+  setIncludedVouch(async () => "vouched");
+  const [cal, dee] = await Promise.all(["cal", "dee"].map(async (sub) => new CloudClient({ baseUrl: app.url, token: await jwt({ sub, team: "team-three" }) })));
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const paid = async (client: CloudClient, machineId: string) => {
+      const t = await client.createThread({ agent: "claude", machineId } as never);
+      log.mockClear();
+      expect(await turnOf(client, t.id)).toMatchObject({ state: "ended", reply: "ok" });
+      return log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("model route: included call"));
+    };
+    const cals = await cal!.createMachine("sm");
+    // No token held: on her own machine Cal pays, and for Dee's chat there Cal pays too.
+    expect(await paid(cal!, cals.id)).toEqual(["model route: included call paid by: own"]);
+    expect(await paid(dee!, cals.id)).toEqual(["model route: included call paid by: owner's"]);
+    // With Dee's own sign-in held, Dee pays.
+    await dee!.call("PUT", "/v1/model-route/account", undefined, { [MODEL_ROUTE_ACCOUNT_HEADER]: await jwt({ sub: "dee" }) });
+    expect(await paid(dee!, cals.id)).toEqual(["model route: included call paid by: own"]);
+  } finally {
+    log.mockRestore();
+  }
 });
 
 for (const [name, sub, held, reason] of [
