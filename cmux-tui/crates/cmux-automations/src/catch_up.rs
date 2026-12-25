@@ -69,6 +69,91 @@ pub struct FirePlan {
     pub handled_through: i64,
 }
 
+fn plan_every(seconds: u64, anchor: i64, since: i64, now: i64, policy: CatchUp) -> FirePlan {
+    let mut plan = FirePlan { handled_through: now.max(since), ..FirePlan::default() };
+    let step = seconds as i64;
+    let first = if since < anchor { anchor } else { anchor + ((since - anchor) / step + 1) * step };
+    if first > now {
+        return plan;
+    }
+    let total = ((now - first) / step) as u64 + 1;
+    let at = |idx: u64| first + (idx as i64) * step;
+    match policy {
+        CatchUp::Latest { window_seconds } => {
+            let newest = at(total - 1);
+            let older_count = total - 1;
+            let run_newest =
+                now - newest <= window_seconds as i64 || now - newest <= ON_TIME_SECONDS;
+            if run_newest {
+                let keep_skipped = older_count.min(MAX_SKIP_ROWS as u64);
+                plan.skipped_uncounted = older_count - keep_skipped;
+                let start = older_count - keep_skipped;
+                plan.skipped.reserve(keep_skipped as usize);
+                for i in start..older_count {
+                    plan.skipped.push((at(i), "superseded".to_owned()));
+                }
+                plan.run.push(newest);
+            } else {
+                let total_skipped = total;
+                let keep_skipped = total_skipped.min(MAX_SKIP_ROWS as u64);
+                plan.skipped_uncounted = total_skipped - keep_skipped;
+                let start = total_skipped - keep_skipped;
+                plan.skipped.reserve(keep_skipped as usize);
+                for i in start..older_count {
+                    plan.skipped.push((at(i), "superseded".to_owned()));
+                }
+                plan.skipped.push((newest, "stale".to_owned()));
+            }
+        }
+        CatchUp::All { max } => {
+            let capped = total.min(MAX_SCAN as u64);
+            let pre_uncounted = total - capped;
+            let window_start = total - capped;
+            let run_count = capped.min(u64::from(max));
+            let skip_in_window = capped - run_count;
+            let keep_skipped = skip_in_window.min(MAX_SKIP_ROWS as u64);
+            plan.skipped_uncounted = pre_uncounted + (skip_in_window - keep_skipped);
+            let skip_start = window_start + (skip_in_window - keep_skipped);
+            let run_start = total - run_count;
+            plan.skipped.reserve(keep_skipped as usize);
+            for i in skip_start..run_start {
+                plan.skipped.push((at(i), "superseded".to_owned()));
+            }
+            plan.run.reserve(run_count as usize);
+            for i in run_start..total {
+                plan.run.push(at(i));
+            }
+        }
+        CatchUp::None => {
+            let capped = total.min(MAX_SCAN as u64);
+            let pre_uncounted = total - capped;
+            let window_start = total - capped;
+            let cutoff = now - ON_TIME_SECONDS;
+            let skip_in_window = if at(window_start) >= cutoff {
+                0
+            } else if at(total - 1) < cutoff {
+                capped
+            } else {
+                let last_skip_rel = ((cutoff - 1 - at(window_start)) / step) as u64;
+                (last_skip_rel + 1).min(capped)
+            };
+            let keep_skipped = skip_in_window.min(MAX_SKIP_ROWS as u64);
+            plan.skipped_uncounted = pre_uncounted + (skip_in_window - keep_skipped);
+            let skip_start = window_start + (skip_in_window - keep_skipped);
+            let run_start = window_start + skip_in_window;
+            plan.skipped.reserve(keep_skipped as usize);
+            for i in skip_start..run_start {
+                plan.skipped.push((at(i), "machine_asleep".to_owned()));
+            }
+            plan.run.reserve((total - run_start) as usize);
+            for i in run_start..total {
+                plan.run.push(at(i));
+            }
+        }
+    }
+    plan
+}
+
 /// The due times in `(since, now]` and what to do with each.
 pub fn plan_fires(
     trigger: &Trigger,
@@ -76,60 +161,103 @@ pub fn plan_fires(
     now: i64,
     policy: CatchUp,
 ) -> Result<FirePlan, ScheduleError> {
+    if let Trigger::Every { seconds, anchor } = trigger {
+        trigger.validate()?;
+        return Ok(plan_every(*seconds, *anchor, since, now, policy));
+    }
     let mut due = std::collections::VecDeque::new();
     let mut uncounted = 0u64;
     let mut cursor = since;
-    while let Some(t) = trigger.next_after(cursor)? {
-        if t > now {
-            break;
+    if let Trigger::Cron { expr, tz } = trigger {
+        let zone = crate::clock::Zone::parse(tz).map_err(ScheduleError)?;
+        let parsed = crate::cron::CronExpr::parse(expr).map_err(ScheduleError)?;
+        while let Some(t) = parsed.next_after(cursor, zone) {
+            if t > now {
+                break;
+            }
+            due.push_back(t);
+            if due.len() > MAX_SCAN {
+                due.pop_front();
+                uncounted += 1;
+            }
+            cursor = t;
         }
-        due.push_back(t);
-        if due.len() > MAX_SCAN {
-            due.pop_front();
-            uncounted += 1;
+    } else {
+        while let Some(t) = trigger.next_after(cursor)? {
+            if t > now {
+                break;
+            }
+            due.push_back(t);
+            if due.len() > MAX_SCAN {
+                due.pop_front();
+                uncounted += 1;
+            }
+            cursor = t;
         }
-        cursor = t;
     }
     let due: Vec<i64> = due.into();
     let mut plan = FirePlan { handled_through: now.max(since), ..FirePlan::default() };
-    let skip = |t: i64, why: &str, plan: &mut FirePlan| plan.skipped.push((t, why.to_string()));
     match policy {
         CatchUp::Latest { window_seconds } => {
             if let Some((&newest, older)) = due.split_last() {
-                for &t in older {
-                    skip(t, "superseded", &mut plan);
-                }
-                if now - newest <= window_seconds as i64 || now - newest <= ON_TIME_SECONDS {
+                let run_newest =
+                    now - newest <= window_seconds as i64 || now - newest <= ON_TIME_SECONDS;
+                if run_newest {
+                    let drop = older.len().saturating_sub(MAX_SKIP_ROWS);
+                    uncounted += drop as u64;
+                    if let Some(tail) = older.get(drop..) {
+                        plan.skipped.reserve(tail.len());
+                        for &t in tail {
+                            plan.skipped.push((t, "superseded".to_owned()));
+                        }
+                    }
                     plan.run.push(newest);
                 } else {
-                    skip(newest, "stale", &mut plan);
+                    let total_skipped = older.len() + 1;
+                    let drop = total_skipped.saturating_sub(MAX_SKIP_ROWS);
+                    uncounted += drop as u64;
+                    if let Some(tail) = older.get(drop..) {
+                        plan.skipped.reserve(tail.len() + 1);
+                        for &t in tail {
+                            plan.skipped.push((t, "superseded".to_owned()));
+                        }
+                    }
+                    plan.skipped.push((newest, "stale".to_owned()));
                 }
             }
         }
         CatchUp::All { max } => {
             let keep = due.len().saturating_sub(max as usize);
-            for (i, &t) in due.iter().enumerate() {
-                if i < keep {
-                    skip(t, "superseded", &mut plan);
-                } else {
-                    plan.run.push(t);
+            let drop = keep.saturating_sub(MAX_SKIP_ROWS);
+            uncounted += drop as u64;
+            if let Some(skipped_tail) = due.get(drop..keep) {
+                plan.skipped.reserve(skipped_tail.len());
+                for &t in skipped_tail {
+                    plan.skipped.push((t, "superseded".to_owned()));
                 }
+            }
+            if let Some(runs) = due.get(keep..) {
+                plan.run.extend_from_slice(runs);
             }
         }
         CatchUp::None => {
+            let mut skipped_all: Vec<i64> = Vec::new();
             for &t in &due {
                 if now - t <= ON_TIME_SECONDS {
                     plan.run.push(t);
                 } else {
-                    skip(t, "machine_asleep", &mut plan);
+                    skipped_all.push(t);
+                }
+            }
+            let drop = skipped_all.len().saturating_sub(MAX_SKIP_ROWS);
+            uncounted += drop as u64;
+            if let Some(tail) = skipped_all.get(drop..) {
+                plan.skipped.reserve(tail.len());
+                for &t in tail {
+                    plan.skipped.push((t, "machine_asleep".to_owned()));
                 }
             }
         }
-    }
-    if plan.skipped.len() > MAX_SKIP_ROWS {
-        let drop = plan.skipped.len() - MAX_SKIP_ROWS;
-        plan.skipped.drain(..drop);
-        uncounted += drop as u64;
     }
     plan.skipped_uncounted = uncounted;
     Ok(plan)

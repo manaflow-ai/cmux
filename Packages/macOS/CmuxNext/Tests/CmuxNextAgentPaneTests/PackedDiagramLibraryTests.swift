@@ -57,10 +57,24 @@ struct PackedDiagramLibraryTests {
         }
         let kept = try FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
         #expect(kept.count == Self.packed.count)
-        // Warm: the kept copy answers, not the packed one (a marker written over it comes back).
+        // Warm: the kept copy answers, not the packed one: with the packed bytes broken (same size and time, which name
+        // the kept copy) it still comes back whole.
+        let library = folder.appending(path: "mermaid.min.js"), original = try Data(contentsOf: Self.libraries.appending(path: "mermaid.min.js"))
         let mermaid = try #require(kept.first { $0.lastPathComponent.hasPrefix("mermaid.min.js-") })
-        try Data("kept".utf8).write(to: mermaid)
-        #expect(resource.data(folder.appending(path: "mermaid.min.js")) == Data("kept".utf8))
+        let packed = PackedResource.packed(library), packedBytes = try Data(contentsOf: packed)
+        let time = try #require(try FileManager.default.attributesOfItem(atPath: packed.path)[.modificationDate] as? Date)
+        func write(_ bytes: Data) throws {
+            try bytes.write(to: packed)
+            try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: packed.path)
+        }
+        try write(Data(count: packedBytes.count))
+        #expect(resource.data(library) == original, "the kept copy answers")
+        // Another process can write the cache: a kept copy that is not the build's own is never served.
+        try Data("changed".utf8).write(to: mermaid)
+        #expect(resource.data(library) == nil, "a changed kept copy is not served, and nothing else can be read")
+        try write(packedBytes)
+        #expect(resource.data(library) == original, "the packed copy answers in place of a changed kept one")
+        #expect(try Data(contentsOf: mermaid) == original, "and is kept again")
         #expect(resource.data(folder.appending(path: "no-such.js")) == nil)
         #expect(!resource.exists(folder.appending(path: "no-such.js")))
     }
@@ -74,7 +88,14 @@ struct PackedDiagramLibraryTests {
         try await loads.load { view.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: nil) }
         for name in ["mermaid.js", "ondine.js", "vega.js"] {
             let code = try await library(name, in: folder, cache: cache)
-            _ = try await view.callAsyncJavaScript("(0, eval)(code); return true", arguments: ["code": code], in: nil, contentWorld: .page)
+            // As the page loads it, a script of its document (`diagrams.ts`): a library that is strict code declares its
+            // globals only there, never under `eval`.
+            _ = try await view.callAsyncJavaScript("""
+                const script = document.createElement("script");
+                script.textContent = code;
+                document.head.appendChild(script);
+                return true;
+                """, arguments: ["code": code], in: nil, contentWorld: .page)
         }
         let mermaid = try await view.callAsyncJavaScript("""
             mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });

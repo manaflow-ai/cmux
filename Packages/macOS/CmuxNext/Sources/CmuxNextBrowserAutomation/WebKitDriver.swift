@@ -1,4 +1,4 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 public import Foundation
 public import WebKit
 
@@ -107,7 +107,7 @@ public final class WebKitDriver: DriverCallHandler {
     }
 
     /// The tab a call names, attached on first use.
-    func target(_ params: DriverParams) throws(DriverError) -> (WebKitTab, TabSession) {
+    func target(_ params: DriverParams) throws(DriverError) -> (any BrowserAutomationWebKitTab, TabSession) {
         let raw = try params.string("targetId")
         guard let entry = provider?.automationTabs(all: true).first(where: { $0.tab.id.rawValue == raw }) else {
             throw DriverError(.notFound, "\(params.method): no tab \(raw)")
@@ -115,7 +115,7 @@ public final class WebKitDriver: DriverCallHandler {
         return (entry.tab, session(for: entry.tab))
     }
 
-    func session(for tab: WebKitTab) -> TabSession {
+    func session(for tab: any BrowserAutomationWebKitTab) -> TabSession {
         if let existing = sessions[tab.id] { return existing }
         let session = TabSession(tabID: tab.id, driver: self)
         AgentWorld.install(into: tab.webView.configuration.userContentController, agentBundle: agentBundle,

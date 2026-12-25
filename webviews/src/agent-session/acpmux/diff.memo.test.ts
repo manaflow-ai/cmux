@@ -1,7 +1,7 @@
 // A live turn's edited files are read again on every record that lands in the turn (EditedFilesCard,
 // App's last edited turn). Each edit is diffed once while its change is the same object, not once per
 // tool call: a 50-call burst with 13 edits spent 43 ms in myers before (bench/tool-call-burst.bench.ts).
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { AcpmuxActivity } from "./model";
 import { toolFiles } from "./diff";
 
@@ -30,4 +30,30 @@ test("an unchanged edit is diffed once, however often its turn is read", () => {
   const again = toolFiles([changed]);
   expect(again[0]!.edits[0]).not.toBe(before[0]!.edits[0]!);
   expect(again[0]!.additions).toBe(2);
+});
+
+test("large insertions and deletions keep context and counts without copying a diff trace", () => {
+  const block = Array.from({ length: 1000 }, (_, i) => `line ${i}\r\n`).join("");
+  const short = "before\nafter\n";
+  const long = `before\n${block}after\n`;
+  const tools = [edit("a", "/p/add.ts", short, long), edit("b", "/p/remove.ts", long, short)];
+
+  // Count copied search frontiers instead of timing the test on a shared runner.
+  const copies = spyOn(Int32Array.prototype, "slice");
+  try {
+    const files = toolFiles(tools);
+    expect(files.map(({ additions, deletions }) => [additions, deletions])).toEqual([
+      [1000, 0],
+      [0, 1000],
+    ]);
+    const added = files[0]!.edits[0]!.hunks[0]!.lines;
+    const removed = files[1]!.edits[0]!.hunks[0]!.lines;
+    expect(added[1]).toEqual({ type: "add", text: "line 0", newLine: 2 });
+    expect(removed[1000]).toEqual({ type: "del", text: "line 999", oldLine: 1001 });
+    expect(added.at(-1)).toEqual({ type: "context", text: "after", oldLine: 2, newLine: 1002 });
+    expect(removed.at(-1)).toEqual({ type: "context", text: "after", oldLine: 1002, newLine: 2 });
+    expect(copies.mock.calls.length).toBe(0);
+  } finally {
+    copies.mockRestore();
+  }
 });

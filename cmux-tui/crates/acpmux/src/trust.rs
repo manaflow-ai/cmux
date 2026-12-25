@@ -380,7 +380,13 @@ fn get_at(paths: &Paths, cwd: &str, home: Option<&Path>) -> Result<Value, Failur
     let repo = repo.filter(|repo| answerable_whole(&repo.root, home));
     let agent_home = paths.agent_home.as_deref().is_some_and(|root| made_by_cmux(root, &cwd));
     // A folder acpmux made for a proven peer's chat with no folder (the host's agent-home).
-    let scratch = paths.peer_scratch.as_deref().is_some_and(|root| made_by_cmux(root, &cwd));
+    // On a Cloud machine a paired device's is `~/chats/device-<32 hex>`, which only acpmux names.
+    let device_chat = Path::new(&cwd).file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+        crate::hub::worktree_care::scratch::is_device_chat_name(name)
+            && home.is_some_and(|home| made_by_cmux(&home.join("chats"), &cwd))
+    });
+    let scratch =
+        device_chat || paths.peer_scratch.as_deref().is_some_and(|root| made_by_cmux(root, &cwd));
     // The person's own folders (project roots, own organizations) need no question, unless an
     // agent already holds the folder as untrusted: the rule widens an unknown, never a refusal.
     // A worktree cmux made is answered the same way: like a rule, it is no person's answer for a
@@ -646,6 +652,24 @@ mod scope_tests {
 
     fn read(paths: &Paths, cwd: &Path, home: &Path) -> Value {
         get_at(paths, &cwd.to_string_lossy(), Some(home)).unwrap()
+    }
+
+    /// A device chat's own folder on a Cloud machine asks no question, as its scratch folder in
+    /// the temp dir did; another folder there still does.
+    #[test]
+    fn a_device_chat_folder_is_acpmuxs_own() {
+        let (root, paths) = scratch("device-chat");
+        let home = root.join("home");
+        for (name, level) in [
+            (crate::hub::worktree_care::scratch::device_chat_name(), "trusted"),
+            ("chat-1".into(), "unknown"),
+        ] {
+            let cwd = home.join("chats").join(name);
+            std::fs::create_dir_all(&cwd).unwrap();
+            std::fs::write(cwd.join(AGENT_HOME_MARKER), "").unwrap();
+            assert_eq!(read(&paths, &cwd, &home)["level"], level, "{}", cwd.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

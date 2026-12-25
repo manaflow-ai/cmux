@@ -880,7 +880,7 @@ public actor AgentSessionAttachClient {
         let client = AgentSessionAttachClient(surface: 0, endpoint: endpoint)
         let data = try? await client.settingsClaudeLogin("status", ["agent": agent], ownerLink: ownerLink)
         await client.close()
-        guard let data, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
+        guard let data, let reply = try? JSONCoders.decode(JSONValue.self, from: data) else { return false }
         return reply["signedIn"]?.boolValue == true
     }
 

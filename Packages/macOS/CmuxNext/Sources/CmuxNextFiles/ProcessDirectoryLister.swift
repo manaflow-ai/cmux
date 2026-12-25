@@ -93,7 +93,7 @@ public final class ProcessDirectoryLister: Sendable {
             client.cancel(id.value.withLock { $0 })
         }
         try Task.checkCancellation()
-        guard let line, let wire = try? JSONDecoder().decode(WireReply.self, from: line) else { return nil }
+        guard let line, let wire = try? JSONCoders.decode(WireReply.self, from: line) else { return nil }
         return wire.reply(in: parent)
     }
 

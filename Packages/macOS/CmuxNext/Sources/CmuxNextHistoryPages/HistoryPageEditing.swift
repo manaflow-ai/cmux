@@ -1,6 +1,5 @@
 public import CmuxNextHistory
-import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 /// The app's History owner as the History page reaches it: the calls the native page made

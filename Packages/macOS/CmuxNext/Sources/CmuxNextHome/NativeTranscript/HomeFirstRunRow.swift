@@ -25,6 +25,7 @@ final class HomeFirstRunRow: NSView {
     /// The action's shortcut, drawn at the trailing edge; nil draws none.
     var shortcut: String? {
         didSet {
+            guard oldValue != shortcut else { return }
             shortcutLabel.stringValue = shortcut ?? ""
             shortcutLabel.isHidden = shortcut == nil
             setAccessibilityHelp(shortcut)

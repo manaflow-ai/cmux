@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect } from "react";
+import { createSharedResizeObserver, observeElementsResize } from "../../ui/sharedResizeObserver";
 
 // The composer's controls row never cuts a label (Leo 2026-10-14: "Claude Opus …", "Medi…"). A
 // narrower pane swaps whole units, never letters: the model, effort (its own chip, Leo 2026-10-15:
@@ -302,7 +303,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     // resize them as well; the next pass computes the same step (fitStep's LABELS_BACK keeps it from
     // flipping), so it settles. An item that leaves the row stops being observed; `disconnect` below
     // ends the rest.
-    const resize = new ResizeObserver(schedule);
+    const resize = createSharedResizeObserver(schedule);
     resize.observe(element);
     const watched = new Set<Element>();
     const watchChips = () => {
@@ -376,14 +377,12 @@ export function useRowWrap(
       if (!frame) frame = requestAnimationFrame(fit);
     };
     fit();
-    const resize = new ResizeObserver(schedule);
-    resize.observe(host);
-    resize.observe(element);
+    const stopResize = observeElementsResize([host, element], schedule);
     const mutation = new MutationObserver(schedule);
     mutation.observe(element, { childList: true, subtree: true, characterData: true });
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      resize.disconnect();
+      stopResize();
       mutation.disconnect();
       host.removeAttribute("data-row-wrap");
     };

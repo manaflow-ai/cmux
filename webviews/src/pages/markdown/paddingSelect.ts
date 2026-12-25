@@ -152,46 +152,61 @@ function onPress(view: EditorView, event: MouseEvent): void {
   if (unit !== "char") return;
 
   // The drag: extends from the anchor to the pointer, scrolling while the pointer is past an edge.
+  // Coalesces pointer moves and edge autoscroll into a single rAF per frame to avoid 240Hz hit-test thrash.
   const window = view.dom.ownerDocument.defaultView!;
   let pointer = { x: event.clientX, y: event.clientY };
   let frame = 0;
+  let dirty = false;
   const extend = () => {
     if (view.isDestroyed) return;
     select(view, anchor, nearestPosition(view, pointer.x, pointer.y));
   };
-  const autoscroll = () => {
+  const tick = () => {
     frame = 0;
+    if (view.isDestroyed) return;
+    let needsExtend = dirty;
+    dirty = false;
     const edge = scroller.getBoundingClientRect();
     const over = pointer.y < edge.top ? pointer.y - edge.top : pointer.y > edge.bottom ? pointer.y - edge.bottom : 0;
-    if (over === 0) return;
-    const step =
-      Math.sign(over) * Math.max(1, Math.round((Math.min(Math.abs(over), SCROLL_RAMP) / SCROLL_RAMP) * SCROLL_MAX));
-    const before = scroller.scrollTop;
-    scroller.scrollTop += step;
-    if (scroller.scrollTop === before) return;
-    extend();
-    frame = window.requestAnimationFrame(autoscroll);
+    let scrolled = false;
+    if (over !== 0) {
+      const step =
+        Math.sign(over) * Math.max(1, Math.round((Math.min(Math.abs(over), SCROLL_RAMP) / SCROLL_RAMP) * SCROLL_MAX));
+      const before = scroller.scrollTop;
+      scroller.scrollTop += step;
+      if (scroller.scrollTop !== before) {
+        scrolled = true;
+        needsExtend = true;
+      }
+    }
+    if (needsExtend) extend();
+    if (scrolled) frame = window.requestAnimationFrame(tick);
   };
   const move = (moved: MouseEvent) => {
     if (moved.buttons === 0) return release();
+    if (moved.clientX === pointer.x && moved.clientY === pointer.y) return;
     pointer = { x: moved.clientX, y: moved.clientY };
-    extend();
-    if (!frame) frame = window.requestAnimationFrame(autoscroll);
+    dirty = true;
+    if (!frame) frame = window.requestAnimationFrame(tick);
   };
   // The release point ends the drag, as a native text view's: a busy engine can coalesce or drop
   // the last mousemove, which left the selection short of where the button came up.
   const release = (up?: Event) => {
-    if (up instanceof MouseEvent && up.type === "mouseup") {
-      pointer = { x: up.clientX, y: up.clientY };
-      extend();
-    }
     if (frame) window.cancelAnimationFrame(frame);
     frame = 0;
+    if (up instanceof MouseEvent && up.type === "mouseup") {
+      pointer = { x: up.clientX, y: up.clientY };
+      dirty = false;
+      extend();
+    } else if (dirty) {
+      dirty = false;
+      extend();
+    }
     window.removeEventListener("mousemove", move, true);
     window.removeEventListener("mouseup", release, true);
     window.removeEventListener("blur", release);
   };
-  window.addEventListener("mousemove", move, true);
+  window.addEventListener("mousemove", move, { capture: true, passive: true });
   window.addEventListener("mouseup", release, true);
   window.addEventListener("blur", release);
 }

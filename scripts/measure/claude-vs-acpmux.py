@@ -87,14 +87,28 @@ GUARDS = {
 LINE = "CLAUDE-VS-ACPMUX"
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
 def file_identity(command: str) -> dict:
     """Identify the executable bytes, including launchers, without starting a session."""
     path = Path(shutil.which(command) or command).expanduser().resolve(strict=True)
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    identity = {"path": str(path), "sha256": digest.hexdigest()}
+        if hasattr(hashlib, "file_digest"):
+            hex_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        else:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
+            hex_digest = digest.hexdigest()
+    identity = {"path": str(path), "sha256": hex_digest}
     for parent in path.parents:
         if parent.suffix == ".app":
             with (parent / "Contents/Info.plist").open("rb") as stream:
@@ -116,10 +130,13 @@ def socket_identity(path: str) -> dict:
             pid, _, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         else:
             raise RuntimeError("this platform cannot identify the app socket's peer")
-    command = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True,
-                             check=True, timeout=10).stdout.strip()
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
         command = os.readlink(f"/proc/{pid}/exe")
+    else:
+        command = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True,
+                                 check=True, timeout=10).stdout.strip()
+        if sys.platform.startswith("linux"):
+            command = os.readlink(f"/proc/{pid}/exe")
     return {"socket": str(Path(path).resolve()), "pid": pid, **file_identity(command)}
 
 
@@ -177,8 +194,44 @@ def clean_env() -> dict[str, str]:
 
 # ---- process tree sampling ---------------------------------------------------------------------------------------
 
+def _proc_ps(proc: str = "/proc") -> dict[int, tuple[int, int, float]]:
+    table: dict[int, tuple[int, int, float]] = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/stat", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 4096)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) < 22:
+                    continue
+                try:
+                    ppid = int(fields[1])
+                    cpu = (int(fields[11]) + int(fields[12])) / _CLK_TCK
+                    rss_kb = int(fields[21]) * _PAGE_KIB
+                except ValueError:
+                    continue
+                table[int(name)] = (ppid, rss_kb, cpu)
+    except OSError:
+        return {}
+    return table
+
+
 def _ps() -> dict[int, tuple[int, int, float]]:
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss=,time="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_ps()
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss=,time="], capture_output=True, text=True, timeout=15).stdout
     table = {}
     for line in out.splitlines():
         parts = line.split()
@@ -190,6 +243,52 @@ def _ps() -> dict[int, tuple[int, int, float]]:
             secs = secs * 60 + float(chunk)
         table[int(pid)] = (int(ppid), int(rss), secs)
     return table
+
+
+def _proc_harness_pids(name: str, proc: str = "/proc") -> list[int]:
+    needle_str = f"--name {name}"
+    name_bytes = name.encode("utf-8")
+    found: list[int] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid_s = entry.name
+                if not pid_s.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{pid_s}/cmdline", os.O_RDONLY)
+                    try:
+                        chunks = []
+                        while True:
+                            buf = os.read(fd, 65536)
+                            if not buf:
+                                break
+                            chunks.append(buf)
+                        raw = b"".join(chunks)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw or name_bytes not in raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if needle_str not in cmd:
+                    continue
+                argv0 = cmd.split(None, 1)[0] if cmd else ""
+                if "acpmux" not in argv0:
+                    found.append(int(pid_s))
+    except OSError:
+        return []
+    return found
+
+
+def _harness_pids(name: str) -> list[int]:
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_harness_pids(name)
+    # Claude Code's argv carries `--name <session>` after a long system prompt; pgrep -f misses it there.
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=15).stdout
+    return [int(line.split(None, 1)[0]) for line in out.splitlines()
+            if f"--name {name}" in line and "acpmux" not in line.split(None, 2)[1]]
 
 
 class Sampler:
@@ -205,13 +304,16 @@ class Sampler:
 
     def tree(self, table):
         roots = set(self.roots() if callable(self.roots) else self.roots)
+        children: dict[int, list[int]] = {}
+        for pid, (ppid, _, _) in table.items():
+            children.setdefault(ppid, []).append(pid)
         pids, frontier = set(roots), list(roots)
         while frontier:
             parent = frontier.pop()
-            for pid, (ppid, _, _) in table.items():
-                if ppid == parent and pid not in pids:
-                    pids.add(pid)
-                    frontier.append(pid)
+            for child in children.get(parent, ()):
+                if child not in pids:
+                    pids.add(child)
+                    frontier.append(child)
         return (pids | set(self.extra)) & set(table)
 
     def _loop(self):
@@ -458,10 +560,7 @@ def arm_acpmux(a, run: int, env_extra: dict | None = None) -> list[dict]:
     except (ValueError, KeyError):
         raise RuntimeError(f"acpmux new failed: {made.stderr[-400:]}")
     def harness_pids():
-        # Claude Code's argv carries `--name <session>` after a long system prompt; pgrep -f misses it there.
-        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True).stdout
-        return [int(line.split(None, 1)[0]) for line in out.splitlines()
-                if f"--name {name}" in line and "acpmux" not in line.split(None, 2)[1]]
+        return _harness_pids(name)
     try:
         daemon = Sampler([], extra=[p for p in [_daemon_pid(home)] if p])
         with Sampler(harness_pids) as sampler, daemon:

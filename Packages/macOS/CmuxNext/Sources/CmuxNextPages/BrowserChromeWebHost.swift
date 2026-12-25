@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextBrowserCore
-import CmuxNextSettings
+public import CmuxNextSettings
 
 /// The browser chrome's React surfaces (``BrowserChromeWebContent``): a transparent WebKit page
 /// inside the chrome's own glass. The owner's state goes to the page on `cmux.<page>.state`; the

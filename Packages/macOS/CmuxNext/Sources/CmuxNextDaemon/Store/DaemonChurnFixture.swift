@@ -1,3 +1,4 @@
+import CmuxNextCompat
 #if DEBUG || CMUX_BENCH_HOOKS
 import Foundation
 
@@ -42,7 +43,7 @@ public struct DaemonChurnFixture {
     }
 
     private nonisolated static func identity(_ index: Int) -> DaemonIdentity? {
-        try? JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-churn-\#(index)","generation":"g1"}"#.utf8))
+        try? JSONCoders.decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-churn-\#(index)","generation":"g1"}"#.utf8))
     }
 }
 #endif

@@ -196,9 +196,14 @@ pub(super) fn start(
                     }
                     continue;
                 }
-                // Every connection hears a catalog change: no watch or attach is needed.
+                // Every connection hears a catalog change: no watch or attach is needed. One that
+                // asked nothing yet does not: it read no catalog, and its first line may still
+                // take it from JSON-RPC (`stream.rs`: a v2 upgrade, a pipe, a phone's lane),
+                // whose client reads the next line as its answer.
                 changed = catalog.recv() => {
                     match changed {
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_))
+                            if conn.requests.load(Ordering::SeqCst) == 0 => {}
                         Ok(summary) => conn.send(&Message::notification(crate::catalog::EVENT_CHANGED, summary)),
                         Err(broadcast::error::RecvError::Lagged(_)) => conn.send(&Message::notification(
                             crate::catalog::EVENT_CHANGED, hub.catalog.summary(),

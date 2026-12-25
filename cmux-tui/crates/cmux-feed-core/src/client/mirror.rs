@@ -115,6 +115,10 @@ pub struct Mirror {
     confirmed: HashMap<String, FeedItem>,
     /// Pending intents in send order.
     pending: Vec<Intent>,
+    /// Reference counts of item ids touched by pending per-item intents, for O(1) `is_pending`.
+    pending_touched: HashMap<String, usize>,
+    /// Number of pending whole-feed intents (`MarkAllRead`), for O(1) `is_pending`.
+    pending_all: usize,
     ledger: Ledger,
     /// Bumps once per commit that changes anything shown.
     revision: u64,
@@ -139,6 +143,8 @@ impl Mirror {
             connection: Connection::Disconnected("signed_out".to_owned()),
             confirmed: HashMap::new(),
             pending: Vec::new(),
+            pending_touched: HashMap::new(),
+            pending_all: 0,
             ledger: Ledger::default(),
             revision: 0,
             hydrated: false,
@@ -207,7 +213,7 @@ impl Mirror {
 
     /// An intent on this item still waits for an owner.
     pub fn is_pending(&self, id: &str) -> bool {
-        self.pending.iter().any(|intent| intent.touches(id))
+        self.pending_all > 0 || self.pending_touched.contains_key(id)
     }
 
     pub fn has_pending(&self, key: &str) -> bool {
@@ -318,6 +324,14 @@ impl Mirror {
             None => self.ledger.visible.keys().cloned().collect(),
         };
         let forced: HashSet<String> = touched.iter().cloned().collect();
+        match intent.items() {
+            Some(ids) => {
+                for id in ids {
+                    *self.pending_touched.entry(id.to_owned()).or_insert(0) += 1;
+                }
+            }
+            None => self.pending_all = self.pending_all.saturating_add(1),
+        }
         self.pending.push(intent);
         let commit = match self.commit(touched, &forced, now, false) {
             Some(commit) => commit,
@@ -416,8 +430,21 @@ impl Mirror {
         let mut touched = Vec::new();
         for intent in self.pending.iter().filter(|intent| intent.key == key) {
             match intent.items() {
-                Some(ids) => touched.extend(ids.into_iter().map(str::to_owned)),
-                None => touched.extend(self.ledger.visible.keys().cloned()),
+                Some(ids) => {
+                    for id in ids {
+                        if let Some(count) = self.pending_touched.get_mut(id) {
+                            *count = count.saturating_sub(1);
+                            if *count == 0 {
+                                self.pending_touched.remove(id);
+                            }
+                        }
+                        touched.push(id.to_owned());
+                    }
+                }
+                None => {
+                    self.pending_all = self.pending_all.saturating_sub(1);
+                    touched.extend(self.ledger.visible.keys().cloned());
+                }
             }
         }
         self.pending.retain(|intent| intent.key != key);
@@ -439,7 +466,16 @@ impl Mirror {
         now: i64,
         always: bool,
     ) -> Option<Commit> {
-        touched.extend(self.ledger.woken(now));
+        if self.ledger.has_woken(now) {
+            touched.extend(self.ledger.woken(now));
+        }
+        if touched.is_empty() {
+            if !always {
+                return None;
+            }
+            self.revision = self.revision.saturating_add(1);
+            return Some(Commit { revision: self.revision, changed: Vec::new() });
+        }
         let source = Source {
             confirmed: &self.confirmed,
             pending: &self.pending,

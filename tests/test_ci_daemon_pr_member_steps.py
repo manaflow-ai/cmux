@@ -20,12 +20,15 @@ Run: python3 -I tests/test_ci_daemon_pr_member_steps.py
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -135,8 +138,12 @@ class DaemonPrMemberSteps(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertTrue(tracked(member_dir))
                 missed = [f for f in files if not any(p.match(f) for p in named)]
-                self.assertEqual(missed, [], f"add these lines to [step.{name}] inputs in ci/steps.toml (sorted among "
-                                 f"its siblings):\n" + "\n".join(ci_steps.input_lines_to_add(step.inputs, missed)))
+                # One failure per file, its path in the failure's name: new_red_only.sh compares those names with the
+                # base's, so a red base excuses only the files it misses itself (ARedBaseHidesNoNewMiss).
+                for f in missed:
+                    with self.subTest(file=f):
+                        self.fail(f"add this line to [step.{name}] inputs in ci/steps.toml (sorted among its "
+                                  "siblings):\n" + "\n".join(ci_steps.input_lines_to_add(step.inputs, [f])))
 
     def test_the_fixture_scan_finds_the_known_reads(self) -> None:
         self.assertIn("cmux-tui/persisted-formats/agent-host-record", fixtures("cmux-tui/crates/acpmux"))
@@ -151,6 +158,62 @@ class DaemonPrMemberSteps(unittest.TestCase):
                 self.assertEqual({a for a in mine if a.startswith("-p ")}, {f"-p {package}"} | lib_owner)
                 self.assertTrue(any(a == "--lib" or a.startswith("--test ") for a in mine))
                 self.assertLessEqual(mine, self.gate)
+
+
+class ARedBaseHidesNoNewMiss(unittest.TestCase):
+    """Step daemon-member-routes runs the routing test through new_red_only.sh, which compares the failure lines of the
+    change with the base's. A file no input matches must be a line of its own: named by its step alone, a second one
+    passed while the base was red on the first."""
+
+    STEP = "cmux-next-tui-core"
+    MEMBER = "cmux-tui/crates/cmux-tui-core"
+
+    def red_output(self, *files: str) -> str:
+        """What the routing test prints when FILES are in the member's folder too."""
+        here, real, out = sys.modules[__name__], tracked, io.StringIO()
+        more = lambda *paths: real(*paths) + (list(files) if paths[0] == self.MEMBER else [])  # noqa: E731
+        case = DaemonPrMemberSteps("test_every_file_of_the_member_and_its_fixtures_routes_it")
+        with mock.patch.object(here, "tracked", more), mock.patch.object(here, "fixtures", lambda _: set()), \
+                mock.patch.object(here, "STEPS", {self.STEP: STEPS[self.STEP]}):
+            result = unittest.TextTestRunner(stream=out).run(unittest.TestSuite([case]))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.wasSuccessful(), not files, out.getvalue())
+        return out.getvalue()
+
+    def verdict(self, base: str, change: str) -> tuple[int, str]:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+               "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
+        # The base legs set NEW_RED_ONLY_BASE_TIER, which makes every red the tip's own: the fixture is a pull request.
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CI_STEP_DEADLINE", "NEW_RED_ONLY_EXIT_ONLY",
+                     "NEW_RED_ONLY_BASE_TIER"):
+            env.pop(name, None)
+        with tempfile.TemporaryDirectory(prefix="member-routes.") as d:
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True, env=env)
+            for text in (base, change):
+                Path(d, "out").write_text(text, encoding="utf-8")
+                subprocess.run(["git", "add", "-A"], cwd=d, check=True, env=env)
+                subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "c"], cwd=d, check=True, env=env)
+            run = subprocess.run(["bash", str(ROOT / "scripts/ci/new_red_only.sh"), "routes", "--", "bash", "-c",
+                                  "cat out; exit 1"], cwd=d, env={**env, "RUNNER_TEMP": d}, capture_output=True,
+                                 text=True, stdin=subprocess.DEVNULL, timeout=120)
+        return run.returncode, run.stdout + run.stderr
+
+    def test_a_second_missing_file_is_red_on_a_red_base(self) -> None:
+        first, second = f"{self.MEMBER}/src/zz_first_miss/a.rs", f"{self.MEMBER}/src/zz_second_miss/b.rs"
+        base = self.red_output(first)
+        rc, out = self.verdict(base, base)
+        self.assertEqual(rc, 0, f"the base's own miss is not this change's red\n{out}")
+        rc, out = self.verdict(base, self.red_output(first, second))
+        self.assertNotEqual(rc, 0, f"a second missing file passed on a red base\n{out}")
+        added = out.split("this change adds failures the base lacks:")[-1]
+        self.assertIn(second, added)
+        self.assertNotIn(first, added)
+
+    def test_a_base_leg_judges_the_fixture_as_a_pull_request_does(self) -> None:
+        base = self.red_output(f"{self.MEMBER}/src/zz_first_miss/a.rs")
+        with mock.patch.dict(os.environ, {"NEW_RED_ONLY_BASE_TIER": "1"}):
+            rc, out = self.verdict(base, base)
+        self.assertEqual(rc, 0, f"the base leg's own flag reached the fixture\n{out}")
 
 
 IDLE_STEP = "cmux-next-idle-wakeups"
