@@ -1119,9 +1119,13 @@ run_suite() {
   each_found="$(mktemp -t swift-suite-each.XXXXXX)"
   expand_each_filters "$suite_package"
   local log filter status started result failed=0 first_failure_status=0 display_only=0 rows=()
-  local ran skipped reason reasons daemon_skips display_skips hint display_step_skips
+  local ran skipped reason reasons daemon_skips display_skips hint display_step_skips product_name product=()
   for filter in "${suite_filters[@]}"; do
     echo "::group::swift test --filter $filter"
+    # Only the suite's own test bundle starts; without this every bundle of the package does (swift_test_product.py).
+    product=()
+    product_name="$(python3 scripts/ci/swift_test_product.py "$suite_package" "$filter")" || product_name=""
+    [ -z "$product_name" ] || product=(--test-product "$product_name")
     log="$(mktemp -t swift-suite-test.XXXXXX)"
     started=$SECONDS
     status=0
@@ -1129,7 +1133,7 @@ run_suite() {
       --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
       --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
       --sample-seconds 5 --label "$filter" --log "$log" \
-      -- swift test "${configuration[@]}" --package-path "$suite_package" --skip-build --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+      -- swift test "${configuration[@]}" --package-path "$suite_package" --skip-build ${product[@]+"${product[@]}"} --filter "$(swift_filter "$filter")" < /dev/null || status=$?
     if toolchain_mismatch "$log" "$filter in $suite_package"; then
       [ "$status" -ne 0 ] || status=1
     elif [ "$status" -eq 0 ]; then

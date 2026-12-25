@@ -27,8 +27,10 @@ while read -r suite hang stuck; do
     continue
   fi
   echo "::group::$suite (run limit ${hang} s, stuck limit ${stuck} s)"
+  # Only the suite's own test bundle starts; without this every bundle of the package does (swift_test_product.py).
+  product="$(python3 ../../../scripts/ci/swift_test_product.py . "$suite")" || product=""
   if ! CMUX_NEXT_TEST_HANG_SECONDS="$hang" CMUX_NEXT_TEST_STUCK_SECONDS="$stuck" \
-      ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel --filter "${suite//./\\.}\\b" < /dev/null; then
+      ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel ${product:+--test-product "$product"} --filter "${suite//./\\.}\\b" < /dev/null; then
     status=1
     echo "::error title=main-thread-heavy suite red::$suite"
   fi
