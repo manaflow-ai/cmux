@@ -1743,19 +1743,21 @@ export class Control {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`no thread ${threadId}`);
     if (patch.inferenceMode !== undefined && (!isInferenceMode(patch.inferenceMode) || !patch.model)) throw new Error("An inference mode requires a model selection");
-    if (principal && t.createdBy && principal.userId !== t.createdBy && (patch.inferenceMode || (t.inferenceMode && patch.model !== undefined)))
-      throw new Error("Only the chat owner can change its inference route");
-    // Reject an incompatible change before waking a paused machine and using its minutes.
-    if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
+    const checkRoute = () => {
+      if (principal && t.createdBy && principal.userId !== t.createdBy && (patch.inferenceMode || (t.inferenceMode && patch.model !== undefined)))
+        throw new Error("Only the chat owner can change its inference route");
+      if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
+      if (!t.inferenceMode && patch.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(t.id, undefined, this.ctx);
+    };
+    // Reject a conflict before spending machine minutes. A login or route can change during a wake.
+    checkRoute();
     const link = await this.threadLink(t);
+    checkRoute();
     const resume = this.resumeOf(t);
     const next: Partial<ThreadInfo> = {};
     if (patch.model !== undefined) {
       next.model = patch.model;
-      // Check after acquiring the link: another request may have pinned the chat while its machine woke.
       // Every model in this thread can see earlier messages, including when an old client omits the mode.
-      if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
-      if (!t.inferenceMode && patch.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(t.id, undefined, this.ctx);
       next.inferenceMode = patch.inferenceMode ?? t.inferenceMode;
     }
     if (patch.effort !== undefined) next.effort = patch.effort;

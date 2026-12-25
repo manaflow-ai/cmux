@@ -592,6 +592,32 @@ test("included upstream, model names and bodies", () => {
   expect(jwtExpiry("a.b.c")).toBeNull();
 });
 
+test("a personal login blocks inference changes before wake and when it arrives during wake", async () => {
+  const token = await jwt({ sub: "personal-wake", email: "personal-wake@example.test", email_verified: true });
+  const client = new CloudClient({ baseUrl: app.url, token });
+  const { id } = await client.createThread({ agent: "echo", prompt: "initial" });
+  const ready = await until(() => {
+    const t = app.control.getThread(id);
+    return t?.machineId && t.marks.turn_end !== undefined ? t : null;
+  });
+  const route = modelRouteFeature.of(app.control.ctx);
+  const login = { env: { ANTHROPIC_API_KEY: "sk-test-personal-wake" } };
+  const model = "particle-ai/particle-1";
+  route.setCredentials(id, login);
+  await app.control.pauseMachine(ready.machineId!);
+  for (const inferenceMode of ["free_zdr", "zdr"] as const) {
+    await expect(client.configure(id, { model, inferenceMode })).rejects.toThrow("personal login");
+    expect(app.control.getMachine(ready.machineId!)?.state).toBe("paused");
+  }
+  // A credential refresh racing a valid change must be checked again after the link resolves.
+  route.clearCredentials(id);
+  const pending = app.control.configure(id, { model, inferenceMode: "free_zdr" });
+  route.setCredentials(id, login);
+  await expect(pending).rejects.toThrow("personal login");
+  expect(app.control.getThread(id)?.inferenceMode).toBeUndefined();
+  expect(app.control.getThread(id)?.model).not.toBe(model);
+});
+
 test("a server that ignores inference modes cannot accept a pinned start, retry, send, steer or setting", async () => {
   const id = "th_old";
   const inferenceMode = "free_zdr";
