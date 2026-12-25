@@ -1,4 +1,5 @@
 import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import Foundation
 
 /// The sizes of closes that landed while others were pending (`LayoutModel.landedCloseSizes`), until the daemon
@@ -131,7 +132,7 @@ nonisolated extension ScreenLayout: Codable {
 nonisolated enum LayoutRules {
     /// Rust's answer to `operation` (nil when it does not answer).
     static func call<Reply: Decodable>(_ operation: String, _ request: some Encodable) -> Reply? {
-        guard let request = try? JSONEncoder().encode(request) else { return nil }
+        guard let request = try? JSONCoders.encode(request) else { return nil }
         var capacity = 2 * request.count + 1024
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity)
@@ -146,7 +147,7 @@ nonisolated enum LayoutRules {
             }
             if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, length > capacity { capacity = length; continue }
             guard code == CMUX_LAYOUT_REDUCER_OK, length <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
         }
         return nil
     }

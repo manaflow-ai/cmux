@@ -52,7 +52,7 @@ public final class PageOffscreenParking: NSView {
     /// The counts since this view was made.
     public private(set) var counts = Counts()
 
-    func notePageLayout() { counts.pageLayouts += 1 }
+    package func notePageLayout() { counts.pageLayouts += 1 }
 
     /// A browser toolbar laid out: counted when it waits in a parking view (a walk up its superviews, per layout).
     public static func noteChromeLayout(of view: NSView) {
@@ -63,7 +63,7 @@ public final class PageOffscreenParking: NSView {
         }
     }
 
-    func noteVisibilityFlip(visible: Bool, since start: ContinuousClock.Instant) {
+    package func noteVisibilityFlip(visible: Bool, since start: ContinuousClock.Instant) {
         counts.visibilityFlips += 1
         if !visible { counts.hides += 1 }
         counts.flipMilliseconds += Self.milliseconds(ContinuousClock.now - start)

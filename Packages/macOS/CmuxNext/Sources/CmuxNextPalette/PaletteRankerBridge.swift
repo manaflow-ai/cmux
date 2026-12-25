@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 import CCmuxPaletteRankerFFI
 
 /// Errors raised while loading or invoking the shared palette ranker.
@@ -134,7 +135,7 @@ public final class PaletteRankerBridge {
     /// ranker reads the ones each query starts with) and returns the revision a request names.
     nonisolated private func installHistory(_ frecency: FrecencyStore) throws -> Int64 {
         if frecency.revision == installedHistoryRevision { return frecency.revision }
-        let data = try JSONEncoder().encode(PaletteRankerBridgeFrecency(installing: frecency))
+        let data = try JSONCoders.encode(PaletteRankerBridgeFrecency(installing: frecency))
         let code = data.withUnsafeBytes { bytes in
             cmux_palette_ranker_install_history(handle, frecency.revision, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
         }
@@ -148,7 +149,7 @@ public final class PaletteRankerBridge {
 
     /// Sends `entries` to the ranker once for `version`.
     nonisolated private func install(_ entries: [PaletteSearchEntry], version: Int) throws {
-        let data = try JSONEncoder().encode(entries.map(PaletteRankerBridgeEntry.init))
+        let data = try JSONCoders.encode(entries.map(PaletteRankerBridgeEntry.init))
         let code = data.withUnsafeBytes { bytes in
             cmux_palette_ranker_install(handle, Int64(version), bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
         }
@@ -169,7 +170,7 @@ public final class PaletteRankerBridge {
             recentLimit: 0, aliases: nil, pins: nil, pinnedSectionIndex: nil, rowLimit: 0, highlightLimit: 0,
             sectionNames: sectionNames))
         do {
-            return try JSONDecoder().decode(PaletteQueryFilter.self, from: body)
+            return try JSONCoders.decode(PaletteQueryFilter.self, from: body)
         } catch {
             throw PaletteRankerBridgeError.runtimeFailed("invalid filter JSON: \(error)")
         }
@@ -178,7 +179,7 @@ public final class PaletteRankerBridge {
     nonisolated private func invoke(_ request: PaletteRankerBridgeRequest) throws -> [PaletteRankedSection] {
         let body = try call(request)
         do {
-            let sections = try JSONDecoder().decode([PaletteRankerBridgeSection].self, from: body)
+            let sections = try JSONCoders.decode([PaletteRankerBridgeSection].self, from: body)
             return sections.map { section in
                 PaletteRankedSection(
                     sectionIndex: section.sectionIndex,
@@ -194,7 +195,7 @@ public final class PaletteRankerBridge {
 
     /// Sends one request and copies the answer's bytes.
     nonisolated private func call(_ request: PaletteRankerBridgeRequest) throws -> Data {
-        let data = try JSONEncoder().encode(request)
+        let data = try JSONCoders.encode(request)
         var response: UnsafePointer<UInt8>?
         var responseLength = 0
         let code = data.withUnsafeBytes { bytes in
