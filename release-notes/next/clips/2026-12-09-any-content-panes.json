@@ -1,5 +1,6 @@
 {
   "caption": "A helper app drawn in a pane: a click, typed text and a pinch reach it, and it follows cmux's theme.",
+  "crop": [0.19, 0, 0.81, 0.9],
   "frameInterval": 0.25,
   "steps": [
     {"title": "Launch", "wait": 2},
