@@ -29,7 +29,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
@@ -66,23 +66,30 @@ impl Record {
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        let mut body = Vec::new();
+        let total = usize::try_from(self.size()).unwrap_or(usize::MAX);
+        let body_len = total.saturating_sub(RECORD_HEAD as usize);
+        out.reserve(total);
+        out.extend_from_slice(&u32::try_from(body_len).unwrap_or(u32::MAX).to_le_bytes());
+        let hash_at = out.len();
+        out.extend_from_slice(&0u64.to_le_bytes());
+        let body_start = out.len();
         match self {
             Record::Put { key, version, bytes } => {
-                body.push(1);
-                put_bytes(&mut body, key.as_bytes());
-                body.extend_from_slice(&version.to_le_bytes());
-                put_bytes(&mut body, bytes);
+                out.push(1);
+                put_bytes(out, key.as_bytes());
+                out.extend_from_slice(&version.to_le_bytes());
+                put_bytes(out, bytes);
             }
             Record::Delete { key, version } => {
-                body.push(2);
-                put_bytes(&mut body, key.as_bytes());
-                body.extend_from_slice(&version.to_le_bytes());
+                out.push(2);
+                put_bytes(out, key.as_bytes());
+                out.extend_from_slice(&version.to_le_bytes());
             }
         }
-        out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_le_bytes());
-        out.extend_from_slice(&fnv1a(&body).to_le_bytes());
-        out.extend_from_slice(&body);
+        let hash = fnv1a(out.get(body_start..).unwrap_or_default());
+        if let Some(slot) = out.get_mut(hash_at..body_start) {
+            slot.copy_from_slice(&hash.to_le_bytes());
+        }
     }
 
     fn decode(body: &[u8]) -> Option<Record> {
@@ -146,12 +153,13 @@ pub struct Contents {
 
 impl Contents {
     fn apply(&mut self, record: Record) {
-        match self.records.get(record.key()) {
-            Some(held) if held.version() > record.version() => {}
-            _ => {
-                self.records.insert(record.key().to_owned(), record);
+        if let Some(held) = self.records.get_mut(record.key()) {
+            if held.version() <= record.version() {
+                *held = record;
             }
+            return;
         }
+        self.records.insert(record.key().to_owned(), record);
     }
 
     /// The live values: key -> (version, bytes).
@@ -177,14 +185,11 @@ impl Contents {
 /// Reads the log in `dir`: every whole record, and the length of the whole
 /// part (a torn tail after it is not counted).
 fn read_log(path: &Path) -> io::Result<(Contents, u64)> {
-    let mut bytes = Vec::new();
-    match File::open(path) {
-        Ok(mut file) => {
-            file.read_to_end(&mut bytes)?;
-        }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Contents::default(), 0)),
         Err(e) => return Err(e),
-    }
+    };
     let mut contents = Contents::default();
     let Some(mut rest) = bytes.strip_prefix(MAGIC) else {
         // Another format or a torn header: start over.
@@ -266,13 +271,14 @@ struct Writer {
 impl Writer {
     fn write(&mut self, records: Vec<Record>) -> io::Result<()> {
         // The newest record per key: a burst of changes to one row is one record.
-        let mut newest: HashMap<String, Record> = HashMap::new();
+        let mut newest: HashMap<String, Record> = HashMap::with_capacity(records.len());
         for record in records {
-            match newest.get(record.key()) {
-                Some(held) if held.version() > record.version() => {}
-                _ => {
-                    newest.insert(record.key().to_owned(), record);
+            if let Some(held) = newest.get_mut(record.key()) {
+                if held.version() <= record.version() {
+                    *held = record;
                 }
+            } else {
+                newest.insert(record.key().to_owned(), record);
             }
         }
         let mut out = Vec::new();
