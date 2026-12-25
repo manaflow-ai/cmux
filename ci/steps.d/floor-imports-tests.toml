@@ -1,0 +1,12 @@
+# The floor import checker's own tests (fixtures of dyld_info's output and SDK stubs; no Mac needed). The check itself
+# runs in reload.sh on every app build (scripts/cmux-next/check-floor-imports.sh): fails under CI, warns locally.
+[step.floor-imports-tests]
+job = "linux"
+timeout = 300
+title = "The floor import checker tests"
+about = "tests/test_swift_floor_symbols.py: check-floor-imports.py catches a system symbol the oldest macOS lacks (Logger.isEnabled(type:) on macOS 26)"
+inputs = [
+  "scripts/cmux-next/check-floor-imports.py",
+  "tests/test_swift_floor_symbols.py",
+]
+run = "python3 -I tests/test_swift_floor_symbols.py"
