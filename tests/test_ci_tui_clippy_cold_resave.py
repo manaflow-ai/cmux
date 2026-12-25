@@ -98,6 +98,16 @@ class ClippyColdResaveTest(unittest.TestCase):
         restore = step_id(self.steps, "r2-cargo-target")
         self.assertEqual(restore["with"]["restore-keys"], "${{ steps.r2-cargo-key.outputs.target-prefix }}")
 
+    def test_a_step_without_its_script_says_no_verdict(self) -> None:
+        # The lay step falls back to this checkout's scripts/ci, which has no copy of the script.
+        for name in ("visible-only frame work contracts", "cmux-tui-lib tests of the changed modules",
+                     "Cloud host identity tests"):
+            with self.subTest(step=name), tempfile.TemporaryDirectory() as folder:
+                env = {**os.environ, "RUNNER_TEMP": folder, "EVENT_NAME": "pull_request", "BASE_SHA": ""}
+                ran = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", named(self.steps, name)["run"]], cwd=folder,
+                                     env=env, text=True, capture_output=True)
+                self.assertEqual((ran.returncode, ran.stdout[:21]), (3, "::error::no verdict: "), ran.stderr)
+
     def test_a_base_run_builds_both_frame_work_test_binaries(self) -> None:
         # Whatever it changed: here nothing did. The step tells the script which event it is.
         self.assertIn('--event "$EVENT_NAME"', step_id(self.steps, "frame-work")["run"])
