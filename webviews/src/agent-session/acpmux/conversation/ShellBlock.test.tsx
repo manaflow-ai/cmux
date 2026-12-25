@@ -25,7 +25,7 @@ await mock.module("./shellHighlight", () => ({
 }));
 const { ShellBlock } = await import("./ShellBlock");
 const { Lines } = await import("./BlockParts");
-const { OUTPUT_LINE_WINDOW } = await import("./blockPartsModel");
+const { createHiddenLineCounter, OUTPUT_LINE_WINDOW } = await import("./blockPartsModel");
 
 const { shellTokens, MAX_HIGHLIGHTED_COMMAND } = highlight;
 
@@ -282,6 +282,13 @@ test("ShellBlock keeps chunk identity when the live output tail slides", async (
   expect(line("line 200\n", "line 200")).toBe(middle);
 });
 
+test("a hidden prefix counts only line breaks, even after a rewrite or truncation", () => {
+  const count = createHiddenLineCounter();
+  for (const prefix of ["a", "a\r", "a\r\n", "a\r\npart", "ab\nc\nxy", "ab\nc\nxy\n", "ab", "", "\n\n"]) {
+    expect(count(prefix)).toBe(prefix.split("\n").length - 1);
+  }
+});
+
 test("sliding the live tail does not redraw completed middle chunks", async () => {
   const output = Array.from({ length: 500 }, (_, i) => `check ${i}`).join("\n");
   await act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
@@ -290,7 +297,7 @@ test("sliding the live tail does not redraw completed middle chunks", async () =
   let redraws = 0;
   try {
     await act(async () => root!.render(<ShellBlock command="bun test" output={output + "\ncheck 500"} live />));
-    redraws = map.mock.contexts.filter((lines) => lines.includes("check 250")).length;
+    redraws = map.mock.contexts.filter((lines) => Array.isArray(lines) && lines.includes("check 250")).length;
   } finally {
     map.mockRestore();
   }
