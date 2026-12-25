@@ -416,6 +416,7 @@ fn every_safe_transport_operation_has_a_noun_first_path() {
                         | "cloud.artifacts.read"
                         | "cloud.machine.chat_access"
                         | "cloud.machine.personal_read"
+                        | "cloud.machine.personal_change"
                         | "cloud.machine.io"
                         | "cloud.machine.share_chat"
                         | "cloud.machine.chat_secrets"

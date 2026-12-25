@@ -190,7 +190,7 @@ pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Opti
 }
 
 /// The machine calls with a route on Cloud v3: a call joins this list with its route.
-const ON_CLOUD_V3: &[&str] = &[machines_v3::READ];
+const ON_CLOUD_V3: &[&str] = &[machines_v3::READ, machines_v3::CHANGE];
 
 /// The refusal of a machine call that has no route on Cloud v3, for a development build that chose
 /// v3: without it the call runs on the default backend and nobody is told. None for a build that
@@ -340,6 +340,7 @@ pub async fn perform_with_diagnostics(
         "artifacts.read" if request.auth == Auth::Stack => Err(not_on_this_cloud("artifacts.read")),
         "artifacts.read" => artifacts::read(&http, args).await,
         machines_v3::READ => machines_v3::read(&http, args).await,
+        machines_v3::CHANGE => machines_v3::change(&http, args).await,
         "vm.networks" => network::networks(&http, request.auth).await,
         "vm.scp_endpoint" => machine::scp_endpoint(&http, args).await,
         "vm.agent_key_create" => vm_agent_key::create(&http, args).await,
@@ -411,7 +412,7 @@ pub fn answer_line_with_diagnostics(
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 57] = [
+pub const CALLS: [&str; 58] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -468,6 +469,7 @@ pub const CALLS: [&str; 57] = [
     "machine.setup_desktop",
     "machine.fork",
     "machine.personal_read",
+    "machine.personal_change",
     "artifacts.read",
 ];
 
