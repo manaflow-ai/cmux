@@ -38,6 +38,7 @@ struct BrowserUIQuirksWave2Tests {
         var findCalls: [FindCall] = []
         var clearFindCount = 0
         var nextFindResult = BrowserFindResult(matchFound: true, matchCount: 3, currentIndex: 1)
+        var onBeforeReturnFindResult: ((FindSpyTab) -> Void)?
 
         func load(_ url: URL) {}
         func goBack() {}
@@ -64,7 +65,9 @@ struct BrowserUIQuirksWave2Tests {
                 clearFind()
                 return .none
             }
-            return nextFindResult
+            let result = nextFindResult
+            onBeforeReturnFindResult?(self)
+            return result
         }
 
         func clearFind() {
@@ -260,6 +263,43 @@ struct BrowserUIQuirksWave2Tests {
         // Late result after clearing is ignored.
         tab.onFindResult?(BrowserFindResult(matchFound: true, matchCount: 7, currentIndex: 2))
         #expect(bar.pill.countText.isEmpty)
+    }
+
+    @Test func findBarDoesNotOverwriteNewerLiveResultWithOlderResumedTaskResult() async {
+        let tab = FindSpyTab()
+        let bar = FindBarView(frame: NSRect(x: 0, y: 0, width: 260, height: 32))
+        bar.tab = tab
+        tab.nextFindResult = BrowserFindResult(matchFound: true, matchCount: 42, currentIndex: 1)
+        // Simulate Chromium delivering a fresher final via onFindResult BEFORE the awaited task resumes with the older count.
+        tab.onBeforeReturnFindResult = { spy in
+            spy.onFindResult?(BrowserFindResult(matchFound: true, matchCount: 2, currentIndex: 1))
+        }
+
+        bar.pill.simulateTyping("ab")
+        await Task.yield()
+        await Task.yield()
+        #expect(bar.pill.countText.contains("2") && !bar.pill.countText.contains("42"),
+                "Older resumed find task must not overwrite a newer count already delivered via onFindResult")
+    }
+
+    @Test func clearingOrStoppingBeforeQueuedFindTaskStartsNeverCallsEngineFind() async {
+        let tab = FindSpyTab()
+        let bar = FindBarView(frame: NSRect(x: 0, y: 0, width: 260, height: 32))
+        bar.tab = tab
+
+        // Type and immediately clear before the queued Task runs.
+        bar.pill.simulateTyping("abc")
+        bar.pill.simulateTyping("")
+        await Task.yield()
+        await Task.yield()
+        #expect(tab.findCalls.isEmpty, "Clearing query before queued find task starts must prevent tab.find from running")
+
+        // Type and immediately stopFind() (e.g. hideFindBar) before the queued Task runs.
+        bar.pill.simulateTyping("xyz")
+        bar.stopFind()
+        await Task.yield()
+        await Task.yield()
+        #expect(tab.findCalls.isEmpty, "stopFind() before queued find task starts must prevent tab.find from running")
     }
 
     // MARK: - Fix 4: VerificationSuggestionController key monitor scope

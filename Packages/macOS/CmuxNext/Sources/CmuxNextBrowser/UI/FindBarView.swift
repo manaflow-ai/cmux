@@ -11,10 +11,12 @@ final class FindBarView: NSView {
     weak var tab: (any BrowserTab)? {
         didSet {
             guard oldValue !== tab else { return }
+            findGeneration &+= 1
             findTask?.cancel()
             oldValue?.onFindResult = nil
             tab?.onFindResult = { [weak self] result in
                 guard let self, !self.isHidden, !self.pill.query.isEmpty else { return }
+                self.liveResultReceived = true
                 self.show(result, for: self.pill.query)
             }
         }
@@ -22,6 +24,8 @@ final class FindBarView: NSView {
 
     let pill: FindPillView
     private var findTask: Task<Void, Never>?
+    private var findGeneration: UInt64 = 0
+    private var liveResultReceived = false
 
     /// The pill's material: glass, or opaque under Reduce Transparency.
     var glass: OverlaySurfaceView? { pill.surface }
@@ -67,6 +71,8 @@ final class FindBarView: NSView {
     @objc func findPrevious() { run(.backward, findNext: true) }
 
     func stopFind() {
+        findGeneration &+= 1
+        liveResultReceived = false
         findTask?.cancel()
         tab?.clearFind()
     }
@@ -77,6 +83,9 @@ final class FindBarView: NSView {
     }
 
     private func run(_ direction: BrowserFindDirection, findNext: Bool) {
+        findGeneration &+= 1
+        let gen = findGeneration
+        liveResultReceived = false
         findTask?.cancel()
         guard let tab else { return }
         let text = pill.query
@@ -87,9 +96,10 @@ final class FindBarView: NSView {
         }
         let caseSensitive = pill.matchCase
         findTask = Task { [weak self] in
+            guard !Task.isCancelled, let self, self.findGeneration == gen else { return }
             let result = await tab.find(text, direction: direction, caseSensitive: caseSensitive, findNext: findNext)
-            guard !Task.isCancelled else { return }
-            self?.show(result, for: text)
+            guard !Task.isCancelled, self.findGeneration == gen, !self.liveResultReceived else { return }
+            self.show(result, for: text)
         }
     }
 
