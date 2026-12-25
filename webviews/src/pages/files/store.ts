@@ -48,7 +48,7 @@ export interface ActiveFileState {
   text: string;
   savedText: string;
   hash: string;
-  /** Incremented only on disk loads (`readFile`), never on `saveActive`, so saves keep editor state. */
+  /** Incremented when the editor must reload text (disk loads or recovered drafts), never on typing or normal saves. */
   loadSeq: number;
   size: number;
   binary: boolean;
@@ -711,7 +711,7 @@ export class FilesStore {
             this.activeFile.hash === saved.hash &&
             !this.activeFile.dirty
           ) {
-            this.activeFile = { ...this.activeFile, text: stashed.text, dirty: true };
+            this.activeFile = { ...this.activeFile, text: stashed.text, loadSeq: ++this.readSeq, dirty: true };
             this.emit();
           }
         }

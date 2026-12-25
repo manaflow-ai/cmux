@@ -96,11 +96,17 @@ export function useDiffComments({
   // The draft save on its way, by draft and message: pressing Comment again on the same text reuses
   // its opid, so the host stores the comment once.
   const draftSave = useRef<{ draft: unknown; message: string; opid: string } | null>(null);
-  // Invalidates stale in-flight comment refreshes across repo switches, bootstraps, or newer refreshes.
+  // Invalidates stale in-flight comment refreshes across repo switches, bootstraps, mutations, or newer refreshes.
   const loadGeneration = useRef(0);
+  const latestRefreshGeneration = useRef(0);
+  // Set after a threaded send succeeds so a required post-send refresh (which loads `sentIn` for
+  // polling) is re-issued if an overlapping local mutation invalidates it while in flight.
+  const needsRefresh = useRef(false);
   // Another repository: its Send, Post, review target, and draft save start clean.
   useEffect(() => {
     loadGeneration.current += 1;
+    latestRefreshGeneration.current = 0;
+    needsRefresh.current = false;
     draftSave.current = null;
     setSendState("idle");
     setReview(undefined);
@@ -111,6 +117,7 @@ export function useDiffComments({
   const onLoaded = useCallback(
     (comments: DiffCommentRecord[], loadedReview?: DiffReviewTarget) => {
       loadGeneration.current += 1;
+      needsRefresh.current = false;
       dispatch({ type: "replace-comments", comments });
       setReview(loadedReview);
     },
@@ -122,11 +129,18 @@ export function useDiffComments({
       return;
     }
     const generation = ++loadGeneration.current;
+    latestRefreshGeneration.current = generation;
     try {
       const loaded = await listCommentsAndReview(repoRoot);
-      if (activeRepoRoot.current === repoRoot && loadGeneration.current === generation) {
+      if (activeRepoRoot.current !== repoRoot) {
+        return;
+      }
+      if (loadGeneration.current === generation) {
+        needsRefresh.current = false;
         dispatch({ type: "replace-comments", comments: loaded.comments, preserveDraft: true });
         setReview(loaded.review);
+      } else if (needsRefresh.current && latestRefreshGeneration.current === generation) {
+        void refreshComments();
       }
     } catch (error) {
       console.warn("cmux diff comments refresh failed", error);
@@ -313,6 +327,7 @@ export function useDiffComments({
         if (activeRepoRoot.current !== targetRepoRoot) return setSendState("idle");
         loadGeneration.current += 1;
         if (commentsThreads) {
+          needsRefresh.current = true;
           void refreshComments();
           setSendState("idle");
           return;

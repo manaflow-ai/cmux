@@ -688,12 +688,7 @@ test("FilesPage closes quick open across Home navigation and resets search and i
   });
   expect(host.querySelector(".fv-quick-pop")).toBeNull();
 
-  // Starting an inline file creator and typing a search query in folder A must reset when switching to folder B.
-  const newFileBtn = host.querySelector<HTMLButtonElement>('[aria-label="New file"]');
-  expect(newFileBtn).not.toBeNull();
-  act(() => newFileBtn!.click());
-  expect(host.querySelector(".fv-inline-input")).not.toBeNull();
-
+  // Typing a search query in Quick Open in folder A must reset when switching to folder B.
   act(() => {
     window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true }));
   });
@@ -706,7 +701,63 @@ test("FilesPage closes quick open across Home navigation and resets search and i
   expect(host.querySelector<HTMLInputElement>(".fv-quick-input")?.value).toBe("pkg");
 
   await act(() => store.openFolder("/Users/you/code/other"));
-  expect(host.querySelector(".fv-inline-input")).toBeNull();
   expect(host.querySelector(".fv-quick-pop")).toBeNull();
   expect(host.querySelector<HTMLInputElement>(".fv-home-search input")?.value ?? "").toBe("");
+
+  // Starting an inline file creator in the sidebar must also reset when switching root folders.
+  const newFileBtn = host.querySelector<HTMLButtonElement>('[aria-label="New file"]');
+  expect(newFileBtn).not.toBeNull();
+  act(() => newFileBtn!.click());
+  expect(host.querySelector(".fv-tree-input")).not.toBeNull();
+
+  await act(() => store.openFolder("/Users/you/code/app"));
+  expect(host.querySelector(".fv-tree-input")).toBeNull();
+});
+
+test("when a reopened file reads the new saved hash before the save reply lands, restoring post-save edits bumps loadSeq so the editor reloads", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const baseCall = provider.call.bind(provider);
+  let holdSaveReply = false;
+  let releaseSaveReply: (() => void) | undefined;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.save && holdSaveReply) {
+      // Disk write completes first, while the RPC reply back to the page is delayed.
+      const saved = await baseCall(op, params);
+      await new Promise<void>((resolve) => {
+        releaseSaveReply = resolve;
+      });
+      return saved;
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  const store = new FilesStore(provider);
+  await store.start();
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  store.setDraft("# v2");
+  holdSaveReply = true;
+  const savePromise = store.saveActive();
+  store.setDraft("# v3");
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // Reopen README.md after the disk write committed "# v2" but before the save reply returned.
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const beforeReply = store.getSnapshot().activeFile!;
+  expect(beforeReply.text).toBe("# v2");
+  expect(beforeReply.dirty).toBe(false);
+
+  // When the save reply arrives, it restores "# v3" AND increments loadSeq so mounted editors reload it.
+  releaseSaveReply?.();
+  await savePromise;
+  const afterReply = store.getSnapshot().activeFile!;
+  expect(afterReply.text).toBe("# v3");
+  expect(afterReply.dirty).toBe(true);
+  expect(afterReply.loadSeq).toBeGreaterThan(beforeReply.loadSeq);
 });

@@ -331,3 +331,103 @@ test("switching repoRoot immediately clears the previous worktree's PR review ta
   expect(hook.canPost).toBe(false);
   expect(hook.review).toBeUndefined();
 });
+
+test("a mutation overlapping the post-send threaded refresh queues a replacement refresh so sentIn still loads", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useDiffComments } = await import("../src/diff-viewer/useDiffComments");
+  const { initialAppState, reducer } = await import("../src/diff-viewer/state");
+
+  const item = makeItem();
+  const initial = makeComment("c1", { message: "first" });
+  let appState = reducer(initialAppState({ payload: {} } as never, createDiffViewerStatus("", { loading: false })), {
+    type: "append-items",
+    items: [item],
+  });
+  appState = reducer(appState, { type: "replace-comments", comments: [initial] });
+  const latestState = { current: appState };
+  const dispatch = (action: Parameters<typeof reducer>[1]) => {
+    appState = reducer(appState, action);
+    latestState.current = appState;
+  };
+
+  let listCalls = 0;
+  let releaseFirstList!: (value: unknown) => void;
+  let releaseSecondList!: (value: unknown) => void;
+  bridgeHandler = (message) => {
+    if (message.method === "comments.sendThreaded") {
+      return Promise.resolve({ ok: true, value: null });
+    }
+    if (message.method === "comments.save") {
+      return Promise.resolve({ ok: true, value: { comment: makeComment("c2", { message: "second" }) } });
+    }
+    if (message.method === "comments.list") {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return new Promise((resolve) => {
+          releaseFirstList = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        releaseSecondList = resolve;
+      });
+    }
+    return Promise.resolve({ ok: true, value: null });
+  };
+
+  let hook!: ReturnType<typeof useDiffComments>;
+  function Probe() {
+    hook = useDiffComments({
+      bridgeAvailable: true,
+      canSend: true,
+      commentsThreads: true,
+      dispatch: dispatch as never,
+      latestState: latestState as never,
+      repoRoot: "/repo-a",
+    });
+    return null;
+  }
+
+  root = createRoot(host);
+  act(() => root!.render(<Probe />));
+
+  // Send succeeds and starts the required post-send refresh to load `sentIn`.
+  await act(async () => {
+    hook.send();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(listCalls).toBe(1);
+
+  // User saves a second comment before the post-send refresh returns.
+  const draft: CommentDraft = { itemId: "item-1", side: "additions", startLine: 2, endLine: 2 };
+  act(() => dispatch({ type: "set-draft", draft }));
+  await act(async () => {
+    hook.saveDraft(item, "second");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(appState.comments.map((c) => c.id)).toEqual(["c1", "c2"]);
+
+  // The first refresh resolves (superseded by the save) and must queue a replacement refresh.
+  await act(async () => {
+    releaseFirstList({ ok: true, value: { comments: [makeComment("c1", { message: "first", sentIn: "chat-1" })] } });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(listCalls).toBe(2);
+  expect(appState.comments.map((c) => c.id)).toEqual(["c1", "c2"]);
+
+  // The replacement refresh delivers both the sent thread (`sentIn`) and the newly saved comment.
+  await act(async () => {
+    releaseSecondList({
+      ok: true,
+      value: {
+        comments: [makeComment("c1", { message: "first", sentIn: "chat-1" }), makeComment("c2", { message: "second" })],
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(appState.comments.find((c) => c.id === "c1")?.sentIn).toBe("chat-1");
+  expect(appState.comments.map((c) => c.id)).toEqual(["c1", "c2"]);
+});
