@@ -211,6 +211,8 @@ began = time.time()
 print("\u25c7 Test run started.", flush=True)
 time.sleep(float(os.environ["CMUX_NEXT_TEST_HANG_SECONDS"]) if "Hung" in name else 0.6)
 (notes / name).write_text(f"{began} {time.time()}")
+if "Empty" not in name:
+    print("\u2714 Test run with 1 test in 1 suite passed after 0.6 seconds.")
 sys.exit(1 if "Hung" in name else 0)
 """
 
@@ -236,6 +238,21 @@ class SideBySide(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(set(ran), {"SomeTests.HungTests", "SomeTests.GoodTests", "SomeTests.LaterTests"})
         self.assertEqual(re.findall(r"suite red::(\S+)", out), ["SomeTests.HungTests"])
+
+    def test_a_suite_whose_filter_finds_no_test_is_red(self) -> None:
+        # TabHoverCardTimingTests moved to another target and its process ran no test, with exit 0.
+        code, out, _ = self.run_groups([([self.row("EmptyTests"), self.row("GoodTests")], 2)])
+        self.assertEqual(code, 1)
+        self.assertEqual(re.findall(r"suite ran no test::(\S+)", out), ["SomeTests.EmptyTests"])
+
+    def test_a_suite_starts_its_own_test_bundle_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = Path(tmp) / "product.py"
+            tool.write_text("import sys\nprint(sys.argv[2].split('.')[0] + 'Bundle')\n")
+            self.assertEqual(shards.product_args(tool, "SomeTests.GoodTests"), ["--test-product", "SomeTestsBundle"])
+            tool.write_text("raise SystemExit(1)\n")
+            self.assertEqual(shards.product_args(tool, "SomeTests.GoodTests"), [])
+            self.assertEqual(shards.product_args(Path(tmp) / "none.py", "SomeTests.GoodTests"), [])
 
     def test_the_timed_suites_run_with_nothing_beside_them(self) -> None:
         beside = [self.row(f"Plain{i}Tests") for i in range(3)]

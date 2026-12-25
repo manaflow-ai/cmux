@@ -611,11 +611,22 @@ def heavy_plan(tests_root: Path, targets: str) -> tuple[list[dict], list[dict]]:
     return [row for row in rows if not row["alone"]], [row for row in rows if row["alone"]]
 
 
-def run_heavy(groups: list[tuple[list[dict], int]], wrapper: str, end: float | None, leave: float) -> int:
+def product_args(tool: Path | None, suite: str) -> list[str]:
+    """`--test-product` with the suite's own test bundle, so no other bundle of the package starts; [] when TOOL
+    (scripts/ci/swift_test_product.py) is not there or names none."""
+    if tool is None or not tool.is_file():
+        return []
+    found = subprocess.run([sys.executable, str(tool), ".", suite], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    product = found.stdout.strip() if found.returncode == 0 else ""
+    return ["--test-product", product] if product else []
+
+
+def run_heavy(groups: list[tuple[list[dict], int]], wrapper: str, end: float | None, leave: float,
+              extra: tuple[str, ...] | list[str] = (), tool: Path | None = None) -> int:
     """Runs every heavy suite in a process of its own: each group's suites at most its width at a time, the groups one
     after the other. A suite starts only while its run limit still fits before END (epoch seconds) less LEAVE; the ones
     that do not are named in one red, and the step ends with its results. One `swift test` starts at a time, as in _run.
-    A TERM or INT ends every running suite."""
+    A suite whose filter found no test is red: `swift test` ends with 0 then. A TERM or INT ends every running suite."""
     red: list[str] = []
     skipped: list[str] = []
     running: list[tuple[dict, subprocess.Popen, Path, float]] = []
@@ -638,8 +649,8 @@ def run_heavy(groups: list[tuple[list[dict], int]], wrapper: str, end: float | N
                         log = Path(tmp) / f"{row['suite']}.log"
                         env = dict(os.environ, CMUX_NEXT_TEST_HANG_SECONDS=str(row["hang"]),
                                    CMUX_NEXT_TEST_STUCK_SECONDS=str(row["stuck"]))
-                        args = [wrapper, "--skip-build", "--ignore-lock", "--no-parallel", "--filter",
-                                re.escape(row["suite"]) + r"\b"]
+                        args = [wrapper, *extra, "--skip-build", "--ignore-lock", "--no-parallel",
+                                *product_args(tool, row["suite"]), "--filter", re.escape(row["suite"]) + r"\b"]
                         with log.open("w") as out:
                             proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                                     env=env, start_new_session=True)
@@ -658,6 +669,9 @@ def run_heavy(groups: list[tuple[list[dict], int]], wrapper: str, end: float | N
                         if proc.returncode != 0:
                             red.append(row["suite"])
                             print(f"::error title=main-thread-heavy suite red::{row['suite']}", flush=True)
+                        elif not RAN_TESTS.search(text):
+                            red.append(row["suite"])
+                            print(f"::error title=main-thread-heavy suite ran no test::{row['suite']}", flush=True)
                         print("::endgroup::", flush=True)
                     time.sleep(0.2)
     except Ended as signum:
@@ -716,6 +730,8 @@ def main(argv: list[str] | None = None) -> int:
     heavy.add_argument("--wrapper", required=True)
     heavy.add_argument("--end", default="", help="epoch seconds the job ends at; empty: no limit")
     heavy.add_argument("--leave", type=float, default=90, help="seconds kept free before --end")
+    heavy.add_argument("--product-tool", type=Path, help="scripts/ci/swift_test_product.py: names a suite's test bundle")
+    heavy.add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments every suite's `swift test` gets")
     seconds = sub.add_parser("seconds", help="write swift-test-suite-seconds.json from a full pass's log")
     seconds.add_argument("log", type=Path)
     seconds.add_argument("--package", type=Path, default=Path("Package.swift"))
@@ -734,7 +750,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "heavy":
         beside, by_themselves = heavy_plan(args.tests_root, args.targets)
         return run_heavy([(beside, runner_width()), (by_themselves, 1)], args.wrapper,
-                         float(args.end) if args.end.strip() else None, args.leave)
+                         float(args.end) if args.end.strip() else None, args.leave,
+                         args.extra[1:] if args.extra[:1] == ["--"] else args.extra, args.product_tool)
     at_once = runner_width()
     # The shard count stays at least SHARDS whatever the width: a process's windows pile up over its run, so a
     # bigger shard slows down (one process of ~6,300 tests fell from ~2,000 to ~100 tests a minute).
