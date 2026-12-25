@@ -80,6 +80,9 @@ final class WorkspacesMetalContainerView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         onWindowChange?()
+        #if DEBUG
+        if window != nil { WorkspacesMetalDragHoldProbe.shared.shown("metal") }
+        #endif
         guard window != nil, let scroll = list?.scrollView else { return }
         var responder: UIResponder? = self
         while let next = responder?.next, !(next is UIViewController) { responder = next }
@@ -473,7 +476,7 @@ final class WorkspacesMetalController: NSObject {
     /// A named step of an update, timed for the list bench (`ListApplyProbe`, DEBUG).
     func timed<T>(_ name: String, _ body: () -> T) -> T {
         #if DEBUG
-        return ListApplyProbe.shared.phase(name, body)
+        return holdSpan(name) { ListApplyProbe.shared.phase(name, body) }
         #else
         return body()
         #endif

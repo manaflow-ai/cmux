@@ -154,6 +154,20 @@ import UIKit
         controller.animations.place(engine.frame(at: engine.now), lineFont: font)
         #expect(controller.animations.overlay.layer.mask == nil, "nothing lifted, nothing covered")
 
+        // The system draws the phone's lifted row: its preview stands above the list's views in the window and
+        // covers them itself, so nothing is masked (8df3ff14 moved the lift to the system; this test then failed).
+        #expect(engine.dragPreviewIsSystems)
+        #expect(engine.beginDrag(rowID: lifted, at: CGPoint(x: w2.midX, y: w2.midY), alreadyLifted: true))
+        _ = engine.moveDrag(to: CGPoint(x: w2.midX, y: w0.midY))
+        let systems = engine.frame(at: engine.now + 1)
+        controller.animations.place(systems, lineFont: font)
+        #expect(WorkspacesMetalAnimations.liftedShape(systems) == nil, "no lifted row of the engine's")
+        #expect(controller.animations.overlay.layer.mask == nil, "the system's preview covers the views itself")
+        engine.endDrag(drop: false)
+        controller.animations.place(engine.frame(at: engine.now + 1), lineFont: font)
+
+        // A lifted row the engine draws (a lift the system does not draw) covers them as the drag preview would.
+        engine.dragPreviewIsSystems = false
         #expect(engine.beginDrag(rowID: lifted, at: CGPoint(x: w2.midX, y: w2.midY)))
         _ = engine.moveDrag(to: CGPoint(x: w2.midX, y: w0.midY))
         let frame = engine.frame(at: engine.now + 1)
@@ -178,8 +192,9 @@ import UIKit
         #expect(abs(CGFloat(under.opacity) - (1 - row.opacity)) < 0.001)
 
         engine.endDrag(drop: false)
-        controller.animations.place(engine.frame(at: engine.now + 1), lineFont: font)
+        controller.animations.place(engine.frame(at: engine.now + 2), lineFont: font)
         #expect(controller.animations.overlay.layer.mask == nil, "the drop uncovers them")
+        engine.dragPreviewIsSystems = true
     }
 }
 #endif

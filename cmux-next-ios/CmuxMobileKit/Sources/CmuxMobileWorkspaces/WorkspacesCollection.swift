@@ -290,6 +290,9 @@ final class WorkspacesCollectionView: UICollectionView {
         super.didMoveToWindow()
         onWindowChange?()
         guard window != nil else { return }
+        #if DEBUG
+        WorkspacesMetalDragHoldProbe.shared.shown("old")
+        #endif
         var responder: UIResponder? = self
         while let next = responder?.next {
             if let controller = next as? UIViewController {

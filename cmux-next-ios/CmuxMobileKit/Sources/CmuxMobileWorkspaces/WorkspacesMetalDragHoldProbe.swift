@@ -28,6 +28,10 @@ import os
     private var lastDrawn = 0.0
     private var dragging = false
     private weak var oldList: UIView?
+    /// The list that joined a window last (`shown`) and until when its main thread turns are logged.
+    private var shownList = ""
+    private var shownUntil = 0.0
+    private var watching: Bool { dragging || CACurrentMediaTime() < shownUntil }
 
     /// Watches the main run loop's wakes and waits, once.
     func install() {
@@ -47,6 +51,17 @@ import os
         oldList = view
     }
 
+    /// A list joined a window (its screen came back, as after the back from an opened workspace): for 2.5 s each main
+    /// run loop turn over 80 ms logs `MAIN-HOLD list=old|metal phase=shown busy=N ms host=[...]`, with the host's
+    /// timed steps in it. The parity run's select clip showed the Metal list's frames stop for 135 to 270 ms about
+    /// 0.3 s after the back, the UIKit list's for about 100 ms; the bench's back alone did not (Metal 106 ms at most,
+    /// old 157), so these lines say what the main thread did there in the UI test.
+    func shown(_ list: String) {
+        install()
+        shownList = list
+        shownUntil = CACurrentMediaTime() + 2.5
+    }
+
     private func ran(_ activity: CFRunLoopActivity, at now: Double) {
         if activity == .afterWaiting {
             wokeAt = now
@@ -60,14 +75,22 @@ import os
         }
         guard turn > 0.08 else { return }
         let oldDrags = (oldList as? UICollectionView)?.hasActiveDrag == true
-        guard dragging || oldDrags else { return }
-        let line = "MAIN-HOLD list=\(oldDrags ? "old" : "metal") busy=\(Int((turn * 1000).rounded()))ms"
-        log.notice("\(line, privacy: .public)")
+        if dragging || oldDrags {
+            let line = "MAIN-HOLD list=\(oldDrags ? "old" : "metal") busy=\(Int((turn * 1000).rounded()))ms"
+            log.notice("\(line, privacy: .public)")
+        } else if now < shownUntil {
+            let woke = wokeAt
+            let inside = spans.filter { $0.start >= woke && $0.start < now }
+                .map { "\($0.name) \(Int($0.ms.rounded()))ms@\(Int((($0.start - woke) * 1000).rounded()))" }
+            let line = "MAIN-HOLD list=\(shownList) phase=shown busy=\(Int((turn * 1000).rounded()))ms "
+                + "host=[\(inside.joined(separator: "; "))]"
+            log.notice("\(line, privacy: .public)")
+        }
     }
 
-    /// Times `body` while a row is dragged.
+    /// Times `body` while a row is dragged, or just after a list joined a window (`shown`).
     func span<T>(_ name: String, _ body: () -> T) -> T {
-        guard dragging else { return body() }
+        guard watching else { return body() }
         let start = CACurrentMediaTime()
         let result = body()
         let ms = (CACurrentMediaTime() - start) * 1000
