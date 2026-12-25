@@ -62,7 +62,7 @@ struct PackedDiagramLibraryTests {
         let library = folder.appending(path: "mermaid.min.js"), original = try Data(contentsOf: Self.libraries.appending(path: "mermaid.min.js"))
         let mermaid = try #require(kept.first { $0.lastPathComponent.hasPrefix("mermaid.min.js-") })
         let packed = PackedResource.packed(library), packedBytes = try Data(contentsOf: packed)
-        let time = try #require(FileManager.default.attributesOfItem(atPath: packed.path)[.modificationDate] as? Date)
+        let time = try #require(try FileManager.default.attributesOfItem(atPath: packed.path)[.modificationDate] as? Date)
         func write(_ bytes: Data) throws {
             try bytes.write(to: packed)
             try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: packed.path)
