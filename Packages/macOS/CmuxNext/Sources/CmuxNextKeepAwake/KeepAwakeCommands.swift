@@ -1,4 +1,5 @@
 internal import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import Foundation
 
 /// The local terminal commands that keep the Mac awake (`sessions.keepAwakeForCommands`): this
@@ -34,7 +35,7 @@ nonisolated struct KeepAwakeCommands: Equatable, Sendable {
             var commands: [Command]
             enum CodingKeys: String, CodingKey { case nowMs = "now_ms", commands }
         }
-        guard let data = try? JSONEncoder().encode(Request(nowMs: Self.ms(now), commands: commands)) else {
+        guard let data = try? JSONCoders.encode(Request(nowMs: Self.ms(now), commands: commands)) else {
             return Plan()
         }
         // One count and two short lists per command: 64 bytes each is ample.
@@ -49,7 +50,7 @@ nonisolated struct KeepAwakeCommands: Equatable, Sendable {
             }
         }
         guard code == CMUX_LAYOUT_REDUCER_OK, length <= output.count,
-              let plan = try? JSONDecoder().decode(Plan.self, from: Data(output.prefix(length))) else {
+              let plan = try? JSONCoders.decode(Plan.self, from: Data(output.prefix(length))) else {
             return Plan()
         }
         return plan

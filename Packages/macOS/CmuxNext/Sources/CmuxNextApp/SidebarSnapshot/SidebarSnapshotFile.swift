@@ -96,7 +96,7 @@ nonisolated struct SidebarSnapshotFile: Sendable {
         }
         let document: SidebarSnapshotDocument
         do {
-            document = try JSONDecoder().decode(SidebarSnapshotDocument.self, from: data)
+            document = try JSONCoders.decode(SidebarSnapshotDocument.self, from: data)
         } catch {
             report(.skipped(.undecodable(String(describing: error))))
             return nil
