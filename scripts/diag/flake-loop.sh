@@ -17,22 +17,24 @@ echo "HOST cpus=$(nproc) load=$(cut -d' ' -f1-3 /proc/loadavg) tmpfs=$(stat -f -
 pids=(); stopload(){ for p in "${pids[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; wait 2>/dev/null; pids=(); }
 trap stopload EXIT
 cpus="$(python3 -c 'import os;c=sorted(os.sched_getaffinity(0));print(",".join(map(str,c[-2:])))')"
-export ACPMUX_TEST_DISK_FAULT_FILE=/tmp/diag-disk.$$
-for mode in quiet cpu slowsync; do
-  # Load stays on two cores of this job, and slow syncs are the in-process fault: nothing shared is loaded.
-  pin=(); rm -f "$ACPMUX_TEST_DISK_FAULT_FILE"
+cc -shared -fPIC -O1 -o /tmp/diag-slowsync.$$.so "$root/scripts/diag/slowsync.c" -ldl || exit 2
+for mode in ${DIAG_MODES:-quiet cpu sync300 sync1500}; do
+  # Load stays on two cores of this job, and slow syncs are delayed in this job's processes only.
+  pin=(); unset LD_PRELOAD DIAG_SYNC_MS DIAG_SYNC_LOG
   case $mode in
     cpu) pin=(taskset -c "$cpus"); for _ in 1 2 3 4 5 6 7 8; do taskset -c "$cpus" bash -c 'while :; do :; done' & pids+=($!); done ;;
-    slowsync) echo "slow-fsync 1500" > "$ACPMUX_TEST_DISK_FAULT_FILE" ;;
+    sync*) pre=(env LD_PRELOAD=/tmp/diag-slowsync.$$.so DIAG_SYNC_MS="${mode#sync}" DIAG_SYNC_LOG=/tmp/diag-sync.$$.log) ;;
   esac
+  [[ $mode == sync* ]] || pre=()
   ok=0 bad=0
   for i in $(seq "$n"); do
     export ACPMUX_HOME="$(mktemp -d /tmp/acpmux-home.XXXXXX)" ACPMUX_SOCKET=""
-    s=$(date +%s.%N)
-    if timeout 300 ${pin[@]+"${pin[@]}"} "$bin" "$@" --nocapture > run.log 2>&1; then ok=$((ok+1)); r=ok; else bad=$((bad+1)); r=FAIL; fi
+    rm -f /tmp/diag-sync.$$.log; s=$(date +%s.%N)
+    if timeout 900 ${pin[@]+"${pin[@]}"} ${pre[@]+"${pre[@]}"} "$bin" "$@" --nocapture > run.log 2>&1; then ok=$((ok+1)); r=ok; else bad=$((bad+1)); r=FAIL; fi
     echo "RUN $mode $i $r $(python3 -c "import time;print(round(time.time()-$s,1))")s load=$(cut -d' ' -f1 /proc/loadavg)"
     rm -rf "$ACPMUX_HOME"
-    grep -E "DIAG|panicked|timeout: |assertion|threads grew|daemon threads:" run.log | cut -c1-900 | sort | uniq -c | head -40
+    grep -E "DIAG|panicked|timeout: |assertion|threads grew|daemon threads:" run.log | cut -c1-900 | sort | uniq -c | head -${DIAG_LINES:-40}
+    if [[ $mode == sync* && $i == 1 ]]; then echo "SYNCS $(wc -l < /tmp/diag-sync.$$.log)"; sed -E 's/[0-9a-f]{8}-[0-9a-f-]{27}/UUID/g' /tmp/diag-sync.$$.log | head -60; fi
   done
   echo "TOTAL $mode ok=$ok fail=$bad"
   stopload

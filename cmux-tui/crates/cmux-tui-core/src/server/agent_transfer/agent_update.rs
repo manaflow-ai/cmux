@@ -174,6 +174,7 @@ impl Failure {
     }
 
     fn of(error: LinkError) -> Self {
+        diag(&format!("link {error:?}"));
         match error {
             LinkError::Closed => Self::AcpmuxUnavailable,
             LinkError::Timeout => Self::Timeout,
@@ -442,8 +443,16 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
     Ok(Some(ListRead { live, running, rows: read }))
 }
 
+fn diag(text: &str) {
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/diag-update.log") {
+        let _ = writeln!(f, "{} {text}", std::process::id());
+    }
+}
+
 /// A list read that failed: past its deadline, or a socket or wire error.
 fn list_failure(error: std::io::Error) -> Failure {
+    diag(&format!("list {:?} {error}", error.kind()));
     match error.kind() {
         std::io::ErrorKind::TimedOut => Failure::Timeout,
         _ => Failure::AcpmuxUnavailable,

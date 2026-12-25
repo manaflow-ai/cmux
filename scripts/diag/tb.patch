@@ -1,0 +1,56 @@
+diff --git a/cmux-tui/crates/cmux-tui/tests/thread_budget.rs b/cmux-tui/crates/cmux-tui/tests/thread_budget.rs
+index 743d07224f52..726471bd448e 100644
+--- a/cmux-tui/crates/cmux-tui/tests/thread_budget.rs
++++ b/cmux-tui/crates/cmux-tui/tests/thread_budget.rs
+@@ -71,7 +71,29 @@ impl Daemon {
+             assert!(Instant::now() < deadline, "daemon did not create {}", socket.display());
+             std::thread::sleep(Duration::from_millis(25));
+         }
+-        Self { child, socket, state, dir }
++        let daemon = Self { child, socket, state, dir };
++        daemon.wait_until_started();
++        daemon
++    }
++
++    /// Waits until the daemon has started its own workers. The socket answers before that: a
++    /// daemon still starting has up to 13 threads to go, which the budget below would count as
++    /// the terminals' (2 a terminal, plus 13 / 23).
++    fn wait_until_started(&self) {
++        let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
++        let ready = || {
++            let identity =
++                request(&self.socket, serde_json::json!({"id": 1, "cmd": "identify"}));
++            identity["lifecycle_ready"] == true && last_worker_runs(self.child.id())
++        };
++        while !ready() {
++            assert!(
++                Instant::now() < deadline,
++                "the daemon did not finish starting: {}",
++                thread_names(self.child.id())
++            );
++            std::thread::sleep(Duration::from_millis(25));
++        }
+     }
+ 
+     fn host_pids(&self) -> Vec<u32> {
+@@ -169,6 +191,20 @@ fn thread_count(pid: u32) -> usize {
+     fs::read_dir(format!("/proc/{pid}/task")).unwrap().count()
+ }
+ 
++/// Whether the last worker `run_headless` (`src/headless.rs`) starts, `owner-lost-paths`, runs.
++/// It starts just after `lifecycle_ready`. Linux cuts a thread's name to 15 bytes.
++#[cfg(target_os = "linux")]
++fn last_worker_runs(pid: u32) -> bool {
++    thread_names(pid).contains("owner-lost-path")
++}
++
++/// Thread names are not readable here; the 11 s window of `settled_thread_count` covers the few
++/// workers started after `lifecycle_ready`.
++#[cfg(not(target_os = "linux"))]
++fn last_worker_runs(_pid: u32) -> bool {
++    true
++}
++
+ /// Thread names with digits folded (`surface-N-host`), counted; Linux only.
+ fn thread_names(pid: u32) -> String {
+     let mut counts = std::collections::BTreeMap::<String, usize>::new();

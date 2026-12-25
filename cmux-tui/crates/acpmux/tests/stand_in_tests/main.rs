@@ -10,7 +10,7 @@
 
 #[path = "../support/daemon_env.rs"]
 mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&["LD_PRELOAD", "DIAG_SYNC_MS", "DIAG_SYNC_LOG"]);
 
 mod additional_directories;
 mod admission;

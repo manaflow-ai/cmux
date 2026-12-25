@@ -642,7 +642,7 @@ impl Drop for SlowCall {
     fn drop(&mut self) {
         let ms = self.0.elapsed().as_millis();
         if ms > 500 {
-            eprintln!("DIAG slow call {} {ms} ms", self.1);
+            eprintln!("DIAG slow call {} {ms} ms ending {}", self.1, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
         }
     }
 }

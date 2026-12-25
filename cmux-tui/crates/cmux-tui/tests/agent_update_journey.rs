@@ -334,6 +334,9 @@ fn cmux_next_agent_update_owner_apply_starts_only_the_captured_machine_and_echoe
     let answer = machine.rpc(json!({
         "id":2,"cmd":"agent-update-apply","ids":["fake"],"expected_machine_id":owner
     }));
+    if answer["ok"] != true {
+        diag_logs(&machine);
+    }
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["data"]["machine"], owner, "{answer}");
     assert_eq!(
@@ -343,6 +346,9 @@ fn cmux_next_agent_update_owner_apply_starts_only_the_captured_machine_and_echoe
     );
     assert_eq!(fs::read_to_string(machine.dir.join("update-runs")).unwrap().lines().count(), 1);
     let legacy = machine.rpc(json!({"id":3,"cmd":"agent-update-plan"}));
+    if legacy["ok"] != true {
+        diag_logs(&machine);
+    }
     assert_eq!(
         legacy["data"],
         json!({"harnesses":[],"live_threads":0,"running_threads":0}),
@@ -387,4 +393,22 @@ fn over_websocket(addr: &str, token: &str, request: &Value) -> Value {
             }
         }
     }
+}
+
+/// DIAG: every log of the machine, and whether its acpmux still answers.
+fn diag_logs(machine: &Machine) {
+    for sub in ["acpmux", "acpmux/logs", "acpmux/log", "acpmux/run", "state"] {
+        for entry in fs::read_dir(machine.dir.join(sub)).into_iter().flatten().flatten() {
+            let path = entry.path();
+            eprintln!("DIAG file {}", path.display());
+            if path.extension().is_some_and(|e| e == "log") {
+                for line in fs::read_to_string(&path).unwrap_or_default().lines().rev().take(40) {
+                    eprintln!("DIAG log {line}");
+                }
+            }
+        }
+    }
+    eprintln!("DIAG why {}", fs::read_to_string("/tmp/diag-update.log").unwrap_or_default().replace('\n', " | "));
+    let again = UnixStream::connect(machine.dir.join("acpmux/acpmux.sock"));
+    eprintln!("DIAG reconnect {again:?}");
 }
