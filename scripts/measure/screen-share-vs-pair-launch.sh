@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The two-half screen-share-vs-pair.sh run (peer-token=) as one command, from a lane VM or any host with cmux-ci.
 #
-#   scripts/measure/screen-share-vs-pair-launch.sh HOST_MAC VIEWER_MAC [--ref SHA] [--viewer-ip IP] [--host-label L] [--viewer-label L] [--queue-anyway] [RUN_ARG...]
+#   scripts/measure/screen-share-vs-pair-launch.sh HOST_MAC VIEWER_MAC [--ref SHA] [--viewer-ip IP] [--host-label L] [--viewer-label L] [--queue-anyway] [--shared-console] [RUN_ARG...]
 #   (--host-label bench for a bench-only worker such as the dedicated bench mini; repeatable;
 #   --viewer-label does the same for the viewer half, e.g. a Mac whose runner serves only a label such as nightly)
+#   --shared-console reserves each Mac's console session and allows other work that fits. It requires a reviewed --ref.
 #   e.g. scripts/measure/screen-share-vs-pair-launch.sh cmux19 cmux23 host=nightly inputs=key,click,scroll samples=30 trials=2
 #
 # By hand the pair is three cmux-ci runs: a mode=probe step on the viewer to learn its LAN address (the host half
@@ -27,7 +28,7 @@ host_mac=$1 viewer_mac=$2; shift 2
 name_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
 [[ "$host_mac" =~ $name_re && "$viewer_mac" =~ $name_re && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
-ref="" viewer_ip="" run_args=() host_labels=() viewer_labels=() queue_anyway=
+ref="" viewer_ip="" run_args=() host_labels=() viewer_labels=() queue_anyway= shared_console=
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ref) ref=${2:-}; shift 2 ;;
@@ -35,6 +36,7 @@ while [[ $# -gt 0 ]]; do
     --host-label) host_labels+=(--label "${2:-}"); shift 2 ;;
     --viewer-label) viewer_labels+=(--label "${2:-}"); shift 2 ;;
     --queue-anyway) queue_anyway=1; shift ;;
+    --shared-console) shared_console=1; shift ;;
     mode=*|partner=*|partner-ip=*|peer-token=*|role=*) echo "$1 is set by this launcher" >&2; exit 2 ;;
     *=*) run_args+=("--arg=$1"); shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -50,7 +52,11 @@ token=$(openssl rand -hex 32)
 out=${OUT:-artifacts/screen-share-vs-pair-launch/$key}
 mkdir -p "$out"
 script=scripts/measure/screen-share-vs-pair.sh
-common=(--class exclusive --measurement --label measure --script "$script" --ref "$ref")
+route=(--class exclusive --measurement --label measure)
+if [[ -n "$shared_console" ]]; then
+  route=(--class light --os macos)
+fi
+common=("${route[@]}" --script "$script" --ref "$ref")
 
 # A strictly pinned step on a paused Mac (disk, runner_job, host_lock) or a reserved one sits in the queue until the
 # Mac frees up, hours at a time: the probe on a disk-paused viewer waited 140 min before the outer timeout. Ask first.
